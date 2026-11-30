@@ -4495,6 +4495,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
   DetailSaveInput dco_decode_box_autoadd_detail_save_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_detail_save_input(raw);
@@ -4751,8 +4757,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DetailDto dco_decode_detail_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 29)
-      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
+    if (arr.length != 31)
+      throw Exception('unexpected arr length: expect 31 but see ${arr.length}');
     return DetailDto(
       id: dco_decode_i_64(arr[0]),
       detailType: dco_decode_i_64(arr[1]),
@@ -4781,8 +4787,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       refundCents: dco_decode_i_64(arr[24]),
       feeCents: dco_decode_i_64(arr[25]),
       includeInBudget: dco_decode_bool(arr[26]),
-      photoCount: dco_decode_i_64(arr[27]),
-      address: dco_decode_String(arr[28]),
+      paid: dco_decode_bool(arr[27]),
+      dueDateMs: dco_decode_i_64(arr[28]),
+      photoCount: dco_decode_i_64(arr[29]),
+      address: dco_decode_String(arr[30]),
     );
   }
 
@@ -4790,8 +4798,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DetailSaveInput dco_decode_detail_save_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return DetailSaveInput(
       editId: dco_decode_i_64(arr[0]),
       bookId: dco_decode_i_64(arr[1]),
@@ -4809,6 +4817,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tagIds: dco_decode_opt_list_prim_i_64_strict(arr[13]),
       memberShares: dco_decode_opt_list_member_share_dto(arr[14]),
       bxState: dco_decode_opt_box_autoadd_i_64(arr[15]),
+      notInclude: dco_decode_opt_box_autoadd_bool(arr[16]),
+      paid: dco_decode_opt_box_autoadd_bool(arr[17]),
+      dueDateMs: dco_decode_opt_box_autoadd_i_64(arr[18]),
     );
   }
 
@@ -5045,6 +5056,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       transferCents: dco_decode_i_64(arr[6]),
       days: dco_decode_list_day_group_dto(arr[7]),
     );
+  }
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_bool(raw);
   }
 
   @protected
@@ -5390,6 +5407,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_bool(deserializer));
+  }
+
+  @protected
   DetailSaveInput sse_decode_box_autoadd_detail_save_input(
     SseDeserializer deserializer,
   ) {
@@ -5701,6 +5724,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_refundCents = sse_decode_i_64(deserializer);
     var var_feeCents = sse_decode_i_64(deserializer);
     var var_includeInBudget = sse_decode_bool(deserializer);
+    var var_paid = sse_decode_bool(deserializer);
+    var var_dueDateMs = sse_decode_i_64(deserializer);
     var var_photoCount = sse_decode_i_64(deserializer);
     var var_address = sse_decode_String(deserializer);
     return DetailDto(
@@ -5731,6 +5756,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       refundCents: var_refundCents,
       feeCents: var_feeCents,
       includeInBudget: var_includeInBudget,
+      paid: var_paid,
+      dueDateMs: var_dueDateMs,
       photoCount: var_photoCount,
       address: var_address,
     );
@@ -5755,6 +5782,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tagIds = sse_decode_opt_list_prim_i_64_strict(deserializer);
     var var_memberShares = sse_decode_opt_list_member_share_dto(deserializer);
     var var_bxState = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_notInclude = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_paid = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_dueDateMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     return DetailSaveInput(
       editId: var_editId,
       bookId: var_bookId,
@@ -5772,6 +5802,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tagIds: var_tagIds,
       memberShares: var_memberShares,
       bxState: var_bxState,
+      notInclude: var_notInclude,
+      paid: var_paid,
+      dueDateMs: var_dueDateMs,
     );
   }
 
@@ -6183,6 +6216,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -6519,6 +6563,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_detail_save_input(
     DetailSaveInput self,
     SseSerializer serializer,
@@ -6756,6 +6806,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.refundCents, serializer);
     sse_encode_i_64(self.feeCents, serializer);
     sse_encode_bool(self.includeInBudget, serializer);
+    sse_encode_bool(self.paid, serializer);
+    sse_encode_i_64(self.dueDateMs, serializer);
     sse_encode_i_64(self.photoCount, serializer);
     sse_encode_String(self.address, serializer);
   }
@@ -6782,6 +6834,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_list_prim_i_64_strict(self.tagIds, serializer);
     sse_encode_opt_list_member_share_dto(self.memberShares, serializer);
     sse_encode_opt_box_autoadd_i_64(self.bxState, serializer);
+    sse_encode_opt_box_autoadd_bool(self.notInclude, serializer);
+    sse_encode_opt_box_autoadd_bool(self.paid, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.dueDateMs, serializer);
   }
 
   @protected
@@ -7131,6 +7186,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.incomeCents, serializer);
     sse_encode_i_64(self.transferCents, serializer);
     sse_encode_list_day_group_dto(self.days, serializer);
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_bool(self, serializer);
+    }
   }
 
   @protected

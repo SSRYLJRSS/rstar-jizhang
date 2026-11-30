@@ -4300,6 +4300,8 @@ impl SseDecode for crate::api::DetailDto {
         let mut var_refundCents = <i64>::sse_decode(deserializer);
         let mut var_feeCents = <i64>::sse_decode(deserializer);
         let mut var_includeInBudget = <bool>::sse_decode(deserializer);
+        let mut var_paid = <bool>::sse_decode(deserializer);
+        let mut var_dueDateMs = <i64>::sse_decode(deserializer);
         let mut var_photoCount = <i64>::sse_decode(deserializer);
         let mut var_address = <String>::sse_decode(deserializer);
         return crate::api::DetailDto {
@@ -4330,6 +4332,8 @@ impl SseDecode for crate::api::DetailDto {
             refund_cents: var_refundCents,
             fee_cents: var_feeCents,
             include_in_budget: var_includeInBudget,
+            paid: var_paid,
+            due_date_ms: var_dueDateMs,
             photo_count: var_photoCount,
             address: var_address,
         };
@@ -4356,6 +4360,9 @@ impl SseDecode for crate::api::DetailSaveInput {
         let mut var_memberShares =
             <Option<Vec<crate::api::MemberShareDto>>>::sse_decode(deserializer);
         let mut var_bxState = <Option<i64>>::sse_decode(deserializer);
+        let mut var_notInclude = <Option<bool>>::sse_decode(deserializer);
+        let mut var_paid = <Option<bool>>::sse_decode(deserializer);
+        let mut var_dueDateMs = <Option<i64>>::sse_decode(deserializer);
         return crate::api::DetailSaveInput {
             edit_id: var_editId,
             book_id: var_bookId,
@@ -4373,6 +4380,9 @@ impl SseDecode for crate::api::DetailSaveInput {
             tag_ids: var_tagIds,
             member_shares: var_memberShares,
             bx_state: var_bxState,
+            not_include: var_notInclude,
+            paid: var_paid,
+            due_date_ms: var_dueDateMs,
         };
     }
 }
@@ -4771,6 +4781,17 @@ impl SseDecode for crate::api::MonthDetailDto {
             transfer_cents: var_transferCents,
             days: var_days,
         };
+    }
+}
+
+impl SseDecode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<bool>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
     }
 }
 
@@ -5655,6 +5676,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailDto {
             self.refund_cents.into_into_dart().into_dart(),
             self.fee_cents.into_into_dart().into_dart(),
             self.include_in_budget.into_into_dart().into_dart(),
+            self.paid.into_into_dart().into_dart(),
+            self.due_date_ms.into_into_dart().into_dart(),
             self.photo_count.into_into_dart().into_dart(),
             self.address.into_into_dart().into_dart(),
         ]
@@ -5687,6 +5710,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailSaveInput {
             self.tag_ids.into_into_dart().into_dart(),
             self.member_shares.into_into_dart().into_dart(),
             self.bx_state.into_into_dart().into_dart(),
+            self.not_include.into_into_dart().into_dart(),
+            self.paid.into_into_dart().into_dart(),
+            self.due_date_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6277,6 +6303,8 @@ impl SseEncode for crate::api::DetailDto {
         <i64>::sse_encode(self.refund_cents, serializer);
         <i64>::sse_encode(self.fee_cents, serializer);
         <bool>::sse_encode(self.include_in_budget, serializer);
+        <bool>::sse_encode(self.paid, serializer);
+        <i64>::sse_encode(self.due_date_ms, serializer);
         <i64>::sse_encode(self.photo_count, serializer);
         <String>::sse_encode(self.address, serializer);
     }
@@ -6301,6 +6329,9 @@ impl SseEncode for crate::api::DetailSaveInput {
         <Option<Vec<i64>>>::sse_encode(self.tag_ids, serializer);
         <Option<Vec<crate::api::MemberShareDto>>>::sse_encode(self.member_shares, serializer);
         <Option<i64>>::sse_encode(self.bx_state, serializer);
+        <Option<bool>>::sse_encode(self.not_include, serializer);
+        <Option<bool>>::sse_encode(self.paid, serializer);
+        <Option<i64>>::sse_encode(self.due_date_ms, serializer);
     }
 }
 
@@ -6613,6 +6644,16 @@ impl SseEncode for crate::api::MonthDetailDto {
         <i64>::sse_encode(self.income_cents, serializer);
         <i64>::sse_encode(self.transfer_cents, serializer);
         <Vec<crate::api::DayGroupDto>>::sse_encode(self.days, serializer);
+    }
+}
+
+impl SseEncode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <bool>::sse_encode(value, serializer);
+        }
     }
 }
 

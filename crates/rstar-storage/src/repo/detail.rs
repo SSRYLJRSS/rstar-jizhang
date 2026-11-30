@@ -56,6 +56,10 @@ pub struct Detail {
     pub is_reimburse: bool,
     /// 不计入收支（原 isNotInclude）
     pub not_include: bool,
+    /// 已付款/已收款（`None` = 历史/内部写入，按已付处理；RP-31）
+    pub paid: Option<bool>,
+    /// 还款日（毫秒 UTC；`None` = 无；RP-31）
+    pub due_date_ms: Option<i64>,
     /// 预付标记
     pub is_pre: bool,
     /// 期数
@@ -118,6 +122,8 @@ impl<'a> DetailRepo<'a> {
             bx_state: row.get("bx_state")?,
             is_reimburse: row.get("is_reimburse")?,
             not_include: row.get("not_include")?,
+            paid: row.get("paid")?,
+            due_date_ms: row.get("due_date_ms")?,
             is_pre: row.get("is_pre")?,
             installment: row.get("installment")?,
             cycle_id: row.get("cycle_id")?,
@@ -145,10 +151,10 @@ impl<'a> DetailRepo<'a> {
                  currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
                  account_id, target_account_id, shop_id, shop_name, remark, img_json,
                  member_amount_json, refund_account_id, refund_amount_cents, bx_state,
-                 is_reimburse, not_include, is_pre, installment, cycle_id, borrow_date,
-                 last_update_ms, deleted)
+                 is_reimburse, not_include, paid, due_date_ms, is_pre, installment, cycle_id,
+                 borrow_date, last_update_ms, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -172,6 +178,8 @@ impl<'a> DetailRepo<'a> {
                 d.bx_state,
                 d.is_reimburse,
                 d.not_include,
+                d.paid,
+                d.due_date_ms,
                 d.is_pre,
                 d.installment,
                 d.cycle_id,
@@ -192,8 +200,8 @@ impl<'a> DetailRepo<'a> {
              target_account_id = ?12, shop_id = ?13, shop_name = ?14, remark = ?15,
              img_json = ?16, member_amount_json = ?17, refund_account_id = ?18,
              refund_amount_cents = ?19, bx_state = ?20, is_reimburse = ?21, not_include = ?22,
-             is_pre = ?23, installment = ?24, cycle_id = ?25, borrow_date = ?26,
-             last_update_ms = ?27, deleted = ?28 WHERE id = ?29",
+             paid = ?23, due_date_ms = ?24, is_pre = ?25, installment = ?26, cycle_id = ?27,
+             borrow_date = ?28, last_update_ms = ?29, deleted = ?30 WHERE id = ?31",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -217,6 +225,8 @@ impl<'a> DetailRepo<'a> {
                 d.bx_state,
                 d.is_reimburse,
                 d.not_include,
+                d.paid,
+                d.due_date_ms,
                 d.is_pre,
                 d.installment,
                 d.cycle_id,

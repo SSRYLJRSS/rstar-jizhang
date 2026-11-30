@@ -161,6 +161,10 @@ pub struct DetailDto {
     pub fee_cents: i64,
     /// 是否计入收支（`details.not_include` 取反）
     pub include_in_budget: bool,
+    /// 已付款/已收款（`details.paid`；NULL 历史行按已付 = true，RP-31）
+    pub paid: bool,
+    /// 还款日（毫秒 UTC；0 = 无，RP-31）
+    pub due_date_ms: i64,
     /// 图片张数（解析 `img_json` 的 `s` 数组；0 = 无图）
     pub photo_count: i64,
     /// 商家地址（v1 schema 无此列，恒空串）
@@ -467,6 +471,8 @@ fn detail_dto_of(
         refund_cents: d.refund_amount_cents.unwrap_or(0),
         fee_cents: 0,
         include_in_budget: !d.not_include,
+        paid: d.paid.unwrap_or(true),
+        due_date_ms: d.due_date_ms.unwrap_or(0),
         photo_count: photo_count_of(d.img_json.as_deref()),
         address: String::new(),
     }
@@ -581,7 +587,7 @@ fn get_detail_on(conn: &Connection, id: i64) -> Result<DetailDto, StorageError> 
     Ok(detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
 }
 
-/// 更新明细（WP-12 编辑流；仅支出/收入/转账三类型可编辑，口径同旧 UI 白名单）。
+/// 更新明细（WP-12 编辑流；支出/收入/转账/借贷可编辑，系统行仍拒绝）。
 ///
 /// 口径同旧 UI `save_draft` 编辑分支：**先读旧值**再全量 `update`——
 /// - 旧账户 ∪ 新账户（转账双向）逐一重算余额；
@@ -648,10 +654,10 @@ fn update_detail_on(
     }
     let kind = i32::try_from(detail_type)
         .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    // 编辑白名单：借贷/系统行语义与记账页三类型不同，拦截以避免改坏（口径同旧 UI）
+    // 编辑白名单：借贷行可编辑（RP-31 需要保存 paid/还款日）；系统行语义不同仍拦截。
     if !matches!(
         kind,
-        detail_type::EXPENSE | detail_type::INCOME | detail_type::TRANSFER
+        detail_type::EXPENSE | detail_type::INCOME | detail_type::TRANSFER | detail_type::BORROW
     ) {
         return Err(StorageError::Invalid(format!(
             "该明细类型不支持编辑 detail_type={kind}"
@@ -1182,12 +1188,58 @@ pub struct DetailSaveInput {
     pub member_shares: Option<Vec<MemberShareDto>>,
     /// 报销状态；`None` = 不修改，`Some(0..=2)` = 覆盖式写入
     pub bx_state: Option<i64>,
+    /// 是否计入收支；`None` = 不修改，`Some(false)` = 不计入（RP-31）
+    pub not_include: Option<bool>,
+    /// 已付款/已收款；`None` = 不修改（新建时按已付），`Some(false)` = 未付（RP-31）
+    pub paid: Option<bool>,
+    /// 还款日毫秒 UTC；`None` = 不修改，`Some(0)` = 明确清除（RP-31）
+    pub due_date_ms: Option<i64>,
 }
 
 /// 记一笔完整保存（RP-11）：明细、标签、成员分摊、报销与余额重算在同一事务内，
 /// 任一步失败整体回滚，不会留下「界面报失败但账已入」的半成品。
 pub fn save_detail_full(input: DetailSaveInput) -> Result<i64, BridgeError> {
     with_conn(|conn| save_detail_full_on(conn, input))
+}
+
+/// 写入记一笔选项（RP-31，补丁语义）。
+///
+/// `None` = 不修改；`Some` = 覆盖。`due_date_ms=Some(0)` 表示明确清除。
+/// 类型不适用时拒绝（防止切换类型后把借贷字段误写到支出）。
+fn apply_detail_options_on(
+    conn: &Connection,
+    id: i64,
+    kind: i32,
+    not_include: Option<bool>,
+    paid: Option<bool>,
+    due_date_ms: Option<i64>,
+) -> Result<(), StorageError> {
+    if paid.is_some()
+        && !matches!(
+            kind,
+            detail_type::EXPENSE | detail_type::INCOME | detail_type::BORROW
+        )
+    {
+        return Err(StorageError::Invalid("该账单类型不支持付款状态".into()));
+    }
+    if due_date_ms.is_some() && kind != detail_type::BORROW {
+        return Err(StorageError::Invalid("只有借贷账单可以设置还款日".into()));
+    }
+    if not_include.is_none() && paid.is_none() && due_date_ms.is_none() {
+        return Ok(());
+    }
+    let mut d = DetailRepo::new(conn).get(id)?;
+    if let Some(v) = not_include {
+        d.not_include = v;
+    }
+    if let Some(v) = paid {
+        d.paid = Some(v);
+    }
+    if let Some(v) = due_date_ms {
+        d.due_date_ms = (v > 0).then_some(v);
+    }
+    DetailRepo::new(conn).update(&d)?;
+    Ok(())
 }
 
 /// 连接级 [`save_detail_full`]。
@@ -1247,6 +1299,17 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
         affected.push(input.target_account_id);
         id
     };
+    // 选项补丁（not_include / paid / 还款日）：未传 = 保持旧值，传了 = 覆盖。
+    let kind_i32 = i32::try_from(input.detail_type)
+        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
+    apply_detail_options_on(
+        &tx,
+        id,
+        kind_i32,
+        input.not_include,
+        input.paid,
+        input.due_date_ms,
+    )?;
     // 关系写入用 Option 区分「未修改」与「明确清空」
     if let Some(tags) = input.tag_ids {
         set_detail_tags_on(&tx, id, tags)?;
@@ -5406,7 +5469,8 @@ mod tests {
             1000,
         )
         .unwrap();
-        assert!(update_detail_on(
+        // RP-31：借贷行允许编辑（保存 paid/还款日），不再被白名单拦截
+        update_detail_on(
             &conn,
             loan,
             i64::from(detail_type::BORROW),
@@ -5421,7 +5485,11 @@ mod tests {
             RMB_ID,
             1000,
         )
-        .is_err());
+        .unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn).get(loan).unwrap().detail_type,
+            detail_type::BORROW
+        );
     }
 
     #[test]
@@ -5880,6 +5948,9 @@ mod tests {
             tag_ids: None,
             member_shares: None,
             bx_state: None,
+            not_include: None,
+            paid: None,
+            due_date_ms: None,
         };
         assert!(save_detail_full_on(&conn, input).is_err());
         let n: i64 = conn
@@ -7452,6 +7523,111 @@ mod tests {
         assert!(save_detail_full_on(&conn, input).is_err());
         let d = DetailRepo::new(&conn).get(id).unwrap();
         assert_eq!(d.amount_cents, 1_000, "编辑失败不得留下半更新");
+    }
+
+    #[test]
+    fn save_detail_options_persist_and_patch_semantics() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        // 新建：明确关闭「计入收支」并标记未付款
+        let mut input = save_input(acc, gid, cid);
+        input.not_include = Some(true);
+        input.paid = Some(false);
+        let id = save_detail_full_on(&conn, input).unwrap();
+        let d = get_detail_on(&conn, id).unwrap();
+        assert!(!d.include_in_budget);
+        assert!(!d.paid);
+        assert_eq!(d.due_date_ms, 0);
+
+        // 编辑仅改金额：选项 None = 保持旧值
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.amount_cents = 2_000;
+        save_detail_full_on(&conn, edit).unwrap();
+        let d = get_detail_on(&conn, id).unwrap();
+        assert_eq!(d.amount_cents, 2_000);
+        assert!(
+            !d.include_in_budget,
+            "未修改的 not_include 不得被默认值清空"
+        );
+        assert!(!d.paid, "未修改的 paid 不得被默认值清空");
+
+        // 明确取反
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.amount_cents = 2_000;
+        edit.not_include = Some(false);
+        edit.paid = Some(true);
+        save_detail_full_on(&conn, edit).unwrap();
+        let d = get_detail_on(&conn, id).unwrap();
+        assert!(d.include_in_budget);
+        assert!(d.paid);
+
+        // 借贷：paid + 还款日持久化，Some(0) 明确清除
+        let c_repo = CategoryRepo::new(&conn);
+        let g = c_repo
+            .list_groups(DEFAULT_BOOK_ID, detail_type::BORROW)
+            .unwrap()
+            .first()
+            .unwrap()
+            .clone();
+        let lc = c_repo.list_categories_by_group(g.id).unwrap()[0].clone();
+        let mut loan = save_input(acc, g.id, lc.id);
+        loan.detail_type = i64::from(detail_type::BORROW);
+        loan.paid = Some(false);
+        loan.due_date_ms = Some(1_800_000_000_000);
+        let lid = save_detail_full_on(&conn, loan).unwrap();
+        let d = get_detail_on(&conn, lid).unwrap();
+        assert!(!d.paid);
+        assert_eq!(d.due_date_ms, 1_800_000_000_000);
+
+        let mut clear = save_input(acc, g.id, lc.id);
+        clear.edit_id = lid;
+        clear.detail_type = i64::from(detail_type::BORROW);
+        clear.due_date_ms = Some(0);
+        save_detail_full_on(&conn, clear).unwrap();
+        assert_eq!(get_detail_on(&conn, lid).unwrap().due_date_ms, 0);
+
+        // 类型不适用：支出不能带还款日，转账不能带付款态
+        let mut bad = save_input(acc, gid, cid);
+        bad.due_date_ms = Some(1_234);
+        assert!(save_detail_full_on(&conn, bad).is_err());
+        assert!(
+            apply_detail_options_on(&conn, id, detail_type::TRANSFER, None, Some(true), None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn save_detail_full_edit_preserves_untouched_columns() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let id = save_detail_full_on(&conn, save_input(acc, gid, cid)).unwrap();
+        // 旧 DB 行携带的额外标记（图片/来源/退款/报销/选项/价格列）
+        conn.execute(
+            "UPDATE details SET img_json = '{\"s\":[\"p1\"]}', from_src = 4,
+                 refund_amount_cents = 50, bx_state = 2, not_include = 1,
+                 paid = 0, due_date_ms = 123456, is_pre = 1
+             WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.amount_cents = 2_000;
+        save_detail_full_on(&conn, edit).unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.amount_cents, 2_000);
+        assert_eq!(d.from_src, 4);
+        assert_eq!(d.img_json.as_deref(), Some("{\"s\":[\"p1\"]}"));
+        assert_eq!(d.refund_amount_cents, Some(50));
+        assert_eq!(d.bx_state, 2);
+        assert!(d.not_include);
+        assert_eq!(d.paid, Some(false));
+        assert_eq!(d.due_date_ms, Some(123456));
+        assert!(d.is_pre);
     }
 
     #[test]

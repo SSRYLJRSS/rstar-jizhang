@@ -110,22 +110,13 @@ class _CreatePageState extends State<CreatePage> {
   /// 报销状态是否被用户改过（编辑态未改不回写）。
   bool _bxTouched = false;
 
-  /// 已付款 / 已收款（本地占位：bridge 无对应字段，TODO WP-22）。
+  /// 已付款 / 已收款（落库 `details.paid`；RP-31）。
   bool _paid = true;
 
-  /// 退款金额（0 = 无退款；本地占位，bridge 无入参）。
-  int _refundCents = 0;
-
-  /// 计入收支和预算（本地占位，bridge 无入参）。
+  /// 计入收支和预算（落库 `details.not_include` 取反；RP-31）。
   bool _includeInBudget = true;
 
-  /// 优惠（本地占位，bridge 无入参）。
-  bool _discounted = false;
-
-  /// 转账手续费 / 补贴（本地占位，bridge 无入参）。
-  bool _hasFee = false;
-
-  /// 借贷还款日（本地占位，bridge 无入参）。
+  /// 借贷还款日（落库 `details.due_date_ms`；RP-31）。
   int? _dueDateMs;
 
   @override
@@ -201,6 +192,7 @@ class _CreatePageState extends State<CreatePage> {
     _kind = switch (d.detailType) {
       1 => EntryKind.income,
       2 => EntryKind.transfer,
+      3 => EntryKind.loan,
       _ => EntryKind.expense,
     };
     // 外币行按原币金额回填；基准币行按基准金额（换算口径只在 Rust）
@@ -216,9 +208,8 @@ class _CreatePageState extends State<CreatePage> {
     _remark = d.remark;
     _bxState = d.bxState.clamp(0, 2).toInt();
     _includeInBudget = d.includeInBudget;
-    _refundCents = d.refundCents;
-    _discounted = d.preferentialCents > 0;
-    _hasFee = d.feeCents > 0;
+    _paid = d.paid;
+    _dueDateMs = d.dueDateMs > 0 ? d.dueDateMs : null;
     _selectedShopId = d.shopId > 0 ? d.shopId : null;
     _selectedShopName = d.shopName;
     _selectedTagIds = <int>[for (final id in d.tagIds) id.toInt()];
@@ -693,6 +684,16 @@ class _CreatePageState extends State<CreatePage> {
                 ]
               : null,
           bxState: writeBx ? _bxState : null,
+          // RP-31：选项按补丁语义写入；不适用类型传 null，避免误写。
+          notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
+              ? !_includeInBudget
+              : null,
+          paid: _kind == EntryKind.expense ||
+                  _kind == EntryKind.income ||
+                  _kind == EntryKind.loan
+              ? _paid
+              : null,
+          dueDateMs: _kind == EntryKind.loan ? (_dueDateMs ?? 0) : null,
         ),
       );
       if (!mounted) return;
@@ -1349,24 +1350,11 @@ class _CreatePageState extends State<CreatePage> {
           label: _selectedShopName.isEmpty ? s.noShop : _selectedShopName,
           onTap: _pickShop,
         ),
-      if (_kind == EntryKind.expense)
-        AttrChip(
-          label: _discounted ? s.discountLabel : s.noDiscount,
-          // TODO(WP-22)：优惠金额需 bridge 入参（detail.preferential 已有列）
-          onTap: () => setState(() => _discounted = !_discounted),
-        ),
-      if (_kind == EntryKind.transfer)
-        AttrChip(
-          label: _hasFee ? s.feeLabel : s.noFee,
-          // TODO(WP-22)：手续费/补贴金额需 bridge 入参（detail.fee 已有列）
-          onTap: () => setState(() => _hasFee = !_hasFee),
-        ),
       if (_kind == EntryKind.loan)
         AttrChip(
           label: _dueDateMs == null
               ? s.dueDate
               : '${s.dueDate} ${_monthDay(_dueDateMs!)}',
-          // TODO(WP-22)：还款日需 bridge 字段（v1 detail 表暂无）
           onTap: _pickDueDate,
         ),
       AttrChip(label: _currencyLabel(s), onTap: _pickCurrency),
@@ -1374,51 +1362,43 @@ class _CreatePageState extends State<CreatePage> {
     return AttrChipRow(children: chips);
   }
 
-  /// 属性 chips 第二行：付款态 / 报销态 / 退款 / 计入收支和预算（原地循环，不弹层）。
+  /// 属性 chips 第二行：付款态（支出/收入/借贷）+ 报销态/计入收支（支出/收入）。
+  ///
+  /// 退款/优惠/手续费尚未有金额编辑器与统计口径（RP-31 第二步），release UI 不展示。
   Widget _attrChipRow2(RstarStrings s) {
-    if (_kind == EntryKind.transfer || _kind == EntryKind.loan) {
-      return const SizedBox.shrink();
-    }
-    final paidLabel = _kind == EntryKind.expense
-        ? (_paid ? s.paid : s.unpaid)
-        : (_paid ? s.received : s.notReceived);
+    if (_kind == EntryKind.transfer) return const SizedBox.shrink();
+    final paidLabel = switch (_kind) {
+      EntryKind.loan => (_paid ? s.paid : s.unpaid),
+      EntryKind.income => (_paid ? s.received : s.notReceived),
+      _ => (_paid ? s.paid : s.unpaid),
+    };
     return AttrChipRow(
       children: <Widget>[
         AttrChip(
           label: paidLabel,
-          // TODO(WP-22)：付款/收款态 detail 表无独立列（借旧 UI 语义先做本地切换）
           onTap: () => setState(() => _paid = !_paid),
         ),
-        AttrChip(
-          label: switch (_bxState) {
-            1 => s.bxPending,
-            2 => s.bxDone,
-            _ => s.bxNot,
-          },
-          highlighted: _bxState != 0,
-          // 非报销 → 待报销 → 已报销 → 非报销（落库 setBxState）
-          onTap: () => setState(() {
-            _bxState = (_bxState + 1) % 3;
-            _bxTouched = true;
-          }),
-        ),
-        AttrChip(
-          label: _refundCents > 0
-              ? '${s.refundLabel} ${formatCents(_refundCents)}'
-              : s.noRefund,
-          highlighted: _refundCents > 0,
-          // TODO(WP-22)：退款金额需 bridge 入参；本轮循环设为「全额退款」
-          onTap: () => setState(() {
-            _refundCents = _refundCents > 0 ? 0 : _amount.cents;
-          }),
-        ),
-        AttrChip(
-          label: _includeInBudget
-              ? s.includeInBudgetLabel
-              : s.excludeFromBudget,
-          // TODO(WP-22)：not_include 需 bridge 入参（update_detail 未透传）
-          onTap: () => setState(() => _includeInBudget = !_includeInBudget),
-        ),
+        if (_kind == EntryKind.expense || _kind == EntryKind.income) ...<Widget>[
+          AttrChip(
+            label: switch (_bxState) {
+              1 => s.bxPending,
+              2 => s.bxDone,
+              _ => s.bxNot,
+            },
+            highlighted: _bxState != 0,
+            // 非报销 → 待报销 → 已报销 → 非报销（落库 setBxState）
+            onTap: () => setState(() {
+              _bxState = (_bxState + 1) % 3;
+              _bxTouched = true;
+            }),
+          ),
+          AttrChip(
+            label: _includeInBudget
+                ? s.includeInBudgetLabel
+                : s.excludeFromBudget,
+            onTap: () => setState(() => _includeInBudget = !_includeInBudget),
+          ),
+        ],
       ],
     );
   }

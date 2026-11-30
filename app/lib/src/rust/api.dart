@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `ensure_current_book_writable`, `ensure_rmb_ledger`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `ensure_current_book_writable`, `ensure_rmb_ledger`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
@@ -2228,6 +2228,12 @@ class DetailDto {
   /// 是否计入收支（`details.not_include` 取反）
   final bool includeInBudget;
 
+  /// 已付款/已收款（`details.paid`；NULL 历史行按已付 = true，RP-31）
+  final bool paid;
+
+  /// 还款日（毫秒 UTC；0 = 无，RP-31）
+  final PlatformInt64 dueDateMs;
+
   /// 图片张数（解析 `img_json` 的 `s` 数组；0 = 无图）
   final PlatformInt64 photoCount;
 
@@ -2262,6 +2268,8 @@ class DetailDto {
     required this.refundCents,
     required this.feeCents,
     required this.includeInBudget,
+    required this.paid,
+    required this.dueDateMs,
     required this.photoCount,
     required this.address,
   });
@@ -2295,6 +2303,8 @@ class DetailDto {
       refundCents.hashCode ^
       feeCents.hashCode ^
       includeInBudget.hashCode ^
+      paid.hashCode ^
+      dueDateMs.hashCode ^
       photoCount.hashCode ^
       address.hashCode;
 
@@ -2330,6 +2340,8 @@ class DetailDto {
           refundCents == other.refundCents &&
           feeCents == other.feeCents &&
           includeInBudget == other.includeInBudget &&
+          paid == other.paid &&
+          dueDateMs == other.dueDateMs &&
           photoCount == other.photoCount &&
           address == other.address;
 }
@@ -2386,6 +2398,15 @@ class DetailSaveInput {
   /// 报销状态；`None` = 不修改，`Some(0..=2)` = 覆盖式写入
   final PlatformInt64? bxState;
 
+  /// 是否计入收支；`None` = 不修改，`Some(false)` = 不计入（RP-31）
+  final bool? notInclude;
+
+  /// 已付款/已收款；`None` = 不修改（新建时按已付），`Some(false)` = 未付（RP-31）
+  final bool? paid;
+
+  /// 还款日毫秒 UTC；`None` = 不修改，`Some(0)` = 明确清除（RP-31）
+  final PlatformInt64? dueDateMs;
+
   const DetailSaveInput({
     required this.editId,
     required this.bookId,
@@ -2403,6 +2424,9 @@ class DetailSaveInput {
     this.tagIds,
     this.memberShares,
     this.bxState,
+    this.notInclude,
+    this.paid,
+    this.dueDateMs,
   });
 
   static Future<DetailSaveInput> default_() =>
@@ -2425,7 +2449,10 @@ class DetailSaveInput {
       currencyRateX1000.hashCode ^
       tagIds.hashCode ^
       memberShares.hashCode ^
-      bxState.hashCode;
+      bxState.hashCode ^
+      notInclude.hashCode ^
+      paid.hashCode ^
+      dueDateMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2447,7 +2474,10 @@ class DetailSaveInput {
           currencyRateX1000 == other.currencyRateX1000 &&
           tagIds == other.tagIds &&
           memberShares == other.memberShares &&
-          bxState == other.bxState;
+          bxState == other.bxState &&
+          notInclude == other.notInclude &&
+          paid == other.paid &&
+          dueDateMs == other.dueDateMs;
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。

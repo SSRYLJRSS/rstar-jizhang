@@ -10,7 +10,7 @@ use crate::seed;
 use crate::StorageError;
 
 /// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -47,6 +47,11 @@ fn migrations() -> Vec<String> {
         format!(
             "ALTER TABLE accounts ADD COLUMN opening_balance_cents INTEGER NOT NULL DEFAULT 0;\n{backfill}"
         ),
+        // v3（RP-31）：记一笔选项真实落库。`paid` 可空：NULL = 历史/内部写入视为已付；
+        // `due_date_ms` 可空 = 无还款日。
+        "ALTER TABLE details ADD COLUMN paid INTEGER;\n\
+         ALTER TABLE details ADD COLUMN due_date_ms INTEGER;"
+            .to_string(),
     ]
 }
 
@@ -179,7 +184,7 @@ mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
 
         let (opening, balance): (i64, i64) = conn
             .query_row(
@@ -209,5 +214,50 @@ mod tests {
                 .unwrap(),
             44_000
         );
+    }
+
+    /// RP-31：v2 → v3 新增 paid / due_date_ms；历史行保持 NULL（按已付/无还款日解释）。
+    #[test]
+    fn v2_to_v3_adds_detail_option_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        // 手工跑到 v2（与旧库结构一致）
+        conn.execute_batch(
+            "ALTER TABLE accounts ADD COLUMN opening_balance_cents INTEGER NOT NULL DEFAULT 0;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO books(id, name) VALUES (1, 'b')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, time_ms, amount_cents)
+             VALUES (1, 0, 1000, 500)",
+            [],
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
+        let (paid, due): (Option<bool>, Option<i64>) = conn
+            .query_row(
+                "SELECT paid, due_date_ms FROM details WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(paid, None, "历史行 paid = NULL（按已付解释）");
+        assert_eq!(due, None);
+        // 新列可写
+        conn.execute(
+            "UPDATE details SET paid = 0, due_date_ms = 123 WHERE id = 1",
+            [],
+        )
+        .unwrap();
     }
 }
