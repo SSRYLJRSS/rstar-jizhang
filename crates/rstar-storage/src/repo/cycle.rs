@@ -512,7 +512,212 @@ pub struct CycleRunReport {
 }
 
 /// 单个周期最多补跑的期数上限（防历史大跨度无界循环；超过即停并保持幂等）。
-const MAX_CATCHUP_PER_CYCLE: i32 = 120;
+pub const MAX_CATCHUP_PER_CYCLE: i32 = 120;
+
+/// 宿主展开的一周期待写序列（RP-05）：Flutter 用本地日历算好 occurrence，
+/// Rust 只校验与落库，不猜时区。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CycleSchedule {
+    /// 周期账单 id
+    pub cycle_id: i64,
+    /// 本次要生成的计划发生时间（毫秒 UTC，严格递增、首个必须等于持久化 next_at）
+    pub occurrences: Vec<i64>,
+    /// 本批最后一条之后的下一次计划时间（由宿主按同一日历规则推进）
+    pub next_after_ms: i64,
+}
+
+/// 校验宿主提交的 occurrence 序列（不写库）。
+fn validate_schedule(c: &Cycle, schedule: &CycleSchedule, now_ms: i64) -> Result<(), StorageError> {
+    if c.is_pause || c.disabled || c.error {
+        return Err(StorageError::Invalid(format!(
+            "周期 {} 已暂停/停用/出错，不能执行",
+            c.id
+        )));
+    }
+    let Some(start) = c.start_ms else {
+        return Err(StorageError::Invalid(format!("周期 {} 缺少开始时间", c.id)));
+    };
+    let Some(next) = c.next_create_ms else {
+        return Err(StorageError::Invalid(format!("周期 {} 缺少 next_at", c.id)));
+    };
+    if schedule.occurrences.is_empty() {
+        return Err(StorageError::Invalid("occurrence 序列不能为空".into()));
+    }
+    if schedule.occurrences.len() > MAX_CATCHUP_PER_CYCLE as usize {
+        return Err(StorageError::Invalid(format!(
+            "单次补跑最多 {} 期（收到 {}）",
+            MAX_CATCHUP_PER_CYCLE,
+            schedule.occurrences.len()
+        )));
+    }
+    if schedule.occurrences[0] != next {
+        return Err(StorageError::Invalid(format!(
+            "周期 {} 首个 occurrence 与持久化 next_at 不一致（{} != {next}）",
+            c.id, schedule.occurrences[0]
+        )));
+    }
+    let mut prev = i64::MIN;
+    for (i, &t) in schedule.occurrences.iter().enumerate() {
+        if t <= prev {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 的 occurrence 必须严格递增（{t} 在 {prev} 之后）",
+                c.id
+            )));
+        }
+        if t < start {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 的 occurrence {t} 早于开始时间 {start}",
+                c.id
+            )));
+        }
+        if t > now_ms {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 的 occurrence {t} 晚于当前时间 {now_ms}",
+                c.id
+            )));
+        }
+        if c.end_mode == END_DATE {
+            if let Some(end) = c.end_ms {
+                if t > end {
+                    return Err(StorageError::Invalid(format!(
+                        "周期 {} 的 occurrence {t} 超过结束时间 {end}",
+                        c.id
+                    )));
+                }
+            }
+        }
+        if c.end_mode == END_COUNT && c.add_count + i as i32 >= c.execute_count {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 的 occurrence 超过期数上限 {}",
+                c.id, c.execute_count
+            )));
+        }
+        prev = t;
+    }
+    if schedule.next_after_ms <= prev {
+        return Err(StorageError::Invalid(format!(
+            "周期 {} 的 next_after_ms 必须晚于最后一条 occurrence",
+            c.id
+        )));
+    }
+    Ok(())
+}
+
+/// 按宿主提供的本地日历序列补跑（RP-05）。
+///
+/// 与 [`run_due_cycles`] 的区别：月/季/年推进与 DST 由 Flutter 负责；本函数只做
+/// 一致性校验（首个 = 旧 next_at、严格递增、≤ now、结束条件、≤120 期）并在
+/// **一个事务**内写入明细、推进 next_at、重算余额。任一校验/写入失败整体回滚。
+pub fn run_cycles_with_schedule(
+    conn: &Connection,
+    schedules: &[CycleSchedule],
+    now_ms: i64,
+) -> Result<CycleRunReport, StorageError> {
+    use std::collections::HashSet;
+
+    use crate::repo::account::AccountRepo;
+    use crate::repo::book::BookRepo;
+    use crate::repo::detail::{Detail, DetailRepo};
+    use rstar_core::detail_type;
+    use rstar_core::source;
+
+    let mut report = CycleRunReport::default();
+    if schedules.is_empty() {
+        return Ok(report);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let repo = CycleRepo::new(&tx);
+    let b_repo = BookRepo::new(&tx);
+    let d_repo = DetailRepo::new(&tx);
+    let mut seen = HashSet::new();
+    let mut touched_accounts: Vec<i64> = Vec::new();
+
+    // 先校验全部计划，再写：避免前几个周期已插入、后面才发现伪造序列。
+    let mut prepared: Vec<Option<(Cycle, CycleTemplate, i64, i64)>> = Vec::new();
+    for schedule in schedules {
+        if !seen.insert(schedule.cycle_id) {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 在计划中重复出现",
+                schedule.cycle_id
+            )));
+        }
+        let c = repo.get(schedule.cycle_id)?;
+        if c.deleted {
+            return Err(StorageError::Invalid(format!(
+                "周期 {} 已删除",
+                schedule.cycle_id
+            )));
+        }
+        let Some(tmpl) = c.data_json.as_deref().and_then(parse_template) else {
+            report.skipped_import += 1;
+            prepared.push(None);
+            continue;
+        };
+        if c.amount_cents <= 0 {
+            report.skipped_import += 1;
+            prepared.push(None);
+            continue;
+        }
+        if c.detail_type != detail_type::EXPENSE && c.detail_type != detail_type::INCOME {
+            report.skipped_import += 1;
+            prepared.push(None);
+            continue;
+        }
+        let Some(account_id) = c.account_id else {
+            report.skipped_import += 1;
+            prepared.push(None);
+            continue;
+        };
+        let book = b_repo.get(c.book_id)?;
+        // RP-04 止血：非人民币账本不自动补写（与旧引擎同口径）。
+        if book.currency_id != crate::seed::RMB_ID {
+            report.skipped_import += 1;
+            prepared.push(None);
+            continue;
+        }
+        validate_schedule(&c, schedule, now_ms)?;
+        prepared.push(Some((c, tmpl, account_id, book.currency_id)));
+    }
+
+    for (schedule, item) in schedules.iter().zip(prepared) {
+        let Some((c, tmpl, account_id, currency_id)) = item else {
+            continue;
+        };
+        for &occurrence in &schedule.occurrences {
+            d_repo.insert(&Detail {
+                book_id: c.book_id,
+                detail_type: c.detail_type,
+                from_src: source::CYCLE,
+                time_ms: occurrence,
+                amount_cents: c.amount_cents,
+                currency_id,
+                currency_rate_x1000: 1000,
+                group_id: tmpl.group_id,
+                category_id: tmpl.category_id,
+                account_id: Some(account_id),
+                remark: tmpl.remark.clone(),
+                last_update_ms: now_ms,
+                cycle_id: Some(c.id),
+                ..Default::default()
+            })?;
+            report.generated += 1;
+        }
+        if !touched_accounts.contains(&account_id) {
+            touched_accounts.push(account_id);
+        }
+        let mut upd = c.clone();
+        upd.next_create_ms = Some(schedule.next_after_ms);
+        upd.add_count += i32::try_from(schedule.occurrences.len()).unwrap_or(i32::MAX);
+        repo.update(&upd)?;
+    }
+    // 余额重算失败 → 整体回滚（不留「已插明细但余额未更新」的半状态）。
+    let a_repo = AccountRepo::new(&tx);
+    for id in touched_accounts {
+        a_repo.recalc_balance(id)?;
+    }
+    tx.commit()?;
+    Ok(report)
+}
 
 /// 启动/进首页补跑：扫描全部未删周期账单，到期的按模板生成明细（from=CYCLE=3），
 /// 推进 next_create_ms；同一事务提交，同一 next_time 幂等（不重复生成）。
@@ -906,6 +1111,235 @@ mod tests {
         // 幂等：重跑无新增
         let r2 = run_due_cycles(&conn, now).unwrap();
         assert_eq!(r2.generated, 0);
+    }
+
+    #[test]
+    fn schedule_catchup_writes_occurrences_and_persists_next() {
+        let conn = seeded_conn();
+        let start = t0();
+        let id = monthly_cycle(&conn, start);
+        let second = days_from_civil(2026, 12, 15) * DAY_MS + 8 * 3_600_000;
+        let next_after = days_from_civil(2027, 1, 15) * DAY_MS + 8 * 3_600_000;
+        let r = run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start, second],
+                next_after_ms: next_after,
+            }],
+            days_from_civil(2027, 1, 20) * DAY_MS,
+        )
+        .unwrap();
+        assert_eq!(r.generated, 2);
+        let c = CycleRepo::new(&conn).get(id).unwrap();
+        assert_eq!(c.next_create_ms, Some(next_after));
+        assert_eq!(c.add_count, 2);
+        let details = DetailRepo::new(&conn)
+            .list_by_range(BOOK, start, next_after)
+            .unwrap();
+        assert_eq!(details.len(), 2);
+        assert_eq!(details[0].time_ms, second);
+        assert_eq!(details[1].time_ms, start);
+        assert_eq!(details[0].amount_cents, 500);
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(DEFAULT_ACCOUNT_ID)
+                .unwrap()
+                .balance_cents,
+            -1000
+        );
+    }
+
+    #[test]
+    fn schedule_rejects_first_mismatch_and_writes_nothing() {
+        let conn = seeded_conn();
+        let start = t0();
+        let id = monthly_cycle(&conn, start);
+        let err = run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start + 1],
+                next_after_ms: start + DAY_MS,
+            }],
+            start + DAY_MS,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("next_at"), "{err}");
+        let c = CycleRepo::new(&conn).get(id).unwrap();
+        assert_eq!(c.next_create_ms, Some(start));
+        assert_eq!(c.add_count, 0);
+        assert!(DetailRepo::new(&conn)
+            .list_by_range(BOOK, start - DAY_MS, start + DAY_MS)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn schedule_rejects_non_increasing_and_too_many() {
+        let conn = seeded_conn();
+        let start = t0();
+        let id = monthly_cycle(&conn, start);
+        // 非严格递增
+        assert!(run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start, start],
+                next_after_ms: start + DAY_MS,
+            }],
+            start + DAY_MS,
+        )
+        .is_err());
+        // 超过 120 期
+        let many: Vec<i64> = (0..=MAX_CATCHUP_PER_CYCLE as i64)
+            .map(|i| start + i * DAY_MS)
+            .collect();
+        let err = run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: many,
+                next_after_ms: start + 200 * DAY_MS,
+            }],
+            start + 200 * DAY_MS,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("最多"), "{err}");
+    }
+
+    #[test]
+    fn schedule_respects_end_count_and_end_date() {
+        let conn = seeded_conn();
+        let start = t0();
+        let repo = CycleRepo::new(&conn);
+        let id = repo
+            .insert(&Cycle {
+                book_id: BOOK,
+                account_id: Some(DEFAULT_ACCOUNT_ID),
+                amount_cents: 500,
+                data_json: Some(encode_template(&CycleTemplate {
+                    v: 1,
+                    name: "x".into(),
+                    period: PERIOD_DAY,
+                    ..Default::default()
+                })),
+                start_ms: Some(start),
+                next_create_ms: Some(start),
+                detail_type: detail_type::EXPENSE,
+                end_mode: END_COUNT,
+                execute_count: 2,
+                add_count: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        // add_count=1、上限 2 → 只能再生成 1 期；传 2 期应拒绝且不写
+        assert!(run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start, start + DAY_MS],
+                next_after_ms: start + 2 * DAY_MS,
+            }],
+            start + 2 * DAY_MS,
+        )
+        .is_err());
+        assert!(DetailRepo::new(&conn)
+            .list_by_range(BOOK, start - DAY_MS, start + 3 * DAY_MS)
+            .unwrap()
+            .is_empty());
+
+        // 到期日模式：超过 end_ms 的 occurrence 拒绝
+        let id2 = repo
+            .insert(&Cycle {
+                book_id: BOOK,
+                account_id: Some(DEFAULT_ACCOUNT_ID),
+                amount_cents: 500,
+                data_json: Some(encode_template(&CycleTemplate {
+                    v: 1,
+                    name: "y".into(),
+                    period: PERIOD_DAY,
+                    ..Default::default()
+                })),
+                start_ms: Some(start),
+                next_create_ms: Some(start),
+                detail_type: detail_type::EXPENSE,
+                end_mode: END_DATE,
+                end_ms: Some(start),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id2,
+                occurrences: vec![start, start + DAY_MS],
+                next_after_ms: start + 2 * DAY_MS,
+            }],
+            start + 2 * DAY_MS,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn schedule_write_failure_rolls_back_details_and_next() {
+        let conn = seeded_conn();
+        let start = t0();
+        let id = monthly_cycle(&conn, start);
+        // 第二笔 CYCLE 明细插入时失败：第一笔也必须随事务回滚
+        conn.execute_batch(
+            "CREATE TRIGGER rp05_boom BEFORE INSERT ON details
+             WHEN NEW.from_src = 3 AND (SELECT COUNT(*) FROM details WHERE from_src = 3) >= 1
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let second = days_from_civil(2026, 12, 15) * DAY_MS + 8 * 3_600_000;
+        assert!(run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start, second],
+                next_after_ms: days_from_civil(2027, 1, 15) * DAY_MS + 8 * 3_600_000,
+            }],
+            days_from_civil(2027, 1, 20) * DAY_MS,
+        )
+        .is_err());
+        let c = CycleRepo::new(&conn).get(id).unwrap();
+        assert_eq!(c.next_create_ms, Some(start), "失败不得推进 next_at");
+        assert_eq!(c.add_count, 0);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "失败必须回滚已插入明细");
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(DEFAULT_ACCOUNT_ID)
+                .unwrap()
+                .balance_cents,
+            0
+        );
+    }
+
+    #[test]
+    fn schedule_rejects_paused_cycle() {
+        let conn = seeded_conn();
+        let start = t0();
+        let id = monthly_cycle(&conn, start);
+        let mut c = CycleRepo::new(&conn).get(id).unwrap();
+        c.is_pause = true;
+        CycleRepo::new(&conn).update(&c).unwrap();
+        assert!(run_cycles_with_schedule(
+            &conn,
+            &[CycleSchedule {
+                cycle_id: id,
+                occurrences: vec![start],
+                next_after_ms: start + DAY_MS,
+            }],
+            start + DAY_MS,
+        )
+        .is_err());
     }
 
     #[test]

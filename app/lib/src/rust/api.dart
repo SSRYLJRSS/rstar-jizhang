@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `ensure_current_book_writable`, `ensure_rmb_ledger`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
@@ -651,6 +651,19 @@ Future<void> softDeleteCycle({required PlatformInt64 id}) =>
 /// 引擎在事务内「插账单 + 推进 next + 计数」，中断整体回滚。
 Future<CycleRunReportDto> runDueCycles({required PlatformInt64 nowMs}) =>
     RustLib.instance.api.crateApiRunDueCycles(nowMs: nowMs);
+
+/// 按宿主提供的本地日历序列补跑周期（RP-05；替代 Flutter 侧 `run_due_cycles`）。
+///
+/// Rust 不猜时区：月/季/年/DST 的推进由 Dart `DateTime` 完成；这里只校验
+/// 序列与持久化 `next_at` 一致、严格递增、不超过 120 期、符合结束条件，
+/// 然后在单事务内写入并推进，失败整体回滚。
+Future<CycleRunReportDto> runCyclesWithSchedule({
+  required List<CycleScheduleDto> items,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiRunCyclesWithSchedule(
+  items: items,
+  nowMs: nowMs,
+);
 
 /// 待报销列表（仅支出 + `bx_state=1` + 未删；合计在 Rust 侧求和）。
 Future<ReimbursePageDto> listWaitReimburse({required PlatformInt64 bookId}) =>
@@ -1892,6 +1905,9 @@ class CycleRowDto {
   /// 首次执行时间（毫秒 UTC；0 = 无）
   final PlatformInt64 startMs;
 
+  /// 结束时间（毫秒 UTC；0 = 无；RP-05 宿主席位计算用）
+  final PlatformInt64 endMs;
+
   /// 是否暂停（UI 启用 Switch 取反；`is_pause` 反转口径同旧 UI）
   final bool isPause;
 
@@ -1928,6 +1944,7 @@ class CycleRowDto {
     required this.num,
     required this.nextCreateMs,
     required this.startMs,
+    required this.endMs,
     required this.isPause,
     required this.imported,
     required this.accountId,
@@ -1949,6 +1966,7 @@ class CycleRowDto {
       num.hashCode ^
       nextCreateMs.hashCode ^
       startMs.hashCode ^
+      endMs.hashCode ^
       isPause.hashCode ^
       imported.hashCode ^
       accountId.hashCode ^
@@ -1972,6 +1990,7 @@ class CycleRowDto {
           num == other.num &&
           nextCreateMs == other.nextCreateMs &&
           startMs == other.startMs &&
+          endMs == other.endMs &&
           isPause == other.isPause &&
           imported == other.imported &&
           accountId == other.accountId &&
@@ -2006,6 +2025,37 @@ class CycleRunReportDto {
           runtimeType == other.runtimeType &&
           generated == other.generated &&
           skippedImport == other.skippedImport;
+}
+
+/// 宿主展开的周期计划（RP-05）：Flutter 用本地日历算好 occurrence，Rust 校验后落库。
+class CycleScheduleDto {
+  /// 周期账单 id
+  final PlatformInt64 cycleId;
+
+  /// 本批计划发生时间（毫秒 UTC；首个必须等于持久化 next_at，严格递增）
+  final Int64List occurrenceMs;
+
+  /// 本批之后的下一次计划时间（毫秒 UTC）
+  final PlatformInt64 nextAfterMs;
+
+  const CycleScheduleDto({
+    required this.cycleId,
+    required this.occurrenceMs,
+    required this.nextAfterMs,
+  });
+
+  @override
+  int get hashCode =>
+      cycleId.hashCode ^ occurrenceMs.hashCode ^ nextAfterMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CycleScheduleDto &&
+          runtimeType == other.runtimeType &&
+          cycleId == other.cycleId &&
+          occurrenceMs == other.occurrenceMs &&
+          nextAfterMs == other.nextAfterMs;
 }
 
 /// 周期账单页数据（列表 + 表单账户缓存；分类缓存由 Dart 按收支类型调 list_groups 取）。

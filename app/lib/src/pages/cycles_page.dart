@@ -4,7 +4,7 @@
 // （顶栏「周期记账」+ 全部/周期/分期分档 + 空态「暂无任务」+ 右下「＋ 创建任务」）。
 //
 // 保留的原功能（bridge 调用与业务口径一律不变）：
-// - 进页 / 保存后 `run_due_cycles(now)` 补跑到期任务（幂等由 storage 引擎保证）；
+// - 进页 / 保存后先按本地日历展开到期序列，再交 Rust 校验/落库（RP-05）；
 // - `list_cycles` 取任务（模板不可解析或金额 ≤ 0 → `imported` 行只读并标注「导入历史，需重建」）；
 // - 启用开关 `set_cycle_enabled`（is_pause 取反）、编辑 `update_cycle`、软删 `soft_delete_cycle`；
 // - 新建字段：名称 / 收支类型 / 每期金额（自绘键盘）/ 周期 / 首次执行 / 账户 / 分类 / 备注；
@@ -16,9 +16,12 @@
 // - 周期无「转账」类型（bridge `insert_cycle` 只支持 0 支出 / 1 收入，同旧 UI）。
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
+import '../cycles.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
@@ -68,7 +71,10 @@ class _CyclesPageState extends State<CyclesPage> {
     try {
       final info = await ensureDb();
       if (runDue) {
-        await runDueCycles(nowMs: DateTime.now().millisecondsSinceEpoch);
+        // RP-05：先用本地日历把到期序列展开，再交 Rust 校验/落库；
+        // 时区/DST 只在这一层计算，Rust 不再猜日历。
+        final before = await listCycles(bookId: info.bookId);
+        await _runDueSchedule(before.rows);
       }
       final page = await listCycles(bookId: info.bookId);
       if (!mounted) return;
@@ -82,6 +88,52 @@ class _CyclesPageState extends State<CyclesPage> {
         _error = e.toString();
         _page = null;
       });
+    }
+  }
+
+  /// 展开并提交到期序列；生成失败不阻断列表展示（下次进页会继续追赶）。
+  Future<void> _runDueSchedule(List<CycleRowDto> rows) async {
+    final now = DateTime.now();
+    final plans = <CycleScheduleDto>[];
+    for (final row in rows) {
+      if (row.imported ||
+          row.period < 0 ||
+          row.isPause ||
+          row.nextCreateMs <= 0) {
+        continue;
+      }
+      final occurrences = planCycleOccurrences(
+        nextMs: row.nextCreateMs.toInt(),
+        startMs: row.startMs.toInt(),
+        endMs: row.endMs.toInt(),
+        endMode: row.endMode.toInt(),
+        addCount: row.addCount.toInt(),
+        executeCount: row.executeCount.toInt(),
+        period: row.period.toInt(),
+        num: row.num.toInt(),
+        now: now,
+      );
+      if (occurrences.isEmpty) continue;
+      plans.add(
+        CycleScheduleDto(
+          cycleId: row.id,
+          occurrenceMs: Int64List.fromList(occurrences),
+          nextAfterMs: nextAfterLastOccurrence(
+            occurrences.last,
+            row.period.toInt(),
+            row.num.toInt(),
+          ),
+        ),
+      );
+    }
+    if (plans.isEmpty) return;
+    try {
+      await runCyclesWithSchedule(
+        items: plans,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+    } catch (e) {
+      debugPrint('[cycles] schedule failed: $e');
     }
   }
 

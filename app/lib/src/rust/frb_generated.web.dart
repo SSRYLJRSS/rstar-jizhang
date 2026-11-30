@@ -105,6 +105,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CycleRunReportDto dco_decode_cycle_run_report_dto(dynamic raw);
 
   @protected
+  CycleScheduleDto dco_decode_cycle_schedule_dto(dynamic raw);
+
+  @protected
   CyclesPageDto dco_decode_cycles_page_dto(dynamic raw);
 
   @protected
@@ -168,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CycleRowDto> dco_decode_list_cycle_row_dto(dynamic raw);
+
+  @protected
+  List<CycleScheduleDto> dco_decode_list_cycle_schedule_dto(dynamic raw);
 
   @protected
   List<DayGroupDto> dco_decode_list_day_group_dto(dynamic raw);
@@ -339,6 +345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CycleScheduleDto sse_decode_cycle_schedule_dto(SseDeserializer deserializer);
+
+  @protected
   CyclesPageDto sse_decode_cycles_page_dto(SseDeserializer deserializer);
 
   @protected
@@ -414,6 +423,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CycleRowDto> sse_decode_list_cycle_row_dto(SseDeserializer deserializer);
+
+  @protected
+  List<CycleScheduleDto> sse_decode_list_cycle_schedule_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DayGroupDto> sse_decode_list_day_group_dto(SseDeserializer deserializer);
@@ -619,6 +633,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_cycle_schedule_dto(
+    CycleScheduleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_cycles_page_dto(CyclesPageDto self, SseSerializer serializer);
 
   @protected
@@ -720,6 +740,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_cycle_row_dto(
     List<CycleRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_cycle_schedule_dto(
+    List<CycleScheduleDto> self,
     SseSerializer serializer,
   );
 

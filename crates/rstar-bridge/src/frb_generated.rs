@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 68089006;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1126648110;
 
 // Section: executor
 
@@ -2599,6 +2599,40 @@ fn wire__crate__api__restore_recycle_impl(
         },
     )
 }
+fn wire__crate__api__run_cycles_with_schedule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "run_cycles_with_schedule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_items = <Vec<crate::api::CycleScheduleDto>>::sse_decode(&mut deserializer);
+            let api_now_ms = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::run_cycles_with_schedule(api_items, api_now_ms)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__run_due_cycles_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4143,6 +4177,7 @@ impl SseDecode for crate::api::CycleRowDto {
         let mut var_num = <i64>::sse_decode(deserializer);
         let mut var_nextCreateMs = <i64>::sse_decode(deserializer);
         let mut var_startMs = <i64>::sse_decode(deserializer);
+        let mut var_endMs = <i64>::sse_decode(deserializer);
         let mut var_isPause = <bool>::sse_decode(deserializer);
         let mut var_imported = <bool>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
@@ -4161,6 +4196,7 @@ impl SseDecode for crate::api::CycleRowDto {
             num: var_num,
             next_create_ms: var_nextCreateMs,
             start_ms: var_startMs,
+            end_ms: var_endMs,
             is_pause: var_isPause,
             imported: var_imported,
             account_id: var_accountId,
@@ -4182,6 +4218,20 @@ impl SseDecode for crate::api::CycleRunReportDto {
         return crate::api::CycleRunReportDto {
             generated: var_generated,
             skipped_import: var_skippedImport,
+        };
+    }
+}
+
+impl SseDecode for crate::api::CycleScheduleDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_cycleId = <i64>::sse_decode(deserializer);
+        let mut var_occurrenceMs = <Vec<i64>>::sse_decode(deserializer);
+        let mut var_nextAfterMs = <i64>::sse_decode(deserializer);
+        return crate::api::CycleScheduleDto {
+            cycle_id: var_cycleId,
+            occurrence_ms: var_occurrenceMs,
+            next_after_ms: var_nextAfterMs,
         };
     }
 }
@@ -4533,6 +4583,18 @@ impl SseDecode for Vec<crate::api::CycleRowDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::CycleRowDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::CycleScheduleDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::CycleScheduleDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -5015,38 +5077,39 @@ fn pde_ffi_dispatcher_primary_impl(
         67 => wire__crate__api__rename_group_impl(port, ptr, rust_vec_len, data_len),
         68 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
         69 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__run_cycles_with_schedule_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5467,6 +5530,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CycleRowDto {
             self.num.into_into_dart().into_dart(),
             self.next_create_ms.into_into_dart().into_dart(),
             self.start_ms.into_into_dart().into_dart(),
+            self.end_ms.into_into_dart().into_dart(),
             self.is_pause.into_into_dart().into_dart(),
             self.imported.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
@@ -5501,6 +5565,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CycleRunReportDto>
     for crate::api::CycleRunReportDto
 {
     fn into_into_dart(self) -> crate::api::CycleRunReportDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CycleScheduleDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.cycle_id.into_into_dart().into_dart(),
+            self.occurrence_ms.into_into_dart().into_dart(),
+            self.next_after_ms.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CycleScheduleDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CycleScheduleDto>
+    for crate::api::CycleScheduleDto
+{
+    fn into_into_dart(self) -> crate::api::CycleScheduleDto {
         self
     }
 }
@@ -6113,6 +6196,7 @@ impl SseEncode for crate::api::CycleRowDto {
         <i64>::sse_encode(self.num, serializer);
         <i64>::sse_encode(self.next_create_ms, serializer);
         <i64>::sse_encode(self.start_ms, serializer);
+        <i64>::sse_encode(self.end_ms, serializer);
         <bool>::sse_encode(self.is_pause, serializer);
         <bool>::sse_encode(self.imported, serializer);
         <i64>::sse_encode(self.account_id, serializer);
@@ -6130,6 +6214,15 @@ impl SseEncode for crate::api::CycleRunReportDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i64>::sse_encode(self.generated, serializer);
         <i64>::sse_encode(self.skipped_import, serializer);
+    }
+}
+
+impl SseEncode for crate::api::CycleScheduleDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.cycle_id, serializer);
+        <Vec<i64>>::sse_encode(self.occurrence_ms, serializer);
+        <i64>::sse_encode(self.next_after_ms, serializer);
     }
 }
 
@@ -6376,6 +6469,16 @@ impl SseEncode for Vec<crate::api::CycleRowDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::CycleRowDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::CycleScheduleDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::CycleScheduleDto>::sse_encode(item, serializer);
         }
     }
 }

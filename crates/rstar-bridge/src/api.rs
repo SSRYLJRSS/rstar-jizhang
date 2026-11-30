@@ -18,8 +18,9 @@ use std::sync::Mutex;
 
 use rstar_core::{detail_type, source};
 use rstar_storage::repo::cycle::{
-    encode_template, parse_template, run_due_cycles as run_due_cycles_engine, CycleTemplate,
-    END_NEVER, PERIOD_CUSTOM, PERIOD_DAY,
+    encode_template, parse_template, run_cycles_with_schedule as run_schedule_engine,
+    run_due_cycles as run_due_cycles_engine, CycleSchedule, CycleTemplate, END_NEVER,
+    PERIOD_CUSTOM, PERIOD_DAY,
 };
 use rstar_storage::repo::{
     Account, AccountRepo, Book, BookRepo, Budget, BudgetRepo, Category, CategoryGroup,
@@ -3128,6 +3129,8 @@ pub struct CycleRowDto {
     pub next_create_ms: i64,
     /// 首次执行时间（毫秒 UTC；0 = 无）
     pub start_ms: i64,
+    /// 结束时间（毫秒 UTC；0 = 无；RP-05 宿主席位计算用）
+    pub end_ms: i64,
     /// 是否暂停（UI 启用 Switch 取反；`is_pause` 反转口径同旧 UI）
     pub is_pause: bool,
     /// 是否导入历史（模板不可解析或金额 ≤ 0；UI 标注「需重建」且禁编辑）
@@ -3189,6 +3192,7 @@ fn cycle_row_of(c: Cycle) -> CycleRowDto {
         num: i64::from(c.num),
         next_create_ms: c.next_create_ms.unwrap_or(0),
         start_ms: c.start_ms.unwrap_or(0),
+        end_ms: c.end_ms.unwrap_or(0),
         is_pause: c.is_pause,
         imported,
         account_id: c.account_id.unwrap_or(0),
@@ -3473,6 +3477,43 @@ fn run_due_cycles_on(conn: &Connection, now_ms: i64) -> Result<CycleRunReportDto
     Ok(CycleRunReportDto {
         generated: r.generated,
         skipped_import: r.skipped_import,
+    })
+}
+
+/// 宿主展开的周期计划（RP-05）：Flutter 用本地日历算好 occurrence，Rust 校验后落库。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CycleScheduleDto {
+    /// 周期账单 id
+    pub cycle_id: i64,
+    /// 本批计划发生时间（毫秒 UTC；首个必须等于持久化 next_at，严格递增）
+    pub occurrence_ms: Vec<i64>,
+    /// 本批之后的下一次计划时间（毫秒 UTC）
+    pub next_after_ms: i64,
+}
+
+/// 按宿主提供的本地日历序列补跑周期（RP-05；替代 Flutter 侧 `run_due_cycles`）。
+///
+/// Rust 不猜时区：月/季/年/DST 的推进由 Dart `DateTime` 完成；这里只校验
+/// 序列与持久化 `next_at` 一致、严格递增、不超过 120 期、符合结束条件，
+/// 然后在单事务内写入并推进，失败整体回滚。
+pub fn run_cycles_with_schedule(
+    items: Vec<CycleScheduleDto>,
+    now_ms: i64,
+) -> Result<CycleRunReportDto, BridgeError> {
+    let schedules: Vec<CycleSchedule> = items
+        .into_iter()
+        .map(|i| CycleSchedule {
+            cycle_id: i.cycle_id,
+            occurrences: i.occurrence_ms,
+            next_after_ms: i.next_after_ms,
+        })
+        .collect();
+    with_conn(|conn| {
+        let r = run_schedule_engine(conn, &schedules, now_ms)?;
+        Ok(CycleRunReportDto {
+            generated: r.generated,
+            skipped_import: r.skipped_import,
+        })
     })
 }
 
