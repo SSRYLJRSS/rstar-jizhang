@@ -1,0 +1,22 @@
+[package]
+name = "xtask"
+description = "rstar-rs 构建流水线（ndk/aapt2/d8/zip/apksigner 一条龙，WP-04；ObjectBox 导入 WP-02）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+zip = { version = "7", default-features = false, features = ["deflate"] }
+# WP-02：import 子命令参数解析（ADR-0010）
+clap.workspace = true
+rstar-storage = { workspace = true, features = ["host-import"] }
+
+# xtask 是构建工具：允许 println（AGENTS.md §2 约定的例外）
+[lints.clippy]
+print_stdout = "allow"

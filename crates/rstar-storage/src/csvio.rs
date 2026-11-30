@@ -1,0 +1,1032 @@
+//! CSV 导出/导入（WP-10a）：列格式对齐原 App 导入模板
+//! （`reference/decoded/import.csv` 表头，见 docs/research/app-data-model.md 数据模型调研）。
+//!
+//! 14 列：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家`。
+//! - 导出：账本全部未删明细 → UTF-8 BOM + 表头 + 数据行（Excel 友好，`\r\n` 行尾）；
+//! - 导入：找到表头行后逐行解析 → `from=IMPORT(4)` 入库 → 涉及账户余额重算；
+//!   异常行（类型/日期/金额/账户不合法）整行跳过并计数，不中断导入；
+//! - 金额严格 i64 分 ↔ 十进制文本（至多 2 位小数），时间 i64 毫秒 UTC ↔
+//!   本地 `YYYY-MM-DD HH:MM:SS`（ADR-8，`utc_offset_ms` 由调用方传入）。
+//!
+//! 注（沿 seed.rs 先例）：本模块的中文字符串常量是**数据交换格式**（必须与原 App
+//! 模板逐字一致才能互导），不是 UI 文案；UI 文案归 `rstar-core::i18n`。
+//!
+//! 与原 App 的已知偏差（简单优先）：导入遇到不存在的小类不自动创建（留空分类）；
+//! 图片/角色/标签三列不参与导出与导入（模板列保留为空）；导入无指纹级去重。
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::Connection;
+
+use rstar_core::detail_type;
+use rstar_core::source;
+
+use crate::repo::account::AccountRepo;
+use crate::repo::book::BookRepo;
+use crate::repo::category::CategoryRepo;
+use crate::repo::currency::CurrencyRepo;
+use crate::repo::detail::{Detail, DetailRepo};
+use crate::seed;
+use crate::timeutil::{civil_from_days, days_from_civil, days_in_month, DAY_MS};
+use crate::StorageError;
+
+/// CSV 表头（对齐原 App `import.csv` 模板数据区首行）。
+pub const HEADER: &str = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家";
+
+/// UTF-8 BOM（Excel 中文兼容，WP-10a 要求）。
+const BOM: char = '\u{FEFF}';
+
+/// 数据行行尾（Excel 友好）。
+const LINE_END: &str = "\r\n";
+
+/// 一小时毫秒数。
+const HOUR_MS: i64 = 3_600_000;
+/// 一分钟毫秒数。
+const MIN_MS: i64 = 60_000;
+/// 一秒毫秒数。
+const SEC_MS: i64 = 1_000;
+
+// ---------- 导出 ----------
+
+/// 导出某账本全部未删明细为 CSV 文本（含 BOM 与表头，返回明细行数）。
+pub fn export_book_to_string(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+) -> Result<(String, usize), StorageError> {
+    let rows = query_export_rows(conn, book_id)?;
+    let mut out = String::from(BOM);
+    out.push_str(HEADER);
+    out.push_str(LINE_END);
+    for r in &rows {
+        out.push_str(&build_row(r, utc_offset_ms));
+        out.push_str(LINE_END);
+    }
+    Ok((out, rows.len()))
+}
+
+/// 导出到文件（UTF-8 带 BOM；返回明细行数）。
+pub fn export_book_to_path(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+) -> Result<usize, StorageError> {
+    let (content, n) = export_book_to_string(conn, book_id, utc_offset_ms)?;
+    std::fs::write(path, content)?;
+    Ok(n)
+}
+
+/// 按时间区间导出到文件（`start_ms`/`end_ms` 传 0 = 不限；返回明细行数）。
+pub fn export_book_range_to_path(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+) -> Result<(usize, i64), StorageError> {
+    let start = (start_ms > 0).then_some(start_ms);
+    let end = (end_ms > 0).then_some(end_ms);
+    let rows = query_export_rows_range(conn, book_id, start, end)?;
+    let mut out = String::from(BOM);
+    out.push_str(HEADER);
+    out.push_str(LINE_END);
+    let mut sum = 0i64;
+    for r in &rows {
+        sum += r.amount_cents;
+        out.push_str(&build_row(r, utc_offset_ms));
+        out.push_str(LINE_END);
+    }
+    std::fs::write(path, out)?;
+    Ok((rows.len(), sum))
+}
+
+/// 导出行数据（明细 + JOIN 出的名称快照）。
+struct ExportRow {
+    /// 账单类型
+    detail_type: i32,
+    /// 发生时间（毫秒 UTC）
+    time_ms: i64,
+    /// 基准币金额（分）
+    amount_cents: i64,
+    /// 报销状态（0无/1等待/2完成）
+    bx_state: i32,
+    /// 是否报销单
+    is_reimburse: bool,
+    /// 备注
+    remark: Option<String>,
+    /// 一级分类名
+    group_name: Option<String>,
+    /// 二级分类名
+    category_name: Option<String>,
+    /// 账户名
+    account_name: Option<String>,
+    /// 转账/借贷对方名
+    target_name: Option<String>,
+    /// 币种名
+    currency_name: Option<String>,
+    /// 商家名快照
+    shop_name: Option<String>,
+}
+
+/// 查询账本全部未删明细并 JOIN 出账户/分类/币种名称（专用查询，不改既有接口）。
+fn query_export_rows(conn: &Connection, book_id: i64) -> Result<Vec<ExportRow>, StorageError> {
+    query_export_rows_range(conn, book_id, None, None)
+}
+
+/// 按可选时间区间导出行（`None` = 不限；WP-23b 设备端按本月/今年导出）。
+fn query_export_rows_range(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+) -> Result<Vec<ExportRow>, StorageError> {
+    let mut stmt = conn.prepare(
+        "SELECT d.detail_type, d.time_ms, d.amount_cents, d.bx_state, d.is_reimburse,
+                d.remark, d.shop_name,
+                g.name, c.name, a.name, t.name, cur.name
+         FROM details d
+         LEFT JOIN type_groups g ON g.id = d.group_id
+         LEFT JOIN categories c  ON c.id = d.category_id
+         LEFT JOIN accounts a    ON a.id = d.account_id
+         LEFT JOIN accounts t    ON t.id = d.target_account_id
+         LEFT JOIN currencies cur ON cur.id = d.currency_id
+         WHERE d.book_id = ?1 AND d.deleted = 0
+           AND (?2 IS NULL OR d.time_ms >= ?2)
+           AND (?3 IS NULL OR d.time_ms < ?3)
+         ORDER BY d.time_ms DESC, d.id DESC",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![book_id, start_ms, end_ms], |row| {
+        Ok(ExportRow {
+            detail_type: row.get(0)?,
+            time_ms: row.get(1)?,
+            amount_cents: row.get(2)?,
+            bx_state: row.get(3)?,
+            is_reimburse: row.get(4)?,
+            remark: row.get(5)?,
+            shop_name: row.get(6)?,
+            group_name: row.get(7)?,
+            category_name: row.get(8)?,
+            account_name: row.get(9)?,
+            target_name: row.get(10)?,
+            currency_name: row.get(11)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// 账单类型 → 模板「类型」列文本（系统类导出为「系统」，导入端会跳过该类行）。
+fn type_to_str(detail_type: i32) -> &'static str {
+    match detail_type {
+        detail_type::EXPENSE => "支出",
+        detail_type::INCOME => "收入",
+        detail_type::TRANSFER => "转账",
+        detail_type::BORROW => "借贷",
+        _ => "系统",
+    }
+}
+
+/// 报销状态 → 模板「报销」列文本（空 = 未标记）。
+fn reimburse_to_str(bx_state: i32, is_reimburse: bool) -> &'static str {
+    let _ = is_reimburse; // bx_state 为权威列；is_reimburse 仅作语义说明
+    match bx_state {
+        1 => "待报销",
+        2 => "已报销",
+        _ => "",
+    }
+}
+
+/// 一行明细 → CSV 数据行（14 列，字段按需加引号；时间列按本地时区偏移换算）。
+fn build_row(r: &ExportRow, utc_offset_ms: i64) -> String {
+    let fields = [
+        type_to_str(r.detail_type).to_string(),
+        format_datetime(r.time_ms, utc_offset_ms),
+        r.group_name.clone().unwrap_or_default(),
+        r.category_name.clone().unwrap_or_default(),
+        cents_to_str(r.amount_cents),
+        r.account_name.clone().unwrap_or_default(),
+        r.target_name.clone().unwrap_or_default(),
+        reimburse_to_str(r.bx_state, r.is_reimburse).to_string(),
+        r.remark.clone().unwrap_or_default(),
+        String::new(), // 图片（WP-10a 不导出）
+        String::new(), // 角色（WP-10a 不导出）
+        String::new(), // 标签（WP-10a 不导出）
+        r.currency_name.clone().unwrap_or_default(),
+        r.shop_name.clone().unwrap_or_default(),
+    ];
+    fields
+        .iter()
+        .map(|f| csv_escape(f))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+// ---------- 纯文本工具（单测覆盖） ----------
+
+/// i64 分 → 十进制文本（"1234" / "36.68" / "-5.5"）。
+pub(crate) fn cents_to_str(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let abs = cents.unsigned_abs();
+    let whole = abs / 100;
+    let frac = abs % 100;
+    if frac == 0 {
+        format!("{sign}{whole}")
+    } else if frac % 10 == 0 {
+        format!("{sign}{whole}.{}", frac / 10)
+    } else {
+        format!("{sign}{whole}.{frac:02}")
+    }
+}
+
+/// 十进制金额文本 → i64 分（至多 2 位小数；空/非法/负数/超 2 位小数 → None）。
+pub(crate) fn parse_amount_cents(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (s, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    // 整数部分全数字（允许空如 ".5"）；不允许负号（金额方向由类型列决定）
+    if !int_part.is_empty() && !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if frac_part.len() > 2 || !frac_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole: i64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse().ok()?
+    };
+    let frac: i64 = match frac_part.len() {
+        0 => 0,
+        1 => frac_part.parse::<i64>().ok()? * 10,
+        _ => frac_part.parse().ok()?,
+    };
+    whole.checked_mul(100)?.checked_add(frac)
+}
+
+/// UTC 毫秒 → 本地 `YYYY-MM-DD HH:MM:SS`（`offset_ms` = 本地相对 UTC 偏移）。
+pub(crate) fn format_datetime(ms: i64, offset_ms: i64) -> String {
+    let local = ms + offset_ms;
+    let days = local.div_euclid(DAY_MS);
+    let rem = local.rem_euclid(DAY_MS);
+    let (y, m, d) = civil_from_days(days);
+    let hour = rem / HOUR_MS;
+    let minute = (rem % HOUR_MS) / MIN_MS;
+    let sec = (rem % MIN_MS) / SEC_MS;
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:{minute:02}:{sec:02}")
+}
+
+/// 本地日期时间文本 → UTC 毫秒（兼容 `-`/`/` 分隔与省略时间部分；非法 → None）。
+pub(crate) fn parse_datetime(s: &str, offset_ms: i64) -> Option<i64> {
+    let s = s.trim().replace('/', "-");
+    let mut parts = s.split_whitespace();
+    let date = parts.next()?;
+    let time = parts.next();
+    let mut dp = date.split('-');
+    let y: i32 = dp.next()?.parse().ok()?;
+    let m: u32 = dp.next()?.parse().ok()?;
+    let d: u32 = dp.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+        return None;
+    }
+    let day_ms = days_from_civil(y, m, d) * DAY_MS;
+    let (h, mi, sec) = match time {
+        None => (0, 0, 0),
+        Some(t) => {
+            let mut tp = t.split(':');
+            let h: i64 = tp.next()?.parse().ok()?;
+            let mi: i64 = tp.next()?.parse().ok()?;
+            let sec: i64 = match tp.next() {
+                Some(v) => v.parse().ok()?,
+                None => 0,
+            };
+            (h, mi, sec)
+        }
+    };
+    if h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    Some(day_ms + h * HOUR_MS + mi * MIN_MS + sec * SEC_MS - offset_ms)
+}
+
+/// 字段转义：含逗号/引号/换行时加双引号包裹并翻倍内部引号。
+pub(crate) fn csv_escape(field: &str) -> String {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+/// 单行 CSV → 字段列表（支持双引号包裹与 `""` 转义；容忍行尾 `\r\n`/`\n`）。
+pub(crate) fn split_csv_line(line: &str) -> Vec<String> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                // "" 转义或结束引号
+                if chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(c);
+            }
+        } else {
+            match c {
+                '"' => in_quotes = true,
+                ',' => {
+                    fields.push(std::mem::take(&mut cur));
+                }
+                _ => cur.push(c),
+            }
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+/// 模板选填占位「/」视为空。
+fn normalize_field(s: &str) -> &str {
+    let t = s.trim();
+    if t == "/" {
+        ""
+    } else {
+        t
+    }
+}
+
+// ---------- 导入 ----------
+
+/// 导入结果报告。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImportReport {
+    /// 数据区总行数（不含表头与空行）
+    pub total: usize,
+    /// 成功入库行数
+    pub imported: usize,
+    /// 异常跳过行数
+    pub skipped: usize,
+}
+
+/// 从 CSV 文本导入到账本（from=IMPORT；返回报告）。
+///
+/// 找不到表头行 → [`StorageError::Invalid`]；异常行整行跳过不中断。
+pub fn import_book_from_str(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    content: &str,
+    now_ms: i64,
+) -> Result<ImportReport, StorageError> {
+    ensure_book(conn, book_id)?;
+    // 表头定位：其前为模板说明段（原 App 模板带大段指引文字），其后为数据区
+    let header_idx = content
+        .lines()
+        .position(|l| l.trim().trim_start_matches(BOM) == HEADER)
+        .ok_or_else(|| StorageError::Invalid("CSV 缺少表头行".into()))?;
+    let data_lines: Vec<&str> = content
+        .lines()
+        .skip(header_idx + 1)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let mut report = ImportReport {
+        total: data_lines.len(),
+        ..Default::default()
+    };
+    // 名称 → id 映射一次性构建（账户/币种）；分类按行内类型列查询
+    let accounts: HashMap<String, i64> = AccountRepo::new(conn)
+        .list_by_book(book_id)?
+        .into_iter()
+        .map(|a| (a.name, a.id))
+        .collect();
+    let currencies: HashMap<String, (i64, i64)> = CurrencyRepo::new(conn)
+        .list_all()?
+        .into_iter()
+        .map(|c| (c.name, (c.id, c.rate_x1000)))
+        .collect();
+    let c_repo = CategoryRepo::new(conn);
+    let mut touched_accounts: Vec<i64> = Vec::new();
+    let tx = conn.unchecked_transaction()?;
+    for line in &data_lines {
+        let fields = split_csv_line(line);
+        let Some(parsed) = parse_row(
+            &fields,
+            utc_offset_ms,
+            &accounts,
+            &currencies,
+            book_id,
+            &c_repo,
+        )?
+        else {
+            report.skipped += 1;
+            continue;
+        };
+        let detail = Detail {
+            book_id,
+            detail_type: parsed.detail_type,
+            from_src: source::IMPORT,
+            time_ms: parsed.time_ms,
+            amount_cents: parsed.amount_cents,
+            currency_id: parsed.currency_id,
+            currency_amount_cents: parsed.currency_amount_cents,
+            currency_rate_x1000: parsed.currency_rate_x1000,
+            group_id: parsed.group_id,
+            category_id: parsed.category_id,
+            account_id: Some(parsed.account_id),
+            target_account_id: parsed.target_account_id,
+            shop_name: (!parsed.shop.is_empty()).then_some(parsed.shop.clone()),
+            remark: (!parsed.remark.is_empty()).then_some(parsed.remark.clone()),
+            bx_state: parsed.bx_state,
+            is_reimburse: parsed.bx_state != 0,
+            is_pre: parsed.is_pre,
+            last_update_ms: now_ms,
+            ..Default::default()
+        };
+        DetailRepo::new(&tx).insert(&detail)?;
+        for id in [Some(parsed.account_id), parsed.target_account_id]
+            .into_iter()
+            .flatten()
+        {
+            if !touched_accounts.contains(&id) {
+                touched_accounts.push(id);
+            }
+        }
+        report.imported += 1;
+    }
+    tx.commit()?;
+    // 入库后余额实时重算（失败仅记日志，不影响导入结果；与 UI 侧一致）
+    let a_repo = AccountRepo::new(conn);
+    for id in touched_accounts {
+        if let Err(e) = a_repo.recalc_balance(id) {
+            log_error_balance(id, &e);
+        }
+    }
+    Ok(report)
+}
+
+/// 从 CSV 文件导入（读取失败/缺表头 → 错误）。
+pub fn import_book_from_path(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+    now_ms: i64,
+) -> Result<ImportReport, StorageError> {
+    let content = std::fs::read_to_string(path)?;
+    import_book_from_str(conn, book_id, utc_offset_ms, &content, now_ms)
+}
+
+/// 日志包装（避免导入热路径上格式化参数重复）。
+fn log_error_balance(account_id: i64, e: &StorageError) {
+    log::error!("CSV 导入后余额重算失败 account={account_id}: {e}");
+}
+
+/// 单行解析结果。
+struct ParsedRow {
+    /// 账单类型
+    detail_type: i32,
+    /// 发生时间（毫秒 UTC）
+    time_ms: i64,
+    /// 基准币金额（分）
+    amount_cents: i64,
+    /// 币种 id
+    currency_id: i64,
+    /// 原币金额（分；非人民币时记录）
+    currency_amount_cents: Option<i64>,
+    /// 汇率 ×1000
+    currency_rate_x1000: i64,
+    /// 一级分类 id
+    group_id: Option<i64>,
+    /// 二级分类 id
+    category_id: Option<i64>,
+    /// 账户 id
+    account_id: i64,
+    /// 转账/借贷对方账户 id
+    target_account_id: Option<i64>,
+    /// 报销状态
+    bx_state: i32,
+    /// 预付标记（应付款/应收款）
+    is_pre: bool,
+    /// 备注
+    remark: String,
+    /// 商家
+    shop: String,
+}
+
+/// 模板「类型」列 → 账单类型（应付款/应收款 = 预付支出/收入；未知 → None）。
+fn parse_type(s: &str) -> Option<(i32, bool)> {
+    match s {
+        "支出" => Some((detail_type::EXPENSE, false)),
+        "应付款" => Some((detail_type::EXPENSE, true)),
+        "收入" => Some((detail_type::INCOME, false)),
+        "应收款" => Some((detail_type::INCOME, true)),
+        "转账" => Some((detail_type::TRANSFER, false)),
+        "借贷" => Some((detail_type::BORROW, false)),
+        _ => None,
+    }
+}
+
+/// 报销列 → bx_state（未知文本 → None 视为异常行）。
+fn parse_reimburse(s: &str) -> Option<i32> {
+    match s {
+        "" => Some(0),
+        "待报销" => Some(1),
+        "已报销" => Some(2),
+        _ => None,
+    }
+}
+
+/// 解析一行数据：字段不足/类型日期金额账户不合法 → None（整行跳过）。
+fn parse_row(
+    fields: &[String],
+    utc_offset_ms: i64,
+    accounts: &HashMap<String, i64>,
+    currencies: &HashMap<String, (i64, i64)>,
+    book_id: i64,
+    c_repo: &CategoryRepo<'_>,
+) -> Result<Option<ParsedRow>, StorageError> {
+    if fields.len() < 14 {
+        return Ok(None);
+    }
+    let f = |i: usize| normalize_field(&fields[i]);
+    let Some((dt, is_pre)) = parse_type(f(0)) else {
+        return Ok(None);
+    };
+    let Some(time_ms) = parse_datetime(f(1), utc_offset_ms) else {
+        return Ok(None);
+    };
+    let Some(amount_cents) = parse_amount_cents(f(4)) else {
+        return Ok(None);
+    };
+    let Some(bx_state) = parse_reimburse(f(7)) else {
+        return Ok(None);
+    };
+    // 账户必填；转账必须有账户2（借贷可选，见下）
+    let account_name = f(5);
+    let Some(account_id) = accounts.get(account_name).copied() else {
+        return Ok(None);
+    };
+    // 转账必须有对方账户；借贷（借入/借出）允许不填（库内 target 可为空）
+    let target_account_id = match dt {
+        detail_type::TRANSFER => match accounts.get(f(6)).copied() {
+            Some(id) => Some(id),
+            None => return Ok(None),
+        },
+        detail_type::BORROW => accounts.get(f(6)).copied(),
+        _ => None,
+    };
+    // 分类按名匹配（组按行类型；匹配不到留空，不自动创建）
+    let category_id = match c_repo.find_category_by_name(book_id, f(3))? {
+        Some(c) => Some(c.id),
+        None => None,
+    };
+    let group_id = if f(2).is_empty() {
+        None
+    } else {
+        c_repo
+            .list_groups(book_id, dt)?
+            .into_iter()
+            .find(|g| g.name == f(2))
+            .map(|g| g.id)
+    };
+    // 币种按名；空/找不到 → 人民币（默认基准）
+    let (currency_id, currency_rate_x1000, currency_amount_cents, amount_cents) =
+        match currencies.get(f(12)) {
+            Some((id, rate)) if *id != seed::RMB_ID => {
+                // 基准金额 = 原币分 × 汇率 / 1000（i128 中间量防溢出，溢出整行跳过）
+                let base = i128::from(amount_cents) * i128::from(*rate) / 1000;
+                let base = match i64::try_from(base) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(None),
+                };
+                (*id, *rate, Some(amount_cents), base)
+            }
+            // 空（默认人民币）或显式人民币
+            _ => (seed::RMB_ID, 1000, None, amount_cents),
+        };
+    Ok(Some(ParsedRow {
+        detail_type: dt,
+        time_ms,
+        amount_cents,
+        currency_id,
+        currency_amount_cents,
+        currency_rate_x1000,
+        group_id,
+        category_id,
+        account_id,
+        target_account_id,
+        bx_state,
+        is_pre,
+        remark: f(8).to_string(),
+        shop: f(13).to_string(),
+    }))
+}
+
+/// 前置校验：账本必须存在（防误导入到不存在的 book_id）。
+pub(crate) fn ensure_book(conn: &Connection, book_id: i64) -> Result<(), StorageError> {
+    BookRepo::new(conn).get(book_id).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::repo::currency::Currency;
+    use crate::testutil::seeded_conn;
+
+    const CST: i64 = 8 * HOUR_MS;
+
+    /// UTC 毫秒快捷构造（本地时区 CST 下书写便于阅读）。
+    fn utc_ms(y: i32, m: u32, d: u32, h: i64, mi: i64, s: i64) -> i64 {
+        days_from_civil(y, m, d) * DAY_MS + h * HOUR_MS + mi * MIN_MS + s * SEC_MS
+    }
+
+    #[test]
+    fn range_export_only_includes_window() {
+        let conn = seeded_conn();
+        let acc = crate::seed::DEFAULT_ACCOUNT_ID;
+        for (i, t) in [1_700_000_000_000i64, 1_700_100_000_000].iter().enumerate() {
+            crate::repo::DetailRepo::new(&conn)
+                .insert(&crate::repo::Detail {
+                    book_id: crate::seed::DEFAULT_BOOK_ID,
+                    detail_type: 0,
+                    from_src: 0,
+                    time_ms: *t,
+                    amount_cents: 100 * (i as i64 + 1),
+                    currency_id: crate::seed::RMB_ID,
+                    currency_rate_x1000: 1000,
+                    account_id: Some(acc),
+                    last_update_ms: *t,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("rstar_csv_range_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("range.csv");
+        // 只取第一笔（窗口 [.., +1h)）
+        let (rows, sum) = export_book_range_to_path(
+            &conn,
+            crate::seed::DEFAULT_BOOK_ID,
+            1_700_000_000_000,
+            1_700_000_000_001,
+            0,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(rows, 1);
+        assert_eq!(sum, 100);
+        // 全部
+        let (rows, sum) =
+            export_book_range_to_path(&conn, crate::seed::DEFAULT_BOOK_ID, 0, 0, 0, &p).unwrap();
+        assert_eq!(rows, 2);
+        assert_eq!(sum, 300);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn amount_cents_text_roundtrip() {
+        // 解析端只收非负（方向由类型列决定），往返覆盖非负值
+        for cents in [0, 5, 50, 100, 1234, 3668, 1_000_000] {
+            assert_eq!(parse_amount_cents(&cents_to_str(cents)), Some(cents));
+        }
+        assert_eq!(cents_to_str(3668), "36.68");
+        assert_eq!(cents_to_str(1250), "12.5");
+        assert_eq!(cents_to_str(1600), "16");
+        assert_eq!(cents_to_str(-550), "-5.5");
+        // 非法输入
+        assert_eq!(parse_amount_cents(""), None);
+        assert_eq!(parse_amount_cents("abc"), None);
+        assert_eq!(parse_amount_cents("-3"), None);
+        assert_eq!(parse_amount_cents("1.234"), None); // 超 2 位小数
+        assert_eq!(parse_amount_cents("1,000"), None); // 千分位不支持
+        assert_eq!(parse_amount_cents("12.3"), Some(1230));
+        assert_eq!(parse_amount_cents(".5"), Some(50));
+    }
+
+    #[test]
+    fn datetime_format_and_parse() {
+        let ms = utc_ms(2021, 10, 1, 6, 10, 1);
+        assert_eq!(format_datetime(ms, 0), "2021-10-01 06:10:01");
+        assert_eq!(parse_datetime("2021-10-01 06:10:01", 0), Some(ms));
+        assert_eq!(parse_datetime("2021/10/01 06:10:01", 0), Some(ms));
+        assert_eq!(
+            parse_datetime("2021/10/01", 0),
+            Some(utc_ms(2021, 10, 1, 0, 0, 0))
+        );
+        // 带时区偏移往返
+        let local_ms = utc_ms(2021, 10, 1, 14, 10, 1);
+        assert_eq!(format_datetime(local_ms, CST), "2021-10-01 22:10:01");
+        assert_eq!(parse_datetime("2021-10-01 22:10:01", CST), Some(local_ms));
+        // 非法
+        assert_eq!(parse_datetime("2021-13-01", 0), None);
+        assert_eq!(parse_datetime("2021-02-30", 0), None);
+        assert_eq!(parse_datetime("not a date", 0), None);
+        assert_eq!(parse_datetime("2021-10-01 25:00", 0), None);
+    }
+
+    #[test]
+    fn csv_escape_and_split_roundtrip() {
+        let cases = ["plain", "含,逗号", "含\"引号", "多行\n文本", ""];
+        for field in cases {
+            let line = csv_escape(field);
+            assert_eq!(split_csv_line(&line)[0], field);
+        }
+        // 整行往返：14 列
+        let fields: Vec<String> = (0..14).map(|i| format!("f{i},x\"")).collect();
+        let line = fields
+            .iter()
+            .map(|f| csv_escape(f))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(split_csv_line(&line), fields);
+        // 行尾 \r 容忍
+        assert_eq!(split_csv_line("a,b\r\n"), vec!["a", "b"]);
+    }
+
+    /// 在种子库插入一笔支出明细（现金 / 餐饮-午餐），返回 (id, 金额分)。
+    fn seed_expense(conn: &Connection, time_ms: i64, amount: i64, remark: &str) -> i64 {
+        // 种子必含「午餐」二级分类（seed.rs SEED_GROUPS）
+        let cat = CategoryRepo::new(conn)
+            .find_category_by_name(seed::DEFAULT_BOOK_ID, "午餐")
+            .unwrap()
+            .unwrap();
+        DetailRepo::new(conn)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms,
+                amount_cents: amount,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                group_id: Some(cat.group_id),
+                category_id: Some(cat.id),
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                remark: (!remark.is_empty()).then(|| remark.to_string()),
+                last_update_ms: time_ms,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn export_has_bom_and_header() {
+        let conn = seeded_conn();
+        let (content, n) = export_book_to_string(&conn, seed::DEFAULT_BOOK_ID, 0).unwrap();
+        assert_eq!(n, 0);
+        assert!(content.starts_with(BOM));
+        assert!(content.contains(HEADER));
+    }
+
+    #[test]
+    fn roundtrip_export_import_amounts_match() {
+        let src = seeded_conn();
+        // 三笔：支出（含备注逗号/引号）、收入（无分类）、转账（双账户）
+        let t0 = utc_ms(2026, 11, 1, 8, 0, 0);
+        seed_expense(&src, t0, 2345, "午餐,含\"辣\"");
+        let t1 = utc_ms(2026, 11, 2, 9, 30, 0);
+        seed_expense(&src, t1, 5000, "");
+        DetailRepo::new(&src)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::INCOME,
+                from_src: source::MANUAL,
+                time_ms: t1,
+                amount_cents: 8800,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                last_update_ms: t1,
+                ..Default::default()
+            })
+            .unwrap();
+        // 第二账户用于转账
+        let aid2 = AccountRepo::new(&src)
+            .insert(&crate::repo::Account {
+                book_id: seed::DEFAULT_BOOK_ID,
+                name: "银行卡".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        DetailRepo::new(&src)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::TRANSFER,
+                from_src: source::MANUAL,
+                time_ms: t1,
+                amount_cents: 10_000,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                target_account_id: Some(aid2),
+                last_update_ms: t1,
+                ..Default::default()
+            })
+            .unwrap();
+
+        let (csv, n) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
+        assert_eq!(n, 4);
+
+        // 导入到全新种子库
+        let dst = seeded_conn();
+        AccountRepo::new(&dst)
+            .insert(&crate::repo::Account {
+                book_id: seed::DEFAULT_BOOK_ID,
+                name: "银行卡".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        let report = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(
+            report,
+            ImportReport {
+                total: 4,
+                imported: 4,
+                skipped: 0
+            }
+        );
+        // 金额多重集一致（ADR-8：i64 分严格往返）
+        let mut src_amounts: Vec<i64> = DetailRepo::new(&src)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.amount_cents)
+            .collect();
+        let mut dst_amounts: Vec<i64> = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.amount_cents)
+            .collect();
+        src_amounts.sort_unstable();
+        dst_amounts.sort_unstable();
+        assert_eq!(src_amounts, dst_amounts);
+        // 导入来源 = IMPORT(4)；转账金额进入余额重算（现金账户 88 - 100 - 23.45 - 50 = -85.45…按种子实算）
+        let details = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert!(details.iter().all(|d| d.from_src == source::IMPORT));
+        // 支出/收入/转账类型分布一致
+        let types_src: Vec<i32> = {
+            let mut v: Vec<i32> = DetailRepo::new(&src)
+                .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+                .unwrap()
+                .into_iter()
+                .map(|d| d.detail_type)
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        let mut types_dst: Vec<i32> = details.iter().map(|d| d.detail_type).collect();
+        types_dst.sort_unstable();
+        assert_eq!(types_src, types_dst);
+    }
+
+    #[test]
+    fn bad_rows_are_skipped() {
+        let dst = seeded_conn();
+        // 好行：14 列齐整（12.5 元 = 1250 分）
+        let good = "支出,2026-11-01 08:00:00,餐饮,午餐,12.5,现金,,,,,,,人民币,";
+        let csv = format!(
+            "{HEADER}\r\n{good}\r\n\
+             未知类型,2026-11-01 08:00:00,,,10,现金\r\n\
+             支出,坏日期,,午餐,10,现金\r\n\
+             支出,2026-11-01 08:00:00,餐饮,午餐,abc,现金\r\n\
+             支出,2026-11-01 08:00:00,餐饮,午餐,10,不存在账户\r\n\
+             转账,2026-11-01 08:00:00,,账户互转,10,现金\r\n"
+        );
+        let report = import_book_from_str(&dst, seed::DEFAULT_BOOK_ID, 0, &csv, 0).unwrap();
+        assert_eq!(report.total, 6);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 5);
+        // 好行入库且金额正确（12.5 元 = 1250 分）
+        let details = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].amount_cents, 1250);
+        assert_eq!(details[0].from_src, source::IMPORT);
+    }
+
+    #[test]
+    fn import_rejects_missing_header() {
+        let dst = seeded_conn();
+        let r = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            "支出,2026-11-01,餐饮,午餐,1,现金",
+            0,
+        );
+        assert!(matches!(r, Err(StorageError::Invalid(_))));
+    }
+
+    #[test]
+    fn import_reimburse_and_foreign_currency() {
+        let dst = seeded_conn();
+        // 种子只有人民币；补一个美元（对人民币汇率 6.5 → rate_x1000 = 6500）
+        CurrencyRepo::new(&dst)
+            .insert(&Currency {
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 6500,
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+        // 行：报销列=已报销（idx7）、币种列=美元（idx12），中间备注/图片/角色/标签四列留空
+        let csv =
+            format!("{HEADER}\r\n支出,2026-11-01 08:00:00,餐饮,午餐,5,现金,,已报销,,,,,美元,\r\n");
+        let report = import_book_from_str(&dst, seed::DEFAULT_BOOK_ID, 0, &csv, 0).unwrap();
+        assert_eq!(report.imported, 1);
+        let d = &DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap()[0];
+        // 已报销状态 + 美元币种（500 分 × 6500 / 1000 = 3250 分基准）
+        assert_eq!(d.bx_state, 2);
+        assert!(d.is_reimburse);
+        assert_eq!(d.currency_amount_cents, Some(500));
+        assert_eq!(d.currency_rate_x1000, 6500);
+        assert_eq!(d.amount_cents, 3250);
+    }
+
+    #[test]
+    fn export_row_uses_offset_for_local_time() {
+        // 导出时间列带本地时区偏移往返（storage 层纯函数，offset 由调用方传）
+        let conn = seeded_conn();
+        let t = utc_ms(2026, 11, 28, 16, 0, 0); // UTC 16:00 = 北京 24:00（次日 0 点）
+        seed_expense(&conn, t, 100, "");
+        let (csv, _) = export_book_to_string(&conn, seed::DEFAULT_BOOK_ID, CST).unwrap();
+        assert!(csv.contains("2026-11-29 00:00:00"));
+    }
+
+    #[test]
+    fn ensure_book_rejects_unknown_book() {
+        let conn = seeded_conn();
+        assert!(ensure_book(&conn, 1).is_ok());
+        assert!(matches!(
+            ensure_book(&conn, 999),
+            Err(StorageError::NotFound(999, "books"))
+        ));
+    }
+
+    #[test]
+    fn import_borrow_without_target_account() {
+        let dst = seeded_conn();
+        let csv = format!(
+            "{HEADER}
+借贷,2026-11-01 08:00:00,借贷,借入,100,现金,,,备注,,,,人民币,
+"
+        );
+        let report = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(
+            report,
+            ImportReport {
+                total: 1,
+                imported: 1,
+                skipped: 0
+            }
+        );
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].detail_type, detail_type::BORROW);
+        assert_eq!(rows[0].amount_cents, 10_000);
+        assert_eq!(rows[0].target_account_id, None);
+    }
+}

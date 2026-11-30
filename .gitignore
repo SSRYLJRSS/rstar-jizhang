@@ -1,0 +1,27 @@
+# gitignore — xxjz-rs
+/target/
+**/target/
+target-gc/
+*.apk
+*.idsig
+dist/
+build-cache/
+*.log
+.cargo-home/
+# 本地产物与临时
+*.tmp
+.DS_Store
+Thumbs.db
+# 不把用户真实数据带进来
+data.mdb
+lock.mdb
+*.mdb
+# Java 编译中间物
+*.class
+
+# 文档整理补充
+/reference/
+/app/build/
+/app/android/.gradle/
+/app/.dart_tool/
+/app/xxjz_flutter.iml

@@ -1,0 +1,124 @@
+// 分组列表行（WP-16）：设置 / 管理页卡片内的一行（图标 + 主标题 + 副标题 + 右侧）。
+//
+// 形态（§A3「分组列表」）：
+// - 左侧线性图标（主题 primary）、主标题 15sp、副标题 13sp 次要色；
+// - 右侧可放值文本 / Switch / 任意控件，或显示 chevron；
+// - 行高 ≥ 56dp，触控目标 ≥ 44dp（§B4）。
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../tokens.dart';
+
+/// 分组列表行：`GroupedListTile(icon: Icons.receipt, title: '账单', onTap: ...)`。
+///
+/// - [icon]：左侧图标；
+/// - [title]：主标题；
+/// - [subtitle]：副标题（可选）；
+/// - [trailing]：右侧控件（值文本 / Switch / 自定义；可选）；
+/// - [showChevron]：右侧追加 chevron（与 [trailing] 可共存）；
+/// - [onTap]：点击回调；
+/// - [iconColor]：覆盖图标颜色（默认 primary）；
+/// - [padding]：内容内边距（默认左右 16dp、上下 12dp）。
+class GroupedListTile extends StatelessWidget {
+  /// 创建分组列表行。
+  const GroupedListTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.showChevron = false,
+    this.onTap,
+    this.iconColor,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: Tokens.s16,
+      vertical: Tokens.s12,
+    ),
+  });
+
+  /// 左侧图标。
+  final IconData icon;
+
+  /// 主标题。
+  final String title;
+
+  /// 副标题。
+  final String? subtitle;
+
+  /// 右侧控件。
+  final Widget? trailing;
+
+  /// 是否显示 chevron。
+  final bool showChevron;
+
+  /// 点击回调。
+  final VoidCallback? onTap;
+
+  /// 图标颜色（默认 primary）。
+  final Color? iconColor;
+
+  /// 内容内边距。
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final content = Padding(
+      padding: padding,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchMin),
+        child: Row(
+          children: <Widget>[
+            Icon(icon, size: Tokens.iconLg, color: iconColor ?? scheme.primary),
+            const SizedBox(width: Tokens.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (subtitle != null) ...<Widget>[
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...<Widget>[
+              const SizedBox(width: Tokens.s12),
+              trailing!,
+            ],
+            if (showChevron) ...<Widget>[
+              const SizedBox(width: Tokens.s4),
+              Icon(
+                Icons.chevron_right,
+                size: Tokens.iconMd,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    if (onTap == null) return content;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(onTap: onTap, borderRadius: Tokens.br12, child: content),
+    );
+  }
+}

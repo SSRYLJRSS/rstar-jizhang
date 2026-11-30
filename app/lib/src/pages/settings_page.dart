@@ -1,0 +1,153 @@
+// 设置首屏（WP-21a 重写）：大标题「设置」+ 8 个入口卡片。
+//
+// 对照 `build-cache/orig-ui/28-settings.png` / `.txt`（bounds 以 .txt 为准）：
+// 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
+//
+// 路由：
+// - 账本管理 → `/books`（已有真实页）；
+// - 主题与显示 → `ThemeSettingsPage`（本包新增；用 MaterialPageRoute 直接 push，
+//   不经 main.dart 路由表——该文件正被并行改造，本包只允许两处小改）；
+// - 其余 6 项 → `PlaceholderPage`（标题用本页已本地化文案，保持可点不崩）。
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../design/components/app_card.dart';
+import '../design/components/grouped_list_tile.dart';
+import '../design/tokens.dart';
+import '../l10n.dart';
+import 'placeholder_page.dart';
+import 'theme_settings_page.dart';
+
+/// 设置首屏页面。
+class SettingsPage extends StatelessWidget {
+  /// 创建设置页。
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    // 原版图标为中性深灰（非主题主色），这里取 onSurfaceVariant 对齐观感。
+    final iconColor = scheme.onSurfaceVariant;
+
+    return Scaffold(
+      // 大标题页（规格 07 开篇）：AppBar 只留返回箭头，标题在正文以 32sp 呈现。
+      appBar: AppBar(),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s8,
+          Tokens.s8,
+          Tokens.s8,
+          Tokens.s32,
+        ),
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              Tokens.s8,
+              Tokens.s8,
+              Tokens.s16,
+            ),
+            child: Text(
+              s.entrySettings,
+              style: Theme.of(context).textTheme.headlineLarge,
+            ),
+          ),
+          _entry(
+            icon: Icons.book_outlined,
+            iconColor: iconColor,
+            title: s.settingsBooksTitle,
+            subtitle: s.settingsBooksSubtitle,
+            onTap: () => Navigator.of(context).pushNamed('/books'),
+          ),
+          _entry(
+            icon: Icons.palette_outlined,
+            iconColor: iconColor,
+            title: s.settingsThemeTitle,
+            subtitle: s.settingsThemeSubtitle,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (BuildContext _) => const ThemeSettingsPage(),
+              ),
+            ),
+          ),
+          _entry(
+            icon: Icons.edit_outlined,
+            iconColor: iconColor,
+            title: s.settingsCreateTitle,
+            subtitle: s.settingsCreateSubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsCreateTitle),
+          ),
+          _entry(
+            icon: Icons.pie_chart_outline,
+            iconColor: iconColor,
+            title: s.settingsChartTitle,
+            subtitle: s.settingsChartSubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsChartTitle),
+          ),
+          _entry(
+            icon: Icons.notifications_none,
+            iconColor: iconColor,
+            title: s.settingsNotifyTitle,
+            subtitle: s.settingsNotifySubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsNotifyTitle),
+          ),
+          _entry(
+            icon: Icons.lock_outline,
+            iconColor: iconColor,
+            title: s.settingsLockTitle,
+            subtitle: s.settingsLockSubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsLockTitle),
+          ),
+          _entry(
+            icon: Icons.widgets_outlined,
+            iconColor: iconColor,
+            title: s.settingsMoreTitle,
+            subtitle: s.settingsMoreSubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
+          ),
+          _entry(
+            icon: Icons.info_outline,
+            iconColor: iconColor,
+            title: s.settingsAboutTitle,
+            subtitle: s.settingsAboutSubtitle,
+            onTap: () => _openPlaceholder(context, s.settingsAboutTitle),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 单张入口卡：图标 + 主标题 + 副标题 + chevron（B2「设置页加入右侧 chevron」）。
+  Widget _entry({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return AppCard(
+      padding: EdgeInsets.zero,
+      margin: const EdgeInsets.only(bottom: Tokens.s8),
+      onTap: onTap,
+      child: GroupedListTile(
+        icon: icon,
+        iconColor: iconColor,
+        title: title,
+        subtitle: subtitle,
+        showChevron: true,
+      ),
+    );
+  }
+
+  /// 未实装二级页统一落占位页（标题用设置项文案，不新增 PageKey）。
+  void _openPlaceholder(BuildContext context, String title) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext _) =>
+            PlaceholderPage(pageKey: PageKey.settings, title: title),
+      ),
+    );
+  }
+}

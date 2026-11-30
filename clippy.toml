@@ -1,0 +1,3 @@
+# clippy 阈值 — 团队约定：不许静默放水
+too-many-arguments-threshold = 8
+cognitive-complexity-threshold = 40

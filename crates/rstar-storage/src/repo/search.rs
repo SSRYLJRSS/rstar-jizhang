@@ -1,0 +1,461 @@
+//! 明细搜索仓储（WP-22）：关键词 + 组合过滤 + 分页，以及备注历史。
+//!
+//! 口径：
+//! - SQL 全部参数化（动态条件只拼接占位符，不拼接用户输入）；
+//! - 金额一律 `i64` 分比较，关键词里的金额表达式（`>100`/`=88.5`/`<=50`）
+//!   先在 Rust 侧解析成分，再作为绑定参数；
+//! - 时间一律 `i64` 毫秒 UTC，日期区间左闭右开 `[start_ms, end_ms)`；
+//! - 排序默认时间倒序，金额排序由 [`SearchSort`] 指定。
+
+use rusqlite::types::Value;
+use rusqlite::Connection;
+
+use crate::repo::detail::{Detail, DetailRepo};
+use crate::StorageError;
+
+/// 关键词金额比较符（`>100` / `>=100` / `<50` / `<=50` / `=88.5`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmountOp {
+    /// 大于
+    Gt,
+    /// 大于等于
+    Ge,
+    /// 小于
+    Lt,
+    /// 小于等于
+    Le,
+    /// 等于
+    Eq,
+}
+
+impl AmountOp {
+    /// SQL 比较符文本（仅返回固定常量，不拼接用户输入）。
+    fn sql(self) -> &'static str {
+        match self {
+            AmountOp::Gt => ">",
+            AmountOp::Ge => ">=",
+            AmountOp::Lt => "<",
+            AmountOp::Le => "<=",
+            AmountOp::Eq => "=",
+        }
+    }
+}
+
+/// 搜索排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchSort {
+    /// 时间倒序（默认；id 倒序打破同毫秒并列）
+    #[default]
+    TimeDesc,
+    /// 金额升序
+    AmountAsc,
+    /// 金额降序
+    AmountDesc,
+}
+
+impl SearchSort {
+    /// ORDER BY 片段（固定常量）。
+    fn order_by(self) -> &'static str {
+        match self {
+            SearchSort::TimeDesc => " ORDER BY d.time_ms DESC, d.id DESC",
+            SearchSort::AmountAsc => " ORDER BY d.amount_cents ASC, d.time_ms DESC, d.id DESC",
+            SearchSort::AmountDesc => " ORDER BY d.amount_cents DESC, d.time_ms DESC, d.id DESC",
+        }
+    }
+}
+
+/// 明细搜索条件：`None` / 空集合 = 不限制。
+#[derive(Debug, Clone, Default)]
+pub struct SearchFilter {
+    /// 账本 id（必填）
+    pub book_id: i64,
+    /// 关键词：文本按 备注/分类名/组名/标签名/商家名 模糊匹配；
+    /// 以比较符开头（`>100` 等）时按金额精确比较
+    pub keyword: String,
+    /// 金额下限（分，含）
+    pub min_cents: Option<i64>,
+    /// 金额上限（分，含）
+    pub max_cents: Option<i64>,
+    /// 起始时间（毫秒，含）
+    pub start_ms: Option<i64>,
+    /// 结束时间（毫秒，不含）
+    pub end_ms: Option<i64>,
+    /// 一级分类 id
+    pub group_id: Option<i64>,
+    /// 二级分类 id
+    pub category_id: Option<i64>,
+    /// 账户 id（仅匹配出账账户 `details.account_id`）
+    pub account_id: Option<i64>,
+    /// 标签 id（任一命中）
+    pub tag_ids: Vec<i64>,
+    /// 成员 id（任一命中）
+    pub member_ids: Vec<i64>,
+    /// 商家 id
+    pub shop_id: Option<i64>,
+    /// 币种 id（0 = 人民币，可筛选）
+    pub currency_id: Option<i64>,
+    /// 报销状态（0无/1待报销/2已报销）
+    pub bx_state: Option<i32>,
+    /// 仅有图片（`img_json` 非空且非 `[]`）
+    pub has_photo: bool,
+    /// 有退款（`refund_amount_cents > 0`）
+    pub has_refund: bool,
+    /// 有优惠——v1 schema 无优惠列（DTO 的 `preferential_cents` 恒 0），
+    /// 该条件暂不生效，保留接口位供后续 schema 扩展
+    pub has_preferential: bool,
+    /// 仅不计入收支
+    pub not_include_only: bool,
+    /// 排序方式
+    pub sort: SearchSort,
+    /// 返回条数上限（<=0 时取默认 20，超过 500 截断）
+    pub limit: i64,
+    /// 跳过条数（负数按 0 处理）
+    pub offset: i64,
+}
+
+/// 明细搜索仓储。
+pub struct SearchRepo<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> SearchRepo<'a> {
+    /// 基于连接构造。
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+
+    /// 执行明细搜索，返回命中行（按 [`SearchFilter::sort`] 排序）。
+    pub fn search(&self, f: &SearchFilter) -> Result<Vec<Detail>, StorageError> {
+        let mut sql = String::from(
+            "SELECT d.* FROM details d
+             LEFT JOIN categories c ON c.id = d.category_id
+             LEFT JOIN type_groups g ON g.id = d.group_id
+             LEFT JOIN shops s ON s.id = d.shop_id
+             WHERE d.book_id = ? AND d.deleted = 0",
+        );
+        let mut args: Vec<Value> = vec![Value::Integer(f.book_id)];
+
+        // 关键词：金额表达式优先，否则文本模糊匹配（含标签名 EXISTS 子查询）
+        let keyword = f.keyword.trim();
+        if !keyword.is_empty() {
+            if let Some((op, cents)) = parse_amount_expr(keyword) {
+                sql.push_str(" AND d.amount_cents ");
+                sql.push_str(op.sql());
+                sql.push_str(" ?");
+                args.push(Value::Integer(cents));
+            } else {
+                let pattern = format!("%{}%", escape_like(keyword));
+                sql.push_str(
+                    " AND (d.remark LIKE ? ESCAPE '\\'
+                        OR c.name LIKE ? ESCAPE '\\'
+                        OR g.name LIKE ? ESCAPE '\\'
+                        OR s.name LIKE ? ESCAPE '\\'
+                        OR d.shop_name LIKE ? ESCAPE '\\'
+                        OR EXISTS (SELECT 1 FROM detail_tags dt
+                                   JOIN tags t ON t.id = dt.tag_id
+                                   WHERE dt.detail_id = d.id AND t.deleted = 0
+                                     AND t.name LIKE ? ESCAPE '\\'))",
+                );
+                for _ in 0..6 {
+                    args.push(Value::Text(pattern.clone()));
+                }
+            }
+        }
+
+        if let Some(v) = f.min_cents {
+            sql.push_str(" AND d.amount_cents >= ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.max_cents {
+            sql.push_str(" AND d.amount_cents <= ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.start_ms {
+            sql.push_str(" AND d.time_ms >= ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.end_ms {
+            sql.push_str(" AND d.time_ms < ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.group_id {
+            sql.push_str(" AND d.group_id = ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.category_id {
+            sql.push_str(" AND d.category_id = ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.account_id {
+            sql.push_str(" AND d.account_id = ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.shop_id {
+            sql.push_str(" AND d.shop_id = ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.currency_id {
+            sql.push_str(" AND d.currency_id = ?");
+            args.push(Value::Integer(v));
+        }
+        if let Some(v) = f.bx_state {
+            sql.push_str(" AND d.bx_state = ?");
+            args.push(Value::Integer(i64::from(v)));
+        }
+        if f.has_photo {
+            sql.push_str(" AND d.img_json IS NOT NULL AND TRIM(d.img_json) NOT IN ('', '[]')");
+        }
+        if f.has_refund {
+            sql.push_str(" AND d.refund_amount_cents IS NOT NULL AND d.refund_amount_cents > 0");
+        }
+        if f.not_include_only {
+            sql.push_str(" AND d.not_include = 1");
+        }
+        // has_preferential：v1 无优惠列，条件不生效（见字段文档）
+        let _ = f.has_preferential;
+        if !f.tag_ids.is_empty() {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM detail_tags dt
+                              WHERE dt.detail_id = d.id AND dt.tag_id IN (",
+            );
+            push_placeholders(&mut sql, &mut args, &f.tag_ids);
+            sql.push_str("))");
+        }
+        if !f.member_ids.is_empty() {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM detail_members dm
+                              WHERE dm.detail_id = d.id AND dm.member_id IN (",
+            );
+            push_placeholders(&mut sql, &mut args, &f.member_ids);
+            sql.push_str("))");
+        }
+
+        sql.push_str(f.sort.order_by());
+        sql.push_str(" LIMIT ? OFFSET ?");
+        let limit = if f.limit <= 0 { 20 } else { f.limit.min(500) };
+        args.push(Value::Integer(limit));
+        args.push(Value::Integer(f.offset.max(0)));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), DetailRepo::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 最近使用的备注：非空去重，按最近一次使用时间（`MAX(time_ms)`）倒序。
+    ///
+    /// `limit <= 0` 时取默认 20，超过 200 截断。
+    pub fn recent_remarks(&self, book_id: i64, limit: i64) -> Result<Vec<String>, StorageError> {
+        let limit = if limit <= 0 { 20 } else { limit.min(200) };
+        let mut stmt = self.conn.prepare(
+            "SELECT remark FROM details
+             WHERE book_id = ?1 AND deleted = 0
+               AND remark IS NOT NULL AND TRIM(remark) <> ''
+             GROUP BY remark
+             ORDER BY MAX(time_ms) DESC, MAX(id) DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map([book_id, limit], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+/// 追加 `?, ?, ...` 并同步压入参数（只拼占位符）。
+fn push_placeholders(sql: &mut String, args: &mut Vec<Value>, ids: &[i64]) {
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            sql.push(',');
+        }
+        sql.push('?');
+        args.push(Value::Integer(*id));
+    }
+}
+
+/// 把 `>100` / `>=100` / `<50` / `<=50` / `=88.5` 解析为 `(操作符, 分)`。
+///
+/// 非金额表达式（如普通文本）返回 `None`；`50元`、`约100` 等一律按文本处理。
+pub fn parse_amount_expr(keyword: &str) -> Option<(AmountOp, i64)> {
+    let s = keyword.trim();
+    let (op, rest) = if let Some(r) = s.strip_prefix(">=") {
+        (AmountOp::Ge, r)
+    } else if let Some(r) = s.strip_prefix("<=") {
+        (AmountOp::Le, r)
+    } else if let Some(r) = s.strip_prefix('>') {
+        (AmountOp::Gt, r)
+    } else if let Some(r) = s.strip_prefix('<') {
+        (AmountOp::Lt, r)
+    } else {
+        let r = s.strip_prefix('=')?;
+        (AmountOp::Eq, r)
+    };
+    parse_cents(rest).map(|cents| (op, cents))
+}
+
+/// 元文本 → i64 分（至多两位小数；空/非法/负数 → None；整数字符串拼接，无浮点）。
+fn parse_cents(text: &str) -> Option<i64> {
+    let s = text.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (s, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.is_empty() && !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if frac_part.len() > 2 || !frac_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole: i64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse().ok()?
+    };
+    let frac: i64 = match frac_part.len() {
+        0 => 0,
+        1 => frac_part.parse::<i64>().ok()? * 10,
+        _ => frac_part.parse().ok()?,
+    };
+    whole.checked_mul(100)?.checked_add(frac)
+}
+
+/// 转义 LIKE 通配符（`\` `%` `_`），配合 `ESCAPE '\'` 使用。
+fn escape_like(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '%' => out.push_str("\\%"),
+            '_' => out.push_str("\\_"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::repo::detail::Detail;
+    use crate::testutil::seeded_conn;
+    use rstar_core::detail_type;
+
+    /// 插入一条合成明细（支出、100 分、账户 1）。
+    fn insert_detail(conn: &Connection, time_ms: i64, amount_cents: i64, remark: &str) {
+        DetailRepo::new(conn)
+            .insert(&Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: 0,
+                time_ms,
+                amount_cents,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                remark: (!remark.is_empty()).then(|| remark.to_string()),
+                last_update_ms: time_ms,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn amount_expression_parsing() {
+        assert_eq!(parse_amount_expr(">100"), Some((AmountOp::Gt, 10_000)));
+        assert_eq!(parse_amount_expr(" =88.5 "), Some((AmountOp::Eq, 8_850)));
+        assert_eq!(parse_amount_expr("<=50"), Some((AmountOp::Le, 5_000)));
+        assert_eq!(parse_amount_expr(">=0.01"), Some((AmountOp::Ge, 1)));
+        assert_eq!(parse_amount_expr("<7"), Some((AmountOp::Lt, 700)));
+        // 非金额表达式按文本处理
+        assert_eq!(parse_amount_expr("午餐"), None);
+        assert_eq!(parse_amount_expr("=abc"), None);
+        assert_eq!(parse_amount_expr(">1.234"), None);
+    }
+
+    #[test]
+    fn search_amount_keyword_and_paging() {
+        let conn = seeded_conn();
+        for (i, amount) in [5_000i64, 8_850, 15_000, 20_000].iter().enumerate() {
+            insert_detail(&conn, 1_000 + i as i64, *amount, "");
+        }
+        let repo = SearchRepo::new(&conn);
+        let base = SearchFilter {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            ..Default::default()
+        };
+        // >100 元 → 15000 / 20000
+        let hit = repo
+            .search(&SearchFilter {
+                keyword: ">100".into(),
+                ..base.clone()
+            })
+            .unwrap();
+        assert_eq!(hit.len(), 2);
+        assert!(hit.iter().all(|d| d.amount_cents > 10_000));
+        // =88.5 元 → 8850
+        let hit = repo
+            .search(&SearchFilter {
+                keyword: "=88.5".into(),
+                ..base.clone()
+            })
+            .unwrap();
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].amount_cents, 8_850);
+        // 分页：时间倒序，limit=1 offset=1 → 第二新（15000）
+        let page = repo
+            .search(&SearchFilter {
+                limit: 1,
+                offset: 1,
+                ..base
+            })
+            .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].amount_cents, 15_000);
+    }
+
+    #[test]
+    fn soft_deleted_rows_are_excluded() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        insert_detail(&conn, 1_000, 8_800, "公交");
+        insert_detail(&conn, 2_000, 6_600, "早餐");
+        let repo = SearchRepo::new(&conn);
+        let base = SearchFilter {
+            book_id: book,
+            ..Default::default()
+        };
+        let all = repo.search(&base).unwrap();
+        assert_eq!(all.len(), 2);
+        // 软删 88 元那条后，普通查询与金额表达式都不再命中。
+        // 回归来源：WP-19 装机验收时「>50」返回 4 笔 320.00，其中两笔是回收站里的软删行。
+        let doomed = all.iter().find(|d| d.amount_cents == 8_800).unwrap().id;
+        crate::repo::detail::DetailRepo::new(&conn)
+            .soft_delete(doomed)
+            .unwrap();
+        assert_eq!(repo.search(&base).unwrap().len(), 1);
+        let hit = repo
+            .search(&SearchFilter {
+                keyword: ">50".into(),
+                ..base
+            })
+            .unwrap();
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].amount_cents, 6_600);
+    }
+
+    #[test]
+    fn recent_remarks_dedups_and_orders_by_latest_use() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        insert_detail(&conn, 1_000, 100, "午餐");
+        insert_detail(&conn, 2_000, 100, "");
+        insert_detail(&conn, 3_000, 100, "午餐");
+        insert_detail(&conn, 4_000, 100, "打车");
+        let remarks = SearchRepo::new(&conn).recent_remarks(book, 10).unwrap();
+        assert_eq!(remarks, vec!["打车".to_string(), "午餐".to_string()]);
+    }
+}

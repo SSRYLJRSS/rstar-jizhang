@@ -1,0 +1,487 @@
+//! 分类仓储：一级分类（原 TypeEntity）+ 二级分类（原 ItemTypeEntity）。
+
+use rusqlite::Connection;
+
+use crate::repo::{map_no_row, not_found};
+use crate::StorageError;
+
+/// 一级分类（原 TypeEntity）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryGroup {
+    /// 主键；插入时忽略
+    pub id: i64,
+    /// 所属账本
+    pub book_id: i64,
+    /// 账单类型（0支出/1收入/2转账/3借贷/4系统）
+    pub detail_type: i32,
+    /// 图标名
+    pub icon: Option<String>,
+    /// 名称
+    pub name: String,
+    /// 颜色
+    pub color: Option<String>,
+    /// 排序
+    pub sort: i64,
+    /// 软删标记
+    pub deleted: bool,
+}
+
+/// 二级分类（原 ItemTypeEntity）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Category {
+    /// 主键；插入时忽略
+    pub id: i64,
+    /// 所属账本
+    pub book_id: i64,
+    /// 账单类型
+    pub detail_type: i32,
+    /// 所属一级分类
+    pub group_id: i64,
+    /// 图标名
+    pub icon: Option<String>,
+    /// 名称
+    pub name: String,
+    /// 颜色
+    pub color: Option<String>,
+    /// 排序
+    pub sort: i64,
+    /// 常用排序（原 commonlyOrder）
+    pub common_sort: i64,
+    /// 使用次数
+    pub use_count: i64,
+    /// 软删标记
+    pub deleted: bool,
+}
+
+/// 分类仓储。
+pub struct CategoryRepo<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> CategoryRepo<'a> {
+    /// 基于连接构造。
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+
+    fn map_group(row: &rusqlite::Row) -> rusqlite::Result<CategoryGroup> {
+        Ok(CategoryGroup {
+            id: row.get("id")?,
+            book_id: row.get("book_id")?,
+            detail_type: row.get("detail_type")?,
+            icon: row.get("icon")?,
+            name: row.get("name")?,
+            color: row.get("color")?,
+            sort: row.get("sort")?,
+            deleted: row.get("deleted")?,
+        })
+    }
+
+    fn map_category(row: &rusqlite::Row) -> rusqlite::Result<Category> {
+        Ok(Category {
+            id: row.get("id")?,
+            book_id: row.get("book_id")?,
+            detail_type: row.get("detail_type")?,
+            group_id: row.get("group_id")?,
+            icon: row.get("icon")?,
+            name: row.get("name")?,
+            color: row.get("color")?,
+            sort: row.get("sort")?,
+            common_sort: row.get("common_sort")?,
+            use_count: row.get("use_count")?,
+            deleted: row.get("deleted")?,
+        })
+    }
+
+    /// 插入一级分类，返回新 id。
+    pub fn insert_group(&self, g: &CategoryGroup) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO type_groups(book_id, detail_type, icon, name, color, sort, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![
+                g.book_id,
+                g.detail_type,
+                g.icon,
+                g.name,
+                g.color,
+                g.sort,
+                g.deleted
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 插入二级分类，返回新 id。
+    pub fn insert_category(&self, c: &Category) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO categories(book_id, detail_type, group_id, icon, name, color, sort, common_sort, use_count, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                c.book_id,
+                c.detail_type,
+                c.group_id,
+                c.icon,
+                c.name,
+                c.color,
+                c.sort,
+                c.common_sort,
+                c.use_count,
+                c.deleted
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 更新一级分类。
+    pub fn update_group(&self, g: &CategoryGroup) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE type_groups SET book_id = ?1, detail_type = ?2, icon = ?3, name = ?4,
+             color = ?5, sort = ?6, deleted = ?7 WHERE id = ?8",
+            rusqlite::params![
+                g.book_id,
+                g.detail_type,
+                g.icon,
+                g.name,
+                g.color,
+                g.sort,
+                g.deleted,
+                g.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(not_found(g.id, "type_groups"));
+        }
+        Ok(())
+    }
+
+    /// 更新二级分类。
+    pub fn update_category(&self, c: &Category) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE categories SET book_id = ?1, detail_type = ?2, group_id = ?3, icon = ?4,
+             name = ?5, color = ?6, sort = ?7, common_sort = ?8, use_count = ?9, deleted = ?10
+             WHERE id = ?11",
+            rusqlite::params![
+                c.book_id,
+                c.detail_type,
+                c.group_id,
+                c.icon,
+                c.name,
+                c.color,
+                c.sort,
+                c.common_sort,
+                c.use_count,
+                c.deleted,
+                c.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(not_found(c.id, "categories"));
+        }
+        Ok(())
+    }
+
+    /// 软删一级分类，并级联软删其下全部二级分类。
+    pub fn soft_delete_group(&self, id: i64) -> Result<(), StorageError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let n = tx.execute("UPDATE type_groups SET deleted = 1 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "type_groups"));
+        }
+        tx.execute(
+            "UPDATE categories SET deleted = 1 WHERE group_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 软删二级分类。
+    pub fn soft_delete_category(&self, id: i64) -> Result<(), StorageError> {
+        let n = self
+            .conn
+            .execute("UPDATE categories SET deleted = 1 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "categories"));
+        }
+        Ok(())
+    }
+
+    /// 某账本下全部软删一级分类（回收站；按 sort、id）。
+    pub fn list_deleted_groups(&self, book_id: i64) -> Result<Vec<CategoryGroup>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM type_groups WHERE book_id = ?1 AND deleted = 1 ORDER BY sort, id",
+        )?;
+        let rows = stmt.query_map([book_id], Self::map_group)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 某账本下全部软删二级分类（回收站；按 common_sort、sort、id）。
+    pub fn list_deleted_categories(&self, book_id: i64) -> Result<Vec<Category>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM categories WHERE book_id = ?1 AND deleted = 1
+             ORDER BY common_sort, sort, id",
+        )?;
+        let rows = stmt.query_map([book_id], Self::map_category)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 恢复软删一级分类（deleted 置 0；WP-10a 回收站）。
+    ///
+    /// 不级联恢复其下二级分类——软删时级联、恢复时各自独立（原 App 回收站四级独立语义）。
+    pub fn restore_group(&self, id: i64) -> Result<(), StorageError> {
+        let n = self
+            .conn
+            .execute("UPDATE type_groups SET deleted = 0 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "type_groups"));
+        }
+        Ok(())
+    }
+
+    /// 恢复软删二级分类（deleted 置 0；WP-10a 回收站）。
+    pub fn restore_category(&self, id: i64) -> Result<(), StorageError> {
+        let n = self
+            .conn
+            .execute("UPDATE categories SET deleted = 0 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "categories"));
+        }
+        Ok(())
+    }
+
+    /// 彻底删除一级分类（WP-10a 仅回收站内允许）：级联物理删除其下全部二级分类
+    /// （与 [`Self::soft_delete_group`] 的级联软删对称），引用明细的
+    /// `group_id` / `category_id` 置 NULL（保留账单记录）。
+    pub fn purge_group(&self, id: i64) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE details SET category_id = NULL
+             WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?1)",
+            [id],
+        )?;
+        self.conn.execute(
+            "UPDATE details SET group_id = NULL WHERE group_id = ?1",
+            [id],
+        )?;
+        self.conn
+            .execute("DELETE FROM categories WHERE group_id = ?1", [id])?;
+        let n = self
+            .conn
+            .execute("DELETE FROM type_groups WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "type_groups"));
+        }
+        Ok(())
+    }
+
+    /// 彻底删除二级分类（WP-10a 仅回收站内允许）：
+    /// 引用明细的 `category_id` 置 NULL（保留账单记录）后物理 DELETE。
+    pub fn purge_category(&self, id: i64) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE details SET category_id = NULL WHERE category_id = ?1",
+            [id],
+        )?;
+        let n = self
+            .conn
+            .execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "categories"));
+        }
+        Ok(())
+    }
+
+    /// 取一级分类。
+    pub fn get_group(&self, id: i64) -> Result<CategoryGroup, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT * FROM type_groups WHERE id = ?1",
+                [id],
+                Self::map_group,
+            )
+            .map_err(|e| map_no_row(e, id, "type_groups"))
+    }
+
+    /// 取二级分类。
+    pub fn get_category(&self, id: i64) -> Result<Category, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT * FROM categories WHERE id = ?1",
+                [id],
+                Self::map_category,
+            )
+            .map_err(|e| map_no_row(e, id, "categories"))
+    }
+
+    /// 某账本某账单类型下未删的一级分类（按 sort、id）。
+    pub fn list_groups(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+    ) -> Result<Vec<CategoryGroup>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM type_groups WHERE book_id = ?1 AND detail_type = ?2 AND deleted = 0
+             ORDER BY sort, id",
+        )?;
+        let rows = stmt.query_map([book_id, i64::from(detail_type)], Self::map_group)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 某一级分类下未删的二级分类（按 common_sort、sort、id）。
+    pub fn list_categories_by_group(&self, group_id: i64) -> Result<Vec<Category>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM categories WHERE group_id = ?1 AND deleted = 0
+             ORDER BY common_sort, sort, id",
+        )?;
+        let rows = stmt.query_map([group_id], Self::map_category)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 某账本某账单类型下未删的二级分类。
+    pub fn list_categories_by_book(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+    ) -> Result<Vec<Category>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM categories WHERE book_id = ?1 AND detail_type = ?2 AND deleted = 0
+             ORDER BY common_sort, sort, id",
+        )?;
+        let rows = stmt.query_map([book_id, i64::from(detail_type)], Self::map_category)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 按名称在账本内找未删二级分类（借贷语义识别与自动映射依赖名称匹配）。
+    pub fn find_category_by_name(
+        &self,
+        book_id: i64,
+        name: &str,
+    ) -> Result<Option<Category>, StorageError> {
+        let found = self.conn.query_row(
+            "SELECT * FROM categories WHERE book_id = ?1 AND name = ?2 AND deleted = 0 LIMIT 1",
+            rusqlite::params![book_id, name],
+            Self::map_category,
+        );
+        match found {
+            Ok(c) => Ok(Some(c)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::testutil::seeded_conn;
+
+    /// 新建一组测试一级 + 二级分类，返回 (组 id, 二级 id)。
+    fn insert_pair(conn: &rusqlite::Connection) -> (i64, i64) {
+        let repo = CategoryRepo::new(conn);
+        let gid = repo
+            .insert_group(&CategoryGroup {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                name: "测试组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cid = repo
+            .insert_category(&Category {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                group_id: gid,
+                name: "测试类".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        (gid, cid)
+    }
+
+    #[test]
+    fn group_soft_delete_list_restore() {
+        let conn = seeded_conn();
+        let (gid, cid) = insert_pair(&conn);
+        let repo = CategoryRepo::new(&conn);
+        // 级联软删：组与二级一起进回收站
+        repo.soft_delete_group(gid).unwrap();
+        assert_eq!(repo.list_deleted_groups(1).unwrap().len(), 1);
+        assert_eq!(repo.list_deleted_categories(1).unwrap().len(), 1);
+        // 恢复组不级联恢复二级（回收站四级独立）
+        repo.restore_group(gid).unwrap();
+        assert!(repo.list_deleted_groups(1).unwrap().is_empty());
+        assert_eq!(repo.list_deleted_categories(1).unwrap().len(), 1);
+        repo.restore_category(cid).unwrap();
+        assert!(repo.list_deleted_categories(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn purge_group_cascades_and_unlinks_details() {
+        let conn = seeded_conn();
+        let (gid, cid) = insert_pair(&conn);
+        let repo = CategoryRepo::new(&conn);
+        // 引用明细：group_id 与 category_id 都指向被删分类
+        crate::repo::DetailRepo::new(&conn)
+            .insert(&crate::repo::Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                group_id: Some(gid),
+                category_id: Some(cid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        repo.purge_group(gid).unwrap();
+        // 组与二级均物理删除；明细保留但引用置 NULL
+        assert!(matches!(
+            repo.get_group(gid),
+            Err(StorageError::NotFound(_, "type_groups"))
+        ));
+        assert!(matches!(
+            repo.get_category(cid),
+            Err(StorageError::NotFound(_, "categories"))
+        ));
+        let d = crate::repo::DetailRepo::new(&conn)
+            .list_by_range(crate::seed::DEFAULT_BOOK_ID, 0, 2_000)
+            .unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].group_id, None);
+        assert_eq!(d[0].category_id, None);
+    }
+
+    #[test]
+    fn purge_category_unlinks_details() {
+        let conn = seeded_conn();
+        let (gid, cid) = insert_pair(&conn);
+        let repo = CategoryRepo::new(&conn);
+        crate::repo::DetailRepo::new(&conn)
+            .insert(&crate::repo::Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                group_id: Some(gid),
+                category_id: Some(cid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        repo.purge_category(cid).unwrap();
+        assert!(matches!(
+            repo.get_category(cid),
+            Err(StorageError::NotFound(_, "categories"))
+        ));
+        // 组仍在（软删态亦可查）
+        assert!(repo.get_group(gid).is_ok());
+        let d = crate::repo::DetailRepo::new(&conn)
+            .list_by_range(crate::seed::DEFAULT_BOOK_ID, 0, 2_000)
+            .unwrap();
+        assert_eq!(d[0].category_id, None);
+        assert_eq!(d[0].group_id, Some(gid));
+    }
+}

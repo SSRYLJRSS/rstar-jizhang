@@ -1,0 +1,275 @@
+//! 账本仓储（原 AccountBookEntity）。
+
+use rusqlite::Connection;
+
+use crate::repo::{map_no_row, not_found};
+use crate::StorageError;
+
+/// 账本。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Book {
+    /// 主键；插入时忽略（自动分配）
+    pub id: i64,
+    /// 账本名
+    pub name: String,
+    /// 图标
+    pub icon: Option<String>,
+    /// 主币种（0 = 人民币）
+    pub currency_id: i64,
+    /// 账单月起算日 1..31（1 = 自然月）
+    pub month_start: i32,
+    /// 主题编号
+    pub theme: i32,
+    /// 排序
+    pub sort: i64,
+    /// 是否停用
+    pub disabled: bool,
+    /// 是否隐藏
+    pub hidden: bool,
+    /// 软删标记
+    pub deleted: bool,
+}
+
+/// 账本仓储。
+pub struct BookRepo<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> BookRepo<'a> {
+    /// 基于连接构造。
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+
+    fn map(row: &rusqlite::Row) -> rusqlite::Result<Book> {
+        Ok(Book {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            icon: row.get("icon")?,
+            currency_id: row.get("currency_id")?,
+            month_start: row.get("month_start")?,
+            theme: row.get("theme")?,
+            sort: row.get("sort")?,
+            disabled: row.get("disabled")?,
+            hidden: row.get("hidden")?,
+            deleted: row.get("deleted")?,
+        })
+    }
+
+    /// 插入，返回新 id。
+    pub fn insert(&self, b: &Book) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO books(name, icon, currency_id, month_start, theme, sort, disabled, hidden, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            rusqlite::params![
+                b.name,
+                b.icon,
+                b.currency_id,
+                b.month_start,
+                b.theme,
+                b.sort,
+                b.disabled,
+                b.hidden,
+                b.deleted
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 按主键全量更新（含软删标记）。
+    pub fn update(&self, b: &Book) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE books SET name = ?1, icon = ?2, currency_id = ?3, month_start = ?4,
+             theme = ?5, sort = ?6, disabled = ?7, hidden = ?8, deleted = ?9 WHERE id = ?10",
+            rusqlite::params![
+                b.name,
+                b.icon,
+                b.currency_id,
+                b.month_start,
+                b.theme,
+                b.sort,
+                b.disabled,
+                b.hidden,
+                b.deleted,
+                b.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(not_found(b.id, "books"));
+        }
+        Ok(())
+    }
+
+    /// 软删。
+    pub fn soft_delete(&self, id: i64) -> Result<(), StorageError> {
+        let n = self
+            .conn
+            .execute("UPDATE books SET deleted = 1 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "books"));
+        }
+        Ok(())
+    }
+
+    /// 全部软删账本（回收站；按 sort、id）。
+    pub fn list_deleted(&self) -> Result<Vec<Book>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM books WHERE deleted = 1 ORDER BY sort, id")?;
+        let rows = stmt.query_map([], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 恢复软删账本（deleted 置 0；WP-10a 回收站）。
+    pub fn restore(&self, id: i64) -> Result<(), StorageError> {
+        let n = self
+            .conn
+            .execute("UPDATE books SET deleted = 0 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "books"));
+        }
+        Ok(())
+    }
+
+    /// 彻底删除账本（WP-10a 仅回收站内允许）：级联物理删除其下全部子数据
+    /// （明细/标签/成员/商家/预算/周期/模板/分类/账户，FK 引用不得悬空），
+    /// 最后物理 DELETE 账本行。整体在一个事务内（中途失败全量回滚）。
+    pub fn purge(&self, id: i64) -> Result<(), StorageError> {
+        // id 为库内 i64 主键，格式化进 SQL 无注入风险（execute_batch 不支持绑定参数）
+        let batch = format!(
+            "DELETE FROM detail_tags WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
+             DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
+             DELETE FROM details WHERE book_id = {id};
+             DELETE FROM tags WHERE book_id = {id};
+             DELETE FROM tag_groups WHERE book_id = {id};
+             DELETE FROM shops WHERE book_id = {id};
+             DELETE FROM shop_groups WHERE book_id = {id};
+             DELETE FROM members WHERE book_id = {id};
+             DELETE FROM budgets WHERE book_id = {id};
+             DELETE FROM budget_groups WHERE book_id = {id};
+             DELETE FROM budget_items WHERE book_id = {id};
+             DELETE FROM cycles WHERE book_id = {id};
+             DELETE FROM templates WHERE book_id = {id};
+             DELETE FROM categories WHERE book_id = {id};
+             DELETE FROM type_groups WHERE book_id = {id};
+             DELETE FROM accounts WHERE book_id = {id};"
+        );
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(&batch)?;
+        let n = tx.execute("DELETE FROM books WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "books")); // tx 随作用域回滚
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 按主键取（不存在 → NotFound）。
+    pub fn get(&self, id: i64) -> Result<Book, StorageError> {
+        self.conn
+            .query_row("SELECT * FROM books WHERE id = ?1", [id], Self::map)
+            .map_err(|e| map_no_row(e, id, "books"))
+    }
+
+    /// 全部未删账本（按 sort、id）。
+    pub fn list_all(&self) -> Result<Vec<Book>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM books WHERE deleted = 0 ORDER BY sort, id")?;
+        let rows = stmt.query_map([], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::repo::account::AccountRepo;
+    use crate::repo::detail::{Detail, DetailRepo};
+    use crate::seed::DEFAULT_BOOK_ID;
+    use crate::testutil::seeded_conn;
+
+    /// 新建测试账本，返回 id。
+    fn insert_book(conn: &rusqlite::Connection) -> i64 {
+        BookRepo::new(conn)
+            .insert(&Book {
+                name: "旅行账本".into(),
+                currency_id: 0,
+                month_start: 1,
+                sort: 99,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn deleted_roundtrip_and_restore() {
+        let conn = seeded_conn();
+        let id = insert_book(&conn);
+        let repo = BookRepo::new(&conn);
+        repo.soft_delete(id).unwrap();
+        assert!(!repo.list_all().unwrap().iter().any(|b| b.id == id));
+        let deleted = repo.list_deleted().unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert!(deleted[0].deleted);
+        repo.restore(id).unwrap();
+        assert!(repo.list_all().unwrap().iter().any(|b| b.id == id));
+        assert!(repo.list_deleted().unwrap().is_empty());
+    }
+
+    #[test]
+    fn purge_cascades_all_book_data() {
+        let conn = seeded_conn();
+        let id = insert_book(&conn);
+        // 账本下放：账户 + 明细 + 一级/二级分类 + 标签/成员
+        let a_repo = AccountRepo::new(&conn);
+        let aid = a_repo
+            .insert(&crate::repo::Account {
+                book_id: id,
+                name: "旅费".into(),
+                currency_id: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: id,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(aid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        let c_repo = crate::repo::CategoryRepo::new(&conn);
+        let gid = c_repo
+            .insert_group(&crate::repo::CategoryGroup {
+                book_id: id,
+                detail_type: 0,
+                name: "旅行组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        BookRepo::new(&conn).purge(id).unwrap();
+        // 账本与子数据全部物理删除（FK 不悬空 = 删除成功）
+        assert!(matches!(
+            BookRepo::new(&conn).get(id),
+            Err(StorageError::NotFound(_, "books"))
+        ));
+        assert!(matches!(
+            a_repo.get(aid),
+            Err(StorageError::NotFound(_, "accounts"))
+        ));
+        assert!(matches!(
+            c_repo.get_group(gid),
+            Err(StorageError::NotFound(_, "type_groups"))
+        ));
+        assert!(DetailRepo::new(&conn).list_deleted(id).unwrap().is_empty());
+        // 默认账本不受影响
+        assert!(BookRepo::new(&conn).get(DEFAULT_BOOK_ID).is_ok());
+    }
+}

@@ -1,0 +1,410 @@
+// 主题与显示设置控制器（WP-21a）：全局唯一 `ValueNotifier<ThemeSettings>`。
+//
+// 职责（规格 `docs/ui-spec/07-spec-settings-admin.md` §1.1 / WP-21 §2）：
+// 1. 启动后从 `configs` 表读一次（键常量见 `crates/rstar-bridge/src/api.rs`
+//    `CONFIG_KEY_*`；Dart 侧未导出常量，故此处写字面量并在每个键上注明来源）；
+// 2. 设置页每次改动「先落库（set_config）→ 再广播」，UI 由 ValueListenableBuilder
+//    监听后立即重建（深色/浅色切换在 `main.dart` 里直接驱动 `MaterialApp.themeMode`）；
+// 3. 不引入任何本地存储依赖（AGENTS §5 红线：禁 shared_preferences）。
+//
+// 说明：`settings` 是 `ValueNotifier` 子类，首个监听者挂载（`main.dart` 的
+// ValueListenableBuilder）时触发一次 [load]——这样 `main.dart` 只需把 `themeMode`
+// 换成监听即可，无需在 `main()` 里多写一次异步启动代码（本包对 main.dart 只允许两处小改）。
+library;
+
+import 'dart:async';
+import 'dart:ui' show VoidCallback;
+
+import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint;
+import 'package:material_ui/material_ui.dart' show ThemeMode;
+
+import 'db.dart';
+import 'rust/api.dart';
+
+/// 主题与显示设置快照（不可变；字段与 `configs` 键一一对应）。
+///
+/// 取值口径：
+/// - [themeMode]：`system`/`light`/`dark`（bridge `CONFIG_KEY_THEME_MODE`）；
+/// - [amountColorSwap]：`"1"` = 支出绿/收入红（红涨绿跌），`"0"` = 支出红/收入绿
+///   （bridge `CONFIG_KEY_AMOUNT_COLOR_SWAP`）；
+/// - [detailListStyle]：`card`/`compact`（bridge `CONFIG_KEY_DETAIL_LIST_STYLE`）；
+/// - [dynamicTheme]/[amountFont]/[fontSize]/[navOrder]/[bottomNavVisible]/
+///   [hideSystemBill]：bridge 未预置常量，键名按原版字段命名，见各键注释。
+class ThemeSettings {
+  /// 创建设置快照（默认值与「原版首次安装」一致）。
+  const ThemeSettings({
+    this.themeMode = ThemeMode.system,
+    this.dynamicTheme = false,
+    this.amountColorSwap = false,
+    this.amountFont = ThemeController.amountFontBuiltin,
+    this.fontSize = ThemeController.fontSizeStandard,
+    this.navOrder = ThemeController.defaultNavOrder,
+    this.bottomNavVisible = true,
+    this.detailListStyle = ThemeController.detailStyleCard,
+    this.hideSystemBill = false,
+  });
+
+  /// 深色模式：跟随系统 / 浅色 / 深色。
+  final ThemeMode themeMode;
+
+  /// 动态主题（跟随系统主题自动切换配色；原版默认关）。
+  final bool dynamicTheme;
+
+  /// 收支配色是否互换（true = 支出绿、收入红）。
+  final bool amountColorSwap;
+
+  /// 金额字体（当前仅内置一种，见 [ThemeController.amountFontBuiltin]）。
+  final String amountFont;
+
+  /// 字体大小档位（`small`/`standard`/`large`）。
+  final String fontSize;
+
+  /// 主页导航顺序（`home,account,report` 的排列）。
+  final String navOrder;
+
+  /// 主页底部导航栏是否显示。
+  final bool bottomNavVisible;
+
+  /// 明细列表样式（`card`/`compact`）。
+  final String detailListStyle;
+
+  /// 是否隐藏系统明细。
+  final bool hideSystemBill;
+
+  /// 字体大小档位对应的文本缩放比（小 0.9 / 标准 1.0 / 大 1.15）。
+  ///
+  /// `main.dart` 用它包一层 `MediaQuery.textScaler`（WP-21c 字体大小接线）；
+  /// 未知值按标准档处理。
+  double get fontScale => switch (fontSize) {
+    ThemeController.fontSizeSmall => 0.9,
+    ThemeController.fontSizeLarge => 1.15,
+    _ => 1.0,
+  };
+
+  /// 复制并覆盖部分字段。
+  ThemeSettings copyWith({
+    ThemeMode? themeMode,
+    bool? dynamicTheme,
+    bool? amountColorSwap,
+    String? amountFont,
+    String? fontSize,
+    String? navOrder,
+    bool? bottomNavVisible,
+    String? detailListStyle,
+    bool? hideSystemBill,
+  }) {
+    return ThemeSettings(
+      themeMode: themeMode ?? this.themeMode,
+      dynamicTheme: dynamicTheme ?? this.dynamicTheme,
+      amountColorSwap: amountColorSwap ?? this.amountColorSwap,
+      amountFont: amountFont ?? this.amountFont,
+      fontSize: fontSize ?? this.fontSize,
+      navOrder: navOrder ?? this.navOrder,
+      bottomNavVisible: bottomNavVisible ?? this.bottomNavVisible,
+      detailListStyle: detailListStyle ?? this.detailListStyle,
+      hideSystemBill: hideSystemBill ?? this.hideSystemBill,
+    );
+  }
+}
+
+/// 主题与显示设置单例控制器：`ThemeController.instance.settings`。
+///
+/// 用法：
+/// ```dart
+/// ValueListenableBuilder<ThemeSettings>(
+///   valueListenable: ThemeController.instance.settings,
+///   builder: (context, settings, _) => ...,
+/// )
+/// ```
+class ThemeController {
+  ThemeController._();
+
+  /// 全局单例。
+  static final ThemeController instance = ThemeController._();
+
+  /// 设置快照（全局唯一；监听即触发一次 [load]）。
+  late final ValueNotifier<ThemeSettings> settings = _ThemeSettingsNotifier();
+
+  // ---- configs 键（字面量 = bridge 常量值） ----
+  // 来源：crates/rstar-bridge/src/api.rs。Dart 侧未导出 CONFIG_KEY_*，故写入字面量；
+  // 改键名必须同步改 Rust 常量与下方字段名。
+
+  /// `CONFIG_KEY_THEME_MODE` = `"theme_mode"`（`system`/`light`/`dark`）。
+  static const String keyThemeMode = 'theme_mode';
+
+  /// `CONFIG_KEY_AMOUNT_COLOR_SWAP` = `"amount_color_swap"`（`"1"` 互换 / `"0"` 默认）。
+  static const String keyAmountColorSwap = 'amount_color_swap';
+
+  /// `CONFIG_KEY_DETAIL_LIST_STYLE` = `"detail_list_style"`（`card`/`compact`）。
+  static const String keyDetailListStyle = 'detail_list_style';
+
+  /// 动态主题开关。bridge 未预置常量（WP-22 configs 缺口），沿用原版字段名。
+  static const String keyDynamicTheme = 'dynamic_theme';
+
+  /// 金额字体。bridge 未预置常量（WP-22 缺口），沿用原版字段名。
+  static const String keyAmountFont = 'amount_font';
+
+  /// 字体大小。bridge 未预置常量（WP-22 缺口），沿用原版字段名。
+  static const String keyFontSize = 'font_scale';
+
+  /// 主页导航顺序（逗号分隔的 tab 键）。bridge 未预置常量（WP-22 缺口）。
+  static const String keyNavOrder = 'home_nav_order';
+
+  /// 主页底部导航栏显隐。bridge 未预置常量（WP-22 缺口）。
+  static const String keyBottomNav = 'home_bottom_nav';
+
+  /// 隐藏系统明细。bridge 未预置常量（WP-22 缺口）。
+  static const String keyHideSystemBill = 'hide_system_bills';
+
+  // ---- 取值常量 ----
+
+  /// 金额字体：内置（唯一可选值，原版同样只有「内置」）。
+  static const String amountFontBuiltin = 'builtin';
+
+  /// 字体大小：小。
+  static const String fontSizeSmall = 'small';
+
+  /// 字体大小：标准（默认）。
+  static const String fontSizeStandard = 'standard';
+
+  /// 字体大小：大。
+  static const String fontSizeLarge = 'large';
+
+  /// 明细样式：卡片（默认）。
+  static const String detailStyleCard = 'card';
+
+  /// 明细样式：紧凑。
+  static const String detailStyleCompact = 'compact';
+
+  /// 主页导航顺序默认值（首页-账户-报表，与原版首启一致）。
+  static const String defaultNavOrder = 'home,account,report';
+
+  /// 主页导航顺序的全部合法取值（三个 Tab 的全排列，标签由 l10n 拼接）。
+  static const List<String> navOrderOptions = <String>[
+    'home,account,report',
+    'home,report,account',
+    'account,home,report',
+    'account,report,home',
+    'report,home,account',
+    'report,account,home',
+  ];
+
+  /// 导航 tab 键：首页。
+  static const String navKeyHome = 'home';
+
+  /// 导航 tab 键：账户。
+  static const String navKeyAccount = 'account';
+
+  /// 导航 tab 键：报表。
+  static const String navKeyReport = 'report';
+
+  /// 默认 tab 顺序（与 [defaultNavOrder] 一致）。
+  static const List<String> _navKeyDefaults = <String>[
+    navKeyHome,
+    navKeyAccount,
+    navKeyReport,
+  ];
+
+  /// 把 `navOrder` 字符串解析成「合法 tab 键顺序」。
+  ///
+  /// 外壳按返回顺序渲染 `IndexedStack` 与 `NavigationBar`，因此这里必须保证：
+  /// - 未知键忽略、重复键只保留首次出现的；
+  /// - 缺失的 tab 按默认顺序（首页 / 账户 / 报表）补齐——外壳永远有三个 Tab。
+  static List<String> parseNavOrder(String raw) {
+    final order = <String>[];
+    for (final part in raw.split(',')) {
+      final key = part.trim();
+      if (_navKeyDefaults.contains(key) && !order.contains(key)) {
+        order.add(key);
+      }
+    }
+    for (final key in _navKeyDefaults) {
+      if (!order.contains(key)) order.add(key);
+    }
+    return order;
+  }
+
+  /// 启动读取只跑一次（避免每次重建重复查询）。
+  Future<void>? _loading;
+
+  /// 从 `configs` 读一次全部设置；失败时保留默认值并打日志（不阻塞启动）。
+  ///
+  /// 由 [settings] 的首个监听者自动触发；设置页如需强制刷新可调 [reload]。
+  Future<void> load() => _loading ??= _readAll();
+
+  /// 强制重新读取（丢弃上次结果）。
+  Future<void> reload() {
+    _loading = null;
+    return load();
+  }
+
+  /// 深色模式：落库 + 广播。
+  Future<void> setThemeMode(ThemeMode mode) => _persist(
+    keyThemeMode,
+    encodeThemeMode(mode),
+    (ThemeSettings t) => t.copyWith(themeMode: mode),
+  );
+
+  /// 动态主题开关。
+  Future<void> setDynamicTheme(bool value) => _persist(
+    keyDynamicTheme,
+    _bit(value),
+    (ThemeSettings t) => t.copyWith(dynamicTheme: value),
+  );
+
+  /// 收支配色互换。
+  Future<void> setAmountColorSwap(bool value) => _persist(
+    keyAmountColorSwap,
+    _bit(value),
+    (ThemeSettings t) => t.copyWith(amountColorSwap: value),
+  );
+
+  /// 金额字体。
+  Future<void> setAmountFont(String value) => _persist(
+    keyAmountFont,
+    value,
+    (ThemeSettings t) => t.copyWith(amountFont: value),
+  );
+
+  /// 字体大小档位。
+  Future<void> setFontSize(String value) => _persist(
+    keyFontSize,
+    value,
+    (ThemeSettings t) => t.copyWith(fontSize: value),
+  );
+
+  /// 主页导航顺序。
+  Future<void> setNavOrder(String value) => _persist(
+    keyNavOrder,
+    value,
+    (ThemeSettings t) => t.copyWith(navOrder: value),
+  );
+
+  /// 底部导航栏显隐。
+  Future<void> setBottomNavVisible(bool value) => _persist(
+    keyBottomNav,
+    _bit(value),
+    (ThemeSettings t) => t.copyWith(bottomNavVisible: value),
+  );
+
+  /// 明细列表样式。
+  Future<void> setDetailListStyle(String value) => _persist(
+    keyDetailListStyle,
+    value,
+    (ThemeSettings t) => t.copyWith(detailListStyle: value),
+  );
+
+  /// 隐藏系统明细。
+  Future<void> setHideSystemBill(bool value) => _persist(
+    keyHideSystemBill,
+    _bit(value),
+    (ThemeSettings t) => t.copyWith(hideSystemBill: value),
+  );
+
+  /// 解析 `theme_mode` 字符串（未知值回落跟随系统）。
+  static ThemeMode parseThemeMode(String raw) => switch (raw) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
+
+  /// 序列化 [ThemeMode]（与 bridge `CONFIG_KEY_THEME_MODE` 取值一致）。
+  static String encodeThemeMode(ThemeMode mode) => switch (mode) {
+    ThemeMode.light => 'light',
+    ThemeMode.dark => 'dark',
+    ThemeMode.system => 'system',
+  };
+
+  /// 先落库再广播：写失败时 UI 保持旧值（设置页负责提示），不会出现幻影状态。
+  ///
+  /// [mutate] 在写库**完成后**才作用于当前快照：连续快速改动不同项时，
+  /// 每次改动都基于「最新内存值」叠加，而不是用发起时的旧快照覆盖回去。
+  Future<void> _persist(
+    String key,
+    String value,
+    ThemeSettings Function(ThemeSettings current) mutate,
+  ) async {
+    await ensureDb();
+    await setConfig(key: key, value: value);
+    settings.value = mutate(settings.value);
+  }
+
+  /// 读取全部键并构造快照（任何单键缺失都按默认值）。
+  Future<void> _readAll() async {
+    try {
+      await ensureDb();
+      final mode = await getConfig(key: keyThemeMode);
+      final dynamicTheme = await getConfig(key: keyDynamicTheme);
+      final swap = await getConfig(key: keyAmountColorSwap);
+      final amountFont = await getConfig(key: keyAmountFont);
+      final fontSize = await getConfig(key: keyFontSize);
+      final navOrder = await getConfig(key: keyNavOrder);
+      final bottomNav = await getConfig(key: keyBottomNav);
+      final listStyle = await getConfig(key: keyDetailListStyle);
+      final hideSystem = await getConfig(key: keyHideSystemBill);
+
+      final defaults = const ThemeSettings();
+      settings.value = ThemeSettings(
+        themeMode: parseThemeMode(mode),
+        dynamicTheme: _parseBit(dynamicTheme, defaults.dynamicTheme),
+        amountColorSwap: _parseBit(swap, defaults.amountColorSwap),
+        // 当前只有「内置」一种字体：非法/空值一律回落默认。
+        amountFont: amountFont == amountFontBuiltin
+            ? amountFont
+            : defaults.amountFont,
+        fontSize: _parseEnum(fontSize, <String>[
+          fontSizeSmall,
+          fontSizeStandard,
+          fontSizeLarge,
+        ], defaults.fontSize),
+        navOrder: navOrderOptions.contains(navOrder)
+            ? navOrder
+            : defaults.navOrder,
+        bottomNavVisible: _parseBit(bottomNav, defaults.bottomNavVisible),
+        detailListStyle: _parseEnum(listStyle, <String>[
+          detailStyleCard,
+          detailStyleCompact,
+        ], defaults.detailListStyle),
+        hideSystemBill: _parseBit(hideSystem, defaults.hideSystemBill),
+      );
+    } catch (error) {
+      // 读失败不阻塞启动：沿用默认值（跟随系统 + 默认展示项），下次进设置页可重试。
+      debugPrint('ThemeController.load failed: $error');
+    }
+  }
+
+  /// bool → `"1"`/`"0"`（与原版 configs 口径一致）。
+  static String _bit(bool value) => value ? '1' : '0';
+
+  /// `"1"`/`"0"` → bool；空串（键不存在）与非法值回落 [fallback]。
+  static bool _parseBit(String raw, bool fallback) {
+    if (raw == '1') return true;
+    if (raw == '0') return false;
+    return fallback;
+  }
+
+  /// 枚举型字符串解析：不在白名单内回落 [fallback]。
+  static String _parseEnum(String raw, List<String> allowed, String fallback) =>
+      allowed.contains(raw) ? raw : fallback;
+}
+
+/// 设置快照通知器：首个监听者挂载时触发一次 [ThemeController.load]。
+///
+/// 这样 `main.dart` 的改动可以压到最小（import + `ValueListenableBuilder` 包
+/// `MaterialApp`），无需在 `main()` 里额外插入异步读取；监听者通常就是根
+/// `ValueListenableBuilder`，挂载时机与 `runApp` 同帧。
+class _ThemeSettingsNotifier extends ValueNotifier<ThemeSettings> {
+  _ThemeSettingsNotifier() : super(const ThemeSettings());
+
+  /// 是否已触发过启动读取。
+  bool _bootstrapped = false;
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    if (_bootstrapped) return;
+    _bootstrapped = true;
+    // 故意不 await：启动读取在后台完成后自行 notifyListeners。
+    unawaited(ThemeController.instance.load());
+  }
+}

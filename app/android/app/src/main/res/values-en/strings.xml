@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 英文系统语言下的应用名（中文默认见 values/strings.xml）。 -->
+<resources>
+    <string name="app_name">Rstar</string>
+    <string name="auto_service_desc">Rstar auto bookkeeping (creates entries from payment page text)</string>
+</resources>

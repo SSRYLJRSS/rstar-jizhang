@@ -1,0 +1,28 @@
+[package]
+name = "rstar-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "WP-11：Flutter(Dart) ↔ Rust 的 FFI API 面（flutter_rust_bridge 生成绑定）"
+
+[dependencies]
+rstar-storage = { workspace = true }
+rstar-core = { workspace = true }
+# WP-14：无障碍服务的规则引擎（迁入 auto.rs 后需要；旧 egui 端原本也依赖）
+rstar-autoparse = { workspace = true }
+rusqlite = { workspace = true }
+# 错误处理：BridgeError 用 thiserror（workspace 既有依赖，错误处理规范 §3）
+thiserror = { workspace = true }
+# 日志：余额重算失败等「不影响结果」的异常走 log（与 rstar-android 同版本口径）
+log = "0.4"
+# FRB 运行时：版本与 codegen 严格锁定（ADR-0016「FRB 版本锁死，升级须过四门」）
+flutter_rust_bridge = "=2.13.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# WP-14：无障碍服务 JNI 导出（auto_jni 模块）；版本与 rstar-android 一致（ADR-0012）
+jni = "0.21"
+
+[lib]
+# cdylib：cargo-ndk 产出 librstar_bridge.so 随 APK 打包；rlib：宿主单测/宿主检查用
+crate-type = ["cdylib", "rlib"]

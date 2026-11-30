@@ -1,0 +1,32 @@
+name: rstar_flutter
+description: "R星记账（Rstar）Rust 重写版 Flutter UI（WP-11：脚手架 + FRB 最小闭环）。"
+publish_to: 'none' # 私有包，不发布 pub.dev
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Flutter 3.50+ Material 3 组件官方入口包（framework 弃用 flutter/material.dart 后的替代，
+  # 含组件文案本地化 GlobalMaterialLocalizations）
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+
+  # FRB Dart 运行时：与 codegen/rust 侧严格同版本（ADR-0016 锁版本，升级须过四门）
+  flutter_rust_bridge: 2.13.0
+  # 取应用 files 目录（bridge open_db 入参）
+  path_provider: ^2.1.5
+  # WP-13 唯一新增 pub 依赖：趋势折线图。理由（WP-13 §页面规格 4）：自绘折线在 Dart 侧
+  # 成本高（坐标轴/刻度/触摸提示全手写），fl_chart 是 Flutter 图表事实标准。
+  fl_chart: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
