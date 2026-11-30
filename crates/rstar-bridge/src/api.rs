@@ -4592,6 +4592,8 @@ pub struct BackupFileDto {
     pub schema_version: i64,
     /// 是否可恢复
     pub valid: bool,
+    /// 是否来自旧品牌目录（只读兼容：可恢复、UI 不提供删除）
+    pub legacy: bool,
 }
 
 /// CSV 导出结果。
@@ -4626,6 +4628,7 @@ fn backup_dto(info: rstar_storage::backup::BackupInfo) -> BackupFileDto {
         amount_sum_cents: info.amount_sum_cents,
         schema_version: info.schema_version,
         valid: info.valid,
+        legacy: info.legacy,
     }
 }
 
@@ -4653,13 +4656,28 @@ pub fn list_backups(dir: String) -> Result<Vec<BackupFileDto>, BridgeError> {
     })
 }
 
-/// 恢复备份：校验 → 生成恢复前安全副本 → 覆盖主库 → 重开连接，返回新 AppInfo。
+/// 恢复备份：校验 → 生成恢复前安全副本 → 同盘临时副本迁移/校验 → 原子替换
+/// → 重开并复验；任一失败自动回滚旧库（RP-12）。
 ///
+/// `dirs` 是显式允许的备份目录集合（新目录在前，旧品牌目录只读兼容）；
 /// 恢复后 Dart 必须重新拉取所有页面数据（`AppInfo` 为起点）。
-pub fn restore_backup(dir: String, path: String, now_ms: i64) -> Result<AppInfo, BridgeError> {
-    let dir_p = std::path::PathBuf::from(dir);
-    let target = rstar_storage::backup::ensure_inside(&dir_p, std::path::Path::new(&path))?;
-    rstar_storage::backup::validate_snapshot(&target)?;
+pub fn restore_backup(
+    dirs: Vec<String>,
+    path: String,
+    now_ms: i64,
+) -> Result<AppInfo, BridgeError> {
+    let roots: Vec<std::path::PathBuf> = dirs
+        .into_iter()
+        .filter(|d| !d.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .collect();
+    if roots.is_empty() {
+        return Err(BridgeError {
+            message: "未提供备份目录".into(),
+        });
+    }
+    // 安全副本固定写新目录（列表第一个），不写旧品牌只读目录。
+    let safety_dir = roots[0].clone();
     let db_path = {
         let g = DB_PATH
             .lock()
@@ -4667,33 +4685,19 @@ pub fn restore_backup(dir: String, path: String, now_ms: i64) -> Result<AppInfo,
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
-    // 1) 用当前连接做安全副本（VACUUM INTO，WAL 内容也完整）
-    {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let conn = guard
-            .as_ref()
-            .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?;
-        rstar_storage::backup::create_safety_copy(conn, &dir_p, now_ms)?;
-    }
-    // 2) 释放连接再覆盖文件
-    {
+    let result = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = None;
-    }
-    std::fs::copy(&target, &db_path).map_err(|e| BridgeError {
-        message: format!("覆盖数据库失败: {e}"),
-    })?;
-    for suffix in ["-wal", "-shm"] {
-        let mut p = db_path.clone().into_os_string();
-        p.push(suffix);
-        let _ = std::fs::remove_file(p);
-    }
-    // 3) 重开（走迁移，旧版本备份也能落成当前 schema）
-    let conn = open_db_file(&db_path)?;
-    {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Some(conn);
-    }
+        rstar_storage::backup::restore_snapshot_with(
+            &mut guard,
+            &db_path,
+            &roots,
+            std::path::Path::new(&path),
+            &safety_dir,
+            now_ms,
+            open_db_file,
+        )
+    };
+    result.map_err(BridgeError::from)?;
     with_conn(app_info_of)
 }
 

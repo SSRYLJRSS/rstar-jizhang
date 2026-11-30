@@ -55,6 +55,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  DetailSaveInput dco_decode_box_autoadd_detail_save_input(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   SearchFilterDto dco_decode_box_autoadd_search_filter_dto(dynamic raw);
 
   @protected
@@ -104,6 +110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DetailDto dco_decode_detail_dto(dynamic raw);
+
+  @protected
+  DetailSaveInput dco_decode_detail_save_input(dynamic raw);
 
   @protected
   HomeSummary dco_decode_home_summary(dynamic raw);
@@ -198,6 +207,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MonthDetailDto dco_decode_month_detail_dto(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  List<MemberShareDto>? dco_decode_opt_list_member_share_dto(dynamic raw);
+
+  @protected
+  Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   (PlatformInt64, PlatformInt64) dco_decode_record_i_64_i_64(dynamic raw);
 
   @protected
@@ -261,6 +279,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  DetailSaveInput sse_decode_box_autoadd_detail_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   SearchFilterDto sse_decode_box_autoadd_search_filter_dto(
     SseDeserializer deserializer,
   );
@@ -318,6 +344,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DetailDto sse_decode_detail_dto(SseDeserializer deserializer);
+
+  @protected
+  DetailSaveInput sse_decode_detail_save_input(SseDeserializer deserializer);
 
   @protected
   HomeSummary sse_decode_home_summary(SseDeserializer deserializer);
@@ -428,6 +457,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MonthDetailDto sse_decode_month_detail_dto(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  List<MemberShareDto>? sse_decode_opt_list_member_share_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   (PlatformInt64, PlatformInt64) sse_decode_record_i_64_i_64(
     SseDeserializer deserializer,
   );
@@ -502,6 +542,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_detail_save_input(
+    DetailSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_search_filter_dto(
     SearchFilterDto self,
     SseSerializer serializer,
@@ -572,6 +624,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_detail_dto(DetailDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_detail_save_input(
+    DetailSaveInput self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_home_summary(HomeSummary self, SseSerializer serializer);
@@ -729,6 +787,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_month_detail_dto(
     MonthDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_member_share_dto(
+    List<MemberShareDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_i_64_strict(
+    Int64List? self,
     SseSerializer serializer,
   );
 

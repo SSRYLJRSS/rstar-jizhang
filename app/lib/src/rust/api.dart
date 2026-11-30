@@ -961,15 +961,17 @@ Future<BackupFileDto> createBackup({
 Future<List<BackupFileDto>> listBackups({required String dir}) =>
     RustLib.instance.api.crateApiListBackups(dir: dir);
 
-/// 恢复备份：校验 → 生成恢复前安全副本 → 覆盖主库 → 重开连接，返回新 AppInfo。
+/// 恢复备份：校验 → 生成恢复前安全副本 → 同盘临时副本迁移/校验 → 原子替换
+/// → 重开并复验；任一失败自动回滚旧库（RP-12）。
 ///
+/// `dirs` 是显式允许的备份目录集合（新目录在前，旧品牌目录只读兼容）；
 /// 恢复后 Dart 必须重新拉取所有页面数据（`AppInfo` 为起点）。
 Future<AppInfo> restoreBackup({
-  required String dir,
+  required List<String> dirs,
   required String path,
   required PlatformInt64 nowMs,
 }) => RustLib.instance.api.crateApiRestoreBackup(
-  dir: dir,
+  dirs: dirs,
   path: path,
   nowMs: nowMs,
 );
@@ -1355,6 +1357,9 @@ class BackupFileDto {
   /// 是否可恢复
   final bool valid;
 
+  /// 是否来自旧品牌目录（只读兼容：可恢复、UI 不提供删除）
+  final bool legacy;
+
   const BackupFileDto({
     required this.path,
     required this.name,
@@ -1364,6 +1369,7 @@ class BackupFileDto {
     required this.amountSumCents,
     required this.schemaVersion,
     required this.valid,
+    required this.legacy,
   });
 
   @override
@@ -1375,7 +1381,8 @@ class BackupFileDto {
       detailCount.hashCode ^
       amountSumCents.hashCode ^
       schemaVersion.hashCode ^
-      valid.hashCode;
+      valid.hashCode ^
+      legacy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1389,7 +1396,8 @@ class BackupFileDto {
           detailCount == other.detailCount &&
           amountSumCents == other.amountSumCents &&
           schemaVersion == other.schemaVersion &&
-          valid == other.valid;
+          valid == other.valid &&
+          legacy == other.legacy;
 }
 
 /// 账本行（账本页卡片：当前账本高亮 + 币种代码/月起算日副标题）。

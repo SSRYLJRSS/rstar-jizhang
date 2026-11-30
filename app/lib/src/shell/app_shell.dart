@@ -194,11 +194,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await _refreshAll();
   }
 
-  /// 子页返回后的统一刷新：外壳信息 + 首页 + 账户（FAB 记一笔可能改动两边数据）。
+  /// 子页返回后的统一刷新：外壳信息 + 首页 + 账户 + 报表
+  /// （备份恢复会整库替换，三个常驻 Tab 都必须重新读取）。
   Future<void> _refreshAll() async {
     await _loadShellState();
     await _homeKey.currentState?.reload();
     await _accountsKey.currentState?.reload();
+    await _chartsKey.currentState?.reload();
   }
 
   /// 抽屉项点击：先关抽屉再 push（原版：点击即进入并自动关闭抽屉）。

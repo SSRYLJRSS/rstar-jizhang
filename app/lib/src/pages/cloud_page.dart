@@ -155,7 +155,7 @@ class _CloudPageState extends State<CloudPage> {
       final dest = File('$dir${Platform.pathSeparator}$name').path;
       await AlipanClient.download(f.fileId, dest);
       await restoreBackup(
-        dir: dir,
+        dirs: <String>[dir],
         path: dest,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );

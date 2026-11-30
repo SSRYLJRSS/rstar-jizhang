@@ -437,7 +437,7 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<AppInfo> crateApiRestoreBackup({
-    required String dir,
+    required List<String> dirs,
     required String path,
     required PlatformInt64 nowMs,
   });
@@ -3101,7 +3101,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<AppInfo> crateApiRestoreBackup({
-    required String dir,
+    required List<String> dirs,
     required String path,
     required PlatformInt64 nowMs,
   }) {
@@ -3109,7 +3109,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(dir, serializer);
+          sse_encode_list_String(dirs, serializer);
           sse_encode_String(path, serializer);
           sse_encode_i_64(nowMs, serializer);
           pdeCallFfi(
@@ -3124,7 +3124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiRestoreBackupConstMeta,
-        argValues: [dir, path, nowMs],
+        argValues: [dirs, path, nowMs],
         apiImpl: this,
       ),
     );
@@ -3132,7 +3132,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiRestoreBackupConstMeta => const TaskConstMeta(
     debugName: "restore_backup",
-    argNames: ["dir", "path", "nowMs"],
+    argNames: ["dirs", "path", "nowMs"],
   );
 
   @override
@@ -4417,8 +4417,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BackupFileDto dco_decode_backup_file_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return BackupFileDto(
       path: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -4428,6 +4428,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       amountSumCents: dco_decode_i_64(arr[5]),
       schemaVersion: dco_decode_i_64(arr[6]),
       valid: dco_decode_bool(arr[7]),
+      legacy: dco_decode_bool(arr[8]),
     );
   }
 
@@ -5289,6 +5290,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_amountSumCents = sse_decode_i_64(deserializer);
     var var_schemaVersion = sse_decode_i_64(deserializer);
     var var_valid = sse_decode_bool(deserializer);
+    var var_legacy = sse_decode_bool(deserializer);
     return BackupFileDto(
       path: var_path,
       name: var_name,
@@ -5298,6 +5300,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       amountSumCents: var_amountSumCents,
       schemaVersion: var_schemaVersion,
       valid: var_valid,
+      legacy: var_legacy,
     );
   }
 
@@ -6406,6 +6409,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.amountSumCents, serializer);
     sse_encode_i_64(self.schemaVersion, serializer);
     sse_encode_bool(self.valid, serializer);
+    sse_encode_bool(self.legacy, serializer);
   }
 
   @protected

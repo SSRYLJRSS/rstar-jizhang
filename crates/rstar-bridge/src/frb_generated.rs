@@ -2552,13 +2552,13 @@ fn wire__crate__api__restore_backup_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_dir = <String>::sse_decode(&mut deserializer);
+            let api_dirs = <Vec<String>>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::restore_backup(api_dir, api_path, api_now_ms)?;
+                    let output_ok = crate::api::restore_backup(api_dirs, api_path, api_now_ms)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3912,6 +3912,7 @@ impl SseDecode for crate::api::BackupFileDto {
         let mut var_amountSumCents = <i64>::sse_decode(deserializer);
         let mut var_schemaVersion = <i64>::sse_decode(deserializer);
         let mut var_valid = <bool>::sse_decode(deserializer);
+        let mut var_legacy = <bool>::sse_decode(deserializer);
         return crate::api::BackupFileDto {
             path: var_path,
             name: var_name,
@@ -3921,6 +3922,7 @@ impl SseDecode for crate::api::BackupFileDto {
             amount_sum_cents: var_amountSumCents,
             schema_version: var_schemaVersion,
             valid: var_valid,
+            legacy: var_legacy,
         };
     }
 }
@@ -5215,6 +5217,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::BackupFileDto {
             self.amount_sum_cents.into_into_dart().into_dart(),
             self.schema_version.into_into_dart().into_dart(),
             self.valid.into_into_dart().into_dart(),
+            self.legacy.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5965,6 +5968,7 @@ impl SseEncode for crate::api::BackupFileDto {
         <i64>::sse_encode(self.amount_sum_cents, serializer);
         <i64>::sse_encode(self.schema_version, serializer);
         <bool>::sse_encode(self.valid, serializer);
+        <bool>::sse_encode(self.legacy, serializer);
     }
 }
 

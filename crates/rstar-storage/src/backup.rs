@@ -3,9 +3,13 @@
 //! - 备份 = `VACUUM INTO` 生成的一致性快照（单文件 `.db`）+ 同名 `.json` 清单；
 //! - 目录由调用方给出（Android 为应用外置 files 目录，Dart 经 path_provider 取）；
 //! - 恢复前由 bridge 先生成 `rstar-before-restore-*.db` 安全副本，再覆盖主库；
-//! - 路径只允许落在备份目录内（规范化后 `starts_with` 校验，防目录穿越）。
+//! - 候选恢复在**同文件系统临时副本**上迁移/校验，通过后原子 rename 替换主库；
+//! - 任一失败自动回滚到恢复前主库并重开连接（RP-12，ADR-0030）；
+//! - 路径只允许落在显式允许的目录集合内（规范化后 `starts_with` 校验，防目录穿越）。
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -24,6 +28,19 @@ pub const LEGACY_SAFETY_PREFIX: &str = "xxjz-before-restore-";
 /// 毫秒/小时/分钟。
 const HOUR_MS: i64 = 3_600_000;
 const MIN_MS: i64 = 60_000;
+
+/// 恢复候选必须具备的核心表（缺一不可；RP-12）。
+const REQUIRED_TABLES: &[&str] = &[
+    "books",
+    "currencies",
+    "categories",
+    "accounts",
+    "details",
+    "configs",
+];
+
+/// 恢复时同类临时文件名的唯一序号（避免并发恢复撞名）。
+static RESTORE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 一份备份的元信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +61,8 @@ pub struct BackupInfo {
     pub schema_version: i64,
     /// 是否可恢复（结构完整且版本不高于当前）
     pub valid: bool,
+    /// 是否来自旧品牌目录/前缀（只读兼容：可恢复、不可删除）
+    pub legacy: bool,
 }
 
 /// 时间戳 → 文件名片段 `YYYYMMDD-HHmmss`（UTC；文件名仅用于排序/识别）。
@@ -185,6 +204,7 @@ pub fn list_snapshots(dir: &Path) -> Result<Vec<BackupInfo>, StorageError> {
                 amount_sum_cents: 0,
                 schema_version: 0,
                 valid: false,
+                legacy: false,
             }),
         }
     }
@@ -192,11 +212,20 @@ pub fn list_snapshots(dir: &Path) -> Result<Vec<BackupInfo>, StorageError> {
     Ok(out)
 }
 
-/// 校验备份文件（只读打开；结构 + 版本）。
+/// 校验备份文件（只读打开；结构 + 完整性 + 外键 + 版本）。
+///
+/// RP-12：不能只看 `details` 表——缺 `books/accounts/configs` 的残缺库、
+/// 损坏页、外键悬空、未来 schema 版本都必须在覆盖主库前拒绝。
 pub fn validate_snapshot(path: &Path) -> Result<BackupInfo, StorageError> {
     if !path.is_file() {
         return Err(StorageError::Invalid("备份文件不存在".into()));
     }
+    if !has_sqlite_header(path)? {
+        return Err(StorageError::Invalid("备份文件不是 SQLite 数据库".into()));
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    validate_open_connection(&conn)?;
+    drop(conn);
     let info = read_meta(path, 0)?;
     if !info.valid {
         return Err(StorageError::Invalid(
@@ -204,6 +233,251 @@ pub fn validate_snapshot(path: &Path) -> Result<BackupInfo, StorageError> {
         ));
     }
     Ok(info)
+}
+
+/// 对已打开的库做恢复级校验（必需表 + 完整性 + 外键 + 版本范围）。
+pub fn validate_open_connection(conn: &Connection) -> Result<(), StorageError> {
+    let version = i64::from(current_version(conn)?);
+    if version <= 0 || version > i64::from(SCHEMA_VERSION) {
+        return Err(StorageError::Invalid(format!(
+            "备份 schema 版本不支持：{version}（当前 {SCHEMA_VERSION}）"
+        )));
+    }
+    for table in REQUIRED_TABLES {
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |r| r.get(0),
+        )?;
+        if exists == 0 {
+            return Err(StorageError::Invalid(format!("备份缺少必需表：{table}")));
+        }
+    }
+    // 完整性：integrity_check 正常只返回一行 "ok"；损坏时首行即错误文本。
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if !integrity.eq_ignore_ascii_case("ok") {
+        return Err(StorageError::Invalid(format!(
+            "备份完整性校验失败：{integrity}"
+        )));
+    }
+    // 外键：任一悬空行即拒绝（避免恢复后出现孤儿明细）。
+    let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
+    if stmt.exists([])? {
+        return Err(StorageError::Invalid("备份存在外键悬空记录".into()));
+    }
+    // 至少要有一个账本与币种，否则恢复后无法确定当前账本。
+    let books: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+    if books == 0 {
+        return Err(StorageError::Invalid("备份不含任何账本".into()));
+    }
+    let currencies: i64 = conn.query_row("SELECT COUNT(*) FROM currencies", [], |r| r.get(0))?;
+    if currencies == 0 {
+        return Err(StorageError::Invalid("备份不含任何币种".into()));
+    }
+    Ok(())
+}
+
+/// 文件头是否为 SQLite 3 格式。
+fn has_sqlite_header(path: &Path) -> Result<bool, StorageError> {
+    let mut file = std::fs::File::open(path)?;
+    let mut header = [0u8; 16];
+    match file.read_exact(&mut header) {
+        Ok(()) => Ok(&header == b"SQLite format 3\0"),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 校验 `path` 落在任一允许目录内（规范化后按目录前缀比较；防 `../` 穿越）。
+///
+/// 旧品牌目录按「只读兼容」显式列入允许集合，而不是放行任意父目录。
+pub fn ensure_inside_roots(roots: &[PathBuf], path: &Path) -> Result<PathBuf, StorageError> {
+    let target = path
+        .canonicalize()
+        .map_err(|_| StorageError::Invalid("备份文件不存在".into()))?;
+    for root in roots {
+        let Ok(root) = root.canonicalize() else {
+            continue;
+        };
+        if target.starts_with(&root) {
+            return Ok(target);
+        }
+    }
+    Err(StorageError::Invalid(
+        "非法路径：不在允许的备份目录内".into(),
+    ))
+}
+
+/// 恢复流程（RP-12）：验证 → 安全副本 → 同盘临时副本迁移/校验 → 原子替换
+/// → 重开并复验；失败自动回滚。`reopen` 由调用方提供（bridge 传给 `open`）。
+pub fn restore_snapshot_with<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    backup_roots: &[PathBuf],
+    candidate: &Path,
+    safety_dir: &Path,
+    now_ms: i64,
+    reopen: F,
+) -> Result<(), StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    let candidate = ensure_inside_roots(backup_roots, candidate)?;
+    validate_snapshot(&candidate)?;
+    if slot.is_none() {
+        return Err(StorageError::Invalid("数据库未打开".into()));
+    }
+
+    // 1) 恢复前安全副本（任何后续失败都保留，不删除）
+    let safety = {
+        let conn = slot
+            .as_ref()
+            .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?;
+        create_safety_copy(conn, safety_dir, now_ms)?
+    };
+
+    // 2) 候选复制到主库同目录（同一文件系统，保证 rename 原子）+ 迁移/校验
+    let work = unique_sibling(db_path, "restore");
+    if let Err(e) = std::fs::copy(&candidate, &work) {
+        let _ = std::fs::remove_file(&work);
+        return Err(StorageError::Invalid(format!(
+            "复制备份到临时文件失败: {e}"
+        )));
+    }
+    if let Err(e) = verify_candidate_copy(&work) {
+        remove_with_sidecars(&work);
+        return Err(e);
+    }
+
+    // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换
+    *slot = None;
+    remove_sidecars(db_path);
+    let rollback = unique_sibling(db_path, "rollback");
+    if let Err(e) = std::fs::rename(db_path, &rollback) {
+        remove_with_sidecars(&work);
+        // 主库未被移动，直接重开恢复服务
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("准备替换主库失败: {e}")));
+    }
+    if let Err(e) = std::fs::rename(&work, db_path) {
+        // 主库仍完整躺在 rollback 里，搬回去再重开。
+        let restored = std::fs::rename(&rollback, db_path).is_ok();
+        remove_with_sidecars(&work);
+        let reopened = if restored { reopen(db_path).ok() } else { None };
+        *slot = reopened;
+        return Err(StorageError::Invalid(format!(
+            "替换主库失败: {e}{}",
+            if restored {
+                ""
+            } else {
+                "；回滚文件移动失败"
+            }
+        )));
+    }
+
+    // 4) 重开新主库并做核心读验证；失败回滚旧库
+    match reopen(db_path) {
+        Ok(conn) => {
+            if let Err(e) = validate_open_connection(&conn) {
+                drop(conn);
+                rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+                return Err(StorageError::Invalid(format!(
+                    "恢复后校验失败，已回滚: {e}"
+                )));
+            }
+            *slot = Some(conn);
+            let _ = std::fs::remove_file(&rollback);
+            Ok(())
+        }
+        Err(e) => {
+            rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+            Err(StorageError::Invalid(format!(
+                "恢复后重新打开失败，已回滚: {e}"
+            )))
+        }
+    }
+}
+
+/// 在临时副本上执行迁移与完整校验；源备份保持不变。
+fn verify_candidate_copy(work: &Path) -> Result<(), StorageError> {
+    let conn = Connection::open(work)?;
+    crate::apply_pragmas(&conn, false)?;
+    crate::migrate::migrate(&conn)?;
+    validate_open_connection(&conn)?;
+    // 核心读验证：账本/账户/配置可读，避免「表在但内容不可读」。
+    let _: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+    let _: i64 = conn.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))?;
+    let _: i64 = conn.query_row("SELECT COUNT(*) FROM configs", [], |r| r.get(0))?;
+    Ok(())
+}
+
+/// 回滚到恢复前主库并重开；安全副本始终保留。
+fn rollback_restore<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    rollback: &Path,
+    safety: &Path,
+    reopen: &F,
+) -> Result<(), StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    remove_with_sidecars(db_path);
+    std::fs::rename(rollback, db_path).map_err(|e| {
+        StorageError::Invalid(format!(
+            "回滚失败：无法移回旧库（{e}）；请用安全副本手动恢复：{}",
+            safety.display()
+        ))
+    })?;
+    remove_sidecars(db_path);
+    let conn = reopen(db_path).map_err(|e| {
+        StorageError::Invalid(format!(
+            "回滚后重新打开旧库失败（{e}）；请用安全副本手动恢复：{}",
+            safety.display()
+        ))
+    })?;
+    validate_open_connection(&conn)?;
+    *slot = Some(conn);
+    Ok(())
+}
+
+/// 同目录唯一临时路径（pid + 纳秒 + 进程内序号，避免并发撞名）。
+fn unique_sibling(db_path: &Path, tag: &str) -> PathBuf {
+    let base = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "ledger.db".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    loop {
+        let seq = RESTORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = db_path.with_file_name(format!(
+            ".{base}.{tag}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        if !path.exists() {
+            return path;
+        }
+    }
+}
+
+/// 清理主库旁的 `-wal` / `-shm` / `-journal`（SQLite 旁路文件，不属于备份）。
+fn remove_sidecars(db_path: &Path) {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut p = db_path.to_path_buf().into_os_string();
+        p.push(suffix);
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// 删除文件及其 SQLite 旁路文件。
+fn remove_with_sidecars(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    remove_sidecars(path);
 }
 
 /// 校验 `path` 落在 `dir` 内（规范化后按目录前缀比较；防 `../` 穿越）。
@@ -256,6 +530,7 @@ fn read_meta(path: &Path, created_ms_hint: i64) -> Result<BackupInfo, StorageErr
     let created = parse_stamp(&name).unwrap_or(created_ms_hint);
     Ok(BackupInfo {
         path: path.to_path_buf(),
+        legacy: name.starts_with(LEGACY_BACKUP_PREFIX),
         name,
         size_bytes: size,
         created_ms: created,
@@ -301,9 +576,9 @@ fn mtime_ms(entry: &std::fs::DirEntry) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use crate::repo::{AccountRepo, Detail, DetailRepo};
+    use crate::repo::{AccountRepo, ConfigRepo, Detail, DetailRepo};
     use crate::{seed, testutil::seeded_conn};
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -425,6 +700,361 @@ mod tests {
         assert!(!info.path.exists());
         assert!(!info.path.with_extension("json").exists());
         assert!(list_snapshots(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ===== RP-12：恢复候选必须完整、完整性与外键通过、失败可回滚 =====
+
+    /// 建一个只含 `details` 一表的残缺 SQLite 文件。
+    fn incomplete_candidate(dir: &Path) -> PathBuf {
+        let path = dir.join("rstar-incomplete.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE details(id INTEGER PRIMARY KEY, amount_cents INTEGER NOT NULL DEFAULT 0,
+                 deleted INTEGER NOT NULL DEFAULT 0);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        path
+    }
+
+    /// 用给定连接生成一份 v2 快照到 `dir`。
+    fn snapshot_of(conn: &Connection, dir: &Path, tag: &str) -> PathBuf {
+        create_snapshot(conn, dir, 1_764_000_000_000 + tag.len() as i64, tag)
+            .unwrap()
+            .path
+    }
+
+    fn file_db(tag: &str, config: &str) -> (PathBuf, PathBuf) {
+        let dir = temp_dir(tag);
+        let db = dir.join("ledger.db");
+        let conn = crate::open(&db).unwrap();
+        seed::seed_default_data(&conn).unwrap();
+        ConfigRepo::new(&conn).set("rp12_probe", config).unwrap();
+        drop(conn);
+        (dir, db)
+    }
+
+    fn probe_of(path: &Path) -> String {
+        let conn = crate::open(path).unwrap();
+        ConfigRepo::new(&conn)
+            .get("rp12_probe")
+            .unwrap()
+            .unwrap_or_default()
+    }
+
+    /// 安全副本不进 `list_snapshots`（刻意如此），测试直接扫目录。
+    fn safety_copies(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                name.starts_with(SAFETY_PREFIX) && name.ends_with(".db")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn validate_rejects_incomplete_tables() {
+        let dir = temp_dir("rp12_incomplete");
+        let path = incomplete_candidate(&dir);
+        let err = validate_snapshot(&path).unwrap_err().to_string();
+        assert!(err.contains("必需表"), "应拒绝残缺表结构：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_rejects_non_sqlite_file() {
+        let dir = temp_dir("rp12_text");
+        let path = dir.join("rstar-note.db");
+        std::fs::write(&path, b"this is not a sqlite database at all").unwrap();
+        let err = validate_snapshot(&path).unwrap_err().to_string();
+        assert!(err.contains("不是 SQLite"), "应拒绝非 SQLite 文件：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_rejects_corrupt_pages() {
+        let dir = temp_dir("rp12_corrupt");
+        let conn = seeded_conn();
+        // 造足够多页，再把中间页写坏
+        for i in 0..200 {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, remark)
+                 VALUES (1, 0, ?1, 100, 1, 'corrupt-probe')",
+                [1_700_000_000_000i64 + i],
+            )
+            .unwrap();
+        }
+        let path = snapshot_of(&conn, &dir, "corrupt");
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 8192);
+        for b in &mut bytes[4096..8192] {
+            *b = 0xFF;
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(
+            validate_snapshot(&path).is_err(),
+            "损坏页必须被完整性校验拒绝"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_rejects_foreign_key_violation() {
+        let dir = temp_dir("rp12_fk");
+        let path = dir.join("rstar-fk.db");
+        let conn = Connection::open(&path).unwrap();
+        crate::migrate::migrate(&conn).unwrap();
+        // 默认 foreign_keys=OFF，制造悬空 book_id
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        conn.execute(
+            "INSERT INTO accounts(id, book_id, name) VALUES (9, 999, 'orphan')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = validate_snapshot(&path).unwrap_err().to_string();
+        assert!(err.contains("外键"), "应拒绝外键悬空：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_rejects_future_schema_version() {
+        let dir = temp_dir("rp12_future");
+        let conn = seeded_conn();
+        let path = snapshot_of(&conn, &dir, "future");
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "user_version", 999).unwrap();
+        drop(c);
+        let err = validate_snapshot(&path).unwrap_err().to_string();
+        assert!(err.contains("版本不支持"), "应拒绝未来版本：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_accepts_v1_snapshot() {
+        let dir = temp_dir("rp12_v1ok");
+        let path = dir.join("rstar-v1.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(crate::schema::SCHEMA_SQL).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO books(id, name) VALUES (1, 'b')", [])
+            .unwrap();
+        drop(conn);
+        let info = validate_snapshot(&path).unwrap();
+        assert_eq!(info.schema_version, 1);
+        assert!(info.valid);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_rejects_incomplete_candidate_and_keeps_current_db_usable() {
+        let (dir, db) = file_db("rp12_reject_bad", "main");
+        let bad = incomplete_candidate(&dir);
+        let mut slot = Some(crate::open(&db).unwrap());
+        let err = restore_snapshot_with(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &bad,
+            &dir,
+            1_764_000_000_000,
+            crate::open,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("必需表"), "{err}");
+        // 当前连接仍在，且库未被改动
+        let conn = slot.as_ref().unwrap();
+        assert_eq!(
+            ConfigRepo::new(conn).get("rp12_probe").unwrap().as_deref(),
+            Some("main")
+        );
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+             VALUES (1, 0, 1700000000000, 100, 1)",
+            [],
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_v1_candidate_migrates_copy_only_and_keeps_safety_copy() {
+        let (dir, db) = file_db("rp12_v1_restore", "main");
+        // v1 候选（源文件不应被迁移）
+        let cand = dir.join("rstar-v1-candidate.db");
+        {
+            let c = Connection::open(&cand).unwrap();
+            c.execute_batch(crate::schema::SCHEMA_SQL).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            c.execute(
+                "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+                [],
+            )
+            .unwrap();
+            c.execute("INSERT INTO books(id, name) VALUES (1, 'b')", [])
+                .unwrap();
+            c.execute(
+                "INSERT INTO configs(key, value) VALUES ('rp12_probe', 'backup')",
+                [],
+            )
+            .unwrap();
+        }
+        let mut slot = Some(crate::open(&db).unwrap());
+        restore_snapshot_with(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_000_111,
+            crate::open,
+        )
+        .unwrap();
+        // 主库已是新库 + 新版 schema；候选源文件仍是 v1
+        assert_eq!(probe_of(&db), "backup");
+        assert_eq!(
+            crate::migrate::current_version(&crate::open(&db).unwrap()).unwrap(),
+            SCHEMA_VERSION
+        );
+        assert_eq!(
+            crate::migrate::current_version(&Connection::open(&cand).unwrap()).unwrap(),
+            1
+        );
+        // 安全副本存在且为迁移前主库（probe=main）
+        let safety = safety_copies(&dir);
+        assert_eq!(safety.len(), 1, "恢复前安全副本应保留");
+        assert_eq!(probe_of(&safety[0]), "main");
+        // 没有残留 rollback 临时文件
+        let leftovers: Vec<_> = std::fs::read_dir(db.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".rollback-"))
+            .collect();
+        assert!(leftovers.is_empty(), "成功恢复后不应残留 rollback 文件");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_rolls_back_when_reopen_fails_then_can_retry() {
+        let (dir, db) = file_db("rp12_reopen_fail", "main");
+        let other = seeded_conn();
+        ConfigRepo::new(&other).set("rp12_probe", "backup").unwrap();
+        let cand = snapshot_of(&other, &dir, "reopen");
+
+        let mut slot = Some(crate::open(&db).unwrap());
+        let calls = std::cell::Cell::new(0usize);
+        let flaky = |p: &Path| -> Result<Connection, StorageError> {
+            let n = calls.get();
+            calls.set(n + 1);
+            if n == 0 {
+                Err(StorageError::Invalid("模拟 reopen 失败".into()))
+            } else {
+                crate::open(p)
+            }
+        };
+        let err = restore_snapshot_with(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_000_222,
+            flaky,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("已回滚"), "{err}");
+        // 连接回到恢复前主库且可继续读写
+        {
+            let conn = slot.as_ref().expect("回滚后必须保留可用连接");
+            assert_eq!(
+                ConfigRepo::new(conn).get("rp12_probe").unwrap().as_deref(),
+                Some("main")
+            );
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1700000000000, 100, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        // 可再次恢复（重试）
+        let mut slot = slot;
+        restore_snapshot_with(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_000_333,
+            crate::open,
+        )
+        .unwrap();
+        assert_eq!(probe_of(&db), "backup");
+        // 两次安全副本都在，没有被回滚流程删除/覆盖
+        assert_eq!(safety_copies(&dir).len(), 2, "安全副本不得被清理");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_allows_explicit_legacy_root_but_not_arbitrary_paths() {
+        let (dir, db) = file_db("rp12_legacy_root", "main");
+        let legacy = temp_dir("rp12_legacy_old");
+        let conn = seeded_conn();
+        ConfigRepo::new(&conn).set("rp12_probe", "backup").unwrap();
+        let src = snapshot_of(&conn, &legacy, "legacy");
+        let legacy_path = legacy.join("xxjz-20250101-000000.db");
+        std::fs::copy(&src, &legacy_path).unwrap();
+        assert!(ensure_inside_roots(&[dir.clone(), legacy.clone()], &legacy_path).is_ok());
+        assert!(ensure_inside_roots(std::slice::from_ref(&dir), &legacy_path).is_err());
+        // 任意目录外路径仍拒绝
+        let outside = temp_dir("rp12_outside");
+        let outside_file = outside.join("rstar-outside.db");
+        std::fs::copy(&src, &outside_file).unwrap();
+        assert!(ensure_inside_roots(&[dir.clone(), legacy.clone()], &outside_file).is_err());
+
+        // 旧目录快照可正常恢复
+        let mut slot = Some(crate::open(&db).unwrap());
+        restore_snapshot_with(
+            &mut slot,
+            &db,
+            &[dir.clone(), legacy.clone()],
+            &legacy_path,
+            &dir,
+            1_764_000_000_444,
+            crate::open,
+        )
+        .unwrap();
+        drop(slot);
+        assert_eq!(probe_of(&db), "backup");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&legacy);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn legacy_snapshot_is_marked_read_only_source() {
+        let conn = seeded_conn();
+        let dir = temp_dir("rp12_legacy_flag");
+        let info = create_snapshot(&conn, &dir, 1_764_000_000_000, "t").unwrap();
+        std::fs::copy(&info.path, dir.join("xxjz-20250101-000000.db")).unwrap();
+        let legacy = list_snapshots(&dir)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.name.starts_with("xxjz-"))
+            .unwrap();
+        assert!(legacy.legacy);
+        assert!(!info.legacy);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

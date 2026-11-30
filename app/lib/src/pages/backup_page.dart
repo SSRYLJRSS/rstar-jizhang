@@ -30,6 +30,7 @@ class BackupPage extends StatefulWidget {
 class _BackupPageState extends State<BackupPage> {
   List<BackupFileDto> _backups = const <BackupFileDto>[];
   String _dir = '';
+  String _legacyDir = '';
   bool _auto = false;
   int _interval = 24;
   int _keep = 5;
@@ -68,6 +69,7 @@ class _BackupPageState extends State<BackupPage> {
       if (!mounted) return;
       setState(() {
         _dir = dir;
+        _legacyDir = legacy;
         _backups = list;
         _auto = auto == '1';
         _interval = interval;
@@ -126,7 +128,10 @@ class _BackupPageState extends State<BackupPage> {
     setState(() => _busy = true);
     try {
       await restoreBackup(
-        dir: _dir,
+        dirs: <String>[
+          _dir,
+          if (_legacyDir.isNotEmpty) _legacyDir,
+        ],
         path: f.path,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
@@ -403,10 +408,12 @@ class _BackupPageState extends State<BackupPage> {
                             value: 'save',
                             child: Text(s.backupSaveAs),
                           ),
-                          PopupMenuItem<String>(
-                            value: 'delete',
-                            child: Text(s.delete),
-                          ),
+                          // 旧品牌目录只读兼容：可恢复/另存，不提供删除
+                          if (!f.legacy)
+                            PopupMenuItem<String>(
+                              value: 'delete',
+                              child: Text(s.delete),
+                            ),
                         ],
                       ),
                     ),
