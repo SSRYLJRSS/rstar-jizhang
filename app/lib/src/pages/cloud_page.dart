@@ -153,7 +153,11 @@ class _CloudPageState extends State<CloudPage> {
       final dir = await BackupService.backupDir();
       final name = 'rstar-cloud-${DateTime.now().millisecondsSinceEpoch}.db';
       final dest = File('$dir${Platform.pathSeparator}$name').path;
-      await AlipanClient.download(f.fileId, dest);
+      await AlipanClient.download(
+        f.fileId,
+        dest,
+        expectedSize: f.size > 0 ? f.size : null,
+      );
       await restoreBackup(
         dirs: <String>[dir],
         path: dest,

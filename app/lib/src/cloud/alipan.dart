@@ -17,7 +17,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart'
+    show debugPrint, visibleForTesting;
 
 import '../rust/api.dart';
 
@@ -92,6 +93,74 @@ class AlipanAuthSession {
 
   /// 本次会话的一次性随机 state。
   final String state;
+}
+
+/// 云盘网络层抽象：生产走 `dart:io HttpClient`，单测注入 fake（RP-13）。
+abstract class AlipanTransport {
+  /// POST JSON 到 `path`（相对 openapi 域或绝对 URL）。
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? token,
+  });
+
+  /// PUT 本地文件 `[start, start+length)` 到预签名地址。
+  Future<void> putBytes(String url, File file, int start, int length);
+}
+
+/// 一个上传分片计划（字节区间，左闭右开）。
+class UploadPart {
+  /// 创建分片计划。
+  const UploadPart({
+    required this.partNumber,
+    required this.start,
+    required this.length,
+  });
+
+  /// 分片序号（从 1 开始）。
+  final int partNumber;
+
+  /// 起始字节偏移。
+  final int start;
+
+  /// 分片字节数。
+  final int length;
+}
+
+/// 分片大小：官方允许 100KB~5GB；取 4 MiB（社区/旧版 SDK 的常用值，
+/// 大备份请求数可控且不会触发最小分片限制）。
+const int kAlipanPartSize = 4 * 1024 * 1024;
+/// 官方单文件最大分片数。
+const int kAlipanMaxParts = 10000;
+/// 列表每页条数（官方上限）。
+const int kAlipanListPageSize = 100;
+/// 列表翻页上限（防服务端 next_marker 异常导致无限循环）。
+const int kAlipanMaxListPages = 1000;
+
+/// 纯函数：按文件大小生成分片计划。
+///
+/// 空文件返回空列表（create 不传 `part_info_list`）；非空文件末片可能小于
+/// [partSize]。超过官方 10000 片上限直接拒绝，避免构造非法请求。
+List<UploadPart> planUploadParts(
+  int size, {
+  int partSize = kAlipanPartSize,
+}) {
+  if (size <= 0) return const <UploadPart>[];
+  if (partSize <= 0) {
+    throw AlipanException('分片大小必须大于 0');
+  }
+  final count = (size + partSize - 1) ~/ partSize;
+  if (count > kAlipanMaxParts) {
+    throw AlipanException('文件过大：需要 $count 个分片（上限 $kAlipanMaxParts）');
+  }
+  return <UploadPart>[
+    for (var i = 0; i < count; i++)
+      UploadPart(
+        partNumber: i + 1,
+        start: i * partSize,
+        length: (size - i * partSize).clamp(0, partSize),
+      ),
+  ];
 }
 
 /// 阿里云盘客户端（静态方法，token 在 configs 里）。
@@ -365,37 +434,97 @@ class AlipanClient {
     final folder = await ensureFolder();
     final file = File(localPath);
     if (!await file.exists()) throw AlipanException('本地备份文件不存在');
-    final size = await file.length();
     final fileName = name ?? localPath.split(Platform.pathSeparator).last;
-    final created =
-        await _post('/adrive/v1.0/openFile/create', <String, dynamic>{
-      'drive_id': drive,
-      'parent_file_id': folder,
-      'name': fileName,
-      'type': 'file',
-      'size': size,
-      // 开放平台只接受 ignore / auto_rename / refuse / check_name_and_hash
-      //（overwrite 会返回 InvalidParameter.CheckNameMode）；备份名带时间戳，
-      // 用 auto_rename 保证并发/重试时不覆盖旧快照。
-      'check_name_mode': 'auto_rename',
-    }, token: token);
+    await uploadWithTransport(
+      transport: const _HttpAlipanTransport(),
+      token: token,
+      drive: drive,
+      folder: folder,
+      file: file,
+      fileName: fileName,
+    );
+  }
+
+  /// 上传编排（可注入传输层）：create 申请分片 → 逐片 PUT → complete。
+  ///
+  /// 契约（RP-13）：
+  /// - create 请求携带 `part_info_list[].part_number`（官方选填字段，最大 10000 片）；
+  /// - 响应每片 `upload_url` 只上传自己对应的字节区间，不再把整文件塞进 `parts.first`；
+  /// - 全部 PUT 成功后才调用 `complete`（v1 契约只要求 drive_id/file_id/upload_id；
+  ///   若后续契约要求分片 etag，需在此保存 PUT 响应头并回传）；
+  /// - `rapid_upload`/无分片（秒传）保持原行为：不 PUT、不 complete。
+  @visibleForTesting
+  static Future<void> uploadWithTransport({
+    required AlipanTransport transport,
+    required String token,
+    required String drive,
+    required String folder,
+    required File file,
+    required String fileName,
+  }) async {
+    final size = await file.length();
+    final plans = planUploadParts(size);
+    final created = await transport.postJson(
+      '/adrive/v1.0/openFile/create',
+      <String, dynamic>{
+        'drive_id': drive,
+        'parent_file_id': folder,
+        'name': fileName,
+        'type': 'file',
+        'size': size,
+        // 开放平台只接受 ignore / auto_rename / refuse / check_name_and_hash
+        //（overwrite 会返回 InvalidParameter.CheckNameMode）；备份名带时间戳，
+        // 用 auto_rename 保证并发/重试时不覆盖旧快照。
+        'check_name_mode': 'auto_rename',
+        if (plans.isNotEmpty)
+          'part_info_list': <Map<String, dynamic>>[
+            for (final p in plans) <String, dynamic>{'part_number': p.partNumber},
+          ],
+      },
+      token: token,
+    );
     final fileId = (created['file_id'] ?? '').toString();
     final uploadId = (created['upload_id'] ?? '').toString();
-    final parts = (created['part_info_list'] as List<dynamic>?) ?? const [];
+    final partsJson = (created['part_info_list'] as List<dynamic>?) ?? const [];
     if (fileId.isEmpty) throw AlipanException('创建云端文件失败');
     // 秒传/同名已存在：服务端直接返回文件，无需上传分片
-    final rapid = created['rapid_upload'] == true || parts.isEmpty;
-    if (!rapid) {
-      final url = ((parts.first as Map<String, dynamic>)['upload_url'] ?? '')
-          .toString();
-      if (url.isEmpty) throw AlipanException('上传地址为空');
-      await _putFile(url, file, size);
-      await _post('/adrive/v1.0/openFile/complete', <String, dynamic>{
+    final rapid = created['rapid_upload'] == true || partsJson.isEmpty;
+    if (rapid) return;
+
+    // 按 part_number 建索引；重复/缺失/额外都视为契约异常，不能错位上传。
+    final urls = <int, String>{};
+    for (final raw in partsJson) {
+      if (raw is! Map) continue;
+      final n = int.tryParse('${raw['part_number'] ?? 0}') ?? 0;
+      final url = (raw['upload_url'] ?? '').toString();
+      if (n <= 0 || url.isEmpty) {
+        throw AlipanException('上传分片信息不完整（part_number=$n）');
+      }
+      if (urls.containsKey(n)) {
+        throw AlipanException('上传分片信息重复（part_number=$n）');
+      }
+      urls[n] = url;
+    }
+    if (urls.length != plans.length) {
+      throw AlipanException(
+        '云盘返回分片数 ${urls.length} 与文件大小所需的 ${plans.length} 不一致',
+      );
+    }
+    for (final part in plans) {
+      final url = urls[part.partNumber];
+      if (url == null) throw AlipanException('缺少分片 ${part.partNumber} 的上传地址');
+      // 任一分片失败直接抛出：不调用 complete，界面可安全重试。
+      await transport.putBytes(url, file, part.start, part.length);
+    }
+    await transport.postJson(
+      '/adrive/v1.0/openFile/complete',
+      <String, dynamic>{
         'drive_id': drive,
         'file_id': fileId,
         'upload_id': uploadId,
-      }, token: token);
-    }
+      },
+      token: token,
+    );
   }
 
   /// 列出备份目录内的文件（新→旧）。
@@ -406,21 +535,32 @@ class AlipanClient {
     final token = await _token();
     final drive = await driveId();
     final folder = await ensureFolder();
-    final seen = <String>{};
-    final out = <AlipanFile>[];
-    void take(List<AlipanFile> files) {
-      for (final f in files) {
-        if (seen.add(f.fileId)) out.add(f);
-      }
-    }
-
-    take(await _listFolder(token, drive, folder));
+    const transport = _HttpAlipanTransport();
+    final all = <AlipanFile>[
+      ...await listFolderWith(
+        transport,
+        token: token,
+        drive: drive,
+        folder: folder,
+      ),
+    ];
     final legacy = await _findFolder(token, drive, kAlipanLegacyFolderName);
     if (legacy != null && legacy != folder) {
       // 旧目录可能混有原版 App 的其它文件（config/apk 等），只并入本应用能
       // 恢复的 .db 快照，避免列出无法恢复的条目。
       final old = await _safeList(token, drive, legacy);
-      take(old.where((f) => f.name.endsWith('.db')).toList());
+      all.addAll(old.where((f) => f.name.endsWith('.db')));
+    }
+    return mergeFiles(all);
+  }
+
+  /// 按 file_id 去重并按创建时间倒序（纯函数，分页测试与列表共用）。
+  @visibleForTesting
+  static List<AlipanFile> mergeFiles(Iterable<AlipanFile> files) {
+    final seen = <String>{};
+    final out = <AlipanFile>[];
+    for (final f in files) {
+      if (seen.add(f.fileId)) out.add(f);
     }
     out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return out;
@@ -457,35 +597,80 @@ class AlipanClient {
     }
   }
 
-  /// 列出一个目录下的文件。
+  /// 列出一个目录下的全部文件（跟随 `next_marker` 翻页）。
+  ///
+  /// 异常保护：`next_marker` 与上一页相同/重复、或页数超过上限时抛错，
+  /// 不静默返回部分列表（RP-13）。
+  @visibleForTesting
+  static Future<List<AlipanFile>> listFolderWith(
+    AlipanTransport transport, {
+    required String token,
+    required String drive,
+    required String folder,
+    int maxPages = kAlipanMaxListPages,
+  }) async {
+    final out = <AlipanFile>[];
+    final seenMarkers = <String>{};
+    var marker = '';
+    for (var page = 0; page < maxPages; page++) {
+      final json = await transport.postJson(
+        '/adrive/v1.0/openFile/list',
+        <String, dynamic>{
+          'drive_id': drive,
+          'parent_file_id': folder,
+          'limit': kAlipanListPageSize,
+          'order_by': 'created_at',
+          'order_direction': 'DESC',
+          'fields': '*',
+          if (marker.isNotEmpty) 'marker': marker,
+        },
+        token: token,
+      );
+      final items = (json['items'] as List<dynamic>?) ?? const [];
+      for (final m in items.whereType<Map<String, dynamic>>()) {
+        if ((m['type'] ?? 'file') != 'file') continue;
+        out.add(
+          AlipanFile(
+            fileId: (m['file_id'] ?? '').toString(),
+            name: (m['name'] ?? '').toString(),
+            size: int.tryParse('${m['size'] ?? 0}') ?? 0,
+            createdAt: (m['created_at'] ?? '').toString(),
+          ),
+        );
+      }
+      final next = (json['next_marker'] ?? '').toString();
+      if (next.isEmpty) return out;
+      if (next == marker || !seenMarkers.add(next)) {
+        throw AlipanException('云盘分页标记重复，已中止（避免死循环）');
+      }
+      marker = next;
+    }
+    throw AlipanException('云盘分页超过上限（$maxPages 页），已中止');
+  }
+
+  /// 单页列表（旧签名兼容内部调用；实际走全量翻页）。
   static Future<List<AlipanFile>> _listFolder(
     String token,
     String drive,
     String folder,
-  ) async {
-    final json = await _post('/adrive/v1.0/openFile/list', <String, dynamic>{
-      'drive_id': drive,
-      'parent_file_id': folder,
-      'limit': 100,
-      'order_by': 'created_at',
-      'order_direction': 'DESC',
-      'fields': '*',
-    }, token: token);
-    final items = (json['items'] as List<dynamic>?) ?? const [];
-    return items
-        .whereType<Map<String, dynamic>>()
-        .where((m) => (m['type'] ?? 'file') == 'file')
-        .map((m) => AlipanFile(
-              fileId: (m['file_id'] ?? '').toString(),
-              name: (m['name'] ?? '').toString(),
-              size: int.tryParse('${m['size'] ?? 0}') ?? 0,
-              createdAt: (m['created_at'] ?? '').toString(),
-            ))
-        .toList();
-  }
+  ) =>
+      listFolderWith(
+        const _HttpAlipanTransport(),
+        token: token,
+        drive: drive,
+        folder: folder,
+      );
 
   /// 下载云端文件到本地路径。
-  static Future<void> download(String fileId, String destPath) async {
+  ///
+  /// 先写同目录唯一临时文件，按 [expectedSize]（缺省用服务端 `size`）校验
+  /// 字节数后才 rename 成目标文件；失败/大小不符删临时文件，绝不把半截
+  /// 文件交给恢复流程（RP-13 / RP-12）。
+  static Future<void> download(
+    String fileId,
+    String destPath, {
+    int? expectedSize,
+  }) async {
     final token = await _token();
     final drive = await driveId();
     final json = await _post('/adrive/v1.0/openFile/getDownloadUrl', <String, dynamic>{
@@ -495,6 +680,11 @@ class AlipanClient {
     }, token: token);
     final url = (json['url'] ?? '').toString();
     if (url.isEmpty) throw AlipanException('获取下载地址失败');
+    final declared = int.tryParse('${json['size'] ?? 0}') ?? 0;
+    final expected = expectedSize ?? declared;
+    final tmp = File(
+      '$destPath.tmp-$pid-${DateTime.now().microsecondsSinceEpoch}',
+    );
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.getUrl(Uri.parse(url));
@@ -502,8 +692,24 @@ class AlipanClient {
       if (resp.statusCode != HttpStatus.ok) {
         throw AlipanException('下载失败（HTTP ${resp.statusCode}）');
       }
-      final sink = File(destPath).openWrite();
-      await resp.pipe(sink);
+      final sink = tmp.openWrite();
+      try {
+        await resp.pipe(sink);
+      } finally {
+        await sink.close();
+      }
+      final actual = await tmp.length();
+      if (expected > 0 && actual != expected) {
+        throw AlipanException('下载文件大小不符（$actual/$expected）');
+      }
+      await tmp.rename(destPath);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {
+        // 清理失败不掩盖原始错误
+      }
+      rethrow;
     } finally {
       client.close(force: true);
     }
@@ -589,18 +795,23 @@ class AlipanClient {
     }
   }
 
-  static Future<void> _putFile(String url, File file, int size) async {
+  static Future<void> _putRange(
+    String url,
+    File file,
+    int start,
+    int length,
+  ) async {
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.putUrl(Uri.parse(url));
       // 不要设置 Content-Type：阿里云盘返回的是 OSS 预签名 URL，额外头部会使
       // 签名校验失败（实测带 application/octet-stream 会 403，缺省则 200）。
-      req.contentLength = size;
-      await req.addStream(file.openRead());
+      req.contentLength = length;
+      await req.addStream(file.openRead(start, start + length));
       final resp = await req.close().timeout(const Duration(minutes: 5));
       await resp.drain<void>();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw AlipanException('上传失败（HTTP ${resp.statusCode}）');
+        throw AlipanException('上传分片失败（HTTP ${resp.statusCode}）');
       }
     } finally {
       client.close(force: true);
@@ -608,7 +819,6 @@ class AlipanClient {
   }
 
   // ---- SHA-256（PKCE 用，避免引入 crypto 依赖） ----
-
   /// 纯 Dart SHA-256（FIPS 180-4；仅用于 PKCE 的 code_challenge）。
   static List<int> sha256Bytes(List<int> data) {
     const k = <int>[
@@ -687,4 +897,21 @@ class AlipanClient {
     }
     return out;
   }
+}
+
+/// 生产传输层：复用 `AlipanClient` 的 dart:io 实现。
+class _HttpAlipanTransport implements AlipanTransport {
+  const _HttpAlipanTransport();
+
+  @override
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? token,
+  }) =>
+      AlipanClient._post(path, body, token: token);
+
+  @override
+  Future<void> putBytes(String url, File file, int start, int length) =>
+      AlipanClient._putRange(url, file, start, length);
 }
