@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
@@ -198,6 +198,11 @@ Future<PlatformInt64> createExpense({
   currencyId: currencyId,
   currencyRateX1000: currencyRateX1000,
 );
+
+/// 记一笔完整保存（RP-11）：明细、标签、成员分摊、报销与余额重算在同一事务内，
+/// 任一步失败整体回滚，不会留下「界面报失败但账已入」的半成品。
+Future<PlatformInt64> saveDetailFull({required DetailSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveDetailFull(input: input);
 
 /// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
 Future<PlatformInt64> createIncome({
@@ -2269,6 +2274,122 @@ class DetailDto {
           includeInBudget == other.includeInBudget &&
           photoCount == other.photoCount &&
           address == other.address;
+}
+
+/// 记一笔完整保存输入（RP-11：明细 + 标签 + 成员分摊 + 报销一次事务提交）。
+///
+/// `edit_id > 0` 为编辑，`0` 为新建。所有字段必填（0/空表示无）。
+class DetailSaveInput {
+  /// 编辑目标 id（0 = 新建）
+  final PlatformInt64 editId;
+
+  /// 所属账本
+  final PlatformInt64 bookId;
+
+  /// 明细类型 0支出/1收入/2转账/3借贷
+  final PlatformInt64 detailType;
+
+  /// 输入金额（分；原币）
+  final PlatformInt64 amountCents;
+
+  /// 一级分类 id（0 = 无）
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id（0 = 无）
+  final PlatformInt64 categoryId;
+
+  /// 账户 id
+  final PlatformInt64 accountId;
+
+  /// 转账对方账户 id（0 = 无）
+  final PlatformInt64 targetAccountId;
+
+  /// 发生时间（毫秒 UTC）
+  final PlatformInt64 occurredAtMs;
+
+  /// 本次保存时间（毫秒 UTC；编辑写 last_update_ms）
+  final PlatformInt64 nowMs;
+
+  /// 备注
+  final String remark;
+
+  /// 币种 id
+  final PlatformInt64 currencyId;
+
+  /// 汇率 ×1000
+  final PlatformInt64 currencyRateX1000;
+
+  /// 标签 id；`None` = 不修改，`Some`（含空）= 覆盖式写入
+  final Int64List? tagIds;
+
+  /// 成员分摊；`None` = 不修改，`Some`（含空）= 覆盖式写入
+  final List<MemberShareDto>? memberShares;
+
+  /// 报销状态；`None` = 不修改，`Some(0..=2)` = 覆盖式写入
+  final PlatformInt64? bxState;
+
+  const DetailSaveInput({
+    required this.editId,
+    required this.bookId,
+    required this.detailType,
+    required this.amountCents,
+    required this.groupId,
+    required this.categoryId,
+    required this.accountId,
+    required this.targetAccountId,
+    required this.occurredAtMs,
+    required this.nowMs,
+    required this.remark,
+    required this.currencyId,
+    required this.currencyRateX1000,
+    this.tagIds,
+    this.memberShares,
+    this.bxState,
+  });
+
+  static Future<DetailSaveInput> default_() =>
+      RustLib.instance.api.crateApiDetailSaveInputDefault();
+
+  @override
+  int get hashCode =>
+      editId.hashCode ^
+      bookId.hashCode ^
+      detailType.hashCode ^
+      amountCents.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      accountId.hashCode ^
+      targetAccountId.hashCode ^
+      occurredAtMs.hashCode ^
+      nowMs.hashCode ^
+      remark.hashCode ^
+      currencyId.hashCode ^
+      currencyRateX1000.hashCode ^
+      tagIds.hashCode ^
+      memberShares.hashCode ^
+      bxState.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DetailSaveInput &&
+          runtimeType == other.runtimeType &&
+          editId == other.editId &&
+          bookId == other.bookId &&
+          detailType == other.detailType &&
+          amountCents == other.amountCents &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          accountId == other.accountId &&
+          targetAccountId == other.targetAccountId &&
+          occurredAtMs == other.occurredAtMs &&
+          nowMs == other.nowMs &&
+          remark == other.remark &&
+          currencyId == other.currencyId &&
+          currencyRateX1000 == other.currencyRateX1000 &&
+          tagIds == other.tagIds &&
+          memberShares == other.memberShares &&
+          bxState == other.bxState;
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。

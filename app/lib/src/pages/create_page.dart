@@ -653,12 +653,22 @@ class _CreatePageState extends State<CreatePage> {
     final remark = _remark.trim();
     final editId = widget.editId;
     try {
-      // 分摊需要「基准币金额」：金额换算口径只在 Rust（与 create_* 内部一致）
+      // 分摊需要「基准币金额」：金额换算口径只在 Rust（与保存命令内部一致）
       final baseCents = await _baseCentsFor(cents, info);
-      final int detailId;
-      if (editId != null) {
-        await updateDetail(
-          id: editId,
+      final memberId = _selectedMemberId;
+      final hasRoleChip =
+          _kind == EntryKind.expense || _kind == EntryKind.income;
+      final writeTags = editId != null || _selectedTagIds.isNotEmpty;
+      final writeMembers = hasRoleChip &&
+          memberId != null &&
+          (_memberTouched || editId == null);
+      final writeBx = _bxTouched || (editId == null && _bxState != 0);
+      // RP-11：明细 + 标签 + 成员 + 报销 + 余额在同一 Rust 事务内提交；
+      // 任一步失败整体回滚，UI 不再连续发多个独立写请求。
+      await saveDetailFull(
+        input: DetailSaveInput(
+          editId: editId ?? 0,
+          bookId: info.bookId,
           detailType: _detailType,
           amountCents: cents,
           groupId: _selectedGroup ?? 0,
@@ -670,84 +680,21 @@ class _CreatePageState extends State<CreatePage> {
           remark: remark,
           currencyId: _currencyId,
           currencyRateX1000: _currencyRate,
-        );
-        detailId = editId;
-      } else {
-        detailId = switch (_kind) {
-          EntryKind.expense => await createExpense(
-            bookId: info.bookId,
-            amountCents: cents,
-            groupId: _selectedGroup ?? 0,
-            categoryId: _selectedCategory ?? 0,
-            accountId: account,
-            occurredAtMs: _occurredMs,
-            remark: remark,
-            currencyId: _currencyId,
-            currencyRateX1000: _currencyRate,
-          ),
-          EntryKind.income => await createIncome(
-            bookId: info.bookId,
-            amountCents: cents,
-            groupId: _selectedGroup ?? 0,
-            categoryId: _selectedCategory ?? 0,
-            accountId: account,
-            occurredAtMs: _occurredMs,
-            remark: remark,
-            currencyId: _currencyId,
-            currencyRateX1000: _currencyRate,
-          ),
-          EntryKind.transfer => await createTransfer(
-            bookId: info.bookId,
-            amountCents: cents,
-            accountId: account,
-            targetAccountId: _selectedTarget ?? 0,
-            occurredAtMs: _occurredMs,
-            remark: remark,
-            currencyId: _currencyId,
-            currencyRateX1000: _currencyRate,
-          ),
-          EntryKind.loan => await createLoan(
-            bookId: info.bookId,
-            amountCents: cents,
-            groupId: _selectedGroup ?? 0,
-            categoryId: _selectedCategory ?? 0,
-            accountId: account,
-            occurredAtMs: _occurredMs,
-            remark: remark,
-            currencyId: _currencyId,
-            currencyRateX1000: _currencyRate,
-          ),
-        };
-      }
-      // 标签：编辑态总是同步（含清空）；新建只在选了标签时写入
-      if (editId != null || _selectedTagIds.isNotEmpty) {
-        await setDetailTags(
-          detailId: detailId,
-          tagIds: Int64List.fromList(_selectedTagIds),
-        );
-      }
-      // 成员分摊：角色 chip 仅支出/收入有；只在用户改过或新建时写入（不覆盖多成员历史）
-      final memberId = _selectedMemberId;
-      final hasRoleChip =
-          _kind == EntryKind.expense || _kind == EntryKind.income;
-      if (hasRoleChip &&
-          memberId != null &&
-          (_memberTouched || editId == null)) {
-        await setDetailMembers(
-          detailId: detailId,
-          shares: <MemberShareDto>[
-            MemberShareDto(
-              memberId: memberId,
-              amountCents: baseCents,
-              isCustom: false,
-            ),
-          ],
-        );
-      }
-      // 报销状态：编辑态改过才回写（含改回 0）；新建时 0 即默认，省一次调用
-      if (_bxTouched || (editId == null && _bxState != 0)) {
-        await setBxState(id: detailId, state: _bxState);
-      }
+          tagIds: writeTags
+              ? Int64List.fromList(_selectedTagIds)
+              : null,
+          memberShares: writeMembers
+              ? <MemberShareDto>[
+                  MemberShareDto(
+                    memberId: memberId,
+                    amountCents: baseCents,
+                    isCustom: false,
+                  ),
+                ]
+              : null,
+          bxState: writeBx ? _bxState : null,
+        ),
+      );
       if (!mounted) return;
       if (again && editId == null) {
         setState(() {

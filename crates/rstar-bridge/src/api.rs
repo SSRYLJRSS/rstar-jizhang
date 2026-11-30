@@ -683,15 +683,17 @@ pub fn soft_delete_detail(id: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`soft_delete_detail`]。
 fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let old = DetailRepo::new(conn).get(id)?;
-    DetailRepo::new(conn).soft_delete(id)?;
-    recalc_accounts(
-        conn,
+    let tx = conn.unchecked_transaction()?;
+    let old = DetailRepo::new(&tx).get(id)?;
+    DetailRepo::new(&tx).soft_delete(id)?;
+    recalc_accounts_checked(
+        &tx,
         &[
             old.account_id.unwrap_or(0),
             old.target_account_id.unwrap_or(0),
         ],
-    );
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1113,8 +1115,121 @@ fn convert_currency(
     Ok((base, Some(input_cents), currency_id, rate))
 }
 
+/// 记一笔完整保存输入（RP-11：明细 + 标签 + 成员分摊 + 报销一次事务提交）。
+///
+/// `edit_id > 0` 为编辑，`0` 为新建。所有字段必填（0/空表示无）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DetailSaveInput {
+    /// 编辑目标 id（0 = 新建）
+    pub edit_id: i64,
+    /// 所属账本
+    pub book_id: i64,
+    /// 明细类型 0支出/1收入/2转账/3借贷
+    pub detail_type: i64,
+    /// 输入金额（分；原币）
+    pub amount_cents: i64,
+    /// 一级分类 id（0 = 无）
+    pub group_id: i64,
+    /// 二级分类 id（0 = 无）
+    pub category_id: i64,
+    /// 账户 id
+    pub account_id: i64,
+    /// 转账对方账户 id（0 = 无）
+    pub target_account_id: i64,
+    /// 发生时间（毫秒 UTC）
+    pub occurred_at_ms: i64,
+    /// 本次保存时间（毫秒 UTC；编辑写 last_update_ms）
+    pub now_ms: i64,
+    /// 备注
+    pub remark: String,
+    /// 币种 id
+    pub currency_id: i64,
+    /// 汇率 ×1000
+    pub currency_rate_x1000: i64,
+    /// 标签 id；`None` = 不修改，`Some`（含空）= 覆盖式写入
+    pub tag_ids: Option<Vec<i64>>,
+    /// 成员分摊；`None` = 不修改，`Some`（含空）= 覆盖式写入
+    pub member_shares: Option<Vec<MemberShareDto>>,
+    /// 报销状态；`None` = 不修改，`Some(0..=2)` = 覆盖式写入
+    pub bx_state: Option<i64>,
+}
+
+/// 记一笔完整保存（RP-11）：明细、标签、成员分摊、报销与余额重算在同一事务内，
+/// 任一步失败整体回滚，不会留下「界面报失败但账已入」的半成品。
+pub fn save_detail_full(input: DetailSaveInput) -> Result<i64, BridgeError> {
+    with_conn(|conn| save_detail_full_on(conn, input))
+}
+
+/// 连接级 [`save_detail_full`]。
+fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64, StorageError> {
+    let tx = conn.unchecked_transaction()?;
+    let mut affected: Vec<i64> = Vec::new();
+    let id = if input.edit_id > 0 {
+        let old = DetailRepo::new(&tx).get(input.edit_id)?;
+        affected.extend(old.account_id);
+        affected.extend(old.target_account_id);
+        update_detail_on(
+            &tx,
+            input.edit_id,
+            input.detail_type,
+            input.amount_cents,
+            input.group_id,
+            input.category_id,
+            input.account_id,
+            input.target_account_id,
+            input.occurred_at_ms,
+            input.now_ms,
+            input.remark.clone(),
+            input.currency_id,
+            input.currency_rate_x1000,
+        )?;
+        affected.push(input.account_id);
+        affected.push(input.target_account_id);
+        input.edit_id
+    } else {
+        let kind = i32::try_from(input.detail_type)
+            .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
+        let id = insert_manual_on(
+            &tx,
+            kind,
+            input.book_id,
+            input.amount_cents,
+            input.group_id,
+            input.category_id,
+            input.account_id,
+            input.target_account_id,
+            input.occurred_at_ms,
+            input.remark.clone(),
+            input.currency_id,
+            input.currency_rate_x1000,
+        )?;
+        affected.push(input.account_id);
+        affected.push(input.target_account_id);
+        id
+    };
+    // 关系写入用 Option 区分「未修改」与「明确清空」
+    if let Some(tags) = input.tag_ids {
+        set_detail_tags_on(&tx, id, tags)?;
+    }
+    if let Some(shares) = input.member_shares {
+        set_detail_members_on(&tx, id, shares)?;
+    }
+    if let Some(state) = input.bx_state {
+        set_bx_state_on(&tx, id, state)?;
+    }
+    // 余额重算必须冒泡：失败即回滚明细与关系写入
+    recalc_accounts_checked(&tx, &affected)?;
+    tx.commit()?;
+    Ok(id)
+}
+
 /// 对给定账户集合去重后逐一重算余额（失败仅记日志；口径同旧 UI save_draft/删除）。
 fn recalc_accounts(conn: &Connection, ids: &[i64]) {
+    let _ = recalc_accounts_checked(conn, ids);
+}
+
+/// 严格版余额重算：任一账户失败即返回错误（供事务命令回滚）。
+fn recalc_accounts_checked(conn: &Connection, ids: &[i64]) -> Result<(), StorageError> {
     let a_repo = AccountRepo::new(conn);
     let mut seen = Vec::new();
     for id in ids.iter().copied().filter(|id| *id > 0) {
@@ -1124,8 +1239,10 @@ fn recalc_accounts(conn: &Connection, ids: &[i64]) {
         seen.push(id);
         if let Err(e) = a_repo.recalc_balance(id) {
             log::error!("账户余额重算失败 id={id}: {e}");
+            return Err(e);
         }
     }
+    Ok(())
 }
 
 /// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
@@ -2504,16 +2621,18 @@ pub fn restore_recycle(tab: i64, id: i64) -> Result<(), BridgeError> {
 fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
     match tab {
         RECYCLE_TAB_DETAIL => {
-            // 先读旧值（与删除流一致），恢复后重算旧账户余额
-            let old = DetailRepo::new(conn).get(id)?;
-            DetailRepo::new(conn).restore(id)?;
-            recalc_accounts(
-                conn,
+            // 先读旧值（与删除流一致），恢复后重算旧账户余额；失败整体回滚。
+            let tx = conn.unchecked_transaction()?;
+            let old = DetailRepo::new(&tx).get(id)?;
+            DetailRepo::new(&tx).restore(id)?;
+            recalc_accounts_checked(
+                &tx,
                 &[
                     old.account_id.unwrap_or(0),
                     old.target_account_id.unwrap_or(0),
                 ],
-            );
+            )?;
+            tx.commit()?;
             Ok(())
         }
         RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).restore(id),
@@ -7040,6 +7159,138 @@ mod tests {
             vec![5_000, 8_850, 15_000]
         );
         let _ = d3;
+    }
+
+    // ---- RP-11：统一写事务 ----
+
+    fn save_input(acc: i64, gid: i64, cid: i64) -> DetailSaveInput {
+        DetailSaveInput {
+            book_id: DEFAULT_BOOK_ID,
+            detail_type: i64::from(detail_type::EXPENSE),
+            amount_cents: 1_000,
+            group_id: gid,
+            category_id: cid,
+            account_id: acc,
+            occurred_at_ms: 1_000,
+            now_ms: 2_000,
+            currency_id: RMB_ID,
+            currency_rate_x1000: 1000,
+            ..Default::default()
+        }
+    }
+
+    fn detail_count(conn: &Connection) -> usize {
+        DetailRepo::new(conn)
+            .list_by_range(DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap()
+            .len()
+    }
+
+    #[test]
+    fn save_detail_full_rolls_back_on_balance_failure() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        conn.execute_batch(
+            "CREATE TRIGGER fail_balance BEFORE UPDATE OF balance_cents ON accounts
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let before = detail_count(&conn);
+        assert!(save_detail_full_on(&conn, save_input(acc, gid, cid)).is_err());
+        assert_eq!(detail_count(&conn), before, "余额失败必须回滚明细");
+    }
+
+    #[test]
+    fn save_detail_full_rolls_back_on_tag_failure() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        conn.execute("INSERT INTO tags(book_id, name) VALUES (1, 't')", [])
+            .unwrap();
+        let tag_id = conn.last_insert_rowid();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_tags BEFORE INSERT ON detail_tags
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let before = detail_count(&conn);
+        let mut input = save_input(acc, gid, cid);
+        input.tag_ids = Some(vec![tag_id]);
+        assert!(save_detail_full_on(&conn, input).is_err());
+        assert_eq!(detail_count(&conn), before, "标签失败必须回滚明细");
+    }
+
+    #[test]
+    fn save_detail_full_rolls_back_on_member_failure() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        conn.execute("INSERT INTO members(book_id, name) VALUES (1, 'm')", [])
+            .unwrap();
+        let member_id = conn.last_insert_rowid();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_members BEFORE INSERT ON detail_members
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let before = detail_count(&conn);
+        let mut input = save_input(acc, gid, cid);
+        input.member_shares = Some(vec![MemberShareDto {
+            member_id,
+            amount_cents: 1_000,
+            is_custom: false,
+        }]);
+        assert!(save_detail_full_on(&conn, input).is_err());
+        assert_eq!(detail_count(&conn), before, "成员失败必须回滚明细");
+    }
+
+    #[test]
+    fn save_detail_full_edit_rolls_back_on_balance_failure() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let id = save_detail_full_on(&conn, save_input(acc, gid, cid)).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_balance BEFORE UPDATE OF balance_cents ON accounts
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let mut input = save_input(acc, gid, cid);
+        input.edit_id = id;
+        input.amount_cents = 9_999;
+        assert!(save_detail_full_on(&conn, input).is_err());
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.amount_cents, 1_000, "编辑失败不得留下半更新");
+    }
+
+    #[test]
+    fn book_purge_deletes_budget_dependents_in_fk_order() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO budget_groups(book_id, name) VALUES (1, 'g')",
+            [],
+        )
+        .unwrap();
+        let bg = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO budgets(book_id, month, type, limit_cents) VALUES (1, '2026-08', 0, 100)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO budget_items(book_id, group_id, name) VALUES (1, ?1, 'i')",
+            [bg],
+        )
+        .unwrap();
+        BookRepo::new(&conn).purge(DEFAULT_BOOK_ID).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM books WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let bad = stmt.query_map([], |_| Ok(())).unwrap().count();
+        assert_eq!(bad, 0, "purge 后不得有悬空外键");
     }
 
     // ---- RP-02：显式本地窗口 ----
