@@ -23,7 +23,7 @@ use rstar_autoparse::{
 use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
 use rstar_storage::repo::{
-    Account, AccountRepo, BookRepo, CategoryRepo, ConfigRepo, Detail, DetailRepo,
+    Account, AccountRepo, BookRepo, CategoryMatch, CategoryRepo, ConfigRepo, Detail, DetailRepo,
 };
 use rstar_storage::{seed, StorageError};
 use rusqlite::Connection;
@@ -330,11 +330,16 @@ pub fn map_draft_with(
     } else {
         None
     };
-    // 分类按名；找不到 → 无分类（group/category 均空）
+    // 分类按名；必须限定 detail_type，歧义（同名跨组）不取第一条，留空待用户确认
     let (group_id, category_id) = match category_name {
-        Some(name) => match CategoryRepo::new(conn).find_category_by_name(target.book_id, name)? {
-            Some(c) => (Some(c.group_id), Some(c.id)),
-            None => (None, None),
+        Some(name) => match CategoryRepo::new(conn).resolve_category(
+            target.book_id,
+            detail_type,
+            name,
+            None,
+        )? {
+            CategoryMatch::One(c) => (Some(c.group_id), Some(c.id)),
+            _ => (None, None),
         },
         None => (None, None),
     };
@@ -915,9 +920,14 @@ pub fn confirm_draft_on(
         let c = CategoryRepo::new(&tx).get_category(category_id)?;
         (Some(c.group_id), Some(category_id), c.name)
     } else if !draft.category_name.is_empty() {
-        match CategoryRepo::new(&tx).find_category_by_name(cfg.book_id, &draft.category_name)? {
-            Some(c) => (Some(c.group_id), Some(c.id), c.name),
-            None => (None, None, String::new()),
+        match CategoryRepo::new(&tx).resolve_category(
+            cfg.book_id,
+            kind,
+            &draft.category_name,
+            None,
+        )? {
+            CategoryMatch::One(c) => (Some(c.group_id), Some(c.id), c.name),
+            _ => (None, None, String::new()),
         }
     } else {
         (None, None, String::new())

@@ -53,6 +53,17 @@ pub struct Category {
     pub deleted: bool,
 }
 
+/// 按名称解析分类的结果（歧义绝不取第一条）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CategoryMatch {
+    /// 0 条匹配
+    None,
+    /// 唯一匹配
+    One(Category),
+    /// 多条匹配（跨组同名）
+    Ambiguous,
+}
+
 /// 分类仓储。
 pub struct CategoryRepo<'a> {
     conn: &'a Connection,
@@ -350,6 +361,45 @@ impl<'a> CategoryRepo<'a> {
     }
 
     /// 按名称在账本内找未删二级分类（借贷语义识别与自动映射依赖名称匹配）。
+    /// 按名称解析二级分类（RP-03/RP-22 共享语义）。
+    ///
+    /// 必须限定 `book_id + detail_type`；可选 `group_name` 进一步限定一级组。
+    /// 0 条 = 未匹配，1 条 = 成功，>1 条 = 歧义（调用方不得随便取第一条）。
+    pub fn resolve_category(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+        name: &str,
+        group_name: Option<&str>,
+    ) -> Result<CategoryMatch, StorageError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Ok(CategoryMatch::None);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT c.* FROM categories c
+             JOIN type_groups g ON g.id = c.group_id
+             WHERE c.book_id = ?1 AND c.deleted = 0 AND g.deleted = 0
+               AND g.detail_type = ?2 AND c.name = ?3
+               AND (?4 IS NULL OR g.name = ?4)
+             ORDER BY c.id LIMIT 2",
+        )?;
+        let mut rows = stmt.query_map(
+            rusqlite::params![book_id, i64::from(detail_type), name, group_name],
+            Self::map_category,
+        )?;
+        let first = rows.next().transpose()?;
+        let second = rows.next().transpose()?;
+        Ok(match (first, second) {
+            (None, _) => CategoryMatch::None,
+            (Some(c), None) => CategoryMatch::One(c),
+            (Some(_), Some(_)) => CategoryMatch::Ambiguous,
+        })
+    }
+
+    /// 按名称在本账本内查二级分类（历史兼容；仅按名称，可能跨收支命中）。
+    ///
+    /// 新代码请用 [`CategoryRepo::resolve_category`]，必须带 `detail_type`。
     pub fn find_category_by_name(
         &self,
         book_id: i64,

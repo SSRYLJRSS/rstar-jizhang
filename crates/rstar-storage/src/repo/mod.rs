@@ -21,7 +21,7 @@ pub use account::{Account, AccountRepo};
 pub use automap::{AutoMap, AutoMapRepo};
 pub use book::{Book, BookRepo};
 pub use budget::{Budget, BudgetGroup, BudgetItem, BudgetRepo};
-pub use category::{Category, CategoryGroup, CategoryRepo};
+pub use category::{Category, CategoryGroup, CategoryMatch, CategoryRepo};
 pub use config::ConfigRepo;
 pub use currency::{Currency, CurrencyRepo};
 pub use cycle::{Cycle, CycleRepo};
