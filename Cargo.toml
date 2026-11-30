@@ -6,7 +6,7 @@ members = [
     "crates/rstar-autoparse",
     "crates/rstar-android",
     "crates/rstar-bridge",
-    "crates/xtask", "build-cache/scratch",
+    "crates/xtask",
 ]
 
 [workspace.package]

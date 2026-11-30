@@ -1,17 +1,31 @@
-# rstar_flutter
+# Rstar Flutter 前端
 
-A new Flutter project.
+R星记账（Rstar）的 Flutter UI 层。数据与业务逻辑全部在 Rust 侧
+（`../crates/rstar-bridge`），Dart 只做界面与平台通道。
 
-## Getting Started
+## 目录
 
-This project is a starting point for a Flutter application.
+```
+lib/main.dart            路由与主题入口
+lib/src/pages/           业务页面（外壳见 shell/）
+lib/src/design/          设计令牌与组件（页面禁止硬编码颜色/圆角/字号）
+lib/src/rust/            flutter_rust_bridge 生成代码，勿手改
+lib/src/l10n.dart        中英文案表
+lib/src/platform/        无障碍/SAF/浏览器等平台通道
+android/                 原生壳（无障碍服务、悬浮窗、阿里云盘授权 Activity）
+```
 
-A few resources to get you started if this is your first Flutter project:
+## 开发命令
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+export PUB_HOSTED_URL=https://pub.flutter-io.cn \
+       FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
+       PATH="/f/tools/flutter/bin:$PATH"
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+flutter analyze          # 必须 0 issue
+flutter test
+flutter build apk --release
+```
+
+改动 `crates/rstar-bridge/**` 后必须重生成绑定并刷新 jniLibs，步骤见
+`../docs/maintenance/pitfalls.md §3`。完整约定见 `../AGENTS.md`。

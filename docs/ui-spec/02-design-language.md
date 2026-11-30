@@ -105,7 +105,7 @@
 - 触控目标 ≥ 44dp；金额与关键操作不得小于 48dp 高。
 - 全部文案走 `l10n.dart` 中英两套；金额千分位、两位小数固定。
 - 深色模式必须逐页验证（原版已确认深浅两套都成立，见 52/53 截图）。
-- 任何含 TextField 的 Sheet 必须 `ConstrainedBox(maxHeight: 屏高*0.9)` + 可滚动（AGENTS §5 红线）。
+- 任何含 TextField 的 Sheet 必须 `ConstrainedBox(maxHeight: 屏高*0.9)` + 可滚动（见 `docs/maintenance/pitfalls.md §5`）。
 - **禁用态必须看得见**：不可点的按钮 / 键必须是中性底 + 38% 字（M3 口径，令牌
   `alphaDisabledContainer=0.12` / `alphaDisabled=0.38`），**禁止**用 `WidgetStatePropertyAll`
   把主色写死——那会让「金额 0 时的保存」「0 值时的填入金额」和可用按钮长得一模一样

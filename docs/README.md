@@ -1,0 +1,23 @@
+# 文档导航
+
+> 原则：**每个事实只有一个出处**。写文档前先找现有位置，不要复制粘贴出第二份真相。
+
+| 位置 | 内容 | 什么时候读 |
+|---|---|---|
+| [`../AGENTS.md`](../AGENTS.md) | 维护约定、红线、必跑检查、编码规范、架构地图 | **每次开工前** |
+| [`../GOALS.md`](../GOALS.md) | 产品目标、当前状态、已知限制、路线图 | 判断"该不该做/做到哪" |
+| [`maintenance/pitfalls.md`](maintenance/pitfalls.md) | 环境、构建、jniLibs 同步、装机 adb、故障速查 | 构建/装机/排障时 |
+| [`maintenance/`](maintenance/) | 审计报告等一次性维护记录 | 按文件名取用 |
+| [`adr/`](adr/) | 架构决策记录 + 索引 | 想改结构/依赖/schema 时 |
+| [`ui-spec/`](ui-spec/) | 页面结构、设计语言、逐页规格、差距表 | 改 UI 前 |
+| [`research/`](research/) | 原 App 的功能/数据模型/自动记账规则调研 | 需要"原版怎么做"时 |
+| [`backlog/`](backlog/) | 未完成的事项与新工作包 | 领任务时 |
+| [`archive/workpackages/`](archive/workpackages/) | 已完成工作包原文 | 考古/查实现依据 |
+| [`history/CHANGELOG.md`](history/CHANGELOG.md) | 开发期完整记录（只追加） | 查"当时为什么这么改" |
+| [`evidence/`](evidence/) | 装机截图证据（历史） | 对照视觉回归时 |
+
+## 本目录的维护规则
+
+- 新增/移动文档后**更新本页表格**。
+- 过期内容移入 `archive/` 或 `history/`，不要留在主路径制造干扰。
+- 截图含用户真实账单：只放 `build-cache/orig-ui/`（gitignore），**不进 docs/**。

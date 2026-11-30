@@ -1,4 +1,4 @@
-# gitignore — xxjz-rs
+# gitignore — Rstar / R星记账
 /target/
 **/target/
 target-gc/
@@ -19,9 +19,10 @@ lock.mdb
 # Java 编译中间物
 *.class
 
-# 文档整理补充
+# 只读参考与反编译产物（体积大、不可信，不入库）
 /reference/
+# Flutter 构建与 IDE 产物
 /app/build/
 /app/android/.gradle/
 /app/.dart_tool/
-/app/xxjz_flutter.iml
+/app/*.iml
