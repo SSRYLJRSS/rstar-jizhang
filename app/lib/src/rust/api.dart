@@ -70,7 +70,7 @@ Future<List<DetailDto>> listRecent({
 Future<DetailDto> getDetail({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiGetDetail(id: id);
 
-/// 更新明细（WP-12 编辑流；仅支出/收入/转账三类型可编辑，口径同旧 UI 白名单）。
+/// 更新明细（WP-12 编辑流；支出/收入/转账/借贷可编辑，系统行仍拒绝）。
 ///
 /// 口径同旧 UI `save_draft` 编辑分支：**先读旧值**再全量 `update`——
 /// - 旧账户 ∪ 新账户（转账双向）逐一重算余额；
@@ -1565,6 +1565,15 @@ class BudgetsPageDto {
   /// 本月预算行（按 sort、id）
   final List<BudgetRowDto> rows;
 
+  /// 总预算限额（仅 kind=0 行合计；无总预算 = 0；RP-32）
+  final PlatformInt64 totalLimitCents;
+
+  /// 本月已支出（对符合条件的支出明细聚合一次，不按预算行求和；RP-32）
+  final PlatformInt64 monthSpentCents;
+
+  /// 是否存在总预算（kind=0）行；false 时 UI 不展示合并总额
+  final bool hasTotalBudget;
+
   /// 表单一级分类缓存（支出口径）
   final List<CategoryGroupDto> groups;
 
@@ -1574,13 +1583,22 @@ class BudgetsPageDto {
   const BudgetsPageDto({
     required this.month,
     required this.rows,
+    required this.totalLimitCents,
+    required this.monthSpentCents,
+    required this.hasTotalBudget,
     required this.groups,
     required this.categories,
   });
 
   @override
   int get hashCode =>
-      month.hashCode ^ rows.hashCode ^ groups.hashCode ^ categories.hashCode;
+      month.hashCode ^
+      rows.hashCode ^
+      totalLimitCents.hashCode ^
+      monthSpentCents.hashCode ^
+      hasTotalBudget.hashCode ^
+      groups.hashCode ^
+      categories.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1589,6 +1607,9 @@ class BudgetsPageDto {
           runtimeType == other.runtimeType &&
           month == other.month &&
           rows == other.rows &&
+          totalLimitCents == other.totalLimitCents &&
+          monthSpentCents == other.monthSpentCents &&
+          hasTotalBudget == other.hasTotalBudget &&
           groups == other.groups &&
           categories == other.categories;
 }
@@ -1697,10 +1718,25 @@ class ChartCategoryDto {
   /// 支出合计（分，恒正）
   final PlatformInt64 amountCents;
 
-  const ChartCategoryDto({required this.name, required this.amountCents});
+  /// 一级分类 id（0 = 无；RP-32 点击明细过滤用）
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id（0 = 无；RP-32 点击明细过滤用）
+  final PlatformInt64 categoryId;
+
+  const ChartCategoryDto({
+    required this.name,
+    required this.amountCents,
+    required this.groupId,
+    required this.categoryId,
+  });
 
   @override
-  int get hashCode => name.hashCode ^ amountCents.hashCode;
+  int get hashCode =>
+      name.hashCode ^
+      amountCents.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1708,7 +1744,9 @@ class ChartCategoryDto {
       other is ChartCategoryDto &&
           runtimeType == other.runtimeType &&
           name == other.name &&
-          amountCents == other.amountCents;
+          amountCents == other.amountCents &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId;
 }
 
 /// 图表页数据（一次取全：总览三卡 + 分类占比 + 趋势序列）。

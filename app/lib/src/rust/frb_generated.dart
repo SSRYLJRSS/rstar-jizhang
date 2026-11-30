@@ -4551,13 +4551,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BudgetsPageDto dco_decode_budgets_page_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return BudgetsPageDto(
       month: dco_decode_String(arr[0]),
       rows: dco_decode_list_budget_row_dto(arr[1]),
-      groups: dco_decode_list_category_group_dto(arr[2]),
-      categories: dco_decode_list_category_dto(arr[3]),
+      totalLimitCents: dco_decode_i_64(arr[2]),
+      monthSpentCents: dco_decode_i_64(arr[3]),
+      hasTotalBudget: dco_decode_bool(arr[4]),
+      groups: dco_decode_list_category_group_dto(arr[5]),
+      categories: dco_decode_list_category_dto(arr[6]),
     );
   }
 
@@ -4605,11 +4608,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChartCategoryDto dco_decode_chart_category_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ChartCategoryDto(
       name: dco_decode_String(arr[0]),
       amountCents: dco_decode_i_64(arr[1]),
+      groupId: dco_decode_i_64(arr[2]),
+      categoryId: dco_decode_i_64(arr[3]),
     );
   }
 
@@ -5473,11 +5478,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_month = sse_decode_String(deserializer);
     var var_rows = sse_decode_list_budget_row_dto(deserializer);
+    var var_totalLimitCents = sse_decode_i_64(deserializer);
+    var var_monthSpentCents = sse_decode_i_64(deserializer);
+    var var_hasTotalBudget = sse_decode_bool(deserializer);
     var var_groups = sse_decode_list_category_group_dto(deserializer);
     var var_categories = sse_decode_list_category_dto(deserializer);
     return BudgetsPageDto(
       month: var_month,
       rows: var_rows,
+      totalLimitCents: var_totalLimitCents,
+      monthSpentCents: var_monthSpentCents,
+      hasTotalBudget: var_hasTotalBudget,
       groups: var_groups,
       categories: var_categories,
     );
@@ -5527,7 +5538,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
     var var_amountCents = sse_decode_i_64(deserializer);
-    return ChartCategoryDto(name: var_name, amountCents: var_amountCents);
+    var var_groupId = sse_decode_i_64(deserializer);
+    var var_categoryId = sse_decode_i_64(deserializer);
+    return ChartCategoryDto(
+      name: var_name,
+      amountCents: var_amountCents,
+      groupId: var_groupId,
+      categoryId: var_categoryId,
+    );
   }
 
   @protected
@@ -6624,6 +6642,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.month, serializer);
     sse_encode_list_budget_row_dto(self.rows, serializer);
+    sse_encode_i_64(self.totalLimitCents, serializer);
+    sse_encode_i_64(self.monthSpentCents, serializer);
+    sse_encode_bool(self.hasTotalBudget, serializer);
     sse_encode_list_category_group_dto(self.groups, serializer);
     sse_encode_list_category_dto(self.categories, serializer);
   }
@@ -6667,6 +6688,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
     sse_encode_i_64(self.amountCents, serializer);
+    sse_encode_i_64(self.groupId, serializer);
+    sse_encode_i_64(self.categoryId, serializer);
   }
 
   @protected

@@ -80,10 +80,77 @@ class _ListPageState extends State<ListPage> {
   bool _loading = true;
   String? _error;
 
+  /// 图表点击带入的过滤（0 = 不过滤；RP-32）。
+  int _filterGroupId = 0;
+  int _filterCategoryId = 0;
+
+  /// 路由 arguments 只读一次（didChangeDependencies 可能多次触发）。
+  bool _argsApplied = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_argsApplied) return;
+    _argsApplied = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      _filterGroupId = int.tryParse('${args['groupId'] ?? 0}') ?? 0;
+      _filterCategoryId = int.tryParse('${args['categoryId'] ?? 0}') ?? 0;
+      final startMs = int.tryParse('${args['startMs'] ?? 0}') ?? 0;
+      if (startMs > 0) _anchorMs = startMs;
+    }
     _reload();
+  }
+
+  /// 按图表点击的分类/组过滤月数据，并重算日/月合计（RP-32）。
+  MonthDetailDto _filterMonth(MonthDetailDto month) {
+    if (_filterGroupId <= 0 && _filterCategoryId <= 0) return month;
+    var expense = 0;
+    var income = 0;
+    var transfer = 0;
+    final days = <DayGroupDto>[];
+    for (final group in month.days) {
+      final rows = group.rows.where((row) {
+        if (_filterCategoryId > 0) return row.categoryId == _filterCategoryId;
+        return row.groupId == _filterGroupId;
+      }).toList();
+      if (rows.isEmpty) continue;
+      var dayExpense = 0;
+      var dayIncome = 0;
+      for (final row in rows) {
+        switch (row.detailType) {
+          case 0:
+            dayExpense += row.amountCents;
+          case 1:
+            dayIncome += row.amountCents;
+          case 2:
+            transfer += row.amountCents;
+        }
+      }
+      expense += dayExpense;
+      income += dayIncome;
+      days.add(
+        DayGroupDto(
+          year: group.year,
+          month: group.month,
+          day: group.day,
+          weekdayIndex: group.weekdayIndex,
+          expenseCents: dayExpense,
+          incomeCents: dayIncome,
+          rows: rows,
+        ),
+      );
+    }
+    return MonthDetailDto(
+      year: month.year,
+      month: month.month,
+      monthStartMs: month.monthStartMs,
+      monthEndMs: month.monthEndMs,
+      expenseCents: expense,
+      incomeCents: income,
+      transferCents: transfer,
+      days: days,
+    );
   }
 
   // ==========================================================================
@@ -107,13 +174,14 @@ class _ListPageState extends State<ListPage> {
         utcOffsetMs: now.timeZoneOffset.inMilliseconds,
       );
       final tags = await listTags(bookId: info.bookId);
+      final filtered = _filterMonth(month);
       if (!mounted) return;
       final alive = <int>{
-        for (final group in month.days)
+        for (final group in filtered.days)
           for (final row in group.rows) row.id,
       };
       setState(() {
-        _month = month;
+        _month = filtered;
         _monthStartDay = info.monthStart;
         _tagNames = <int, String>{for (final t in tags) t.id: t.name};
         _selected.retainWhere(alive.contains);

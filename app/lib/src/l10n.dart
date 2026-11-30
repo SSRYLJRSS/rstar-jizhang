@@ -200,6 +200,7 @@ abstract class RstarStrings {
   String get budgetTotal; // 总预算
   String get budgetSpent; // 已花
   String get budgetRemaining; // 剩余
+  String get noTotalBudgetHint; // 未设总预算：按分类预算展示，不合并总额
   String get budgetOverspent; // 超支
   String get budgetBind; // 绑定
   String get budgetGroupLabel; // 预算组
@@ -1096,6 +1097,8 @@ class RstarStringsZh extends RstarStrings {
   String get budgetSpent => '已花';
   @override
   String get budgetRemaining => '剩余';
+  @override
+  String get noTotalBudgetHint => '未设置总预算，按分类预算展示，不合并总额';
   @override
   String get budgetOverspent => '超支';
   @override
@@ -2099,6 +2102,9 @@ class RstarStringsEn extends RstarStrings {
   String get budgetSpent => 'Spent';
   @override
   String get budgetRemaining => 'Remaining';
+  @override
+  String get noTotalBudgetHint =>
+      'No total budget set; category budgets are shown without a combined total.';
   @override
   String get budgetOverspent => 'Over budget';
   @override

@@ -1609,6 +1609,10 @@ pub struct ChartCategoryDto {
     pub name: String,
     /// 支出合计（分，恒正）
     pub amount_cents: i64,
+    /// 一级分类 id（0 = 无；RP-32 点击明细过滤用）
+    pub group_id: i64,
+    /// 二级分类 id（0 = 无；RP-32 点击明细过滤用）
+    pub category_id: i64,
 }
 
 /// 图表页数据（一次取全：总览三卡 + 分类占比 + 趋势序列）。
@@ -2221,7 +2225,12 @@ fn chart_summary_on(
                     }),
                 })
                 .unwrap_or_default();
-            ChartCategoryDto { name, amount_cents }
+            ChartCategoryDto {
+                name,
+                amount_cents,
+                group_id: group_id.unwrap_or(0),
+                category_id: 0,
+            }
         })
         .collect();
     // 趋势桶：窗口 <= 62 天按日（月视图），否则按月（年视图）
@@ -2813,6 +2822,12 @@ pub struct BudgetsPageDto {
     pub month: String,
     /// 本月预算行（按 sort、id）
     pub rows: Vec<BudgetRowDto>,
+    /// 总预算限额（仅 kind=0 行合计；无总预算 = 0；RP-32）
+    pub total_limit_cents: i64,
+    /// 本月已支出（对符合条件的支出明细聚合一次，不按预算行求和；RP-32）
+    pub month_spent_cents: i64,
+    /// 是否存在总预算（kind=0）行；false 时 UI 不展示合并总额
+    pub has_total_budget: bool,
     /// 表单一级分类缓存（支出口径）
     pub groups: Vec<CategoryGroupDto>,
     /// 表单二级分类缓存（支出口径，含 `group_id` 供联动过滤）
@@ -2878,8 +2893,20 @@ fn list_budgets_range_on(
     let c_repo = CategoryRepo::new(conn);
     let mut group_names: HashMap<i64, String> = HashMap::new();
     let mut cat_names: HashMap<i64, String> = HashMap::new();
-    let rows = BudgetRepo::new(conn)
-        .list_budgets_by_month(book_id, month)?
+    let budgets = BudgetRepo::new(conn).list_budgets_by_month(book_id, month)?;
+    // RP-32：总预算与本月已支出各聚合一次，避免把嵌套预算行的 spent 相加。
+    let total_limit_cents = budgets
+        .iter()
+        .filter(|b| b.kind == 0)
+        .map(|b| b.limit_cents)
+        .sum();
+    let has_total_budget = budgets.iter().any(|b| b.kind == 0);
+    let month_spent_cents = details
+        .iter()
+        .filter(|d| !d.not_include && d.detail_type == detail_type::EXPENSE)
+        .map(|d| d.amount_cents)
+        .sum();
+    let rows = budgets
         .into_iter()
         .map(|b| {
             let name = match b.kind {
@@ -2907,6 +2934,9 @@ fn list_budgets_range_on(
     Ok(BudgetsPageDto {
         month: month.to_string(),
         rows,
+        total_limit_cents,
+        month_spent_cents,
+        has_total_budget,
         groups: list_groups_on(conn, book_id, i64::from(detail_type::EXPENSE))?,
         categories: CategoryRepo::new(conn)
             .list_categories_by_book(book_id, detail_type::EXPENSE)?
@@ -6414,6 +6444,44 @@ mod tests {
         assert!(r2.budgets.is_empty() && r2.cycles.is_empty());
         // 恢复后账户可读（余额重算路径跑通）
         assert!(AccountRepo::new(&conn).get(acc).is_ok());
+    }
+
+    #[test]
+    fn budget_overview_does_not_double_count_nested_rows() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let month_start = days_from_civil(2026, 11, 1) * DAY_MS;
+        let total_id =
+            insert_budget_on(&conn, DEFAULT_BOOK_ID, month_start, 0, 5_000, 0, 0).unwrap();
+        insert_budget_on(&conn, DEFAULT_BOOK_ID, month_start, 1, 3_000, gid, 0).unwrap();
+        DetailRepo::new(&conn)
+            .insert(&rstar_storage::repo::Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: month_start + DAY_MS,
+                amount_cents: 3_000,
+                group_id: Some(gid),
+                category_id: Some(cid),
+                account_id: Some(acc),
+                ..Default::default()
+            })
+            .unwrap();
+        let page = list_budgets_on(&conn, DEFAULT_BOOK_ID, month_start, 0).unwrap();
+        // 一笔 3000 的支出：不能因为同时命中总预算与一级预算而变成 6000
+        assert_eq!(page.month_spent_cents, 3_000);
+        assert_eq!(page.total_limit_cents, 5_000);
+        assert!(page.has_total_budget);
+        assert_eq!(
+            page.rows.iter().find(|r| r.kind == 1).unwrap().spent_cents,
+            3_000
+        );
+        // 无总预算：不提供合并总额（避免把嵌套分类预算相加）
+        soft_delete_budget_on(&conn, total_id).unwrap();
+        let page = list_budgets_on(&conn, DEFAULT_BOOK_ID, month_start, 0).unwrap();
+        assert!(!page.has_total_budget);
+        assert_eq!(page.total_limit_cents, 0);
+        assert_eq!(page.month_spent_cents, 3_000);
     }
 
     #[test]

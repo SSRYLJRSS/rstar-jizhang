@@ -194,17 +194,26 @@ class ChartsPageState extends State<ChartsPage> {
     MonthDetailDto month,
     int detailType,
   ) {
-    final sums = <String, int>{};
+    // RP-32：聚合键用 group_id + category_id，不能用分类名（同名不同组会误合并）。
+    final sums = <(int, int), int>{};
+    final names = <(int, int), String>{};
     for (final day in month.days) {
       for (final row in day.rows) {
         if (!row.includeInBudget) continue;
         if (row.detailType != detailType) continue;
-        sums[row.categoryName] = (sums[row.categoryName] ?? 0) + row.amountCents;
+        final key = (row.groupId.toInt(), row.categoryId.toInt());
+        sums[key] = (sums[key] ?? 0) + row.amountCents;
+        names[key] = row.categoryName;
       }
     }
     final out = <ChartCategoryDto>[
       for (final entry in sums.entries)
-        ChartCategoryDto(name: entry.key, amountCents: entry.value),
+        ChartCategoryDto(
+          name: names[entry.key] ?? '',
+          amountCents: entry.value,
+          groupId: entry.key.$1,
+          categoryId: entry.key.$2,
+        ),
     ];
     out.sort((a, b) {
       final byAmount = b.amountCents.compareTo(a.amountCents);
@@ -242,14 +251,19 @@ class ChartsPageState extends State<ChartsPage> {
   String _sliceName(String name, RstarStrings s) =>
       name.isEmpty ? s.uncategorized : name;
 
-  /// 进入明细列表（`/list` 尚不支持筛选参数 → 只跳列表，见交付报告缺口）。
+  /// 进入明细列表：传真实分类/组 id + 当前账单月窗口（RP-32）。
   ///
   /// 返回后重载一次：明细页可能改过账目。
-  Future<void> _openDetails(String categoryName) async {
+  Future<void> _openDetails(ChartCategoryDto slice) async {
     await Navigator.of(context).pushNamed(
       '/list',
-      // 预留：WP-19 明细页接入筛选参数后即可生效（当前路由忽略 arguments）
-      arguments: <String, Object>{'categoryName': categoryName},
+      arguments: <String, Object>{
+        'groupId': slice.groupId,
+        'categoryId': slice.categoryId,
+        'startMs': _startMs,
+        'endMs': _endMs,
+        'title': slice.name,
+      },
     );
     if (mounted) await reload();
   }
@@ -360,8 +374,7 @@ class ChartsPageState extends State<ChartsPage> {
                   amountKind: MoneyKind.expense,
                   ringColor: Tokens.expenseOf(context),
                   centerLabel: s.totalExpense,
-                  onSectionTap: (index) =>
-                      _openDetails(slices[index].name),
+                  onSectionTap: (index) => _openDetails(slices[index]),
                 ),
                 const SizedBox(width: Tokens.s16),
                 Expanded(
@@ -534,7 +547,7 @@ class ChartsPageState extends State<ChartsPage> {
                   amountKind: MoneyKind.income,
                   ringColor: Tokens.incomeOf(context),
                   centerLabel: s.totalIncome,
-                  onSectionTap: (index) => _openDetails(slices[index].name),
+                  onSectionTap: (index) => _openDetails(slices[index]),
                 ),
                 const SizedBox(width: Tokens.s16),
                 Expanded(
@@ -591,7 +604,7 @@ class ChartsPageState extends State<ChartsPage> {
   ) {
     final theme = Theme.of(context);
     return InkWell(
-      onTap: () => _openDetails(slice.name),
+      onTap: () => _openDetails(slice),
       borderRadius: Tokens.br8,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Tokens.s4),

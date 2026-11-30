@@ -4031,11 +4031,17 @@ impl SseDecode for crate::api::BudgetsPageDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_month = <String>::sse_decode(deserializer);
         let mut var_rows = <Vec<crate::api::BudgetRowDto>>::sse_decode(deserializer);
+        let mut var_totalLimitCents = <i64>::sse_decode(deserializer);
+        let mut var_monthSpentCents = <i64>::sse_decode(deserializer);
+        let mut var_hasTotalBudget = <bool>::sse_decode(deserializer);
         let mut var_groups = <Vec<crate::api::CategoryGroupDto>>::sse_decode(deserializer);
         let mut var_categories = <Vec<crate::api::CategoryDto>>::sse_decode(deserializer);
         return crate::api::BudgetsPageDto {
             month: var_month,
             rows: var_rows,
+            total_limit_cents: var_totalLimitCents,
+            month_spent_cents: var_monthSpentCents,
+            has_total_budget: var_hasTotalBudget,
             groups: var_groups,
             categories: var_categories,
         };
@@ -4091,9 +4097,13 @@ impl SseDecode for crate::api::ChartCategoryDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_amountCents = <i64>::sse_decode(deserializer);
+        let mut var_groupId = <i64>::sse_decode(deserializer);
+        let mut var_categoryId = <i64>::sse_decode(deserializer);
         return crate::api::ChartCategoryDto {
             name: var_name,
             amount_cents: var_amountCents,
+            group_id: var_groupId,
+            category_id: var_categoryId,
         };
     }
 }
@@ -5374,6 +5384,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::BudgetsPageDto {
         [
             self.month.into_into_dart().into_dart(),
             self.rows.into_into_dart().into_dart(),
+            self.total_limit_cents.into_into_dart().into_dart(),
+            self.month_spent_cents.into_into_dart().into_dart(),
+            self.has_total_budget.into_into_dart().into_dart(),
             self.groups.into_into_dart().into_dart(),
             self.categories.into_into_dart().into_dart(),
         ]
@@ -5451,6 +5464,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::ChartCategoryDto {
         [
             self.name.into_into_dart().into_dart(),
             self.amount_cents.into_into_dart().into_dart(),
+            self.group_id.into_into_dart().into_dart(),
+            self.category_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6128,6 +6143,9 @@ impl SseEncode for crate::api::BudgetsPageDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.month, serializer);
         <Vec<crate::api::BudgetRowDto>>::sse_encode(self.rows, serializer);
+        <i64>::sse_encode(self.total_limit_cents, serializer);
+        <i64>::sse_encode(self.month_spent_cents, serializer);
+        <bool>::sse_encode(self.has_total_budget, serializer);
         <Vec<crate::api::CategoryGroupDto>>::sse_encode(self.groups, serializer);
         <Vec<crate::api::CategoryDto>>::sse_encode(self.categories, serializer);
     }
@@ -6166,6 +6184,8 @@ impl SseEncode for crate::api::ChartCategoryDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
         <i64>::sse_encode(self.amount_cents, serializer);
+        <i64>::sse_encode(self.group_id, serializer);
+        <i64>::sse_encode(self.category_id, serializer);
     }
 }
 

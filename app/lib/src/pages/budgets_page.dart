@@ -215,12 +215,42 @@ class _BudgetsPageState extends State<BudgetsPage> {
     ),
   );
 
-  /// 总预算 / 已支出双卡（总额优先取「总预算」行，无总预算时按各行合计——同首页口径）。
+  /// 总预算 / 已支出双卡。
+  ///
+  /// RP-32：已支出对明细聚合一次（`monthSpentCents`），不再把嵌套预算行的
+  /// spent 相加；没有 kind=0 总预算时不展示「合并总额」。
   Widget _overviewCards(BudgetsPageDto page, RstarStrings s) {
-    final totals = page.rows.where((row) => row.kind == 0).toList();
-    final basis = totals.isEmpty ? page.rows : totals;
-    final limit = basis.fold<int>(0, (sum, row) => sum + row.limitCents);
-    final spent = basis.fold<int>(0, (sum, row) => sum + row.spentCents);
+    final spent = page.monthSpentCents.toInt();
+    if (!page.hasTotalBudget) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AppCard(
+            child: StatTile(
+              label: s.budgetSpent,
+              valueCents: spent,
+              align: TextAlign.center,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              Tokens.s8,
+              Tokens.s8,
+              0,
+            ),
+            child: Text(
+              s.noTotalBudgetHint,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -228,7 +258,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
           child: AppCard(
             child: StatTile(
               label: s.budgetTotal,
-              valueCents: limit,
+              valueCents: page.totalLimitCents.toInt(),
               align: TextAlign.center,
             ),
           ),

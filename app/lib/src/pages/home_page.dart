@@ -454,12 +454,11 @@ class HomePageState extends State<HomePage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final rows = _budgets?.rows ?? const <BudgetRowDto>[];
-    // 首页只强调一个数：优先「总预算」（kind=0，已花 = 全月支出）；
-    // 没有总预算时退化为分类/组预算合计（各明细只归一个分类，不会重复计）。
-    final totals = rows.where((row) => row.kind == 0).toList();
-    final basis = totals.isEmpty ? rows : totals;
-    final total = basis.fold<int>(0, (sum, row) => sum + row.limitCents);
-    final spent = basis.fold<int>(0, (sum, row) => sum + row.spentCents);
+    // RP-32：已支出由 Rust 对明细聚合一次；无总预算时不把分类预算相加。
+    final page = _budgets;
+    final total = page?.totalLimitCents.toInt() ?? 0;
+    final spent = page?.monthSpentCents.toInt() ?? 0;
+    final hasTotal = page?.hasTotalBudget ?? false;
     final remaining = total - spent;
 
     if (rows.isEmpty) {
@@ -481,6 +480,49 @@ class HomePageState extends State<HomePage> {
                 s.noBudget,
                 style: TextStyle(
                   fontSize: Tokens.fontLabel,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Tokens.s12),
+        _footerLink(s.moreBudgets, () => _open('/budgets')),
+        const SizedBox(height: Tokens.s12),
+      ];
+    }
+
+    if (!hasTotal) {
+      return <Widget>[
+        AppCard(
+          onTap: () => _open('/budgets'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  CategoryAvatar(
+                    icon: Icons.savings_outlined,
+                    color: scheme.primary,
+                    size: Tokens.avatarMd,
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: Text(
+                      s.monthBudget,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  MoneyText(spent, size: MoneySize.title),
+                ],
+              ),
+              const SizedBox(height: Tokens.s8),
+              Text(
+                s.noTotalBudgetHint,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
                   color: scheme.onSurfaceVariant,
                 ),
               ),
