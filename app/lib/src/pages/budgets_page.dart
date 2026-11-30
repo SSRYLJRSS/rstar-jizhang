@@ -22,6 +22,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
@@ -67,22 +68,21 @@ class _BudgetsPageState extends State<BudgetsPage> {
   Future<void> _reload() async {
     try {
       final info = await ensureDb();
-      final now = DateTime.now().millisecondsSinceEpoch;
-      // 账单月窗口由 bridge 计算（月起算日参与），Dart 不重复实现
-      final window = await billingMonthWindow(
-        monthStart: info.monthStart,
-        anchorMs: _monthStartMs ?? now,
+      final now = DateTime.now();
+      final window = CalendarWindows.billingMonthAt(
+        _monthStartMs ?? now.millisecondsSinceEpoch,
+        info.monthStart,
       );
-      final offset = DateTime.now().timeZoneOffset.inMilliseconds;
-      final page = await listBudgets(
+      final page = await listBudgetsWindow(
         bookId: info.bookId,
-        monthStartMs: window.$1,
-        utcOffsetMs: offset,
+        monthStartMs: window.startMs,
+        monthEndMs: window.endMs,
+        monthText: CalendarWindows.monthLabel(window),
       );
       if (!mounted) return;
       setState(() {
-        _monthStartMs = window.$1;
-        _monthEndMs = window.$2;
+        _monthStartMs = window.startMs;
+        _monthEndMs = window.endMs;
         _page = page;
         _error = null;
       });
@@ -114,6 +114,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
       builder: (_) => _BudgetFormSheet(
         edit: edit,
         monthStartMs: start,
+        monthText: page.month,
         groups: page.groups,
         categories: page.categories,
       ),
@@ -432,21 +433,22 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
   Future<void> _reload() async {
     try {
       final info = await ensureDb();
-      final window = await billingMonthWindow(
-        monthStart: info.monthStart,
-        anchorMs: widget.monthStartMs,
+      final window = CalendarWindows.billingMonthAt(
+        widget.monthStartMs,
+        info.monthStart,
       );
-      final page = await listBudgets(
+      final page = await listBudgetsWindow(
         bookId: info.bookId,
-        monthStartMs: window.$1,
-        utcOffsetMs: DateTime.now().timeZoneOffset.inMilliseconds,
+        monthStartMs: window.startMs,
+        monthEndMs: window.endMs,
+        monthText: CalendarWindows.monthLabel(window),
       );
       final row = page.rows.where((r) => r.id.toInt() == widget.budgetId);
       if (!mounted) return;
       setState(() {
         _page = page;
-        _startMs = window.$1;
-        _endMs = window.$2;
+        _startMs = window.startMs;
+        _endMs = window.endMs;
         _row = row.isEmpty ? null : row.first;
         _error = null;
       });
@@ -486,6 +488,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
       builder: (_) => _BudgetFormSheet(
         edit: row,
         monthStartMs: start,
+        monthText: page.month,
         groups: page.groups,
         categories: page.categories,
       ),
@@ -769,6 +772,7 @@ class _BudgetFormSheet extends StatefulWidget {
   const _BudgetFormSheet({
     this.edit,
     required this.monthStartMs,
+    required this.monthText,
     required this.groups,
     required this.categories,
   });
@@ -778,6 +782,9 @@ class _BudgetFormSheet extends StatefulWidget {
 
   /// 预算挂靠的账单月窗口起点。
   final int monthStartMs;
+
+  /// 预算月份标签 `YYYY-MM`（本地账单月，RP-02）。
+  final String monthText;
 
   /// 支出一级分类。
   final List<CategoryGroupDto> groups;
@@ -855,9 +862,9 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
           classCategoryId: _kind == 2 ? _categoryId : 0,
         );
       } else {
-        await insertBudget(
+        await insertBudgetAt(
           bookId: (await ensureDb()).bookId,
-          monthStartMs: widget.monthStartMs,
+          monthText: widget.monthText,
           kind: _kind,
           limitCents: limit,
           classGroupId: _kind == 1 ? _groupId : 0,

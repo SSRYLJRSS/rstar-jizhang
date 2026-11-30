@@ -265,6 +265,56 @@ fn home_summary_on(
     })
 }
 
+/// 首页汇总（RP-02，显式本地窗口版）：今日与账单月窗口由 Dart 用设备本地
+/// 日历算好（`app/lib/src/calendar.dart`），Rust 只按 `[start, end)` 聚合。
+///
+/// 与 [`home_summary`] 的区别：不再用 UTC 的 `billing_month_start_ms` 切本地账期，
+/// 因此东八区月初、DST、月起算日非 1 都不会错位。旧函数保留给 UTC 语义测试。
+pub fn home_summary_window(
+    book_id: i64,
+    day_start_ms: i64,
+    day_end_ms: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+) -> Result<HomeSummary, BridgeError> {
+    with_conn(|conn| {
+        home_summary_window_on(
+            conn,
+            book_id,
+            day_start_ms,
+            day_end_ms,
+            month_start_ms,
+            month_end_ms,
+        )
+    })
+}
+
+/// 连接级 [`home_summary_window`]。
+fn home_summary_window_on(
+    conn: &Connection,
+    book_id: i64,
+    day_start_ms: i64,
+    day_end_ms: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+) -> Result<HomeSummary, StorageError> {
+    if day_start_ms >= day_end_ms || month_start_ms >= month_end_ms {
+        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
+    }
+    let repo = DetailRepo::new(conn);
+    let today = repo.month_summary(book_id, day_start_ms, day_end_ms)?;
+    let month = repo.month_summary(book_id, month_start_ms, month_end_ms)?;
+    Ok(HomeSummary {
+        today_expense_cents: today.expense_cents,
+        today_income_cents: today.income_cents,
+        month_expense_cents: month.expense_cents,
+        month_income_cents: month.income_cents,
+        month_transfer_cents: month.transfer_cents,
+        month_start_ms,
+        month_end_ms,
+    })
+}
+
 /// 今日窗口 = 本地日的 0 点起 24 小时（UTC 毫秒；先平移时区再按整日下取整）。
 ///
 /// 与旧 UI `reload_home` 的 `LocalFields` 换算等价：`(now + offset) 整除 DAY_MS`
@@ -802,6 +852,23 @@ pub fn day_groups(
     with_conn(|conn| day_groups_on(conn, book_id, month_start, anchor_ms, utc_offset_ms))
 }
 
+/// 月视图明细（RP-02，显式本地窗口版）：`start_ms/end_ms` 与标题年月由 Dart
+/// 用设备本地日历算好，Rust 不再用 UTC 切本地账期。
+///
+/// `utc_offset_ms` 仅用于把明细归入本地日分组（窗口内部日期键）。
+pub fn day_groups_window(
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    year: i64,
+    month: i64,
+    utc_offset_ms: i64,
+) -> Result<MonthDetailDto, BridgeError> {
+    with_conn(|conn| {
+        day_groups_range_on(conn, book_id, start_ms, end_ms, year, month, utc_offset_ms)
+    })
+}
+
 /// 连接级 [`day_groups`]。
 fn day_groups_on(
     conn: &Connection,
@@ -814,6 +881,30 @@ fn day_groups_on(
     let start = billing_month_start_ms(anchor_ms, ms);
     let end = next_billing_month_start_ms(anchor_ms, ms);
     let (year, month, _) = civil_from_days(start.div_euclid(DAY_MS));
+    day_groups_range_on(
+        conn,
+        book_id,
+        start,
+        end,
+        i64::from(year),
+        i64::from(month),
+        utc_offset_ms,
+    )
+}
+
+/// [`day_groups`] / [`day_groups_window`] 的共享实现。
+fn day_groups_range_on(
+    conn: &Connection,
+    book_id: i64,
+    start: i64,
+    end: i64,
+    year: i64,
+    month: i64,
+    utc_offset_ms: i64,
+) -> Result<MonthDetailDto, StorageError> {
+    if start >= end {
+        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
+    }
     let summary = DetailRepo::new(conn).month_summary(book_id, start, end)?;
     let details = DetailRepo::new(conn).list_by_range(book_id, start, end)?;
     let c_repo = CategoryRepo::new(conn);
@@ -860,8 +951,8 @@ fn day_groups_on(
         }
     }
     Ok(MonthDetailDto {
-        year: i64::from(year),
-        month: i64::from(month),
+        year,
+        month,
         month_start_ms: start,
         month_end_ms: end,
         expense_cents: summary.expense_cents,
@@ -1924,6 +2015,44 @@ fn chart_summary_on(
     })
 }
 
+/// 按显式窗口数组聚合支出（RP-02/N09：12 个账单月趋势）。
+///
+/// `window_starts[i]..window_ends[i]` 由 Dart 用本地日历逐月生成；每个明细恰好
+/// 落入一个窗口，不会因月起算日非 1 时「12 个账单月跨 13 个自然月」丢当前月。
+pub fn expense_trend_windows(
+    book_id: i64,
+    window_starts: Vec<i64>,
+    window_ends: Vec<i64>,
+) -> Result<Vec<i64>, BridgeError> {
+    if window_starts.len() != window_ends.len() {
+        return Err(BridgeError {
+            message: "窗口起止数量不一致".into(),
+        });
+    }
+    with_conn(|conn| expense_trend_windows_on(conn, book_id, &window_starts, &window_ends))
+}
+
+/// 连接级 [`expense_trend_windows`]。
+fn expense_trend_windows_on(
+    conn: &Connection,
+    book_id: i64,
+    window_starts: &[i64],
+    window_ends: &[i64],
+) -> Result<Vec<i64>, StorageError> {
+    if window_starts.len() != window_ends.len() {
+        return Err(StorageError::Invalid("窗口起止数量不一致".into()));
+    }
+    let repo = DetailRepo::new(conn);
+    let mut out = Vec::with_capacity(window_starts.len());
+    for (&start, &end) in window_starts.iter().zip(window_ends.iter()) {
+        if start >= end {
+            return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
+        }
+        out.push(repo.month_summary(book_id, start, end)?.expense_cents);
+    }
+    Ok(out)
+}
+
 /// 区间收支总览（口径同 `DetailRepo::month_summary` SQL：`not_include` 剔除，
 /// 转账单独累计、不计收支；借贷/系统不进图表）。
 fn aggregate_summary(details: &[Detail]) -> (i64, i64, i64) {
@@ -2470,6 +2599,21 @@ pub fn list_budgets(
     with_conn(|conn| list_budgets_on(conn, book_id, month_start_ms, utc_offset_ms))
 }
 
+/// 预算页数据（RP-02，显式本地窗口 + 显式月份标签版）。
+///
+/// `month_text` 为 `YYYY-MM`，由 Dart 从本地账单月窗口起点取得；避免 Rust 用
+/// UTC 反推月份导致月起算日非 1 时标签错位。
+pub fn list_budgets_window(
+    book_id: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+    month_text: String,
+) -> Result<BudgetsPageDto, BridgeError> {
+    with_conn(|conn| {
+        list_budgets_range_on(conn, book_id, month_start_ms, month_end_ms, &month_text)
+    })
+}
+
 /// 连接级 [`list_budgets`]。
 ///
 /// `month_start_ms` 传当前账单月窗口起点（Dart 由 [`billing_month_window`] 取得）；
@@ -2482,13 +2626,31 @@ fn list_budgets_on(
 ) -> Result<BudgetsPageDto, StorageError> {
     let month = month_text_of(month_start_ms);
     let month_end = next_window_start(month_start_ms);
+    list_budgets_range_on(conn, book_id, month_start_ms, month_end, &month)
+}
+
+/// [`list_budgets`] / [`list_budgets_window`] 的共享实现。
+fn list_budgets_range_on(
+    conn: &Connection,
+    book_id: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+    month: &str,
+) -> Result<BudgetsPageDto, StorageError> {
+    if month_start_ms >= month_end_ms {
+        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
+    }
+    let month = month.trim();
+    if month.is_empty() {
+        return Err(StorageError::Invalid("预算月份不能为空".into()));
+    }
     // 当月全量明细（软删已在 SQL 过滤）→ 每条预算的已花（纯函数聚合，同旧 UI）
-    let details = DetailRepo::new(conn).list_by_range(book_id, month_start_ms, month_end)?;
+    let details = DetailRepo::new(conn).list_by_range(book_id, month_start_ms, month_end_ms)?;
     let c_repo = CategoryRepo::new(conn);
     let mut group_names: HashMap<i64, String> = HashMap::new();
     let mut cat_names: HashMap<i64, String> = HashMap::new();
     let rows = BudgetRepo::new(conn)
-        .list_budgets_by_month(book_id, &month)?
+        .list_budgets_by_month(book_id, month)?
         .into_iter()
         .map(|b| {
             let name = match b.kind {
@@ -2514,7 +2676,7 @@ fn list_budgets_on(
         })
         .collect();
     Ok(BudgetsPageDto {
-        month,
+        month: month.to_string(),
         rows,
         groups: list_groups_on(conn, book_id, i64::from(detail_type::EXPENSE))?,
         categories: CategoryRepo::new(conn)
@@ -2623,14 +2785,83 @@ fn insert_budget_on(
         ),
     };
     let month = month_text_of(month_start_ms);
+    insert_budget_in_month_on(
+        conn,
+        book_id,
+        &month,
+        kind,
+        limit_cents,
+        group_id,
+        category_id,
+    )
+}
+
+/// 新建预算（RP-02：显式 `YYYY-MM`，避免 Rust 用 UTC 反推月份）。
+pub fn insert_budget_at(
+    book_id: i64,
+    month_text: String,
+    kind: i64,
+    limit_cents: i64,
+    class_group_id: i64,
+    class_category_id: i64,
+) -> Result<i64, BridgeError> {
+    with_conn(|conn| {
+        if limit_cents <= 0 {
+            return Err(StorageError::Invalid("金额必须大于 0".into()));
+        }
+        let kind = i32::try_from(kind)
+            .map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
+        let (group_id, category_id) = budget_bindings(kind, class_group_id, class_category_id)?;
+        let month = month_text.trim();
+        if month.is_empty() {
+            return Err(StorageError::Invalid("预算月份不能为空".into()));
+        }
+        insert_budget_in_month_on(
+            conn,
+            book_id,
+            month,
+            kind,
+            limit_cents,
+            group_id,
+            category_id,
+        )
+    })
+}
+
+/// 预算档位/绑定校验（旧 UI 口径）。
+fn budget_bindings(
+    kind: i32,
+    class_group_id: i64,
+    class_category_id: i64,
+) -> Result<(Option<i64>, Option<i64>), StorageError> {
+    match kind {
+        1 if class_group_id <= 0 => Err(StorageError::Invalid("请选择一级分类".into())),
+        2 if class_category_id <= 0 => Err(StorageError::Invalid("请选择二级分类".into())),
+        _ => Ok((
+            (class_group_id > 0).then_some(class_group_id),
+            (class_category_id > 0).then_some(class_category_id),
+        )),
+    }
+}
+
+/// [`insert_budget`] / [`insert_budget_at`] 的共享写入。
+fn insert_budget_in_month_on(
+    conn: &Connection,
+    book_id: i64,
+    month: &str,
+    kind: i32,
+    limit_cents: i64,
+    group_id: Option<i64>,
+    category_id: Option<i64>,
+) -> Result<i64, StorageError> {
     let repo = BudgetRepo::new(conn);
     let sort = repo
-        .list_budgets_by_month(book_id, &month)?
+        .list_budgets_by_month(book_id, month)?
         .last()
         .map_or(0, |b| b.sort + 1);
     repo.insert_budget(&Budget {
         book_id,
-        month,
+        month: month.to_string(),
         kind,
         limit_cents,
         class_group_id: group_id,
@@ -3905,6 +4136,46 @@ fn auto_settings_on(
     })
 }
 
+/// 自动记账设置（RP-02，显式本地窗口版）：今日/本月计数按 Dart 算好的窗口统计，
+/// 自动“本月”与首页账单月完全一致。
+pub fn auto_settings_window(
+    day_start_ms: i64,
+    day_end_ms: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+) -> Result<AutoSettingsDto, BridgeError> {
+    with_conn(|conn| {
+        auto_settings_window_on(conn, day_start_ms, day_end_ms, month_start_ms, month_end_ms)
+    })
+}
+
+/// 连接级 [`auto_settings_window`]。
+fn auto_settings_window_on(
+    conn: &Connection,
+    day_start_ms: i64,
+    day_end_ms: i64,
+    month_start_ms: i64,
+    month_end_ms: i64,
+) -> Result<AutoSettingsDto, StorageError> {
+    if day_start_ms >= day_end_ms || month_start_ms >= month_end_ms {
+        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
+    }
+    let cfg = crate::auto::auto_config(conn)?;
+    let repo = DetailRepo::new(conn);
+    let src = i64::from(source::AUTO);
+    Ok(AutoSettingsDto {
+        enabled: cfg.enabled,
+        notify: cfg.notify,
+        book_id: cfg.book_id,
+        default_account_id: cfg.default_account_id,
+        disabled_apps: cfg.disabled_apps,
+        today_count: repo.count_by_source_range(cfg.book_id, src, day_start_ms, day_end_ms)?,
+        month_count: repo.count_by_source_range(cfg.book_id, src, month_start_ms, month_end_ms)?,
+        total_count: repo.count_by_source_range(cfg.book_id, src, 0, i64::MAX)?,
+        draft_mode: cfg.draft_mode,
+    })
+}
+
 /// 保存自动记账设置（`book_id`/`default_account_id` 传 0 = 未设置）。
 #[allow(clippy::too_many_arguments)]
 pub fn set_auto_settings(
@@ -4388,6 +4659,7 @@ mod tests {
     use super::*;
     use rstar_storage::open_memory;
     use rstar_storage::repo::cycle::{PERIOD_MONTH, PERIOD_WEEK};
+    use rstar_storage::seed::DEFAULT_ACCOUNT_ID;
 
     /// 建好 schema + 种子数据的内存库（连接级函数直测，不经全局 CONN）。
     fn seeded() -> Connection {
@@ -6768,5 +7040,97 @@ mod tests {
             vec![5_000, 8_850, 15_000]
         );
         let _ = d3;
+    }
+
+    // ---- RP-02：显式本地窗口 ----
+
+    #[test]
+    fn home_summary_window_uses_given_ranges() {
+        let conn = seeded();
+        let t = days_from_civil(2026, 8, 1) * DAY_MS + 3_600_000; // 本地 8/1 01:00 的某个 UTC 毫秒
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: t,
+                amount_cents: 1_000,
+                account_id: Some(DEFAULT_ACCOUNT_ID),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let day_start = t - 3_600_000;
+        let day_end = day_start + DAY_MS;
+        let month_start = day_start;
+        let month_end = day_end;
+        let s = home_summary_window_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            day_start,
+            day_end,
+            month_start,
+            month_end,
+        )
+        .unwrap();
+        assert_eq!(s.today_expense_cents, 1_000);
+        assert_eq!(s.month_expense_cents, 1_000);
+        assert_eq!(s.month_start_ms, month_start);
+        // 非法窗口拒绝
+        assert!(home_summary_window_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            day_end,
+            day_start,
+            month_start,
+            month_end,
+        )
+        .is_err());
+    }
+
+    /// 月起算日 15：12 个账单月跨 13 个自然月时，当前月明细仍落进第 12 桶（N09）。
+    #[test]
+    fn expense_trend_windows_keeps_current_billing_month() {
+        let conn = seeded();
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        let mut y = 2025;
+        let mut m = 10u32;
+        for _ in 0..12 {
+            starts.push(days_from_civil(y, m, 15) * DAY_MS);
+            let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+            ends.push(days_from_civil(ny, nm, 15) * DAY_MS);
+            y = ny;
+            m = nm;
+        }
+        // 最后一个窗口 = 2026-09-15..10-15；9/20 的支出必须计入
+        let probe = days_from_civil(2026, 9, 20) * DAY_MS;
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: probe,
+                amount_cents: 2_500,
+                account_id: Some(DEFAULT_ACCOUNT_ID),
+                last_update_ms: probe,
+                ..Default::default()
+            })
+            .unwrap();
+        // 右端恰好等于窗口终点的明细不计入（左闭右开）
+        let edge = ends[11];
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: edge,
+                amount_cents: 9_999,
+                account_id: Some(DEFAULT_ACCOUNT_ID),
+                last_update_ms: edge,
+                ..Default::default()
+            })
+            .unwrap();
+        let trend = expense_trend_windows_on(&conn, DEFAULT_BOOK_ID, &starts, &ends).unwrap();
+        assert_eq!(trend.len(), 12);
+        assert_eq!(trend[11], 2_500, "当前账单月不得被丢掉");
+        assert_eq!(trend[..11].iter().sum::<i64>(), 0);
     }
 }

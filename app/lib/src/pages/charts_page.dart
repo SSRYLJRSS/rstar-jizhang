@@ -18,8 +18,11 @@
 library;
 
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/money_text.dart';
@@ -119,64 +122,41 @@ class ChartsPageState extends State<ChartsPage> {
       final now = DateTime.now();
       final anchor = _anchorMs ?? now.millisecondsSinceEpoch;
       final offset = now.timeZoneOffset.inMilliseconds;
-      final window = await billingMonthWindow(
-        monthStart: info.monthStart,
-        anchorMs: anchor,
-      );
-      final start = window.$1;
-      final end = window.$2;
+      final window = CalendarWindows.billingMonthAt(anchor, info.monthStart);
+      final start = window.startMs;
+      final end = window.endMs;
       final chart = await chartSummary(
         bookId: info.bookId,
         startMs: start,
         endMs: end,
         utcOffsetMs: offset,
       );
-      final month = await dayGroups(
+      final windowMonth = window.startLocal;
+      final month = await dayGroupsWindow(
         bookId: info.bookId,
-        monthStart: info.monthStart,
-        anchorMs: anchor,
-        utcOffsetMs: offset,
-      );
-      // 12 个月窗口：日历运算仍走 bridge（Dart 不做日历计算），
-      // 以当前账单月为末桶向前取 11 个账单月窗口起点。
-      final monthStarts = <int>[start];
-      var cursor = start;
-      for (var i = 1; i < _monthBuckets; i++) {
-        final prev = await billingMonthWindow(
-          monthStart: info.monthStart,
-          anchorMs: cursor - 1,
-        );
-        cursor = prev.$1;
-        monthStarts.insert(0, cursor);
-      }
-      final yearChart = await chartSummary(
-        bookId: info.bookId,
-        startMs: monthStarts.first,
+        startMs: start,
         endMs: end,
+        year: windowMonth.year,
+        month: windowMonth.month,
         utcOffsetMs: offset,
       );
-      // 跨 12 个月窗口时 Rust 按月分桶（trend_unit = 1，恒 12 桶）；
-      // 桶 i 的口径 = 窗口起点所在 UTC 月份 + i（月起算日非 1 时按自然月归桶，
-      // 与原版「逐月支出」同法）。
-      final monthly = <int>[];
-      if (yearChart.trendUnit == 1 && yearChart.trend.length == _monthBuckets) {
-        for (final v in yearChart.trend) {
-          monthly.add(v.toInt());
-        }
-      } else {
-        // 防御：bridge 口径变化时不造假数据，留空并标注缺口
-        // TODO(WP-22)：补 bridge 月度序列后移除本兜底
-        monthly.addAll(List<int>.filled(_monthBuckets, 0));
-      }
-      final monthlyMonths = <int>[
-        for (final ms in monthStarts)
-          // 标签口径与 Rust 分桶一致：账单月窗口按 UTC 自然日划定
-          // （`timeutil::billing_month_start_ms`），故月份取 UTC 口径。
-          DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).month,
-      ];
-      // 标题同用 UTC 口径（窗口起点所在月），与桥的月窗口语义一致
-      final titleDate = DateTime.fromMillisecondsSinceEpoch(start, isUtc: true);
-      final title = monthTitle(titleDate.year, titleDate.month);
+      // 12 个账单月窗口由本地日历逐月推进（RP-02/N09）：月起算日非 1 时
+      // 12 个账单月会跨 13 个自然月，逐窗口聚合才不会丢掉当前月。
+      final windows = CalendarWindows.lastBillingMonths(
+        window,
+        _monthBuckets,
+        info.monthStart,
+      );
+      final trend = await expenseTrendWindows(
+        bookId: info.bookId,
+        windowStarts: Int64List.fromList([for (final w in windows) w.startMs]),
+        windowEnds: Int64List.fromList([for (final w in windows) w.endMs]),
+      );
+      final monthly = trend.length == _monthBuckets
+          ? [for (final v in trend) v.toInt()]
+          : List<int>.filled(_monthBuckets, 0);
+      final monthlyMonths = <int>[for (final w in windows) w.startLocal.month];
+      final title = monthTitle(windowMonth.year, windowMonth.month);
       if (!mounted) return;
       setState(() {
         _startMs = start;

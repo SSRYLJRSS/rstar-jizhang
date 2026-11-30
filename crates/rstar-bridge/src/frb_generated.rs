@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1853446625;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 219253104;
 
 // Section: executor
 
@@ -289,6 +289,47 @@ fn wire__crate__api__auto_settings_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::auto_settings(api_now_ms, api_utc_offset_ms)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__auto_settings_window_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "auto_settings_window",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_day_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_day_end_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_end_ms = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::auto_settings_window(
+                        api_day_start_ms,
+                        api_day_end_ms,
+                        api_month_start_ms,
+                        api_month_end_ms,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -691,6 +732,51 @@ fn wire__crate__api__day_groups_impl(
         },
     )
 }
+fn wire__crate__api__day_groups_window_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "day_groups_window",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_book_id = <i64>::sse_decode(&mut deserializer);
+            let api_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_end_ms = <i64>::sse_decode(&mut deserializer);
+            let api_year = <i64>::sse_decode(&mut deserializer);
+            let api_month = <i64>::sse_decode(&mut deserializer);
+            let api_utc_offset_ms = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::day_groups_window(
+                        api_book_id,
+                        api_start_ms,
+                        api_end_ms,
+                        api_year,
+                        api_month,
+                        api_utc_offset_ms,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__delete_backup_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -719,6 +805,45 @@ fn wire__crate__api__delete_backup_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::delete_backup(api_dir, api_path)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__expense_trend_windows_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "expense_trend_windows",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_book_id = <i64>::sse_decode(&mut deserializer);
+            let api_window_starts = <Vec<i64>>::sse_decode(&mut deserializer);
+            let api_window_ends = <Vec<i64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::expense_trend_windows(
+                        api_book_id,
+                        api_window_starts,
+                        api_window_ends,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -868,6 +993,49 @@ fn wire__crate__api__home_summary_impl(
                         api_now_ms,
                         api_utc_offset_ms,
                         api_month_start,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__home_summary_window_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "home_summary_window",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_book_id = <i64>::sse_decode(&mut deserializer);
+            let api_day_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_day_end_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_end_ms = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::home_summary_window(
+                        api_book_id,
+                        api_day_start_ms,
+                        api_day_end_ms,
+                        api_month_start_ms,
+                        api_month_end_ms,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1026,6 +1194,51 @@ fn wire__crate__api__insert_budget_impl(
                     let output_ok = crate::api::insert_budget(
                         api_book_id,
                         api_month_start_ms,
+                        api_kind,
+                        api_limit_cents,
+                        api_class_group_id,
+                        api_class_category_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__insert_budget_at_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "insert_budget_at",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_book_id = <i64>::sse_decode(&mut deserializer);
+            let api_month_text = <String>::sse_decode(&mut deserializer);
+            let api_kind = <i64>::sse_decode(&mut deserializer);
+            let api_limit_cents = <i64>::sse_decode(&mut deserializer);
+            let api_class_group_id = <i64>::sse_decode(&mut deserializer);
+            let api_class_category_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::insert_budget_at(
+                        api_book_id,
+                        api_month_text,
                         api_kind,
                         api_limit_cents,
                         api_class_group_id,
@@ -1469,6 +1682,47 @@ fn wire__crate__api__list_budgets_impl(
                         api_book_id,
                         api_month_start_ms,
                         api_utc_offset_ms,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__list_budgets_window_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "list_budgets_window",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_book_id = <i64>::sse_decode(&mut deserializer);
+            let api_month_start_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_end_ms = <i64>::sse_decode(&mut deserializer);
+            let api_month_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::list_budgets_window(
+                        api_book_id,
+                        api_month_start_ms,
+                        api_month_end_ms,
+                        api_month_text,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -4558,92 +4812,98 @@ fn pde_ffi_dispatcher_primary_impl(
         5 => wire__crate__api__auto_panel_json_impl(port, ptr, rust_vec_len, data_len),
         6 => wire__crate__api__auto_preview_panel_impl(port, ptr, rust_vec_len, data_len),
         7 => wire__crate__api__auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__billing_month_window_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__chart_summary_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__create_expense_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__create_income_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__create_loan_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__create_transfer_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__currency_amount_fields_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__day_groups_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__delete_backup_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__export_csv_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__get_config_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__get_detail_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__home_summary_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__import_csv_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__insert_account_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__insert_book_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__insert_budget_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__insert_category_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__insert_cycle_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__insert_group_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__insert_member_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__insert_shop_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__insert_tag_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__list_accounts_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__list_accounts_full_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__list_auto_details_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__list_backups_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__list_books_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__list_budgets_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__list_categories_by_group_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__list_category_tree_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__list_currencies_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__list_cycles_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__list_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__list_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__list_groups_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__list_members_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__list_recent_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__list_recycle_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__list_shops_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__list_tag_groups_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__list_tags_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__list_wait_reimburse_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__move_category_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__move_group_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__next_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__open_db_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__parse_yuan_cents_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__purge_recycle_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__recent_remarks_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__rename_category_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__rename_group_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__auto_settings_window_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__billing_month_window_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__chart_summary_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__create_expense_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__create_income_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__create_loan_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__create_transfer_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__currency_amount_fields_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__day_groups_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__day_groups_window_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__delete_backup_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__expense_trend_windows_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__export_csv_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__get_config_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__get_detail_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__home_summary_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__home_summary_window_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__import_csv_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__insert_account_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__insert_book_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__insert_budget_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__insert_budget_at_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__insert_category_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__insert_cycle_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__insert_group_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__insert_member_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__insert_shop_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__insert_tag_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__list_accounts_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__list_accounts_full_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__list_auto_details_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__list_backups_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__list_books_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__list_budgets_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__list_budgets_window_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__list_categories_by_group_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__list_category_tree_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__list_currencies_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__list_cycles_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__list_detail_members_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__list_detail_tags_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__list_groups_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__list_members_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__list_recent_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__list_recycle_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__list_shops_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__list_tag_groups_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__list_tags_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__list_wait_reimburse_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__move_category_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__move_group_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__next_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__open_db_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__parse_yuan_cents_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__purge_recycle_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__recent_remarks_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__rename_category_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__rename_group_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

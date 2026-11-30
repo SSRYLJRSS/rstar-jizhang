@@ -9,6 +9,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -50,16 +51,32 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage> {
 
   Future<void> _reload() async {
     try {
-      await ensureDb();
+      final info = await ensureDb();
       final now = DateTime.now();
-      final settings = await autoSettings(
+      // 先取生效账本 id（含配置回落），再按该账本的月起算日算本地账单月窗口，
+      // 保证自动“本月”与首页账单月完全一致（RP-02/B6）。
+      final probe = await autoSettings(
         nowMs: now.millisecondsSinceEpoch,
         utcOffsetMs: now.timeZoneOffset.inMilliseconds,
+      );
+      final books = await listBooks();
+      var monthStart = info.monthStart;
+      for (final b in books) {
+        if (b.id.toInt() == probe.bookId.toInt()) {
+          monthStart = b.monthStart.toInt();
+          break;
+        }
+      }
+      final windows = LocalWindows(now, monthStart);
+      final settings = await autoSettingsWindow(
+        dayStartMs: windows.day.startMs,
+        dayEndMs: windows.day.endMs,
+        monthStartMs: windows.month.startMs,
+        monthEndMs: windows.month.endMs,
       );
       final apps = await autoApps();
       final saved = await listAutoDetails(bookId: settings.bookId, limit: 50);
       final drafts = await autoDrafts();
-      final books = await listBooks();
       final accounts = await listAccounts(bookId: settings.bookId);
       final accessibility = await PlatformChannel.isAccessibilityEnabled();
       if (!mounted) return;

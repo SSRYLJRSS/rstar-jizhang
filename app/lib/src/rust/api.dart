@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `backup_dto`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `detail_dto_of`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `insert_account_on`, `insert_book_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `search_details_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
@@ -31,6 +31,25 @@ Future<HomeSummary> homeSummary({
   nowMs: nowMs,
   utcOffsetMs: utcOffsetMs,
   monthStart: monthStart,
+);
+
+/// 首页汇总（RP-02，显式本地窗口版）：今日与账单月窗口由 Dart 用设备本地
+/// 日历算好（`app/lib/src/calendar.dart`），Rust 只按 `[start, end)` 聚合。
+///
+/// 与 [`home_summary`] 的区别：不再用 UTC 的 `billing_month_start_ms` 切本地账期，
+/// 因此东八区月初、DST、月起算日非 1 都不会错位。旧函数保留给 UTC 语义测试。
+Future<HomeSummary> homeSummaryWindow({
+  required PlatformInt64 bookId,
+  required PlatformInt64 dayStartMs,
+  required PlatformInt64 dayEndMs,
+  required PlatformInt64 monthStartMs,
+  required PlatformInt64 monthEndMs,
+}) => RustLib.instance.api.crateApiHomeSummaryWindow(
+  bookId: bookId,
+  dayStartMs: dayStartMs,
+  dayEndMs: dayEndMs,
+  monthStartMs: monthStartMs,
+  monthEndMs: monthEndMs,
 );
 
 /// 首页「最近明细」：本账单月窗口内未删明细，按时间倒序。
@@ -128,6 +147,26 @@ Future<MonthDetailDto> dayGroups({
   bookId: bookId,
   monthStart: monthStart,
   anchorMs: anchorMs,
+  utcOffsetMs: utcOffsetMs,
+);
+
+/// 月视图明细（RP-02，显式本地窗口版）：`start_ms/end_ms` 与标题年月由 Dart
+/// 用设备本地日历算好，Rust 不再用 UTC 切本地账期。
+///
+/// `utc_offset_ms` 仅用于把明细归入本地日分组（窗口内部日期键）。
+Future<MonthDetailDto> dayGroupsWindow({
+  required PlatformInt64 bookId,
+  required PlatformInt64 startMs,
+  required PlatformInt64 endMs,
+  required PlatformInt64 year,
+  required PlatformInt64 month,
+  required PlatformInt64 utcOffsetMs,
+}) => RustLib.instance.api.crateApiDayGroupsWindow(
+  bookId: bookId,
+  startMs: startMs,
+  endMs: endMs,
+  year: year,
+  month: month,
   utcOffsetMs: utcOffsetMs,
 );
 
@@ -394,6 +433,20 @@ Future<ChartDto> chartSummary({
   utcOffsetMs: utcOffsetMs,
 );
 
+/// 按显式窗口数组聚合支出（RP-02/N09：12 个账单月趋势）。
+///
+/// `window_starts[i]..window_ends[i]` 由 Dart 用本地日历逐月生成；每个明细恰好
+/// 落入一个窗口，不会因月起算日非 1 时「12 个账单月跨 13 个自然月」丢当前月。
+Future<Int64List> expenseTrendWindows({
+  required PlatformInt64 bookId,
+  required Int64List windowStarts,
+  required Int64List windowEnds,
+}) => RustLib.instance.api.crateApiExpenseTrendWindows(
+  bookId: bookId,
+  windowStarts: windowStarts,
+  windowEnds: windowEnds,
+);
+
 /// 自然年窗口 `[1/1 00:00Z, 次年 1/1 00:00Z)`（毫秒 UTC）——图表页年视图入参。
 Future<(PlatformInt64, PlatformInt64)> yearWindow({
   required PlatformInt64 year,
@@ -453,6 +506,22 @@ Future<BudgetsPageDto> listBudgets({
   utcOffsetMs: utcOffsetMs,
 );
 
+/// 预算页数据（RP-02，显式本地窗口 + 显式月份标签版）。
+///
+/// `month_text` 为 `YYYY-MM`，由 Dart 从本地账单月窗口起点取得；避免 Rust 用
+/// UTC 反推月份导致月起算日非 1 时标签错位。
+Future<BudgetsPageDto> listBudgetsWindow({
+  required PlatformInt64 bookId,
+  required PlatformInt64 monthStartMs,
+  required PlatformInt64 monthEndMs,
+  required String monthText,
+}) => RustLib.instance.api.crateApiListBudgetsWindow(
+  bookId: bookId,
+  monthStartMs: monthStartMs,
+  monthEndMs: monthEndMs,
+  monthText: monthText,
+);
+
 /// 新建预算（挂 `month_start_ms` 所在账单月；排序接到队尾——口径同旧 `save_budget_form`）。
 Future<PlatformInt64> insertBudget({
   required PlatformInt64 bookId,
@@ -464,6 +533,23 @@ Future<PlatformInt64> insertBudget({
 }) => RustLib.instance.api.crateApiInsertBudget(
   bookId: bookId,
   monthStartMs: monthStartMs,
+  kind: kind,
+  limitCents: limitCents,
+  classGroupId: classGroupId,
+  classCategoryId: classCategoryId,
+);
+
+/// 新建预算（RP-02：显式 `YYYY-MM`，避免 Rust 用 UTC 反推月份）。
+Future<PlatformInt64> insertBudgetAt({
+  required PlatformInt64 bookId,
+  required String monthText,
+  required PlatformInt64 kind,
+  required PlatformInt64 limitCents,
+  required PlatformInt64 classGroupId,
+  required PlatformInt64 classCategoryId,
+}) => RustLib.instance.api.crateApiInsertBudgetAt(
+  bookId: bookId,
+  monthText: monthText,
   kind: kind,
   limitCents: limitCents,
   classGroupId: classGroupId,
@@ -766,6 +852,20 @@ Future<AutoSettingsDto> autoSettings({
 }) => RustLib.instance.api.crateApiAutoSettings(
   nowMs: nowMs,
   utcOffsetMs: utcOffsetMs,
+);
+
+/// 自动记账设置（RP-02，显式本地窗口版）：今日/本月计数按 Dart 算好的窗口统计，
+/// 自动“本月”与首页账单月完全一致。
+Future<AutoSettingsDto> autoSettingsWindow({
+  required PlatformInt64 dayStartMs,
+  required PlatformInt64 dayEndMs,
+  required PlatformInt64 monthStartMs,
+  required PlatformInt64 monthEndMs,
+}) => RustLib.instance.api.crateApiAutoSettingsWindow(
+  dayStartMs: dayStartMs,
+  dayEndMs: dayEndMs,
+  monthStartMs: monthStartMs,
+  monthEndMs: monthEndMs,
 );
 
 /// 保存自动记账设置（`book_id`/`default_account_id` 传 0 = 未设置）。

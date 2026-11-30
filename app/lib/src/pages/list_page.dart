@@ -8,7 +8,7 @@
 //   空态        EmptyState「本月还没有记录」
 //
 // 纪律：
-// - 分组与合计全部来自 bridge `day_groups`（Rust 划窗口、按本地日分组），Dart 只渲染；
+// - 窗口由 Dart `calendar.dart` 按本地时区算好，bridge 只按显式区间分组/合计；
 // - 金额一律 int 分，支出红 / 收入绿（Tokens）；时间一律毫秒 UTC（ADR-8）；
 // - 排序只在 Dart 侧做（不动 Rust，WP-19 任务书 §1）；
 // - 视觉只用 design/tokens.dart 与 design/components/（页面内无颜色/圆角/字号字面量）。
@@ -16,6 +16,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
@@ -93,13 +94,17 @@ class _ListPageState extends State<ListPage> {
   Future<void> _reload() async {
     try {
       final info = await ensureDb();
-      final anchor = _anchorMs ?? DateTime.now().millisecondsSinceEpoch;
-      final offset = DateTime.now().timeZoneOffset.inMilliseconds;
-      final month = await dayGroups(
+      final now = DateTime.now();
+      final anchor = _anchorMs ?? now.millisecondsSinceEpoch;
+      final window = CalendarWindows.billingMonthAt(anchor, info.monthStart);
+      final monthLocal = window.startLocal;
+      final month = await dayGroupsWindow(
         bookId: info.bookId,
-        monthStart: info.monthStart,
-        anchorMs: anchor,
-        utcOffsetMs: offset,
+        startMs: window.startMs,
+        endMs: window.endMs,
+        year: monthLocal.year,
+        month: monthLocal.month,
+        utcOffsetMs: now.timeZoneOffset.inMilliseconds,
       );
       final tags = await listTags(bookId: info.bookId);
       if (!mounted) return;

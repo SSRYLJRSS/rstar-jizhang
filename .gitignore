@@ -23,6 +23,7 @@ lock.mdb
 /reference/
 # Flutter 构建与 IDE 产物
 /app/build/
+/app/android/build/
 /app/android/.gradle/
 /app/.dart_tool/
 /app/*.iml

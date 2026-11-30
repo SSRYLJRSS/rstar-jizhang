@@ -2,14 +2,15 @@
 // ① 封面卡 ② 条件提示卡 ③ 今日卡 ④ 流水区 ⑤ 预算卡组 ⑥ 快捷入口条。
 //
 // 口径：
-// - 数据全部来自 bridge（home_summary / day_groups / list_budgets / list_recycle + configs），
-//   Dart 不做 SQL、不做日历运算（月窗口由 Rust 划定）；
+// - 数据全部来自 bridge；日历窗口由 Dart `calendar.dart` 按设备本地时区算好
+//   （RP-02），Rust 只按显式 [start, end) 聚合；
 // - 金额一律 int 分；结余 = 本月收入 − 本月支出（允许在 Dart 侧计算）；
 // - 视觉只用 design/ 的令牌与组件（页面内无颜色/圆角/字号字面量）。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
@@ -100,24 +101,28 @@ class HomePageState extends State<HomePage> {
     try {
       final info = await ensureDb();
       final now = DateTime.now();
-      final nowMs = now.millisecondsSinceEpoch; // UTC 毫秒（ADR-8）
-      final utcOffsetMs = now.timeZoneOffset.inMilliseconds;
-      final summary = await homeSummary(
+      final windows = LocalWindows(now, info.monthStart);
+      final summary = await homeSummaryWindow(
         bookId: info.bookId,
-        nowMs: nowMs,
-        utcOffsetMs: utcOffsetMs,
-        monthStart: info.monthStart,
+        dayStartMs: windows.day.startMs,
+        dayEndMs: windows.day.endMs,
+        monthStartMs: windows.month.startMs,
+        monthEndMs: windows.month.endMs,
       );
-      final month = await dayGroups(
+      final monthLocal = windows.month.startLocal;
+      final month = await dayGroupsWindow(
         bookId: info.bookId,
-        monthStart: info.monthStart,
-        anchorMs: nowMs,
-        utcOffsetMs: utcOffsetMs,
+        startMs: windows.month.startMs,
+        endMs: windows.month.endMs,
+        year: monthLocal.year,
+        month: monthLocal.month,
+        utcOffsetMs: now.timeZoneOffset.inMilliseconds,
       );
-      final budgets = await listBudgets(
+      final budgets = await listBudgetsWindow(
         bookId: info.bookId,
-        monthStartMs: summary.monthStartMs,
-        utcOffsetMs: utcOffsetMs,
+        monthStartMs: windows.month.startMs,
+        monthEndMs: windows.month.endMs,
+        monthText: CalendarWindows.monthLabel(windows.month),
       );
       final recycle = await listRecycle(bookId: info.bookId);
       final backup = await getConfig(key: _autoBackupKey);
