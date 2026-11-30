@@ -45,10 +45,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        // RP-42：运行时需要读取 alipan_auth_scheme（与 manifest 过滤器同源）。
+        resValues = true
+    }
+
     defaultConfig {
         // 阿里云盘 OAuth 回调 scheme：开放平台按 client_id 生成 `ypauth<client_id>`。
         // 在 android/local.properties 配置 alipan.auth.scheme（换账号只改这里，不动代码）。
         manifestPlaceholders["alipanAuthScheme"] = alipanAuthScheme
+        // RP-42：运行时校验 deep link scheme 必须与本过滤器一致。
+        resValue("string", "alipan_auth_scheme", alipanAuthScheme)
         applicationId = "com.cxincx.rstar_flutter"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion

@@ -81,13 +81,22 @@ class MainActivity : FlutterActivity() {
                     "takePendingAuthCode" -> result.success(takePendingAuth())
                     "startAlipanAuth" -> {
                         val url = call.argument<String>("url")
-                        if (url.isNullOrEmpty()) {
-                            result.error("bad_args", "url 为空", null)
+                        val state = call.argument<String>("state")
+                        if (url.isNullOrEmpty() || state.isNullOrEmpty()) {
+                            result.error("bad_args", "url/state 为空", null)
                         } else {
                             try {
+                                // RP-42：持久化本次会话的 state，供进程冷启动后的回调校验。
+                                getSharedPreferences(
+                                    AlipanAuthActivity.PREFS,
+                                    MODE_PRIVATE
+                                ).edit()
+                                    .putString(AlipanAuthActivity.KEY_EXPECTED_STATE, state)
+                                    .apply()
                                 startActivity(
                                     Intent(this, AlipanAuthActivity::class.java)
                                         .putExtra(AlipanAuthActivity.EXTRA_URL, url)
+                                        .putExtra(AlipanAuthActivity.EXTRA_STATE, state)
                                 )
                                 result.success(true)
                             } catch (e: Exception) {
@@ -221,6 +230,7 @@ class MainActivity : FlutterActivity() {
         val out = mapOf(
             "code" to sp.getString("code", null),
             "error" to sp.getString("error", null),
+            "state" to sp.getString("state", null),
         )
         sp.edit().clear().apply()
         return out
@@ -251,29 +261,41 @@ class MainActivity : FlutterActivity() {
         @Volatile
         private var sPendingAuthError: String? = null
 
+        @Volatile
+        private var sPendingAuthState: String? = null
+
         /**
          * 阿里云盘授权回调（由 [AlipanAuthActivity] 调用）。
          *
          * Flutter 引擎在就绪时直接下发；否则暂存，等 `configureFlutterEngine`
          * 或下次 `takePendingAuthCode` 取走。
          */
-        fun deliverAuth(code: String?, error: String?) {
+        fun deliverAuth(code: String?, error: String?, state: String?) {
             val ch = sChannel
             if (ch == null) {
                 sPendingAuthCode = code
                 sPendingAuthError = error
+                sPendingAuthState = state
                 return
             }
-            ch.invokeMethod("alipanAuthCode", mapOf("code" to code, "error" to error))
+            ch.invokeMethod(
+                "alipanAuthCode",
+                mapOf("code" to code, "error" to error, "state" to state)
+            )
         }
 
         private fun flushAuth() {
             val code = sPendingAuthCode
             val error = sPendingAuthError
+            val state = sPendingAuthState
             if (code == null && error == null) return
             sPendingAuthCode = null
             sPendingAuthError = null
-            sChannel?.invokeMethod("alipanAuthCode", mapOf("code" to code, "error" to error))
+            sPendingAuthState = null
+            sChannel?.invokeMethod(
+                "alipanAuthCode",
+                mapOf("code" to code, "error" to error, "state" to state)
+            )
         }
     }
 }

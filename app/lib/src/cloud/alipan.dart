@@ -30,6 +30,8 @@ const String kAlipanExpiresMs = 'alipan_expires_ms';
 const String kAlipanDriveId = 'alipan_drive_id';
 const String kAlipanFolderId = 'alipan_folder_id';
 const String kAlipanCodeVerifier = 'alipan_code_verifier';
+/// 本次授权会话的一次性 state（RP-42：回调必须匹配，成功后立即失效）。
+const String kAlipanAuthState = 'alipan_auth_state';
 /// 自动上传开关。
 const String kAlipanAuto = 'alipan_auto';
 /// 云端保留份数。
@@ -80,6 +82,18 @@ class AlipanFile {
   final String createdAt;
 }
 
+/// 一次授权会话：授权地址 + 一次性 state。
+class AlipanAuthSession {
+  /// 创建会话。
+  const AlipanAuthSession({required this.url, required this.state});
+
+  /// 应用内授权页地址。
+  final String url;
+
+  /// 本次会话的一次性随机 state。
+  final String state;
+}
+
 /// 阿里云盘客户端（静态方法，token 在 configs 里）。
 class AlipanClient {
   AlipanClient._();
@@ -124,6 +138,7 @@ class AlipanClient {
       kAlipanDriveId,
       kAlipanFolderId,
       kAlipanCodeVerifier,
+      kAlipanAuthState,
     ]) {
       await setConfig(key: k, value: '');
     }
@@ -143,19 +158,21 @@ class AlipanClient {
     return hex;
   }
 
-  /// 应用内网页授权地址（`redirect_uri=oob`）。
+  /// 开始一次新的授权会话（含 `state` 与可选 PKCE）。
   ///
-  /// Web/机密客户端（有 client_secret）走标准授权码流程，不带 PKCE——阿里云盘
-  /// 对这种应用会在换 token 时校验 secret；PKCE 仅在没有 secret 的公开客户端
-  /// （开发期自定义凭据）时启用。
-  static Future<String> authUrl() async {
+  /// 每次授权都生成独立、加密随机的 `state` 并只保存一次：原生回调必须
+  /// 带回同一个 state，`exchangeCode` 验证后立即失效，禁止重放（RP-42）。
+  static Future<AlipanAuthSession> beginAuth() async {
     final id = await clientId();
     final secret = await clientSecret();
+    final state = _randomHex(24);
+    await setConfig(key: kAlipanAuthState, value: state);
     final query = <String, String>{
       'client_id': id,
       'scope': scope,
       'redirect_uri': 'oob',
       'response_type': 'code',
+      'state': state,
     };
     if (secret.isEmpty) {
       final verifier = await _newVerifier();
@@ -173,13 +190,41 @@ class AlipanClient {
       await setConfig(key: kAlipanCodeVerifier, value: '');
       debugPrint('[alipan] authorize(confidential client, no PKCE)');
     }
-    return '$base/oauth/authorize?${Uri(queryParameters: query).query}';
+    final url = '$base/oauth/authorize?${Uri(queryParameters: query).query}';
+    return AlipanAuthSession(url: url, state: state);
   }
 
+  /// 生成 n 字节加密随机 hex（state/verifier 通用）。
+  static String _randomHex(int bytes) {
+    final rnd = Random.secure();
+    return List<int>.generate(bytes, (_) => rnd.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  /// 校验并消费一次性 state；不匹配或已使用时返回 false。
+  static Future<bool> _consumeAuthState(String state) async {
+    if (!authStateMatches(await getConfig(key: kAlipanAuthState), state)) {
+      return false;
+    }
+    await setConfig(key: kAlipanAuthState, value: '');
+    return true;
+  }
+
+  /// 授权 state 是否匹配（纯函数，便于单测；空值一律不匹配）。
+  static bool authStateMatches(String saved, String incoming) =>
+      saved.isNotEmpty && incoming.isNotEmpty && saved == incoming;
+
   /// 用授权码换 token（同时取 drive_id 与备份目录）。
-  static Future<void> exchangeCode(String input) async {
+  ///
+  /// [state] 为原生回调带回的会话 state；必须与 [beginAuth] 保存的一次性
+  /// 值一致，否则拒绝，防止伪造/重放回调（RP-42）。
+  static Future<void> exchangeCode(String input, {String? state}) async {
     final code = extractCode(input);
     if (code.isEmpty) throw AlipanException('未识别到授权码');
+    if (state == null || !await _consumeAuthState(state)) {
+      throw AlipanException('授权会话无效或已使用，请重新授权');
+    }
     final id = await clientId();
     final secret = await clientSecret();
     final verifier = await getConfig(key: kAlipanCodeVerifier);

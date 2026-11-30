@@ -96,11 +96,13 @@ class PlatformChannel {
   }
 
   /// 打开应用内阿里云盘网页授权页（WebView，自动提取 code）。
-  static Future<bool> startAlipanAuth(String url) async {
+  ///
+  /// [state] 为本次授权会话的一次性随机值，原生侧用它校验回调。
+  static Future<bool> startAlipanAuth(String url, {required String state}) async {
     try {
       return await _channel.invokeMethod<bool>(
             'startAlipanAuth',
-            <String, Object?>{'url': url},
+            <String, Object?>{'url': url, 'state': state},
           ) ??
           false;
     } on PlatformException {
@@ -125,27 +127,29 @@ class PlatformChannel {
     }
   }
 
-  static Completer<String>? _authWait;
+  static Completer<AuthCallback>? _authWait;
 
-  /// 等待阿里云盘授权回调的 `code`（调用前先注册，再打开授权页）。
+  /// 等待阿里云盘授权回调（code + 本次会话 state）。
   ///
-  /// 回调由系统 deep link（scheme `ypauth<client_id>`）触发，见
-  /// `AlipanAuthActivity` / [MainActivity.deliverAuth]。
-  static Future<String> waitAuthCode({
+  /// 回调由系统 deep link（scheme `ypauth<client_id>`）或应用内 WebView 触发，
+  /// 见 `AlipanAuthActivity` / [MainActivity.deliverAuth]。
+  static Future<AuthCallback> waitAuthCode({
     Duration timeout = const Duration(minutes: 5),
   }) {
-    final completer = Completer<String>();
+    final completer = Completer<AuthCallback>();
     _authWait = completer;
     _channel.setMethodCallHandler((MethodCall call) async {
       if (call.method != 'alipanAuthCode') return null;
       final args = call.arguments;
       String? code;
       String? error;
+      String? state;
       if (args is Map) {
         code = args['code']?.toString();
         error = args['error']?.toString();
+        state = args['state']?.toString();
       }
-      _finishAuth(code, error);
+      _finishAuth(code, error, state);
       return null;
     });
     return completer.future.timeout(
@@ -157,14 +161,15 @@ class PlatformChannel {
     );
   }
 
-  /// 进程被杀后重启时取走落地的授权码（无则 null）。
-  static Future<String?> takePendingAuthCode() async {
+  /// 进程被杀后重启时取走落地的授权回调（无则 null）。
+  static Future<AuthCallback?> takePendingAuthCode() async {
     try {
       final map = await _channel.invokeMethod<Map<Object?, Object?>>(
         'takePendingAuthCode',
       );
       final code = map?['code']?.toString();
-      return (code == null || code.isEmpty) ? null : code;
+      if (code == null || code.isEmpty) return null;
+      return AuthCallback(code: code, state: map?['state']?.toString() ?? '');
     } on PlatformException {
       return null;
     } on MissingPluginException {
@@ -172,12 +177,12 @@ class PlatformChannel {
     }
   }
 
-  static void _finishAuth(String? code, String? error) {
+  static void _finishAuth(String? code, String? error, String? state) {
     final wait = _authWait;
     _authWait = null;
     if (wait == null || wait.isCompleted) return;
     if (code != null && code.isNotEmpty) {
-      wait.complete(code);
+      wait.complete(AuthCallback(code: code, state: state ?? ''));
     } else {
       wait.completeError(StateError(error ?? 'authorization failed'));
     }
@@ -193,4 +198,16 @@ class PlatformChannel {
       return '';
     }
   }
+}
+
+/// 一次授权回调：授权码 + 本次会话的一次性 state。
+class AuthCallback {
+  /// 创建回调。
+  const AuthCallback({required this.code, required this.state});
+
+  /// 授权码。
+  final String code;
+
+  /// 原生回传的会话 state（未携带时为空串）。
+  final String state;
 }

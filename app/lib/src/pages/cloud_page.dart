@@ -84,13 +84,16 @@ class _CloudPageState extends State<CloudPage> {
     try {
       // 先注册回调，再打开授权页；凭据为应用内置，用户只看登录/授权页
       final wait = PlatformChannel.waitAuthCode();
-      final url = await AlipanClient.authUrl();
-      if (!await PlatformChannel.startAlipanAuth(url)) {
+      final session = await AlipanClient.beginAuth();
+      if (!await PlatformChannel.startAlipanAuth(
+        session.url,
+        state: session.state,
+      )) {
         throw AlipanException('无法打开授权页');
       }
       if (mounted) _toast(s.backupCloudWaitingAuth);
-      final code = await wait;
-      await AlipanClient.exchangeCode(code);
+      final callback = await wait;
+      await AlipanClient.exchangeCode(callback.code, state: callback.state);
       await _reload();
       _toast(s.backupCloudConnected);
     } on TimeoutException {
