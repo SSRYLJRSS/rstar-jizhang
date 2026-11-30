@@ -478,7 +478,75 @@ pub fn store_draft(
     }
 }
 
-/// 单次尝试：打开连接 → 门控 → 去重④ → 映射 → 插入 → 余额重算（连接随作用域关闭）。
+/// 持久事件去重 key 前缀（RP-21；configs KV，带 TTL 清理）。
+const EVENT_PREFIX: &str = "auto_event:";
+/// 已确认草稿 → 明细 id 的持久映射（RP-21：并发/重复确认幂等）。
+const CONFIRMED_PREFIX: &str = "auto_confirmed:";
+/// 草稿确认占位 key（唯一约束用于抢占，失败回滚后可重试）。
+const CLAIM_PREFIX: &str = "auto_claim:";
+/// 事件记录保留期（7 天；大于支付页重复出现的最长时间）。
+const EVENT_TTL_MS: i64 = 7 * 24 * 3_600_000;
+
+/// 完整事件键：包名 + 类型 + 发生时间 + 金额 + 备注。
+///
+/// 没有可靠交易号时，这是能证明「同一事件」的最强组合；不同时间/金额的真实交易
+/// 不会被误判为重复。两笔完全同额且同毫秒同备注的事件才会被合并（可接受）。
+fn event_key(package: &str, draft: &DraftBill) -> String {
+    let note = draft
+        .note
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '|' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    format!(
+        "{EVENT_PREFIX}{package}|{}|{}|{}|{}",
+        bill_kind_code(draft.kind),
+        draft.occurred_at,
+        draft.amount,
+        note
+    )
+}
+
+/// 抢占事件 key（唯一约束）：true = 本次首次处理，false = 已处理过。
+fn claim_event(conn: &Connection, key: &str, value: &str) -> Result<bool, StorageError> {
+    match conn.execute(
+        "INSERT INTO configs(key, value) VALUES (?1, ?2)",
+        [key, value],
+    ) {
+        Ok(_) => Ok(true),
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 清理过期事件/确认记录（避免 configs 无限增长）。
+fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError> {
+    let repo = ConfigRepo::new(conn);
+    for prefix in [EVENT_PREFIX, CONFIRMED_PREFIX, CLAIM_PREFIX] {
+        for (key, value) in repo.list_prefix(prefix)? {
+            let ts = value
+                .split(':')
+                .next()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            if now_ms.saturating_sub(ts) > EVENT_TTL_MS {
+                repo.delete(&key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 单次尝试：打开连接 → 门控 → 持久事件去重 → 映射 → 插入 → 余额重算（连接随作用域关闭）。
 #[allow(clippy::too_many_arguments)]
 fn store_once(
     db_path: &Path,
@@ -497,19 +565,22 @@ fn store_once(
     if !cfg.enabled || (!package.is_empty() && cfg.app_disabled(package)) {
         return Ok(StoreResult::Disabled);
     }
+    prune_auto_events(&conn, now_ms)?;
     let target = AutoTarget {
         book_id: cfg.book_id,
         default_account_id: cfg.default_account_id,
     };
-    // ④ 近 60s 同金额自动明细 → 重复
-    if dup_in_window(&conn, target.book_id, now_ms, draft.amount) {
+    // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
+    let tx = conn.unchecked_transaction()?;
+    let key = event_key(package, draft);
+    if !claim_event(&tx, &key, &format!("{now_ms}:pending"))? {
         return Ok(StoreResult::Duplicate);
     }
     // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认
-    let mode = ConfigRepo::new(&conn).get(CONFIG_AUTO_MODE)?;
+    let mode = ConfigRepo::new(&tx).get(CONFIG_AUTO_MODE)?;
     if mode.as_deref() != Some("save") {
         let draft_id = save_draft(
-            &conn,
+            &tx,
             &AutoDraft {
                 id: 0,
                 pkg: package.to_string(),
@@ -523,10 +594,12 @@ fn store_once(
                 created_ms: now_ms,
             },
         )?;
+        ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:draft:{draft_id}"))?;
+        tx.commit()?;
         return Ok(StoreResult::Drafted { draft_id });
     }
-    match map_draft_with(
-        &conn,
+    let mapped = map_draft_with(
+        &tx,
         draft,
         account_name,
         target_name,
@@ -534,30 +607,30 @@ fn store_once(
         now_ms,
         lang,
         target,
-    )? {
-        MappedDraft::SkipTransfer => Ok(StoreResult::SkippedTransfer {
-            // 通知关闭时空串 = 调用方不发通知（WP-23a）
-            reason: if cfg.notify {
-                strings(lang).auto_notice_skip_transfer.to_string()
-            } else {
-                String::new()
-            },
-        }),
+    )?;
+    let result = match mapped {
+        MappedDraft::SkipTransfer => {
+            ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:skipped"))?;
+            StoreResult::SkippedTransfer {
+                // 通知关闭时空串 = 调用方不发通知（WP-23a）
+                reason: if cfg.notify {
+                    strings(lang).auto_notice_skip_transfer.to_string()
+                } else {
+                    String::new()
+                },
+            }
+        }
         MappedDraft::Detail(detail) => {
-            let detail_id = DetailRepo::new(&conn).insert(&detail)?;
-            // 余额实时重算（转账双向）；失败仅记日志，不影响入库结果（与 UI 侧一致）
-            let a_repo = AccountRepo::new(&conn);
+            let detail_id = DetailRepo::new(&tx).insert(&detail)?;
+            let a_repo = AccountRepo::new(&tx);
             if let Some(a) = detail.account_id {
-                if let Err(e) = a_repo.recalc_balance(a) {
-                    log::error!("自动记账余额重算失败 account={a}: {e}");
-                }
+                a_repo.recalc_balance(a)?;
             }
             if let Some(t) = detail.target_account_id {
-                if let Err(e) = a_repo.recalc_balance(t) {
-                    log::error!("自动记账余额重算失败 target={t}: {e}");
-                }
+                a_repo.recalc_balance(t)?;
             }
-            Ok(StoreResult::Stored {
+            ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:detail:{detail_id}"))?;
+            StoreResult::Stored {
                 detail_id,
                 // 通知关闭时空串 = 调用方不发通知（WP-23a）
                 notice: if cfg.notify {
@@ -565,9 +638,11 @@ fn store_once(
                 } else {
                     String::new()
                 },
-            })
+            }
         }
-    }
+    };
+    tx.commit()?;
+    Ok(result)
 }
 
 // ===== WP-23a2 待确认草稿 + 悬浮窗数据 =====
@@ -772,10 +847,49 @@ pub fn confirm_draft_on(
         return Err(StorageError::Invalid(format!("非法账单类型: {kind}")));
     }
     let cfg = auto_config(conn)?;
-    let Some(draft) = get_draft(conn, draft_id)? else {
+    let confirmed_key = format!("{CONFIRMED_PREFIX}{draft_id}");
+    // RP-21：重复/并发确认幂等返回第一次的明细 id。
+    if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
+        return Ok(StoreResult::Stored {
+            detail_id: id,
+            notice: String::new(),
+        });
+    }
+    let tx = conn.unchecked_transaction()?;
+    if let Some(id) = confirmed_detail(&tx, &confirmed_key)? {
+        return Ok(StoreResult::Stored {
+            detail_id: id,
+            notice: String::new(),
+        });
+    }
+    // 抢占草稿：唯一约束保证两个连接只有一个能继续插入。
+    let claim_key = format!("{CLAIM_PREFIX}{draft_id}");
+    let claim_value = format!("{now_ms}:1");
+    match tx.execute(
+        "INSERT INTO configs(key, value) VALUES (?1, ?2)",
+        [claim_key.as_str(), claim_value.as_str()],
+    ) {
+        Ok(_) => {}
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            tx.rollback()?;
+            if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
+                return Ok(StoreResult::Stored {
+                    detail_id: id,
+                    notice: String::new(),
+                });
+            }
+            return Err(StorageError::Invalid(
+                "草稿正在确认或已失效，请稍后重试".into(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let Some(draft) = get_draft(&tx, draft_id)? else {
         return Err(StorageError::Invalid(format!("草稿不存在: {draft_id}")));
     };
-    let accounts = AccountRepo::new(conn).list_by_book(cfg.book_id)?;
+    let accounts = AccountRepo::new(&tx).list_by_book(cfg.book_id)?;
     let acc = if account_id > 0 {
         account_id
     } else {
@@ -798,10 +912,10 @@ pub fn confirm_draft_on(
     };
     // 分类：面板显式选择优先；否则按引擎识别的分类名回查（草稿箱「保存」路径）
     let (group_id, category_id, category_name) = if category_id > 0 {
-        let c = CategoryRepo::new(conn).get_category(category_id)?;
+        let c = CategoryRepo::new(&tx).get_category(category_id)?;
         (Some(c.group_id), Some(category_id), c.name)
     } else if !draft.category_name.is_empty() {
-        match CategoryRepo::new(conn).find_category_by_name(cfg.book_id, &draft.category_name)? {
+        match CategoryRepo::new(&tx).find_category_by_name(cfg.book_id, &draft.category_name)? {
             Some(c) => (Some(c.group_id), Some(c.id), c.name),
             None => (None, None, String::new()),
         }
@@ -824,17 +938,16 @@ pub fn confirm_draft_on(
         last_update_ms: now_ms,
         ..Default::default()
     };
-    let detail_id = DetailRepo::new(conn).insert(&detail)?;
-    let a_repo = AccountRepo::new(conn);
-    if let Err(e) = a_repo.recalc_balance(acc) {
-        log::error!("自动记账余额重算失败 account={acc}: {e}");
-    }
+    let detail_id = DetailRepo::new(&tx).insert(&detail)?;
+    // 余额重算必须冒泡：失败则明细/草稿状态一起回滚，草稿仍可再次确认。
+    let a_repo = AccountRepo::new(&tx);
+    a_repo.recalc_balance(acc)?;
     if let Some(t) = target {
-        if let Err(e) = a_repo.recalc_balance(t) {
-            log::error!("自动记账余额重算失败 target={t}: {e}");
-        }
+        a_repo.recalc_balance(t)?;
     }
-    delete_draft(conn, draft_id)?;
+    delete_draft(&tx, draft_id)?;
+    ConfigRepo::new(&tx).set(&confirmed_key, &detail_id.to_string())?;
+    tx.commit()?;
     Ok(StoreResult::Stored {
         detail_id,
         notice: if cfg.notify {
@@ -849,6 +962,13 @@ pub fn confirm_draft_on(
             String::new()
         },
     })
+}
+
+/// 读取已确认草稿对应的明细 id（无则 None）。
+fn confirmed_detail(conn: &Connection, key: &str) -> Result<Option<i64>, StorageError> {
+    Ok(ConfigRepo::new(conn)
+        .get(key)?
+        .and_then(|v| v.parse::<i64>().ok()))
 }
 
 /// JSON 字符串转义（仅用于悬浮窗数据；不追求通用 JSON 库）。
@@ -1302,11 +1422,157 @@ mod tests {
             Lang::Zh,
         )
         .unwrap();
-        assert!(matches!(r, StoreResult::Stored { .. }));
+        // RP-21：同一完整事件（同包/同时间/同金额/同备注）无论隔多久都只入一笔
+        assert!(matches!(r, StoreResult::Duplicate));
         let a = rstar_storage::repo::AccountRepo::new(&rstar_storage::open(&db).unwrap())
             .get(seed::DEFAULT_ACCOUNT_ID)
             .unwrap();
-        assert_eq!(a.balance_cents, -4690);
+        assert_eq!(a.balance_cents, -2345);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// RP-21：两笔真实同额、相隔 1 秒的交易必须都保留（旧实现会按 ±2 元静默吞掉）。
+    #[test]
+    fn two_real_same_amount_transactions_one_second_apart_both_kept() {
+        let db = temp_db("same_amount_real");
+        let mut a = expense_draft("便利店");
+        a.occurred_at = 1_700_000_000_000;
+        let mut b = a.clone();
+        b.occurred_at = a.occurred_at + 1_000;
+        let r1 = store_draft(
+            &db,
+            "com.tencent.mm",
+            &a,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft(
+            &db,
+            "com.tencent.mm",
+            &b,
+            Some("现金"),
+            None,
+            None,
+            b.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(
+            matches!(r2, StoreResult::Stored { .. }),
+            "真实第二笔不得被吞"
+        );
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// RP-21：无交易号、金额 100/150 分且同页时，不得按金额窗口丢弃。
+    #[test]
+    fn different_amounts_same_window_both_kept() {
+        let db = temp_db("diff_amount");
+        let mut a = expense_draft("小卖部");
+        a.amount = 100;
+        a.occurred_at = 1_700_000_100_000;
+        let mut b = a.clone();
+        b.amount = 150;
+        let r1 = store_draft(
+            &db,
+            "com.tencent.mm",
+            &a,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft(
+            &db,
+            "com.tencent.mm",
+            &b,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at + 500,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(
+            matches!(r2, StoreResult::Stored { .. }),
+            "不同金额不得静默丢弃"
+        );
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// RP-21：重复确认同一草稿只入一笔，第二次幂等返回第一次的明细 id。
+    #[test]
+    fn confirm_draft_twice_is_idempotent() {
+        let db = temp_db_draft("confirm_idem");
+        let draft = expense_draft("重复确认");
+        let now = draft.occurred_at;
+        let StoreResult::Drafted { draft_id } = store_draft(
+            &db,
+            "com.tencent.mm",
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("草稿模式应返回 Drafted");
+        };
+        let r1 = confirm_draft(&db, draft_id, 0, 2345, 0, 0, 0, "", now + 1_000, Lang::Zh).unwrap();
+        let r2 = confirm_draft(&db, draft_id, 0, 2345, 0, 0, 0, "", now + 2_000, Lang::Zh).unwrap();
+        let StoreResult::Stored { detail_id: d1, .. } = r1 else {
+            panic!("首次确认应入库");
+        };
+        let StoreResult::Stored { detail_id: d2, .. } = r2 else {
+            panic!("第二次确认应幂等返回");
+        };
+        assert_eq!(d1, d2);
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// RP-21：余额更新失败时确认整体回滚，草稿保留可重试。
+    #[test]
+    fn confirm_draft_rolls_back_on_balance_failure() {
+        let db = temp_db_draft("confirm_rollback");
+        let draft = expense_draft("回滚");
+        let now = draft.occurred_at;
+        let StoreResult::Drafted { draft_id } = store_draft(
+            &db,
+            "com.tencent.mm",
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("草稿模式应返回 Drafted");
+        };
+        let conn = rstar_storage::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_balance BEFORE UPDATE OF balance_cents ON accounts
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        drop(conn);
+        let r = confirm_draft(&db, draft_id, 0, 2345, 0, 0, 0, "", now + 1_000, Lang::Zh);
+        assert!(r.is_err(), "余额失败应返回错误");
+        let conn = rstar_storage::open(&db).unwrap();
+        assert_eq!(auto_rows(&db), 0, "不得留下半成品明细");
+        assert_eq!(list_drafts(&conn).unwrap().len(), 1, "草稿应保留可重试");
         let _ = std::fs::remove_file(&db);
     }
 
