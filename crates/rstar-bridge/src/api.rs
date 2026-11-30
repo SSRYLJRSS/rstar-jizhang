@@ -1256,10 +1256,36 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     ensure_rmb_ledger(conn, guard_book)?;
     let tx = conn.unchecked_transaction()?;
     let mut affected: Vec<i64> = Vec::new();
+    // 成员分摊一致性：编辑金额但未显式改分摊时，单人分摊自动跟随新金额，
+    // 多人分摊无法推断如何重新切分，直接拒绝，避免保存出合计不符的分摊。
+    let mut resync_share: Option<MemberShareDto> = None;
     let id = if input.edit_id > 0 {
         let old = DetailRepo::new(&tx).get(input.edit_id)?;
         affected.extend(old.account_id);
         affected.extend(old.target_account_id);
+        if input.member_shares.is_none() {
+            let (new_base, ..) = convert_currency(
+                input.amount_cents,
+                input.currency_id,
+                input.currency_rate_x1000,
+            )?;
+            if new_base != old.amount_cents {
+                let shares = list_detail_members_on(&tx, input.edit_id)?;
+                match shares.len() {
+                    0 => {}
+                    1 => {
+                        let mut share = shares[0];
+                        share.amount_cents = new_base;
+                        resync_share = Some(share);
+                    }
+                    _ => {
+                        return Err(StorageError::Invalid(
+                            "金额已变化且存在多人分摊，请重新确认成员分摊".into(),
+                        ));
+                    }
+                }
+            }
+        }
         update_detail_on(
             &tx,
             input.edit_id,
@@ -1316,6 +1342,8 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     }
     if let Some(shares) = input.member_shares {
         set_detail_members_on(&tx, id, shares)?;
+    } else if let Some(share) = resync_share {
+        set_detail_members_on(&tx, id, vec![share])?;
     }
     if let Some(state) = input.bx_state {
         set_bx_state_on(&tx, id, state)?;
@@ -3615,13 +3643,17 @@ pub fn run_cycles_with_schedule(
 /// 报销页数据（待报销支出行 + 合计；口径同旧 ui/reimburse.rs）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReimbursePageDto {
-    /// 待报销行（时间倒序；明细 DTO 已含分类/账户名与原币小字）
+    /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名与原币小字）
     pub rows: Vec<DetailDto>,
-    /// 待报销合计（基准币分）
+    /// 全量待报销合计（基准币分；不是当前页求和）
     pub total_cents: i64,
+    /// 是否还有下一页
+    pub has_more: bool,
+    /// 全量命中数
+    pub total_count: i64,
 }
 
-/// 待报销列表（仅支出 + `bx_state=1` + 未删；合计在 Rust 侧求和）。
+/// 待报销列表（仅支出 + `bx_state=1` + 未删；合计在 Rust 侧对全量求和）。
 pub fn list_wait_reimburse(book_id: i64) -> Result<ReimbursePageDto, BridgeError> {
     with_conn(|conn| list_wait_reimburse_on(conn, book_id))
 }
@@ -3632,17 +3664,52 @@ fn list_wait_reimburse_on(
     book_id: i64,
 ) -> Result<ReimbursePageDto, StorageError> {
     let details = DetailRepo::new(conn).list_wait_reimburse(book_id)?;
+    let total_count = details.len() as i64;
+    let total_cents = details.iter().map(|d| d.amount_cents).sum();
+    Ok(ReimbursePageDto {
+        rows: detail_dtos(conn, &details)?,
+        total_cents,
+        has_more: false,
+        total_count,
+    })
+}
+
+/// 待报销分页（RP-33）：全量合计 + 稳定排序 + offset 翻页。
+pub fn list_wait_reimburse_page(
+    book_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<ReimbursePageDto, BridgeError> {
+    with_conn(|conn| list_wait_reimburse_page_on(conn, book_id, limit, offset))
+}
+
+/// 连接级 [`list_wait_reimburse_page`]。
+fn list_wait_reimburse_page_on(
+    conn: &Connection,
+    book_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<ReimbursePageDto, StorageError> {
+    let (details, total_count, total_cents) =
+        DetailRepo::new(conn).list_wait_reimburse_page(book_id, limit, offset)?;
+    let has_more = offset.max(0) + (details.len() as i64) < total_count;
+    Ok(ReimbursePageDto {
+        rows: detail_dtos(conn, &details)?,
+        total_cents,
+        has_more,
+        total_count,
+    })
+}
+
+/// 批量把明细行转 DTO（分类/账户/币种名称缓存一次）。
+fn detail_dtos(conn: &Connection, details: &[Detail]) -> Result<Vec<DetailDto>, StorageError> {
     let c_repo = CategoryRepo::new(conn);
     let a_repo = AccountRepo::new(conn);
     let codes = currency_codes(conn);
-    let total_cents = details.iter().map(|d| d.amount_cents).sum();
-    Ok(ReimbursePageDto {
-        rows: details
-            .iter()
-            .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
-            .collect(),
-        total_cents,
-    })
+    Ok(details
+        .iter()
+        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
+        .collect())
 }
 
 /// 设置报销状态（0无/1待报销/2已报销；只改 `bx_state`，**不改余额**——
@@ -4300,6 +4367,58 @@ pub fn search_details(
     with_conn(|conn| search_details_on(conn, book_id, keyword, filter, limit, offset))
 }
 
+/// 搜索结果页（RP-33）：合计基于**全量**匹配行，不是当前页求和。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPageDto {
+    /// 当前页行（已按稳定排序返回）
+    pub rows: Vec<DetailDto>,
+    /// 是否还有下一页
+    pub has_more: bool,
+    /// 全量命中数
+    pub total_count: i64,
+    /// 全量金额合计（基准币分）
+    pub total_amount_cents: i64,
+}
+
+/// 分页搜索（RP-33）：`offset` 翻页，`hasMore/totalCount/totalAmountCents`
+/// 由 Rust 对全部匹配行计算；排序含 id tie-breaker，翻页不重不漏。
+pub fn search_details_page(
+    book_id: i64,
+    keyword: String,
+    filter: SearchFilterDto,
+    limit: i64,
+    offset: i64,
+) -> Result<SearchPageDto, BridgeError> {
+    with_conn(|conn| search_details_page_on(conn, book_id, keyword, filter, limit, offset))
+}
+
+/// 连接级 [`search_details_page`]。
+fn search_details_page_on(
+    conn: &Connection,
+    book_id: i64,
+    keyword: String,
+    filter: SearchFilterDto,
+    limit: i64,
+    offset: i64,
+) -> Result<SearchPageDto, StorageError> {
+    let f = search_filter_of(book_id, keyword, &filter, limit, offset)?;
+    let (details, total_count, total_amount_cents) = SearchRepo::new(conn).search_page(&f)?;
+    let c_repo = CategoryRepo::new(conn);
+    let a_repo = AccountRepo::new(conn);
+    let codes = currency_codes(conn);
+    let rows: Vec<DetailDto> = details
+        .iter()
+        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
+        .collect();
+    let has_more = offset.max(0) + (rows.len() as i64) < total_count;
+    Ok(SearchPageDto {
+        rows,
+        has_more,
+        total_count,
+        total_amount_cents,
+    })
+}
+
 /// 连接级 [`search_details`]。
 fn search_details_on(
     conn: &Connection,
@@ -4309,15 +4428,7 @@ fn search_details_on(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<DetailDto>, StorageError> {
-    let f = search_filter_of(book_id, keyword, &filter, limit, offset)?;
-    let details = SearchRepo::new(conn).search(&f)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
-        .into_iter()
-        .map(|d| detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+    Ok(search_details_page_on(conn, book_id, keyword, filter, limit, offset)?.rows)
 }
 
 /// bridge 过滤器 DTO → storage 搜索条件（哨兵值在这里统一翻译）。
@@ -7490,6 +7601,214 @@ mod tests {
         let _ = d3;
     }
 
+    #[test]
+    fn search_page_totals_cover_full_set_with_stable_tiebreak() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let t = 1_795_860_000_000;
+        // 同一毫秒的三笔：翻页只能靠 id tie-breaker 保证不重不漏
+        let ids: Vec<i64> = [1_000, 2_000, 3_000]
+            .into_iter()
+            .map(|amount| {
+                create_expense_on(
+                    &conn,
+                    DEFAULT_BOOK_ID,
+                    amount,
+                    gid,
+                    cid,
+                    acc,
+                    t,
+                    String::new(),
+                    RMB_ID,
+                    1000,
+                )
+                .unwrap()
+            })
+            .collect();
+        let empty = SearchFilterDto::default();
+        let p1 = search_details_page_on(&conn, DEFAULT_BOOK_ID, String::new(), empty.clone(), 2, 0)
+            .unwrap();
+        assert_eq!(
+            p1.rows.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![ids[2], ids[1]]
+        );
+        assert!(p1.has_more);
+        assert_eq!(p1.total_count, 3);
+        assert_eq!(p1.total_amount_cents, 6_000, "合计必须是全量而不是本页");
+        let p2 =
+            search_details_page_on(&conn, DEFAULT_BOOK_ID, String::new(), empty, 2, 2).unwrap();
+        assert_eq!(
+            p2.rows.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![ids[0]]
+        );
+        assert!(!p2.has_more);
+        assert_eq!(p2.total_count, 3);
+        assert_eq!(p2.total_amount_cents, 6_000);
+    }
+
+    #[test]
+    fn reimburse_page_uses_full_totals_and_offset() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let t = 1_795_860_000_000;
+        let ids: Vec<i64> = [1_000, 2_000, 3_000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, amount)| {
+                let id = create_expense_on(
+                    &conn,
+                    DEFAULT_BOOK_ID,
+                    amount,
+                    gid,
+                    cid,
+                    acc,
+                    t + i as i64,
+                    String::new(),
+                    RMB_ID,
+                    1000,
+                )
+                .unwrap();
+                set_bx_state_on(&conn, id, 1).unwrap();
+                id
+            })
+            .collect();
+        let p1 = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 2, 0).unwrap();
+        assert_eq!(
+            p1.rows.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![ids[2], ids[1]]
+        );
+        assert!(p1.has_more);
+        assert_eq!(p1.total_count, 3);
+        assert_eq!(p1.total_cents, 6_000, "待报销合计按全量计算");
+        let p2 = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 2, 2).unwrap();
+        assert_eq!(
+            p2.rows.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![ids[0]]
+        );
+        assert!(!p2.has_more);
+        assert_eq!(p2.total_cents, 6_000);
+        // 空页不越界
+        let p3 = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 2, 10).unwrap();
+        assert!(p3.rows.is_empty());
+        assert!(!p3.has_more);
+        assert_eq!(p3.total_count, 3);
+    }
+
+    /// 批量直插支出行（绕开逐笔余额重算，仅供分页边界测试）。
+    fn bulk_expenses(conn: &Connection, n: usize, bx_state: i64) -> Vec<i64> {
+        let acc = cash_account(conn);
+        let mut ids = Vec::with_capacity(n);
+        for i in 0..n {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, bx_state)
+                 VALUES (?1, 0, ?2, 100, ?3, ?4)",
+                rusqlite::params![DEFAULT_BOOK_ID, 1_000_000 + i as i64, acc, bx_state],
+            )
+            .unwrap();
+            ids.push(conn.last_insert_rowid());
+        }
+        ids
+    }
+
+    #[test]
+    fn search_page_empty_and_200_201_boundaries() {
+        let conn = seeded();
+        // 空结果：合计 0、无更多
+        let empty = search_details_page_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            "无此关键字".into(),
+            SearchFilterDto::default(),
+            200,
+            0,
+        )
+        .unwrap();
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.total_count, 0);
+        assert_eq!(empty.total_amount_cents, 0);
+        assert!(!empty.has_more);
+
+        // 恰好 200 条：一页取完，不得声称还有更多
+        let ids = bulk_expenses(&conn, 200, 0);
+        let p = search_details_page_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            String::new(),
+            SearchFilterDto::default(),
+            200,
+            0,
+        )
+        .unwrap();
+        assert_eq!(p.rows.len(), 200);
+        assert!(!p.has_more);
+        assert_eq!(p.total_count, 200);
+        assert_eq!(p.total_amount_cents, 20_000);
+
+        // 201 条：首页 200 + 第二页 1，两页 id 不重不漏，合计仍为全量
+        let extra = bulk_expenses(&conn, 1, 0);
+        let p1 = search_details_page_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            String::new(),
+            SearchFilterDto::default(),
+            200,
+            0,
+        )
+        .unwrap();
+        assert!(p1.has_more);
+        assert_eq!(p1.total_count, 201);
+        assert_eq!(p1.total_amount_cents, 20_100);
+        let p2 = search_details_page_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            String::new(),
+            SearchFilterDto::default(),
+            200,
+            200,
+        )
+        .unwrap();
+        assert_eq!(p2.rows.len(), 1);
+        assert!(
+            !p1.rows.iter().any(|d| d.id == p2.rows[0].id),
+            "第二页不得重复首页行"
+        );
+        assert!(!p2.has_more);
+        let mut seen: Vec<i64> = p1
+            .rows
+            .iter()
+            .map(|d| d.id)
+            .chain(p2.rows.iter().map(|d| d.id))
+            .collect();
+        seen.sort_unstable();
+        let mut expected = ids.clone();
+        expected.extend(extra);
+        expected.sort_unstable();
+        assert_eq!(seen, expected, "翻页不得重复或遗漏");
+    }
+
+    #[test]
+    fn reimburse_page_300_301_boundaries() {
+        let conn = seeded();
+        bulk_expenses(&conn, 300, 1);
+        let p = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 300, 0).unwrap();
+        assert_eq!(p.rows.len(), 300);
+        assert!(!p.has_more);
+        assert_eq!(p.total_count, 300);
+        assert_eq!(p.total_cents, 30_000);
+        // 301 条：全量合计不随分页变化
+        bulk_expenses(&conn, 1, 1);
+        let p1 = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 300, 0).unwrap();
+        assert!(p1.has_more);
+        assert_eq!(p1.total_count, 301);
+        assert_eq!(p1.total_cents, 30_100);
+        let p2 = list_wait_reimburse_page_on(&conn, DEFAULT_BOOK_ID, 300, 300).unwrap();
+        assert_eq!(p2.rows.len(), 1);
+        assert!(!p2.has_more);
+        assert_eq!(p2.total_cents, 30_100);
+    }
+
     // ---- RP-11：统一写事务 ----
 
     fn save_input(acc: i64, gid: i64, cid: i64) -> DetailSaveInput {
@@ -7696,6 +8015,84 @@ mod tests {
         assert_eq!(d.paid, Some(false));
         assert_eq!(d.due_date_ms, Some(123456));
         assert!(d.is_pre);
+    }
+
+    #[test]
+    fn save_detail_edit_resyncs_single_member_share() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        conn.execute("INSERT INTO members(book_id, name) VALUES (1, 'm')", [])
+            .unwrap();
+        let member_id = conn.last_insert_rowid();
+        let tag_id =
+            insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "出差".into(), String::new()).unwrap();
+        let mut create = save_input(acc, gid, cid);
+        create.tag_ids = Some(vec![tag_id]);
+        create.member_shares = Some(vec![MemberShareDto {
+            member_id,
+            amount_cents: 1_000,
+            is_custom: false,
+        }]);
+        let id = save_detail_full_on(&conn, create).unwrap();
+        // 标签与分摊都在统一事务内写入（关系仓储不得自己再 BEGIN）
+        assert_eq!(list_detail_tags_on(&conn, id).unwrap(), vec![tag_id]);
+        // 编辑金额但不传分摊：单人分摊必须跟随新金额，否则合计校验会失败
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.amount_cents = 2_500;
+        save_detail_full_on(&conn, edit).unwrap();
+        assert_eq!(DetailRepo::new(&conn).get(id).unwrap().amount_cents, 2_500);
+        let shares = list_detail_members_on(&conn, id).unwrap();
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].member_id, member_id);
+        assert_eq!(shares[0].amount_cents, 2_500);
+        assert_eq!(list_detail_tags_on(&conn, id).unwrap(), vec![tag_id]);
+    }
+
+    #[test]
+    fn save_detail_edit_rejects_amount_change_with_multiple_shares() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        conn.execute_batch(
+            "INSERT INTO members(book_id, name) VALUES (1, 'a');
+             INSERT INTO members(book_id, name) VALUES (1, 'b');",
+        )
+        .unwrap();
+        let mids: Vec<i64> = conn
+            .prepare("SELECT id FROM members ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let mut create = save_input(acc, gid, cid);
+        create.member_shares = Some(vec![
+            MemberShareDto {
+                member_id: mids[0],
+                amount_cents: 400,
+                is_custom: true,
+            },
+            MemberShareDto {
+                member_id: mids[1],
+                amount_cents: 600,
+                is_custom: true,
+            },
+        ]);
+        let id = save_detail_full_on(&conn, create).unwrap();
+        // 多人分摊无法推断重新切分：金额变化必须拒绝，且不得留下半更新
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.amount_cents = 2_000;
+        let err = save_detail_full_on(&conn, edit).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(_)));
+        assert_eq!(DetailRepo::new(&conn).get(id).unwrap().amount_cents, 1_000);
+        let shares = list_detail_members_on(&conn, id).unwrap();
+        assert_eq!(
+            shares.iter().map(|s| s.amount_cents).collect::<Vec<_>>(),
+            vec![400, 600]
+        );
     }
 
     #[test]

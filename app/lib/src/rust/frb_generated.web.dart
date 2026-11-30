@@ -245,6 +245,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchFilterDto dco_decode_search_filter_dto(dynamic raw);
 
   @protected
+  SearchPageDto dco_decode_search_page_dto(dynamic raw);
+
+  @protected
   ShopDto dco_decode_shop_dto(dynamic raw);
 
   @protected
@@ -511,6 +514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchFilterDto sse_decode_search_filter_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchPageDto sse_decode_search_page_dto(SseDeserializer deserializer);
 
   @protected
   ShopDto sse_decode_shop_dto(SseDeserializer deserializer);
@@ -877,6 +883,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SearchFilterDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_search_page_dto(SearchPageDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_shop_dto(ShopDto self, SseSerializer serializer);

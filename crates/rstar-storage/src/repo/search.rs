@@ -126,119 +126,46 @@ impl<'a> SearchRepo<'a> {
 
     /// 执行明细搜索，返回命中行（按 [`SearchFilter::sort`] 排序）。
     pub fn search(&self, f: &SearchFilter) -> Result<Vec<Detail>, StorageError> {
-        let mut sql = String::from(
+        Ok(self.search_page(f)?.0)
+    }
+
+    /// 分页搜索：返回（当前页行, 全量命中数, 全量金额合计）。
+    ///
+    /// 合计由 SQL 对**全部匹配行**聚合，不是当前页求和（RP-33）。
+    pub fn search_page(&self, f: &SearchFilter) -> Result<(Vec<Detail>, i64, i64), StorageError> {
+        let (where_sql, base_args) = build_where(f);
+        let count_sql = format!(
+            "SELECT COUNT(*), COALESCE(SUM(d.amount_cents), 0)
+             FROM details d
+             LEFT JOIN categories c ON c.id = d.category_id
+             LEFT JOIN type_groups g ON g.id = d.group_id
+             LEFT JOIN shops s ON s.id = d.shop_id
+             {where_sql}"
+        );
+        let (total_count, total_amount_cents) = self.conn.query_row(
+            &count_sql,
+            rusqlite::params_from_iter(base_args.clone()),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+
+        let mut sql = format!(
             "SELECT d.* FROM details d
              LEFT JOIN categories c ON c.id = d.category_id
              LEFT JOIN type_groups g ON g.id = d.group_id
              LEFT JOIN shops s ON s.id = d.shop_id
-             WHERE d.book_id = ? AND d.deleted = 0",
+             {where_sql}"
         );
-        let mut args: Vec<Value> = vec![Value::Integer(f.book_id)];
-
-        // 关键词：金额表达式优先，否则文本模糊匹配（含标签名 EXISTS 子查询）
-        let keyword = f.keyword.trim();
-        if !keyword.is_empty() {
-            if let Some((op, cents)) = parse_amount_expr(keyword) {
-                sql.push_str(" AND d.amount_cents ");
-                sql.push_str(op.sql());
-                sql.push_str(" ?");
-                args.push(Value::Integer(cents));
-            } else {
-                let pattern = format!("%{}%", escape_like(keyword));
-                sql.push_str(
-                    " AND (d.remark LIKE ? ESCAPE '\\'
-                        OR c.name LIKE ? ESCAPE '\\'
-                        OR g.name LIKE ? ESCAPE '\\'
-                        OR s.name LIKE ? ESCAPE '\\'
-                        OR d.shop_name LIKE ? ESCAPE '\\'
-                        OR EXISTS (SELECT 1 FROM detail_tags dt
-                                   JOIN tags t ON t.id = dt.tag_id
-                                   WHERE dt.detail_id = d.id AND t.deleted = 0
-                                     AND t.name LIKE ? ESCAPE '\\'))",
-                );
-                for _ in 0..6 {
-                    args.push(Value::Text(pattern.clone()));
-                }
-            }
-        }
-
-        if let Some(v) = f.min_cents {
-            sql.push_str(" AND d.amount_cents >= ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.max_cents {
-            sql.push_str(" AND d.amount_cents <= ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.start_ms {
-            sql.push_str(" AND d.time_ms >= ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.end_ms {
-            sql.push_str(" AND d.time_ms < ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.group_id {
-            sql.push_str(" AND d.group_id = ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.category_id {
-            sql.push_str(" AND d.category_id = ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.account_id {
-            sql.push_str(" AND d.account_id = ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.shop_id {
-            sql.push_str(" AND d.shop_id = ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.currency_id {
-            sql.push_str(" AND d.currency_id = ?");
-            args.push(Value::Integer(v));
-        }
-        if let Some(v) = f.bx_state {
-            sql.push_str(" AND d.bx_state = ?");
-            args.push(Value::Integer(i64::from(v)));
-        }
-        if f.has_photo {
-            sql.push_str(" AND d.img_json IS NOT NULL AND TRIM(d.img_json) NOT IN ('', '[]')");
-        }
-        if f.has_refund {
-            sql.push_str(" AND d.refund_amount_cents IS NOT NULL AND d.refund_amount_cents > 0");
-        }
-        if f.not_include_only {
-            sql.push_str(" AND d.not_include = 1");
-        }
-        // has_preferential：v1 无优惠列，条件不生效（见字段文档）
-        let _ = f.has_preferential;
-        if !f.tag_ids.is_empty() {
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM detail_tags dt
-                              WHERE dt.detail_id = d.id AND dt.tag_id IN (",
-            );
-            push_placeholders(&mut sql, &mut args, &f.tag_ids);
-            sql.push_str("))");
-        }
-        if !f.member_ids.is_empty() {
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM detail_members dm
-                              WHERE dm.detail_id = d.id AND dm.member_id IN (",
-            );
-            push_placeholders(&mut sql, &mut args, &f.member_ids);
-            sql.push_str("))");
-        }
-
         sql.push_str(f.sort.order_by());
         sql.push_str(" LIMIT ? OFFSET ?");
         let limit = if f.limit <= 0 { 20 } else { f.limit.min(500) };
+        let mut args = base_args;
         args.push(Value::Integer(limit));
         args.push(Value::Integer(f.offset.max(0)));
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args), DetailRepo::map)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let rows = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok((rows, total_count, total_amount_cents))
     }
 
     /// 最近使用的备注：非空去重，按最近一次使用时间（`MAX(time_ms)`）倒序。
@@ -257,6 +184,108 @@ impl<'a> SearchRepo<'a> {
         let rows = stmt.query_map([book_id, limit], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+}
+
+/// 构造搜索 WHERE 片段与绑定参数（搜索与全量合计共用，保证口径一致）。
+fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
+    let mut sql = String::from(" WHERE d.book_id = ? AND d.deleted = 0");
+    let mut args: Vec<Value> = vec![Value::Integer(f.book_id)];
+
+    // 关键词：金额表达式优先，否则文本模糊匹配（含标签名 EXISTS 子查询）
+    let keyword = f.keyword.trim();
+    if !keyword.is_empty() {
+        if let Some((op, cents)) = parse_amount_expr(keyword) {
+            sql.push_str(" AND d.amount_cents ");
+            sql.push_str(op.sql());
+            sql.push_str(" ?");
+            args.push(Value::Integer(cents));
+        } else {
+            let pattern = format!("%{}%", escape_like(keyword));
+            sql.push_str(
+                " AND (d.remark LIKE ? ESCAPE '\\'
+                    OR c.name LIKE ? ESCAPE '\\'
+                    OR g.name LIKE ? ESCAPE '\\'
+                    OR s.name LIKE ? ESCAPE '\\'
+                    OR d.shop_name LIKE ? ESCAPE '\\'
+                    OR EXISTS (SELECT 1 FROM detail_tags dt
+                               JOIN tags t ON t.id = dt.tag_id
+                               WHERE dt.detail_id = d.id AND t.deleted = 0
+                                 AND t.name LIKE ? ESCAPE '\\'))",
+            );
+            for _ in 0..6 {
+                args.push(Value::Text(pattern.clone()));
+            }
+        }
+    }
+
+    if let Some(v) = f.min_cents {
+        sql.push_str(" AND d.amount_cents >= ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.max_cents {
+        sql.push_str(" AND d.amount_cents <= ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.start_ms {
+        sql.push_str(" AND d.time_ms >= ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.end_ms {
+        sql.push_str(" AND d.time_ms < ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.group_id {
+        sql.push_str(" AND d.group_id = ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.category_id {
+        sql.push_str(" AND d.category_id = ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.account_id {
+        sql.push_str(" AND d.account_id = ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.shop_id {
+        sql.push_str(" AND d.shop_id = ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.currency_id {
+        sql.push_str(" AND d.currency_id = ?");
+        args.push(Value::Integer(v));
+    }
+    if let Some(v) = f.bx_state {
+        sql.push_str(" AND d.bx_state = ?");
+        args.push(Value::Integer(i64::from(v)));
+    }
+    if f.has_photo {
+        sql.push_str(" AND d.img_json IS NOT NULL AND TRIM(d.img_json) NOT IN ('', '[]')");
+    }
+    if f.has_refund {
+        sql.push_str(" AND d.refund_amount_cents IS NOT NULL AND d.refund_amount_cents > 0");
+    }
+    if f.not_include_only {
+        sql.push_str(" AND d.not_include = 1");
+    }
+    // has_preferential：v1 无优惠列，条件不生效（见字段文档）
+    let _ = f.has_preferential;
+    if !f.tag_ids.is_empty() {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM detail_tags dt
+                          WHERE dt.detail_id = d.id AND dt.tag_id IN (",
+        );
+        push_placeholders(&mut sql, &mut args, &f.tag_ids);
+        sql.push_str("))");
+    }
+    if !f.member_ids.is_empty() {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM detail_members dm
+                          WHERE dm.detail_id = d.id AND dm.member_id IN (",
+        );
+        push_placeholders(&mut sql, &mut args, &f.member_ids);
+        sql.push_str("))");
+    }
+    (sql, args)
 }
 
 /// 追加 `?, ?, ...` 并同步压入参数（只拼占位符）。

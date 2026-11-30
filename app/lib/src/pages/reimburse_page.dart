@@ -4,17 +4,15 @@
 // （顶栏「账本名」+ 待报销/已报销 等宽下划线页签 + 空态「当前账本没有待报销的数据」）。
 //
 // 保留的原功能（bridge 调用与业务口径一律不变）：
-// - 待报销口径在 Rust 侧（仅支出 + bx_state=1 + 未删，`list_wait_reimburse`），合计也由
-//   Rust 求和，Dart 只渲染；
+// - 待报销口径在 Rust 侧（仅支出 + bx_state=1 + 未删），分页走 `listWaitReimbursePage`；
+//   合计由 Rust 对全部命中行求和（不是当前页求和，RP-33）；
 // - 行内状态切换：下一状态由 bridge `next_bx_state` 计算（0→1→2→0），写入走 `set_bx_state`
 //   （只改状态，不动余额）；
 // - 行副标题：时间 · 账户 · 备注 · 原币小字（全部来自 `DetailDto`）。
 //
-// 已知 bridge 缺口（TODO WP-22b）：
-// - 已报销列表：bridge 只提供待报销列表；本页用 `search_details`（`bx_state = 2`）取已报销行，
-//   最多 [_doneLimit] 条；已报销合计在 Dart 侧按行求和（bridge 无 done 合计函数）；
-// - 「确认报销（bx_confirm）」「报销单」：bridge 未实现（07-spec §9 报销需补确认报销）→
-//   本页只做状态标记，不生成报销单。
+// 已报销页签：bridge 无独立 done 列表，本页用 `searchDetailsPage`（`bx_state = 2`）
+// 分页取数，合计同样取全量；「确认报销（bx_confirm）」「报销单」bridge 未实现，
+// 本页只做状态标记，不生成报销单。
 library;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -33,13 +31,65 @@ import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
 
-/// 已报销页签取数上限（`search_details` 分页未接入 UI，见文件头 TODO）。
-const int _doneLimit = 300;
+/// 单页条数（待报销 / 已报销两个页签共用；滚动到底继续取下一页）。
+const int _reimbursePageSize = 200;
+
+/// 已报销页签的固定过滤条件（仅状态字段不同，其余同 Rust `default`）。
+SearchFilterDto _doneFilter() => SearchFilterDto(
+  minCents: 0,
+  maxCents: 0,
+  startMs: 0,
+  endMs: 0,
+  groupId: 0,
+  categoryId: 0,
+  accountId: 0,
+  tagIds: Int64List(0),
+  memberIds: Int64List(0),
+  shopId: 0,
+  currencyId: -1,
+  bxState: 2,
+  hasPhoto: false,
+  hasRefund: false,
+  hasPreferential: false,
+  notIncludeOnly: false,
+  sortByAmount: 0,
+);
+
+/// 待报销分页取数（测试可注入）。
+typedef ReimbursePendingLoader =
+    Future<ReimbursePageDto> Function(int bookId, int limit, int offset);
+
+/// 已报销分页取数（测试可注入；生产走 `searchDetailsPage` + `bxState=2`）。
+typedef ReimburseDoneLoader =
+    Future<SearchPageDto> Function(
+      int bookId,
+      SearchFilterDto filter,
+      int limit,
+      int offset,
+    );
 
 /// 报销页。
 class ReimbursePage extends StatefulWidget {
   /// 创建报销页。
-  const ReimbursePage({super.key});
+  const ReimbursePage({
+    super.key,
+    this.loadPending,
+    this.loadDone,
+    this.initialBookId,
+    this.pageSize = _reimbursePageSize,
+  });
+
+  /// 待报销分页取数（null = bridge `listWaitReimbursePage`）。
+  final ReimbursePendingLoader? loadPending;
+
+  /// 已报销分页取数（null = bridge `searchDetailsPage`）。
+  final ReimburseDoneLoader? loadDone;
+
+  /// 预置账本 id（测试用；null = 启动时 `ensureDb()`）。
+  final int? initialBookId;
+
+  /// 单页条数（测试可缩小）。
+  final int pageSize;
 
   @override
   State<ReimbursePage> createState() => _ReimbursePageState();
@@ -48,70 +98,171 @@ class ReimbursePage extends StatefulWidget {
 class _ReimbursePageState extends State<ReimbursePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 2, vsync: this);
+  final ScrollController _pendingScroll = ScrollController();
+  final ScrollController _doneScroll = ScrollController();
 
-  /// 待报销数据（行 + Rust 侧合计）。
-  ReimbursePageDto? _pending;
+  /// 待报销：已加载行 + Rust 全量合计/命中数。
+  List<DetailDto> _pendingRows = const <DetailDto>[];
+  int _pendingTotal = 0;
+  int _pendingCount = 0;
+  bool _pendingHasMore = false;
+  bool _loadingMorePending = false;
 
-  /// 已报销行（`search_details` + `bx_state = 2`）。
-  List<DetailDto>? _done;
+  /// 已报销：已加载行 + 全量合计（不再用「本页求和」冒充合计）。
+  List<DetailDto> _doneRows = const <DetailDto>[];
+  int _doneTotal = 0;
+  int _doneCount = 0;
+  bool _doneHasMore = false;
+  bool _loadingMoreDone = false;
 
+  bool _loading = true;
   String? _error;
+  String? _loadMoreError;
 
   @override
   void initState() {
     super.initState();
+    _pendingScroll.addListener(() => _onScroll(_pendingScroll, _loadMorePending));
+    _doneScroll.addListener(() => _onScroll(_doneScroll, _loadMoreDone));
     _reload();
   }
 
   @override
   void dispose() {
     _tabs.dispose();
+    _pendingScroll.dispose();
+    _doneScroll.dispose();
     super.dispose();
+  }
+
+  void _onScroll(ScrollController controller, Future<void> Function() loadMore) {
+    if (!controller.hasClients) return;
+    if (controller.position.extentAfter > 400) return;
+    loadMore();
+  }
+
+  Future<int> _bookId() async =>
+      widget.initialBookId ?? (await ensureDb()).bookId;
+
+  Future<ReimbursePageDto> _fetchPending(int bookId, int offset) {
+    final loader = widget.loadPending;
+    if (loader != null) return loader(bookId, widget.pageSize, offset);
+    return listWaitReimbursePage(
+      bookId: bookId,
+      limit: widget.pageSize,
+      offset: offset,
+    );
+  }
+
+  Future<SearchPageDto> _fetchDone(int bookId, int offset) {
+    final loader = widget.loadDone;
+    if (loader != null) {
+      return loader(bookId, _doneFilter(), widget.pageSize, offset);
+    }
+    return searchDetailsPage(
+      bookId: bookId,
+      keyword: '',
+      filter: _doneFilter(),
+      limit: widget.pageSize,
+      offset: offset,
+    );
   }
 
   Future<void> _reload() async {
     try {
-      final info = await ensureDb();
-      final pending = await listWaitReimburse(bookId: info.bookId);
-      final done = await searchDetails(
-        bookId: info.bookId,
-        keyword: '',
-        filter: SearchFilterDto(
-          minCents: 0,
-          maxCents: 0,
-          startMs: 0,
-          endMs: 0,
-          groupId: 0,
-          categoryId: 0,
-          accountId: 0,
-          tagIds: Int64List(0),
-          memberIds: Int64List(0),
-          shopId: 0,
-          currencyId: -1,
-          bxState: 2,
-          hasPhoto: false,
-          hasRefund: false,
-          hasPreferential: false,
-          notIncludeOnly: false,
-          sortByAmount: 0,
-        ),
-        limit: _doneLimit,
-        offset: 0,
-      );
+      final bookId = await _bookId();
+      final pending = await _fetchPending(bookId, 0);
+      final done = await _fetchDone(bookId, 0);
       if (!mounted) return;
       setState(() {
-        _pending = pending;
-        _done = done;
+        _pendingRows = pending.rows;
+        _pendingTotal = pending.totalCents;
+        _pendingCount = pending.totalCount;
+        _pendingHasMore = pending.hasMore && pending.rows.isNotEmpty;
+        _doneRows = done.rows;
+        _doneTotal = done.totalAmountCents;
+        _doneCount = done.totalCount;
+        _doneHasMore = done.hasMore && done.rows.isNotEmpty;
+        _loading = false;
+        _loadingMorePending = false;
+        _loadingMoreDone = false;
+        _loadMoreError = null;
         _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
-        _pending = null;
-        _done = null;
+        _loading = false;
+        _pendingRows = const <DetailDto>[];
+        _doneRows = const <DetailDto>[];
       });
     }
+  }
+
+  Future<void> _loadMorePending() async {
+    if (_loading || _loadingMorePending || !_pendingHasMore) return;
+    setState(() {
+      _loadingMorePending = true;
+      _loadMoreError = null;
+    });
+    try {
+      final bookId = await _bookId();
+      final page = await _fetchPending(bookId, _pendingRows.length);
+      if (!mounted) return;
+      setState(() {
+        _pendingRows = _mergeRows(_pendingRows, page.rows);
+        _pendingTotal = page.totalCents;
+        _pendingCount = page.totalCount;
+        _pendingHasMore = page.hasMore && page.rows.isNotEmpty;
+        _loadingMorePending = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadMoreError = e.toString();
+        _loadingMorePending = false;
+      });
+    }
+  }
+
+  Future<void> _loadMoreDone() async {
+    if (_loading || _loadingMoreDone || !_doneHasMore) return;
+    setState(() {
+      _loadingMoreDone = true;
+      _loadMoreError = null;
+    });
+    try {
+      final bookId = await _bookId();
+      final page = await _fetchDone(bookId, _doneRows.length);
+      if (!mounted) return;
+      setState(() {
+        _doneRows = _mergeRows(_doneRows, page.rows);
+        _doneTotal = page.totalAmountCents;
+        _doneCount = page.totalCount;
+        _doneHasMore = page.hasMore && page.rows.isNotEmpty;
+        _loadingMoreDone = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadMoreError = e.toString();
+        _loadingMoreDone = false;
+      });
+    }
+  }
+
+  /// 追加去重（偏移分页期间数据变动时可能返回重复行）。
+  static List<DetailDto> _mergeRows(
+    List<DetailDto> current,
+    List<DetailDto> next,
+  ) {
+    final seen = <int>{for (final d in current) d.id};
+    return <DetailDto>[
+      ...current,
+      for (final d in next)
+        if (seen.add(d.id)) d,
+    ];
   }
 
   /// 状态变更（状态机推进在 Rust 侧，Dart 不重复实现；失败弹提示）。
@@ -143,8 +294,6 @@ class _ReimbursePageState extends State<ReimbursePage>
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final pending = _pending;
-    final done = _done;
     return Scaffold(
       appBar: AppBar(
         title: Text(s.reimburseTitle),
@@ -173,29 +322,30 @@ class _ReimbursePageState extends State<ReimbursePage>
                 ),
               ),
             )
-          : pending == null || done == null
+          : _loading
           ? const Center(child: CircularProgressIndicator())
           : TabBarView(
               controller: _tabs,
               children: <Widget>[
-                _pendingTab(pending, s),
-                _doneTab(done, s),
+                _pendingTab(s),
+                _doneTab(s),
               ],
             ),
     );
   }
 
   /// 待报销页签：顶上「待报销合计」卡 + 行（行尾「已报销」）。
-  Widget _pendingTab(ReimbursePageDto page, RstarStrings s) {
+  Widget _pendingTab(RstarStrings s) {
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
+        controller: _pendingScroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(Tokens.s8),
         children: <Widget>[
-          _totalCard(s.bxTotal, page.totalCents),
+          _totalCard(s.bxTotal, _pendingTotal, _pendingCount),
           const SizedBox(height: Tokens.s12),
-          if (page.rows.isEmpty)
+          if (_pendingRows.isEmpty)
             EmptyState(
               message: s.noReimburse,
               illustration: Icon(
@@ -205,25 +355,25 @@ class _ReimbursePageState extends State<ReimbursePage>
               ),
             )
           else
-            for (final d in page.rows) _row(d, s, doneTab: false),
+            for (final d in _pendingRows) _row(d, s, doneTab: false),
+          _footer(s, loading: _loadingMorePending),
         ],
       ),
     );
   }
 
   /// 已报销页签：顶上「已报销合计」卡 + 行（行尾「取消报销」）。
-  Widget _doneTab(List<DetailDto> rows, RstarStrings s) {
-    // 合计在 Dart 侧按行求和（bridge 无 done 合计，见文件头 TODO）
-    final total = rows.fold<int>(0, (sum, d) => sum + d.amountCents);
+  Widget _doneTab(RstarStrings s) {
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
+        controller: _doneScroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(Tokens.s8),
         children: <Widget>[
-          _totalCard(s.bxDoneTotal, total),
+          _totalCard(s.bxDoneTotal, _doneTotal, _doneCount),
           const SizedBox(height: Tokens.s12),
-          if (rows.isEmpty)
+          if (_doneRows.isEmpty)
             EmptyState(
               message: s.noDoneReimburse,
               illustration: Icon(
@@ -233,24 +383,57 @@ class _ReimbursePageState extends State<ReimbursePage>
               ),
             )
           else
-            for (final d in rows) _row(d, s, doneTab: true),
+            for (final d in _doneRows) _row(d, s, doneTab: true),
+          _footer(s, loading: _loadingMoreDone),
         ],
       ),
     );
   }
 
-  /// 合计头卡：标签 + 金额大字。
-  Widget _totalCard(String label, int cents) {
+  /// 分页脚：加载中转圈；失败给重试（合计仍保留全量值）。
+  Widget _footer(RstarStrings s, {required bool loading}) {
+    if (loading) {
+      return const Padding(
+        padding: EdgeInsets.all(Tokens.s16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(Tokens.s8),
+        child: Center(
+          child: TextButton(onPressed: _reload, child: Text(s.retry)),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
+  /// 合计头卡：标签 + 金额大字 + 命中数。
+  Widget _totalCard(String label, int cents, int count) {
     final theme = Theme.of(context);
     return AppCard(
       child: Row(
         children: <Widget>[
           Expanded(
-            child: Text(
-              label,
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  label,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (count > 0)
+                  Text(
+                    stringsOf(context).searchResultSummary(count),
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
             ),
           ),
           MoneyText(cents, size: MoneySize.headline),

@@ -7,7 +7,8 @@
 //   结果态  「共 N 笔 · 合计 x.xx」 + 与明细列表同样的行（[DetailListRow]），点击进编辑
 //
 // 口径：
-// - 输入 300ms 防抖 → `search_details(keyword, filter)`（Rust 侧 SQL，含金额表达式解析）；
+// - 输入 300ms 防抖 → `searchDetailsPage(keyword, filter, limit, offset)`（Rust 侧 SQL，
+//   含金额表达式解析）；滚动到底继续取下一页，合计/命中数始终取全量（RP-33）；
 // - 金额表达式（`>100` / `=88.5` / `<=50`）原样透传，Dart 不解析；
 // - 高级筛选结果由 [SearchFilterPage] 回传（过滤器 + 账本），本页不造 SQL。
 library;
@@ -30,16 +31,40 @@ import '../rust/api.dart';
 import 'list_page.dart' show DetailListRow;
 import 'search_filter_page.dart';
 
-/// 单次搜索最多拉取的条数（bridge 分页参数；暂不做滚动分页）。
+/// 单页条数（bridge `search_details_page` 的 limit；滚动到底继续取下一页）。
 const int _searchPageSize = 200;
 
 /// 输入防抖时长（规格 §3：300ms）。
 const Duration _searchDebounce = Duration(milliseconds: 300);
 
+/// 搜索分页取数（生产走 bridge；测试可注入假实现验证加载/失败/翻页）。
+typedef SearchPageLoader =
+    Future<SearchPageDto> Function(
+      int bookId,
+      String keyword,
+      SearchFilterDto filter,
+      int limit,
+      int offset,
+    );
+
 /// 全局搜索页。
 class SearchPage extends StatefulWidget {
   /// 创建全局搜索页。
-  const SearchPage({super.key});
+  const SearchPage({
+    super.key,
+    this.loadPage,
+    this.initialInfo,
+    this.pageSize = _searchPageSize,
+  });
+
+  /// 分页取数（null = 调用 bridge `searchDetailsPage`）。
+  final SearchPageLoader? loadPage;
+
+  /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
+  final AppInfo? initialInfo;
+
+  /// 单页条数（测试可缩小以避免构造上百行）。
+  final int pageSize;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -47,6 +72,7 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   final TextEditingController _controller = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   Timer? _timer;
 
   /// 搜索请求序号（防抖 + 异步返回乱序保护：只认最后一次请求）。
@@ -62,6 +88,13 @@ class _SearchPageState extends State<SearchPage> {
 
   List<DetailDto> _results = const <DetailDto>[];
 
+  /// 全量命中数与合计（Rust 对全部匹配行计算，不是已加载页求和）。
+  int _totalCount = 0;
+  int _totalCents = 0;
+  bool _hasMore = false;
+  bool _loadingMore = false;
+  String? _loadMoreError;
+
   /// 当前过滤条件 + 目标账本（null = 字典尚未加载完）。
   SearchFilterResult? _query;
 
@@ -71,12 +104,14 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _bootstrap();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _scroll.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -88,9 +123,14 @@ class _SearchPageState extends State<SearchPage> {
   /// 打开库 → 取账本 / 标签字典 / 最近备注 → 组装默认（全不限制）过滤条件。
   Future<void> _bootstrap() async {
     try {
-      final info = await ensureDb();
-      final tags = await listTags(bookId: info.bookId);
-      final recent = await recentRemarks(bookId: info.bookId, limit: 12);
+      final injected = widget.initialInfo;
+      final info = injected ?? await ensureDb();
+      final tags = injected == null
+          ? await listTags(bookId: info.bookId)
+          : const <TagDto>[];
+      final recent = injected == null
+          ? await recentRemarks(bookId: info.bookId, limit: 12)
+          : const <String>[];
       if (!mounted) return;
       setState(() {
         _info = info;
@@ -156,6 +196,11 @@ class _SearchPageState extends State<SearchPage> {
     if (keyword.isEmpty && filterEmpty) {
       setState(() {
         _results = const <DetailDto>[];
+        _totalCount = 0;
+        _totalCents = 0;
+        _hasMore = false;
+        _loadingMore = false;
+        _loadMoreError = null;
         _searching = false;
         _error = null;
       });
@@ -165,18 +210,17 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {
       _searching = true;
       _error = null;
+      _loadMoreError = null;
+      _loadingMore = false;
     });
     try {
-      final rows = await searchDetails(
-        bookId: query.bookId,
-        keyword: keyword,
-        filter: query.filter,
-        limit: _searchPageSize,
-        offset: 0,
-      );
+      final page = await _fetchPage(query, keyword, 0);
       if (!mounted || token != _seq) return;
       setState(() {
-        _results = rows;
+        _results = page.rows;
+        _totalCount = page.totalCount;
+        _totalCents = page.totalAmountCents;
+        _hasMore = page.hasMore && page.rows.isNotEmpty;
         _searching = false;
       });
     } catch (e) {
@@ -188,6 +232,77 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  /// 取一页（测试可用 [SearchPage.loadPage] 注入）。
+  Future<SearchPageDto> _fetchPage(
+    SearchFilterResult query,
+    String keyword,
+    int offset,
+  ) {
+    final loader = widget.loadPage;
+    if (loader != null) {
+      return loader(
+        query.bookId,
+        keyword,
+        query.filter,
+        widget.pageSize,
+        offset,
+      );
+    }
+    return searchDetailsPage(
+      bookId: query.bookId,
+      keyword: keyword,
+      filter: query.filter,
+      limit: widget.pageSize,
+      offset: offset,
+    );
+  }
+
+  /// 距底部 400px 时预取下一页（已无更多/正在加载时忽略）。
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.extentAfter > 400) return;
+    _loadNextPage();
+  }
+
+  /// 追加下一页：offset 用当前已加载条数，按 id 去重，过期请求直接丢弃。
+  Future<void> _loadNextPage() async {
+    final query = _query;
+    if (query == null || _searching || _loadingMore || !_hasMore) return;
+    final token = _seq;
+    setState(() {
+      _loadingMore = true;
+      _loadMoreError = null;
+    });
+    try {
+      final page = await _fetchPage(
+        query,
+        _controller.text.trim(),
+        _results.length,
+      );
+      if (!mounted || token != _seq) return;
+      final seen = <int>{for (final row in _results) row.id};
+      final appended = <DetailDto>[
+        ..._results,
+        for (final row in page.rows)
+          if (seen.add(row.id)) row,
+      ];
+      setState(() {
+        _results = appended;
+        _totalCount = page.totalCount;
+        _totalCents = page.totalAmountCents;
+        // 空页/没有新增（后端并发变化）时停止，避免原地重复请求
+        _hasMore = page.hasMore && page.rows.isNotEmpty;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || token != _seq) return;
+      setState(() {
+        _loadMoreError = e.toString();
+        _loadingMore = false;
+      });
+    }
+  }
+
   /// 清空关键字（回到提示态 / 仅按过滤条件搜索）。
   void _clearKeyword() {
     _controller.clear();
@@ -195,6 +310,11 @@ class _SearchPageState extends State<SearchPage> {
     _seq++;
     setState(() {
       _results = const <DetailDto>[];
+      _totalCount = 0;
+      _totalCents = 0;
+      _hasMore = false;
+      _loadingMore = false;
+      _loadMoreError = null;
       _searching = false;
     });
     _search();
@@ -383,8 +503,8 @@ class _SearchPageState extends State<SearchPage> {
   Widget _resultView(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final total = _results.fold<int>(0, (sum, row) => sum + row.amountCents);
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(
         Tokens.s8,
         Tokens.s8,
@@ -400,13 +520,13 @@ class _SearchPageState extends State<SearchPage> {
           child: Row(
             children: <Widget>[
               Text(
-                '${s.searchResultSummary(_results.length)} · ${s.totalLabel} ',
+                '${s.searchResultSummary(_totalCount)} · ${s.totalLabel} ',
                 style: TextStyle(
                   fontSize: Tokens.fontLabel,
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              MoneyText(total, size: MoneySize.label),
+              MoneyText(_totalCents, size: MoneySize.label),
             ],
           ),
         ),
@@ -434,6 +554,21 @@ class _SearchPageState extends State<SearchPage> {
             ],
           ),
         ),
+        if (_loadingMore)
+          const Padding(
+            padding: EdgeInsets.all(Tokens.s16),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_loadMoreError != null)
+          Padding(
+            padding: const EdgeInsets.all(Tokens.s8),
+            child: Center(
+              child: TextButton(
+                onPressed: _loadNextPage,
+                child: Text(s.retry),
+              ),
+            ),
+          ),
       ],
     );
   }

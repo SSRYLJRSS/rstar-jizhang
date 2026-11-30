@@ -171,19 +171,31 @@ impl<'a> MemberRepo<'a> {
                 )));
             }
         }
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
+        // 已在外层事务里调用时不能再次 BEGIN（save_detail_full 的统一事务），
+        // 由外层事务负责原子性；独立调用时才自己开事务。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        conn.execute(
             "DELETE FROM detail_members WHERE detail_id = ?1",
             [detail_id],
         )?;
         for s in shares {
-            tx.execute(
+            conn.execute(
                 "INSERT INTO detail_members(detail_id, member_id, amount_cents, is_custom)
                  VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![detail_id, s.member_id, s.amount_cents, s.is_custom],
             )?;
         }
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
 

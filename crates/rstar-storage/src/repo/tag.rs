@@ -179,15 +179,27 @@ impl<'a> TagRepo<'a> {
     /// 与 [`Self::link_detail`]/[`Self::unlink_detail`] 的逐条语义互补：
     /// 编辑页一次性提交整组标签时走本方法，空切片 = 清空全部关联。
     pub fn set_detail_tags(&self, detail_id: i64, tag_ids: &[i64]) -> Result<(), StorageError> {
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM detail_tags WHERE detail_id = ?1", [detail_id])?;
+        // 已在外层事务里调用时不能再次 BEGIN（save_detail_full 的统一事务），
+        // 由外层事务负责原子性；独立调用时才自己开事务。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        conn.execute("DELETE FROM detail_tags WHERE detail_id = ?1", [detail_id])?;
         for tag_id in tag_ids {
-            tx.execute(
+            conn.execute(
                 "INSERT OR IGNORE INTO detail_tags(detail_id, tag_id) VALUES (?1, ?2)",
                 [detail_id, *tag_id],
             )?;
         }
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
 }

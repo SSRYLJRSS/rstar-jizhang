@@ -326,6 +326,34 @@ impl<'a> DetailRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 待报销明细分页 + 全量合计（RP-33）。
+    ///
+    /// 返回（当前页, 全量命中数, 全量金额合计）；排序时间倒序 + id 倒序，
+    /// 同毫秒也不会因翻页重复/漏行。
+    pub fn list_wait_reimburse_page(
+        &self,
+        book_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Detail>, i64, i64), StorageError> {
+        let (total_count, total_cents): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details
+             WHERE book_id = ?1 AND deleted = 0 AND detail_type = 0 AND bx_state = 1",
+            [book_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let limit = if limit <= 0 { 20 } else { limit.min(500) };
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM details
+             WHERE book_id = ?1 AND deleted = 0 AND detail_type = 0 AND bx_state = 1
+             ORDER BY time_ms DESC, id DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = stmt.query_map([book_id, limit, offset.max(0)], Self::map)?;
+        let rows = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok((rows, total_count, total_cents))
+    }
+
     /// 某账本下按来源取未删明细（`from_src`，按时间倒序，最多 `limit` 条；WP-23a 自动记账明细）。
     ///
     /// 口径：`deleted = 0`；`limit <= 0` 视为不限制（调用方传正数）。
