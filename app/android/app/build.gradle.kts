@@ -6,6 +6,35 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// release 门禁：本地属性（local.properties）优先，其次环境变量。
+// 秘密只放在未被 Git 跟踪的 local.properties / CI 环境里，禁止写进仓库。
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun prop(name: String): String? =
+    localProps.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+
+// 只有真正在构建 release 时才执行 release 门禁，避免 debug 构建被签名参数卡住。
+val buildingRelease = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
+
+// 受控版本参数：CI 用 -Prstar.versionCode=N / -Prstar.versionName=X，
+// 或 local.properties 的 rstar.versionCode / rstar.versionName。
+val controlledVersionCode: Int? =
+    (prop("rstar.versionCode") ?: findProperty("rstar.versionCode")?.toString())
+        ?.trim()?.toIntOrNull()
+val controlledVersionName: String? =
+    prop("rstar.versionName") ?: findProperty("rstar.versionName")?.toString()
+
+// 阿里云盘 OAuth 回调 scheme（开放平台按 client_id 生成 ypauth<client_id>）。
+// manifest 过滤器与运行时校验共用同一个值，避免两边漂移。
+val alipanAuthScheme: String =
+    localProps.getProperty("alipan.auth.scheme") ?: "ypauthrstar"
+
 android {
     namespace = "com.cxincx.rstar_flutter"
     compileSdk = flutter.compileSdkVersion
@@ -16,35 +45,73 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    val localProps = Properties().apply {
-        val f = rootProject.file("local.properties")
-        if (f.exists()) f.inputStream().use { load(it) }
-    }
-
     defaultConfig {
         // 阿里云盘 OAuth 回调 scheme：开放平台按 client_id 生成 `ypauth<client_id>`。
         // 在 android/local.properties 配置 alipan.auth.scheme（换账号只改这里，不动代码）。
-        manifestPlaceholders["alipanAuthScheme"] =
-            localProps.getProperty("alipan.auth.scheme") ?: "ypauthrstar"
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        manifestPlaceholders["alipanAuthScheme"] = alipanAuthScheme
         applicationId = "com.cxincx.rstar_flutter"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        // versionCode 可用受控参数覆盖；否则沿用 Flutter 从 pubspec 注入的值。
+        versionCode = controlledVersionCode ?: flutter.versionCode
+        versionName = controlledVersionName ?: flutter.versionName
+
+        // RP-41（A4）：只打包 Rust 实际构建过的 ABI。
+        // jniLibs 只有 arm64-v8a / x86_64；不带 v7a，否则 APK 会带 v7a 的
+        // libflutter.so 却没有 librstar_bridge.so，启动即崩。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        // 正式签名完全来自 local.properties / CI 环境；缺参数时不回落 debug。
+        if (buildingRelease) {
+            val storeFilePath =
+                prop("rstar.release.storeFile") ?: prop("RELEASE_STORE_FILE")
+            val storePassword =
+                prop("rstar.release.storePassword") ?: prop("RELEASE_STORE_PASSWORD")
+            val keyAlias = prop("rstar.release.keyAlias") ?: prop("RELEASE_KEY_ALIAS")
+            val keyPassword =
+                prop("rstar.release.keyPassword") ?: prop("RELEASE_KEY_PASSWORD")
+            val missing = listOf(
+                "rstar.release.storeFile" to storeFilePath,
+                "rstar.release.storePassword" to storePassword,
+                "rstar.release.keyAlias" to keyAlias,
+                "rstar.release.keyPassword" to keyPassword,
+            ).filter { it.second == null }.map { it.first }
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    "release 构建缺少签名参数：${missing.joinToString(", ")}。" +
+                        "请在 local.properties 或 CI 环境中提供，禁止回落 debug 签名。"
+                )
+            }
+            val storeFileResolved = file(storeFilePath!!)
+            if (!storeFileResolved.exists()) {
+                throw GradleException("release keystore 不存在：${storeFileResolved.absolutePath}")
+            }
+            create("release") {
+                storeFile = storeFileResolved
+                this.storePassword = storePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (buildingRelease) {
+                // RP-41（A5）：正式签名 + 递增版本门禁。
+                if (controlledVersionCode == null || controlledVersionCode <= 1) {
+                    throw GradleException(
+                        "release 必须显式提供递增的 versionCode：" +
+                            "使用 -Prstar.versionCode=N 或 local.properties 的 rstar.versionCode（N > 1）。"
+                    )
+                }
+                signingConfig = signingConfigs.getByName("release")
+            }
+            // 未在构建 release 时留空 signingConfig：debug 构建不受影响。
         }
     }
 }

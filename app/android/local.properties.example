@@ -1,0 +1,19 @@
+# 复制为 local.properties 后按需填写（local.properties 不入库）。
+# 只写键名与占位说明，禁止把真实密码/keystore 提交进仓库。
+
+# Android SDK 目录（通常由 Flutter/Android Studio 自动写入）
+# sdk.dir=C:\\Users\\<user>\\AppData\\Local\\Android\\Sdk
+# flutter.sdk=C:\\path\\to\\flutter
+
+# 阿里云盘 OAuth 回调 scheme（开放平台按 client_id 生成：ypauth<client_id>）
+# alipan.auth.scheme=ypauthxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# release 签名（缺任一项时 release 构建会明确失败，不会回落 debug 签名）
+# rstar.release.storeFile=../keystore/rstar-release.jks
+# rstar.release.storePassword=CHANGE_ME
+# rstar.release.keyAlias=rstar
+# rstar.release.keyPassword=CHANGE_ME
+
+# release 版本（必须递增；也可用 -Prstar.versionCode=N / -Prstar.versionName=X 注入）
+# rstar.versionCode=2
+# rstar.versionName=1.0.1
