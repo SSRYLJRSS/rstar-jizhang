@@ -25,8 +25,10 @@ pub struct Account {
     pub icon_res: Option<String>,
     /// 币种
     pub currency_id: i64,
-    /// 余额（分；缓存值，可用 [`AccountRepo::recalc_balance`] 实时重算）
+    /// 余额（分；缓存值 = 期初 + 明细净额，可用 [`AccountRepo::recalc_balance`] 实时重算）
     pub balance_cents: i64,
+    /// 期初余额基线（分；RP-01 新增，不参与明细重算覆盖）
+    pub opening_balance_cents: i64,
     /// 信用卡额度（分）
     pub limit_cents: Option<i64>,
     /// 信用卡最大额度（分）
@@ -59,10 +61,11 @@ pub struct Account {
     pub deleted: bool,
 }
 
-/// 余额重算 SQL：从明细实时聚合（转账双向、借贷按二级分类名定方向、isNotInclude 过滤）。
+/// 余额重算 SQL：期初基线 + 明细实时聚合（转账双向、借贷按二级分类名定方向、
+/// isNotInclude 过滤）。
 fn recalc_sql() -> String {
     format!(
-        "UPDATE accounts SET balance_cents = (
+        "UPDATE accounts SET balance_cents = accounts.opening_balance_cents + (
             SELECT COALESCE(SUM(CASE d.detail_type
                 WHEN 0 THEN -d.amount_cents                       -- 支出
                 WHEN 1 THEN d.amount_cents                        -- 收入
@@ -110,6 +113,7 @@ impl<'a> AccountRepo<'a> {
             icon_res: row.get("icon_res")?,
             currency_id: row.get("currency_id")?,
             balance_cents: row.get("balance_cents")?,
+            opening_balance_cents: row.get("opening_balance_cents")?,
             limit_cents: row.get("limit_cents")?,
             max_limit_cents: row.get("max_limit_cents")?,
             billing_date: row.get("billing_date")?,
@@ -132,11 +136,11 @@ impl<'a> AccountRepo<'a> {
     pub fn insert(&self, a: &Account) -> Result<i64, StorageError> {
         self.conn.execute(
             "INSERT INTO accounts(book_id, books_json, type, name, icon, icon_res, currency_id,
-                 balance_cents, limit_cents, max_limit_cents, billing_date, repay_date,
-                 repay_day_type, include_in_net, hide_type, delete_state, card_num, other_info,
-                 remark, sort, expire_date, recent_used_at, deleted)
+                 balance_cents, opening_balance_cents, limit_cents, max_limit_cents, billing_date,
+                 repay_date, repay_day_type, include_in_net, hide_type, delete_state, card_num,
+                 other_info, remark, sort, expire_date, recent_used_at, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23)",
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             rusqlite::params![
                 a.book_id,
                 a.books_json,
@@ -146,6 +150,7 @@ impl<'a> AccountRepo<'a> {
                 a.icon_res,
                 a.currency_id,
                 a.balance_cents,
+                a.opening_balance_cents,
                 a.limit_cents,
                 a.max_limit_cents,
                 a.billing_date,
@@ -170,11 +175,11 @@ impl<'a> AccountRepo<'a> {
     pub fn update(&self, a: &Account) -> Result<(), StorageError> {
         let n = self.conn.execute(
             "UPDATE accounts SET book_id = ?1, books_json = ?2, type = ?3, name = ?4, icon = ?5,
-             icon_res = ?6, currency_id = ?7, balance_cents = ?8, limit_cents = ?9,
-             max_limit_cents = ?10, billing_date = ?11, repay_date = ?12, repay_day_type = ?13,
-             include_in_net = ?14, hide_type = ?15, delete_state = ?16, card_num = ?17,
-             other_info = ?18, remark = ?19, sort = ?20, expire_date = ?21, recent_used_at = ?22,
-             deleted = ?23 WHERE id = ?24",
+             icon_res = ?6, currency_id = ?7, balance_cents = ?8, opening_balance_cents = ?9,
+             limit_cents = ?10, max_limit_cents = ?11, billing_date = ?12, repay_date = ?13,
+             repay_day_type = ?14, include_in_net = ?15, hide_type = ?16, delete_state = ?17,
+             card_num = ?18, other_info = ?19, remark = ?20, sort = ?21, expire_date = ?22,
+             recent_used_at = ?23, deleted = ?24 WHERE id = ?25",
             rusqlite::params![
                 a.book_id,
                 a.books_json,
@@ -184,6 +189,7 @@ impl<'a> AccountRepo<'a> {
                 a.icon_res,
                 a.currency_id,
                 a.balance_cents,
+                a.opening_balance_cents,
                 a.limit_cents,
                 a.max_limit_cents,
                 a.billing_date,
@@ -275,9 +281,11 @@ impl<'a> AccountRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 从全部未删、未标记「不计收支」的明细实时重算账户余额并写回 `balance_cents`，返回新余额。
+    /// 从期初基线 + 全部未删、未标记「不计收支」的明细重算账户余额并写回
+    /// `balance_cents`，返回新余额。
     ///
     /// 规则（对齐原 App 语义，见调研报告 §4）：
+    /// - 余额 = `opening_balance_cents` + 明细净额；
     /// - 支出 `-`、收入 `+`、系统 `+`（余额变更可正可负）；
     /// - 转账双向：转出账户减、转入账户加；
     /// - 借贷按二级分类名：借入/收款 `+`，借出/还款 `-`；
@@ -346,5 +354,53 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].account_id, None);
         assert_eq!(d[0].target_account_id, None);
+    }
+
+    #[test]
+    fn opening_balance_survives_recalc_through_detail_lifecycle() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let details = DetailRepo::new(&conn);
+        // RP-01：期初 1000.00，balance 同值
+        let id = repo
+            .insert(&Account {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                name: "现金".into(),
+                balance_cents: 100_000,
+                opening_balance_cents: 100_000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(repo.get(id).unwrap().balance_cents, 100_000);
+
+        let mut d = Detail {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            detail_type: detail_type::EXPENSE,
+            time_ms: 1_000,
+            amount_cents: 1_000,
+            account_id: Some(id),
+            last_update_ms: 1_000,
+            ..Default::default()
+        };
+        let did = details.insert(&d).unwrap();
+        assert_eq!(
+            repo.recalc_balance(id).unwrap(),
+            99_000,
+            "新增支出从期初继续"
+        );
+        assert_eq!(repo.recalc_balance(id).unwrap(), 99_000, "重算幂等");
+
+        // 编辑金额 2000
+        d.id = did;
+        d.amount_cents = 2_000;
+        details.update(&d).unwrap();
+        assert_eq!(repo.recalc_balance(id).unwrap(), 98_000);
+
+        // 软删 → 回到期初
+        details.soft_delete(did).unwrap();
+        assert_eq!(repo.recalc_balance(id).unwrap(), 100_000);
+        // 恢复 → 重新扣减
+        details.restore(did).unwrap();
+        assert_eq!(repo.recalc_balance(id).unwrap(), 98_000);
     }
 }

@@ -651,7 +651,10 @@ fn file_db_roundtrip_and_version() {
 
     {
         let conn = rstar_storage::open(&path).unwrap();
-        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 1);
+        assert_eq!(
+            rstar_storage::migrate::current_version(&conn).unwrap(),
+            rstar_storage::migrate::SCHEMA_VERSION
+        );
         seed::seed_default_data(&conn).unwrap();
         let details = DetailRepo::new(&conn);
         details
@@ -660,7 +663,10 @@ fn file_db_roundtrip_and_version() {
     }
     // 重新打开：版本与数据持久
     let conn = rstar_storage::open(&path).unwrap();
-    assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 1);
+    assert_eq!(
+        rstar_storage::migrate::current_version(&conn).unwrap(),
+        rstar_storage::migrate::SCHEMA_VERSION
+    );
     let details = DetailRepo::new(&conn);
     assert_eq!(
         details

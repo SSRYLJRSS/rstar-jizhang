@@ -334,6 +334,7 @@ impl super::RstarApp {
                         icon_res: None,
                         currency_id: *book_currency_id,
                         balance_cents: form.balance.cents(),
+                        opening_balance_cents: form.balance.cents(),
                         limit_cents: limit_cents_of(form),
                         max_limit_cents: None,
                         billing_date: None,

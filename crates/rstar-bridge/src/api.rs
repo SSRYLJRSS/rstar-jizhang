@@ -1405,6 +1405,8 @@ fn insert_account_on(
         name,
         currency_id,
         balance_cents: initial_balance_cents,
+        // RP-01：初始余额同时成为期初基线，后续明细重算不会被吞掉。
+        opening_balance_cents: initial_balance_cents,
         limit_cents: limit_for_kind(kind, limit_cents),
         include_in_net,
         sort,
