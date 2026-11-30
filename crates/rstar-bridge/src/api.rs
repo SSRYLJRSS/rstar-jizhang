@@ -4347,7 +4347,8 @@ fn set_auto_settings_on(
             return Err(StorageError::Invalid("默认账户不属于目标账本".into()));
         }
     }
-    let repo = ConfigRepo::new(conn);
+    let tx = conn.unchecked_transaction()?;
+    let repo = ConfigRepo::new(&tx);
     repo.set(
         crate::auto::CONFIG_AUTO_ENABLED,
         if enabled { "1" } else { "0" },
@@ -4358,19 +4359,24 @@ fn set_auto_settings_on(
     )?;
     repo.set_i64(crate::auto::CONFIG_AUTO_BOOK, book_id.max(0))?;
     repo.set_i64(crate::auto::CONFIG_AUTO_ACCOUNT, default_account_id.max(0))?;
-    // 去空白、去重，保持稳定顺序
+    // 去空白、去重、校验必须是内置应用 key（RP-22：拒绝永远无效的启用配置）
     let mut keys: Vec<String> = Vec::new();
     for k in disabled_apps {
         let k = k.trim();
-        if !k.is_empty() && !keys.iter().any(|x| x == k) {
-            keys.push(k.to_string());
+        if k.is_empty() || keys.iter().any(|x| x == k) {
+            continue;
         }
+        if !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k) {
+            return Err(StorageError::Invalid(format!("未知自动记账应用: {k}")));
+        }
+        keys.push(k.to_string());
     }
     repo.set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &keys.join(","))?;
     repo.set(
         crate::auto::CONFIG_AUTO_MODE,
         if draft_mode { "draft" } else { "save" },
     )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -7291,6 +7297,48 @@ mod tests {
         let mut stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
         let bad = stmt.query_map([], |_| Ok(())).unwrap().count();
         assert_eq!(bad, 0, "purge 后不得有悬空外键");
+    }
+
+    // ---- RP-22：自动配置原子写入与校验 ----
+
+    #[test]
+    fn set_auto_settings_is_atomic_and_rejects_unknown_app() {
+        let conn = seeded();
+        // 先成功写入一次，让 auto_mode 等键存在
+        set_auto_settings_on(&conn, false, true, DEFAULT_BOOK_ID, 0, &[], true).unwrap();
+        // 让最后一次 auto_mode 更新失败
+        conn.execute_batch(
+            "CREATE TRIGGER fail_mode BEFORE UPDATE ON configs
+             WHEN NEW.key = 'auto_mode' BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let r = set_auto_settings_on(&conn, true, true, DEFAULT_BOOK_ID, 0, &[], false);
+        assert!(r.is_err());
+        // 同一事务内前面的 enabled 也必须回滚
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_MODE.to_string()).unwrap(),
+            "draft"
+        );
+        // 未知应用 key 直接拒绝
+        conn.execute_batch("DROP TRIGGER fail_mode;").unwrap();
+        let bad = set_auto_settings_on(
+            &conn,
+            true,
+            true,
+            DEFAULT_BOOK_ID,
+            0,
+            &["not_an_app".to_string()],
+            false,
+        );
+        assert!(bad.is_err());
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
+            "0"
+        );
     }
 
     // ---- RP-02：显式本地窗口 ----
