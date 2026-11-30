@@ -210,6 +210,29 @@ fn current_book_id(conn: &Connection) -> i64 {
     }
 }
 
+/// 非人民币账本止血（RP-04）：在多币种语义落地前，只允许人民币账本写入。
+///
+/// 汇率表相对人民币，直接改写 `RMB_ID` 会让「数值基准/显示符号」不一致；
+/// 因此已有非人民币账本保持只读，所有金额写入路径统一在这里拒绝。
+fn ensure_rmb_ledger(conn: &Connection, book_id: i64) -> Result<(), StorageError> {
+    let currency: i64 = conn.query_row(
+        "SELECT currency_id FROM books WHERE id = ?1",
+        [book_id],
+        |r| r.get(0),
+    )?;
+    if currency != RMB_ID {
+        return Err(StorageError::Invalid(
+            "该账本使用非人民币币种：当前版本仅支持人民币账本，已禁止写入（只读保护）".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 当前账本是否允许写入（见 [`ensure_rmb_ledger`]）。
+fn ensure_current_book_writable(conn: &Connection) -> Result<(), StorageError> {
+    ensure_rmb_ledger(conn, current_book_id(conn))
+}
+
 /// 账本行 → AppInfo DTO（[`open_db`] / [`switch_book`] 共用）。
 fn app_info_of_book(book: Book) -> AppInfo {
     AppInfo {
@@ -618,6 +641,7 @@ fn update_detail_on(
     currency_id: i64,
     currency_rate_x1000: i64,
 ) -> Result<(), StorageError> {
+    ensure_current_book_writable(conn)?;
     if amount_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()));
     }
@@ -683,6 +707,10 @@ pub fn soft_delete_detail(id: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`soft_delete_detail`]。
 fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    let book_id: i64 = conn.query_row("SELECT book_id FROM details WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    ensure_rmb_ledger(conn, book_id)?;
     let tx = conn.unchecked_transaction()?;
     let old = DetailRepo::new(&tx).get(id)?;
     DetailRepo::new(&tx).soft_delete(id)?;
@@ -1058,6 +1086,7 @@ fn insert_manual_on(
     currency_id: i64,
     currency_rate_x1000: i64,
 ) -> Result<i64, StorageError> {
+    ensure_rmb_ledger(conn, book_id)?;
     if amount_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()));
     }
@@ -1162,6 +1191,16 @@ pub fn save_detail_full(input: DetailSaveInput) -> Result<i64, BridgeError> {
 
 /// 连接级 [`save_detail_full`]。
 fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64, StorageError> {
+    let guard_book = if input.edit_id > 0 {
+        conn.query_row(
+            "SELECT book_id FROM details WHERE id = ?1",
+            [input.edit_id],
+            |r| r.get::<_, i64>(0),
+        )?
+    } else {
+        input.book_id
+    };
+    ensure_rmb_ledger(conn, guard_book)?;
     let tx = conn.unchecked_transaction()?;
     let mut affected: Vec<i64> = Vec::new();
     let id = if input.edit_id > 0 {
@@ -1977,6 +2016,13 @@ fn insert_book_on(
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err(StorageError::Invalid("账本名不能为空".into()));
+    }
+    // RP-04 止血：多币种账本语义未落地前，只允许创建人民币账本，避免
+    // 「金额按人民币存储、首页按所选币种显示」的错账。
+    if currency_id != RMB_ID {
+        return Err(StorageError::Invalid(
+            "当前版本仅支持人民币账本，请选择人民币".into(),
+        ));
     }
     let month_start = month_start.clamp(1, 31) as i32;
     let repo = BookRepo::new(conn);
@@ -2885,6 +2931,7 @@ fn insert_budget_on(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<i64, StorageError> {
+    ensure_rmb_ledger(conn, book_id)?;
     if limit_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()));
     }
@@ -2973,6 +3020,7 @@ fn insert_budget_in_month_on(
     group_id: Option<i64>,
     category_id: Option<i64>,
 ) -> Result<i64, StorageError> {
+    ensure_rmb_ledger(conn, book_id)?;
     let repo = BudgetRepo::new(conn);
     let sort = repo
         .list_budgets_by_month(book_id, month)?
@@ -3019,6 +3067,10 @@ fn update_budget_on(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<(), StorageError> {
+    let book_id: i64 = conn.query_row("SELECT book_id FROM budgets WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    ensure_rmb_ledger(conn, book_id)?;
     if limit_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()));
     }
@@ -3416,6 +3468,7 @@ pub fn run_due_cycles(now_ms: i64) -> Result<CycleRunReportDto, BridgeError> {
 
 /// 连接级 [`run_due_cycles`]。
 fn run_due_cycles_on(conn: &Connection, now_ms: i64) -> Result<CycleRunReportDto, StorageError> {
+    ensure_current_book_writable(conn)?;
     let r = run_due_cycles_engine(conn, now_ms)?;
     Ok(CycleRunReportDto {
         generated: r.generated,
@@ -4750,6 +4803,7 @@ pub fn import_csv(
 ) -> Result<ImportReportDto, BridgeError> {
     with_conn(|conn| {
         let book_id = current_book_id(conn);
+        ensure_rmb_ledger(conn, book_id)?;
         let report = rstar_storage::csvio::import_book_from_path(
             conn,
             book_id,
@@ -5726,6 +5780,91 @@ mod tests {
         // 空名拦截
         assert!(insert_book_on(&conn, " ".into(), 1, RMB_ID).is_err());
         assert!(update_book_on(&conn, DEFAULT_BOOK_ID, "".into(), 1).is_err());
+    }
+
+    #[test]
+    fn non_rmb_ledger_is_read_only_stopgap() {
+        let conn = seeded();
+        // 合成一个外币（仅测试数据）
+        let usd = CurrencyRepo::new(&conn)
+            .insert(&Currency {
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 7000,
+                ..Default::default()
+            })
+            .unwrap();
+        // 新建非人民币账本必须被拒绝（RP-04 止血）
+        assert!(insert_book_on(&conn, "美元账本".into(), 1, usd).is_err());
+        // 模拟历史已存在的非人民币账本 → 只读
+        let book_id = BookRepo::new(&conn)
+            .insert(&Book {
+                name: "历史美元账本".into(),
+                currency_id: usd,
+                month_start: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, book_id)
+            .unwrap();
+        assert!(create_expense_on(
+            &conn,
+            book_id,
+            100,
+            0,
+            0,
+            0,
+            1_700_000_000_000,
+            String::new(),
+            RMB_ID,
+            1000
+        )
+        .is_err());
+        assert!(insert_budget_on(&conn, book_id, 0, 0, 1000, 0, 0).is_err());
+        let input = DetailSaveInput {
+            edit_id: 0,
+            book_id,
+            detail_type: 0,
+            amount_cents: 100,
+            group_id: 0,
+            category_id: 0,
+            account_id: 0,
+            target_account_id: 0,
+            occurred_at_ms: 1_700_000_000_000,
+            now_ms: 1_700_000_000_000,
+            remark: String::new(),
+            currency_id: RMB_ID,
+            currency_rate_x1000: 1000,
+            tag_ids: None,
+            member_shares: None,
+            bx_state: None,
+        };
+        assert!(save_detail_full_on(&conn, input).is_err());
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                [book_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0, "只读账本不得写入明细");
+        // 切回人民币账本后可正常写入
+        switch_book_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        let account = cash_account(&conn);
+        create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            0,
+            0,
+            account,
+            1_700_000_000_000,
+            String::new(),
+            RMB_ID,
+            1000,
+        )
+        .unwrap();
     }
 
     #[test]

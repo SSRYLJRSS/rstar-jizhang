@@ -852,6 +852,17 @@ pub fn confirm_draft_on(
         return Err(StorageError::Invalid(format!("非法账单类型: {kind}")));
     }
     let cfg = auto_config(conn)?;
+    // RP-04 止血：非人民币账本只读，自动记账确认同样禁止写入。
+    let currency: i64 = conn.query_row(
+        "SELECT currency_id FROM books WHERE id = ?1",
+        [cfg.book_id],
+        |r| r.get(0),
+    )?;
+    if currency != seed::RMB_ID {
+        return Err(StorageError::Invalid(
+            "该账本使用非人民币币种：当前版本仅支持人民币账本，已禁止写入（只读保护）".into(),
+        ));
+    }
     let confirmed_key = format!("{CONFIRMED_PREFIX}{draft_id}");
     // RP-21：重复/并发确认幂等返回第一次的明细 id。
     if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
@@ -1962,6 +1973,48 @@ mod tests {
         };
         assert_eq!(d.account_id, Some(account_id));
         assert_eq!(d.remark.as_deref(), Some("默认账户"));
+    }
+
+    #[test]
+    fn confirm_rejected_for_non_rmb_auto_book() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name) VALUES (9, 'USD', '美元')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id) VALUES (9, 'usd-book', 9)",
+            [],
+        )
+        .unwrap();
+        ConfigRepo::new(&conn).set_i64(CONFIG_AUTO_BOOK, 9).unwrap();
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "auto:test".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: 1_760_000_000_000,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: 1_760_000_000_000,
+            },
+        )
+        .unwrap();
+        // RP-04：非人民币账本只读，自动确认也不得写入
+        assert!(
+            confirm_draft_on(&conn, id, 0, 100, 0, 0, 0, "", 1_760_000_001_000, Lang::Zh).is_err()
+        );
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM details WHERE book_id = 9", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

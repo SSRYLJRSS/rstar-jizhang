@@ -560,6 +560,11 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
                 continue;
             }
         };
+        // RP-04 止血：多币种语义未落地前，非人民币账本不自动补写（只读保护）。
+        if currency_id != crate::seed::RMB_ID {
+            report.skipped_import += 1;
+            continue;
+        }
         // 逐期补跑：due → 生成 → 推进，直到不再到期或达单周期补跑上限
         let mut cur = c.clone();
         let mut batch = 0i32;

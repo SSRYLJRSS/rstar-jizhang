@@ -33,7 +33,6 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
-import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
@@ -465,6 +464,20 @@ class _BooksPageState extends State<BooksPage> {
                     color: b.isCurrent ? scheme.primary : scheme.onSurface,
                   ),
                 ),
+                // RP-04 止血：非人民币账本只读，卡片上明确警告。
+                if (b.currencyId != 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Tokens.s4),
+                    child: Text(
+                      s.currencyNonRmbReadOnly,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.error,
+                      ),
+                    ),
+                  ),
                 Row(
                   children: <Widget>[
                     Expanded(
@@ -558,9 +571,6 @@ class _BookFormSheetState extends State<_BookFormSheet> {
   /// 账单月起算日 1..31（新建默认 1 = 自然月）。
   int _monthStart = 1;
 
-  /// 主币种下标（指向 [widget.currencies]；编辑态跟随原值且不可改）。
-  int _currencyIndex = 0;
-
   bool _saving = false;
 
   bool get _isEdit => widget.edit != null;
@@ -578,8 +588,6 @@ class _BookFormSheetState extends State<_BookFormSheet> {
     if (e != null) {
       _name.text = e.name;
       _monthStart = e.monthStart.clamp(1, 31);
-      final idx = widget.currencies.indexWhere((c) => c.id == e.currencyId);
-      _currencyIndex = idx < 0 ? 0 : idx;
     }
     _name.addListener(_onNameChanged);
   }
@@ -593,10 +601,8 @@ class _BookFormSheetState extends State<_BookFormSheet> {
 
   void _onNameChanged() => setState(() {});
 
-  /// 当前选中的币种 id（列表为空时退回 0 = 人民币）。
-  int get _currencyId => widget.currencies.isEmpty
-      ? 0
-      : widget.currencies[_currencyIndex].id;
+  /// 新建账本的币种：RP-04 止血期固定人民币（0）；编辑态不使用该值。
+  int get _currencyId => 0;
 
   void _toast(String message) {
     if (!mounted) return;
@@ -729,15 +735,30 @@ class _BookFormSheetState extends State<_BookFormSheet> {
                 ),
               )
             else
+              // RP-04 止血：多币种语义未落地前，新建账本固定人民币。
               AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                child: PillTabs(
-                  items: <String>[
-                    for (final c in widget.currencies) c.code,
-                  ],
-                  selectedIndex: _currencyIndex,
-                  onChanged: (index) =>
-                      setState(() => _currencyIndex = index),
+                padding: EdgeInsets.zero,
+                child: GroupedListTile(
+                  icon: Icons.payments_outlined,
+                  title: _currencyCodeOf(0),
+                  subtitle: s.currencyRmbOnly,
+                ),
+              ),
+            // 已有非人民币账本：明确警告只读（写入路径由 bridge 统一拒绝）。
+            if (_isEdit && _book!.currencyId != 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s8,
+                  Tokens.s8,
+                  Tokens.s8,
+                  0,
+                ),
+                child: Text(
+                  s.currencyNonRmbReadOnly,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
                 ),
               ),
             SectionHeader(s.monthStartDay),

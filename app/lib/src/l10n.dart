@@ -466,6 +466,10 @@ abstract class RstarStrings {
   String get bookCoverHint;
   /// 币种字段禁用态说明（编辑账本时币种不可改，同 bridge `update_book` 语义）。
   String get currencyLocked;
+  /// 新建账本币种说明：多币种语义落地前仅支持人民币。
+  String get currencyRmbOnly;
+  /// 已有非人民币账本的只读警告。
+  String get currencyNonRmbReadOnly;
   /// 删除账本入口文案。
   String get deleteBook;
   /// 删除账本确认说明（软删 → 回收站可恢复）。
@@ -1408,6 +1412,11 @@ class RstarStringsZh extends RstarStrings {
   String get bookCoverHint => '暂用色块封面，图片封面待接入';
   @override
   String get currencyLocked => '创建后币种不可修改';
+  @override
+  String get currencyRmbOnly => '当前版本仅支持人民币账本';
+  @override
+  String get currencyNonRmbReadOnly =>
+      '该账本使用非人民币币种，当前版本只读：禁止记账/导入/自动记账，数据不会丢失';
   @override
   String get deleteBook => '删除账本';
   @override
@@ -2408,6 +2417,11 @@ class RstarStringsEn extends RstarStrings {
   String get bookCoverHint => 'Color cover for now; image covers coming later';
   @override
   String get currencyLocked => 'Currency cannot be changed after creation';
+  @override
+  String get currencyRmbOnly => 'Only CNY ledgers are supported in this version';
+  @override
+  String get currencyNonRmbReadOnly =>
+      'This ledger uses a non-CNY currency. It is read-only in this version: new entries, imports and auto-bookkeeping are disabled; existing data is preserved.';
   @override
   String get deleteBook => 'Delete book';
   @override
