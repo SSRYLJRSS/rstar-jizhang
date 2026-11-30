@@ -35,6 +35,7 @@ import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/components/stat_tile.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -697,14 +698,16 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
                 ),
               ),
               const SizedBox(width: Tokens.s8),
-              Expanded(
-                child: _actionButton(
-                  icon: Icons.swap_horiz,
-                  label: s.budgetTransfer,
-                  onPressed: () => _toast(s.msgBudgetTransferSoon),
+              if (kShowUnfinishedEntries) ...<Widget>[
+                Expanded(
+                  child: _actionButton(
+                    icon: Icons.swap_horiz,
+                    label: s.budgetTransfer,
+                    onPressed: () => _toast(s.msgBudgetTransferSoon),
+                  ),
                 ),
-              ),
-              const SizedBox(width: Tokens.s8),
+                const SizedBox(width: Tokens.s8),
+              ],
               Expanded(
                 child: _actionButton(
                   icon: Icons.donut_small_outlined,

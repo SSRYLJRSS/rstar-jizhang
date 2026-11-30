@@ -38,24 +38,6 @@ abstract final class AccountPickerSheet {
     return PickerSheet.show<AccountDto>(
       context: context,
       title: title,
-      actions: <Widget>[
-        // TODO(WP-22)：选择器内搜索 / 新建账户 / 更多
-        IconButton(
-          icon: const Icon(Icons.search),
-          tooltip: stringsOf(context).globalSearch,
-          onPressed: () {},
-        ),
-        IconButton(
-          icon: const Icon(Icons.add_circle_outline),
-          tooltip: stringsOf(context).newAccount,
-          onPressed: () {},
-        ),
-        IconButton(
-          icon: const Icon(Icons.more_vert),
-          tooltip: stringsOf(context).drawerSettings,
-          onPressed: () {},
-        ),
-      ],
       child: _AccountPickerBody(accounts: accounts, selectedId: selectedId),
     );
   }

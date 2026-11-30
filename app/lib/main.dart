@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
+import 'src/feature_flags.dart';
 import 'src/pages/accounts_page.dart';
 import 'src/pages/auto_bookkeeping_page.dart';
 import 'src/pages/backup_page.dart';
@@ -108,11 +109,14 @@ class RstarApp extends StatelessWidget {
             '/import-export': (ctx) => const ImportExportPage(),
             '/cloud': (ctx) => const CloudPage(),
             '/auto-bookkeeping': (ctx) => const AutoBookkeepingPage(),
-            '/receivable': (ctx) =>
-                const PlaceholderPage(pageKey: PageKey.receivable),
-            '/help': (ctx) => const PlaceholderPage(pageKey: PageKey.help),
-            '/home-settings': (ctx) =>
-                const PlaceholderPage(pageKey: PageKey.homeSettings),
+            // 未完成入口仅在 debug/设计走查构建注册；release 无占位路由（RP-34）。
+            if (kShowUnfinishedEntries) ...<String, WidgetBuilder>{
+              '/receivable': (ctx) =>
+                  const PlaceholderPage(pageKey: PageKey.receivable),
+              '/help': (ctx) => const PlaceholderPage(pageKey: PageKey.help),
+              '/home-settings': (ctx) =>
+                  const PlaceholderPage(pageKey: PageKey.homeSettings),
+            },
             // 设计系统陈列页（WP-16）：仅 debug 构建注册，release APK 无此入口
             if (kDebugMode) '/design': (ctx) => const DesignGalleryPage(),
           },

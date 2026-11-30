@@ -1,7 +1,7 @@
 // 分类选择器 Sheet（WP-18）：左列一级组（主色竖条）+ 右列二级分类（圆角方标 + 对勾）。
 //
 // 形态（§04 §3.8 / §A3「选择器 Sheet」）：
-// - 顶栏 `← 支出 🔍 ⊕ ⚙`（搜索/新建/设置本轮占位，TODO WP-22 分类管理）；
+// - 顶栏只保留标题与关闭（搜索/新建/设置未实现，入口已移除）；
 // - 左列一级组：选中项左侧 4dp 主色竖条 + 主色文字；
 // - 右列二级分类：40dp 圆角方标 + 名称 + 右侧对勾；点即选中并关闭。
 library;
@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/components/category_avatar.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
-import '../../l10n.dart';
 import '../../rust/api.dart';
 import 'category_icon.dart';
 
@@ -40,24 +39,6 @@ abstract final class CategoryPickerSheet {
     return PickerSheet.show<CategoryChoice>(
       context: context,
       title: title,
-      actions: <Widget>[
-        // TODO(WP-22)：选择器内搜索 / 新建分类 / 分类设置
-        IconButton(
-          icon: const Icon(Icons.search),
-          tooltip: stringsOf(context).globalSearch,
-          onPressed: () {},
-        ),
-        IconButton(
-          icon: const Icon(Icons.add_circle_outline),
-          tooltip: stringsOf(context).newCategory,
-          onPressed: () {},
-        ),
-        IconButton(
-          icon: const Icon(Icons.settings_outlined),
-          tooltip: stringsOf(context).drawerSettings,
-          onPressed: () {},
-        ),
-      ],
       child: _CategoryPickerBody(
         tree: tree,
         initialGroupId: groupId,

@@ -19,6 +19,7 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../l10n.dart';
 import '../theme_controller.dart';
 
@@ -126,17 +127,18 @@ class ThemeSettingsPage extends StatelessWidget {
               // ---- 首页导航 ----
               SectionHeader(s.themeSectionHomeNav),
               _card(<Widget>[
-                _valueRow(
-                  icon: Icons.dashboard_customize_outlined,
-                  iconColor: iconColor,
-                  title: s.themeCustomHome,
-                  value: null,
-                  valueStyle: valueStyle,
-                  // 未接线（WP-21c）：自定义首页仍是占位页（main.dart 既有路由）。
-                  subtitle: s.settingsNotWired,
-                  onTap: () =>
-                      Navigator.of(context).pushNamed('/home-settings'),
-                ),
+                if (kShowUnfinishedEntries)
+                  _valueRow(
+                    icon: Icons.dashboard_customize_outlined,
+                    iconColor: iconColor,
+                    title: s.themeCustomHome,
+                    value: null,
+                    valueStyle: valueStyle,
+                    // 未接线（WP-21c）：自定义首页仍是占位页（main.dart 既有路由）。
+                    subtitle: s.settingsNotWired,
+                    onTap: () =>
+                        Navigator.of(context).pushNamed('/home-settings'),
+                  ),
                 _valueRow(
                   icon: Icons.reorder,
                   iconColor: iconColor,

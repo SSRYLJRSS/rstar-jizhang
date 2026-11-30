@@ -198,6 +198,51 @@ class PlatformChannel {
       return '';
     }
   }
+
+  /// 应用版本信息（RP-34）：版本名/versionCode 由原生 PackageManager 提供，
+  /// 不在 Dart 硬编码第二份；读取失败返回 null（关于页显示未知）。
+  static Future<AppVersion?> appVersion() async {
+    try {
+      final map = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'appVersion',
+      );
+      if (map == null) return null;
+      return AppVersion(
+        versionName: map['versionName']?.toString() ?? '',
+        versionCode: _asInt(map['versionCode']),
+        packageName: map['packageName']?.toString() ?? '',
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static int _asInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+}
+
+/// 应用版本信息（来自 Android PackageManager）。
+class AppVersion {
+  /// 创建版本信息。
+  const AppVersion({
+    required this.versionName,
+    required this.versionCode,
+    required this.packageName,
+  });
+
+  /// 版本名（如 `1.0.0`）。
+  final String versionName;
+
+  /// 单调递增的 versionCode。
+  final int versionCode;
+
+  /// 包名。
+  final String packageName;
 }
 
 /// 一次授权回调：授权码 + 本次会话的一次性 state。

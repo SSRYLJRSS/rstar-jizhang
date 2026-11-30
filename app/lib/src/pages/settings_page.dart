@@ -4,10 +4,9 @@
 // 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
 //
 // 路由：
-// - 账本管理 → `/books`（已有真实页）；
-// - 主题与显示 → `ThemeSettingsPage`（本包新增；用 MaterialPageRoute 直接 push，
-//   不经 main.dart 路由表——该文件正被并行改造，本包只允许两处小改）；
-// - 其余 6 项 → `PlaceholderPage`（标题用本页已本地化文案，保持可点不崩）。
+// - 账本管理 → `/books`；主题与显示 → `ThemeSettingsPage`；关于 → `AboutPage`
+//   （版本来自原生 PackageManager，RP-34）；
+// - 其余 5 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -15,14 +14,19 @@ import 'package:material_ui/material_ui.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../l10n.dart';
+import 'about_page.dart';
 import 'placeholder_page.dart';
 import 'theme_settings_page.dart';
 
 /// 设置首屏页面。
 class SettingsPage extends StatelessWidget {
   /// 创建设置页。
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.showUnfinished = kShowUnfinishedEntries});
+
+  /// 是否显示尚未实装的入口（release 默认 false）。
+  final bool showUnfinished;
 
   @override
   Widget build(BuildContext context) {
@@ -72,47 +76,53 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
-          _entry(
-            icon: Icons.edit_outlined,
-            iconColor: iconColor,
-            title: s.settingsCreateTitle,
-            subtitle: s.settingsCreateSubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsCreateTitle),
-          ),
-          _entry(
-            icon: Icons.pie_chart_outline,
-            iconColor: iconColor,
-            title: s.settingsChartTitle,
-            subtitle: s.settingsChartSubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsChartTitle),
-          ),
-          _entry(
-            icon: Icons.notifications_none,
-            iconColor: iconColor,
-            title: s.settingsNotifyTitle,
-            subtitle: s.settingsNotifySubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsNotifyTitle),
-          ),
-          _entry(
-            icon: Icons.lock_outline,
-            iconColor: iconColor,
-            title: s.settingsLockTitle,
-            subtitle: s.settingsLockSubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsLockTitle),
-          ),
-          _entry(
-            icon: Icons.widgets_outlined,
-            iconColor: iconColor,
-            title: s.settingsMoreTitle,
-            subtitle: s.settingsMoreSubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
-          ),
+          if (showUnfinished) ...<Widget>[
+            _entry(
+              icon: Icons.edit_outlined,
+              iconColor: iconColor,
+              title: s.settingsCreateTitle,
+              subtitle: s.settingsCreateSubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsCreateTitle),
+            ),
+            _entry(
+              icon: Icons.pie_chart_outline,
+              iconColor: iconColor,
+              title: s.settingsChartTitle,
+              subtitle: s.settingsChartSubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsChartTitle),
+            ),
+            _entry(
+              icon: Icons.notifications_none,
+              iconColor: iconColor,
+              title: s.settingsNotifyTitle,
+              subtitle: s.settingsNotifySubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsNotifyTitle),
+            ),
+            _entry(
+              icon: Icons.lock_outline,
+              iconColor: iconColor,
+              title: s.settingsLockTitle,
+              subtitle: s.settingsLockSubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsLockTitle),
+            ),
+            _entry(
+              icon: Icons.widgets_outlined,
+              iconColor: iconColor,
+              title: s.settingsMoreTitle,
+              subtitle: s.settingsMoreSubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
+            ),
+          ],
           _entry(
             icon: Icons.info_outline,
             iconColor: iconColor,
             title: s.settingsAboutTitle,
             subtitle: s.settingsAboutSubtitle,
-            onTap: () => _openPlaceholder(context, s.settingsAboutTitle),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (BuildContext _) => const AboutPage(),
+              ),
+            ),
           ),
         ],
       ),

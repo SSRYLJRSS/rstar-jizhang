@@ -554,7 +554,15 @@ abstract class RstarStrings {
   String get settingsMoreTitle; // 扩展功能（卡片 7）
   String get settingsMoreSubtitle; // 桌面小组件、URL Scheme
   String get settingsAboutTitle; // 关于（卡片 8）
-  String get settingsAboutSubtitle; // 版本 4.0.8
+  String get settingsAboutSubtitle; // 应用信息与隐私说明
+  String get aboutVersion; // 版本
+  String get aboutVersionName; // 版本名
+  String get aboutVersionCode; // 构建号
+  String get aboutPackageName; // 包名
+  String get aboutVersionLoading; // 正在读取版本…
+  String get aboutVersionUnavailable; // 版本信息不可用
+  String get aboutPrivacyTitle; // 隐私与数据
+  String get aboutPrivacyBody; // 账本数据仅保存在本机……
   String get settingsSaveFailed; // 设置项落库失败的提示（SnackBar）
   String get settingsNotWired; // 设置项尚未接线（仅落库、暂无界面效果）的副标题
   String get themeSectionAppearance; // 主题与显示 → 分组标题：主题外观
@@ -1521,7 +1529,25 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get settingsAboutTitle => '关于';
   @override
-  String get settingsAboutSubtitle => '版本 4.0.8';
+  String get settingsAboutSubtitle => '应用信息与隐私说明';
+  @override
+  String get aboutVersion => '版本';
+  @override
+  String get aboutVersionName => '版本名';
+  @override
+  String get aboutVersionCode => '构建号';
+  @override
+  String get aboutPackageName => '包名';
+  @override
+  String get aboutVersionLoading => '正在读取版本…';
+  @override
+  String get aboutVersionUnavailable => '版本信息不可用';
+  @override
+  String get aboutPrivacyTitle => '隐私与数据';
+  @override
+  String get aboutPrivacyBody =>
+      '账本数据仅保存在本机应用目录；备份、导入导出与云同步都由你主动触发。'
+      '应用不收集账本内容，也不需要联网即可记账。';
   @override
   String get settingsSaveFailed => '保存失败';
   @override
@@ -2532,7 +2558,26 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get settingsAboutTitle => 'About';
   @override
-  String get settingsAboutSubtitle => 'Version 4.0.8';
+  String get settingsAboutSubtitle => 'App info and privacy';
+  @override
+  String get aboutVersion => 'Version';
+  @override
+  String get aboutVersionName => 'Version name';
+  @override
+  String get aboutVersionCode => 'Build number';
+  @override
+  String get aboutPackageName => 'Package';
+  @override
+  String get aboutVersionLoading => 'Reading version…';
+  @override
+  String get aboutVersionUnavailable => 'Version unavailable';
+  @override
+  String get aboutPrivacyTitle => 'Privacy & data';
+  @override
+  String get aboutPrivacyBody =>
+      'Ledger data stays in this app local directory. Backup, import/export '
+      'and cloud sync are always started by you. The app does not collect '
+      'ledger contents and works offline.';
   @override
   String get settingsSaveFailed => 'Save failed';
   @override

@@ -21,6 +21,7 @@ import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
@@ -245,9 +246,11 @@ class HomePageState extends State<HomePage> {
             balanceLabel: s.monthBalance,
             incomeLabel: s.monthIncome,
             expenseLabel: s.monthExpense,
-            onTap: () => _open('/home-settings'),
+            onTap: kShowUnfinishedEntries
+                ? () => _open('/home-settings')
+                : null,
           ),
-          if (!_coverHintHidden)
+          if (!_coverHintHidden && kShowUnfinishedEntries)
             Positioned.fill(
               child: Align(
                 alignment: Alignment.centerRight,

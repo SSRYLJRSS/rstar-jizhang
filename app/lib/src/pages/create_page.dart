@@ -19,6 +19,7 @@ import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/key_pad.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
@@ -855,13 +856,13 @@ class _CreatePageState extends State<CreatePage> {
               ),
             ),
       actions: <Widget>[
-        // 原版顶栏右侧是文字按钮「模板」+「设置」（04-detail-create.xml #action_template）。
-        // 这里保留文字形（图标用 ♡ 会读成「收藏」，语义不符）。
-        TextButton(
-          // TODO(WP-24)：记账模板（模板列表 / 套用）
-          onPressed: () => _toast(s.msgNoTemplate),
-          child: Text(s.templates),
-        ),
+        // 原版顶栏右侧是文字按钮「模板」+「设置」；模板尚未实现（WP-24），
+        // release 隐藏，避免「点一下只弹提示」的假入口。
+        if (kShowUnfinishedEntries)
+          TextButton(
+            onPressed: () => _toast(s.msgNoTemplate),
+            child: Text(s.templates),
+          ),
         IconButton(
           icon: const Icon(Icons.settings_outlined),
           tooltip: s.entrySettings,

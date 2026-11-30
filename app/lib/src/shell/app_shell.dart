@@ -21,6 +21,7 @@ import '../backup_service.dart';
 import '../db.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../feature_flags.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../pages/accounts_page.dart';
@@ -520,12 +521,13 @@ class _AppDrawer extends StatelessWidget {
                   label: s.drawerReimburse,
                   route: '/reimburse',
                 ),
-                _item(
-                  context,
-                  icon: Icons.swap_vert_outlined,
-                  label: s.drawerReceivable,
-                  route: '/receivable',
-                ),
+                if (kShowUnfinishedEntries)
+                  _item(
+                    context,
+                    icon: Icons.swap_vert_outlined,
+                    label: s.drawerReceivable,
+                    route: '/receivable',
+                  ),
                 _item(
                   context,
                   icon: Icons.settings_outlined,
@@ -560,21 +562,23 @@ class _AppDrawer extends StatelessWidget {
                   badge: recycleCount > 0 ? '$recycleCount' : null,
                   route: '/recycle',
                 ),
-                SectionHeader(
-                  s.sectionProduct,
-                  padding: const EdgeInsets.fromLTRB(
-                    Tokens.s20,
-                    Tokens.s12,
-                    Tokens.s20,
-                    Tokens.s4,
+                if (kShowUnfinishedEntries) ...<Widget>[
+                  SectionHeader(
+                    s.sectionProduct,
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.s20,
+                      Tokens.s12,
+                      Tokens.s20,
+                      Tokens.s4,
+                    ),
                   ),
-                ),
-                _item(
-                  context,
-                  icon: Icons.help_outline,
-                  label: s.drawerHelp,
-                  route: '/help',
-                ),
+                  _item(
+                    context,
+                    icon: Icons.help_outline,
+                    label: s.drawerHelp,
+                    route: '/help',
+                  ),
+                ],
               ],
             ),
           ),

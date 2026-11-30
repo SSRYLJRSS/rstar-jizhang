@@ -74,6 +74,27 @@ class MainActivity : FlutterActivity() {
                     "deviceLabel" -> result.success(
                         (Build.MANUFACTURER + " " + Build.MODEL).trim()
                     )
+                    // RP-34：关于页版本号唯一来源是 PackageManager，不在 Dart 硬编码。
+                    "appVersion" -> {
+                        try {
+                            val info = packageManager.getPackageInfo(packageName, 0)
+                            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                info.longVersionCode
+                            } else {
+                                @Suppress("DEPRECATION")
+                                info.versionCode.toLong()
+                            }
+                            result.success(
+                                mapOf(
+                                    "versionName" to (info.versionName ?: ""),
+                                    "versionCode" to code,
+                                    "packageName" to packageName
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("no_version", e.message, null)
+                        }
+                    }
                     "isAppInstalled" -> {
                         val pkg = call.argument<String>("package")
                         result.success(pkg != null && isInstalled(pkg))
