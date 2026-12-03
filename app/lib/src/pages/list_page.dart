@@ -1,11 +1,16 @@
 // 明细列表页（WP-19 重写）：规格 `docs/ui-spec/05-spec-list-search.md` §1。
 //
 // 结构：
-//   AppBar      ← 明细 …………… 🔍（/search）  🗓（月份选择）；批量态换成「全选 / 取消」
-//   月份条      ‹ 2026-11 ›（点月份标题弹选择器）
+//   AppBar      ← 明细 …………… 🔍（/search）  🗓（月份选择）  ⋮（更多 → 批量管理）；
+//                 批量态换成「全选 / 取消」
+//   月份条      ‹ 2026-11 ›（点月份标题弹选择器）；报表/日钻取时改为显式窗口条
 //   Header 卡   收入 / 支出 / 结余 三列 StatTile + 「明细 … 排序：时间/金额」
 //   日分组卡    DayGroupCard（日期头 + 收/支合计）+ DetailRow 行
-//   空态        EmptyState「本月还没有记录」
+//   空态        EmptyState「本月还没有记录」/ 钻取态「当前条件下没有记录」
+//
+// 钻取（03-data-contracts §5）：路由参数 bookId/startMs/endMs/title/detailType/
+// groupId/categoryId/accountId/shopId/tagIds/memberIds/emptyDimension 为纯 Dart
+// 参数；显式 startMs/endMs 必须原样进 `dayGroupsWindow`，不按账单月反推。
 //
 // 纪律：
 // - 窗口由 Dart `calendar.dart` 按本地时区算好，bridge 只按显式区间分组/合计；
@@ -14,15 +19,19 @@
 // - 视觉只用 design/tokens.dart 与 design/components/（页面内无颜色/圆角/字号字面量）。
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
 import '../calendar.dart';
+import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/day_group_card.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
+import '../design/components/grouped_list_tile.dart';
 import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
@@ -43,10 +52,322 @@ enum DetailSort {
   amount,
 }
 
+/// 窗口明细查询（生产走 bridge `dayGroupsWindow`；测试注入记录调用参数）。
+typedef MonthDetailLoader = Future<MonthDetailDto> Function({
+  required int bookId,
+  required int startMs,
+  required int endMs,
+  required int year,
+  required int month,
+  required int utcOffsetMs,
+});
+
+/// 标签字典查询（生产走 bridge `listTags`；测试注入合成数据）。
+typedef TagListLoader = Future<List<TagDto>> Function(int bookId);
+
+/// 批量软删（生产走 bridge `softDeleteDetails` 单事务；测试注入故障）。
+typedef DetailDeleteLoader = Future<void> Function(List<int> ids);
+
+/// 批量追加标签（生产走 bridge `addDetailTagsBatch`；测试注入）。
+typedef BatchTagLoader = Future<void> Function(List<int> ids, List<int> tagIds);
+
+/// 批量设置备注（生产走 bridge `setDetailsRemarkBatch`；测试注入）。
+typedef BatchRemarkLoader = Future<void> Function(List<int> ids, String remark);
+
+/// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
+///
+/// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
+/// - [startMs]/[endMs] 同时 >0 时为显式窗口，必须原样交给 `dayGroupsWindow`，
+///   不得从起点反推账单月（年/日钻取会因此丢窗口）；
+/// - [bookId] 缺省（<=0）才回退当前 `ensureDb().bookId`；
+/// - 单值维度用 0 表示「不指定」，多值维度用空列表表示「不指定」；
+/// - 空值桶（未设置分类/无标签/未设置成员…）只能用 [emptyDimension] 表达，
+///   0 不能冒充「只看空值」。
+class ListDrillFilter {
+  /// 创建钻取参数（默认全不限制）。
+  const ListDrillFilter({
+    this.bookId = 0,
+    this.startMs = 0,
+    this.endMs = 0,
+    this.title = '',
+    this.detailType,
+    this.groupId = 0,
+    this.categoryId = 0,
+    this.accountId = 0,
+    this.shopId = 0,
+    this.tagIds = const <int>[],
+    this.memberIds = const <int>[],
+    this.emptyDimension = '',
+  });
+
+  /// 从路由 arguments 解析（后端可能给 List 或逗号串，均做健壮解析）。
+  factory ListDrillFilter.fromArguments(Object? arguments) {
+    if (arguments is! Map) return const ListDrillFilter();
+    final rawTitle = arguments['title'];
+    return ListDrillFilter(
+      bookId: _parseId(arguments['bookId']),
+      startMs: _parseId(arguments['startMs']),
+      endMs: _parseId(arguments['endMs']),
+      title: rawTitle is String ? rawTitle.trim() : '',
+      detailType: _parseDetailType(arguments['detailType']),
+      groupId: _parseId(arguments['groupId']),
+      categoryId: _parseId(arguments['categoryId']),
+      accountId: _parseId(arguments['accountId']),
+      shopId: _parseId(arguments['shopId']),
+      tagIds: _parseIds(arguments['tagIds']),
+      memberIds: _parseIds(arguments['memberIds']),
+      emptyDimension: _parseDimension(arguments['emptyDimension']),
+    );
+  }
+
+  /// 账本 id（0 = 用当前账本）。
+  final int bookId;
+
+  /// 显式窗口起点（毫秒；与 [endMs] 同时 >0 才生效）。
+  final int startMs;
+
+  /// 显式窗口终点（毫秒，左闭右开）。
+  final int endMs;
+
+  /// 用户可读条件（作为明细页标题后缀）。
+  final String title;
+
+  /// 收支类型（0 支出 / 1 收入；null = 不限制）。
+  final int? detailType;
+
+  /// 一级分类 id（0 = 不指定）。
+  final int groupId;
+
+  /// 二级分类 id（0 = 不指定）。
+  final int categoryId;
+
+  /// 账户 id（0 = 不指定）。
+  final int accountId;
+
+  /// 商家 id（0 = 不指定）。
+  final int shopId;
+
+  /// 标签 id（空 = 不指定；任一命中）。
+  final List<int> tagIds;
+
+  /// 成员 id（空 = 不指定；任一命中）。
+  final List<int> memberIds;
+
+  /// 空值桶维度：`group/category/tag/member/account/shop`，空串 = 不筛空值。
+  final String emptyDimension;
+
+  /// 是否有显式窗口（两端都有效）。
+  bool get hasWindow => startMs > 0 && endMs > 0;
+
+  /// 是否带单值/多值维度条件。
+  bool get hasDimension =>
+      groupId > 0 ||
+      categoryId > 0 ||
+      accountId > 0 ||
+      shopId > 0 ||
+      tagIds.isNotEmpty ||
+      memberIds.isNotEmpty;
+
+  /// 是否带空值桶条件。
+  bool get hasEmptyDimension => emptyDimension.isNotEmpty;
+
+  /// 是否处于钻取态（有任一条件时列表按过滤后的记录重算合计）。
+  bool get isActive => detailType != null || hasDimension || hasEmptyDimension;
+
+  /// 单条记录是否命中当前条件（空值桶优先，不与普通 id 混用）。
+  bool matches(DetailDto row) {
+    final type = detailType;
+    if (type != null && row.detailType != type) return false;
+    switch (emptyDimension) {
+      case 'group':
+        return row.groupId == 0;
+      case 'category':
+        return row.categoryId == 0;
+      case 'tag':
+        return row.tagIds.isEmpty;
+      case 'member':
+        return row.memberIds.isEmpty;
+      case 'account':
+        return row.accountId == 0;
+      case 'shop':
+        return row.shopId == 0;
+    }
+    // 分类钻取以二级 id 为准，只有未指定二级时才用一级 id（保持旧行为）。
+    if (categoryId > 0) {
+      if (row.categoryId != categoryId) return false;
+    } else if (groupId > 0 && row.groupId != groupId) {
+      return false;
+    }
+    if (accountId > 0 && row.accountId != accountId) return false;
+    if (shopId > 0 && row.shopId != shopId) return false;
+    if (tagIds.isNotEmpty &&
+        !row.tagIds.any((id) => tagIds.contains(id.toInt()))) {
+      return false;
+    }
+    if (memberIds.isNotEmpty &&
+        !row.memberIds.any((id) => memberIds.contains(id.toInt()))) {
+      return false;
+    }
+    return true;
+  }
+}
+
+/// 0 / 空 → 0（0 只表示「未指定」，不参与维度比较）。
+int _parseId(Object? value) {
+  if (value == null) return 0;
+  if (value is int) return value;
+  if (value is BigInt) return value.toInt();
+  if (value is num) return value.toInt();
+  if (value is Iterable) {
+    for (final item in value) {
+      final id = _parseId(item);
+      if (id != 0) return id;
+    }
+    return 0;
+  }
+  return int.tryParse('$value'.trim()) ?? 0;
+}
+
+/// 多值 id：兼容 List / Int64List / 逗号串 / 单个数值；0 一律丢弃。
+List<int> _parseIds(Object? value) {
+  final ids = <int>{};
+  void add(int id) {
+    if (id != 0) ids.add(id);
+  }
+
+  if (value == null) return const <int>[];
+  if (value is String) {
+    for (final part in value.split(RegExp(r'[,，\s]+'))) {
+      final id = int.tryParse(part.trim());
+      if (id != null) add(id);
+    }
+  } else if (value is Iterable) {
+    for (final item in value) {
+      add(_parseId(item));
+    }
+  } else {
+    add(_parseId(value));
+  }
+  return List<int>.unmodifiable(ids);
+}
+
+/// 收支类型：缺省 / 空串 → null（不限制）；0 支出 / 1 收入；其它值不限制。
+int? _parseDetailType(Object? value) {
+  if (value == null) return null;
+  if (value is String && value.trim().isEmpty) return null;
+  final type = _parseId(value);
+  return type == 0 || type == 1 ? type : null;
+}
+
+/// 空值桶维度白名单，其它值视为不筛空值。
+String _parseDimension(Object? value) {
+  final dimension = value is String ? value.trim() : '';
+  return const <String>{
+        'group',
+        'category',
+        'tag',
+        'member',
+        'account',
+        'shop',
+      }.contains(dimension)
+      ? dimension
+      : '';
+}
+
+/// 在完整窗口记录上应用钻取谓词，并用过滤后的记录重算日/月合计。
+///
+/// 口径（`03-data-contracts.md` §3 / §4.4 / §5）：
+/// - 过滤顺序：`detailType` → 维度 / 空值桶；
+/// - 汇总只累计 `includeInBudget == true` 的记录（0 支出 / 1 收入；转账单列不算收支）；
+/// - 钻取态下不计入收支的记录同时从列表移除，保证「列表里的金额 = 汇总口径」；
+///   普通按月浏览仍保留这些行（置灰 + 「不计入收支」标记），不丢真实入口。
+MonthDetailDto filterMonthDetails(
+  MonthDetailDto month,
+  ListDrillFilter filter,
+) {
+  var expense = 0;
+  var income = 0;
+  var transfer = 0;
+  final days = <DayGroupDto>[];
+  for (final group in month.days) {
+    final rows = <DetailDto>[];
+    var dayExpense = 0;
+    var dayIncome = 0;
+    for (final row in group.rows) {
+      if (!filter.matches(row)) continue;
+      if (filter.isActive && !row.includeInBudget) continue;
+      rows.add(row);
+      if (!row.includeInBudget) continue;
+      switch (row.detailType) {
+        case 0:
+          dayExpense += row.amountCents;
+        case 1:
+          dayIncome += row.amountCents;
+        case 2:
+          transfer += row.amountCents;
+      }
+    }
+    if (rows.isEmpty) continue;
+    expense += dayExpense;
+    income += dayIncome;
+    days.add(
+      DayGroupDto(
+        year: group.year,
+        month: group.month,
+        day: group.day,
+        weekdayIndex: group.weekdayIndex,
+        expenseCents: dayExpense,
+        incomeCents: dayIncome,
+        rows: rows,
+      ),
+    );
+  }
+  return MonthDetailDto(
+    year: month.year,
+    month: month.month,
+    monthStartMs: month.monthStartMs,
+    monthEndMs: month.monthEndMs,
+    expenseCents: expense,
+    incomeCents: income,
+    transferCents: transfer,
+    days: days,
+  );
+}
+
 /// 明细列表页。
 class ListPage extends StatefulWidget {
   /// 创建明细列表页。
-  const ListPage({super.key});
+  const ListPage({
+    super.key,
+    this.loadMonth,
+    this.loadTags,
+    this.loadStyles,
+    this.deleteDetails,
+    this.addTags,
+    this.setRemark,
+    this.initialInfo,
+  });
+
+  /// 窗口明细查询（null = 调用 bridge `dayGroupsWindow`）。
+  final MonthDetailLoader? loadMonth;
+
+  /// 标签字典查询（null = 调用 bridge `listTags`）。
+  final TagListLoader? loadTags;
+
+  /// 分类样式查询（null = 调用 bridge `listCategoryStyles`）。
+  final CategoryStyleLoader? loadStyles;
+
+  /// 批量软删（null = 调用 bridge `softDeleteDetails` 单事务）。
+  final DetailDeleteLoader? deleteDetails;
+
+  /// 批量追加标签（null = 调用 bridge `addDetailTagsBatch`）。
+  final BatchTagLoader? addTags;
+
+  /// 批量设置备注（null = 调用 bridge `setDetailsRemarkBatch`）。
+  final BatchRemarkLoader? setRemark;
+
+  /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
+  final AppInfo? initialInfo;
 
   @override
   State<ListPage> createState() => _ListPageState();
@@ -62,8 +383,17 @@ class _ListPageState extends State<ListPage> {
   /// 标签 id → 名称（`DetailDto` 只带 tag_ids，名称在一次 `list_tags` 里建表）。
   Map<int, String> _tagNames = const <int, String>{};
 
+  /// 标签字典（批量加标签用）。
+  List<TagDto> _tags = const <TagDto>[];
+
+  /// 分类图标/颜色（F3-04；未设置走名称/id 兜底）。
+  Map<int, CategoryStyle> _catStyles = const <int, CategoryStyle>{};
+
   /// 排序档。
   DetailSort _sort = DetailSort.time;
+
+  /// 当前账本 id（批量关联等 bridge 调用用）。
+  int _bookId = 1;
 
   /// 账单月起算日（1..=31，来自 `AppInfo.month_start`；只用于月份选择器算锚点）。
   int _monthStartDay = 1;
@@ -80,116 +410,139 @@ class _ListPageState extends State<ListPage> {
   bool _loading = true;
   String? _error;
 
-  /// 图表点击带入的过滤（0 = 不过滤；RP-32）。
-  int _filterGroupId = 0;
-  int _filterCategoryId = 0;
+  /// 结构化钻取条件（路由带入；0 / 空列表 = 不限制）。
+  ListDrillFilter _drill = const ListDrillFilter();
 
   /// 路由 arguments 只读一次（didChangeDependencies 可能多次触发）。
   bool _argsApplied = false;
+
+  /// 加载代次（快速切换期间/账本时丢弃过期响应）。
+  int _generation = 0;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_argsApplied) return;
     _argsApplied = true;
-    final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is Map) {
-      _filterGroupId = int.tryParse('${args['groupId'] ?? 0}') ?? 0;
-      _filterCategoryId = int.tryParse('${args['categoryId'] ?? 0}') ?? 0;
-      final startMs = int.tryParse('${args['startMs'] ?? 0}') ?? 0;
-      if (startMs > 0) _anchorMs = startMs;
-    }
+    _drill = ListDrillFilter.fromArguments(
+      ModalRoute.of(context)?.settings.arguments,
+    );
     _reload();
   }
 
-  /// 按图表点击的分类/组过滤月数据，并重算日/月合计（RP-32）。
-  MonthDetailDto _filterMonth(MonthDetailDto month) {
-    if (_filterGroupId <= 0 && _filterCategoryId <= 0) return month;
-    var expense = 0;
-    var income = 0;
-    var transfer = 0;
-    final days = <DayGroupDto>[];
-    for (final group in month.days) {
-      final rows = group.rows.where((row) {
-        if (_filterCategoryId > 0) return row.categoryId == _filterCategoryId;
-        return row.groupId == _filterGroupId;
-      }).toList();
-      if (rows.isEmpty) continue;
-      var dayExpense = 0;
-      var dayIncome = 0;
-      for (final row in rows) {
-        switch (row.detailType) {
-          case 0:
-            dayExpense += row.amountCents;
-          case 1:
-            dayIncome += row.amountCents;
-          case 2:
-            transfer += row.amountCents;
-        }
-      }
-      expense += dayExpense;
-      income += dayIncome;
-      days.add(
-        DayGroupDto(
-          year: group.year,
-          month: group.month,
-          day: group.day,
-          weekdayIndex: group.weekdayIndex,
-          expenseCents: dayExpense,
-          incomeCents: dayIncome,
-          rows: rows,
-        ),
+  /// 查询一页窗口明细（测试可注入 [ListPage.loadMonth]）。
+  Future<MonthDetailDto> _queryMonth({
+    required int bookId,
+    required int startMs,
+    required int endMs,
+    required int year,
+    required int month,
+    required int utcOffsetMs,
+  }) {
+    final loader = widget.loadMonth;
+    if (loader != null) {
+      return loader(
+        bookId: bookId,
+        startMs: startMs,
+        endMs: endMs,
+        year: year,
+        month: month,
+        utcOffsetMs: utcOffsetMs,
       );
     }
-    return MonthDetailDto(
-      year: month.year,
-      month: month.month,
-      monthStartMs: month.monthStartMs,
-      monthEndMs: month.monthEndMs,
-      expenseCents: expense,
-      incomeCents: income,
-      transferCents: transfer,
-      days: days,
+    return dayGroupsWindow(
+      bookId: bookId,
+      startMs: startMs,
+      endMs: endMs,
+      year: year,
+      month: month,
+      utcOffsetMs: utcOffsetMs,
     );
   }
+
+  /// 读取标签字典（测试可注入 [ListPage.loadTags]）。
+  Future<List<TagDto>> _loadTagList(int bookId) {
+    final loader = widget.loadTags;
+    if (loader != null) return loader(bookId);
+    return listTags(bookId: bookId);
+  }
+
+  /// 读取分类样式（测试注入或预置账本时跳过 bridge）。
+  Future<List<CategoryStyleDto>> _loadCategoryStyleList(int bookId) {
+    final loader = widget.loadStyles;
+    if (loader != null) return loader(bookId);
+    if (widget.initialInfo != null) {
+      return Future<List<CategoryStyleDto>>.value(const <CategoryStyleDto>[]);
+    }
+    return listCategoryStyles(bookId: bookId);
+  }
+
+  /// 对完整窗口记录应用当前钻取条件并重算日/月合计（03 §5 的 `_filterMonth`）。
+  MonthDetailDto _filterMonth(MonthDetailDto month) =>
+      filterMonthDetails(month, _drill);
 
   // ==========================================================================
   // 数据
   // ==========================================================================
 
-  /// 加载当前锚点所在账单月（月窗口 / 日分组 / 月合计都在 Rust 侧算好）。
+  /// 加载窗口数据。
+  ///
+  /// - 有显式 `startMs/endMs` 时原样查询（年/日钻取不反推账单月）；
+  /// - 否则按当前锚点所在账单月查询（首页 / 常规明细入口）；
+  /// - 汇总与日小计一律由过滤后的完整记录重算，不用未过滤的月总计。
   Future<void> _reload() async {
+    final generation = ++_generation;
+    if (_month == null && !_loading) setState(() => _loading = true);
     try {
-      final info = await ensureDb();
+      final info = widget.initialInfo ?? await ensureDb();
+      final bookId = _drill.bookId > 0 ? _drill.bookId : info.bookId;
       final now = DateTime.now();
-      final anchor = _anchorMs ?? now.millisecondsSinceEpoch;
-      final window = CalendarWindows.billingMonthAt(anchor, info.monthStart);
-      final monthLocal = window.startLocal;
-      final month = await dayGroupsWindow(
-        bookId: info.bookId,
-        startMs: window.startMs,
-        endMs: window.endMs,
-        year: monthLocal.year,
-        month: monthLocal.month,
-        utcOffsetMs: now.timeZoneOffset.inMilliseconds,
-      );
-      final tags = await listTags(bookId: info.bookId);
-      final filtered = _filterMonth(month);
-      if (!mounted) return;
+      final offset = now.timeZoneOffset.inMilliseconds;
+      final MonthDetailDto raw;
+      if (_drill.hasWindow) {
+        final startLocal = DateTime.fromMillisecondsSinceEpoch(_drill.startMs);
+        raw = await _queryMonth(
+          bookId: bookId,
+          startMs: _drill.startMs,
+          endMs: _drill.endMs,
+          year: startLocal.year,
+          month: startLocal.month,
+          utcOffsetMs: offset,
+        );
+      } else {
+        final anchor = _anchorMs ?? now.millisecondsSinceEpoch;
+        final window = CalendarWindows.billingMonthAt(anchor, info.monthStart);
+        final monthLocal = window.startLocal;
+        raw = await _queryMonth(
+          bookId: bookId,
+          startMs: window.startMs,
+          endMs: window.endMs,
+          year: monthLocal.year,
+          month: monthLocal.month,
+          utcOffsetMs: offset,
+        );
+      }
+      final tags = await _loadTagList(bookId);
+      final styles = await _loadCategoryStyleList(bookId);
+      final filtered = _filterMonth(raw);
+      if (!mounted || generation != _generation) return;
       final alive = <int>{
         for (final group in filtered.days)
           for (final row in group.rows) row.id,
       };
       setState(() {
         _month = filtered;
+        _bookId = bookId;
         _monthStartDay = info.monthStart;
         _tagNames = <int, String>{for (final t in tags) t.id: t.name};
+        _tags = tags;
+        _catStyles = parseCategoryStyles(styles);
         _selected.retainWhere(alive.contains);
         _loading = false;
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _error = e.toString();
         _month = null;
@@ -240,10 +593,170 @@ class _ListPageState extends State<ListPage> {
     if (saved == true && mounted) await _reload();
   }
 
+  /// 组合组详情：列出各分片、逐片跳转、整组编辑/删除。
+  Future<void> _openComboGroup(DetailDto detail) async {
+    final s = stringsOf(context);
+    List<DetailDto> parts;
+    try {
+      parts = await listComboParts(id: detail.id);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(errorText(e))));
+      return;
+    }
+    if (!mounted) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s8,
+              ),
+              child: Text(
+                detail.comboName.isEmpty
+                    ? s.comboAccountTitle
+                    : detail.comboName,
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+            ),
+            if (detail.address.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                child: Text(
+                  detail.address,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: Theme.of(sheetContext).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: Tokens.s8),
+            Expanded(
+              child: ListView.separated(
+                itemCount: parts.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final part = parts[index];
+                  return ListTile(
+                    title: Text(
+                      '${part.accountName} · ${part.categoryName.isEmpty ? s.uncategorized : part.categoryName}',
+                    ),
+                    subtitle: part.remark.isEmpty ? null : Text(part.remark),
+                    trailing: Text(
+                      formatMoney(part.amountCents),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    onTap: () =>
+                        Navigator.of(sheetContext).pop('edit:${part.id}'),
+                  );
+                },
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.all(Tokens.s12),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            Navigator.of(sheetContext)
+                                .pop('edit:${parts.first.id}'),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: Text(s.edit),
+                      ),
+                    ),
+                    const SizedBox(width: Tokens.s8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Theme.of(sheetContext)
+                              .colorScheme
+                              .error,
+                        ),
+                        onPressed: () =>
+                            Navigator.of(sheetContext).pop('delete'),
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text(s.delete),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'delete') {
+      final ok = await _confirmDeleteCombo(s);
+      if (!ok || !mounted) return;
+      try {
+        await softDeleteCombo(groupId: detail.comboGroupId);
+        await _reload();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(errorText(e))));
+      }
+      return;
+    }
+    if (action.startsWith('edit:')) {
+      final id = int.tryParse(action.substring(5));
+      if (id != null) await _openCreate(id);
+    }
+  }
+
+  Future<bool> _confirmDeleteCombo(RstarStrings s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.delete),
+        content: Text(s.comboDeleteHint),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   /// 顶栏 🔍：进全局搜索，返回后重载（搜索页里也能进编辑）。
   Future<void> _openSearch() async {
     await Navigator.of(context).pushNamed('/search');
     if (mounted) await _reload();
+  }
+
+  /// 清除钻取条件，回到当前账单月的普通明细。
+  Future<void> _clearDrill() async {
+    _exitBatch();
+    setState(() {
+      _drill = const ListDrillFilter();
+      _anchorMs = null;
+    });
+    await _reload();
   }
 
   // ==========================================================================
@@ -293,9 +806,10 @@ class _ListPageState extends State<ListPage> {
     });
   }
 
-  /// 批量删除：弹窗确认（「删除后可在回收站找回」）→ 逐笔软删 → 重载。
+  /// 批量删除：弹窗确认（「删除后可在回收站找回」）→ 单事务软删 → 重载。
   ///
-  /// bridge 暂无 batch_delete（规格 §4），P0 逐笔调用 `soft_delete_detail`。
+  /// F1-04：bridge `softDeleteDetails` 在同一事务内删除全部选中行并重算余额；
+  /// 任一笔失败整体回滚，重载后列表仍是删除前的真实数据。
   Future<void> _deleteSelected() async {
     final s = stringsOf(context);
     final ids = _selected.toList();
@@ -320,8 +834,11 @@ class _ListPageState extends State<ListPage> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      for (final id in ids) {
-        await softDeleteDetail(id: id);
+      final delete = widget.deleteDetails;
+      if (delete != null) {
+        await delete(ids);
+      } else {
+        await softDeleteDetails(ids: Int64List.fromList(ids));
       }
       if (!mounted) return;
       setState(() {
@@ -341,6 +858,410 @@ class _ListPageState extends State<ListPage> {
     }
   }
 
+  /// 批量操作统一收尾：忙碌态 → 执行 → 退出批量并重载；失败提示并重载对齐。
+  Future<void> _runBatch(Future<void> Function() action) async {
+    final s = stringsOf(context);
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _batch = false;
+        _selected.clear();
+      });
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('${s.msgSaveFailed}: $e')));
+      await _reload();
+    }
+  }
+
+  /// 批量合并（2..N 条同账户/同币种/同类型）。
+  Future<void> _batchMerge() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.length < 2 || _busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.batchMerge),
+        content: Text(s.batchMergeHint),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.batchMerge),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _runBatch(
+      () => mergeDetails(
+        input: MergeDetailsInput(ids: Int64List.fromList(ids), remark: ''),
+      ),
+    );
+  }
+
+  /// 批量复制（同账本、新时间 = 当前时刻）。
+  Future<void> _batchCopy() async {
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    await _runBatch(
+      () => copyDetails(
+        ids: Int64List.fromList(ids),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  /// 批量复制/迁移到其他账本（同币种；按名称映射，缺失/歧义整单拒绝）。
+  Future<void> _batchTransferToBook({required bool move}) async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    List<BookDto> books;
+    try {
+      books = (await listBooks()).where((b) => !b.isCurrent).toList();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(errorText(e))));
+      return;
+    }
+    if (!mounted) return;
+    if (books.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(s.noOtherBook)));
+      return;
+    }
+    final target = await PickerSheet.show<BookDto>(
+      context: context,
+      title: move ? s.moveToBook : s.copyToBook,
+      child: ListView(
+        shrinkWrap: true,
+        children: <Widget>[
+          for (final b in books)
+            GroupedListTile(
+              icon: Icons.menu_book_outlined,
+              title: b.name,
+              subtitle:
+                  '${b.currencyCode} · ${s.monthStartDay} ${b.monthStart}',
+              onTap: () => Navigator.of(context).pop<BookDto>(b),
+            ),
+        ],
+      ),
+    );
+    if (target == null || !mounted) return;
+    if (move) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.moveToBook),
+          content: Text(s.moveToBookHint(target.name)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(s.moveToBook),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    await _runBatch(() async {
+      final input = BookTransferInput(
+        ids: Int64List.fromList(ids),
+        targetBookId: target.id,
+        nowMs: 0,
+      );
+      if (move) {
+        await moveDetailsToBook(input: input);
+      } else {
+        await copyDetailsToBook(input: input);
+      }
+    });
+  }
+
+  /// 单笔拆分（弹窗输入两片金额，合计必须等于原单）。
+  Future<void> _batchSplit() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.length != 1 || _busy) return;
+    DetailDto? source;
+    for (final group in _month?.days ?? const <DayGroupDto>[]) {
+      for (final row in group.rows) {
+        if (row.id == ids.first) source = row;
+      }
+    }
+    if (source == null) return;
+    final amounts = await showDialog<List<int>>(
+      context: context,
+      builder: (_) => _SplitDialog(
+        title: s.batchSplit,
+        originalCents: source!.amountCents,
+        partLabel: s.splitPartAmount,
+        cancel: s.cancel,
+        save: s.save,
+        invalid: s.msgEnterAmount,
+      ),
+    );
+    if (amounts == null || !mounted) return;
+    await _runBatch(
+      () => splitDetail(
+        input: SplitDetailInput(
+          detailId: ids.first,
+          parts: <SplitPartInput>[
+            for (final cents in amounts)
+              SplitPartInput(
+                amountCents: cents,
+                groupId: 0,
+                categoryId: 0,
+                remark: '',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 批量改日期（保留 12:00 本地时刻；具体时分仍可在记账页逐笔调整）。
+  Future<void> _batchChangeDate() async {
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    final ms = DateTime(
+      picked.year,
+      picked.month,
+      picked.day,
+      12,
+    ).millisecondsSinceEpoch;
+    await _runBatch(
+      () => updateDetailsBatch(
+        input: BatchUpdateInput(
+          ids: Int64List.fromList(ids),
+          groupId: 0,
+          categoryId: 0,
+          accountId: 0,
+          timeMs: ms,
+        ),
+      ),
+    );
+  }
+
+  /// 批量追加标签（不覆盖各自已有标签）。
+  Future<void> _batchAddTags() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    if (_tags.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(s.noTag)));
+      return;
+    }
+    final picked = <int>{};
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(s.tagPickerTitle),
+          content: SingleChildScrollView(
+            child: Wrap(
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s8,
+              children: <Widget>[
+                for (final tag in _tags)
+                  FilterChip(
+                    label: Text(tag.name),
+                    selected: picked.contains(tag.id.toInt()),
+                    onSelected: (value) => setDialogState(() {
+                      if (value) {
+                        picked.add(tag.id.toInt());
+                      } else {
+                        picked.remove(tag.id.toInt());
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              onPressed: picked.isEmpty
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.save),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _runBatch(() async {
+      final add = widget.addTags;
+      if (add != null) {
+        await add(ids, picked.toList());
+      } else {
+        await addDetailTagsBatch(
+          ids: Int64List.fromList(ids),
+          tagIds: Int64List.fromList(picked.toList()),
+        );
+      }
+    });
+  }
+
+  /// 批量覆盖备注（空串清空）。
+  Future<void> _batchSetRemark() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    final remark = await showDialog<String>(
+      context: context,
+      builder: (_) => _BatchRemarkDialog(
+        title: s.remarkTitle,
+        hint: s.remarkHint,
+        cancel: s.cancel,
+        save: s.save,
+      ),
+    );
+    if (remark == null || !mounted) return;
+    await _runBatch(() async {
+      final set = widget.setRemark;
+      if (set != null) {
+        await set(ids, remark);
+      } else {
+        await setDetailsRemarkBatch(
+          ids: Int64List.fromList(ids),
+          remark: remark,
+        );
+      }
+    });
+  }
+
+  /// 批量加入关联（选择已有分组或新建）。
+  Future<void> _batchAddToLink() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    List<DetailLinkDto> links;
+    try {
+      links = await listDetailLinks(bookId: _bookId);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('$e')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    final name = TextEditingController();
+    var selected = links.isEmpty ? null : links.first.id.toInt();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(s.linkTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (links.isEmpty)
+                  Align(alignment: Alignment.centerLeft, child: Text(s.noLinks))
+                else
+                  for (final link in links)
+                    RadioListTile<int>(
+                      dense: true,
+                      value: link.id.toInt(),
+                      // ignore: deprecated_member_use
+                      groupValue: selected,
+                      // ignore: deprecated_member_use
+                      onChanged: (value) => setDialogState(() {
+                        selected = value;
+                        name.clear();
+                      }),
+                      title: Text(link.name),
+                      subtitle: Text('${link.detailCount}'),
+                    ),
+                const SizedBox(height: Tokens.s8),
+                TextField(
+                  controller: name,
+                  decoration: InputDecoration(labelText: s.newLink),
+                  onChanged: (value) {
+                    if (value.trim().isNotEmpty) {
+                      setDialogState(() => selected = null);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.save),
+            ),
+          ],
+        ),
+      ),
+    );
+    final newName = name.text.trim();
+    name.dispose();
+    if (confirmed != true || !mounted) return;
+    if (newName.isEmpty && selected == null) return;
+    await _runBatch(() async {
+      final linkId = newName.isNotEmpty
+          ? await createDetailLink(bookId: _bookId, name: newName)
+          : selected!;
+      await addDetailsToLink(
+        linkId: linkId,
+        detailIds: Int64List.fromList(ids),
+      );
+    });
+  }
+
+  /// 批量标记已核对（只改标记，不影响金额）。
+  Future<void> _batchCheck() async {
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    await _runBatch(() async {
+      await setDetailsChecked(
+        detailIds: Int64List.fromList(ids),
+        checked: true,
+      );
+    });
+  }
+
   // ==========================================================================
   // 构建
   // ==========================================================================
@@ -357,7 +1278,7 @@ class _ListPageState extends State<ListPage> {
             settings.detailListStyle == ThemeController.detailStyleCompact;
         return Scaffold(
           appBar: AppBar(
-            title: Text(s.detailsTitle),
+            title: Text(_title(s)),
             actions: _batch ? _batchActions(s) : _normalActions(s),
           ),
           floatingActionButton: _batch
@@ -374,7 +1295,12 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// 常规态顶栏动作：🔍 搜索 + 🗓 月份选择。
+  /// 顶栏标题：钻取态显示 `明细 · 条件`，普通态只显示「明细」。
+  String _title(RstarStrings s) => _drill.title.isEmpty
+      ? s.detailsTitle
+      : '${s.detailsTitle} · ${_drill.title}';
+
+  /// 常规态顶栏动作：🔍 搜索 + 🗓 月份选择 + 更多（批量管理）。
   List<Widget> _normalActions(RstarStrings s) => <Widget>[
     IconButton(
       icon: const Icon(Icons.search),
@@ -386,7 +1312,33 @@ class _ListPageState extends State<ListPage> {
       tooltip: s.monthPickerTitle,
       onPressed: _pickMonth,
     ),
+    PopupMenuButton<String>(
+      tooltip: s.moreActions,
+      onSelected: (value) {
+        if (value == _moreBatch) {
+          setState(() {
+            _batch = true;
+            _selected.clear();
+          });
+        }
+      },
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: _moreBatch,
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.checklist, size: Tokens.iconMd),
+              const SizedBox(width: Tokens.s12),
+              Text(s.batchManage),
+            ],
+          ),
+        ),
+      ],
+    ),
   ];
+
+  /// 「更多」菜单项：批量管理。
+  static const String _moreBatch = 'batch';
 
   /// 批量态顶栏动作：全选 / 取消。
   List<Widget> _batchActions(RstarStrings s) {
@@ -420,14 +1372,24 @@ class _ListPageState extends State<ListPage> {
           Tokens.s32,
         ),
         children: <Widget>[
-          _monthBar(s, month),
+          if (_drill.hasWindow) _drillBar(s) else _monthBar(s, month),
           const SizedBox(height: Tokens.s12),
           _headerCard(s, month),
           const SizedBox(height: Tokens.s12),
           if (month.days.isEmpty)
             AppCard(
               padding: const EdgeInsets.symmetric(vertical: Tokens.s32),
-              child: EmptyState(message: s.emptyMonthDetails),
+              child: EmptyState(
+                message: _drill.isActive
+                    ? s.emptyFilteredDetails
+                    : s.emptyMonthDetails,
+                action: _drill.isActive
+                    ? TextButton(
+                        onPressed: _clearDrill,
+                        child: Text(s.clearConditions),
+                      )
+                    : null,
+              ),
             )
           else
             for (final group in month.days) ...<Widget>[
@@ -496,7 +1458,46 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// Header 卡：三列统计（本月口径）+「明细 … 排序」。
+  /// 钻取态期间条：显式窗口范围 + 「清除条件」（窗口由来源固定，不按月切换）。
+  Widget _drillBar(RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Row(
+      children: <Widget>[
+        const SizedBox(width: Tokens.s8),
+        Icon(
+          Icons.filter_alt_outlined,
+          size: Tokens.iconSm,
+          color: scheme.primary,
+        ),
+        const SizedBox(width: Tokens.s8),
+        Expanded(
+          child: Text(
+            '${_ymd(_drill.startMs)} – ${_ymd(_drill.endMs - 1)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleMedium,
+          ),
+        ),
+        TextButton(
+          onPressed: _clearDrill,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, Tokens.touchTarget),
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
+          ),
+          child: Text(s.clearConditions),
+        ),
+      ],
+    );
+  }
+
+  /// 毫秒 UTC → 本地 `YYYY-MM-DD`。
+  String _ymd(int ms) {
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    return '${t.year}-${two(t.month)}-${two(t.day)}';
+  }
+
+  /// Header 卡：三列统计（收入 / 支出 / 结余，按过滤后的完整窗口记录重算）。
   Widget _headerCard(RstarStrings s, MonthDetailDto month) {
     final balance = month.incomeCents - month.expenseCents;
     return AppCard(
@@ -507,21 +1508,21 @@ class _ListPageState extends State<ListPage> {
             children: <Widget>[
               Expanded(
                 child: StatTile(
-                  label: s.monthIncome,
+                  label: s.summaryIncome,
                   valueCents: month.incomeCents,
                   kind: MoneyKind.income,
                 ),
               ),
               Expanded(
                 child: StatTile(
-                  label: s.monthExpense,
+                  label: s.summaryExpense,
                   valueCents: month.expenseCents,
                   kind: MoneyKind.expense,
                 ),
               ),
               Expanded(
                 child: StatTile(
-                  label: s.monthBalance,
+                  label: s.summaryBalance,
                   valueCents: balance,
                   kind: balance < 0 ? MoneyKind.expense : MoneyKind.neutral,
                 ),
@@ -584,6 +1585,7 @@ class _ListPageState extends State<ListPage> {
           DetailListRow(
             detail: detail,
             tagNames: _tagNamesOf(detail),
+            styles: _catStyles,
             selectable: _batch,
             selected: _selected.contains(detail.id),
             onSelectChanged: () => _toggleSelected(detail.id),
@@ -593,20 +1595,31 @@ class _ListPageState extends State<ListPage> {
                 ? () => _openCreate(detail.id)
                 : null,
             onLongPress: _batch ? null : () => _enterBatch(detail.id),
+            onComboTap: !_batch && detail.comboGroupId > 0
+                ? () => _openComboGroup(detail)
+                : null,
             compact: compact,
           ),
       ],
     );
   }
 
-  /// 分组内行排序（时间倒序 / 金额从大到小）。
+  /// 分组内行排序（时间倒序 / 金额从大到小；同值按 id 倒序，翻页/重绘稳定）。
   List<DetailDto> _sortedRows(DayGroupDto group) {
     final rows = List<DetailDto>.of(group.rows);
     switch (_sort) {
       case DetailSort.time:
-        rows.sort((a, b) => b.timeMs.compareTo(a.timeMs));
+        rows.sort((a, b) {
+          final byTime = b.timeMs.compareTo(a.timeMs);
+          return byTime != 0 ? byTime : b.id.compareTo(a.id);
+        });
       case DetailSort.amount:
-        rows.sort((a, b) => b.amountCents.compareTo(a.amountCents));
+        rows.sort((a, b) {
+          final byAmount = b.amountCents.compareTo(a.amountCents);
+          if (byAmount != 0) return byAmount;
+          final byTime = b.timeMs.compareTo(a.timeMs);
+          return byTime != 0 ? byTime : b.id.compareTo(a.id);
+        });
     }
     return rows;
   }
@@ -654,6 +1667,81 @@ class _ListPageState extends State<ListPage> {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: s.batchAddTags,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.label_outline, size: Tokens.iconMd),
+                onPressed: _selected.isEmpty || _busy ? null : _batchAddTags,
+              ),
+              IconButton(
+                tooltip: s.batchSetRemark,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.edit_note, size: Tokens.iconMd),
+                onPressed: _selected.isEmpty || _busy ? null : _batchSetRemark,
+              ),
+              IconButton(
+                tooltip: s.batchLink,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.link, size: Tokens.iconMd),
+                onPressed: _selected.isEmpty || _busy ? null : _batchAddToLink,
+              ),
+              IconButton(
+                tooltip: s.batchCheck,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.check_circle_outline,
+                  size: Tokens.iconMd,
+                ),
+                onPressed: _selected.isEmpty || _busy ? null : _batchCheck,
+              ),
+              PopupMenuButton<String>(
+                tooltip: s.moreActions,
+                enabled: _selected.isNotEmpty && !_busy,
+                onSelected: (value) {
+                  switch (value) {
+                    case 'merge':
+                      _batchMerge();
+                    case 'copy':
+                      _batchCopy();
+                    case 'split':
+                      _batchSplit();
+                    case 'date':
+                      _batchChangeDate();
+                    case 'copy-book':
+                      _batchTransferToBook(move: false);
+                    case 'move-book':
+                      _batchTransferToBook(move: true);
+                  }
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  if (_selected.length >= 2)
+                    PopupMenuItem<String>(
+                      value: 'merge',
+                      child: Text(s.batchMerge),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'copy',
+                    child: Text(s.batchCopy),
+                  ),
+                  if (_selected.length == 1)
+                    PopupMenuItem<String>(
+                      value: 'split',
+                      child: Text(s.batchSplit),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'date',
+                    child: Text(s.batchChangeDate),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'copy-book',
+                    child: Text(s.copyToBook),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'move-book',
+                    child: Text(s.moveToBook),
+                  ),
+                ],
+              ),
               TextButton.icon(
                 onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
                 style: TextButton.styleFrom(foregroundColor: scheme.error),
@@ -670,30 +1758,201 @@ class _ListPageState extends State<ListPage> {
 
 /// 明细行（明细列表 / 全局搜索共用）：分类圆标 + 三段式文字 + 状态标记。
 ///
-/// 对齐规格 §1.1：
-/// - 第一行：分类名 + 金额（支出红 `-x.xx` / 收入绿 `+x.xx`，等宽数字由 [MoneyText] 保证）；
-/// - 第二行：`HH:mm · 商家（无商家退备注）· 账户名`——[DetailRow] 的副行只有单槽位，
-///   账户名拼在同一行（原版是右对齐单列，组件不改的前提下取此折中）；
+/// 对齐规格 §1.1（v5.2 三段式：圆标 / 主副文本 / 金额与账户）：
+/// - 第一行：分类名；
+/// - 第二行：`HH:mm · 商家（无商家退备注）`；
+/// - 右列：金额（支出红 `-x.xx` / 收入绿 `+x.xx`，等宽数字由 [MoneyText] 保证）+ 账户名；
 /// - 第三行：`#标签`（primary）+ 标记（待报销/已报销/退款/不计入收支）；
 /// - 行尾：周期生成图标、图片张数角标；
 /// - [selectable] 为 true 时行首出现 Checkbox（批量态）；
 /// - [compact] 为 true 时行高降一档（明细页「紧凑」样式；搜索页默认卡片样式不变）。
+/// 批量备注对话框：自持控制器，避免路由退出动画期间使用已 dispose 的控制器。
+class _BatchRemarkDialog extends StatefulWidget {
+  const _BatchRemarkDialog({
+    required this.title,
+    required this.hint,
+    required this.cancel,
+    required this.save,
+  });
+
+  final String title;
+  final String hint;
+  final String cancel;
+  final String save;
+
+  @override
+  State<_BatchRemarkDialog> createState() => _BatchRemarkDialogState();
+}
+
+class _BatchRemarkDialogState extends State<_BatchRemarkDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        decoration: InputDecoration(hintText: widget.hint),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(widget.save),
+        ),
+      ],
+    );
+  }
+}
+
+class _SplitDialog extends StatefulWidget {
+  const _SplitDialog({
+    required this.title,
+    required this.originalCents,
+    required this.partLabel,
+    required this.cancel,
+    required this.save,
+    required this.invalid,
+  });
+
+  final String title;
+  final int originalCents;
+  final String Function(int index) partLabel;
+  final String cancel;
+  final String save;
+  final String invalid;
+
+  @override
+  State<_SplitDialog> createState() => _SplitDialogState();
+}
+
+class _SplitDialogState extends State<_SplitDialog> {
+  late final TextEditingController _a;
+  late final TextEditingController _b;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final half = widget.originalCents ~/ 2;
+    _a = TextEditingController(text: (half / 100).toStringAsFixed(2));
+    _b = TextEditingController(
+      text: ((widget.originalCents - half) / 100).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    _b.dispose();
+    super.dispose();
+  }
+
+  int? _cents(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final parts = text.split('.');
+    if (parts.length > 2) return null;
+    final yuan = int.tryParse(parts[0]);
+    if (yuan == null || yuan < 0) return null;
+    var cent = 0;
+    if (parts.length == 2) {
+      if (parts[1].isEmpty || parts[1].length > 2) return null;
+      final f = int.tryParse(parts[1].padRight(2, '0'));
+      if (f == null) return null;
+      cent = f;
+    }
+    return yuan * 100 + cent;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TextField(
+            controller: _a,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: widget.partLabel(1)),
+            onChanged: (_) => setState(() => _error = null),
+          ),
+          TextField(
+            controller: _b,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: widget.partLabel(2)),
+            onChanged: (_) => setState(() => _error = null),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancel),
+        ),
+        TextButton(
+          onPressed: () {
+            final a = _cents(_a.text);
+            final b = _cents(_b.text);
+            if (a == null ||
+                b == null ||
+                a <= 0 ||
+                b <= 0 ||
+                a + b != widget.originalCents) {
+              setState(() => _error = widget.invalid);
+              return;
+            }
+            Navigator.of(context).pop(<int>[a, b]);
+          },
+          child: Text(widget.save),
+        ),
+      ],
+    );
+  }
+}
+
 class DetailListRow extends StatelessWidget {
   /// 创建明细行。
   const DetailListRow({
     super.key,
     required this.detail,
     this.tagNames = const <String>[],
+    this.styles = const <int, CategoryStyle>{},
     this.selectable = false,
     this.selected = false,
     this.onSelectChanged,
     this.onTap,
     this.onLongPress,
+    this.onComboTap,
     this.compact = false,
   });
 
   /// 明细数据（bridge DTO，金额为分、时间为毫秒 UTC）。
   final DetailDto detail;
+
+  /// 分类样式（F3-04；空 = 按分类名/id 兜底）。
+  final Map<int, CategoryStyle> styles;
 
   /// 标签名（渲染成 `#标签`）。
   final List<String> tagNames;
@@ -713,6 +1972,9 @@ class DetailListRow extends StatelessWidget {
   /// 长按回调（进入批量态）。
   final VoidCallback? onLongPress;
 
+  /// 组合标记点击（查看整组；null = 非组合或批量态）。
+  final VoidCallback? onComboTap;
+
   /// 紧凑行（「明细列表样式 = 紧凑」时为 true；仅影响行高，不影响内容）。
   final bool compact;
 
@@ -726,27 +1988,28 @@ class DetailListRow extends StatelessWidget {
       _ => MoneyKind.neutral,
     };
 
-    // 第二行：时间 · 商家（无商家退备注）· 账户
+    // 第二行：时间 · 商家（无商家退备注）；账户排在金额下方（三段式右列）。
     final meta = <String>[localHhmm(detail.timeMs)];
     if (detail.shopName.isNotEmpty) {
       meta.add(detail.shopName);
     } else if (detail.remark.isNotEmpty) {
       meta.add(detail.remark);
     }
-    if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
 
     // 状态标记（原版 tv_bx / tv_refund / tv_include）
     final marks = <String>[
       if (detail.bxState == 1) s.bxPending,
       if (detail.bxState == 2) s.bxDone,
       if (detail.refundCents > 0) s.markRefund,
+      if (detail.comboGroupId > 0) s.comboAccount,
       if (!detail.includeInBudget) s.markExcludeBudget,
     ];
 
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
+    final style = styles[detail.categoryId.toInt()];
     Widget avatar = CategoryAvatar(
-      icon: categoryIconFor(detail.categoryName),
-      color: Tokens.categoryColor(colorId),
+      icon: style?.icon ?? categoryIconFor(detail.categoryName),
+      color: style?.color ?? Tokens.categoryColor(colorId),
       size: Tokens.avatarMd,
     );
     if (selectable) {
@@ -778,6 +2041,7 @@ class DetailListRow extends StatelessWidget {
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
+      amountMeta: detail.accountName.isEmpty ? null : accountText(detail),
       trailing: _trailing(s, scheme),
       // 原版 img_mask：不计入收支的明细整行置灰（借贷/系统行只靠 onTap=null 不可点）
       enabled: detail.includeInBudget,
@@ -798,6 +2062,22 @@ class DetailListRow extends StatelessWidget {
   /// 行尾附加：周期生成图标 + 图片张数（原版 img_cycle / 图片缩略图）。
   Widget? _trailing(RstarStrings s, ColorScheme scheme) {
     final items = <Widget>[
+      if (onComboTap != null)
+        Tooltip(
+          message: s.comboAccountTitle,
+          child: InkWell(
+            onTap: onComboTap,
+            borderRadius: Tokens.brFull,
+            child: Padding(
+              padding: const EdgeInsets.all(Tokens.s4),
+              child: Icon(
+                Icons.account_tree_outlined,
+                size: Tokens.iconSm,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+        ),
       if (detail.photoCount > 0)
         Tooltip(
           message: s.photoBadge(detail.photoCount),

@@ -301,6 +301,18 @@ pub struct CycleTemplate {
     pub name: String,
     /// 周期单位（[`PERIOD_DAY`]..[`PERIOD_YEAR`]）
     pub period: i32,
+    /// 工作日规则（v7）：0 无 / 1 普通工作日 / 2 法定工作日；只对“每天”有效
+    pub workday: i32,
+    /// 分期计划 id（v7；0/None = 非分期）
+    pub plan_id: Option<i64>,
+    /// 分期期号（v7；从 1 开始）
+    pub plan_seq: i32,
+    /// 分期类型（v7）：0 消费分期 / 1 账单分期
+    pub plan_kind: i32,
+    /// 亲情卡目标余额（分；v7，0 = 非亲情卡）
+    pub family_target_cents: i64,
+    /// 亲情卡补差来源账户（v7；None = 非亲情卡）
+    pub family_from_account_id: Option<i64>,
     /// 生成账单的一级分类（可空 = 未分类）
     pub group_id: Option<i64>,
     /// 生成账单的二级分类（可空）
@@ -335,10 +347,16 @@ pub fn encode_template(t: &CycleTemplate) -> String {
         None => "null".to_string(),
     };
     format!(
-        "{{\"v\":{},\"name\":\"{}\",\"period\":{},\"group_id\":{},\"category_id\":{},\"remark\":{}}}",
+        "{{\"v\":{},\"name\":\"{}\",\"period\":{},\"workday\":{},\"plan_id\":{},\"plan_seq\":{},\"plan_kind\":{},\"family_target\":{},\"family_from\":{},\"group_id\":{},\"category_id\":{},\"remark\":{}}}",
         t.v,
         esc(&t.name),
         t.period,
+        t.workday,
+        opt_i64(t.plan_id),
+        t.plan_seq,
+        t.plan_kind,
+        t.family_target_cents,
+        opt_i64(t.family_from_account_id),
         opt_i64(t.group_id),
         opt_i64(t.category_id),
         remark
@@ -427,10 +445,40 @@ pub fn parse_template(data_json: &str) -> Option<CycleTemplate> {
         "null" => None,
         s => Some(json_unescape(s)),
     };
+    // v7 可选字段：旧 v1 模板没有这些键，必须回落到无工作日/非分期。
+    let workday = json_field(t, "workday")
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0);
+    if !(0..=2).contains(&workday) {
+        return None;
+    }
+    let plan_id = match json_field(t, "plan_id") {
+        Some("null") | None => None,
+        Some(s) => Some(s.parse::<i64>().ok()?),
+    };
+    let plan_seq = json_field(t, "plan_seq")
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0);
+    let plan_kind = json_field(t, "plan_kind")
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0);
+    let family_target_cents = json_field(t, "family_target")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let family_from_account_id = match json_field(t, "family_from") {
+        Some("null") | None => None,
+        Some(s) => Some(s.parse::<i64>().ok()?),
+    };
     Some(CycleTemplate {
         v,
         name: json_unescape(name),
         period,
+        workday,
+        plan_id,
+        plan_seq,
+        plan_kind,
+        family_target_cents,
+        family_from_account_id,
         group_id,
         category_id,
         remark,
@@ -509,6 +557,9 @@ pub struct CycleRunReport {
     pub generated: i64,
     /// 因「导入历史（data_json 不可解析）或金额缺失」被跳过的周期数
     pub skipped_import: i64,
+    /// 带工作日规则、旧引擎无法按本地日历展开而跳过的周期数
+    /// （必须由宿主 `run_cycles_with_schedule` 传入日历后再执行）
+    pub skipped_workday: i64,
 }
 
 /// 单个周期最多补跑的期数上限（防历史大跨度无界循环；超过即停并保持幂等）。
@@ -752,6 +803,12 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
             report.skipped_import += 1;
             continue;
         }
+        // 工作日规则必须按宿主本地日历/法定节假日展开；旧 UTC 引擎只会 +1 天，
+        // 会把周末/调休算错，宁可不跑也不写错账。
+        if tmpl.workday != 0 {
+            report.skipped_workday += 1;
+            continue;
+        }
         let Some(account_id) = c.account_id else {
             report.skipped_import += 1;
             continue;
@@ -850,6 +907,7 @@ mod tests {
                     group_id: Some(1),
                     category_id: None,
                     remark: Some("月租".into()),
+                    ..Default::default()
                 })),
                 cycle_type: CYCLE_TYPE_NORMAL,
                 start_ms: Some(start_next_ms),
@@ -871,6 +929,7 @@ mod tests {
             group_id: Some(3),
             category_id: Some(9),
             remark: Some("备注\n第二行".into()),
+            ..Default::default()
         };
         let json = encode_template(&t);
         assert_eq!(parse_template(&json).as_ref(), Some(&t));

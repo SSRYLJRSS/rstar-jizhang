@@ -1,14 +1,16 @@
-// 全局搜索页（WP-19）：规格 `docs/ui-spec/05-spec-list-search.md` §3 / 原版 26-search。
+// 全局搜索页（WP-19 / UI-05）：规格 `docs/ui-migration-v5/02-page-specs.md` §4.2。
 //
 // 结构：
-//   AppBar  ← [请输入关键字 ______ ✕] ……  漏斗（高级筛选）
-//   提示态  可输入金额、类别、标签、商家和备注 / 点击右上角漏斗可进行高级筛选
-//           + 最近备注 chips（`recent_remarks`，点一下即搜）
+//   AppBar  ← [搜索金额、分类、备注 ______ ✕] ……  漏斗（高级筛选）
+//   提示态  只显示最近搜索 chips（为空时整组隐藏，无教学段落）
 //   结果态  「共 N 笔 · 合计 x.xx」 + 与明细列表同样的行（[DetailListRow]），点击进编辑
+//   空结果  「没有找到相关记录」+ 清除筛选
 //
 // 口径：
 // - 输入 300ms 防抖 → `searchDetailsPage(keyword, filter, limit, offset)`（Rust 侧 SQL，
 //   含金额表达式解析）；滚动到底继续取下一页，合计/命中数始终取全量（RP-33）；
+// - 全量笔数与单一金额合计只读 `SearchPageDto.totalCount/totalAmountCents`，
+//   不累加当前页，也不拆成接口没有的收入/支出/结余三分量；
 // - 金额表达式（`>100` / `=88.5` / `<=50`）原样透传，Dart 不解析；
 // - 高级筛选结果由 [SearchFilterPage] 回传（过滤器 + 账本），本页不造 SQL。
 library;
@@ -28,6 +30,8 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../saved_filter_store.dart';
+import '../search_history_store.dart';
 import 'list_page.dart' show DetailListRow;
 import 'search_filter_page.dart';
 
@@ -38,14 +42,13 @@ const int _searchPageSize = 200;
 const Duration _searchDebounce = Duration(milliseconds: 300);
 
 /// 搜索分页取数（生产走 bridge；测试可注入假实现验证加载/失败/翻页）。
-typedef SearchPageLoader =
-    Future<SearchPageDto> Function(
-      int bookId,
-      String keyword,
-      SearchFilterDto filter,
-      int limit,
-      int offset,
-    );
+typedef SearchPageLoader = Future<SearchPageDto> Function(
+  int bookId,
+  String keyword,
+  SearchFilterDto filter,
+  int limit,
+  int offset,
+);
 
 /// 全局搜索页。
 class SearchPage extends StatefulWidget {
@@ -55,6 +58,8 @@ class SearchPage extends StatefulWidget {
     this.loadPage,
     this.initialInfo,
     this.pageSize = _searchPageSize,
+    this.historyStore,
+    this.savedFilterStore,
   });
 
   /// 分页取数（null = 调用 bridge `searchDetailsPage`）。
@@ -65,6 +70,12 @@ class SearchPage extends StatefulWidget {
 
   /// 单页条数（测试可缩小以避免构造上百行）。
   final int pageSize;
+
+  /// 搜索历史存储（测试可注入；null = config 键）。
+  final SearchHistoryStore? historyStore;
+
+  /// 常用筛选存储（测试可注入；null = config 键）。
+  final SavedFilterStore? savedFilterStore;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -83,8 +94,19 @@ class _SearchPageState extends State<SearchPage> {
   /// 标签 id → 名称（`DetailDto` 只带 tag_ids）。
   Map<int, String> _tagNames = const <int, String>{};
 
-  /// 最近备注（空输入态的 chips，原版为「最近搜索」，v1 无搜索历史表）。
+  /// 最近备注（空输入态的 chips）。
   List<String> _recent = const <String>[];
+
+  /// 搜索历史（F1-07；最近在前，最多 20 条）。
+  List<String> _history = const <String>[];
+
+  /// 常用筛选方案（F1-07）。
+  List<SavedFilter> _savedFilters = const <SavedFilter>[];
+
+  late final SearchHistoryStore _historyStore =
+      widget.historyStore ?? SearchHistoryStore();
+  late final SavedFilterStore _savedFilterStore =
+      widget.savedFilterStore ?? SavedFilterStore();
 
   List<DetailDto> _results = const <DetailDto>[];
 
@@ -131,11 +153,20 @@ class _SearchPageState extends State<SearchPage> {
       final recent = injected == null
           ? await recentRemarks(bookId: info.bookId, limit: 12)
           : const <String>[];
+      // 注入账本的测试不触碰 bridge/config；生产或无注入时读历史。
+      final history = injected == null || widget.historyStore != null
+          ? await _historyStore.load(info.bookId)
+          : const <String>[];
+      final savedFilters = injected == null || widget.savedFilterStore != null
+          ? await _savedFilterStore.load(info.bookId)
+          : const <SavedFilter>[];
       if (!mounted) return;
       setState(() {
         _info = info;
         _tagNames = <int, String>{for (final t in tags) t.id: t.name};
         _recent = recent;
+        _history = history;
+        _savedFilters = savedFilters;
         _query = SearchFilterResult(
           filter: _defaultFilter(),
           bookId: info.bookId,
@@ -183,7 +214,36 @@ class _SearchPageState extends State<SearchPage> {
   /// 立即搜索（键盘搜索键 / 筛选回传）。
   void _submit() {
     _timer?.cancel();
+    _recordHistory();
     _search();
+  }
+
+  /// 记录非空关键词（去重置顶；失败不影响搜索）。
+  Future<void> _recordHistory() async {
+    final info = _info;
+    final text = _controller.text.trim();
+    if (info == null || text.isEmpty) return;
+    if (widget.initialInfo != null && widget.historyStore == null) return;
+    try {
+      final next = await _historyStore.add(info.bookId, text);
+      if (mounted) setState(() => _history = next);
+    } catch (_) {
+      // 历史只是便利功能；写失败不阻断搜索。
+    }
+  }
+
+  /// 清空搜索历史。
+  Future<void> _clearHistory() async {
+    final info = _info;
+    if (info == null) return;
+    if (widget.initialInfo != null && widget.historyStore == null) {
+      setState(() => _history = const <String>[]);
+      return;
+    }
+    try {
+      await _historyStore.clear(info.bookId);
+    } catch (_) {}
+    if (mounted) setState(() => _history = const <String>[]);
   }
 
   /// 执行搜索：关键词为空且无过滤条件时回到提示态。
@@ -320,6 +380,32 @@ class _SearchPageState extends State<SearchPage> {
     _search();
   }
 
+  /// 无结果时的「清除筛选」：关键字与筛选条件一起清空，回到提示态。
+  void _clearAll() {
+    _controller.clear();
+    _timer?.cancel();
+    _seq++;
+    final query = _query;
+    setState(() {
+      if (query != null) {
+        _query = SearchFilterResult(
+          filter: _defaultFilter(),
+          bookId: query.bookId,
+          bookName: query.bookName,
+        );
+      }
+      _results = const <DetailDto>[];
+      _totalCount = 0;
+      _totalCents = 0;
+      _hasMore = false;
+      _loadingMore = false;
+      _loadMoreError = null;
+      _searching = false;
+      _error = null;
+    });
+    _search();
+  }
+
   /// 点「最近备注」chip：填入关键字并立即搜。
   void _useRecent(String text) {
     _controller.text = text;
@@ -334,9 +420,14 @@ class _SearchPageState extends State<SearchPage> {
     if (query == null) return;
     final result = await Navigator.of(context).push<SearchFilterResult>(
       MaterialPageRoute<SearchFilterResult>(
-        builder: (_) => SearchFilterPage(initial: query),
+        builder: (_) => SearchFilterPage(
+          initial: query,
+          savedFilterStore: widget.savedFilterStore,
+        ),
       ),
     );
+    if (!mounted) return;
+    await _reloadSavedFilters();
     if (result == null || !mounted) return;
     if (result.bookId != query.bookId) {
       final tags = await listTags(bookId: result.bookId);
@@ -345,6 +436,60 @@ class _SearchPageState extends State<SearchPage> {
     }
     setState(() => _query = result);
     await _search();
+  }
+
+  /// 重新读取常用筛选（筛选页可能刚保存过方案）。
+  Future<void> _reloadSavedFilters() async {
+    final info = _info;
+    if (info == null) return;
+    if (widget.initialInfo != null && widget.savedFilterStore == null) return;
+    try {
+      final saved = await _savedFilterStore.load(info.bookId);
+      if (mounted) setState(() => _savedFilters = saved);
+    } catch (_) {}
+  }
+
+  /// 应用常用筛选：直接以方案条件重搜（保留当前关键词）。
+  Future<void> _applySavedFilter(SavedFilter saved) async {
+    final query = _query;
+    if (query == null) return;
+    setState(() {
+      _query = SearchFilterResult(
+        filter: saved.filter,
+        bookId: query.bookId,
+        bookName: query.bookName,
+      );
+    });
+    await _search();
+  }
+
+  /// 长按常用筛选：确认后删除。
+  Future<void> _deleteSavedFilter(SavedFilter saved) async {
+    final query = _query;
+    final s = stringsOf(context);
+    if (query == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.savedFilters),
+        content: Text(s.msgDeleteFilterConfirm),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final next = await _savedFilterStore.delete(query.bookId, saved.id);
+      if (mounted) setState(() => _savedFilters = next);
+    } catch (_) {}
   }
 
   /// 点结果行进编辑；返回 true（改过）则重搜。
@@ -418,7 +563,16 @@ class _SearchPageState extends State<SearchPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_results.isEmpty) {
-      return EmptyState(message: s.searchNoResult);
+      return EmptyState(
+        message: s.searchNoResult,
+        action: OutlinedButton(
+          onPressed: _clearAll,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, Tokens.touchTarget),
+          ),
+          child: Text(s.clearFilters),
+        ),
+      );
     }
     return _resultView(s);
   }
@@ -443,41 +597,33 @@ class _SearchPageState extends State<SearchPage> {
     ),
   );
 
-  /// 空输入态：两行提示 + 最近备注 chips（原版 26-search 的提示区位置）。
+  /// 空输入态：常用筛选 + 最近搜索（可清空）+ 常用备注 chips；都为空的整组隐藏。
   Widget _hintView(RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    if (_savedFilters.isEmpty && _history.isEmpty && _recent.isEmpty) {
+      return const SizedBox.expand();
+    }
+    Widget chips(List<String> items) => Wrap(
+      spacing: Tokens.s8,
+      runSpacing: Tokens.s8,
+      children: <Widget>[
+        for (final text in items)
+          PillChip(label: text, selected: false, onTap: () => _useRecent(text)),
+      ],
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
-        // 原版 26-search：提示区距顶栏约 120dp（617px / 2.75）
-        Tokens.s32 * 3 + Tokens.s24,
+        Tokens.s16,
         Tokens.s16,
         Tokens.s32,
       ),
       children: <Widget>[
-        Text(
-          s.searchTip,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            fontSize: Tokens.fontTitle,
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: Tokens.s12),
-        Text(
-          s.searchTipFilter,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        if (_recent.isNotEmpty) ...<Widget>[
+        if (_savedFilters.isNotEmpty) ...<Widget>[
           SectionHeader(
-            s.recentRemarkTitle,
+            s.savedFilters,
             padding: const EdgeInsets.fromLTRB(
               Tokens.s4,
-              Tokens.s32,
+              Tokens.s8,
               Tokens.s4,
               Tokens.s8,
             ),
@@ -486,14 +632,43 @@ class _SearchPageState extends State<SearchPage> {
             spacing: Tokens.s8,
             runSpacing: Tokens.s8,
             children: <Widget>[
-              for (final remark in _recent)
+              for (final saved in _savedFilters)
                 PillChip(
-                  label: remark,
+                  label: saved.name,
                   selected: false,
-                  onTap: () => _useRecent(remark),
+                  onTap: () => _applySavedFilter(saved),
+                  onLongPress: () => _deleteSavedFilter(saved),
                 ),
             ],
           ),
+        ],
+        if (_history.isNotEmpty) ...<Widget>[
+          SectionHeader(
+            s.searchHistoryTitle,
+            trailing: TextButton(
+              onPressed: _clearHistory,
+              child: Text(s.clear),
+            ),
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s8,
+              Tokens.s4,
+              Tokens.s8,
+            ),
+          ),
+          chips(_history),
+        ],
+        if (_recent.isNotEmpty) ...<Widget>[
+          SectionHeader(
+            s.recentRemarkTitle,
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s4,
+              Tokens.s8,
+            ),
+          ),
+          chips(_recent),
         ],
       ],
     );
@@ -519,14 +694,24 @@ class _SearchPageState extends State<SearchPage> {
           ),
           child: Row(
             children: <Widget>[
-              Text(
-                '${s.searchResultSummary(_totalCount)} · ${s.totalLabel} ',
-                style: TextStyle(
-                  fontSize: Tokens.fontLabel,
-                  color: scheme.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  '${s.searchResultSummary(_totalCount)} · ${s.totalLabel} ',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-              MoneyText(_totalCents, size: MoneySize.label),
+              const SizedBox(width: Tokens.s4),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: MoneyText(_totalCents, size: MoneySize.label),
+                ),
+              ),
             ],
           ),
         ),
@@ -563,10 +748,7 @@ class _SearchPageState extends State<SearchPage> {
           Padding(
             padding: const EdgeInsets.all(Tokens.s8),
             child: Center(
-              child: TextButton(
-                onPressed: _loadNextPage,
-                child: Text(s.retry),
-              ),
+              child: TextButton(onPressed: _loadNextPage, child: Text(s.retry)),
             ),
           ),
       ],

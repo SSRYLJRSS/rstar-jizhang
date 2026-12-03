@@ -101,7 +101,7 @@ pub struct RawRelation {
 }
 
 /// 从默认 DBI 读出的全部内容（数据 + 关系 + 未识别 key 计数）。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct RawDump {
     /// 数据记录（按 (entity, id) 去重，保留首次出现）
     pub records: Vec<RawRecord>,

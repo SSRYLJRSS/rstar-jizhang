@@ -11,6 +11,16 @@
 #[cfg(feature = "host-import")]
 pub mod flatbuf_decode;
 #[cfg(feature = "host-import")]
+pub mod legacy_key;
+#[cfg(feature = "host-import")]
 pub mod lmdb_reader;
 #[cfg(feature = "host-import")]
 pub mod migrate;
+#[cfg(feature = "host-import")]
+pub mod pipeline;
+#[cfg(feature = "host-import")]
+pub mod session;
+#[cfg(feature = "host-import")]
+pub mod source_package;
+#[cfg(all(test, feature = "host-import"))]
+mod test_fixture;

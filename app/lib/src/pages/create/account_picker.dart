@@ -1,8 +1,10 @@
-// 账户选择器 Sheet（WP-18）：顶部「单选 / 组合」段控 + 按账户类型分组（组头可折叠 + 组内合计）。
+// 账户选择器 Sheet（WP-18 / F1-03）：顶部「单选 / 组合」段控 + 按账户类型分组
+// （组头可折叠 + 组内合计）。
 //
 // 形态（§04 §3.9 / §A3「选择器 Sheet」）：
 // - 顶栏 `← 账户 🔍 ⊕ ⋮`（搜索/新建/更多本轮占位，TODO WP-22 账户管理）；
-// - 段控：组合账户需多账户付款，bridge 尚无入参（§04 §5「缺组合账户」），本轮只展示不可用；
+// - 段控：组合账户由调用方传入 `allowCombo` 开放；选择后返回
+//   [AccountPick.combo]，总额与分片金额在 [ComboAccountSheet] 里录入；
 // - 分组：组头 = 类型名 + 组内余额合计 + 折叠箭头；行 = 图标 + 名称 + 余额。
 library;
 
@@ -26,29 +28,55 @@ IconData accountKindIcon(int kind) => switch (kind) {
   _ => Icons.request_quote_outlined, // 借款负债
 };
 
+/// 账户选择结果：单选账户，或用户请求切换到组合账户（F1-03）。
+class AccountPick {
+  const AccountPick.single(AccountDto this.account) : combo = false;
+
+  const AccountPick.combo() : account = null, combo = true;
+
+  /// 单选结果（combo = false 时非空）。
+  final AccountDto? account;
+
+  /// 用户点了「组合」。
+  final bool combo;
+}
+
 /// 账户选择器：`AccountPickerSheet.show(context: ..., accounts: ..., ...)`。
 abstract final class AccountPickerSheet {
-  /// 打开账户选择器，返回选中的账户（取消返回 null）。
-  static Future<AccountDto?> show({
+  /// 打开账户选择器（取消返回 null）。
+  ///
+  /// [allowCombo] = true 时「组合」段控可用：点选后立即返回
+  /// [AccountPick.combo]，由调用方打开分账户金额编辑器（本 Sheet 不持有总额）。
+  static Future<AccountPick?> show({
     required BuildContext context,
     required List<AccountDto> accounts,
     required int selectedId,
     required String title,
+    bool allowCombo = false,
   }) {
-    return PickerSheet.show<AccountDto>(
+    return PickerSheet.show<AccountPick>(
       context: context,
       title: title,
-      child: _AccountPickerBody(accounts: accounts, selectedId: selectedId),
+      child: _AccountPickerBody(
+        accounts: accounts,
+        selectedId: selectedId,
+        allowCombo: allowCombo,
+      ),
     );
   }
 }
 
 /// 段控 + 分组账户列表。
 class _AccountPickerBody extends StatefulWidget {
-  const _AccountPickerBody({required this.accounts, required this.selectedId});
+  const _AccountPickerBody({
+    required this.accounts,
+    required this.selectedId,
+    required this.allowCombo,
+  });
 
   final List<AccountDto> accounts;
   final int selectedId;
+  final bool allowCombo;
 
   @override
   State<_AccountPickerBody> createState() => _AccountPickerBodyState();
@@ -76,7 +104,7 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 单选 / 组合段控（组合账户本轮不可用，见文件头说明）
+        // 单选 / 组合段控（组合是否可用由调用方决定）
         Padding(
           padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
           child: Center(
@@ -87,12 +115,14 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
                 ButtonSegment<bool>(
                   value: true,
                   label: Text(s.comboAccount),
-                  enabled: false, // TODO(WP-19+)：组合账户需 bridge 多账户付款入参
+                  enabled: widget.allowCombo,
                 ),
               ],
               selected: const <bool>{false},
-              onSelectionChanged: (_) {
-                // 占位：组合账户未接入（段控 disabled，正常不会回调）
+              onSelectionChanged: (Set<bool> selection) {
+                if (selection.contains(true)) {
+                  Navigator.of(context).pop(const AccountPick.combo());
+                }
               },
             ),
           ),
@@ -188,7 +218,7 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
             Material(
               type: MaterialType.transparency,
               child: InkWell(
-                onTap: () => Navigator.of(context).pop(a),
+                onTap: () => Navigator.of(context).pop(AccountPick.single(a)),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     minHeight: Tokens.rowHeight,

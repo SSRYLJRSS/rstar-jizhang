@@ -1,9 +1,9 @@
-// 分类圆标（WP-16）：柔性双色渐变底 + 单色线性图标。
+// 分类圆标（WP-16 / v5.2）：同色浅底 + 单色线性图标。
 //
-// 口径（§A3 原版实测 + §B2 新语言）：
+// 口径（ui-migration-v5/01-target-design.md §3.2，ADR-0037 决策 1）：
 // - 尺寸三档：24 / 40 / 48dp，图标占底 60%（40dp 底 → 24dp 图标）；
-// - 形状两档：连续圆角方标（12dp，默认，苹果风）/ 全圆（原版风）；
-// - 底色 = 该分类色 16% → 10% 的柔和渐变，图标用分类色原色。
+// - 形状：**正圆**为默认（无渐变、无投影）；方标只保留给历史 gallery 演示；
+// - 底色 = 该分类色 16%（浅色）/ 10%（深色）单色，图标用分类色原色。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -12,10 +12,10 @@ import '../tokens.dart';
 
 /// 圆标形状。
 enum AvatarShape {
-  /// 连续圆角方标（12dp），默认（§B2「圆角 12dp 方标」）。
+  /// 连续圆角方标（12dp）——历史形态，仅兼容旧调用方。
   squircle,
 
-  /// 全圆底色（原版风）。
+  /// 正圆底色（v5.2 默认）。
   circle,
 }
 
@@ -25,7 +25,7 @@ enum AvatarShape {
 /// - [color]：分类数据色（圆标底色与图标同源）；
 /// - [size]：直径，默认 40dp（三档见 [Tokens.avatarSm] / [Tokens.avatarMd] /
 ///   [Tokens.avatarLg]）；
-/// - [shape]：方标 / 圆底；
+/// - [shape]：默认正圆；
 /// - [iconSize]：覆盖图标尺寸（默认 `size × 0.6`）。
 class CategoryAvatar extends StatelessWidget {
   /// 创建分类圆标。
@@ -34,7 +34,7 @@ class CategoryAvatar extends StatelessWidget {
     required this.icon,
     required this.color,
     this.size = Tokens.avatarMd,
-    this.shape = AvatarShape.squircle,
+    this.shape = AvatarShape.circle,
     this.iconSize,
   });
 
@@ -55,22 +55,22 @@ class CategoryAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // v5.2：浅色 16%、深色 10% 的单色浅底；不再用渐变，也不投影。
+    final backgroundAlpha = Tokens.isDark(context)
+        ? Tokens.alphaSoft
+        : Tokens.alphaMedium;
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(
-          shape == AvatarShape.circle ? Tokens.rFull : Tokens.avatarRadius,
-        ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            color.withValues(alpha: Tokens.alphaMedium),
-            color.withValues(alpha: Tokens.alphaSoft),
-          ],
-        ),
+        shape: shape == AvatarShape.circle
+            ? BoxShape.circle
+            : BoxShape.rectangle,
+        borderRadius: shape == AvatarShape.circle
+            ? null
+            : BorderRadius.circular(Tokens.avatarRadius),
+        color: color.withValues(alpha: backgroundAlpha),
       ),
       child: Icon(
         icon,

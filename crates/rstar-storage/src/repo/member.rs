@@ -16,6 +16,8 @@ pub struct Member {
     pub name: String,
     /// 是否默认成员（自己）
     pub is_default: bool,
+    /// 头像相对路径（v7）
+    pub avatar_path: Option<String>,
     /// 软删标记
     pub deleted: bool,
 }
@@ -50,6 +52,7 @@ impl<'a> MemberRepo<'a> {
             book_id: row.get("book_id")?,
             name: row.get("name")?,
             is_default: row.get("is_default")?,
+            avatar_path: row.get("avatar_path")?,
             deleted: row.get("deleted")?,
         })
     }
@@ -76,8 +79,9 @@ impl<'a> MemberRepo<'a> {
             )?;
         }
         tx.execute(
-            "INSERT INTO members(book_id, name, is_default, deleted) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![m.book_id, m.name, m.is_default, m.deleted],
+            "INSERT INTO members(book_id, name, is_default, avatar_path, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![m.book_id, m.name, m.is_default, m.avatar_path, m.deleted],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -97,9 +101,16 @@ impl<'a> MemberRepo<'a> {
             )?;
         }
         let n = tx.execute(
-            "UPDATE members SET book_id = ?1, name = ?2, is_default = ?3, deleted = ?4
-             WHERE id = ?5",
-            rusqlite::params![m.book_id, m.name, m.is_default, m.deleted, m.id],
+            "UPDATE members SET book_id = ?1, name = ?2, is_default = ?3,
+             avatar_path = ?4, deleted = ?5 WHERE id = ?6",
+            rusqlite::params![
+                m.book_id,
+                m.name,
+                m.is_default,
+                m.avatar_path,
+                m.deleted,
+                m.id
+            ],
         )?;
         if n == 0 {
             return Err(not_found(m.id, "members"));

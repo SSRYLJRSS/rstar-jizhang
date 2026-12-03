@@ -12,6 +12,9 @@ rstar-core.workspace = true
 rusqlite.workspace = true
 # WP-10a CSV 导入失败/余额重算失败记日志（workspace 内已有同版本依赖，无新生态引入）
 log = "0.4"
+# B1：便携 .rstar（WinZip AES-256 ZIP + 流式 SHA-256），见 ADR-0039 批准记录
+zip.workspace = true
+sha2.workspace = true
 
 # WP-02 ObjectBox 导入器：仅 PC/宿主构建启用（ADR-0010）
 heed = { workspace = true, optional = true }

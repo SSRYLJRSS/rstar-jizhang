@@ -322,6 +322,32 @@ pub fn restore_snapshot_with<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
+    restore_snapshot_with_safety(
+        slot,
+        db_path,
+        backup_roots,
+        candidate,
+        safety_dir,
+        now_ms,
+        reopen,
+    )
+    .map(|_| ())
+}
+
+/// 同 [`restore_snapshot_with`]，额外返回恢复前安全副本路径（I2 发布需要
+/// 在结果里告知用户副本位置）。
+pub fn restore_snapshot_with_safety<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    backup_roots: &[PathBuf],
+    candidate: &Path,
+    safety_dir: &Path,
+    now_ms: i64,
+    reopen: F,
+) -> Result<PathBuf, StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
     let candidate = ensure_inside_roots(backup_roots, candidate)?;
     validate_snapshot(&candidate)?;
     if slot.is_none() {
@@ -389,7 +415,7 @@ where
             }
             *slot = Some(conn);
             let _ = std::fs::remove_file(&rollback);
-            Ok(())
+            Ok(safety)
         }
         Err(e) => {
             rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
@@ -1056,5 +1082,87 @@ mod tests {
         assert!(legacy.legacy);
         assert!(!info.legacy);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R1b 审 B11 反例：可导出快照（也是云上传候选）不应携带云凭据。
+    ///
+    /// 现状（锁定反例）：`create_snapshot` 走整库 `VACUUM INTO`，`configs` 中的
+    /// `alipan_*` 凭据原样进入便携副本。修复属备份格式卡，本用例先固定行为。
+    #[test]
+    #[ignore = "R1b B11 反例：可导出快照整库复制，包含云凭据"]
+    fn r1b_b11_snapshot_excludes_cloud_credentials() {
+        let conn = seeded_conn();
+        ConfigRepo::new(&conn)
+            .set("alipan_access_token", "SENTINEL_R1B11")
+            .unwrap();
+        let dir = temp_dir("r1b11_portable");
+        let info = create_snapshot(&conn, &dir, 1_764_000_000_000, "t").unwrap();
+        let snap = Connection::open(&info.path).unwrap();
+        let leaked: Option<String> = snap
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'alipan_access_token'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let source_kept = ConfigRepo::new(&conn).get("alipan_access_token").unwrap();
+        let mut leaked_msgs = Vec::new();
+        if leaked.is_some() {
+            leaked_msgs.push("便携快照仍含 alipan_access_token".to_string());
+        }
+        if source_kept.as_deref() != Some("SENTINEL_R1B11") {
+            leaked_msgs.push(format!("源会话凭据被改动：{source_kept:?}"));
+        }
+        drop(snap);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(leaked_msgs.is_empty(), "B11 快照外发反例：{leaked_msgs:#?}");
+    }
+
+    /// R1b 审 B11 反例：恢复便携快照不应采纳其中的外来授权。
+    #[test]
+    #[ignore = "R1b B11 反例：恢复快照会用外来云凭据覆盖当前会话"]
+    fn r1b_b11_restore_does_not_adopt_foreign_credentials() {
+        let src_dir = temp_dir("r1b11_src");
+        let src_path = src_dir.join("ledger.db");
+        let src = crate::open(&src_path).unwrap();
+        seed::seed_default_data(&src).unwrap();
+        ConfigRepo::new(&src)
+            .set("alipan_refresh_token", "FOREIGN_R1B11")
+            .unwrap();
+        let bak_dir = src_dir.join("backups");
+        std::fs::create_dir_all(&bak_dir).unwrap();
+        let info = create_snapshot(&src, &bak_dir, 1_764_000_000_000, "t").unwrap();
+        drop(src);
+
+        let dst_dir = temp_dir("r1b11_dst");
+        let dst_path = dst_dir.join("ledger.db");
+        let dst = crate::open(&dst_path).unwrap();
+        seed::seed_default_data(&dst).unwrap();
+        ConfigRepo::new(&dst)
+            .set("alipan_refresh_token", "LOCAL_R1B11")
+            .unwrap();
+        let safety_dir = dst_dir.join("safety");
+        std::fs::create_dir_all(&safety_dir).unwrap();
+        let mut slot = Some(dst);
+        restore_snapshot_with(
+            &mut slot,
+            &dst_path,
+            &[bak_dir],
+            &info.path,
+            &safety_dir,
+            1_764_000_001_000,
+            crate::open,
+        )
+        .unwrap();
+        let token = ConfigRepo::new(slot.as_ref().unwrap())
+            .get("alipan_refresh_token")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&src_dir);
+        let _ = std::fs::remove_dir_all(&dst_dir);
+        assert_ne!(
+            token.as_deref(),
+            Some("FOREIGN_R1B11"),
+            "B11 恢复反例：当前会话被外来云授权覆盖"
+        );
     }
 }

@@ -10,7 +10,7 @@ use crate::seed;
 use crate::StorageError;
 
 /// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 7;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -51,6 +51,89 @@ fn migrations() -> Vec<String> {
         // `due_date_ms` 可空 = 无还款日。
         "ALTER TABLE details ADD COLUMN paid INTEGER;\n\
          ALTER TABLE details ADD COLUMN due_date_ms INTEGER;"
+            .to_string(),
+        // v4（ADR-0039 D1/D4）：旧 type=3 借贷方向与双边金额。
+        // 两列均可空：历史行不回填、不重写金额；NULL = 方向未知/无双端金额，
+        // 由 S2 预检而不是按 0 或分类名猜测。SQLite 的 ADD COLUMN 支持 CHECK，
+        // 历史行（NULL）自动满足约束。
+        "ALTER TABLE details ADD COLUMN loan_role TEXT
+             CHECK (loan_role IS NULL OR loan_role IN
+                    ('borrow_in', 'collect', 'lend_out', 'repay'));\n\
+         ALTER TABLE details ADD COLUMN target_amount_cents INTEGER;\n\
+         CREATE INDEX idx_details_loan_role ON details(loan_role)
+             WHERE loan_role IS NOT NULL;"
+            .to_string(),
+        // v5（ADR-0045）：优惠/手续费/组合账户承载列。
+        // 全部可空或带默认值，历史行不重写；组合组 id = 组合首行明细 id。
+        "ALTER TABLE details ADD COLUMN preferential_cents INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE details ADD COLUMN fee_cents INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE details ADD COLUMN fee_included INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE details ADD COLUMN combo_group_id INTEGER;\n\
+         CREATE INDEX idx_details_combo_group ON details(combo_group_id)
+             WHERE combo_group_id IS NOT NULL;\n\
+         CREATE INDEX idx_details_refund_children ON details(cycle_id)
+             WHERE from_src = 5;"
+            .to_string(),
+        // v6（ADR-0047）：只加不删。关联/对账/预算转移/年费/标签颜色/地址/照片。
+        // 历史行全部走默认值，不重写金额与关系。
+        "CREATE TABLE detail_links (
+             id       INTEGER PRIMARY KEY,
+             book_id  INTEGER NOT NULL REFERENCES books(id),
+             name     TEXT    NOT NULL,
+             deleted  INTEGER NOT NULL DEFAULT 0
+         );\n\
+         ALTER TABLE details ADD COLUMN link_id INTEGER REFERENCES detail_links(id);\n\
+         ALTER TABLE details ADD COLUMN checked INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE details ADD COLUMN address TEXT;\n\
+         CREATE INDEX idx_details_link ON details(link_id)
+             WHERE link_id IS NOT NULL;\n\
+         ALTER TABLE accounts ADD COLUMN checked INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE budget_items ADD COLUMN transfer_amount_cents INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE tags ADD COLUMN color TEXT;\n\
+         ALTER TABLE shops ADD COLUMN address TEXT;\n\
+         CREATE TABLE credit_fees (
+             id          INTEGER PRIMARY KEY,
+             account_id  INTEGER NOT NULL REFERENCES accounts(id),
+             type        INTEGER NOT NULL DEFAULT 0,
+             value_count INTEGER NOT NULL DEFAULT 0,
+             value_cents INTEGER NOT NULL DEFAULT 0,
+             start_ms    INTEGER,
+             deleted     INTEGER NOT NULL DEFAULT 0
+         );\n\
+         CREATE UNIQUE INDEX idx_credit_fees_account ON credit_fees(account_id)
+             WHERE deleted = 0;"
+            .to_string(),
+        // v7（ADR-0048）：只加不删。预算范围/拆分合并/组合组名/导入批次/共享额度/头像。
+        // 自引用关系只存 id，不加 FK：导入器逐条 INSERT OR REPLACE，加 FK 会因父/子
+        // 顺序失败；回收站与 purge 由应用层守卫。
+        "ALTER TABLE budget_items ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE budget_items ADD COLUMN scope_json TEXT;\n\
+         ALTER TABLE budget_items ADD COLUMN period_num INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE details ADD COLUMN split_parent_id INTEGER;\n\
+         ALTER TABLE details ADD COLUMN merged_into_id INTEGER;\n\
+         ALTER TABLE details ADD COLUMN combo_name TEXT;\n\
+         ALTER TABLE details ADD COLUMN import_batch_id INTEGER;\n\
+         CREATE INDEX idx_details_split_parent ON details(split_parent_id)\n\
+             WHERE split_parent_id IS NOT NULL;\n\
+         CREATE INDEX idx_details_merged_into ON details(merged_into_id)\n\
+             WHERE merged_into_id IS NOT NULL;\n\
+         CREATE INDEX idx_details_import_batch ON details(import_batch_id)\n\
+             WHERE import_batch_id IS NOT NULL;\n\
+         ALTER TABLE accounts ADD COLUMN shared_limit_group TEXT;\n\
+         ALTER TABLE accounts ADD COLUMN billing_day_mode INTEGER NOT NULL DEFAULT 0;\n\
+         ALTER TABLE members ADD COLUMN avatar_path TEXT;\n\
+         CREATE TABLE import_batches (\n\
+             id          INTEGER PRIMARY KEY,\n\
+             book_id     INTEGER NOT NULL REFERENCES books(id),\n\
+             source      TEXT    NOT NULL DEFAULT '',\n\
+             file_name   TEXT    NOT NULL DEFAULT '',\n\
+             created_ms  INTEGER NOT NULL DEFAULT 0,\n\
+             total       INTEGER NOT NULL DEFAULT 0,\n\
+             imported    INTEGER NOT NULL DEFAULT 0,\n\
+             skipped     INTEGER NOT NULL DEFAULT 0,\n\
+             status      INTEGER NOT NULL DEFAULT 0,\n\
+             deleted     INTEGER NOT NULL DEFAULT 0\n\
+         );"
             .to_string(),
     ]
 }
@@ -184,7 +267,19 @@ mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 3);
+        // 历史断言：本用例写于 SCHEMA_VERSION == 3 时代，用于锁定 v1→v2 的期初
+        // 回填；现在链尾是 v7（只加可空列/默认列/新表）。这里用 v3 列仍存在保留
+        // “至少升到 v3”的含义，再用当前版本断言锁定链尾。
+        assert_eq!(SCHEMA_VERSION, 7);
+        let v3_cols: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('details')
+                 WHERE name IN ('paid', 'due_date_ms')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v3_cols, 2, "v3 的 paid/due_date_ms 必须仍在");
 
         let (opening, balance): (i64, i64) = conn
             .query_row(
@@ -259,5 +354,511 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    // ---------- S1：v4（ADR-0039 D1/D4）迁移链 ----------
+
+    /// 合成 v1 数据：两个账户、支出/收入/转账/软删/不计收支、标签与成员关系。
+    /// 金额与关系都是合成值；用于验证迁移前后行数、余额与关系不丢。
+    fn seed_v1(conn: &Connection) {
+        conn.execute(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO books(id, name) VALUES (1, 'b')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO accounts(id, book_id, name, balance_cents)
+             VALUES (1, 1, 'cash', 45000), (2, 1, 'bank', 10000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tag_groups(id, book_id, name) VALUES (1, 1, 'g')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tags(id, book_id, group_id, name) VALUES (1, 1, 1, 't')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO members(id, book_id, name) VALUES (1, 1, 'm')",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 1, 0, 1000, 5000, 1),
+                        (2, 1, 1, 1000, 2000, 1),
+                        (3, 1, 2, 1000, 3000, 1);
+             UPDATE details SET target_account_id = 2 WHERE id = 3;
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id, deleted)
+                 VALUES (4, 1, 0, 1000, 700, 1, 1);
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id, not_include)
+                 VALUES (5, 1, 0, 1000, 400, 1, 1);
+             INSERT INTO detail_tags(detail_id, tag_id) VALUES (1, 1);
+             INSERT INTO detail_members(detail_id, member_id, amount_cents) VALUES (1, 1, 1000);",
+        )
+        .unwrap();
+    }
+
+    /// 造一个指定历史版本的合成库；v2 起显式写期初，v3 起带 paid/due。
+    fn make_db(version: i32) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        if version >= 2 {
+            conn.execute_batch(
+                "ALTER TABLE accounts ADD COLUMN opening_balance_cents INTEGER NOT NULL DEFAULT 0;",
+            )
+            .unwrap();
+        }
+        if version >= 3 {
+            conn.execute_batch(
+                "ALTER TABLE details ADD COLUMN paid INTEGER;
+                 ALTER TABLE details ADD COLUMN due_date_ms INTEGER;",
+            )
+            .unwrap();
+        }
+        seed_v1(&conn);
+        if version >= 2 {
+            conn.execute_batch(
+                "UPDATE accounts SET opening_balance_cents = 51000 WHERE id = 1;
+                 UPDATE accounts SET opening_balance_cents = 7000 WHERE id = 2;",
+            )
+            .unwrap();
+        }
+        if version >= 3 {
+            conn.execute(
+                "UPDATE details SET paid = 0, due_date_ms = 123 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        }
+        conn.pragma_update(None, "user_version", version).unwrap();
+        conn
+    }
+
+    fn detail_columns(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM pragma_table_info('details')")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// v1/v2/v3 各一个非空合成库升到 v4：行数、金额、期初、软删/不计收支、
+    /// 标签/成员关系、v3 列全部保留；新列历史行为 NULL。
+    #[test]
+    fn v1_v2_v3_to_v4_preserves_synthetic_data() {
+        for from in [1, 2, 3] {
+            let conn = make_db(from);
+            let before: (i64, i64, i64) = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0),
+                            COALESCE(SUM(deleted), 0) FROM details",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(before, (5, 11_100, 1), "v{from} 前置数据");
+
+            migrate(&conn).unwrap();
+            assert_eq!(current_version(&conn).unwrap(), 7, "v{from} → v7");
+
+            let cols = detail_columns(&conn);
+            for c in [
+                "loan_role",
+                "target_amount_cents",
+                "preferential_cents",
+                "fee_cents",
+                "fee_included",
+                "combo_group_id",
+            ] {
+                assert!(cols.iter().any(|x| x == c), "v{from} 升 v5 缺列 {c}");
+            }
+
+            let after: (i64, i64, i64, i64) = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0),
+                            COALESCE(SUM(deleted), 0), COALESCE(SUM(not_include), 0)
+                     FROM details",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(after, (5, 11_100, 1, 1), "v{from} 行/金额/标志保留");
+
+            let (o1, b1, o2, b2): (i64, i64, i64, i64) = conn
+                .query_row(
+                    "SELECT
+                        (SELECT opening_balance_cents FROM accounts WHERE id = 1),
+                        (SELECT balance_cents FROM accounts WHERE id = 1),
+                        (SELECT opening_balance_cents FROM accounts WHERE id = 2),
+                        (SELECT balance_cents FROM accounts WHERE id = 2)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!((o1, b1), (51_000, 45_000), "v{from} 账户 1 期初/余额");
+            assert_eq!((o2, b2), (7_000, 10_000), "v{from} 账户 2 期初/余额");
+
+            let (tags, members): (i64, i64) = conn
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM detail_tags),
+                            (SELECT COUNT(*) FROM detail_members)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((tags, members), (1, 1), "v{from} 关系保留");
+
+            let (paid, due): (Option<bool>, Option<i64>) = conn
+                .query_row(
+                    "SELECT paid, due_date_ms FROM details WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            if from >= 3 {
+                assert_eq!((paid, due), (Some(false), Some(123)), "v3 列保留");
+            } else {
+                assert_eq!((paid, due), (None, None), "历史行 v3 列为 NULL");
+            }
+
+            let (lr, ta): (Option<String>, Option<i64>) = conn
+                .query_row(
+                    "SELECT loan_role, target_amount_cents FROM details WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((lr, ta), (None, None), "历史行 v4 列不回填");
+
+            let integrity: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(integrity, "ok", "v{from} integrity_check");
+            let fk_bad: i64 = conn
+                .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(fk_bad, 0, "v{from} foreign_key_check 空");
+        }
+    }
+
+    /// v5 → v6：只加不删。历史明细/账户/标签/商家/预算行保留，新列走默认值；
+    /// 新增表与部分唯一索引可用。
+    #[test]
+    fn v5_to_v6_is_additive_and_preserves_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        let migrations = migrations();
+        for sql in &migrations[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name, balance_cents)
+                 VALUES (1, 1, 'a', 1234);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1000, 500, 1);
+             INSERT INTO tags(book_id, name) VALUES (1, 't');
+             INSERT INTO shops(book_id, name) VALUES (1, 's');
+             INSERT INTO budget_items(book_id, name) VALUES (1, 'bi');",
+        )
+        .unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 5, "前置 v5");
+
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 7);
+
+        let (checked, link_id, address): (i64, Option<i64>, Option<String>) = conn
+            .query_row(
+                "SELECT checked, link_id, address FROM details WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (checked, link_id, address),
+            (0, None, None),
+            "明细历史行默认值"
+        );
+
+        let (amount, checked): (i64, i64) = conn
+            .query_row(
+                "SELECT balance_cents, checked FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (amount, checked),
+            (1234, 0),
+            "账户余额保留且 checked 默认 0"
+        );
+
+        let color: Option<String> = conn
+            .query_row("SELECT color FROM tags WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(color, None);
+        let shop_addr: Option<String> = conn
+            .query_row("SELECT address FROM shops WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shop_addr, None);
+        let transfer: i64 = conn
+            .query_row(
+                "SELECT transfer_amount_cents FROM budget_items WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(transfer, 0);
+
+        // 关联：可建链接并把明细挂进去，明细金额不变。
+        conn.execute(
+            "INSERT INTO detail_links(id, book_id, name) VALUES (1, 1, '关联')",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE details SET link_id = 1 WHERE id = 1", [])
+            .unwrap();
+        let amount: i64 = conn
+            .query_row("SELECT amount_cents FROM details WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(amount, 500);
+
+        // 年费：每账户最多一条未删记录；软删后可再建。
+        conn.execute(
+            "INSERT INTO credit_fees(account_id, type, value_count)
+             VALUES (1, 0, 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO credit_fees(account_id, type, value_count) VALUES (1, 0, 2)",
+                [],
+            )
+            .is_err());
+        conn.execute(
+            "UPDATE credit_fees SET deleted = 1 WHERE account_id = 1",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO credit_fees(account_id, type, value_count)
+             VALUES (1, 1, 2)",
+            [],
+        )
+        .unwrap();
+    }
+
+    /// v6 → v7：只加不删。历史明细/账户/成员/预算行保留，新列默认值；
+    /// budget_items 的 sort 列真正可排序，导入批次表可用。
+    #[test]
+    fn v6_to_v7_is_additive_and_preserves_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        let migrations = migrations();
+        for sql in &migrations[..6] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name, balance_cents, opening_balance_cents)
+                 VALUES (1, 1, 'a', 1234, 1000);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1000, 500, 1);
+             INSERT INTO members(book_id, name) VALUES (1, 'm');
+             INSERT INTO budget_groups(book_id, name) VALUES (1, 'g');
+             INSERT INTO budget_items(book_id, group_id, name, amount_cents)
+                 VALUES (1, 1, 'z', 300), (1, 1, 'a', 100);",
+        )
+        .unwrap();
+        let before: (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(before, (1, 500));
+
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 7);
+
+        let (balance, opening): (i64, i64) = conn
+            .query_row(
+                "SELECT balance_cents, opening_balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((balance, opening), (1234, 1000), "账户余额/期初保留");
+
+        let (split, merged, combo, batch): (Option<i64>, Option<i64>, Option<String>, Option<i64>) =
+            conn.query_row(
+                "SELECT split_parent_id, merged_into_id, combo_name, import_batch_id
+                 FROM details WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((split, merged, combo, batch), (None, None, None, None));
+
+        let (shared, billing): (Option<String>, i64) = conn
+            .query_row(
+                "SELECT shared_limit_group, billing_day_mode FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((shared.as_deref(), billing), (None, 0));
+
+        let avatar: Option<String> = conn
+            .query_row("SELECT avatar_path FROM members WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(avatar, None);
+
+        // 新列默认 0；按 sort 排序不再报错（v6 里该查询会因列不存在失败）。
+        let items = crate::repo::budget::BudgetRepo::new(&conn)
+            .list_items_by_book(1)
+            .unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| i.sort == 0 && i.scope_json.is_none()));
+
+        conn.execute(
+            "INSERT INTO import_batches(book_id, source, file_name, total, imported)
+             VALUES (1, 'csv', 'x.csv', 2, 1)",
+            [],
+        )
+        .unwrap();
+        let (total, imported): (i64, i64) = conn
+            .query_row(
+                "SELECT total, imported FROM import_batches WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((total, imported), (2, 1));
+
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let fk_bad: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(fk_bad, 0);
+    }
+
+    /// 新列的约束与部分索引：非法角色被 CHECK 拒绝，NULL/显式 0 允许。
+    #[test]
+    fn v4_loan_columns_accept_documented_values() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO books(id, name) VALUES (1, 'b')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, time_ms, amount_cents)
+             VALUES (1, 3, 1000, 500)",
+            [],
+        )
+        .unwrap();
+        // 非法角色
+        assert!(conn
+            .execute("UPDATE details SET loan_role = 'loan' WHERE id = 1", [],)
+            .is_err());
+        // 合法四类角色与显式 0 的双端金额
+        for role in ["borrow_in", "collect", "lend_out", "repay"] {
+            conn.execute(
+                "UPDATE details SET loan_role = ?1, target_amount_cents = 0 WHERE id = 1",
+                [role],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE details SET loan_role = NULL, target_amount_cents = NULL WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_details_loan_role'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1);
+    }
+
+    #[test]
+    fn migrate_is_idempotent_and_rejects_future_version() {
+        let conn = make_db(1);
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 7);
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 7);
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 5);
+
+        conn.pragma_update(None, "user_version", 8).unwrap();
+        assert!(migrate(&conn).is_err(), "未来版本必须拒绝");
+    }
+
+    /// 故障注入：v4 的 ALTER 失败时，本步整体回滚，数据和版本停在 v3。
+    #[test]
+    fn failed_v4_step_rolls_back_to_v3() {
+        let conn = make_db(3);
+        // 预置同名列，使 v4 第一条 ALTER 失败；模拟中断/冲突。
+        conn.execute_batch("ALTER TABLE details ADD COLUMN loan_role TEXT;")
+            .unwrap();
+        let before: (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+
+        assert!(migrate(&conn).is_err());
+        assert_eq!(current_version(&conn).unwrap(), 3, "版本必须停在 v3");
+        assert!(
+            !detail_columns(&conn)
+                .iter()
+                .any(|c| c == "target_amount_cents"),
+            "失败步骤不得留下半套列"
+        );
+        let after: (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after, before, "失败注入不得改数据");
     }
 }

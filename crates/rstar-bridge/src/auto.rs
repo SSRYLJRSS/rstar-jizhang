@@ -72,7 +72,7 @@ pub const AUTO_APPS: &[(&str, &[&str])] = &[
         &["com.jingdong.app.mall", "com.jd.jrapp", "com.jd.waimai"],
     ),
     ("taobao", &["com.taobao.taobao", "com.tmall.wireless"]),
-    ("meituan", &["com.sankuai."]),
+    ("meituan", &["com.sankuai.", "com.dianping.v1"]),
     ("douyin", &["com.ss.android.ugc."]),
     ("pdd", &["com.xunmeng.pinduoduo"]),
     ("dcep", &["cn.gov.pbc.dcep"]),
@@ -442,12 +442,15 @@ fn is_lock_conflict(e: &StorageError) -> bool {
 /// 通知/备注文案语言随 `lang`（服务线程经 JNI 探测，见 `auto_jni::service_lang`）。
 ///
 /// `package` 为来源包名（应用开关按 key 匹配；空串 = 不做应用级拦截，供测试/兜底）。
+/// `page_fp` 为本次页面文本指纹（`rstar_autoparse::fingerprint`）：持久去重用它区分
+/// 「同一页面重复事件」与「两笔内容不同的真实交易」；空串 = 退回按事件时间计数（测试/兜底）。
 ///
 /// 注意：调用方在服务回调线程（已挂 JVM）调用；本函数不触碰 JNI。
 #[allow(clippy::too_many_arguments)]
 pub fn store_draft(
     db_path: &Path,
     package: &str,
+    page_fp: &str,
     draft: &DraftBill,
     account_name: Option<&str>,
     target_name: Option<&str>,
@@ -458,6 +461,7 @@ pub fn store_draft(
     match store_once(
         db_path,
         package,
+        page_fp,
         draft,
         account_name,
         target_name,
@@ -471,6 +475,7 @@ pub fn store_draft(
             store_once(
                 db_path,
                 package,
+                page_fp,
                 draft,
                 account_name,
                 target_name,
@@ -492,11 +497,15 @@ const CLAIM_PREFIX: &str = "auto_claim:";
 /// 事件记录保留期（7 天；大于支付页重复出现的最长时间）。
 const EVENT_TTL_MS: i64 = 7 * 24 * 3_600_000;
 
-/// 完整事件键：包名 + 类型 + 发生时间 + 金额 + 备注。
+/// 完整事件键：包名 + 类型 + 页面身份 + 金额 + 备注。
 ///
-/// 没有可靠交易号时，这是能证明「同一事件」的最强组合；不同时间/金额的真实交易
-/// 不会被误判为重复。两笔完全同额且同毫秒同备注的事件才会被合并（可接受）。
-fn event_key(package: &str, draft: &DraftBill) -> String {
+/// 没有可靠交易号时，「同一事件」由**页面文本指纹**证明：同一支付页的重复事件
+/// （内容变化、App 重启后重放）指纹一致 → 去重；两笔真实交易即使金额/备注相同，
+/// 单号、时间等文本不同 → 指纹不同，都会保留（RP-21）。
+///
+/// 生产路径的 `draft.occurred_at` 是「事件到达时刻」，每次事件都不同，不能入键
+/// （否则持久去重永远失效）；只有调用方拿不到文本（`page_fp` 为空）时才退回旧口径。
+fn event_key(package: &str, page_fp: &str, draft: &DraftBill) -> String {
     let note = draft
         .note
         .chars()
@@ -508,13 +517,28 @@ fn event_key(package: &str, draft: &DraftBill) -> String {
             }
         })
         .collect::<String>();
+    let identity = if page_fp.is_empty() {
+        draft.occurred_at.to_string()
+    } else {
+        // 指数字节可能很长（最多 80 个节点），入 configs 键前压成 64 位
+        format!("{:016x}", fnv1a64(page_fp))
+    };
     format!(
-        "{EVENT_PREFIX}{package}|{}|{}|{}|{}",
+        "{EVENT_PREFIX}{package}|{}|{identity}|{}|{}",
         bill_kind_code(draft.kind),
-        draft.occurred_at,
         draft.amount,
         note
     )
+}
+
+/// FNV-1a 64 位（确定性、无依赖）：仅用于把页面指纹压成短键，不用于安全场景。
+fn fnv1a64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// 抢占事件 key（唯一约束）：true = 本次首次处理，false = 已处理过。
@@ -556,6 +580,7 @@ fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError>
 fn store_once(
     db_path: &Path,
     package: &str,
+    page_fp: &str,
     draft: &DraftBill,
     account_name: Option<&str>,
     target_name: Option<&str>,
@@ -577,7 +602,7 @@ fn store_once(
     };
     // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
     let tx = conn.unchecked_transaction()?;
-    let key = event_key(package, draft);
+    let key = event_key(package, page_fp, draft);
     if !claim_event(&tx, &key, &format!("{now_ms}:pending"))? {
         return Ok(StoreResult::Duplicate);
     }
@@ -1395,6 +1420,7 @@ mod tests {
         let r = store_draft(
             &db,
             "",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1411,6 +1437,7 @@ mod tests {
         let r = store_draft(
             &db,
             "",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1423,6 +1450,7 @@ mod tests {
         let r = store_draft(
             &db,
             "",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1434,6 +1462,7 @@ mod tests {
         assert!(matches!(r, StoreResult::Duplicate));
         let r = store_draft(
             &db,
+            "",
             "",
             &draft,
             Some("现金"),
@@ -1463,6 +1492,7 @@ mod tests {
         let r1 = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &a,
             Some("现金"),
             None,
@@ -1474,6 +1504,88 @@ mod tests {
         let r2 = store_draft(
             &db,
             "com.tencent.mm",
+            "",
+            &b,
+            Some("现金"),
+            None,
+            None,
+            b.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(
+            matches!(r2, StoreResult::Stored { .. }),
+            "真实第二笔不得被吞"
+        );
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 回归（N-P1-2）：生产路径每个事件的 `occurred_at` 都是「到达时刻」，
+    /// 持久去重必须以页面指纹为准：同页重放（含跨分钟）只入库一次。
+    #[test]
+    fn same_page_fingerprint_dedupes_across_event_times() {
+        let db = temp_db("page_fp_dup");
+        let fp = "支付成功# ¥23.45#订单号 4200001";
+        let mut a = expense_draft("便利店");
+        a.occurred_at = 1_700_000_000_000;
+        let mut b = a.clone();
+        b.occurred_at = a.occurred_at + 120_000; // 两分钟后同一页面再次上报
+        let r1 = store_draft(
+            &db,
+            "com.tencent.mm",
+            fp,
+            &a,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft(
+            &db,
+            "com.tencent.mm",
+            fp,
+            &b,
+            Some("现金"),
+            None,
+            None,
+            b.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(matches!(r2, StoreResult::Duplicate), "同页重放必须去重");
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 回归（N-P1-2）：单号/时间不同的两笔真实交易（金额、备注相同）仍各自保留。
+    #[test]
+    fn different_page_fingerprints_keep_both_transactions() {
+        let db = temp_db("page_fp_real");
+        let mut a = expense_draft("便利店");
+        a.occurred_at = 1_700_000_000_000;
+        let mut b = a.clone();
+        b.occurred_at = a.occurred_at + 1_000;
+        let r1 = store_draft(
+            &db,
+            "com.tencent.mm",
+            "支付成功# ¥23.45#订单号 4200001",
+            &a,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft(
+            &db,
+            "com.tencent.mm",
+            "支付成功# ¥23.45#订单号 4200002",
             &b,
             Some("现金"),
             None,
@@ -1503,6 +1615,7 @@ mod tests {
         let r1 = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &a,
             Some("现金"),
             None,
@@ -1514,6 +1627,7 @@ mod tests {
         let r2 = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &b,
             Some("现金"),
             None,
@@ -1540,6 +1654,7 @@ mod tests {
         let StoreResult::Drafted { draft_id } = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1572,6 +1687,7 @@ mod tests {
         let StoreResult::Drafted { draft_id } = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1613,6 +1729,7 @@ mod tests {
         let r = store_draft(
             &db,
             "",
+            "",
             &draft,
             Some("现金"),
             Some("不存在银行"),
@@ -1634,6 +1751,7 @@ mod tests {
         let draft = expense_draft("测试便利店");
         let r = store_draft(
             &db,
+            "",
             "",
             &draft,
             Some("现金"),
@@ -1725,6 +1843,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1751,6 +1870,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1765,6 +1885,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.eg.android.AlipayGphone",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1791,6 +1912,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1853,6 +1975,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,
@@ -1920,6 +2043,7 @@ mod tests {
         let r = store_draft(
             &db,
             "com.tencent.mm",
+            "",
             &draft,
             Some("现金"),
             None,

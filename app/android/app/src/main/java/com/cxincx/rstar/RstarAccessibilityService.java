@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -24,8 +25,6 @@ public class RstarAccessibilityService extends AccessibilityService {
         System.loadLibrary("rstar_bridge");
     }
 
-    private static final int MAX_TEXTS = 80;
-    private static final int MAX_DEPTH = 12;
     /** 同一包的事件节流窗口（内容变化事件非常密集，遍历整棵树会阻塞主线程）。 */
     private static final long EVENT_THROTTLE_MS = 300;
     /** 通知渠道 id（ASCII 标识，非用户可见文案；显示名由 Rust 传入）。 */
@@ -37,6 +36,14 @@ public class RstarAccessibilityService extends AccessibilityService {
     private static volatile RstarAccessibilityService sInstance;
 
     private final Handler mMain = new Handler(Looper.getMainLooper());
+    /**
+     * 解析/入库专用线程（ADR-0038）。
+     *
+     * <p>SQLite 锁冲突时 Rust 侧 busy_timeout 最长 5s，绝不能在无障碍主线程上等；
+     * 采集仍在主线程完成，只把「包名 + 文本」投递到这里，事件天然串行。
+     */
+    private HandlerThread mWorkerThread;
+    private Handler mWorker;
     private AutoPanel mPanel;
     /** 包名 → 上次处理时间（uptimeMillis）；只保留少量支付应用。 */
     private final java.util.HashMap<String, Long> mLastEventAt = new java.util.HashMap<>();
@@ -44,11 +51,19 @@ public class RstarAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        mWorkerThread = new HandlerThread("rstar-auto");
+        mWorkerThread.start();
+        mWorker = new Handler(mWorkerThread.getLooper());
     }
 
     @Override
     public void onDestroy() {
         dismissPanel();
+        if (mWorkerThread != null) {
+            mWorkerThread.quitSafely();
+            mWorkerThread = null;
+            mWorker = null;
+        }
         sInstance = null;
         super.onDestroy();
     }
@@ -82,35 +97,19 @@ public class RstarAccessibilityService extends AccessibilityService {
         ArrayList<String> texts = new ArrayList<>();
         AccessibilityNodeInfo root = ev.getSource();
         if (root != null) {
-            collect(root, texts, 0);
+            AccessibilityTexts.collect(root, texts, 0);
             root.recycle();
         }
         long nowMs = System.currentTimeMillis();
         int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        nativeOnEvent(pkg, cls, nowMs, hour, texts.toArray(new String[0]));
-    }
-
-    private static void collect(AccessibilityNodeInfo node, ArrayList<String> out, int depth) {
-        if (node == null || depth > MAX_DEPTH || out.size() >= MAX_TEXTS) {
+        final String[] payload = texts.toArray(new String[0]);
+        Handler worker = mWorker;
+        if (worker == null) {
+            // 服务连接前/销毁后的事件直接丢弃（重新连接后支付页会再发状态事件）
             return;
         }
-        CharSequence t = node.getText();
-        if (t == null) {
-            t = node.getContentDescription();
-        }
-        if (t != null && t.length() > 0) {
-            String s = t.toString().trim();
-            if (!s.isEmpty()) {
-                out.add(s);
-            }
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) {
-                collect(child, out, depth + 1);
-                child.recycle();
-            }
-        }
+        // ADR-0038：解析 + SQLite 入库串行跑在后台线程，主线程只负责采集。
+        worker.post(() -> nativeOnEvent(pkg, cls, nowMs, hour, payload));
     }
 
     /** 由 Rust 实现（实例方法：Rust 侧经 this 取 filesDir 并回调 notifyAdded）。

@@ -1,11 +1,28 @@
-// 分类图标映射（WP-18 记账页）。
+// 分类图标映射（WP-18 记账页 / F3-04 落库样式）。
 //
-// 现状：bridge 的 `CategoryDto` 不带图标字段（原版图标在分类表里，v1 schema 未迁入），
-// 因此按分类名关键词映射一组线性图标，命中不到用 `label_outline` 兜底。
-// 待 bridge 补 `category.icon` 后改为读数据字段（TODO WP-22 分类管理）。
+// 分类表 `icon/color` 由 F3-04 起真实读写；本文件提供按落库值渲染的图标候选，
+// 并按分类名关键词兜底（未设置样式或导入值为未知资源名时）。
 library;
 
 import 'package:material_ui/material_ui.dart';
+
+/// 分类图标候选（分类表单与按落库样式渲染共用；下标即存库 icon 值）。
+const List<IconData> categoryIconChoices = <IconData>[
+  Icons.label_outline,
+  Icons.restaurant_outlined,
+  Icons.local_cafe_outlined,
+  Icons.shopping_bag_outlined,
+  Icons.directions_bus_outlined,
+  Icons.home_outlined,
+  Icons.medical_services_outlined,
+  Icons.school_outlined,
+  Icons.sports_esports_outlined,
+  Icons.receipt_long_outlined,
+  Icons.work_outline,
+  Icons.card_giftcard_outlined,
+  Icons.savings_outlined,
+  Icons.pets_outlined,
+];
 
 /// 分类名 → 图标（关键词优先，兜底 `Icons.label_outline`）。
 IconData categoryIconFor(String name) {

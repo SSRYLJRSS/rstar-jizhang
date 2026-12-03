@@ -14,10 +14,7 @@ void main() {
 
   group('billingMonth（月起算日）', () {
     test('月初 00:30 属当月（东八区场景的本地语义）', () {
-      final w = CalendarWindows.billingMonth(
-        DateTime(2026, 8, 1, 0, 30),
-        1,
-      );
+      final w = CalendarWindows.billingMonth(DateTime(2026, 8, 1, 0, 30), 1);
       expect(w.startMs, DateTime(2026, 8, 1).millisecondsSinceEpoch);
       expect(w.endMs, DateTime(2026, 9, 1).millisecondsSinceEpoch);
     });
@@ -67,10 +64,7 @@ void main() {
 
   group('lastBillingMonths（12 桶趋势）', () {
     test('月起 15 时 12 个账单月连续、不重不漏，当前月保留', () {
-      final current = CalendarWindows.billingMonth(
-        DateTime(2026, 9, 20),
-        15,
-      );
+      final current = CalendarWindows.billingMonth(DateTime(2026, 9, 20), 15);
       final windows = CalendarWindows.lastBillingMonths(current, 12, 15);
       expect(windows.length, 12);
       // 窗口首尾相接
@@ -86,8 +80,9 @@ void main() {
       final prev = windows[windows.length - 2];
       expect(prevProbe >= prev.startMs && prevProbe < prev.endMs, isTrue);
       // 12 个账单月跨 13 个自然月
-      final firstLocal =
-          DateTime.fromMillisecondsSinceEpoch(windows.first.startMs);
+      final firstLocal = DateTime.fromMillisecondsSinceEpoch(
+        windows.first.startMs,
+      );
       expect(firstLocal.year, 2025);
       expect(firstLocal.month, 10);
     });

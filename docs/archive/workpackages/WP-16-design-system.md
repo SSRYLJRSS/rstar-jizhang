@@ -94,7 +94,7 @@ page=280ms easeOutCubic; sheet=300ms; press=90ms; chip=160ms
 ### 验收（主导独立执行）
 1. `flutter analyze` → No issues found（复跑两次）。
 2. `grep` 校验 `components/` 无颜色字面量、无 `Colors.*`。
-3. 装机（emulator-5554）截图：`docs/evidence/design-gallery-light.png`、`design-gallery-dark.png`；
+3. 装机（<emulator-serial>）截图：`docs/evidence/design-gallery-light.png`、`design-gallery-dark.png`；
    逐段核对 KeyPad 右列（⌫/再记/保存）、DayGroupCard、MoneyText 正负色、EmptyState、PickerSheet 入口。
 
 ### 验收中修复的真实缺陷

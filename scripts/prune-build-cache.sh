@@ -10,7 +10,7 @@
 set -u
 LIMIT_GB=25
 LIMIT_MB=$((LIMIT_GB * 1024))
-W=/f/vibecode/jizhang/rust-rewrite
+W="$(cd "$(dirname "$0")/.." && pwd)"
 DIRS_WASTE_TARGET="$W/target"
 DIRS_REG_SRC="/c/Users/33887/.cargo/registry/src"
 DIRS_REG_CACHE="/c/Users/33887/.cargo/registry/cache"

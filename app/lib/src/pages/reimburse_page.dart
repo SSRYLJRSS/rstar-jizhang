@@ -1,18 +1,17 @@
-// 报销页（WP-21b 视觉重排）：待报销 / 已报销 下划线双页签 + 合计头卡 + 明细行 + 状态切换。
+// 报销页（UI-09 / v5.2）：待报销 / 已报销 双页签 + 流程合计卡 + 流程状态行。
 //
-// 规格：`docs/ui-spec/07-spec-settings-admin.md` §6；对照 `build-cache/orig-ui/42-bx.*`
-// （顶栏「账本名」+ 待报销/已报销 等宽下划线页签 + 空态「当前账本没有待报销的数据」）。
+// 规格：`docs/ui-migration-v5/02-page-specs.md` §7.2；业务口径见 ADR-0034/0035。
 //
 // 保留的原功能（bridge 调用与业务口径一律不变）：
 // - 待报销口径在 Rust 侧（仅支出 + bx_state=1 + 未删），分页走 `listWaitReimbursePage`；
-//   合计由 Rust 对全部命中行求和（不是当前页求和，RP-33）；
-// - 行内状态切换：下一状态由 bridge `next_bx_state` 计算（0→1→2→0），写入走 `set_bx_state`
-//   （只改状态，不动余额）；
-// - 行副标题：时间 · 账户 · 备注 · 原币小字（全部来自 `DetailDto`）。
+//   合计由 Rust 对全部命中行求和（不是当前页求和）；
+// - 已报销页签用 `searchDetailsPage`（`bx_state = 2`）分页取数，合计同样取全量；
+// - 行内状态切换：下一状态由 bridge `next_bx_state` 计算，写入走 `set_bx_state`
+//   （只改状态，不动余额）。
 //
-// 已报销页签：bridge 无独立 done 列表，本页用 `searchDetailsPage`（`bx_state = 2`）
-// 分页取数，合计同样取全量；「确认报销（bx_confirm）」「报销单」bridge 未实现，
-// 本页只做状态标记，不生成报销单。
+// v5.2 呈现口径：流程状态（待报销 / 已报销）用独立文字徽标 + 流程状态色表达，
+// 金额不再沿用普通支出的红色，避免把「支出」误读成「待报销」；
+// 空态给出真实动作（去记一笔 / 查看待报销），不放假按钮。
 library;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -22,7 +21,6 @@ import 'package:material_ui/material_ui.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
-import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/tokens.dart';
@@ -33,6 +31,18 @@ import 'create/category_icon.dart';
 
 /// 单页条数（待报销 / 已报销两个页签共用；滚动到底继续取下一页）。
 const int _reimbursePageSize = 200;
+
+/// 报销行 Key（[id] 为明细 id）。
+Key bxRowKey(int id) => ValueKey<String>('bx-row-$id');
+
+/// 报销行流程状态徽标 Key。
+Key bxBadgeKey(int id) => ValueKey<String>('bx-badge-$id');
+
+/// 待报销合计卡 Key。
+const Key bxPendingTotalKey = ValueKey<String>('bx-pending-total');
+
+/// 已报销合计卡 Key。
+const Key bxDoneTotalKey = ValueKey<String>('bx-done-total');
 
 /// 已报销页签的固定过滤条件（仅状态字段不同，其余同 Rust `default`）。
 SearchFilterDto _doneFilter() => SearchFilterDto(
@@ -56,17 +66,19 @@ SearchFilterDto _doneFilter() => SearchFilterDto(
 );
 
 /// 待报销分页取数（测试可注入）。
-typedef ReimbursePendingLoader =
-    Future<ReimbursePageDto> Function(int bookId, int limit, int offset);
+typedef ReimbursePendingLoader = Future<ReimbursePageDto> Function(
+  int bookId,
+  int limit,
+  int offset,
+);
 
 /// 已报销分页取数（测试可注入；生产走 `searchDetailsPage` + `bxState=2`）。
-typedef ReimburseDoneLoader =
-    Future<SearchPageDto> Function(
-      int bookId,
-      SearchFilterDto filter,
-      int limit,
-      int offset,
-    );
+typedef ReimburseDoneLoader = Future<SearchPageDto> Function(
+  int bookId,
+  SearchFilterDto filter,
+  int limit,
+  int offset,
+);
 
 /// 报销页。
 class ReimbursePage extends StatefulWidget {
@@ -108,7 +120,7 @@ class _ReimbursePageState extends State<ReimbursePage>
   bool _pendingHasMore = false;
   bool _loadingMorePending = false;
 
-  /// 已报销：已加载行 + 全量合计（不再用「本页求和」冒充合计）。
+  /// 已报销：已加载行 + 全量合计（不用「本页求和」冒充合计）。
   List<DetailDto> _doneRows = const <DetailDto>[];
   int _doneTotal = 0;
   int _doneCount = 0;
@@ -122,7 +134,9 @@ class _ReimbursePageState extends State<ReimbursePage>
   @override
   void initState() {
     super.initState();
-    _pendingScroll.addListener(() => _onScroll(_pendingScroll, _loadMorePending));
+    _pendingScroll.addListener(
+      () => _onScroll(_pendingScroll, _loadMorePending),
+    );
     _doneScroll.addListener(() => _onScroll(_doneScroll, _loadMoreDone));
     _reload();
   }
@@ -135,7 +149,10 @@ class _ReimbursePageState extends State<ReimbursePage>
     super.dispose();
   }
 
-  void _onScroll(ScrollController controller, Future<void> Function() loadMore) {
+  void _onScroll(
+    ScrollController controller,
+    Future<void> Function() loadMore,
+  ) {
     if (!controller.hasClients) return;
     if (controller.position.extentAfter > 400) return;
     loadMore();
@@ -291,6 +308,12 @@ class _ReimbursePageState extends State<ReimbursePage>
     await _setState(d.id.toInt(), next.toInt());
   }
 
+  /// 空态真实动作：进入记一笔（明细页/首页同一条新增入口）。
+  void _goCreate() => Navigator.of(context).pushNamed('/create');
+
+  /// 空态真实动作：切到待报销页签。
+  void _viewPending() => _tabs.animateTo(0);
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -326,24 +349,32 @@ class _ReimbursePageState extends State<ReimbursePage>
           ? const Center(child: CircularProgressIndicator())
           : TabBarView(
               controller: _tabs,
-              children: <Widget>[
-                _pendingTab(s),
-                _doneTab(s),
-              ],
+              children: <Widget>[_pendingTab(s), _doneTab(s)],
             ),
     );
   }
 
-  /// 待报销页签：顶上「待报销合计」卡 + 行（行尾「已报销」）。
+  /// 待报销页签：顶上「待报销合计」卡 + 行。
   Widget _pendingTab(RstarStrings s) {
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
         controller: _pendingScroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(Tokens.s8),
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s12,
+          Tokens.s16,
+          Tokens.s24,
+        ),
         children: <Widget>[
-          _totalCard(s.bxTotal, _pendingTotal, _pendingCount),
+          _totalCard(
+            key: bxPendingTotalKey,
+            label: s.bxTotal,
+            cents: _pendingTotal,
+            count: _pendingCount,
+            done: false,
+          ),
           const SizedBox(height: Tokens.s12),
           if (_pendingRows.isEmpty)
             EmptyState(
@@ -352,6 +383,11 @@ class _ReimbursePageState extends State<ReimbursePage>
                 Icons.receipt_long_outlined,
                 size: Tokens.iconEmpty,
                 color: Theme.of(context).colorScheme.outline,
+              ),
+              action: FilledButton.icon(
+                onPressed: _goCreate,
+                icon: const Icon(Icons.add, size: Tokens.iconMd),
+                label: Text(s.bxGoCreate),
               ),
             )
           else
@@ -362,16 +398,27 @@ class _ReimbursePageState extends State<ReimbursePage>
     );
   }
 
-  /// 已报销页签：顶上「已报销合计」卡 + 行（行尾「取消报销」）。
+  /// 已报销页签：顶上「已报销合计」卡 + 行。
   Widget _doneTab(RstarStrings s) {
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
         controller: _doneScroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(Tokens.s8),
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s12,
+          Tokens.s16,
+          Tokens.s24,
+        ),
         children: <Widget>[
-          _totalCard(s.bxDoneTotal, _doneTotal, _doneCount),
+          _totalCard(
+            key: bxDoneTotalKey,
+            label: s.bxDoneTotal,
+            cents: _doneTotal,
+            count: _doneCount,
+            done: true,
+          ),
           const SizedBox(height: Tokens.s12),
           if (_doneRows.isEmpty)
             EmptyState(
@@ -381,6 +428,16 @@ class _ReimbursePageState extends State<ReimbursePage>
                 size: Tokens.iconEmpty,
                 color: Theme.of(context).colorScheme.outline,
               ),
+              action: _pendingCount > 0
+                  ? OutlinedButton(
+                      onPressed: _viewPending,
+                      child: Text(s.bxViewPending),
+                    )
+                  : FilledButton.icon(
+                      onPressed: _goCreate,
+                      icon: const Icon(Icons.add, size: Tokens.iconMd),
+                      label: Text(s.bxGoCreate),
+                    ),
             )
           else
             for (final d in _doneRows) _row(d, s, doneTab: true),
@@ -409,21 +466,36 @@ class _ReimbursePageState extends State<ReimbursePage>
     return const SizedBox.shrink();
   }
 
-  /// 合计头卡：标签 + 金额大字 + 命中数。
-  Widget _totalCard(String label, int cents, int count) {
+  /// 合计头卡：流程徽标 + 标签 + 金额大字 + 命中数。
+  Widget _totalCard({
+    required Key key,
+    required String label,
+    required int cents,
+    required int count,
+    required bool done,
+  }) {
     final theme = Theme.of(context);
     return AppCard(
+      key: key,
       child: Row(
         children: <Widget>[
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  label,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                Wrap(
+                  spacing: Tokens.s8,
+                  runSpacing: Tokens.s4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Text(
+                      label,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    ReimburseStatusBadge(done: done),
+                  ],
                 ),
                 if (count > 0)
                   Text(
@@ -436,14 +508,30 @@ class _ReimbursePageState extends State<ReimbursePage>
               ],
             ),
           ),
-          MoneyText(cents, size: MoneySize.headline),
+          const SizedBox(width: Tokens.s8),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: MoneyText(
+                cents,
+                size: MoneySize.headline,
+                kind: MoneyKind.neutral,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  /// 单行：分类圆标 + 分类名 + 时间/账户/备注 + 金额 + 状态按钮。
+  /// 单行：分类圆标 + 分类名 + 流程状态 + 时间/账户/备注 + 金额 + 真实动作。
+  ///
+  /// 金额使用中性色（不使用普通支出红）：本页的颜色语义是「流程状态」，
+  /// 状态同时有文字徽标（[ReimburseStatusBadge]），不只依赖颜色。
   Widget _row(DetailDto d, RstarStrings s, {required bool doneTab}) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final sub = <String>[
       localMmddHhmm(d.timeMs),
       if (d.accountName.isNotEmpty) d.accountName,
@@ -451,32 +539,116 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (d.currencyNote.isNotEmpty) d.currencyNote,
     ];
     return AppCard(
+      key: bxRowKey(d.id.toInt()),
       margin: const EdgeInsets.only(bottom: Tokens.s8),
-      padding: EdgeInsets.zero,
-      child: DetailRow(
-        avatar: CategoryAvatar(
-          icon: categoryIconFor(d.categoryName),
-          color: Tokens.categoryColor(d.groupId.toInt()),
-        ),
-        title: d.categoryName.isEmpty ? s.uncategorized : d.categoryName,
-        subtitle: sub.join(' · '),
-        amountCents: d.amountCents,
-        amountKind: MoneyKind.expense,
-        trailing: Tooltip(
-          message: doneTab ? s.bxCancel : s.bxMarkDone,
-          child: TextButton(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-              minimumSize: const Size(0, Tokens.touchMin),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: () => doneTab ? _cancelDone(d) : _markDone(d),
-            child: Text(
-              doneTab ? s.bxCancel : s.bxDone,
-              style: const TextStyle(fontSize: Tokens.fontLabel),
-            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              CategoryAvatar(
+                icon: categoryIconFor(d.categoryName),
+                color: Tokens.categoryColor(d.groupId.toInt()),
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      d.categoryName.isEmpty ? s.uncategorized : d.categoryName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      sub.join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    ReimburseStatusBadge(
+                      key: bxBadgeKey(d.id.toInt()),
+                      done: doneTab,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
+              Flexible(
+                flex: 2,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.topRight,
+                  child: MoneyText(
+                    d.amountCents,
+                    size: MoneySize.body,
+                    kind: MoneyKind.neutral,
+                    signed: false,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: Tokens.s8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, Tokens.touchTarget),
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                ),
+                onPressed: () => doneTab ? _cancelDone(d) : _markDone(d),
+                icon: Icon(
+                  doneTab ? Icons.undo : Icons.check_circle_outline,
+                  size: Tokens.iconSm,
+                ),
+                label: Text(
+                  doneTab ? s.bxCancel : s.bxMarkDone,
+                  style: const TextStyle(fontSize: Tokens.fontLabel),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 流程状态徽标：待报销（警示色）/ 已报销（完成色），始终带文字。
+class ReimburseStatusBadge extends StatelessWidget {
+  /// 创建流程状态徽标。
+  const ReimburseStatusBadge({super.key, required this.done});
+
+  /// true = 已报销，false = 待报销。
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final color = done ? Tokens.incomeOf(context) : Tokens.warnOf(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s8,
+        vertical: Tokens.s4 / 2,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: Tokens.alphaSoft),
+        borderRadius: Tokens.brFull,
+      ),
+      child: Text(
+        done ? s.bxDone : s.bxPending,
+        maxLines: 1,
+        style: TextStyle(fontSize: Tokens.fontCaption, color: color),
       ),
     );
   }

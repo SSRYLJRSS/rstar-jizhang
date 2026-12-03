@@ -12,12 +12,20 @@ pub mod importer;
 
 /// CSV 导出/导入（WP-10a）：列格式对齐原 App 模板，host + android 均可用。
 pub mod backup;
+/// B1：便携 `.rstar` 容器（WinZip AES-256 ZIP）。
+pub mod backup_package;
 pub mod csvio;
 pub mod migrate;
+/// F3-02：账单图片 ZIP 导出（含 manifest.csv）。
+pub mod photo_export;
 pub mod repo;
+/// B2：`.rstar` 整组恢复（库 + 照片代 + 启动收敛）。
+pub mod restore_bundle;
 pub mod schema;
 pub mod seed;
 pub mod timeutil;
+/// F3-02：六表 XLSX 导出（最小 OOXML，不引额外依赖）。
+pub mod xlsx_export;
 
 use rusqlite::Connection;
 

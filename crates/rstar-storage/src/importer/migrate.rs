@@ -19,11 +19,12 @@ use super::flatbuf_decode::{
     FbTable,
 };
 use super::lmdb_reader::{RawDump, RawRecord};
+use crate::seed;
 use crate::StorageError;
 
 /// 实体 id 常量（objectbox-schema.json；注意 pid 3/5/26 的 `type` 属性在
 /// 该 JSON 中缺失——名字是常量引用，本模块的槽位表已修正，见 ADR-0011）。
-mod ent {
+pub(crate) mod ent {
     pub const ACCOUNT_BOOK: u16 = 2;
     pub const ACCOUNT: u16 = 3;
     pub const BUDGET: u16 = 4;
@@ -103,14 +104,37 @@ pub struct EntityStat {
     pub total: usize,
     /// 成功导入条数
     pub imported: usize,
-    /// 跳过/修复条数（原因见 [`ImportReport::notes`] 汇总）
+    /// 未能导入的条数（原因见 [`ImportReport::notes`] 汇总）
     pub skipped: usize,
-    /// 导入但做了外键/掩码修复的条数（明细掩码修复行同时计入 skipped）
+    /// 导入但做了外键/掩码修复的条数（是 `imported` 的子集，不再重复计入
+    /// `skipped`；I2 的 `total = imported + skipped` 硬对账依赖此口径）
     pub repaired: usize,
 }
 
+/// 明细行未导入的分因计数（I2 硬对账要求财务行不得静默丢弃）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DetailSkipAudit {
+    /// FlatBuffers 无法解码
+    pub decode: usize,
+    /// 缺少账本 id 或账本不在已导入账本中
+    pub no_book: usize,
+    /// 缺少发生时间
+    pub no_time: usize,
+    /// detailType 不在 0..=4
+    pub bad_type: usize,
+    /// 金额缺失或掩码无有效候选
+    pub no_amount: usize,
+}
+
+impl DetailSkipAudit {
+    /// 合计。
+    pub fn total(&self) -> usize {
+        self.decode + self.no_book + self.no_time + self.bad_type + self.no_amount
+    }
+}
+
 /// 全量导入汇总报告（脱敏：只含计数与合计，不含账单内容）。
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportReport {
     /// 按实体统计（按 entity_id 升序）
     pub entities: Vec<EntityStat>,
@@ -132,6 +156,8 @@ pub struct ImportReport {
     pub db_detail_count: i64,
     /// 重算余额的账户数
     pub balances_recalculated: usize,
+    /// 明细未导入分因计数
+    pub detail_skips: DetailSkipAudit,
     /// 说明性备注（脱敏）
     pub notes: Vec<String>,
 }
@@ -151,6 +177,10 @@ struct IDetail {
     category_id: Option<i64>,
     account_id: Option<i64>,
     target_account_id: Option<i64>,
+    /// 第二端账户币种金额（ADR-0039 D4；无第二端/源缺失 = None）
+    target_amount_cents: Option<i64>,
+    /// 借贷角色（ADR-0039 D1；仅 type=3 且分类名可识别时回填）
+    loan_role: Option<String>,
     shop_id: Option<i64>,
     remark: Option<String>,
     img_json: Option<String>,
@@ -177,7 +207,7 @@ struct AmountAudit {
     count: usize,
 }
 
-/// 一步到位：新建（存在则先删除重建）输出 SQLite 库、迁移到 v1 schema、
+/// 一步到位：新建（存在则先删除重建）输出 SQLite 库、迁移到当前 schema、
 /// 执行全量导入。返回 (报告, 连接)——连接供调用方做只读抽检查询
 /// （如 xtask 的脱敏金额抽检），不用于继续写库。
 pub fn import_to_db(
@@ -194,7 +224,7 @@ pub fn import_to_db(
     Ok((report, conn))
 }
 
-/// 全量导入：把 [`RawDump`] 写入已迁移到 v1 的空库。
+/// 全量导入：把 [`RawDump`] 写入已迁移到当前 schema 的空库（I2 候选流程使用）。
 pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageError> {
     let mut stats: HashMap<u16, EntityStat> = HashMap::new();
     let mut notes: Vec<String> = Vec::new();
@@ -265,6 +295,40 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
              已按掩码语义取替代金额字段换算"
         ));
     }
+    let role_unknown = details
+        .1
+        .iter()
+        .filter(|d| d.detail_type == 3 && d.loan_role.is_none())
+        .count();
+    if role_unknown > 0 {
+        notes.push(format!(
+            "DetailEntity 有 {role_unknown} 行 type=3 但分类名不是借入/收款/借出/还款，\
+             loan_role 留空，需预检确认；余额暂按旧分类名回退"
+        ));
+    }
+    let target_zero = details
+        .1
+        .iter()
+        .filter(|d| d.target_account_id.is_some() && d.target_amount_cents == Some(0))
+        .count();
+    if target_zero > 0 {
+        notes.push(format!(
+            "DetailEntity 有 {target_zero} 行有第二账户但源 accountAmount2=0，\
+             已按显式 0 保留；跨币种请预检"
+        ));
+    }
+    let skipped_detail_rows = details.3.total();
+    if skipped_detail_rows > 0 {
+        notes.push(format!(
+            "DetailEntity 有 {skipped_detail_rows} 行未导入（解码 {} / 账本 {} / 时间 {} / \
+             类型 {} / 金额 {}），I2 硬对账将拒绝提交",
+            details.3.decode,
+            details.3.no_book,
+            details.3.no_time,
+            details.3.bad_type,
+            details.3.no_amount
+        ));
+    }
 
     // 7) ToMany 关系重建（条数进报告专用字段，不并入实体计数）
     let links = import_relations(&tx, dump, &details.1)?;
@@ -317,6 +381,14 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
     for (id, name, s) in deferred {
         stat(&mut stats, id, name, s);
     }
+    for (id, recs) in by_entity.iter() {
+        if !recs.is_empty() {
+            notes.push(format!(
+                "未知实体编号 {id}：{} 条未导入（不在 46 项模型内）",
+                recs.len()
+            ));
+        }
+    }
 
     // 12) 余额实时重算（导入侧以明细为准）
     let mut balances_recalculated = 0usize;
@@ -358,6 +430,7 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
         db_amount_sum_cents,
         db_detail_count,
         balances_recalculated,
+        detail_skips: details.3,
         notes,
     })
 }
@@ -554,9 +627,9 @@ fn import_books(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, St
         // pids: 1 id, 2 name, 4 isDelete, 5 icon, 6 theme, 7 currency, 8 monthStart,
         //       9 order, 10 isHide（3 useCount、11/12 默认分类、13/14 配置缓存不导入）
         let name = t.get_string(1)?.unwrap_or_default();
-        let month_start = t.get_i64(7)?.unwrap_or(1).clamp(1, 31) as i32;
-        // 币种外键兜底：缺失的币种 id 回退为人民币 0
-        let currency_id = t.get_i64(6)?.unwrap_or(0);
+        let month_start = t.get_i32(7)?.unwrap_or(1).clamp(1, 31);
+        // 币种/主题是 int；必须按 4 字节读，不能 get_i64 拼进相邻字段。
+        let currency_id = i64::from(t.get_i32(6)?.unwrap_or(0));
         let known: i64 = tx.query_row(
             "SELECT COUNT(*) FROM currencies WHERE id = ?1",
             [currency_id],
@@ -569,7 +642,7 @@ fn import_books(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, St
             t.get_string(4)?,
             currency_id,
             month_start,
-            t.get_i64(5)?.unwrap_or(0) as i32,
+            t.get_i32(5)?.unwrap_or(0),
             t.get_i64(8)?.unwrap_or(0),
             t.get_bool(9)?.unwrap_or(false),
             t.get_bool(3)?.unwrap_or(false)
@@ -608,11 +681,11 @@ fn import_type_groups(
             continue;
         };
         s.repaired += usize::from(fixed);
-        let color = t.get_i64(7)?.map(|v| tint_to_color_text(v as i32));
+        let color = t.get_i32(7)?.map(tint_to_color_text);
         stmt.execute(rusqlite::params![
             r.object_id as i64,
             book_id,
-            t.get_i64(2)?.unwrap_or(0) as i32,
+            t.get_i32(2)?.unwrap_or(0),
             t.get_string(3)?,
             t.get_string(1)?.unwrap_or_default(),
             color,
@@ -662,11 +735,11 @@ fn import_item_types(
             continue;
         };
         s.repaired += usize::from(fixed_group);
-        let color = t.get_i64(11)?.map(|v| tint_to_color_text(v as i32));
+        let color = t.get_i32(11)?.map(tint_to_color_text);
         stmt.execute(rusqlite::params![
             r.object_id as i64,
             book_id,
-            t.get_i64(6)?.unwrap_or(0) as i32,
+            t.get_i32(6)?.unwrap_or(0),
             group_id,
             t.get_string(10)?,
             t.get_string(1)?.unwrap_or_default(),
@@ -723,21 +796,22 @@ fn import_accounts(
             r.object_id as i64,
             book_id,
             books_json,
-            t.get_i64(2)?.unwrap_or(0) as i32,
+            t.get_i32(2)?.unwrap_or(0),
             t.get_string(1)?.unwrap_or_default(),
             t.get_string(23)?,
             // pid 15 iconRes 在原实体是 int 资源 id（AccountEntity.java L53），
-            // 以十进制文本保留（无法映射到我们的资源体系）
-            t.get_i64(14)?.map(|v| v.to_string()),
-            t.get_i64(30)?.unwrap_or(0),
+            // 以十进制文本保留（无法映射到我们的资源体系）；必须按 int 读。
+            t.get_i32(14)?.map(|v| v.to_string()),
+            // pid 31 currency 是 int，不能 get_i64（会把相邻字段拼成 0x2_0000_0000）。
+            i64::from(t.get_i32(30)?.unwrap_or(0)),
             t.get_f64_bits(7)?
                 .map(|b| double_to_cents(f64::from_bits(b))),
-            t.get_i64(8)?.map(|v| v.clamp(0, 31) as i32),
-            t.get_i64(9)?.map(|v| v.clamp(0, 31) as i32),
-            t.get_i64(19)?.map(|v| v as i32),
+            t.get_i32(8)?.map(|v| v.clamp(0, 31)),
+            t.get_i32(9)?.map(|v| v.clamp(0, 31)),
+            t.get_i32(19)?,
             t.get_bool(11)?.unwrap_or(true),
-            t.get_i64(33)?.unwrap_or(0) as i32,
-            t.get_i64(25)?.unwrap_or(0) as i32,
+            t.get_i32(33)?.unwrap_or(0),
+            t.get_i32(25)?.unwrap_or(0),
             t.get_string(22)?,
             t.get_string(28)?,
             t.get_string(6)?,
@@ -1005,7 +1079,7 @@ fn import_details(
     tx: &Connection,
     recs: Vec<&RawRecord>,
     fk: &FkCtx,
-) -> Result<(EntityStat, Vec<IDetail>, AmountAudit), StorageError> {
+) -> Result<(EntityStat, Vec<IDetail>, AmountAudit, DetailSkipAudit), StorageError> {
     let mut s = EntityStat {
         entity_id: ent::DETAIL,
         name: "DetailEntity",
@@ -1013,17 +1087,26 @@ fn import_details(
         ..Default::default()
     };
     let mut audit = AmountAudit::default();
+    let mut skips = DetailSkipAudit::default();
     let mut details = Vec::with_capacity(recs.len());
     let mut repaired_total = 0usize;
     let type_group_ids = load_ids(tx, "type_groups")?;
     let category_ids = load_ids(tx, "categories")?;
     let account_ids = load_ids(tx, "accounts")?;
     let shop_ids = load_ids(tx, "shops")?;
+    // 旧 type=3 借贷方向只在导入期按分类名回填一次（ADR-0039 D1）；之后余额
+    // 只认 loan_role，不再读显示名。
+    let category_names: HashMap<i64, String> = {
+        let mut stmt = tx.prepare("SELECT id, name FROM categories")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<Result<HashMap<_, _>, _>>()?
+    };
     for r in recs {
         let t = match decode_fb(r) {
             Ok(t) => t,
             Err(_) => {
                 s.skipped += 1;
+                skips.decode += 1;
                 continue;
             }
         };
@@ -1034,17 +1117,34 @@ fn import_details(
         // 33 currencyAmount, 35 isNotInclude, 36 preferentialAmount, 37 shopId,
         // 41 bxAmount, 43 memberAmount, 44 currencyRate, 47 borrowDate, 48 accountAmount,
         // 49 accountAmount2, 52 lastUpdateTime（冗余显示字段 19/20/21/29/38/42 不导入）
-        let Some((book_id, fixed_book)) = t.get_i64(11)?.and_then(|v| fix_book(v, fk)) else {
+        // 明细的 bookId 必须是已知账本；不能像旧实现那样回退 MIN(id)，
+        // 否则多本导入会把别本明细写到第一本（I1.2）。
+        let Some(book_id) = t.get_i64(11)? else {
             s.skipped += 1;
+            skips.no_book += 1;
             continue;
         };
+        if !fk.books.contains(&book_id) {
+            s.skipped += 1;
+            skips.no_book += 1;
+            continue;
+        }
         let Some(time_ms) = t.get_i64(1)? else {
             s.skipped += 1;
+            skips.no_time += 1;
             continue;
         };
+        let detail_type = t.get_i32(12)?.unwrap_or(0);
+        if !(0..=4).contains(&detail_type) {
+            // 未知类型不能静默当支出/系统行；报告后跳过。
+            s.skipped += 1;
+            skips.bad_type += 1;
+            continue;
+        }
         let (amount_opt, repaired_mask) = detail_amount_cents(&t)?;
         let Some(amount_cents) = amount_opt else {
             s.skipped += 1;
+            skips.no_amount += 1;
             continue;
         };
         let repaired = usize::from(repaired_mask);
@@ -1059,21 +1159,43 @@ fn import_details(
         let (account_id, a_fixed) = fix_opt_fk(t.get_i64(10)?, &account_ids);
         let (target_account_id, t_fixed) = fix_opt_fk(t.get_i64(16)?, &account_ids);
         let (shop_id, s_fixed) = fix_opt_fk(t.get_i64(36)?, &shop_ids);
-        let fk_repairs = usize::from(fixed_book)
-            + usize::from(g_fixed)
+        let fk_repairs = usize::from(g_fixed)
             + usize::from(c_fixed)
             + usize::from(a_fixed)
             + usize::from(t_fixed)
             + usize::from(s_fixed);
 
+        // 借贷角色：只按四个种子名回填；改名/空分类/自定义同名 → NULL，
+        // 由 I1 预检报告，不按“最像”猜。
+        let loan_role = if detail_type == 3 {
+            category_id
+                .and_then(|id| category_names.get(&id))
+                .and_then(|name| match name.as_str() {
+                    seed::BORROW_IN => Some("borrow_in".to_string()),
+                    seed::COLLECT => Some("collect".to_string()),
+                    seed::LEND_OUT => Some("lend_out".to_string()),
+                    seed::REPAY => Some("repay".to_string()),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        // 第二端金额：源 pid49 accountAmount2（目标账户币种）。无第二端不写。
+        let target_amount_cents = if target_account_id.is_some() {
+            t.get_f64_bits(48)?
+                .map(|b| double_to_cents(f64::from_bits(b)))
+        } else {
+            None
+        };
+
         details.push(IDetail {
             id: r.object_id as i64,
             book_id,
-            detail_type: t.get_i64(12)?.unwrap_or(0) as i32,
-            from_src: t.get_i64(21)?.unwrap_or(0) as i32,
+            detail_type,
+            from_src: t.get_i32(21)?.unwrap_or(0),
             time_ms,
             amount_cents,
-            currency_id: t.get_i64(4)?.unwrap_or(0),
+            currency_id: i64::from(t.get_i32(4)?.unwrap_or(0)),
             currency_amount_cents: currency_amount.map(double_to_cents),
             currency_rate_x1000: t
                 .get_f32_bits(43)?
@@ -1083,18 +1205,22 @@ fn import_details(
             category_id,
             account_id,
             target_account_id,
+            target_amount_cents,
+            loan_role,
             shop_id,
             remark: t.get_string(6)?,
             img_json: t.get_string(26)?,
             member_amount_json: t.get_string(42)?,
-            refund_account_id: t.get_i64(25)?,
+            // 源 0/-100 都不是账户 FK；只保留正的真实账户 id。
+            refund_account_id: t.get_i64(25)?.filter(|v| *v > 0),
             refund_amount_cents: refund_amount.map(double_to_cents),
-            bx_state: t.get_i64(22)?.unwrap_or(0) as i32,
+            bx_state: t.get_i32(22)?.unwrap_or(0),
             is_reimburse: t.get_bool(5)?.unwrap_or(false),
             not_include: t.get_bool(34)?.unwrap_or(false),
             is_pre: t.get_bool(31)?.unwrap_or(false),
-            installment: t.get_i64(30)?.map(|v| v as i32),
-            cycle_id: t.get_i64(23)?,
+            // 0 是“无分期”哨兵，落 NULL 而不是真实期数 0。
+            installment: t.get_i32(30)?.filter(|v| *v > 0),
+            cycle_id: t.get_i64(23)?.filter(|v| *v > 0),
             borrow_date: t.get_i64(46)?,
             last_update_ms: t.get_i64(51)?.unwrap_or(0),
             deleted: t.get_bool(15)?.unwrap_or(false),
@@ -1104,15 +1230,22 @@ fn import_details(
         s.repaired += fk_repairs;
         s.imported += 1;
     }
-    s.skipped += repaired_total; // 掩码修复行单独计数（已导入，但需关注）
+    // 掩码修复行是 imported 的子集；单独计入 repaired，不再进 skipped，
+    // 保证 `total = imported + skipped` 可作为 I2 的提交门。
+    debug_assert_eq!(
+        repaired_total,
+        details.iter().filter(|d| d.repaired > 0).count()
+    );
 
     let mut stmt = tx.prepare(
         "INSERT OR REPLACE INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents,
              currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
-             account_id, target_account_id, shop_id, shop_name, remark, img_json,
-             member_amount_json, refund_account_id, refund_amount_cents, bx_state, is_reimburse,
-             not_include, is_pre, installment, cycle_id, borrow_date, last_update_ms, deleted)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+             account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
+             remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
+             bx_state, is_reimburse, not_include, is_pre, installment, cycle_id, borrow_date,
+             last_update_ms, deleted)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,?17,?18,?19,
+                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
     )?;
     for d in &details {
         stmt.execute(rusqlite::params![
@@ -1129,6 +1262,8 @@ fn import_details(
             d.category_id,
             d.account_id,
             d.target_account_id,
+            d.target_amount_cents,
+            d.loan_role,
             d.shop_id,
             d.remark,
             d.img_json,
@@ -1146,7 +1281,7 @@ fn import_details(
             d.deleted
         ])?;
     }
-    Ok((s, details, audit))
+    Ok((s, details, audit, skips))
 }
 
 /// ToMany 关系重建结果。
@@ -1258,25 +1393,24 @@ fn import_cycles(
             book_id,
             account_id,
             t.get_string(7)?,
-            t.get_i64(18)?.unwrap_or(0) as i32,
-            t.get_i64(21)?.unwrap_or(0) as i32,
+            t.get_i32(18)?.unwrap_or(0),
+            t.get_i32(21)?.unwrap_or(0),
             t.get_i64(8)?,
             t.get_i64(9)?,
             t.get_i64(11)?,
-            t.get_i64(3)?.unwrap_or(0) as i32,
-            t.get_i64(12)?.unwrap_or(0) as i32,
-            t.get_i64(14)?.unwrap_or(0) as i32,
-            t.get_i64(15)?.unwrap_or(0) as i32,
+            t.get_i32(3)?.unwrap_or(0),
+            t.get_i32(12)?.unwrap_or(0),
+            t.get_i32(14)?.unwrap_or(0),
+            t.get_i32(15)?.unwrap_or(0),
             t.get_bool(5)?.unwrap_or(false),
             t.get_bool(17)?.unwrap_or(false),
             t.get_string(28)?,
-            t.get_f64_bits(24)?
-                .map(|b| double_to_cents(f64::from_bits(b)))
-                .unwrap_or(0),
+            // 源 notIncludeSum（pid25）是 boolean，不是金额；不得写进“分”列。
+            0i64,
             t.get_f64_bits(19)?
                 .map(|b| double_to_cents(f64::from_bits(b)))
                 .unwrap_or(0),
-            t.get_i64(20)?.unwrap_or(0) as i32,
+            t.get_i32(20)?.unwrap_or(0),
             t.get_i64(27)?.unwrap_or(0)
         ])?;
     }
@@ -1342,17 +1476,17 @@ fn import_templates(
              \"remark\":\"{}\",\"itemTypeId\":{},\"accountId\":{},\"account2Id\":{},\"shopId\":{},\
              \"isReimburse\":{},\"bxState\":{},\"isPre\":{},\"isNotInclude\":{},\"isAuto\":{},\
              \"interestCents\":{},\"handlingFeeCents\":{},\"outIncludeHandlingFee\":{},\"preferentialCents\":{}}}",
-            t.get_i64(4)?.unwrap_or(0),
+            t.get_i32(4)?.unwrap_or(0),
             opt_i(7)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             opt_i(32)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
-            t.get_i64(6)?.unwrap_or(0),
+            t.get_i32(6)?.unwrap_or(0),
             json_escape(&t.get_string(10)?.unwrap_or_default()),
             t.get_i64(13)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             t.get_i64(14)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             t.get_i64(15)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             t.get_i64(22)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             t.get_bool(8)?.unwrap_or(false),
-            t.get_i64(9)?.unwrap_or(0),
+            t.get_i32(9)?.unwrap_or(0),
             t.get_bool(11)?.unwrap_or(false),
             t.get_bool(21)?.unwrap_or(false),
             t.get_bool(1)?.unwrap_or(false),
@@ -1457,7 +1591,7 @@ fn import_budgets(
             r.object_id as i64,
             book_id,
             month,
-            t.get_i64(4)?.unwrap_or(0) as i32,
+            t.get_i32(4)?.unwrap_or(0),
             t.get_f64_bits(2)?
                 .map(|b| double_to_cents(f64::from_bits(b)))
                 .unwrap_or(0),
@@ -1516,11 +1650,11 @@ fn import_budget_items(
             t.get_f64_bits(3)?
                 .map(|b| double_to_cents(f64::from_bits(b)))
                 .unwrap_or(0),
-            t.get_i64(16)?.unwrap_or(0) as i32,
+            t.get_i32(16)?.unwrap_or(0),
             t.get_i64(4)?,
             t.get_i64(5)?,
             t.get_bool(6)?.unwrap_or(false),
-            t.get_i64(25)?.unwrap_or(0) as i32,
+            t.get_i32(25)?.unwrap_or(0),
             t.get_bool(9)?.unwrap_or(false),
             t.get_i64(14)?,
             t.get_f64_bits(15)?
@@ -1631,21 +1765,37 @@ fn import_config(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, S
         };
         // pids: 5 monthStart, 6 defaultBookId, 7 defaultAccountId, 14 hideBudget,
         // 16 hideQuickEntry, 17 hideBudgetItem, 18 currency, 20 weekStart, 31 accountStyle
-        let pairs: [(&str, usize); 9] = [
-            ("month_start", 4),
-            ("default_book_id", 5),
-            ("default_account_id", 6),
-            ("hide_budget", 13),
-            ("hide_quick_entry", 15),
-            ("hide_budget_item", 16),
-            ("currency_id", 17),
-            ("week_start", 19),
-            ("account_style", 30),
-        ];
-        for (key, slot) in pairs {
-            if let Some(v) = t.get_i64(slot)? {
-                stmt.execute(rusqlite::params![key, v.to_string()])?;
-            }
+        // int 用 get_i32、bool 用 get_bool、id 用 get_i64；不能一律 get_i64。
+        let mut put = |key: &str, value: String| -> Result<(), StorageError> {
+            stmt.execute(rusqlite::params![key, value])?;
+            Ok(())
+        };
+        if let Some(v) = t.get_i32(4)? {
+            put("month_start", v.to_string())?;
+        }
+        if let Some(v) = t.get_i64(5)? {
+            put("default_book_id", v.to_string())?;
+        }
+        if let Some(v) = t.get_i64(6)? {
+            put("default_account_id", v.to_string())?;
+        }
+        if let Some(v) = t.get_bool(13)? {
+            put("hide_budget", v.to_string())?;
+        }
+        if let Some(v) = t.get_bool(15)? {
+            put("hide_quick_entry", v.to_string())?;
+        }
+        if let Some(v) = t.get_bool(16)? {
+            put("hide_budget_item", v.to_string())?;
+        }
+        if let Some(v) = t.get_i32(17)? {
+            put("currency_id", v.to_string())?;
+        }
+        if let Some(v) = t.get_i32(19)? {
+            put("week_start", v.to_string())?;
+        }
+        if let Some(v) = t.get_i32(30)? {
+            put("account_style", v.to_string())?;
         }
         s.imported += 1;
     }
@@ -1662,6 +1812,7 @@ mod tests {
     /// 用 builder 构造一个「实体值」：给定位点写入字段（vtable 字节偏移 = 4+2*槽）。
     struct ValueBuilder {
         i64s: Vec<(u16, i64)>,
+        i32s: Vec<(u16, i32)>,
         f64s: Vec<(u16, f64)>,
         f32s: Vec<(u16, f32)>,
         bools: Vec<(u16, bool)>,
@@ -1672,6 +1823,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 i64s: vec![],
+                i32s: vec![],
                 f64s: vec![],
                 f32s: vec![],
                 bools: vec![],
@@ -1680,6 +1832,11 @@ mod tests {
         }
         fn i64(mut self, pid: u16, v: i64) -> Self {
             self.i64s.push((pid * 2 + 2, v));
+            self
+        }
+        /// 按 int（4 字节）写槽：与 ObjectBox 的 int 属性一致。
+        fn i32(mut self, pid: u16, v: i32) -> Self {
+            self.i32s.push((pid * 2 + 2, v));
             self
         }
         fn f64(mut self, pid: u16, v: f64) -> Self {
@@ -1707,6 +1864,9 @@ mod tests {
             let start = b.start_table();
             for (off, v) in &self.i64s {
                 b.push_slot(*off, *v, 0i64);
+            }
+            for (off, v) in &self.i32s {
+                b.push_slot(*off, *v, 0i32);
             }
             for (off, v) in &self.f64s {
                 b.push_slot(*off, *v, 0.0f64);
@@ -2044,5 +2204,243 @@ mod tests {
             .unwrap();
         assert_eq!(month_start, "25");
         assert!(report.notes.iter().any(|n| n.contains("辅助实体")));
+    }
+
+    // ---------- I1：宽度 / 借贷角色 / 0 哨兵 / 严格账本 ----------
+
+    fn base_dump() -> RawDump {
+        let mut dump = RawDump::default();
+        dump.records.push(raw(
+            ent::CURRENCY,
+            0,
+            ValueBuilder::new()
+                .string(2, "人民币")
+                .string(3, "CNY")
+                .f32(4, 1.0)
+                .boolean(8, true)
+                .build(),
+        ));
+        dump.records.push(raw(
+            ent::ACCOUNT_BOOK,
+            1,
+            ValueBuilder::new()
+                .string(2, "账本")
+                .i32(7, 0)
+                .i32(8, 1)
+                .i32(6, 2)
+                .build(),
+        ));
+        dump.records.push(raw(
+            ent::ACCOUNT,
+            1,
+            ValueBuilder::new()
+                .string(2, "A")
+                .i32(3, 0)
+                .i64(21, 1)
+                .i32(31, 0)
+                .build(),
+        ));
+        dump.records.push(raw(
+            ent::ACCOUNT,
+            2,
+            ValueBuilder::new()
+                .string(2, "B")
+                .i32(3, 0)
+                .i64(21, 1)
+                .i32(31, 0)
+                .build(),
+        ));
+        dump
+    }
+
+    #[test]
+    fn int_fields_use_exact_width() {
+        let conn = fresh_db();
+        let mut dump = base_dump();
+        dump.records.push(raw(
+            ent::ACCOUNT,
+            3,
+            ValueBuilder::new()
+                .string(2, "信用卡")
+                .i32(3, 2)
+                .i64(21, 1)
+                .i32(31, 0)
+                .i32(15, 12_345) // iconRes
+                .i32(9, 20) // billingDate
+                .i32(10, 5) // repayDate
+                .i32(34, 1) // hideType
+                .i32(26, 2) // deleteState
+                .build(),
+        ));
+        run(&conn, &dump).unwrap();
+        let (cur, icon, bill, repay, hide, del): (i64, Option<String>, i32, i32, i32, i32) = conn
+            .query_row(
+                "SELECT currency_id, icon_res, billing_date, repay_date, hide_type, delete_state
+                 FROM accounts WHERE id = 3",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(cur, 0, "int 币种不能读到高位垃圾");
+        assert_eq!(icon.as_deref(), Some("12345"));
+        assert_eq!((bill, repay, hide, del), (20, 5, 1, 2));
+    }
+
+    #[test]
+    fn loan_role_backfilled_only_for_seed_names() {
+        let conn = fresh_db();
+        let mut dump = base_dump();
+        dump.records.push(raw(
+            ent::TYPE,
+            10,
+            ValueBuilder::new()
+                .string(2, "借贷")
+                .i32(3, 3)
+                .i64(7, 1)
+                .build(),
+        ));
+        for (id, name) in [(200u64, "借出"), (201, "自定义借贷")] {
+            dump.records.push(raw(
+                ent::ITEM_TYPE,
+                id,
+                ValueBuilder::new()
+                    .string(2, name)
+                    .i64(5, 10)
+                    .i32(7, 3)
+                    .i64(10, 1)
+                    .build(),
+            ));
+        }
+        let mk = |id: u64, cat: i64, amount: f64, target: f64| {
+            raw(
+                ent::DETAIL,
+                id,
+                ValueBuilder::new()
+                    .i64(2, 1_773_676_945_662)
+                    .f64(4, amount)
+                    .i64(11, 1)
+                    .i64(12, 1)
+                    .i32(13, 3)
+                    .i64(14, 10)
+                    .i64(15, cat)
+                    .i64(17, 2)
+                    .f64(49, target)
+                    .build(),
+            )
+        };
+        dump.records.push(mk(300, 200, 1500.0, 2000.0));
+        dump.records.push(mk(301, 201, 700.0, 700.0));
+        run(&conn, &dump).unwrap();
+
+        let (role, target_amt): (Option<String>, Option<i64>) = conn
+            .query_row(
+                "SELECT loan_role, target_amount_cents FROM details WHERE id = 300",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(role.as_deref(), Some("lend_out"));
+        assert_eq!(target_amt, Some(200_000));
+        let role2: Option<String> = conn
+            .query_row("SELECT loan_role FROM details WHERE id = 301", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(role2, None, "改名/自定义分类不得猜方向");
+
+        // 余额按角色：A −1500、B +2000；未知角色行回落旧分类名（自定义 → 0）。
+        assert_eq!(
+            crate::repo::AccountRepo::new(&conn)
+                .recalc_balance(1)
+                .unwrap(),
+            -150_000
+        );
+        assert_eq!(
+            crate::repo::AccountRepo::new(&conn)
+                .recalc_balance(2)
+                .unwrap(),
+            200_000
+        );
+    }
+
+    #[test]
+    fn zero_sentinels_become_null_but_real_ids_keep() {
+        let conn = fresh_db();
+        let mut dump = base_dump();
+        let mk = |id: u64, refund_acc: i64, refund: f64, cycle: i64, inst: i32| {
+            raw(
+                ent::DETAIL,
+                id,
+                ValueBuilder::new()
+                    .i64(2, 1_773_676_945_662)
+                    .f64(4, 100.0)
+                    .i64(11, 1)
+                    .i64(12, 1)
+                    .i32(13, 0)
+                    .i64(26, refund_acc)
+                    .f64(25, refund)
+                    .i64(24, cycle)
+                    .i32(31, inst)
+                    .build(),
+            )
+        };
+        dump.records.push(mk(400, -100, 30.0, 0, 0)); // 退款父单 + 无周期/分期
+        dump.records.push(mk(401, 2, 50.0, 123, 3)); // 真实退款账户/周期/分期
+        run(&conn, &dump).unwrap();
+
+        let (ra, cycle, inst): (Option<i64>, Option<i64>, Option<i32>) = conn
+            .query_row(
+                "SELECT refund_account_id, cycle_id, installment FROM details WHERE id = 400",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((ra, cycle, inst), (None, None, None), "-100/0 不是 FK/期数");
+        let (ra2, cycle2, inst2): (Option<i64>, Option<i64>, Option<i32>) = conn
+            .query_row(
+                "SELECT refund_account_id, cycle_id, installment FROM details WHERE id = 401",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((ra2, cycle2, inst2), (Some(2), Some(123), Some(3)));
+    }
+
+    #[test]
+    fn unknown_book_and_detail_type_are_skipped_not_reassigned() {
+        let conn = fresh_db();
+        let mut dump = base_dump();
+        let mk = |id: u64, book: i64, dtype: i32| {
+            raw(
+                ent::DETAIL,
+                id,
+                ValueBuilder::new()
+                    .i64(2, 1_773_676_945_662)
+                    .f64(4, 100.0)
+                    .i64(11, 1)
+                    .i64(12, book)
+                    .i32(13, dtype)
+                    .build(),
+            )
+        };
+        dump.records.push(mk(500, 999, 0)); // 未知账本：不得写进第一本
+        dump.records.push(mk(501, 1, 9)); // 未知类型
+        let report = run(&conn, &dump).unwrap();
+        let stat = report
+            .entities
+            .iter()
+            .find(|e| e.name == "DetailEntity")
+            .unwrap();
+        assert_eq!((stat.imported, stat.skipped), (0, 2));
+        assert_eq!(db_count(&conn, "details"), 0);
     }
 }

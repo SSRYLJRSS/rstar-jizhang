@@ -77,12 +77,16 @@ class StatTile extends StatelessWidget {
         ),
         const SizedBox(height: Tokens.s4),
         if (valueCents != null)
-          MoneyText(
-            valueCents,
-            kind: kind,
-            size: MoneySize.title,
-            signed: signed,
-            textAlign: align,
+          // 三列等宽时每列很窄（约 110dp）：长金额按比例缩小而不是省略成「-118,3…」
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: MoneyText(
+              valueCents,
+              kind: kind,
+              size: MoneySize.title,
+              signed: signed,
+              textAlign: align,
+            ),
           )
         else
           Text(

@@ -100,11 +100,12 @@ pub struct SearchFilter {
     pub has_photo: bool,
     /// 有退款（`refund_amount_cents > 0`）
     pub has_refund: bool,
-    /// 有优惠——v1 schema 无优惠列（DTO 的 `preferential_cents` 恒 0），
-    /// 该条件暂不生效，保留接口位供后续 schema 扩展
+    /// 有优惠（`preferential_cents > 0`；ADR-0045）
     pub has_preferential: bool,
     /// 仅不计入收支
     pub not_include_only: bool,
+    /// 隐藏系统明细（展示策略；系统行本就不计收支/余额）
+    pub hide_system: bool,
     /// 排序方式
     pub sort: SearchSort,
     /// 返回条数上限（<=0 时取默认 20，超过 500 截断）
@@ -191,6 +192,11 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
     let mut sql = String::from(" WHERE d.book_id = ? AND d.deleted = 0");
     let mut args: Vec<Value> = vec![Value::Integer(f.book_id)];
 
+    // 展示策略：隐藏系统明细（不影响其他行的统计/合计口径）。
+    if f.hide_system {
+        sql.push_str(" AND d.detail_type <> 4");
+    }
+
     // 关键词：金额表达式优先，否则文本模糊匹配（含标签名 EXISTS 子查询）
     let keyword = f.keyword.trim();
     if !keyword.is_empty() {
@@ -267,8 +273,9 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
     if f.not_include_only {
         sql.push_str(" AND d.not_include = 1");
     }
-    // has_preferential：v1 无优惠列，条件不生效（见字段文档）
-    let _ = f.has_preferential;
+    if f.has_preferential {
+        sql.push_str(" AND d.preferential_cents > 0");
+    }
     if !f.tag_ids.is_empty() {
         sql.push_str(
             " AND EXISTS (SELECT 1 FROM detail_tags dt
@@ -474,6 +481,95 @@ mod tests {
             .unwrap();
         assert_eq!(hit.len(), 1);
         assert_eq!(hit[0].amount_cents, 6_600);
+    }
+
+    /// R1b 审 B10 反例：软删的一级/二级/商家名称不应再命中搜索。
+    ///
+    /// 现状（锁定反例）：`build_where` 对 categories/type_groups/shops 只做
+    /// LEFT JOIN，未限制其 `deleted`，因此已删维度的旧名仍能命中可见明细。
+    /// 修复口径属 S2，本用例先固定行为，不在此卡改 SQL。
+    #[test]
+    #[ignore = "R1b B10 反例：软删维度名仍命中，待 S2 裁决过滤口径后修"]
+    fn r1b_b10_soft_deleted_dimension_names_do_not_match() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        // 三个维度各建一条名称唯一的记录，稍后软删。
+        conn.execute(
+            "INSERT INTO type_groups (book_id, detail_type, name, deleted)
+             VALUES (?1, 0, '已删组甲', 0)",
+            [book],
+        )
+        .unwrap();
+        let gid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO categories (book_id, detail_type, group_id, name, deleted)
+             VALUES (?1, 0, ?2, '已删类甲', 0)",
+            rusqlite::params![book, gid],
+        )
+        .unwrap();
+        let cid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO shops (book_id, name, deleted) VALUES (?1, '已删商家甲', 0)",
+            [book],
+        )
+        .unwrap();
+        let sid = conn.last_insert_rowid();
+        // 一条可见明细引用这三个维度，备注保持普通文本。
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: book,
+                detail_type: detail_type::EXPENSE,
+                from_src: 0,
+                time_ms: 1_000,
+                amount_cents: 12_345,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                group_id: Some(gid),
+                category_id: Some(cid),
+                shop_id: Some(sid),
+                remark: Some("普通备注乙".into()),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        for table in ["type_groups", "categories", "shops"] {
+            conn.execute(
+                &format!("UPDATE {table} SET deleted = 1 WHERE id IN (?1, ?2, ?3)"),
+                rusqlite::params![gid, cid, sid],
+            )
+            .unwrap();
+        }
+        let repo = SearchRepo::new(&conn);
+        let base = SearchFilter {
+            book_id: book,
+            ..Default::default()
+        };
+        let mut leaked = Vec::new();
+        for name in ["已删组甲", "已删类甲", "已删商家甲"] {
+            let (rows, count, amount) = repo
+                .search_page(&SearchFilter {
+                    keyword: name.into(),
+                    ..base.clone()
+                })
+                .unwrap();
+            if !rows.is_empty() || count != 0 || amount != 0 {
+                leaked.push(format!(
+                    "{name}: rows={} count={count} amount={amount}",
+                    rows.len()
+                ));
+            }
+        }
+        // 活名与账单自身备注仍可命中，且不因关联软删而丢掉整笔明细。
+        let (rows, count, _) = repo
+            .search_page(&SearchFilter {
+                keyword: "普通备注乙".into(),
+                ..base
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(count, 1);
+        assert!(leaked.is_empty(), "软删维度名仍命中：{leaked:?}");
     }
 
     #[test]

@@ -1,10 +1,18 @@
-// 账单导入与导出页（WP-23b）：CSV 导出（本月/今年/全部）与导入（SAF）。
+// 账单导入与导出页（WP-23b；UI-10 统一次级页面）：CSV 导出（本月/今年/全部）与导入（SAF）。
 //
 // 导出/导入本体在 Rust `csvio`（14 列对齐原版模板）；本页只负责范围选择、
-// SAF 选文件/另存与结果提示。微信/支付宝账单解析暂未支持（WP-24）。
+// SAF 选文件/另存与结果呈现。
+//
+// 事实边界（不在本页扩展格式支持）：
+// - 唯一受支持的导入来源是本应用导出的 14 列 CSV；微信/支付宝账单仍未支持，
+//   只作为说明出现，不提供可点击的假入口；
+// - 导入报告只有总行数/成功笔数/跳过行数，不提供逐行错误清单，页面如实注明。
 library;
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
 import '../db.dart';
@@ -30,6 +38,71 @@ class ImportExportPage extends StatefulWidget {
 class _ImportExportPageState extends State<ImportExportPage> {
   bool _busy = false;
 
+  /// 当前操作名称（加载态说明；null = 空闲）。
+  String? _running;
+
+  /// 最近一次导入的文件名与报告。
+  String? _importName;
+  ImportReportDto? _importReport;
+
+  /// 最近导入批次（可撤销）。
+  List<ImportBatchDto> _batches = const <ImportBatchDto>[];
+
+  /// 最近一次导出的建议文件名、笔数与是否已保存。
+  ({String name, int rows, bool saved})? _exportResult;
+
+  /// 最近一次失败原因与可重试动作。
+  String? _error;
+  VoidCallback? _retry;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBatches();
+  }
+
+  Future<void> _loadBatches() async {
+    try {
+      final info = await ensureDb();
+      final batches = await listImportBatches(bookId: info.bookId, limit: 10);
+      if (!mounted) return;
+      setState(() => _batches = batches);
+    } catch (_) {
+      // 批次列表失败不阻塞导入导出主流程
+    }
+  }
+
+  Future<void> _undoBatch(ImportBatchDto batch) async {
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.undoImport),
+        content: Text(s.undoImportConfirm),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.undoImport),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await undoImportBatch(batchId: batch.id);
+      await _loadBatches();
+      if (!mounted) return;
+      _toast(s.batchUndone);
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${s.deleteFailed}: ${errorText(e)}');
+    }
+  }
+
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -54,6 +127,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
       DateTime(now.year).millisecondsSinceEpoch,
       DateTime(now.year + 1).millisecondsSinceEpoch,
     );
+  }
+
+  /// 路径 → 文件名（兼容 `/` 与 `\`）。
+  String _fileNameOf(String path) {
+    final parts = path.split(RegExp(r'[/\\]'));
+    return parts.isEmpty ? path : parts.last;
   }
 
   Future<void> _exportCsv() async {
@@ -83,7 +162,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
       ),
     );
     if (picked == null || !mounted) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _running = s.exportCsvTitle;
+      _error = null;
+      _retry = null;
+    });
     try {
       final info = await ensureDb();
       final dir = await BackupService.backupDir();
@@ -101,25 +185,145 @@ class _ImportExportPageState extends State<ImportExportPage> {
         endMs: end,
         utcOffsetMs: _offsetMs,
       );
-      final saved = await PlatformChannel.saveFileAs(
-        result.path,
-        'R星记账-$picked-${DateTime.now().millisecondsSinceEpoch}.csv',
-      );
+      final rangeLabel = picked == 0
+          ? s.exportRangeMonth
+          : (picked == 1 ? s.exportRangeYear : s.exportRangeAll);
+      final suggested =
+          '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
+      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
       if (!mounted) return;
-      _toast(saved ? s.exportCsvDone(result.rows) : s.importExportFailed);
+      setState(() {
+        _exportResult = (
+          name: suggested,
+          rows: result.rows.toInt(),
+          saved: saved,
+        );
+      });
+      _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _exportCsv;
+      });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  /// 导出六表 XLSX（支出/收入/转账/借贷/应付/应收）。
+  Future<void> _exportXlsx() async {
+    final s = stringsOf(context);
+    final picked = await PickerSheet.show<int>(
+      context: context,
+      title: s.exportXlsxTitle,
+      child: ListView(
+        shrinkWrap: true,
+        children: <Widget>[
+          GroupedListTile(
+            icon: Icons.calendar_month_outlined,
+            title: s.exportRangeMonth,
+            onTap: () => Navigator.of(context).pop<int>(0),
+          ),
+          GroupedListTile(
+            icon: Icons.calendar_today_outlined,
+            title: s.exportRangeYear,
+            onTap: () => Navigator.of(context).pop<int>(1),
+          ),
+          GroupedListTile(
+            icon: Icons.all_inbox_outlined,
+            title: s.exportRangeAll,
+            onTap: () => Navigator.of(context).pop<int>(2),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _running = s.exportXlsxTitle;
+      _error = null;
+      _retry = null;
+    });
+    try {
+      final info = await ensureDb();
+      final dir = await BackupService.backupDir();
+      var start = 0;
+      var end = 0;
+      if (picked == 0) {
+        (start, end) = _monthWindow();
+      } else if (picked == 1) {
+        (start, end) = _yearWindow();
+      }
+      final result = await exportXlsx(
+        dir: dir,
+        bookId: info.bookId,
+        startMs: start,
+        endMs: end,
+        utcOffsetMs: _offsetMs,
+      );
+      final suggested =
+          '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
+      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
+      if (!mounted) return;
+      setState(() {
+        _exportResult = (
+          name: suggested,
+          rows: result.rows.toInt(),
+          saved: saved,
+        );
+      });
+      _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _exportXlsx;
+      });
+      _toast('${s.importExportFailed}：${errorText(e)}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
     }
   }
 
   Future<void> _importCsv() async {
     final s = stringsOf(context);
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _running = s.importCsvTitle;
+      _error = null;
+      _retry = null;
+    });
+    String? pickedPath;
     try {
-      final path = await PlatformChannel.pickFile();
-      if (path == null || !mounted) return;
+      final picked = await PlatformChannel.pickFile();
+      // 用户取消选择：保留当前页面状态，不当作失败
+      if (!mounted || picked.cancelled) return;
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        _toast('${s.pickFileFailed}（${picked.errorCode}）');
+        return;
+      }
+      pickedPath = path;
+      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
+      // 换文件后旧报告不再对应当前文件，先撤下
+      if (mounted) {
+        setState(() {
+          _importName = name;
+          _importReport = null;
+        });
+      }
       final report = await importCsv(
         path: path,
         nowMs: DateTime.now().millisecondsSinceEpoch,
@@ -127,11 +331,154 @@ class _ImportExportPageState extends State<ImportExportPage> {
       );
       await ensureDb();
       if (!mounted) return;
+      setState(() => _importReport = report);
+      await _loadBatches();
       _toast(s.importCsvReport(report.imported, report.skipped));
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _importCsv;
+      });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // SAF 副本只服务本次导入；成功/失败/取消都删除缓存文件。
+      final tmp = pickedPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  /// 自定义列映射导入：预览表头 → 用户映射 → 导入并保留逐行失败。
+  Future<void> _importMapped() async {
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _running = s.importMappedTitle;
+      _error = null;
+      _retry = null;
+    });
+    String? pickedPath;
+    try {
+      final picked = await PlatformChannel.pickFile();
+      if (!mounted || picked.cancelled) return;
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        _toast('${s.pickFileFailed}（${picked.errorCode}）');
+        return;
+      }
+      pickedPath = path;
+      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
+      final preview = await previewCsvColumns(path: path);
+      if (!mounted) return;
+      final mapping = await showModalBottomSheet<CsvColumnMappingDto>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (_) => _MappingSheet(columns: preview.columns, strings: s),
+      );
+      if (mapping == null || !mounted) return;
+      setState(() {
+        _importName = name;
+        _importReport = null;
+      });
+      final report = await importCsvMapped(
+        path: path,
+        mapping: mapping,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+        utcOffsetMs: _offsetMs,
+      );
+      await ensureDb();
+      if (!mounted) return;
+      setState(() => _importReport = report);
+      await _loadBatches();
+      _toast(s.importCsvReport(report.imported, report.skipped));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _importMapped;
+      });
+      _toast('${s.importExportFailed}：${errorText(e)}');
+    } finally {
+      final tmp = pickedPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  /// 导出当前账本照片 ZIP（含 manifest.csv）。
+  Future<void> _exportPhotos() async {
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _running = s.exportPhotosZip;
+      _error = null;
+      _retry = null;
+    });
+    String? tmpPath;
+    try {
+      final info = await ensureDb();
+      final docs = await getApplicationDocumentsDirectory();
+      final bookId = info.bookId.toInt();
+      final bookDir = '${docs.path}/rstar-photos/book_$bookId';
+      final out =
+          '${docs.path}/rstar-photos-$bookId-'
+          '${DateTime.now().millisecondsSinceEpoch}.zip';
+      tmpPath = out;
+      final result = await exportPhotosZip(
+        bookId: bookId,
+        bookDir: bookDir,
+        outPath: out,
+      );
+      final suggested = 'R-star-photos-$bookId.zip';
+      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
+      if (!mounted) return;
+      _toast(
+        saved ? s.exportPhotosZipDone(result.files.toInt()) : s.exportCancelled,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _exportPhotos;
+      });
+      _toast('${s.importExportFailed}：${errorText(e)}');
+    } finally {
+      final tmp = tmpPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
     }
   }
 
@@ -139,6 +486,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    final report = _importReport;
+    final exported = _exportResult;
     return Scaffold(
       appBar: AppBar(),
       body: ListView(
@@ -156,44 +506,514 @@ class _ImportExportPageState extends State<ImportExportPage> {
               Tokens.s8,
               Tokens.s16,
             ),
-            child: Text(s.drawerImportExport, style: theme.textTheme.headlineLarge),
-          ),
-          SectionHeader(s.exportCsvTitle),
-          AppCard(
-            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-            child: GroupedListTile(
-              icon: Icons.upload_file_outlined,
-              title: s.exportCsvTitle,
-              subtitle: s.exportCsvHint,
-              showChevron: true,
-              onTap: _busy ? null : _exportCsv,
+            child: Text(
+              s.drawerImportExport,
+              style: theme.textTheme.headlineLarge,
             ),
           ),
-          SectionHeader(s.importCsvTitle),
+          if (_busy) _runningCard(s),
+          if (_error != null) ...<Widget>[
+            _errorCard(s, _error!),
+            const SizedBox(height: Tokens.s8),
+          ],
+          SectionHeader(s.importSourceTitle),
           AppCard(
             padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
             child: Column(
               children: <Widget>[
                 GroupedListTile(
-                  icon: Icons.download_outlined,
-                  title: s.importCsvTitle,
+                  icon: Icons.description_outlined,
+                  iconColor: neutral,
+                  title: s.importSourceLocalCsv,
                   subtitle: s.importCsvHint,
                   showChevron: true,
                   onTap: _busy ? null : _importCsv,
                 ),
+                _divider(),
+                GroupedListTile(
+                  icon: Icons.view_column_outlined,
+                  iconColor: neutral,
+                  title: s.importMappedTitle,
+                  subtitle: s.importMappedHint,
+                  showChevron: true,
+                  onTap: _busy ? null : _importMapped,
+                ),
+                _divider(),
+                // 未支持的来源只做说明，不提供可点击入口
                 GroupedListTile(
                   icon: Icons.info_outline,
+                  iconColor: neutral,
                   title: s.importCsvUnsupported,
+                  onTap: null,
                 ),
               ],
             ),
           ),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.all(Tokens.s24),
-              child: Center(child: CircularProgressIndicator()),
+          SectionHeader(s.csvFieldMappingTitle),
+          AppCard(
+            child: Text(
+              s.csvFieldMappingBody,
+              style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+            ),
+          ),
+          SectionHeader(s.exportCsvTitle),
+          AppCard(
+            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+            child: Column(
+              children: <Widget>[
+                GroupedListTile(
+                  icon: Icons.upload_file_outlined,
+                  iconColor: neutral,
+                  title: s.exportCsvTitle,
+                  subtitle: s.exportCsvHint,
+                  showChevron: true,
+                  onTap: _busy ? null : _exportCsv,
+                ),
+                Divider(
+                  height: Tokens.dividerThickness,
+                  thickness: Tokens.dividerThickness,
+                  indent: Tokens.s16,
+                  endIndent: Tokens.s16,
+                  color: neutral.withValues(alpha: 0.2),
+                ),
+                GroupedListTile(
+                  icon: Icons.table_chart_outlined,
+                  iconColor: neutral,
+                  title: s.exportXlsxTitle,
+                  subtitle: s.exportXlsxHint,
+                  showChevron: true,
+                  onTap: _busy ? null : _exportXlsx,
+                ),
+                Divider(
+                  height: Tokens.dividerThickness,
+                  thickness: Tokens.dividerThickness,
+                  indent: Tokens.s16,
+                  endIndent: Tokens.s16,
+                  color: neutral.withValues(alpha: 0.2),
+                ),
+                GroupedListTile(
+                  icon: Icons.photo_library_outlined,
+                  iconColor: neutral,
+                  title: s.exportPhotosZip,
+                  subtitle: s.exportPhotosZipHint,
+                  showChevron: true,
+                  onTap: _busy ? null : _exportPhotos,
+                ),
+              ],
+            ),
+          ),
+          if (report != null) ...<Widget>[
+            SectionHeader(s.importResultTitle),
+            _importResultCard(s, report),
+          ],
+          if (_batches.isNotEmpty) ...<Widget>[
+            SectionHeader(s.importBatches),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  for (var i = 0; i < _batches.length; i++) ...<Widget>[
+                    if (i > 0)
+                      Divider(
+                        height: Tokens.dividerThickness,
+                        thickness: Tokens.dividerThickness,
+                        indent: Tokens.s16,
+                        endIndent: Tokens.s16,
+                        color: neutral.withValues(alpha: 0.2),
+                      ),
+                    GroupedListTile(
+                      icon: Icons.inventory_2_outlined,
+                      iconColor: neutral,
+                      title: _batches[i].fileName.isEmpty
+                          ? _batches[i].source
+                          : _batches[i].fileName,
+                      subtitle:
+                          '${s.importCsvReport(_batches[i].imported, _batches[i].skipped)}'
+                          '${_batches[i].status == 2 ? ' · ${s.batchUndone}' : ''}',
+                      trailing: _batches[i].status == 1
+                          ? TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _undoBatch(_batches[i]),
+                              child: Text(s.undoImport),
+                            )
+                          : null,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (exported != null) ...<Widget>[
+            SectionHeader(s.exportResultTitle),
+            _exportResultCard(s, exported),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 进行中的操作：说明当前动作，避免整页只剩一个转圈。
+  Widget _runningCard(RstarStrings s) {
+    final theme = Theme.of(context);
+    return AppCard(
+      child: Row(
+        children: <Widget>[
+          const SizedBox(
+            width: Tokens.iconMd,
+            height: Tokens.iconMd,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: Tokens.s12),
+          Expanded(
+            child: Text(
+              '${_running ?? s.importCsvTitle}…',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 失败原因 + 重试（重试会重新打开同一流程）。
+  Widget _errorCard(RstarStrings s, String message) {
+    final scheme = Theme.of(context).colorScheme;
+    return AppCard(
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.error_outline, size: Tokens.iconMd, color: scheme.error),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Text(
+              '${s.importExportFailed}：$message',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.error),
+            ),
+          ),
+          TextButton(
+            onPressed: _busy ? null : _retry,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, Tokens.touchTarget),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(s.retry),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 导入结果：文件、总行数、成功笔数、跳过行数（无逐行清单）。
+  Widget _importResultCard(RstarStrings s, ImportReportDto report) {
+    final theme = Theme.of(context);
+    final name = _importName;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          if (name != null) ...<Widget>[
+            _kvRow(s.importResultFile, name),
+            _divider(),
+          ],
+          _kvRow(s.importTotalRows(report.total.toInt()), ''),
+          _divider(),
+          _kvRow(s.importImportedRows(report.imported.toInt()), ''),
+          _divider(),
+          _kvRow(s.importSkippedRows(report.skipped.toInt()), ''),
+          if (report.issues.isNotEmpty) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s4,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  s.importIssuesTitle(report.issues.length),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            ),
+            for (final issue in report.issues)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s4,
+                  Tokens.s16,
+                  Tokens.s4,
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    s.importIssueLine(issue.line.toInt(), issue.reason),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            const SizedBox(height: Tokens.s8),
+          ] else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s12,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  s.importRowDetailsUnavailable,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// 导出结果：已保存的文件名与笔数，或已取消。
+  Widget _exportResultCard(
+    RstarStrings s,
+    ({String name, int rows, bool saved}) exported,
+  ) {
+    final theme = Theme.of(context);
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          _kvRow(
+            exported.saved
+                ? s.exportSavedFile(exported.name)
+                : s.exportCancelled,
+            '',
+            valueStyle: theme.textTheme.bodyMedium,
+          ),
+          _divider(),
+          _kvRow(
+            s.exportCsvDone(exported.rows),
+            '',
+            valueStyle: theme.textTheme.bodyMedium,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 标签 / 值行（56dp 最低行高）。
+  Widget _kvRow(String label, String value, {TextStyle? valueStyle}) {
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Tokens.s16,
+          vertical: Tokens.s12,
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: valueStyle ?? theme.textTheme.bodyMedium,
+              ),
+            ),
+            if (value.isNotEmpty)
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _divider() => Divider(
+    height: Tokens.dividerThickness,
+    thickness: Tokens.dividerThickness,
+    indent: Tokens.s16,
+    endIndent: Tokens.s16,
+    color: Theme.of(context).colorScheme.outlineVariant,
+  );
+}
+
+/// 自定义列映射 Sheet：按源表头为每个标准字段选一列。
+class _MappingSheet extends StatefulWidget {
+  const _MappingSheet({required this.columns, required this.strings});
+
+  final List<String> columns;
+  final RstarStrings strings;
+
+  @override
+  State<_MappingSheet> createState() => _MappingSheetState();
+}
+
+class _MappingSheetState extends State<_MappingSheet> {
+  late final Map<String, String> _map;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _map = <String, String>{
+      'type': _auto(<String>['类型', '收/支', '收支', '交易类型', 'type']),
+      'date': _auto(<String>['日期', '时间', '交易时间', 'date', 'time']),
+      'group': _auto(<String>['大类', '分组', 'group']),
+      'category': _auto(<String>['小类', '分类', 'category']),
+      'amount': _auto(<String>['金额', '发生金额', 'amount']),
+      'account': _auto(<String>['账户', '付款账户', 'account']),
+      'target': _auto(<String>['账户2', '对方账户', 'target']),
+      'reimburse': _auto(<String>['报销', 'reimburse']),
+      'remark': _auto(<String>['备注', 'note', 'remark']),
+      'currency': _auto(<String>['币种', 'currency']),
+      'shop': _auto(<String>['商家', 'merchant', 'shop']),
+      'base': _auto(<String>['基准金额', 'base']),
+      'original': _auto(<String>['原币金额', 'original']),
+      'rate': _auto(<String>['汇率x1000', '汇率', 'rate']),
+    };
+  }
+
+  String _auto(List<String> aliases) {
+    for (final column in widget.columns) {
+      for (final alias in aliases) {
+        if (column.trim().toLowerCase() == alias.toLowerCase()) {
+          return column;
+        }
+      }
+    }
+    return '';
+  }
+
+  Widget _dropdown(String key, String label, {bool required = false}) {
+    final s = widget.strings;
+    final value = _map[key] ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Tokens.s8),
+      child: DropdownButtonFormField<String>(
+        initialValue: widget.columns.contains(value) ? value : '',
+        decoration: InputDecoration(labelText: required ? '$label *' : label),
+        items: <DropdownMenuItem<String>>[
+          DropdownMenuItem<String>(value: '', child: Text(s.csvColUnused)),
+          for (final column in widget.columns)
+            DropdownMenuItem<String>(value: column, child: Text(column)),
+        ],
+        onChanged: (String? v) => setState(() {
+          _map[key] = v ?? '';
+          _error = null;
+        }),
+      ),
+    );
+  }
+
+  void _submit() {
+    final s = widget.strings;
+    for (final key in <String>['type', 'date', 'amount', 'account']) {
+      if ((_map[key] ?? '').isEmpty) {
+        setState(() => _error = s.msgMappingRequired);
+        return;
+      }
+    }
+    Navigator.of(context).pop(
+      CsvColumnMappingDto(
+        detailType: _map['type'] ?? '',
+        date: _map['date'] ?? '',
+        group: _map['group'] ?? '',
+        category: _map['category'] ?? '',
+        amount: _map['amount'] ?? '',
+        account: _map['account'] ?? '',
+        targetAccount: _map['target'] ?? '',
+        reimburse: _map['reimburse'] ?? '',
+        remark: _map['remark'] ?? '',
+        currency: _map['currency'] ?? '',
+        shop: _map['shop'] ?? '',
+        baseAmount: _map['base'] ?? '',
+        originalAmount: _map['original'] ?? '',
+        rate: _map['rate'] ?? '',
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.8,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s4,
+          Tokens.s16,
+          Tokens.s8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              s.importMappedTitle,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.importMappedHint,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: Tokens.s12),
+            Expanded(
+              child: ListView(
+                children: <Widget>[
+                  _dropdown('type', s.csvColType, required: true),
+                  _dropdown('date', s.csvColDate, required: true),
+                  _dropdown('amount', s.csvColAmount, required: true),
+                  _dropdown('account', s.csvColAccount, required: true),
+                  _dropdown('group', s.csvColGroup),
+                  _dropdown('category', s.csvColCategory),
+                  _dropdown('target', s.csvColAccount2),
+                  _dropdown('reimburse', s.csvColReimburse),
+                  _dropdown('remark', s.csvColRemark),
+                  _dropdown('currency', s.csvColCurrency),
+                  _dropdown('shop', s.csvColShop),
+                  _dropdown('base', s.csvColBaseAmount),
+                  _dropdown('original', s.csvColOriginalAmount),
+                  _dropdown('rate', s.csvColRate),
+                ],
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Tokens.s4),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+            FilledButton(onPressed: _submit, child: Text(s.save)),
+          ],
+        ),
       ),
     );
   }

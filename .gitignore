@@ -18,6 +18,19 @@ lock.mdb
 *.mdb
 # Java 编译中间物
 *.class
+# 本地数据库 / 安装包 / 签名（绝不入库）
+/build/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.aab
+*.jks
+*.keystore
+# 本机编辑器/代理配置
+.zcode/
+.env
+app/android/local.properties
 
 # 只读参考与反编译产物（体积大、不可信，不入库）
 /reference/

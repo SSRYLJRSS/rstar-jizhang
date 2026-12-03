@@ -1,0 +1,200 @@
+// 日历页回归（F1-07 第①步）：
+// - 账单月网格按窗口展开，月合计来自 bridge；
+// - 日格展示支出并作为热力强度来源；
+// - 点某天只展示该日明细；默认选中今天（窗口内）。
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/pages/calendar_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+const AppInfo _info = AppInfo(
+  bookId: 1,
+  bookName: 'synthetic',
+  currencyId: 0,
+  monthStart: 1,
+);
+
+DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
+    DetailDto(
+      comboGroupId: 0,
+      id: id,
+      detailType: 0,
+      timeMs: timeMs,
+      amountCents: 1234,
+      sign: '-',
+      categoryName: name,
+      accountName: 'cash',
+      remark: '',
+      groupId: 1,
+      categoryId: 1,
+      accountId: 1,
+      targetAccountId: 0,
+      targetAccountName: '',
+      currencyAmountCents: 0,
+      currencyId: 0,
+      currencyRateX1000: 1000,
+      currencyNote: '',
+      fromSrc: 0,
+      bxState: 0,
+      tagIds: Int64List(0),
+      memberIds: Int64List(0),
+      shopId: 0,
+      shopName: '',
+      preferentialCents: 0,
+      refundCents: 0,
+      feeCents: 0,
+      includeInBudget: true,
+      paid: true,
+      dueDateMs: 0,
+      photoCount: 0,
+      address: '',
+      linkId: 0,
+      checked: false,
+      imgJson: '',
+
+      comboName: '',
+
+      splitParentId: 0,
+
+      mergedIntoId: 0,
+
+      importBatchId: 0,
+    );
+
+DayGroupDto _day(int day, int expense, List<DetailDto> rows) => DayGroupDto(
+  year: 2026,
+  month: 3,
+  day: day,
+  weekdayIndex: 6,
+  expenseCents: expense,
+  incomeCents: 0,
+  rows: rows,
+);
+
+MonthDetailDto _march() => MonthDetailDto(
+  year: 2026,
+  month: 3,
+  monthStartMs: DateTime(2026, 3, 1).millisecondsSinceEpoch,
+  monthEndMs: DateTime(2026, 4, 1).millisecondsSinceEpoch,
+  expenseCents: 1734,
+  incomeCents: 0,
+  transferCents: 0,
+  days: <DayGroupDto>[
+    _day(15, 1234, <DetailDto>[
+      _detail(
+        1,
+        timeMs: DateTime(2026, 3, 15, 12).millisecondsSinceEpoch,
+        name: 'Lunch',
+      ),
+    ]),
+    _day(3, 500, <DetailDto>[
+      _detail(
+        2,
+        timeMs: DateTime(2026, 3, 3, 9).millisecondsSinceEpoch,
+        name: 'Coffee',
+      ),
+    ]),
+  ],
+);
+
+Widget _app(Widget home) => MaterialApp(
+  locale: const Locale('en'),
+  theme: buildLightTheme(),
+  home: home,
+);
+
+void main() {
+  /// 日历网格 + 明细较长，测试视口加高避免懒加载未构建。
+  void tallView(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+
+  testWidgets('日历：网格展示支出并把今天明细列在下方', (tester) async {
+    tallView(tester);
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          loadMonth: ({
+            required int bookId,
+            required int startMs,
+            required int endMs,
+            required int year,
+            required int month,
+            required int utcOffsetMs,
+          }) async => _march(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 账单月标题与月合计。
+    expect(find.text('2026-03'), findsOneWidget);
+    expect(find.text('17.34'), findsOneWidget);
+
+    // 日格上的支出小字 + 默认选中今天 → 今天明细。
+    expect(find.text('12.34'), findsWidgets);
+    expect(find.text('5.00'), findsOneWidget);
+    expect(find.text('Lunch'), findsOneWidget);
+    expect(find.text('Coffee'), findsNothing);
+  });
+
+  testWidgets('日历：点另一天切换明细，切月按窗口重新查询', (tester) async {
+    tallView(tester);
+    final calls = <int>[];
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          loadMonth:
+              ({
+                required int bookId,
+                required int startMs,
+                required int endMs,
+                required int year,
+                required int month,
+                required int utcOffsetMs,
+              }) async {
+                calls.add(startMs);
+                final data = _march();
+                if (month == 2) {
+                  return MonthDetailDto(
+                    year: year,
+                    month: month,
+                    monthStartMs: startMs,
+                    monthEndMs: endMs,
+                    expenseCents: 0,
+                    incomeCents: 0,
+                    transferCents: 0,
+                    days: const <DayGroupDto>[],
+                  );
+                }
+                return data;
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee'), findsOneWidget);
+    expect(find.text('Lunch'), findsNothing);
+
+    // 上一月 → 2 月窗口（自然月起点）。
+    await tester.tap(find.byTooltip('Previous'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-02'), findsOneWidget);
+    expect(calls.length, 2);
+    expect(calls.last, DateTime(2026, 2, 1).millisecondsSinceEpoch);
+    expect(find.text('No entries on this day'), findsOneWidget);
+  });
+}

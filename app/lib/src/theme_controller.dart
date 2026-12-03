@@ -42,6 +42,7 @@ class ThemeSettings {
     this.bottomNavVisible = true,
     this.detailListStyle = ThemeController.detailStyleCard,
     this.hideSystemBill = false,
+    this.seedColor = 0,
   });
 
   /// 深色模式：跟随系统 / 浅色 / 深色。
@@ -71,6 +72,9 @@ class ThemeSettings {
   /// 是否隐藏系统明细。
   final bool hideSystemBill;
 
+  /// 自选主题色（ARGB；0 = 默认品牌蓝）。
+  final int seedColor;
+
   /// 字体大小档位对应的文本缩放比（小 0.9 / 标准 1.0 / 大 1.15）。
   ///
   /// `main.dart` 用它包一层 `MediaQuery.textScaler`（WP-21c 字体大小接线）；
@@ -92,6 +96,7 @@ class ThemeSettings {
     bool? bottomNavVisible,
     String? detailListStyle,
     bool? hideSystemBill,
+    int? seedColor,
   }) {
     return ThemeSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -103,6 +108,7 @@ class ThemeSettings {
       bottomNavVisible: bottomNavVisible ?? this.bottomNavVisible,
       detailListStyle: detailListStyle ?? this.detailListStyle,
       hideSystemBill: hideSystemBill ?? this.hideSystemBill,
+      seedColor: seedColor ?? this.seedColor,
     );
   }
 }
@@ -155,6 +161,9 @@ class ThemeController {
 
   /// 隐藏系统明细。bridge 未预置常量（WP-22 缺口）。
   static const String keyHideSystemBill = 'hide_system_bills';
+
+  /// 自选主题色（ARGB 十进制；空/0 = 默认品牌蓝）。
+  static const String keyThemeSeed = 'theme_seed_color';
 
   // ---- 取值常量 ----
 
@@ -301,6 +310,13 @@ class ThemeController {
     (ThemeSettings t) => t.copyWith(hideSystemBill: value),
   );
 
+  /// 自选主题色（0 = 恢复默认品牌蓝）。
+  Future<void> setSeedColor(int value) => _persist(
+    keyThemeSeed,
+    '$value',
+    (ThemeSettings t) => t.copyWith(seedColor: value),
+  );
+
   /// 解析 `theme_mode` 字符串（未知值回落跟随系统）。
   static ThemeMode parseThemeMode(String raw) => switch (raw) {
     'light' => ThemeMode.light,
@@ -342,6 +358,7 @@ class ThemeController {
       final bottomNav = await getConfig(key: keyBottomNav);
       final listStyle = await getConfig(key: keyDetailListStyle);
       final hideSystem = await getConfig(key: keyHideSystemBill);
+      final seedRaw = int.tryParse(await getConfig(key: keyThemeSeed)) ?? 0;
 
       final defaults = const ThemeSettings();
       settings.value = ThemeSettings(
@@ -366,6 +383,7 @@ class ThemeController {
           detailStyleCompact,
         ], defaults.detailListStyle),
         hideSystemBill: _parseBit(hideSystem, defaults.hideSystemBill),
+        seedColor: seedRaw,
       );
     } catch (error) {
       // 读失败不阻塞启动：沿用默认值（跟随系统 + 默认展示项），下次进设置页可重试。

@@ -928,11 +928,12 @@ pub fn parse_unionpay_pay(texts: &[String]) -> Option<OtherParsed> {
 }
 
 /// 取「¥」后的文本（优惠金额候选）。
+///
+/// 注意 `¥` 是 U+00A5（UTF-8 两字节），不能用 `ix + 1` 按字节切片（会落在字符中间 panic）。
 fn after_yuan(s: &str) -> String {
-    match s.find('¥') {
-        Some(ix) => s[ix + 1..].to_string(),
-        None => String::new(),
-    }
+    s.split_once('¥')
+        .map(|(_, after)| after.to_string())
+        .unwrap_or_default()
 }
 
 /// 云闪付账单详情解析体（f.M default typ=0；分支序经 smali 核对）。
@@ -2504,6 +2505,26 @@ mod tests {
         let p = parse_unionpay_detail(&t).unwrap();
         assert_eq!(p.kind, BillKind::Income);
         assert_eq!(p.amount_cents, Some(6660));
+    }
+
+    /// 回归：「优惠信息」后的 ¥ 金额（¥ = U+00A5，两字节）。
+    /// 曾用 `s[ix + 1..]` 按字节切片，落在字符中间必然 panic。
+    #[test]
+    fn unionpay_detail_preferential_after_yuan() {
+        let t = v(&[
+            "云闪付",
+            "云闪付交易详情",
+            "测试商户",
+            "¥56.78",
+            "优惠信息",
+            "已优惠",
+            "¥2.00",
+            "时间",
+            "2026-11-28 10:00:00",
+        ]);
+        let p = parse_unionpay_detail(&t).unwrap();
+        assert_eq!(p.amount_cents, Some(5678));
+        assert_eq!(p.preferential_cents, 200);
     }
 
     #[test]

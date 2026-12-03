@@ -4,7 +4,7 @@ use super::common::{has_all, has_any, has_contains, index_of};
 use crate::PageKind;
 
 pub const PKG_ALIPAY: &str = "com.eg.android.AlipayGphone";
-#[allow(dead_code)] // WP-03b 网商银行分支使用
+/// 网商银行（与支付宝共用详情页规则；`parse` 分发到 `parse_alipay`）。
 pub const PKG_MYBANK: &str = "com.mybank.android.phone";
 
 /// 支付宝可记录页判定（原 A()）。activity 名单可由配置扩展（AutoParserConfig.ali）。

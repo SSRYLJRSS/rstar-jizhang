@@ -1,20 +1,27 @@
-// 账户 Tab（WP-20 重做）：净资产卡（眼睛隐藏全部金额）+ 按 kind 归并的分组卡 + 账户新建/编辑 Sheet。
+// 账户 Tab（v5.2 / UI-06）：净资产 Hero（眼睛隐藏全部金额）+ 按 kind 归并的分组卡 + 账户新建/编辑 Sheet。
 //
-// 规格：`docs/ui-spec/06-spec-account-report.md` §1；对照 `build-cache/orig-ui/23-tab-account.*`
-// （bounds 以 .txt 为准，密度 2.75px/dp）。
+// 规格：`docs/ui-migration-v5/02-page-specs.md` §5；原版行为见
+// `docs/ui-spec/06-spec-account-report.md` §1。
 //
 // 数据口径（金额一律 i64 分，无浮点）：
 // - 账户列表与净资产合计来自 bridge `list_accounts_full`：Rust 只合计 `include_in_net` 账户；
 // - 总资产 / 总负债由 Dart 把 `include_in_net` 账户按余额正负拆分：资产 = 正余额之和、
 //   负债 = |负余额| 之和，二者之差恒等于 `netTotalCents`（不重算业务口径，只做拆分展示）；
 // - 组内合计 = 该组全部账户余额之和（含「不计入净资产」账户），故各组之和可能 ≠ 净资产；
-// - 信用卡行副标题显示「已用 / 额度」（额度为 0 视为未设置；还款日 bridge 未提供 → 见报告）。
+// - 信用卡行只在**真实额度 > 0** 时显示「已用 / 额度」；额度为 0 视为未设置，只显示类型，
+//   不展示任何示例额度。账单日 / 还款日已由 bridge 提供，仅在 > 0 时追加到副行。
+//
+// 布局（v5.2 §2.2）：页面左右 16dp、顶部 12dp；摘要卡与首个分组、相邻分组均为
+// 实测 12dp；折叠只影响行可见性，不改变净资产与组内合计。
 //
 // 交互（外壳契约不变）：
 // - [AccountsPageState.openCreate] 供外壳顶栏 ⊕ 调用（弹新建账户 Sheet）；
 // - [AccountsPageState.reload] 供外壳切 Tab / 子页返回后刷新；
 // - 眼睛状态持久化到 configs 键 `hide_amount`（"1" = 隐藏），折叠状态持久化到
-//   `account_collapsed_kinds`（逗号分隔分组下标）。
+//   `account_collapsed_kinds`（逗号分隔分组下标）；
+// - 数据加载通过 [AccountsPage.loadSnapshot] 注入点与展示层分离（测试用合成数据）。
+//
+// 资产报表：报表页的资产构成属于报表卡（本卡不改其文件）；本页只保证不伪造历史趋势。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -39,8 +46,59 @@ const int _groupCount = 6;
 /// 分组卡之间的块间距（规格：卡片间距 12dp）。
 const double _groupGap = Tokens.s12;
 
-/// 隐藏金额的占位文本（眼睛开启后所有金额统一显示）。
-const String _maskedAmount = '****';
+/// 新建/编辑表单里信用卡类型常量（额度字段仅该类型显示）。
+const int _kindCreditCard = 2;
+
+/// 隐藏金额的占位文本（眼睛开启后所有金额统一显示；不改变行高与布局）。
+const String _maskedAmount = '••••';
+
+/// 与 [MoneyText] 同字号 / 行高 / 等宽数字的掩码文本。
+///
+/// 眼睛切换只换文本、不换排版：行高一致，Hero 与分组不会跳动。
+Widget _maskText({
+  required double fontSize,
+  required Color color,
+  TextAlign align = TextAlign.start,
+}) => Text(
+  _maskedAmount,
+  maxLines: 1,
+  textAlign: align,
+  style: TextStyle(
+    fontSize: fontSize,
+    fontWeight: FontWeight.w600,
+    height: Tokens.lineTight,
+    color: color,
+    fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+  ),
+);
+
+/// 解析金额文本为分；空串/非法返回 null（负数允许，用于对账差额显示）。
+int? _parseCentsText(String raw) {
+  final t = raw.trim().replaceAll(',', '');
+  if (t.isEmpty) return null;
+  if (!RegExp(r'^-?\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
+  final negative = t.startsWith('-');
+  final body = negative ? t.substring(1) : t;
+  final parts = body.split('.');
+  final yuan = int.parse(parts[0]);
+  final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
+  final cents = yuan * 100 + int.parse(frac);
+  return negative ? -cents : cents;
+}
+
+/// 净资产 Hero 的 Key（测试几何断言用）。
+const Key accountsNetCardKey = ValueKey<String>('accounts-net-card');
+
+/// 分组卡 Key（[index] 为分组下标，0现金/1储蓄/2信用/3投资/4借贷/5其他）。
+Key accountGroupCardKey(int index) =>
+    ValueKey<String>('account-group-card-$index');
+
+/// 分组头 Key（点击折叠 / 展开）。
+Key accountGroupHeaderKey(int index) =>
+    ValueKey<String>('account-group-header-$index');
+
+/// 账户行 Key（[id] 为账户 id）。
+Key accountRowKey(int id) => ValueKey<String>('account-row-$id');
 
 /// 账户 kind → 分组下标（0现金/1储蓄卡/2信用卡/3净资产/4投资/5储值卡/6虚拟/7借款负债）。
 ///
@@ -66,16 +124,57 @@ IconData _kindIcon(int kind) => switch (kind) {
   _ => Icons.money_off,
 };
 
+/// 账户页一次加载的真实快照（展示层与数据加载解耦，测试可注入合成数据）。
+///
+/// [page] 直接来自 `listAccountsFull`，本页不改写其中的金额与合计；
+/// [hideAmount] / [collapsed] 来自 configs 展示偏好；[info] 仅新建账户时需要。
+class AccountsSnapshot {
+  /// 创建快照。
+  const AccountsSnapshot({
+    required this.page,
+    required this.hideAmount,
+    required this.collapsed,
+    this.info,
+    this.sharedLimits = const <SharedLimitDto>[],
+  });
+
+  /// 账户列表 + 净资产合计。
+  final AccountsPageDto page;
+
+  /// 共享额度组汇总（空 = 无共享组）。
+  final List<SharedLimitDto> sharedLimits;
+
+  /// 是否隐藏全部金额。
+  final bool hideAmount;
+
+  /// 已折叠的分组下标。
+  final Set<int> collapsed;
+
+  /// 当前账本信息（测试注入时可为 null）。
+  final AppInfo? info;
+}
+
 /// 账户 Tab 页面。
 ///
 /// [embedded] 为 true 时（外壳「账户」Tab）不自带 Scaffold / AppBar：
 /// 顶栏（☰ / 账户▾ / ⊕ / ◔）与 FAB 归外壳所有，本页只渲染内容。
 class AccountsPage extends StatefulWidget {
   /// 创建账户页。
-  const AccountsPage({super.key, this.embedded = false});
+  const AccountsPage({
+    super.key,
+    this.embedded = false,
+    this.loadSnapshot,
+    this.saveConfig,
+  });
 
   /// 是否嵌入外壳（无 Scaffold / AppBar / 自带 FAB）。
   final bool embedded;
+
+  /// 快照加载器（null = 走 bridge；测试注入合成数据）。
+  final Future<AccountsSnapshot> Function()? loadSnapshot;
+
+  /// 展示偏好写入（null = 走 bridge；测试注入记录器）。
+  final Future<void> Function(String key, String value)? saveConfig;
 
   @override
   State<AccountsPage> createState() => AccountsPageState();
@@ -89,20 +188,20 @@ class AccountsPageState extends State<AccountsPage> {
   /// 折叠分组集合的 configs 键（逗号分隔分组下标）。
   static const String _collapsedKey = 'account_collapsed_kinds';
 
-  /// 新建/编辑表单里信用卡类型常量（额度字段仅该类型显示）。
-  static const int _kindCreditCard = 2;
-
-  /// 账本信息（open_db 幂等返回）。
+  /// 账本信息（open_db 幂等返回；新建账户需要 bookId）。
   AppInfo? _info;
 
-  /// 账户列表 + 净资产合计（bridge 一次取全）。
-  AccountsPageDto? _page;
+  /// 账户列表 + 净资产合计 + 展示偏好（一次加载的快照）。
+  AccountsSnapshot? _snapshot;
 
   /// 是否隐藏全部金额（眼睛）。
   bool _hideAmount = false;
 
   /// 已折叠的分组下标。
   final Set<int> _collapsed = <int>{};
+
+  /// 是否显示「余额为零时隐藏」的账户（仅本页展示偏好，不落库）。
+  bool _showHidden = false;
 
   String? _error;
 
@@ -112,30 +211,43 @@ class AccountsPageState extends State<AccountsPage> {
     reload();
   }
 
-  /// 全量刷新：open_db → list_accounts_full + 读取眼睛/折叠状态。
+  /// 全量刷新：加载快照（生产走 open_db → list_accounts_full + 眼睛/折叠 configs）。
   Future<void> reload() async {
     try {
-      final info = await ensureDb();
-      final page = await listAccountsFull(bookId: info.bookId);
-      final hide = await getConfig(key: _hideAmountKey);
-      final collapsed = await getConfig(key: _collapsedKey);
+      final snapshot = await (widget.loadSnapshot ?? _loadFromBridge)();
       if (!mounted) return;
       setState(() {
-        _info = info;
-        _page = page;
-        _hideAmount = hide == '1';
+        _snapshot = snapshot;
+        _info = snapshot.info;
+        _hideAmount = snapshot.hideAmount;
         _collapsed
           ..clear()
-          ..addAll(_parseCollapsed(collapsed));
+          ..addAll(snapshot.collapsed);
         _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
-        _page = null;
+        _snapshot = null;
       });
     }
+  }
+
+  /// 生产环境加载器：bridge 取数（接口与口径保持原样，不新增调用）。
+  Future<AccountsSnapshot> _loadFromBridge() async {
+    final info = await ensureDb();
+    final page = await listAccountsFull(bookId: info.bookId);
+    final shared = await listSharedLimits(bookId: info.bookId);
+    final hide = await getConfig(key: _hideAmountKey);
+    final collapsed = await getConfig(key: _collapsedKey);
+    return AccountsSnapshot(
+      page: page,
+      sharedLimits: shared,
+      hideAmount: hide == '1',
+      collapsed: _parseCollapsed(collapsed),
+      info: info,
+    );
   }
 
   /// configs 里的折叠集合（逗号分隔；非法项忽略）。
@@ -153,7 +265,7 @@ class AccountsPageState extends State<AccountsPage> {
     final next = !_hideAmount;
     setState(() => _hideAmount = next);
     try {
-      await setConfig(key: _hideAmountKey, value: next ? '1' : '0');
+      await _saveConfig(_hideAmountKey, next ? '1' : '0');
     } catch (_) {
       // 忽略：仅是展示偏好，写失败不影响本页金额隐藏
     }
@@ -165,10 +277,165 @@ class AccountsPageState extends State<AccountsPage> {
       if (!_collapsed.remove(index)) _collapsed.add(index);
     });
     try {
-      await setConfig(key: _collapsedKey, value: _collapsed.join(','));
+      await _saveConfig(_collapsedKey, _collapsed.join(','));
     } catch (_) {
       // 忽略：折叠状态属展示偏好
     }
+  }
+
+  /// 展示偏好写入：生产走 configs，测试可注入记录器。
+  Future<void> _saveConfig(String key, String value) async {
+    final save = widget.saveConfig;
+    if (save != null) {
+      await save(key, value);
+      return;
+    }
+    await setConfig(key: key, value: value);
+  }
+
+  /// 账户行操作（长按）：编辑 / 对账 / 核对标记 / 年费。
+  Future<void> _openAccountActions(AccountRowDto account) async {
+    final s = stringsOf(context);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(s.edit),
+              onTap: () => Navigator.of(sheetContext).pop('edit'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.fact_check_outlined),
+              title: Text(s.accountReconcile),
+              onTap: () => Navigator.of(sheetContext).pop('reconcile'),
+            ),
+            if (account.checked)
+              ListTile(
+                leading: const Icon(Icons.undo),
+                title: Text(s.undoReconcile),
+                onTap: () => Navigator.of(sheetContext).pop('undoReconcile'),
+              ),
+            ListTile(
+              leading: Icon(
+                account.checked
+                    ? Icons.check_box_outlined
+                    : Icons.check_box_outline_blank,
+              ),
+              title: Text(
+                account.checked ? s.accountMarkUnchecked : s.accountMarkChecked,
+              ),
+              onTap: () => Navigator.of(sheetContext).pop('checked'),
+            ),
+            if (account.kind == _kindCreditCard)
+              ListTile(
+                leading: const Icon(Icons.credit_score_outlined),
+                title: Text(s.annualFee),
+                onTap: () => Navigator.of(sheetContext).pop('fee'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'edit':
+        await _openForm(account);
+        break;
+      case 'reconcile':
+        await _reconcile(account);
+        break;
+      case 'undoReconcile':
+        try {
+          await undoReconcile(accountId: account.id);
+          await reload();
+          if (mounted) _snack(s.undoReconcileDone);
+        } catch (e) {
+          if (mounted) _snack('$e');
+        }
+        break;
+      case 'checked':
+        try {
+          await setAccountChecked(
+            accountId: account.id,
+            checked: !account.checked,
+          );
+          await reload();
+        } catch (e) {
+          if (mounted) _snack('$e');
+        }
+        break;
+      case 'fee':
+        final saved = await showModalBottomSheet<bool>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (_) => _CreditFeeSheet(account: account),
+        );
+        if (saved == true && mounted) await reload();
+        break;
+    }
+  }
+
+  /// 对账：输入实际余额，保存差额并在页面提示。
+  Future<void> _reconcile(AccountRowDto account) async {
+    final s = stringsOf(context);
+    final controller = TextEditingController(
+      text: formatCents(account.balanceCents),
+    );
+    final actual = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.accountReconcile),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: s.reconcileActualBalance,
+            prefixText: '¥',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogContext)
+                    .pop(_parseCentsText(controller.text)),
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || actual == null) return;
+    try {
+      final diff = await reconcileAccountV2(
+        accountId: account.id,
+        actualBalanceCents: actual,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await reload();
+      if (!mounted) return;
+      final sign = diff >= 0 ? '+' : '-';
+      _snack(
+        '${s.reconcileDone} · ${s.reconcileDiff} $sign¥${formatCents(diff.abs())}',
+      );
+    } catch (e) {
+      if (mounted) _snack('$e');
+    }
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// 顶栏「⊕ 新增账户」入口（外壳调用；等同页内新建）。
@@ -194,75 +461,58 @@ class AccountsPageState extends State<AccountsPage> {
     if (saved == true && mounted) await reload();
   }
 
-  /// 总资产 / 总负债拆分（只拆 `include_in_net` 账户，二者之差 = 净资产）。
-  (int, int) _assetSplit(AccountsPageDto page) {
-    var assets = 0;
-    var liabilities = 0;
-    for (final a in page.accounts) {
-      if (!a.includeInNet) continue;
-      final balance = a.balanceCents;
-      if (balance > 0) {
-        assets += balance;
-      } else if (balance < 0) {
-        liabilities += -balance;
-      }
-    }
-    return (assets, liabilities);
-  }
-
-  /// 按分组下标归并账户（空组不产出）。
-  List<_AccountGroup> _groups(AccountsPageDto page) {
-    final buckets = List<List<AccountRowDto>>.generate(
-      _groupCount,
-      (_) => <AccountRowDto>[],
-    );
-    for (final a in page.accounts) {
-      buckets[_groupOfKind(a.kind)].add(a);
-    }
-    return <_AccountGroup>[
-      for (var i = 0; i < _groupCount; i++)
-        if (buckets[i].isNotEmpty)
-          _AccountGroup(
-            index: i,
-            accounts: buckets[i],
-            totalCents: buckets[i].fold<int>(0, (sum, a) => sum + a.balanceCents),
-          ),
-    ];
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final page = _page;
+    final snapshot = _snapshot;
+    final tip = snapshot == null ? null : _creditTip(snapshot.page.accounts, s);
     final body = _error != null
         ? _errorBody(s)
-        : page == null
+        : snapshot == null
         ? const Center(child: CircularProgressIndicator())
-        : RefreshIndicator(
-            onRefresh: reload,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s8,
-                vertical: Tokens.s8,
-              ),
-              children: <Widget>[
-                _netCard(page, s),
-                SizedBox(height: _groupGap),
-                ..._groupCards(page, s),
-                if (page.accounts.isEmpty)
-                  EmptyState(
-                    message: s.emptyAccounts,
-                    illustration: Icon(
-                      Icons.account_balance_wallet_outlined,
-                      size: Tokens.iconEmpty,
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
+        : Column(
+            children: <Widget>[
+              if (tip != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(
+                    Tokens.s16,
+                    Tokens.s12,
+                    Tokens.s16,
+                    0,
                   ),
-                // FAB 抬升，避免遮住最后一行
-                const SizedBox(height: Tokens.s32 * 2),
-              ],
-            ),
+                  padding: const EdgeInsets.all(Tokens.s12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    borderRadius: Tokens.br12,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.credit_score_outlined),
+                      const SizedBox(width: Tokens.s8),
+                      Expanded(child: Text(tip)),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: reload,
+                  child: AccountsView(
+                    page: snapshot.page,
+                    sharedLimits: snapshot.sharedLimits,
+                    hideAmount: _hideAmount,
+                    collapsed: _collapsed,
+                    showHidden: _showHidden,
+                    onToggleShowHidden: () =>
+                        setState(() => _showHidden = !_showHidden),
+                    onToggleHide: _toggleHide,
+                    onToggleGroup: _toggleGroup,
+                    onEditAccount: (account) => _openForm(account),
+                    onLongPressAccount: _openAccountActions,
+                  ),
+                ),
+              ),
+            ],
           );
     if (widget.embedded) return body;
     return Scaffold(
@@ -274,6 +524,20 @@ class AccountsPageState extends State<AccountsPage> {
         child: const Icon(Icons.add),
       ),
     );
+  }
+
+  /// 今天/三天内的信用卡账单日或还款日提示（纯本地日期，无网络）。
+  String? _creditTip(List<AccountRowDto> accounts, RstarStrings s) {
+    final day = DateTime.now().day;
+    for (final a in accounts) {
+      if (a.kind != _kindCreditCard) continue;
+      if (a.repayDate == day) return s.creditRepayToday(a.name);
+      if (a.billingDate == day) return s.creditBillToday(a.name);
+      if (a.repayDate > day && a.repayDate - day <= 3) {
+        return s.creditRepaySoon(a.name, a.repayDate - day);
+      }
+    }
+    return null;
   }
 
   /// 加载失败态（错误 + 重试）。
@@ -290,63 +554,293 @@ class AccountsPageState extends State<AccountsPage> {
       ),
     ),
   );
+}
 
-  /// 净资产卡（133dp 渐变卡：净资产大字 + 总资产 / 总负债 + 眼睛）。
-  Widget _netCard(AccountsPageDto page, RstarStrings s) {
-    final split = _assetSplit(page);
-    return _NetAssetCard(
-      netCents: page.netTotalCents,
-      assetsCents: split.$1,
-      liabilitiesCents: split.$2,
-      hidden: _hideAmount,
-      onToggleHide: _toggleHide,
-    );
-  }
+/// 账户页展示层：净资产 Hero + 分组卡 + 空态。
+///
+/// 与数据加载分离：生产由 [AccountsPage] 传入 bridge 快照，测试可直接注入合成
+/// [page]；本 widget 只读展示，不重算任何金额合计。
+class AccountsView extends StatelessWidget {
+  /// 创建账户页展示层。
+  const AccountsView({
+    super.key,
+    required this.page,
+    required this.hideAmount,
+    required this.collapsed,
+    required this.onToggleHide,
+    required this.onToggleGroup,
+    required this.onEditAccount,
+    this.onLongPressAccount,
+    this.showHidden = false,
+    this.onToggleShowHidden,
+    this.sharedLimits = const <SharedLimitDto>[],
+  });
 
-  /// 分组卡列表（每组一张卡：组头 56dp + 账户行 56dp，行间 1dp 分割线）。
-  List<Widget> _groupCards(AccountsPageDto page, RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final groups = _groups(page);
-    final cards = <Widget>[];
-    for (var g = 0; g < groups.length; g++) {
-      final group = groups[g];
-      final collapsed = _collapsed.contains(group.index);
-      cards.add(
+  /// 账户列表 + 净资产合计（bridge 口径，原样展示）。
+  final AccountsPageDto page;
+
+  /// 是否隐藏全部金额。
+  final bool hideAmount;
+
+  /// 已折叠的分组下标。
+  final Set<int> collapsed;
+
+  /// 眼睛切换。
+  final VoidCallback onToggleHide;
+
+  /// 分组折叠切换（参数为分组下标）。
+  final ValueChanged<int> onToggleGroup;
+
+  /// 账户行点击（编辑）。
+  final ValueChanged<AccountRowDto> onEditAccount;
+
+  /// 账户行长按（对账 / 年费 / 核对标记；null = 无操作菜单）。
+  final ValueChanged<AccountRowDto>? onLongPressAccount;
+
+  /// 是否显示「余额为零时隐藏」的账户（仅展示层过滤，净资产/组合计不变）。
+  final bool showHidden;
+
+  /// 切换显示隐藏账户（null 时底部不出现切换行）。
+  final VoidCallback? onToggleShowHidden;
+
+  /// 共享额度组汇总。
+  final List<SharedLimitDto> sharedLimits;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final groups = _groupAccounts();
+    final split = _assetSplit();
+    final hiddenCount = page.accounts
+        .where((a) => a.hideType == 1 && a.balanceCents == 0)
+        .length;
+    // 摘要卡与首个分组、相邻分组之间都用真实 SizedBox(12dp) 分隔，
+    // 不用 Stack 固定高度或卡片 margin 近似（v5.2 §2.2 / UI-06 验收）。
+    final children = <Widget>[
+      _NetAssetCard(
+        key: accountsNetCardKey,
+        netCents: page.netTotalCents,
+        assetsCents: split.$1,
+        liabilitiesCents: split.$2,
+        hidden: hideAmount,
+        onToggleHide: onToggleHide,
+      ),
+      if (sharedLimits.isNotEmpty) ...<Widget>[
+        const SizedBox(height: _groupGap),
         AppCard(
-          padding: EdgeInsets.zero,
-          margin: EdgeInsets.only(bottom: g == groups.length - 1 ? 0 : _groupGap),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _groupHeader(group, collapsed, s),
-              if (!collapsed)
-                for (var i = 0; i < group.accounts.length; i++) ...<Widget>[
-                  if (i > 0)
-                    Divider(
-                      height: Tokens.dividerThickness,
-                      thickness: Tokens.dividerThickness,
-                      indent: Tokens.s16,
-                      endIndent: Tokens.s16,
-                      color: scheme.outlineVariant,
+              Text(
+                s.sharedLimits,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: Tokens.s8),
+              for (final item in sharedLimits) ...<Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        '${item.groupName} · ${s.sharedLimitCount(item.accountCount.toInt())}',
+                        style: TextStyle(
+                          fontSize: Tokens.fontLabel,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  _accountRow(group.accounts[i], s),
-                ],
+                    Text(
+                      hideAmount
+                          ? _maskedAmount
+                          : '${formatMoney(item.usedCents)} / ${formatMoney(item.limitCents)}',
+                      style: const TextStyle(fontSize: Tokens.fontLabel),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: Tokens.s4),
+                ClipRRect(
+                  borderRadius: Tokens.brFull,
+                  child: LinearProgressIndicator(
+                    minHeight: Tokens.s8,
+                    value: item.limitCents <= 0
+                        ? 0
+                        : (item.usedCents / item.limitCents).clamp(0.0, 1.0),
+                  ),
+                ),
+                const SizedBox(height: Tokens.s12),
+              ],
             ],
           ),
         ),
-      );
-    }
-    return cards;
+      ],
+      if (groups.isEmpty)
+        const SizedBox(height: _groupGap)
+      else
+        for (var i = 0; i < groups.length; i++) ...<Widget>[
+          const SizedBox(height: _groupGap),
+          _GroupCard(
+            key: accountGroupCardKey(groups[i].index),
+            group: groups[i],
+            collapsed: collapsed.contains(groups[i].index),
+            hideAmount: hideAmount,
+            onToggle: () => onToggleGroup(groups[i].index),
+            onEditAccount: onEditAccount,
+            onLongPressAccount: onLongPressAccount,
+          ),
+        ],
+      if (groups.isEmpty)
+        EmptyState(
+          message: s.emptyAccounts,
+          illustration: Icon(
+            Icons.account_balance_wallet_outlined,
+            size: Tokens.iconEmpty,
+            color: Theme.of(context).colorScheme.outline,
+          ),
+        ),
+      if (hiddenCount > 0 && onToggleShowHidden != null)
+        Padding(
+          padding: const EdgeInsets.only(top: Tokens.s8),
+          child: Center(
+            child: TextButton.icon(
+              onPressed: onToggleShowHidden,
+              icon: Icon(
+                showHidden
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: Tokens.iconSm,
+              ),
+              label: Text(
+                showHidden
+                    ? s.hideZeroBalanceAccounts
+                    : s.showZeroBalanceAccounts,
+              ),
+            ),
+          ),
+        ),
+      // FAB 抬升，避免遮住最后一行
+      const SizedBox(height: Tokens.s32 * 2),
+    ];
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: <Widget>[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s12,
+            Tokens.s16,
+            0,
+          ),
+          sliver: SliverList(delegate: SliverChildListDelegate(children)),
+        ),
+      ],
+    );
   }
 
-  /// 组头：组名 + 组内合计 + 折叠箭头（整行可点）。
-  Widget _groupHeader(_AccountGroup group, bool collapsed, RstarStrings s) {
+  /// 总资产 / 总负债拆分（只拆 `include_in_net` 账户，二者之差 = 净资产）。
+  (int, int) _assetSplit() {
+    var assets = 0;
+    var liabilities = 0;
+    for (final a in page.accounts) {
+      if (!a.includeInNet) continue;
+      final balance = a.balanceCents;
+      if (balance > 0) {
+        assets += balance;
+      } else if (balance < 0) {
+        liabilities += -balance;
+      }
+    }
+    return (assets, liabilities);
+  }
+
+  /// 按分组下标归并账户（空组不产出）。
+  List<_AccountGroup> _groupAccounts() {
+    final buckets = List<List<AccountRowDto>>.generate(
+      _groupCount,
+      (_) => <AccountRowDto>[],
+    );
+    for (final a in page.accounts) {
+      if (!showHidden && a.hideType == 1 && a.balanceCents == 0) continue;
+      buckets[_groupOfKind(a.kind)].add(a);
+    }
+    return <_AccountGroup>[
+      for (var i = 0; i < _groupCount; i++)
+        if (buckets[i].isNotEmpty)
+          _AccountGroup(
+            index: i,
+            accounts: buckets[i],
+            totalCents: buckets[i].fold<int>(
+              0,
+              (sum, a) => sum + a.balanceCents,
+            ),
+          ),
+    ];
+  }
+}
+
+/// 分组卡（组头 56dp + 账户行 56dp，行间 1dp 发丝线）。
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({
+    super.key,
+    required this.group,
+    required this.collapsed,
+    required this.hideAmount,
+    required this.onToggle,
+    required this.onEditAccount,
+    this.onLongPressAccount,
+  });
+
+  /// 分组数据。
+  final _AccountGroup group;
+
+  /// 是否折叠。
+  final bool collapsed;
+
+  /// 是否隐藏金额。
+  final bool hideAmount;
+
+  /// 折叠 / 展开。
+  final VoidCallback onToggle;
+
+  /// 账户行点击（编辑）。
+  final ValueChanged<AccountRowDto> onEditAccount;
+
+  /// 账户行长按（对账 / 年费 / 核对标记）。
+  final ValueChanged<AccountRowDto>? onLongPressAccount;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final hairline = Tokens.hairlineOf(context);
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          _header(context, s),
+          if (!collapsed)
+            for (var i = 0; i < group.accounts.length; i++) ...<Widget>[
+              if (i > 0)
+                Divider(
+                  height: Tokens.dividerThickness,
+                  thickness: Tokens.dividerThickness,
+                  indent: Tokens.s16,
+                  endIndent: Tokens.s16,
+                  color: hairline,
+                ),
+              _row(context, s, group.accounts[i]),
+            ],
+        ],
+      ),
+    );
+  }
+
+  /// 组头：左名称、右合计（整行可点，折叠箭头只是折叠状态的指示）。
+  Widget _header(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: () => _toggleGroup(group.index),
+        key: accountGroupHeaderKey(group.index),
+        onTap: onToggle,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(
@@ -359,22 +853,17 @@ class AccountsPageState extends State<AccountsPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: Tokens.fontCardTitle,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                if (_hideAmount)
-                  Text(
-                    _maskedAmount,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
+                if (hideAmount)
+                  _maskText(
+                    fontSize: Tokens.fontBody,
+                    color: scheme.onSurface,
+                    align: TextAlign.right,
                   )
                 else
                   MoneyText(
@@ -383,8 +872,9 @@ class AccountsPageState extends State<AccountsPage> {
                         ? MoneyKind.expense
                         : MoneyKind.neutral,
                     size: MoneySize.body,
+                    textAlign: TextAlign.right,
                   ),
-                const SizedBox(width: Tokens.s8),
+                const SizedBox(width: Tokens.s4),
                 AnimatedRotation(
                   turns: collapsed ? -0.25 : 0,
                   duration: Tokens.chipDuration,
@@ -403,18 +893,18 @@ class AccountsPageState extends State<AccountsPage> {
     );
   }
 
-  /// 账户行：图标 / 名称 + 类型说明 / 余额（信用与借贷为负时红色）。
-  Widget _accountRow(AccountRowDto a, RstarStrings s) {
+  /// 账户行：稳定圆标 + 名称 / 类型副行 + 余额（负余额用支出色）。
+  Widget _row(BuildContext context, RstarStrings s, AccountRowDto a) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final kind = a.kind;
-    final subtitle = kind == _kindCreditCard
-        ? _creditSubtitle(a, s)
-        : s.accountKindName(kind);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: () => _openForm(a),
+        key: accountRowKey(a.id),
+        onTap: () => onEditAccount(a),
+        onLongPress: onLongPressAccount == null
+            ? null
+            : () => onLongPressAccount!(a),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(
@@ -425,8 +915,8 @@ class AccountsPageState extends State<AccountsPage> {
             child: Row(
               children: <Widget>[
                 CategoryAvatar(
-                  icon: _kindIcon(kind),
-                  color: Tokens.categoryColor(kind),
+                  icon: _kindIcon(a.kind),
+                  color: Tokens.categoryColor(a.kind),
                 ),
                 const SizedBox(width: Tokens.s12),
                 Expanded(
@@ -438,11 +928,11 @@ class AccountsPageState extends State<AccountsPage> {
                         a.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
+                        style: theme.textTheme.bodyLarge,
                       ),
                       const SizedBox(height: Tokens.s4),
                       Text(
-                        subtitle,
+                        _subtitle(a, s),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -453,17 +943,11 @@ class AccountsPageState extends State<AccountsPage> {
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                if (_hideAmount)
-                  Text(
-                    _maskedAmount,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
+                if (hideAmount)
+                  _maskText(
+                    fontSize: Tokens.fontBody,
+                    color: scheme.onSurface,
+                    align: TextAlign.right,
                   )
                 else
                   MoneyText(
@@ -472,6 +956,7 @@ class AccountsPageState extends State<AccountsPage> {
                         ? MoneyKind.expense
                         : MoneyKind.neutral,
                     size: MoneySize.body,
+                    textAlign: TextAlign.right,
                   ),
               ],
             ),
@@ -481,12 +966,25 @@ class AccountsPageState extends State<AccountsPage> {
     );
   }
 
-  /// 信用卡副标题「已用 x / 额度 y」（隐藏金额时数字同样打码）。
-  String _creditSubtitle(AccountRowDto a, RstarStrings s) {
-    final used = a.balanceCents < 0 ? -a.balanceCents : 0;
-    final usedText = _hideAmount ? _maskedAmount : formatMoney(used);
-    final limitText = _hideAmount ? _maskedAmount : formatMoney(a.limitCents);
-    return '${s.creditUsed} $usedText / ${s.creditLimit} $limitText';
+  /// 账户副行：信用卡仅在真实额度 > 0 时显示「已用 / 额度」，
+  /// 否则只显示类型（不伪造示例额度）；账单日 / 还款日 > 0 时追加显示。
+  String _subtitle(AccountRowDto a, RstarStrings s) {
+    final String base;
+    if (a.kind != _kindCreditCard || a.limitCents <= 0) {
+      base = s.accountKindName(a.kind);
+    } else {
+      final used = a.balanceCents < 0 ? -a.balanceCents : 0;
+      final usedText = hideAmount ? _maskedAmount : formatMoney(used);
+      final limitText = hideAmount ? _maskedAmount : formatMoney(a.limitCents);
+      base = '${s.creditUsed} $usedText / ${s.creditLimit} $limitText';
+    }
+    final parts = <String>[base];
+    if (a.kind == _kindCreditCard) {
+      if (a.billingDate > 0) parts.add('${s.billingDay} ${a.billingDate}');
+      if (a.repayDate > 0) parts.add('${s.dueDate} ${a.repayDate}');
+    }
+    if (a.checked) parts.add(s.accountChecked);
+    return parts.join(' · ');
   }
 }
 
@@ -508,9 +1006,13 @@ class _AccountGroup {
   final int totalCents;
 }
 
-/// 净资产卡：133dp 渐变卡 + 44sp 净资产 + 左右分列的总资产 / 总负债 + 右上眼睛。
+/// 净资产 Hero：渐变卡 + 44sp 净资产 + 二级统计（总资产 / 总负债）+ 右上眼睛。
+///
+/// 不再使用固定高度 + Stack 定位：内容按自身高度排布，避免大字号或换行时
+/// 溢出，也保证摘要卡与首个分组的 12dp 间距可被实测。
 class _NetAssetCard extends StatelessWidget {
   const _NetAssetCard({
+    super.key,
     required this.netCents,
     required this.assetsCents,
     required this.liabilitiesCents,
@@ -536,77 +1038,31 @@ class _NetAssetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    // v5.2 目标（ui-reference/validation/v5-account-393-light.png）：Hero 为**平坦白卡**，
+    // 不再使用渐变封面；次要文字用 onSurfaceVariant，金额用 onSurface。
     final labelStyle = TextStyle(
       fontSize: Tokens.fontLabel,
-      color: Tokens.coverLabel,
+      color: scheme.onSurfaceVariant,
     );
-    final bigStyle = TextStyle(
-      fontSize: Tokens.fontDisplay,
-      fontWeight: FontWeight.w600,
-      height: Tokens.lineTight,
-      letterSpacing: Tokens.letterTight,
-      color: Tokens.onCover,
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
-    return SizedBox(
-      height: Tokens.coverHeight,
-      child: AppCard(
-        // 上内边距 24dp：原版 23-tab-account 的净资产标签距卡顶约 36dp（实测
-        // [66,408] 相对卡顶 [22,309]），这里用 24dp 折中，避免 133dp 卡内溢出。
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s24,
-          Tokens.s16,
-          Tokens.s16,
-        ),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Tokens.coverGradientStart,
-            Tokens.coverGradientEnd,
-          ],
-        ),
-        child: Stack(
-          children: <Widget>[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(s.netAssets, style: labelStyle),
-                const SizedBox(height: Tokens.s4),
-                if (hidden)
-                  Text(_maskedAmount, maxLines: 1, style: bigStyle)
-                else
-                  MoneyText(
-                    netCents,
-                    size: MoneySize.display,
-                    color: Tokens.onCover,
-                  ),
-                const Spacer(),
-                Row(
-                  children: <Widget>[
-                    _CoverTotal(
-                      label: s.totalAssets,
-                      cents: assetsCents,
-                      hidden: hidden,
-                    ),
-                    const Spacer(),
-                    _CoverTotal(
-                      label: s.totalLiabilities,
-                      cents: liabilitiesCents,
-                      hidden: hidden,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            // 眼睛叠在右上角（不进 Column，避免 44dp 触控目标把 133dp 卡撑破）
-            Positioned(
-              right: 0,
-              top: 0,
-              child: SizedBox(
-                width: Tokens.touchMin,
-                height: Tokens.touchMin,
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s16,
+        Tokens.s16,
+        Tokens.s16,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(child: Text(s.netAssets, style: labelStyle)),
+              // 48dp 触控目标；视觉 glyph 仍为 24dp（v5.2 §4）。
+              SizedBox(
+                width: Tokens.touchTarget,
+                height: Tokens.touchTarget,
                 child: IconButton(
                   padding: EdgeInsets.zero,
                   tooltip: hidden ? s.showAmount : s.hideAmount,
@@ -616,53 +1072,101 @@ class _NetAssetCard extends StatelessWidget {
                         ? Icons.visibility_off_outlined
                         : Icons.visibility_outlined,
                     size: Tokens.iconLg,
-                    color: Tokens.onCover,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s4),
+          if (hidden)
+            _maskText(fontSize: Tokens.fontDisplay, color: scheme.onSurface)
+          else
+            MoneyText(netCents, size: MoneySize.display),
+          const SizedBox(height: Tokens.s16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: _CoverTotal(
+                  label: s.totalAssets,
+                  cents: assetsCents,
+                  hidden: hidden,
+                ),
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: _CoverTotal(
+                  label: s.totalLiabilities,
+                  cents: liabilitiesCents,
+                  hidden: hidden,
+                  alignEnd: true,
+                  // 目标视觉：总负债为风险色（与支出同一语义色）。
+                  valueColor: Tokens.expenseOf(context),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 封面卡底部的小合计（标签 + 金额，恒白色；隐藏时打码）。
+/// Hero 底部的二级统计（标签 12sp + 金额 15sp；隐藏时打码）。
 class _CoverTotal extends StatelessWidget {
   const _CoverTotal({
     required this.label,
     required this.cents,
     required this.hidden,
+    this.alignEnd = false,
+    this.valueColor,
   });
 
   final String label;
   final int cents;
   final bool hidden;
 
+  /// 是否右对齐（总负债列）。
+  final bool alignEnd;
+
+  /// 金额色（null = 主文字色；总负债传风险色）。
+  final Color? valueColor;
+
   @override
   Widget build(BuildContext context) {
-    final labelStyle = TextStyle(
-      fontSize: Tokens.fontLabel,
-      color: Tokens.coverLabel,
-    );
-    return Row(
+    final align = alignEnd ? TextAlign.end : TextAlign.start;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: alignEnd
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       children: <Widget>[
-        Text(label, style: labelStyle),
-        const SizedBox(width: Tokens.s4),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: align,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: Tokens.s4),
         if (hidden)
-          Text(
-            _maskedAmount,
-            style: TextStyle(
-              fontSize: Tokens.fontLabel,
-              fontWeight: FontWeight.w600,
-              color: Tokens.onCover,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
+          _maskText(
+            fontSize: Tokens.fontBody,
+            color: valueColor ?? scheme.onSurface,
+            align: align,
           )
         else
-          MoneyText(cents, size: MoneySize.label, color: Tokens.onCover),
+          MoneyText(
+            cents,
+            size: MoneySize.body,
+            color: valueColor,
+            textAlign: align,
+          ),
       ],
     );
   }
@@ -690,6 +1194,20 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
   bool _includeInNet = true;
   bool _saving = false;
 
+  /// 信用卡账单日/还款日（0 = 未设置；F2-01）。
+  int _billingDate = 0;
+  int _repayDate = 0;
+  int _repayDayType = 0;
+  int _hideType = 0;
+
+  /// v7 账户扩展：卡号 / 共享额度组 / 最大额度 / 排序 / 到期 / 账单日归属。
+  final TextEditingController _cardNum = TextEditingController();
+  final TextEditingController _sharedGroup = TextEditingController();
+  final TextEditingController _maxLimitText = TextEditingController();
+  final TextEditingController _sortText = TextEditingController();
+  DateTime? _expireDate;
+  int _billingDayMode = 0;
+
   /// 键盘当前编辑的金额字段：0 = 初始余额，1 = 信用额度。
   int _activeField = 0;
 
@@ -699,7 +1217,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
   bool get _canEditBalance => !_isEdit;
 
   /// 信用额度仅信用卡类型可填。
-  bool get _canEditLimit => _kind == AccountsPageState._kindCreditCard;
+  bool get _canEditLimit => _kind == _kindCreditCard;
 
   /// 本表单是否有可编辑金额（决定是否显示键盘）。
   bool get _hasAmountEditor => _canEditBalance || _canEditLimit;
@@ -714,6 +1232,20 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
       _name.text = e.name;
       _kind = e.kind;
       _includeInNet = e.includeInNet;
+      _billingDate = e.billingDate;
+      _repayDate = e.repayDate;
+      _repayDayType = e.repayDayType;
+      _hideType = e.hideType;
+      _cardNum.text = e.cardNum;
+      _sharedGroup.text = e.sharedLimitGroup;
+      _maxLimitText.text = e.maxLimitCents > 0
+          ? (e.maxLimitCents / 100).toStringAsFixed(2)
+          : '';
+      _sortText.text = e.sort > 0 ? '${e.sort}' : '';
+      _expireDate = e.expireDateMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(e.expireDateMs)
+          : null;
+      _billingDayMode = e.billingDayMode;
       if (e.limitCents > 0) prefillCents(_limit, e.limitCents);
       _activeField = 1;
     }
@@ -722,11 +1254,44 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _cardNum.dispose();
+    _sharedGroup.dispose();
+    _maxLimitText.dispose();
+    _sortText.dispose();
     super.dispose();
   }
 
   /// 额度取值：仅信用卡且 > 0 时上传（其余传 0 = 未设置，bridge 侧同样兜底）。
   int get _limitCents => _canEditLimit ? _limit.cents : 0;
+
+  /// 账单日/还款日选择行（0 = 未设置）。
+  Widget _dayRow(String label, int value, ValueChanged<int> onChanged) {
+    final day = value.clamp(0, 31);
+    return ListTile(
+      title: Text(label),
+      trailing: DropdownButton<int>(
+        value: day,
+        underline: const SizedBox.shrink(),
+        items: <DropdownMenuItem<int>>[
+          for (var d = 0; d <= 31; d++)
+            DropdownMenuItem<int>(value: d, child: Text(d == 0 ? '--' : '$d')),
+        ],
+        onChanged: (v) => onChanged(v ?? 0),
+      ),
+    );
+  }
+
+  /// 选择卡有效期（清空按钮可选）。
+  Future<void> _pickExpireDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _expireDate ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _expireDate = picked);
+  }
 
   /// 切换账户类型：非信用卡时把键盘焦点收回初始余额。
   void _selectKind(int kind) => setState(() {
@@ -746,7 +1311,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
     if (_activeInput.pushBackspace()) setState(() {});
   }
 
-  /// 保存：新建走 insert_account（含初始余额），编辑走 update_account（不改余额）。
+  /// 保存：新增/编辑统一走 save_account_full（新增含初始余额；编辑不改余额）。
   Future<void> _save() async {
     final s = stringsOf(context);
     final name = _name.text.trim();
@@ -757,24 +1322,29 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
     setState(() => _saving = true);
     try {
       final e = widget.edit;
-      if (e != null) {
-        await updateAccount(
-          id: e.id,
-          name: name,
-          kind: _kind,
-          limitCents: _limitCents,
-          includeInNet: _includeInNet,
-        );
-      } else {
-        await insertAccount(
+      await saveAccountFull(
+        input: AccountSaveInput(
+          id: e?.id ?? 0,
           bookId: widget.bookId,
           name: name,
           kind: _kind,
-          initialBalanceCents: _balance.cents,
+          initialBalanceCents: e == null ? _balance.cents : 0,
           limitCents: _limitCents,
           includeInNet: _includeInNet,
-        );
-      }
+          billingDate: _billingDate,
+          repayDate: _repayDate,
+          repayDayType: _repayDayType,
+          hideType: _hideType,
+          maxLimitCents: _parseCentsText(_maxLimitText.text) ?? 0,
+          cardNum: _cardNum.text.trim(),
+          icon: e?.icon ?? '',
+          expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
+          sharedLimitGroup: _sharedGroup.text.trim(),
+          billingDayMode: _billingDayMode,
+          sort: int.tryParse(_sortText.text.trim()) ?? 0,
+          currencyId: e?.currencyId ?? 0,
+        ),
+      );
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (err) {
@@ -832,12 +1402,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
     return PickerSheet(
       title: _isEdit ? s.editAccount : s.newAccount,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s8,
-          0,
-          Tokens.s8,
-          Tokens.s24,
-        ),
+        padding: const EdgeInsets.fromLTRB(Tokens.s8, 0, Tokens.s8, Tokens.s24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -936,6 +1501,198 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                 onChanged: (value) => setState(() => _includeInNet = value),
               ),
             ),
+            if (_kind == _kindCreditCard) ...<Widget>[
+              SectionHeader(
+                s.billingDay,
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s4,
+                  Tokens.s16,
+                  Tokens.s4,
+                  Tokens.s8,
+                ),
+              ),
+              AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: <Widget>[
+                    _dayRow(
+                      s.billingDay,
+                      _billingDate,
+                      (v) => setState(() => _billingDate = v),
+                    ),
+                    Divider(
+                      height: Tokens.dividerThickness,
+                      thickness: Tokens.dividerThickness,
+                      indent: Tokens.s16,
+                      endIndent: Tokens.s16,
+                      color: scheme.outlineVariant,
+                    ),
+                    SwitchListTile(
+                      title: Text(s.repayDayTypeLabel),
+                      subtitle: Text(
+                        _repayDayType == 0 ? s.repayFixedDay : s.repayDelayed,
+                      ),
+                      value: _repayDayType == 1,
+                      onChanged: (v) =>
+                          setState(() => _repayDayType = v ? 1 : 0),
+                    ),
+                    Divider(
+                      height: Tokens.dividerThickness,
+                      thickness: Tokens.dividerThickness,
+                      indent: Tokens.s16,
+                      endIndent: Tokens.s16,
+                      color: scheme.outlineVariant,
+                    ),
+                    _dayRow(
+                      s.dueDate,
+                      _repayDate,
+                      (v) => setState(() => _repayDate = v),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            SectionHeader(
+              s.accountExtra,
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s4,
+                Tokens.s16,
+                Tokens.s4,
+                Tokens.s8,
+              ),
+            ),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  ListTile(
+                    title: Text(s.accountCardNum),
+                    trailing: SizedBox(
+                      width: 180,
+                      child: TextField(
+                        controller: _cardNum,
+                        textAlign: TextAlign.end,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '****',
+                        ),
+                      ),
+                    ),
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                  ListTile(
+                    title: Text(s.sharedLimitGroup),
+                    trailing: SizedBox(
+                      width: 180,
+                      child: TextField(
+                        controller: _sharedGroup,
+                        textAlign: TextAlign.end,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '--',
+                        ),
+                      ),
+                    ),
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                  ListTile(
+                    title: Text(s.maxLimit),
+                    trailing: SizedBox(
+                      width: 140,
+                      child: TextField(
+                        controller: _maxLimitText,
+                        textAlign: TextAlign.end,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '0.00',
+                          suffixText: s.yuan,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                  ListTile(
+                    title: Text(s.accountSort),
+                    trailing: SizedBox(
+                      width: 100,
+                      child: TextField(
+                        controller: _sortText,
+                        textAlign: TextAlign.end,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '--',
+                        ),
+                      ),
+                    ),
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                  ListTile(
+                    title: Text(s.accountExpireDate),
+                    subtitle: Text(
+                      _expireDate == null
+                          ? s.notSet
+                          : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}',
+                    ),
+                    onTap: _pickExpireDate,
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                  SwitchListTile(
+                    title: Text(s.billingDayModeThis),
+                    subtitle: Text(
+                      _billingDayMode == 0
+                          ? s.billingDayModeThis
+                          : s.billingDayModeNext,
+                    ),
+                    value: _billingDayMode == 1,
+                    onChanged: (v) =>
+                        setState(() => _billingDayMode = v ? 1 : 0),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Tokens.s12),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: SwitchListTile(
+                title: Text(s.hideWhenZero),
+                value: _hideType == 1,
+                onChanged: (v) => setState(() => _hideType = v ? 1 : 0),
+              ),
+            ),
             // 有键盘时保存走键盘右列；无键盘时补一个主按钮
             if (!_hasAmountEditor) ...<Widget>[
               const SizedBox(height: Tokens.s16),
@@ -1011,6 +1768,248 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 信用卡年费规则编辑 Sheet（固定金额 / 刷次数免）。
+class _CreditFeeSheet extends StatefulWidget {
+  const _CreditFeeSheet({required this.account});
+
+  final AccountRowDto account;
+
+  @override
+  State<_CreditFeeSheet> createState() => _CreditFeeSheetState();
+}
+
+class _CreditFeeSheetState extends State<_CreditFeeSheet> {
+  final TextEditingController _amount = TextEditingController();
+  final TextEditingController _count = TextEditingController();
+  int _type = 0;
+  bool _loading = true;
+  bool _saving = false;
+  bool _hasExisting = false;
+  String? _error;
+  String? _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final fee = await getCreditFee(accountId: widget.account.id);
+      if (!mounted) return;
+      setState(() {
+        _hasExisting = fee != null;
+        if (fee != null) {
+          _type = fee.feeType.toInt().clamp(0, 3);
+          if (fee.valueCents > 0) {
+            _amount.text = formatCents(fee.valueCents);
+          }
+          if (fee.valueCount > 0) _count.text = '${fee.valueCount}';
+        }
+        _loading = false;
+      });
+      if (fee != null) _loadProgress();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _count.dispose();
+    super.dispose();
+  }
+
+  /// 本自然年内的达标进度（次数/金额/月数）。
+  Future<void> _loadProgress() async {
+    final now = DateTime.now();
+    final start = DateTime(now.year).millisecondsSinceEpoch;
+    final end = DateTime(now.year + 1).millisecondsSinceEpoch;
+    try {
+      final p = await creditFeeProgress(
+        accountId: widget.account.id,
+        startMs: start,
+        endMs: end,
+        utcOffsetMs: now.timeZoneOffset.inMilliseconds,
+      );
+      if (!mounted) return;
+      setState(() {
+        _progress = p.feeType < 0
+            ? null
+            : '${p.current}/${p.target}${p.met ? ' ✓' : ''}';
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    final s = stringsOf(context);
+    final cents = (_type == 0 || _type == 2)
+        ? _parseCentsText(_amount.text)
+        : 0;
+    final count = (_type == 1 || _type == 3)
+        ? int.tryParse(_count.text.trim())
+        : 0;
+    if ((_type == 0 || _type == 2) && (cents == null || cents <= 0)) {
+      setState(() => _error = s.annualFeeAmount);
+      return;
+    }
+    if ((_type == 1 || _type == 3) && (count == null || count <= 0)) {
+      setState(() => _error = s.annualFeeCount);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await saveCreditFee(
+        accountId: widget.account.id,
+        feeType: _type,
+        valueCount: count ?? 0,
+        valueCents: cents ?? 0,
+        startMs: 0,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _saving = false;
+      });
+    }
+  }
+
+  Future<void> _delete() async {
+    setState(() => _saving = true);
+    try {
+      await deleteCreditFee(accountId: widget.account.id);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s16,
+        Tokens.s16,
+        Tokens.s16 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  '${s.annualFee} · ${widget.account.name}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: Tokens.s12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedButton<int>(
+                    segments: <ButtonSegment<int>>[
+                      ButtonSegment<int>(
+                        value: 0,
+                        label: Text(s.annualFeeTypeFixed),
+                      ),
+                      ButtonSegment<int>(
+                        value: 1,
+                        label: Text(s.annualFeeTypeCount),
+                      ),
+                      ButtonSegment<int>(
+                        value: 2,
+                        label: Text(s.annualFeeTypeAmount),
+                      ),
+                      ButtonSegment<int>(
+                        value: 3,
+                        label: Text(s.annualFeeTypeMonths),
+                      ),
+                    ],
+                    selected: <int>{_type},
+                    onSelectionChanged: _saving
+                        ? null
+                        : (values) => setState(() => _type = values.first),
+                  ),
+                ),
+                const SizedBox(height: Tokens.s12),
+                if (_type == 0 || _type == 2)
+                  TextField(
+                    controller: _amount,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: _type == 0
+                          ? s.annualFeeAmount
+                          : s.annualFeeTypeAmount,
+                      prefixText: '¥',
+                    ),
+                  )
+                else
+                  TextField(
+                    controller: _count,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _type == 1
+                          ? s.annualFeeCount
+                          : s.annualFeeTypeMonths,
+                    ),
+                  ),
+                if (_progress != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Tokens.s8),
+                    child: Text(
+                      '${s.annualFeeProgress}: $_progress',
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Tokens.s8),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.error,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: Tokens.s16),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(s.save),
+                ),
+                if (_hasExisting)
+                  TextButton(
+                    onPressed: _saving ? null : _delete,
+                    child: Text(s.annualFeeDelete),
+                  ),
+              ],
+            ),
     );
   }
 }

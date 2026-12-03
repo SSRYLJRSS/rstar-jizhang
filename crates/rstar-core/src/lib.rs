@@ -38,6 +38,8 @@ pub mod source {
     pub const CYCLE: i32 = 3;
     /// 导入
     pub const IMPORT: i32 = 4;
+    /// 退款系统行（F1-02；原 App `from=5`，`cycle_id` 指向父账单）
+    pub const REFUND: i32 = 5;
 }
 
 /// 账单方向。与原 App 常量对齐见 docs/research/app-data-model.md（调研中）。

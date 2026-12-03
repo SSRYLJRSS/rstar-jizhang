@@ -120,4 +120,68 @@ void main() {
     );
     expect(byDate.length, 3, reason: '1-1、1-2、1-3 到期；1-4 超过 end');
   });
+
+  test('普通工作日：周六起点顺延到周一，周末不生成', () {
+    final saturday = DateTime(2026, 1, 3, 8);
+    final occ = planCycleOccurrences(
+      nextMs: saturday.millisecondsSinceEpoch,
+      startMs: saturday.millisecondsSinceEpoch,
+      endMs: 0,
+      endMode: 0,
+      addCount: 0,
+      executeCount: 0,
+      period: kCyclePeriodDay,
+      num: 1,
+      now: DateTime(2026, 1, 10, 7),
+      workday: kCycleWorkdayWeekday,
+    );
+    final days = occ
+        .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms))
+        .toList();
+    expect(days.first, DateTime(2026, 1, 5, 8));
+    expect(days.map((d) => d.weekday), everyElement(lessThan(6)));
+    expect(days.length, 5, reason: '1-5 至 1-9 五个工作日');
+  });
+
+  test('法定工作日：放假跳过、周末补班照常生成', () {
+    final start = DateTime(2026, 1, 1, 8);
+    final occ = planCycleOccurrences(
+      nextMs: start.millisecondsSinceEpoch,
+      startMs: start.millisecondsSinceEpoch,
+      endMs: 0,
+      endMode: 0,
+      addCount: 0,
+      executeCount: 0,
+      period: kCyclePeriodDay,
+      num: 1,
+      now: DateTime(2026, 1, 5, 7),
+      workday: kCycleWorkdayLegal,
+      holidays: const <String, bool>{'01-01': true, '01-04': false},
+    );
+    final days = occ
+        .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms))
+        .toList();
+    // 1-1 放假；1-2(五)、1-3(六)、1-4(日但补班) 中 1-3 跳过；
+    // 1-5(一) 08:00 尚未到（now 07:00）。
+    expect(days, <DateTime>[DateTime(2026, 1, 2, 8), DateTime(2026, 1, 4, 8)]);
+  });
+
+  test('法定节假日数据不可用时拒绝展开，不退化成周一至周五', () {
+    expect(
+      () => planCycleOccurrences(
+        nextMs: DateTime(2026, 1, 1, 8).millisecondsSinceEpoch,
+        startMs: DateTime(2026, 1, 1, 8).millisecondsSinceEpoch,
+        endMs: 0,
+        endMode: 0,
+        addCount: 0,
+        executeCount: 0,
+        period: kCyclePeriodDay,
+        num: 1,
+        now: DateTime(2026, 1, 5),
+        workday: kCycleWorkdayLegal,
+        holidaysAvailable: false,
+      ),
+      throwsStateError,
+    );
+  });
 }

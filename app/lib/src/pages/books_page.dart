@@ -32,50 +32,11 @@ import 'package:material_ui/material_ui.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
-import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
-
-/// 账本明细数探测上限（达到即显示「N+」，见文件头 bridge 缺口）。
-const int _countProbeLimit = 1000;
-
-/// 账本封面配色（令牌调色板下标）的存放键：`id:colorIndex,id:colorIndex`。
-///
-/// 原版封面是图片（`books.icon`）；bridge 尚未暴露该字段（TODO WP-22b），
-/// 因此封面先按「令牌色块」可选，选择结果存 configs（与分类样式同一过渡口径）。
-const String bookCoverKey = 'book_covers';
-
-/// `id:colorIndex,...` → 映射（非法项忽略）。
-Map<int, int> _parseCovers(String raw) {
-  final out = <int, int>{};
-  for (final part in raw.split(',')) {
-    final fields = part.split(':');
-    if (fields.length != 2) continue;
-    final id = int.tryParse(fields[0].trim());
-    final color = int.tryParse(fields[1].trim());
-    if (id == null || color == null || id <= 0) continue;
-    out[id] = color;
-  }
-  return out;
-}
-
-/// 写入某账本的封面色下标（读-改-写整个映射；失败忽略，仅影响观感）。
-Future<void> _saveBookCover(int bookId, int colorIndex) async {
-  try {
-    final map = _parseCovers(await getConfig(key: bookCoverKey));
-    map[bookId] = colorIndex;
-    final entries = map.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    await setConfig(
-      key: bookCoverKey,
-      value: entries.map((e) => '${e.key}:${e.value}').join(','),
-    );
-  } catch (_) {
-    // 忽略：封面配色属展示偏好
-  }
-}
+import 'books/book_form_sheet.dart';
 
 /// 账本管理页。
 class BooksPage extends StatefulWidget {
@@ -94,7 +55,7 @@ class _BooksPageState extends State<BooksPage> {
   List<CurrencyDto> _currencies = <CurrencyDto>[];
 
   /// 账本 id → (明细数, 是否被探测上限截断)。
-  Map<int, (int, bool)> _counts = <int, (int, bool)>{};
+  Map<int, int> _counts = <int, int>{};
 
   /// 账本 id → 封面色下标（configs [bookCoverKey]）。
   Map<int, int> _covers = <int, int>{};
@@ -114,12 +75,12 @@ class _BooksPageState extends State<BooksPage> {
       await ensureDb();
       final books = await listBooks();
       final currencies = await listCurrencies();
-      final counts = <int, (int, bool)>{};
+      final counts = <int, int>{};
       for (final b in books) {
         final count = await _probeDetailCount(b.id);
         if (count != null) counts[b.id.toInt()] = count;
       }
-      final covers = _parseCovers(await getConfig(key: bookCoverKey));
+      final covers = parseBookCovers(await getConfig(key: bookCoverKey));
       if (!mounted) return;
       setState(() {
         _books = books;
@@ -134,19 +95,20 @@ class _BooksPageState extends State<BooksPage> {
         _error = e.toString();
         _books = <BookDto>[];
         _currencies = <CurrencyDto>[];
-        _counts = <int, (int, bool)>{};
+        _counts = <int, int>{};
         _covers = <int, int>{};
       });
     }
   }
 
-  /// 账本明细数（`search_details` 探测：未达上限即精确值）。
+  /// 账本明细数（`search_details_page` 的全量 `total_count`）。
   ///
-  /// TODO(WP-22b)：改调 bridge 的按账本计数函数（当前 bridge 无 count 接口）。
-  /// 探测失败返回 null（卡片不显示计数，避免误报「共 0 笔」）。
-  Future<(int, bool)?> _probeDetailCount(int bookId) async {
+  /// 旧实现用 `search_details` 探测并把返回行数当精确值，但存储层把 limit 静默压到 500，
+  /// 于是任何超过 500 条的账本都显示「共 500 笔」。这里只取 1 行、读全量计数，不受上限影响。
+  /// 计数失败返回 null（卡片不显示计数，避免误报「共 0 笔」）。
+  Future<int?> _probeDetailCount(int bookId) async {
     try {
-      final rows = await searchDetails(
+      final page = await searchDetailsPage(
         bookId: bookId,
         keyword: '',
         filter: SearchFilterDto(
@@ -168,10 +130,10 @@ class _BooksPageState extends State<BooksPage> {
           notIncludeOnly: false,
           sortByAmount: 0,
         ),
-        limit: _countProbeLimit,
+        limit: 1,
         offset: 0,
       );
-      return (rows.length, rows.length >= _countProbeLimit);
+      return page.totalCount.toInt();
     } catch (_) {
       // 计数失败不影响账本列表本身：该卡不显示计数文案
       return null;
@@ -220,7 +182,7 @@ class _BooksPageState extends State<BooksPage> {
         duration: Tokens.sheetDuration,
         curve: Tokens.pageCurve,
       ),
-      builder: (_) => _BookFormSheet(
+      builder: (_) => BookFormSheet(
         edit: edit,
         currencies: _currencies,
         initialCover: edit == null ? 0 : _coverIndexOf(edit),
@@ -235,22 +197,40 @@ class _BooksPageState extends State<BooksPage> {
     return (_covers[id] ?? id) % Tokens.categoryPalette.length;
   }
 
-  /// 汇率编辑对话框（rate_x1000 手填整数；人民币不可改）。
+  /// 汇率/币种编辑对话框（代码、名称、rate_x1000 手填整数；人民币不可改）。
   Future<void> _editRate(CurrencyDto c) async {
     final s = stringsOf(context);
-    final ctrl = TextEditingController(text: c.rateX1000.toString());
-    final input = await showDialog<String>(
+    final codeCtrl = TextEditingController(text: c.code);
+    final nameCtrl = TextEditingController(text: c.name);
+    final rateCtrl = TextEditingController(text: c.rateX1000.toString());
+    final result = await showDialog<(String, String, String)>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${s.editRate} · ${c.code}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: s.rate,
-            suffixText: '×1000',
-          ),
+        title: Text(s.editRate),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: codeCtrl,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(labelText: s.currencyCode),
+            ),
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(labelText: s.name),
+            ),
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              controller: rateCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: s.rate,
+                suffixText: '×1000',
+              ),
+            ),
+          ],
         ),
         actions: <Widget>[
           TextButton(
@@ -258,21 +238,191 @@ class _BooksPageState extends State<BooksPage> {
             child: Text(s.cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            onPressed: () =>
+                Navigator.of(ctx)
+                    .pop((codeCtrl.text, nameCtrl.text, rateCtrl.text)),
             child: Text(s.save),
           ),
         ],
       ),
     );
-    ctrl.dispose();
-    if (!mounted || input == null) return;
-    // 解析为 i64（×1000 整数，禁浮点）；非法输入弹提示
-    final rate = int.tryParse(input.trim());
+    codeCtrl.dispose();
+    nameCtrl.dispose();
+    rateCtrl.dispose();
+    if (!mounted || result == null) return;
+    final rate = int.tryParse(result.$3.trim());
     if (rate == null || rate <= 0) {
       _toast(s.enterName);
       return;
     }
-    await _run(() => setCurrencyRate(id: c.id, rateX1000: rate));
+    await _run(
+      () => saveCurrency(
+        input: CurrencySaveInput(
+          id: c.id,
+          code: result.$1,
+          name: result.$2,
+          rateX1000: rate,
+          sort: 0,
+        ),
+      ),
+    );
+  }
+
+  /// 新增币种（id=0；汇率 ×1000 整数）。
+  Future<void> _addCurrency() async {
+    final s = stringsOf(context);
+    final codeCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final rateCtrl = TextEditingController(text: '1000');
+    final result = await showDialog<(String, String, String)>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.addCurrency),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: codeCtrl,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(labelText: s.currencyCode),
+            ),
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(labelText: s.name),
+            ),
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              controller: rateCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: s.rate,
+                suffixText: '×1000',
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(ctx)
+                    .pop((codeCtrl.text, nameCtrl.text, rateCtrl.text)),
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    codeCtrl.dispose();
+    nameCtrl.dispose();
+    rateCtrl.dispose();
+    if (!mounted || result == null) return;
+    final rate = int.tryParse(result.$3.trim());
+    if (rate == null || rate <= 0) {
+      _toast(s.enterName);
+      return;
+    }
+    final sort = _currencies.isEmpty ? 0 : _currencies.length + 1;
+    await _run(
+      () => saveCurrency(
+        input: CurrencySaveInput(
+          id: 0,
+          code: result.$1,
+          name: result.$2,
+          rateX1000: rate,
+          sort: sort,
+        ),
+      ),
+    );
+  }
+
+  /// 删除币种（人民币无入口；仍被引用时由 bridge 拒绝并提示）。
+  Future<void> _deleteCurrency(CurrencyDto c) async {
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${s.delete} ${c.code}'),
+        content: Text(s.currencyDeleteHint),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(() => deleteCurrency(id: c.id));
+  }
+
+  /// 把来源账本的模板复制到当前账本（模板快照原样复制，不复制明细）。
+  Future<void> _copyTemplates() async {
+    final s = stringsOf(context);
+    BookDto? current;
+    for (final b in _books) {
+      if (b.isCurrent) current = b;
+    }
+    if (current == null) return;
+    final sources = <BookDto>[
+      for (final b in _books)
+        if (!b.isCurrent) b,
+    ];
+    if (sources.isEmpty) {
+      _toast(s.copyTemplatesHint);
+      return;
+    }
+    final source = await showModalBottomSheet<BookDto>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s8,
+              ),
+              child: Text(
+                s.copyTemplates,
+                style: Theme.of(sheetContext).textTheme.titleMedium,
+              ),
+            ),
+            for (final b in sources)
+              ListTile(
+                leading: const Icon(Icons.menu_book_outlined),
+                title: Text(b.name),
+                subtitle: Text(s.copyTemplatesHint),
+                onTap: () => Navigator.of(sheetContext).pop(b),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    try {
+      final count = await copyTemplatesToBook(
+        sourceBookId: source.id,
+        targetBookId: current.id,
+      );
+      if (!mounted) return;
+      _toast(s.templatesCopied(count.toInt()));
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${s.msgSaveFailed}: $e');
+    }
   }
 
   void _toast(String message) {
@@ -289,6 +439,11 @@ class _BooksPageState extends State<BooksPage> {
       appBar: AppBar(
         title: Text(s.selectBook),
         actions: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.copy_all_outlined),
+            tooltip: s.copyTemplates,
+            onPressed: _copyTemplates,
+          ),
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
             tooltip: s.newBook,
@@ -314,21 +469,32 @@ class _BooksPageState extends State<BooksPage> {
                           s.emptyList,
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                         ),
                       ),
                     )
                   else
                     _bookGrid(s),
-                  SectionHeader(s.currency),
+                  SectionHeader(
+                    s.currency,
+                    trailing: IconButton(
+                      tooltip: s.addCurrency,
+                      icon: const Icon(Icons.add_circle_outline),
+                      onPressed: _addCurrency,
+                    ),
+                  ),
                   AppCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: <Widget>[
-                        for (var i = 0; i < _currencies.length; i++) ...<Widget>[
+                        for (
+                          var i = 0;
+                          i < _currencies.length;
+                          i++
+                        ) ...<Widget>[
                           if (i > 0) _divider(),
                           _currencyTile(_currencies[i], s),
                         ],
@@ -378,11 +544,7 @@ class _BooksPageState extends State<BooksPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final count = _counts[b.id.toInt()];
-    final countText = count == null
-        ? ''
-        : count.$2
-        ? s.bookDetailCountMore(count.$1)
-        : s.bookDetailCount(count.$1);
+    final countText = count == null ? '' : s.bookDetailCount(count);
     return AppCard(
       padding: EdgeInsets.zero,
       onTap: () => _switch(b),
@@ -406,6 +568,14 @@ class _BooksPageState extends State<BooksPage> {
                       Tokens.coverGradientEnd,
                     ],
                   ),
+                ),
+                child: Center(
+                  child: b.icon.isEmpty
+                      ? const Icon(Icons.menu_book, color: Tokens.onCover)
+                      : Text(
+                          b.icon,
+                          style: const TextStyle(fontSize: Tokens.s24),
+                        ),
                 ),
               ),
               if (b.isCurrent)
@@ -515,11 +685,12 @@ class _BooksPageState extends State<BooksPage> {
     );
   }
 
-  /// 币种行：代码 + 名称 + 汇率；人民币基准币不可编辑。
+  /// 币种行：代码 + 名称 + 汇率；人民币基准币不可编辑/删除。
   Widget _currencyTile(CurrencyDto c, RstarStrings s) => GroupedListTile(
     icon: c.isBase ? Icons.payments_outlined : Icons.currency_exchange,
     title: '${c.code}  ${c.name}',
     subtitle: '${s.rate} ${c.rateX1000}',
+    onTap: c.isBase ? null : () => _editRate(c),
     trailing: c.isBase
         // 基准币：对自身汇率恒 1000（×1000），无编辑意义
         ? Text(
@@ -529,7 +700,21 @@ class _BooksPageState extends State<BooksPage> {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           )
-        : TextButton(onPressed: () => _editRate(c), child: Text(s.editRate)),
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              IconButton(
+                tooltip: s.editRate,
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => _editRate(c),
+              ),
+              IconButton(
+                tooltip: s.delete,
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _deleteCurrency(c),
+              ),
+            ],
+          ),
   );
 
   Widget _divider() => Divider(
@@ -542,368 +727,4 @@ class _BooksPageState extends State<BooksPage> {
 
   /// 账本卡封面高（原版 89dp；用令牌组合表达，避免页面内裸数值）。
   static const double _coverHeight = Tokens.s32 * 2 + Tokens.s24;
-}
-
-/// 新建/编辑账本表单（PickerSheet 内容；IME 避让由 PickerSheet 统一提供）。
-class _BookFormSheet extends StatefulWidget {
-  const _BookFormSheet({
-    this.edit,
-    required this.currencies,
-    this.initialCover = 0,
-  });
-
-  /// 编辑目标（null = 新建）。
-  final BookDto? edit;
-
-  /// 币种列表（新建可选；编辑态币种不可改，同 bridge `update_book`）。
-  final List<CurrencyDto> currencies;
-
-  /// 初始封面色下标（令牌调色板；新建默认第一档）。
-  final int initialCover;
-
-  @override
-  State<_BookFormSheet> createState() => _BookFormSheetState();
-}
-
-class _BookFormSheetState extends State<_BookFormSheet> {
-  final TextEditingController _name = TextEditingController();
-
-  /// 账单月起算日 1..31（新建默认 1 = 自然月）。
-  int _monthStart = 1;
-
-  bool _saving = false;
-
-  bool get _isEdit => widget.edit != null;
-
-  /// 编辑目标（可空，便于删除入口判断是否当前账本）。
-  BookDto? get _book => widget.edit;
-
-  /// 封面色下标（令牌调色板；默认取自卡片当前配色）。
-  late int _cover = widget.initialCover % Tokens.categoryPalette.length;
-
-  @override
-  void initState() {
-    super.initState();
-    final e = widget.edit;
-    if (e != null) {
-      _name.text = e.name;
-      _monthStart = e.monthStart.clamp(1, 31);
-    }
-    _name.addListener(_onNameChanged);
-  }
-
-  @override
-  void dispose() {
-    _name.removeListener(_onNameChanged);
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _onNameChanged() => setState(() {});
-
-  /// 新建账本的币种：RP-04 止血期固定人民币（0）；编辑态不使用该值。
-  int get _currencyId => 0;
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  /// 保存：新建走 insert_book（自动切换），编辑走 update_book（币种保持原值）。
-  Future<void> _save() async {
-    final s = stringsOf(context);
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      _toast(s.enterName);
-      return;
-    }
-    setState(() => _saving = true);
-    try {
-      final e = widget.edit;
-      final int bookId;
-      if (e != null) {
-        await updateBook(
-          bookId: e.id,
-          name: name,
-          monthStart: _monthStart,
-        );
-        bookId = e.id.toInt();
-      } else {
-        final info = await insertBook(
-          name: name,
-          monthStart: _monthStart,
-          currencyId: _currencyId,
-        );
-        bookId = info.bookId.toInt();
-      }
-      // 封面色（令牌色块）存 configs；bridge 的 books.icon 待 WP-22b
-      await _saveBookCover(bookId, _cover);
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (err) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
-    }
-  }
-
-  /// 删除账本（仅编辑态且非当前账本）：确认对话框 → 软删 → 关 Sheet。
-  Future<void> _delete() async {
-    final s = stringsOf(context);
-    final e = widget.edit;
-    if (e == null || e.isCurrent) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.deleteBook),
-        content: Text(s.msgDeleteBookConfirm),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(s.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(s.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await softDeleteBook(bookId: e.id);
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (err) {
-      if (!mounted) return;
-      _toast('${s.msgDeleteFailed}: $err');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = stringsOf(context);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final canSave = _name.text.trim().isNotEmpty && !_saving;
-    return PickerSheet(
-      title: _isEdit ? s.editBook : s.newBook,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s8,
-          0,
-          Tokens.s8,
-          Tokens.s24,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            SectionHeader(
-              s.name,
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
-                Tokens.s12,
-                Tokens.s4,
-                Tokens.s8,
-              ),
-            ),
-            AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              child: TextField(
-                controller: _name,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
-              ),
-            ),
-            SectionHeader(s.currency),
-            if (_isEdit)
-              // 编辑态币种不可改（bridge update_book 无 currency 参数）→ 禁用态展示
-              Opacity(
-                opacity: Tokens.alphaDisabled,
-                child: AppCard(
-                  padding: EdgeInsets.zero,
-                  child: GroupedListTile(
-                    icon: Icons.payments_outlined,
-                    title: _currencyCodeOf(_book!.currencyId),
-                    subtitle: s.currencyLocked,
-                  ),
-                ),
-              )
-            else
-              // RP-04 止血：多币种语义未落地前，新建账本固定人民币。
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: GroupedListTile(
-                  icon: Icons.payments_outlined,
-                  title: _currencyCodeOf(0),
-                  subtitle: s.currencyRmbOnly,
-                ),
-              ),
-            // 已有非人民币账本：明确警告只读（写入路径由 bridge 统一拒绝）。
-            if (_isEdit && _book!.currencyId != 0)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s8,
-                  Tokens.s8,
-                  Tokens.s8,
-                  0,
-                ),
-                child: Text(
-                  s.currencyNonRmbReadOnly,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                ),
-              ),
-            SectionHeader(s.monthStartDay),
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          s.monthStartDay,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                      Text(
-                        '$_monthStart',
-                        style: TextStyle(
-                          fontSize: Tokens.fontTitle,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.primary,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    value: _monthStart.toDouble(),
-                    min: 1,
-                    max: 31,
-                    divisions: 30,
-                    label: '$_monthStart',
-                    onChanged: (v) =>
-                        setState(() => _monthStart = v.round()),
-                  ),
-                ],
-              ),
-            ),
-            SectionHeader(s.bookCover),
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      // 封面预览（与卡片同一渐变）
-                      Container(
-                        width: Tokens.avatarLg * 2,
-                        height: Tokens.avatarLg,
-                        decoration: BoxDecoration(
-                          borderRadius: Tokens.br12,
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              Tokens.categoryPalette[_cover],
-                              Tokens.coverGradientEnd,
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: Tokens.s12),
-                      Expanded(
-                        child: Text(
-                          s.bookCoverHint,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: Tokens.s12),
-                  // 封面色（令牌色块）：8 档调色板，选中态带对勾
-                  Wrap(
-                    spacing: Tokens.s12,
-                    runSpacing: Tokens.s12,
-                    children: <Widget>[
-                      for (
-                        var i = 0;
-                        i < Tokens.categoryPalette.length;
-                        i++
-                      )
-                        _coverChoice(i),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Tokens.s16),
-            FilledButton(onPressed: canSave ? _save : null, child: Text(s.save)),
-            if (_isEdit && !_book!.isCurrent) ...<Widget>[
-              const SizedBox(height: Tokens.s8),
-              TextButton(
-                style: TextButton.styleFrom(foregroundColor: scheme.error),
-                onPressed: _saving ? null : _delete,
-                child: Text(s.deleteBook),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 封面色候选球（选中：2dp 描边 + 对勾）。
-  Widget _coverChoice(int index) {
-    final scheme = Theme.of(context).colorScheme;
-    final selected = index == _cover;
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: InkWell(
-        borderRadius: Tokens.brFull,
-        onTap: () => setState(() => _cover = index),
-        child: Container(
-          width: Tokens.avatarMd,
-          height: Tokens.avatarMd,
-          decoration: BoxDecoration(
-            color: Tokens.categoryPalette[index],
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected ? scheme.onSurface : Tokens.transparent,
-              width: Tokens.borderWidth * 2,
-            ),
-          ),
-          child: selected
-              ? const Icon(
-                  Icons.check,
-                  size: Tokens.iconSm,
-                  color: Tokens.onCover,
-                )
-              : null,
-        ),
-      ),
-    );
-  }
-
-  /// 币种 id → 代码（找不到回退 id 文本，同 `BookDto.currency_code` 口径）。
-  String _currencyCodeOf(int id) {
-    for (final c in widget.currencies) {
-      if (c.id == id) return c.code;
-    }
-    return '$id';
-  }
 }

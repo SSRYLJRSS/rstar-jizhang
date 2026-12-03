@@ -31,7 +31,7 @@ rust-rewrite/
 
 ## 验收（全部必须绿）
 1. `flutter analyze` 0 issue；`flutter test`（如建了测试）通过。
-2. `flutter run`（emulator-5554）装机后首页显示：账本名「日常账本」+ 今日/月汇总卡（真实 DB 数据）+ 最近明细列表。
+2. `flutter run`（<emulator-serial>）装机后首页显示：账本名「日常账本」+ 今日/月汇总卡（真实 DB 数据）+ 最近明细列表。
 3. `cargo clippy --workspace --all-targets --features xxjz-android/host-preview -- -D warnings` 与
    `cargo test --workspace --features xxjz-android/host-preview` 仍全绿（bridge crate 不破坏旧门）。
 4. 截图证据 docs/evidence/flutter-wp11-home.png（深色一版 + 浅色一版）。

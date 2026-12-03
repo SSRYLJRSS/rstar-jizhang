@@ -6,6 +6,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../amount.dart';
 import '../../design/components/grouped_list_tile.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
@@ -126,6 +127,217 @@ abstract final class TagPickerSheet {
         },
       ),
     );
+  }
+}
+
+/// 成员分摊（F1-01）：多成员逐人金额，合计必须等于账单金额。
+///
+/// 返回 `null` = 取消（调用方保持原分摊）；返回空列表 = 不设分摊。
+/// 金额单位分；单人分摊等价于「整笔记在该成员名下」。
+abstract final class MemberSplitSheet {
+  /// 打开分摊编辑器。
+  static Future<List<MemberShareDto>?> show({
+    required BuildContext context,
+    required List<MemberDto> members,
+    required int totalCents,
+    required List<MemberShareDto> initial,
+  }) {
+    final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    final selected = <int>{for (final x in initial) x.memberId};
+    final controllers = <int, TextEditingController>{};
+    for (final m in members) {
+      String text = '';
+      for (final x in initial) {
+        if (x.memberId == m.id && x.amountCents > 0) {
+          text = formatCents(x.amountCents);
+          break;
+        }
+      }
+      controllers[m.id] = TextEditingController(text: text);
+    }
+    // 无历史分摊：默认选中默认成员并填整笔金额（与原版单人角色语义一致）。
+    if (selected.isEmpty && members.isNotEmpty) {
+      final def = members.firstWhere(
+        (m) => m.isDefault,
+        orElse: () => members.first,
+      );
+      selected.add(def.id);
+      controllers[def.id]!.text = formatCents(totalCents);
+    }
+    String? error;
+
+    /// 元文本 → 分；空 = 0；非法返回 null。
+    int? parseYuan(String raw) {
+      final t = raw.trim();
+      if (t.isEmpty) return 0;
+      if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
+      final parts = t.split('.');
+      final yuan = int.parse(parts[0]);
+      final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
+      return yuan * 100 + int.parse(frac);
+    }
+
+    final future = PickerSheet.show<List<MemberShareDto>>(
+      context: context,
+      title: s.memberSplitTitle,
+      child: StatefulBuilder(
+        builder: (BuildContext context, StateSetter setSheetState) {
+          var sum = 0;
+          var invalid = false;
+          for (final m in members) {
+            if (!selected.contains(m.id)) continue;
+            final cents = parseYuan(controllers[m.id]!.text);
+            if (cents == null) {
+              invalid = true;
+            } else {
+              sum += cents;
+            }
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s16,
+                  vertical: Tokens.s8,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      '${s.splitShareTotal} ¥${formatCents(sum)}',
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (members.isEmpty) _emptyHint(context, s.emptyList),
+              for (final m in members)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Tokens.s16,
+                    vertical: Tokens.s4,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Checkbox(
+                        value: selected.contains(m.id),
+                        onChanged: (bool? on) => setSheetState(() {
+                          if (on ?? false) {
+                            selected.add(m.id);
+                          } else {
+                            selected.remove(m.id);
+                          }
+                        }),
+                      ),
+                      Expanded(
+                        child: Text(
+                          m.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Tokens.fontBody),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 120,
+                        child: TextField(
+                          controller: controllers[m.id],
+                          enabled: selected.contains(m.id),
+                          textAlign: TextAlign.end,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            prefixText: '¥',
+                            hintText: '0.00',
+                          ),
+                          onChanged: (_) => setSheetState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Tokens.s16,
+                    vertical: Tokens.s4,
+                  ),
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(Tokens.s16),
+                child: Row(
+                  children: <Widget>[
+                    TextButton(
+                      onPressed: () => setSheetState(() {
+                        if (members.isEmpty) return;
+                        final base = totalCents ~/ members.length;
+                        final rest = totalCents % members.length;
+                        selected
+                          ..clear()
+                          ..addAll(members.map((m) => m.id));
+                        for (var i = 0; i < members.length; i++) {
+                          controllers[members[i].id]!.text = formatCents(
+                            base + (i == 0 ? rest : 0),
+                          );
+                        }
+                        error = null;
+                      }),
+                      child: Text(s.splitEvenly),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(s.cancel),
+                    ),
+                    FilledButton(
+                      onPressed: () {
+                        if (selected.isEmpty) {
+                          setSheetState(() => error = s.msgSelectMemberShare);
+                          return;
+                        }
+                        if (invalid || sum != totalCents) {
+                          setSheetState(() => error = s.msgSplitSumMismatch);
+                          return;
+                        }
+                        final out = <MemberShareDto>[
+                          for (final m in members)
+                            if (selected.contains(m.id))
+                              MemberShareDto(
+                                memberId: m.id,
+                                amountCents:
+                                    parseYuan(controllers[m.id]!.text) ?? 0,
+                                isCustom: true,
+                              ),
+                        ];
+                        Navigator.of(context).pop(out);
+                      },
+                      child: Text(s.save),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return future.whenComplete(() {
+      for (final c in controllers.values) {
+        c.dispose();
+      }
+    });
   }
 }
 

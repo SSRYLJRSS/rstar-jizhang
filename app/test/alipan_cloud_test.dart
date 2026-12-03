@@ -6,13 +6,16 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 
-typedef _PostHandler =
-    Future<Map<String, dynamic>> Function(
-      String path,
-      Map<String, dynamic> body,
-    );
-typedef _PutHandler =
-    Future<void> Function(String url, File file, int start, int length);
+typedef _PostHandler = Future<Map<String, dynamic>> Function(
+  String path,
+  Map<String, dynamic> body,
+);
+typedef _PutHandler = Future<void> Function(
+  String url,
+  File file,
+  int start,
+  int length,
+);
 
 class _FakeTransport implements AlipanTransport {
   _FakeTransport({required this.onPost, this.onPut});
@@ -40,10 +43,7 @@ class _FakeTransport implements AlipanTransport {
   }
 }
 
-Map<String, dynamic> _createResponse({
-  int parts = 1,
-  bool rapid = false,
-}) =>
+Map<String, dynamic> _createResponse({int parts = 1, bool rapid = false}) =>
     <String, dynamic>{
       'file_id': 'file-1',
       'upload_id': 'upload-1',
@@ -78,12 +78,12 @@ void main() {
         expect(path, '/adrive/v1.0/openFile/list');
         final marker = (body['marker'] ?? '').toString();
         Map<String, dynamic> item(int i) => <String, dynamic>{
-              'file_id': 'f$i',
-              'name': 'rstar-$i.db',
-              'size': 100 + i,
-              'created_at': '${1700000000000 + i}',
-              'type': 'file',
-            };
+          'file_id': 'f$i',
+          'name': 'rstar-$i.db',
+          'size': 100 + i,
+          'created_at': '${1700000000000 + i}',
+          'type': 'file',
+        };
         switch (marker) {
           case '':
             return <String, dynamic>{
@@ -132,7 +132,11 @@ void main() {
         final marker = (body['marker'] ?? '').toString();
         return <String, dynamic>{
           'items': <Map<String, dynamic>>[
-            <String, dynamic>{'file_id': 'f-$marker', 'name': 'a.db', 'type': 'file'},
+            <String, dynamic>{
+              'file_id': 'f-$marker',
+              'name': 'a.db',
+              'type': 'file',
+            },
           ],
           'next_marker': 'same',
         };
@@ -141,7 +145,11 @@ void main() {
     await expectLater(
       AlipanClient.listFolderWith(fake, token: 't', drive: 'd', folder: 'f'),
       throwsA(
-        isA<AlipanException>().having((e) => e.message, 'message', contains('分页')),
+        isA<AlipanException>().having(
+          (e) => e.message,
+          'message',
+          contains('分页'),
+        ),
       ),
     );
   });
@@ -166,7 +174,11 @@ void main() {
         maxPages: 3,
       ),
       throwsA(
-        isA<AlipanException>().having((e) => e.message, 'message', contains('上限')),
+        isA<AlipanException>().having(
+          (e) => e.message,
+          'message',
+          contains('上限'),
+        ),
       ),
     );
     expect(n, 3);

@@ -543,6 +543,7 @@ impl super::RstarApp {
             group_id: (form.group_sel > 0).then_some(form.group_sel),
             category_id: (form.category_sel > 0).then_some(form.category_sel),
             remark: (!form.remark.trim().is_empty()).then(|| form.remark.trim().to_string()),
+            ..Default::default()
         };
         // 首次执行 = 编辑器当前值；start 与 next 一致（对齐原 App 构造语义）
         let first_run = form.editor.value_ms();

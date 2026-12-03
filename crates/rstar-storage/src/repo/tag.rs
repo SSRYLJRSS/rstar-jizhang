@@ -29,6 +29,8 @@ pub struct Tag {
     pub group_id: Option<i64>,
     /// 名称
     pub name: String,
+    /// 颜色（v6；`#RRGGBB`/`#AARRGGBB`，可空）
+    pub color: Option<String>,
     /// 排序
     pub sort: i64,
     /// 软删标记
@@ -61,6 +63,7 @@ impl<'a> TagRepo<'a> {
             book_id: row.get("book_id")?,
             group_id: row.get("group_id")?,
             name: row.get("name")?,
+            color: row.get("color")?,
             sort: row.get("sort")?,
             deleted: row.get("deleted")?,
         })
@@ -95,11 +98,37 @@ impl<'a> TagRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 更新标签分组名称。
+    pub fn update_group(&self, g: &TagGroup) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE tag_groups SET name = ?1 WHERE id = ?2",
+            rusqlite::params![g.name, g.id],
+        )?;
+        if n == 0 {
+            return Err(not_found(g.id, "tag_groups"));
+        }
+        Ok(())
+    }
+
+    /// 软删标签分组，并把组内标签置为未分组（保留标签本身）。
+    pub fn soft_delete_group(&self, id: i64) -> Result<(), StorageError> {
+        self.conn
+            .execute("UPDATE tags SET group_id = NULL WHERE group_id = ?1", [id])?;
+        let n = self
+            .conn
+            .execute("UPDATE tag_groups SET deleted = 1 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "tag_groups"));
+        }
+        Ok(())
+    }
+
     /// 插入标签，返回新 id。
     pub fn insert(&self, t: &Tag) -> Result<i64, StorageError> {
         self.conn.execute(
-            "INSERT INTO tags(book_id, group_id, name, sort, deleted) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![t.book_id, t.group_id, t.name, t.sort, t.deleted],
+            "INSERT INTO tags(book_id, group_id, name, color, sort, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![t.book_id, t.group_id, t.name, t.color, t.sort, t.deleted],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -107,9 +136,9 @@ impl<'a> TagRepo<'a> {
     /// 更新标签。
     pub fn update(&self, t: &Tag) -> Result<(), StorageError> {
         let n = self.conn.execute(
-            "UPDATE tags SET book_id = ?1, group_id = ?2, name = ?3, sort = ?4, deleted = ?5
-             WHERE id = ?6",
-            rusqlite::params![t.book_id, t.group_id, t.name, t.sort, t.deleted, t.id],
+            "UPDATE tags SET book_id = ?1, group_id = ?2, name = ?3, color = ?4, sort = ?5,
+             deleted = ?6 WHERE id = ?7",
+            rusqlite::params![t.book_id, t.group_id, t.name, t.color, t.sort, t.deleted, t.id],
         )?;
         if n == 0 {
             return Err(not_found(t.id, "tags"));

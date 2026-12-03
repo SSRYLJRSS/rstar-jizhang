@@ -23,6 +23,7 @@ import 'money_text.dart';
 /// - [amountCents]：金额（分；null 不显示金额列）；
 /// - [amountKind]：金额语义色；
 /// - [signed]：金额是否强制带号（支出补 `-`、收入补 `+`）；
+/// - [amountMeta]：金额下方右对齐的附加说明（v5.2 明细行用于账户名；长文本省略）；
 /// - [trailing]：行尾附加控件（周期 / 关联图标等）；
 /// - [enabled]：false 时整行 38% 透明度（不可编辑的系统行）；
 /// - [dense]：紧凑行（WP-21c「明细列表样式 = 紧凑」）：上下内边距 4dp、最小行高 44dp；
@@ -39,6 +40,7 @@ class DetailRow extends StatelessWidget {
     this.amountCents,
     this.amountKind = MoneyKind.neutral,
     this.signed = true,
+    this.amountMeta,
     this.trailing,
     this.enabled = true,
     this.dense = false,
@@ -69,6 +71,9 @@ class DetailRow extends StatelessWidget {
   /// 金额是否带号。
   final bool signed;
 
+  /// 金额下方右对齐的附加说明（账户名等；空 = 不显示）。
+  final String? amountMeta;
+
   /// 行尾控件。
   final Widget? trailing;
 
@@ -97,78 +102,102 @@ class DetailRow extends StatelessWidget {
         constraints: BoxConstraints(
           minHeight: dense ? Tokens.touchMin : Tokens.rowHeight,
         ),
-        child: Row(
-          children: <Widget>[
-            if (avatar != null) ...<Widget>[
-              avatar!,
-              const SizedBox(width: Tokens.s12),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // 右列（金额 + 附加说明）最多占 48%，左侧主副文本长名称省略，320dp 不横向溢出。
+            final rightMax = constraints.maxWidth * 0.48;
+            final meta = amountMeta;
+            return Row(
+              children: <Widget>[
+                if (avatar != null) ...<Widget>[
+                  avatar!,
+                  const SizedBox(width: Tokens.s12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          title,
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      if (subtitle != null) ...<Widget>[
+                        const SizedBox(height: Tokens.s4),
+                        Text(
+                          subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      if (amountCents != null) ...<Widget>[
-                        const SizedBox(width: Tokens.s8),
+                      ],
+                      if (hasMeta) ...<Widget>[
+                        const SizedBox(height: Tokens.s4),
+                        Wrap(
+                          spacing: Tokens.s8,
+                          runSpacing: Tokens.s4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            for (final tag in tags)
+                              Text(
+                                '#$tag',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: Tokens.fontCaption,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            for (final mark in marks) _Mark(label: mark),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (amountCents != null) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: rightMax),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
                         MoneyText(
                           amountCents,
                           kind: amountKind,
                           size: MoneySize.body,
                           signed: signed,
+                          textAlign: TextAlign.end,
                         ),
-                      ],
-                    ],
-                  ),
-                  if (subtitle != null) ...<Widget>[
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  if (hasMeta) ...<Widget>[
-                    const SizedBox(height: Tokens.s4),
-                    Wrap(
-                      spacing: Tokens.s8,
-                      runSpacing: Tokens.s4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        for (final tag in tags)
+                        if (meta != null && meta.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: Tokens.s4),
                           Text(
-                            '#$tag',
+                            meta,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
                             style: TextStyle(
                               fontSize: Tokens.fontCaption,
-                              color: scheme.primary,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
-                        for (final mark in marks) _Mark(label: mark),
+                        ],
                       ],
                     ),
-                  ],
+                  ),
                 ],
-              ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: Tokens.s8),
-              trailing!,
-            ],
-          ],
+                if (trailing != null) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  trailing!,
+                ],
+              ],
+            );
+          },
         ),
       ),
     );

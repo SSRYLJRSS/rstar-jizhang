@@ -88,12 +88,29 @@ struct ImportArgs {
     /// 全部 LMDB 操作在 build/ 下的复制副本上进行）
     #[arg(long)]
     src: PathBuf,
-    /// 输出 SQLite 数据库路径（WP-01 v1 schema）
+    /// 目标 SQLite 数据库路径（候选构建只读它；`--publish` 才整库替换）
     #[arg(long)]
     out: PathBuf,
+    /// 导入后活动本；缺省 = id=1（否则最小存活本）
+    #[arg(long)]
+    active_book: Option<i64>,
+    /// 幂等回执/预检状态目录（缺省 `<out 父目录>/rstar-import`）
+    #[arg(long)]
+    state: Option<PathBuf>,
+    /// 安全副本目录（缺省同 state）
+    #[arg(long)]
+    safety_dir: Option<PathBuf>,
+    /// 显式发布：复核预检/候选后原子替换目标（缺省只构建候选，不碰目标）
+    #[arg(long)]
+    publish: bool,
+    /// 目标非空时二次确认整库替换（不合并）；必须与 --publish 同用
+    #[arg(long, requires = "publish")]
+    replace_existing: bool,
 }
 
 fn cmd_import(a: ImportArgs) -> anyhow::Result<()> {
+    use rstar_storage::importer::{lmdb_reader, pipeline};
+
     let root = root();
     let src = a
         .src
@@ -113,9 +130,16 @@ fn cmd_import(a: ImportArgs) -> anyhow::Result<()> {
         "输出路径不得位于源库目录内：{}",
         out.display()
     );
-    if let Some(p) = out.parent() {
-        std::fs::create_dir_all(p)?;
-    }
+    let out_parent = out
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    std::fs::create_dir_all(&out_parent)?;
+    let state = a
+        .state
+        .clone()
+        .unwrap_or_else(|| out_parent.join("rstar-import"));
+    let safety = a.safety_dir.clone().unwrap_or_else(|| state.clone());
 
     // 1) 复制 data.mdb/lock.mdb 到 build/import-work（LMDB 即使只读打开也可能
     //    写 lock.mdb 的读槽，因此必须先复制；复制后校验字节数一致）
@@ -139,52 +163,152 @@ fn cmd_import(a: ImportArgs) -> anyhow::Result<()> {
     }
 
     // 2) 只读遍历副本
-    use rstar_storage::importer::{lmdb_reader, migrate as imp};
     let env = lmdb_reader::open_env(&work)?;
     let db = lmdb_reader::open_default_db(&env)?
         .context("默认 DBI 不存在（不是 ObjectBox data.mdb？）")?;
     let dump = lmdb_reader::read_all(&db, &env)?;
 
-    // 3) 建输出库：v1 schema + 全量导入（单事务）
-    let (report, conn) = imp::import_to_db(&out, &dump)?;
+    // 3) 目标只读预览副本：预检/候选构建都不写在用库（连 WAL 一起复制，
+    //    保证预览与真实提交点一致；真正发布前还会再校验修订号）。
+    let preview = if out.exists() {
+        let p = work.join("target-preview.db");
+        std::fs::copy(&out, &p)?;
+        for suffix in ["-wal", "-shm"] {
+            let mut from = out.clone().into_os_string();
+            from.push(suffix);
+            let from = PathBuf::from(from);
+            if from.is_file() {
+                let mut to = p.clone().into_os_string();
+                to.push(suffix);
+                std::fs::copy(&from, PathBuf::from(to))?;
+            }
+        }
+        Some(rstar_storage::open(&p)?)
+    } else {
+        None
+    };
 
-    // 4) 脱敏汇总（仅计数与合计，不含任何账单内容）
-    println!("== ObjectBox 导入汇总（脱敏：仅计数/合计） ==");
-    println!("源记录总数: {}", dump.records.len());
-    for e in &report.entities {
+    // 4) 冻结预检（账本/日期/软删/缺失/修复/冲突；只显示通过与否）
+    let pf = pipeline::preflight(
+        &dump,
+        preview.as_ref(),
+        &state,
+        &pipeline::PreflightOptions {
+            active_book_id: a.active_book,
+        },
+    )?;
+    println!("== 小星导入预检（脱敏：仅计数/合计） ==");
+    println!(
+        "源记录 {}；明细 {} 条 / 合计 {} 分；软删 {} / 修复 {} / 无效 {}",
+        dump.records.len(),
+        pf.total_details,
+        pf.amount_sum_cents,
+        pf.deleted_details,
+        pf.repaired_mask_rows,
+        pf.unsupported_detail_rows
+    );
+    for b in &pf.books {
+        println!(
+            "  本 {:<6} {:<20} 隐藏={} 软删={} 明细={} 合计={} 分",
+            b.id, b.name, b.hidden, b.deleted, b.detail_count, b.amount_sum_cents
+        );
+    }
+    println!("活动本: {:?}", pf.selected_book_id);
+    for w in &pf.warnings {
+        println!("提示: {w}");
+    }
+    for b in &pf.blockers {
+        println!("阻断: {b}");
+    }
+    if pf.already_imported {
+        println!("[OK] 该来源已导入且目标未变化，无需重复导入");
+        return Ok(());
+    }
+    anyhow::ensure!(pf.blockers.is_empty(), "预检存在阻断项，未写入任何库");
+    anyhow::ensure!(!pf.empty_source, "空来源：不覆盖目标");
+    let target_non_empty = pf.target_summary.books > 0
+        || pf.target_summary.details > 0
+        || pf.target_summary.configs > 0;
+    if a.publish && target_non_empty && !a.replace_existing {
+        bail!(
+            "目标非空（{} 本 / {} 条明细）：整库替换不会合并，需同时加 --replace-existing 确认",
+            pf.target_summary.books,
+            pf.target_summary.details
+        );
+    }
+
+    // 5) 候选库（同盘唯一临时文件，单事务 + 硬对账）
+    let cand = pipeline::build_candidate(&out, &dump, preview.as_ref(), &pf, now_ms())?;
+    println!(
+        "候选库: {}（sha256 {}…；对账 {} 项 / 账户重放 {} / 明细 {}）",
+        cand.path.display(),
+        &cand.digest[..16.min(cand.digest.len())],
+        cand.reconciliation.checks,
+        cand.reconciliation.accounts_replayed,
+        cand.reconciliation.details_checked
+    );
+    for e in &cand.report.entities {
         println!(
             "  {:<26} 总 {:<6} 导入 {:<6} 跳过 {}",
             e.name, e.total, e.imported, e.skipped
         );
     }
-    println!(
-        "ToMany 关系: 明细标签 {} / 明细成员 {} / 端点缺失丢弃 {}",
-        report.detail_tag_links, report.detail_member_links, report.dropped_links
-    );
-    println!(
-        "辅助索引 key {} 条；内部簿记 key {} 条",
-        report.aux_index_keys, report.other_keys
-    );
-    let sums_match = report.source_amount_sum_cents == report.db_amount_sum_cents;
-    println!(
-        "明细金额合计（源/库，分）: {} / {}（{}）",
-        report.source_amount_sum_cents,
-        report.db_amount_sum_cents,
-        if sums_match { "一致" } else { "不一致！" }
-    );
-    anyhow::ensure!(sums_match, "金额合计对账失败：源/库不一致");
-    anyhow::ensure!(
-        report.db_detail_count > 0 || dump.records.is_empty(),
-        "导入库无明细行，但源数据存在"
-    );
-    println!("明细条数（库，含软删）: {}", report.db_detail_count);
-    println!("余额重算账户数: {}", report.balances_recalculated);
-    for n in &report.notes {
+    for n in &cand.report.notes {
         println!("备注: {n}");
     }
+    if let Err(e) = sample_check(&cand.path, &dump) {
+        pipeline::discard_candidate(&cand);
+        return Err(e);
+    }
 
-    // 5) 抽检：均匀抽 10 条明细，源 FlatBuffers 与导入库逐条对账（金额脱敏为 ***）
-    let mut details: Vec<&lmdb_reader::RawRecord> = dump
+    if !a.publish {
+        pipeline::discard_candidate(&cand);
+        println!("[OK] 候选已通过预检与硬对账并清理，未改动目标；确认后用 --publish 重新执行");
+        return Ok(());
+    }
+
+    // 6) 显式发布：打开真实目标（存在时）→ 安全副本/原子替换/重开复验
+    let mut slot = if out.exists() {
+        Some(rstar_storage::open(&out)?)
+    } else {
+        None
+    };
+    let result =
+        match pipeline::publish_candidate(&mut slot, &out, &cand, &safety, &state, &pf, now_ms()) {
+            Ok(r) => r,
+            Err(e) => {
+                pipeline::discard_candidate(&cand);
+                return Err(e.into());
+            }
+        };
+    if result.already_imported {
+        println!("[OK] 该来源已导入且目标未变化，未重复写入");
+        return Ok(());
+    }
+    if let Some(copy) = &result.safety_copy {
+        println!("安全副本: {}", copy.display());
+    }
+    println!(
+        "发布完成：{}（替换={}，回执={}）",
+        out.display(),
+        result.replaced,
+        if result.receipt_written {
+            "已写"
+        } else {
+            "未写（下次需重新预检）"
+        }
+    );
+    Ok(())
+}
+
+/// 抽检 10 条明细：源 FlatBuffers 与候选库逐条对账（金额脱敏为 ***）。
+fn sample_check(
+    candidate: &Path,
+    dump: &rstar_storage::importer::lmdb_reader::RawDump,
+) -> Result<()> {
+    use rstar_storage::importer::migrate as imp;
+    let conn = rstar_storage::open(candidate)?;
+    let mut details: Vec<&rstar_storage::importer::lmdb_reader::RawRecord> = dump
         .records
         .iter()
         .filter(|r| r.entity_id == ENT_DETAIL)
@@ -192,40 +316,41 @@ fn cmd_import(a: ImportArgs) -> anyhow::Result<()> {
     details.sort_by_key(|r| r.object_id);
     let n = 10.min(details.len());
     let mut matched = 0usize;
-    if n > 0 {
-        let step = details.len() / n.max(1);
-        println!("抽检 {n} 条明细金额（源 ↔ 库，数值脱敏）：");
-        for i in 0..n {
-            let r = details[i * step];
-            let src_amt = imp::decode_detail_amount(&r.value)?;
-            let db_amt: Option<i64> = conn
-                .query_row(
-                    "SELECT amount_cents FROM details WHERE id = ?1",
-                    [r.object_id as i64],
-                    |row| row.get(0),
-                )
-                .ok();
-            match (src_amt, db_amt) {
-                (Some(s), Some(d)) if s == d => {
-                    matched += 1;
-                    println!("  id={:<6} 一致（金额 ***）", r.object_id);
-                }
-                (Some(_), Some(_)) => {
-                    println!("  id={:<6} 不一致（金额 ***）", r.object_id);
-                }
-                (Some(_), None) => println!("  id={:<6} 导入库缺失该行", r.object_id),
-                (None, _) => println!(
-                    "  id={:<6} 源金额不可解码（导入时已计 skipped）",
-                    r.object_id
-                ),
-            }
-        }
-        println!("抽检结果: {matched}/{n} 一致（金额值脱敏，仅判定输出）");
-        anyhow::ensure!(matched == n, "抽检存在不一致行，导入结果不可信");
+    if n == 0 {
+        return Ok(());
     }
-
-    println!("[OK] 导入完成：{}", out.display());
+    let step = details.len() / n.max(1);
+    println!("抽检 {n} 条明细金额（源 ↔ 候选库，数值脱敏）：");
+    for i in 0..n {
+        let r = details[i * step];
+        let src_amt = imp::decode_detail_amount(&r.value)?;
+        let db_amt: Option<i64> = conn
+            .query_row(
+                "SELECT amount_cents FROM details WHERE id = ?1",
+                [r.object_id as i64],
+                |row| row.get(0),
+            )
+            .ok();
+        match (src_amt, db_amt) {
+            (Some(s), Some(d)) if s == d => {
+                matched += 1;
+                println!("  id={:<6} 一致（金额 ***）", r.object_id);
+            }
+            (Some(_), Some(_)) => println!("  id={:<6} 不一致（金额 ***）", r.object_id),
+            (Some(_), None) => println!("  id={:<6} 候选库缺失该行", r.object_id),
+            (None, _) => println!("  id={:<6} 源金额不可解码", r.object_id),
+        }
+    }
+    println!("抽检结果: {matched}/{n} 一致（仅判定输出）");
+    anyhow::ensure!(matched == n, "抽检存在不一致行，候选不可信");
     Ok(())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 // ---------- 环境探测 ----------

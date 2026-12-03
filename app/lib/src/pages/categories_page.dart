@@ -16,48 +16,29 @@
 // - 组头 = 展开箭头 + 组名 + 「N 个分类」+ 组操作菜单；组内二级分类行 = 彩色图标 + 名称 + 操作菜单；
 // - 新增/编辑用 PickerSheet（IME 避让 + 单子滚动），分类表单含图标网格与色彩盘。
 //
-// 已知 bridge 缺口（TODO WP-22b）：
-// - `CategoryDto` 不带 `icon`/`color` 字段（v1 schema 有这两列，bridge 未暴露），
-//   本页把二级分类的图标/颜色选择暂存到 `configs` 键 [categoryStyleKey]（`id:icon:color,...`），
-//   仅本页渲染可见；记账页/明细页仍按分类名关键词取图标。等 bridge 补字段后迁移。
+// 已知历史：早期 bridge 未暴露 `categories.icon/color`，样式暂存在 configs；
+// 现由 `list_category_styles` / `set_category_style` 真实落库，并在首次进入时
+// 把旧 configs 条目迁移到分类表（迁移后清空旧键）。记账页/明细页仍按分类名取图标。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
 
-/// 二级分类图标/颜色选择的本地存放键（JSON 不便，用 `id:icon:color,...` 逗号分隔）。
-///
-/// TODO(WP-22b)：bridge 暴露 `categories.icon` / `categories.color` 后删除本键。
+/// 旧版样式暂存键（仅迁移用；迁移完成后清空）。
 const String categoryStyleKey = 'category_styles';
-
-/// 分类图标候选（下标即 configs 里存的 icon 值；0 = 通用）。
-const List<IconData> _categoryIcons = <IconData>[
-  Icons.label_outline,
-  Icons.restaurant_outlined,
-  Icons.local_cafe_outlined,
-  Icons.shopping_bag_outlined,
-  Icons.directions_bus_outlined,
-  Icons.home_outlined,
-  Icons.medical_services_outlined,
-  Icons.school_outlined,
-  Icons.sports_esports_outlined,
-  Icons.receipt_long_outlined,
-  Icons.work_outline,
-  Icons.card_giftcard_outlined,
-  Icons.savings_outlined,
-  Icons.pets_outlined,
-];
 
 /// 5 档账单类型下标（与 `rstar_core::detail_type` 常量一致）。
 const List<int> _typeIndexes = <int>[0, 1, 2, 3, 4];
@@ -86,6 +67,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 二级分类样式覆盖：分类 id → (图标下标, 颜色下标)。
   Map<int, (int, int)> _styles = <int, (int, int)>{};
 
+  /// 首次/切档加载中（避免把「还没取到」显示成空分类）。
+  bool _loading = true;
+
   String? _error;
 
   @override
@@ -97,7 +81,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 当前分档对应的账单类型。
   int get _detailType => _typeIndexes[_typeIndex];
 
-  /// 拉当前分档的分类树 + 本地样式（进入页面 / 切档 / 增删改排序后）。
+  /// 拉当前分档的分类树 + 样式（进入页面 / 切档 / 增删改排序后）。
   Future<void> _reload() async {
     try {
       final info = await ensureDb();
@@ -105,24 +89,92 @@ class _CategoriesPageState extends State<CategoriesPage> {
         bookId: info.bookId,
         storageType: _detailType,
       );
-      final styles = await getConfig(key: categoryStyleKey);
+      final styles = await listCategoryStyles(bookId: info.bookId);
+      var mapped = _parseDbStyles(styles);
+      mapped = await _migrateLegacyStyles(info.bookId, mapped);
       if (!mounted) return;
       setState(() {
         _info = info;
         _tree = tree;
-        _styles = _parseStyles(styles);
+        _styles = mapped;
         _error = null;
+        _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = errorText(e);
         _tree = <CategoryGroupTreeDto>[];
+        _loading = false;
       });
     }
   }
 
-  /// `id:icon:color,id:icon:color` → 映射（非法项忽略）。
+  /// 数据库样式 → 页面映射（图标下标、调色板下标；-1 = 未设置/不匹配走兜底）。
+  Map<int, (int, int)> _parseDbStyles(List<CategoryStyleDto> styles) {
+    final out = <int, (int, int)>{};
+    for (final style in styles) {
+      final id = style.id.toInt();
+      if (id <= 0 || (style.icon.isEmpty && style.color.isEmpty)) continue;
+      out[id] = (_iconIndexFrom(style.icon), _paletteIndexFrom(style.color));
+    }
+    return out;
+  }
+
+  /// 图标标识 → 图标下标：支持本应用下标、导入数据的 `iw7c_123` 资源名。
+  int _iconIndexFrom(String raw) {
+    final direct = int.tryParse(raw.trim());
+    if (direct != null) return direct.abs() % categoryIconChoices.length;
+    final digits = RegExp(r'(\d+)$').firstMatch(raw.trim())?.group(1);
+    final parsed = digits == null ? null : int.tryParse(digits);
+    return parsed == null ? 0 : parsed.abs() % categoryIconChoices.length;
+  }
+
+  /// 颜色文本 → 调色板下标（`#RRGGBB`/`#AARRGGBB`；不匹配返回 -1 走 id 兜底）。
+  int _paletteIndexFrom(String raw) {
+    final text = raw.trim().replaceFirst('#', '');
+    if (text.isEmpty) return -1;
+    final parsed = int.tryParse(text, radix: 16);
+    if (parsed == null) return -1;
+    final argb = text.length <= 6 ? 0xFF000000 | parsed : parsed;
+    for (var i = 0; i < Tokens.categoryPalette.length; i++) {
+      if (Tokens.categoryPalette[i].toARGB32() == argb) return i;
+    }
+    return -1;
+  }
+
+  /// 调色板下标 → 持久化 `#AARRGGBB`。
+  String _hexOf(int paletteIndex) {
+    final color =
+        Tokens.categoryPalette[paletteIndex % Tokens.categoryPalette.length];
+    return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';
+  }
+
+  /// 兼容早期「样式存 configs」的本地数据：仅对数据库里尚无样式的分类补写一次。
+  Future<Map<int, (int, int)>> _migrateLegacyStyles(
+    int bookId,
+    Map<int, (int, int)> mapped,
+  ) async {
+    if (mapped.isNotEmpty) return mapped;
+    try {
+      final legacy = _parseStyles(await getConfig(key: categoryStyleKey));
+      if (legacy.isEmpty) return mapped;
+      for (final entry in legacy.entries) {
+        await setCategoryStyle(
+          categoryId: entry.key,
+          icon: '${entry.value.$1}',
+          color: _hexOf(entry.value.$2),
+        );
+        mapped[entry.key] = entry.value;
+      }
+      await setConfig(key: categoryStyleKey, value: '');
+    } catch (_) {
+      // 迁移失败不阻塞分类页；下次进入再试。
+    }
+    return mapped;
+  }
+
+  /// 旧 configs 编码 `id:icon:color,...`（仅迁移用）。
   Map<int, (int, int)> _parseStyles(String raw) {
     final out = <int, (int, int)>{};
     for (final part in raw.split(',')) {
@@ -137,20 +189,6 @@ class _CategoriesPageState extends State<CategoriesPage> {
     return out;
   }
 
-  /// 持久化样式覆盖（失败不打扰：仅影响本页图标观感）。
-  Future<void> _persistStyles() async {
-    final entries = _styles.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    final raw = entries.map((e) => '${e.key}:${e.value.$1}:${e.value.$2}').join(
-      ',',
-    );
-    try {
-      await setConfig(key: categoryStyleKey, value: raw);
-    } catch (_) {
-      // 忽略：样式属展示偏好
-    }
-  }
-
   /// 统一执行一次改动并重载（失败弹提示）。
   Future<void> _run(Future<void> Function() action) async {
     final s = stringsOf(context);
@@ -159,7 +197,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
       await _reload();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast('${s.msgSaveFailed}: ${errorText(e)}');
     }
   }
 
@@ -170,17 +208,19 @@ class _CategoriesPageState extends State<CategoriesPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// 分类图标（有本地覆盖用覆盖值，否则按分类名取）。
+  /// 分类图标（有落库样式用样式下标，否则按分类名取）。
   IconData _iconOf(CategoryDto c) {
     final style = _styles[c.id.toInt()];
-    if (style == null) return categoryIconFor(c.name);
-    return _categoryIcons[style.$1 % _categoryIcons.length];
+    if (style == null || style.$1 < 0) return categoryIconFor(c.name);
+    return categoryIconChoices[style.$1 % categoryIconChoices.length];
   }
 
-  /// 分类颜色（有本地覆盖用覆盖值，否则按 id 轮转令牌调色板）。
+  /// 分类颜色（有落库样式用样式颜色，否则按 id 轮转令牌调色板）。
   Color _colorOf(CategoryDto c) {
     final style = _styles[c.id.toInt()];
-    if (style == null) return Tokens.categoryColor(c.id.toInt());
+    if (style == null || style.$2 < 0) {
+      return Tokens.categoryColor(c.id.toInt());
+    }
     return Tokens.categoryPalette[style.$2 % Tokens.categoryPalette.length];
   }
 
@@ -234,7 +274,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
     if (saved == true && mounted) await _reload();
   }
 
-  /// 新建 / 编辑二级分类（名称 + 图标 + 颜色；样式覆盖由本页写 configs）。
+  /// 新建 / 编辑二级分类（名称 + 图标 + 颜色；样式写入分类表 icon/color）。
   Future<void> _openCategoryForm(
     CategoryGroupTreeDto g, {
     CategoryDto? edit,
@@ -242,30 +282,39 @@ class _CategoriesPageState extends State<CategoriesPage> {
     final info = _info;
     if (info == null) return;
     final style = edit == null ? null : _styles[edit.id.toInt()];
+    final paletteFallback =
+        (edit?.id.toInt() ?? 0) % Tokens.categoryPalette.length;
+    final initialIcon = style == null || style.$1 < 0 ? 0 : style.$1;
+    final initialColor = style == null || style.$2 < 0
+        ? paletteFallback
+        : style.$2;
     final result = await _showSheet<({String name, int icon, int color})>(
       builder: (_) => _CategoryFormSheet(
         edit: edit,
         initialName: edit?.name ?? '',
-        initialIcon: style?.$1 ?? 0,
-        initialColor:
-            style?.$2 ??
-            ((edit?.id.toInt() ?? 0) % Tokens.categoryPalette.length),
+        initialIcon: initialIcon,
+        initialColor: initialColor,
       ),
     );
     if (result == null || !mounted) return;
     await _run(() async {
+      final int id;
       if (edit != null) {
         await renameCategory(id: edit.id, name: result.name);
-        _styles[edit.id.toInt()] = (result.icon, result.color);
+        id = edit.id.toInt();
       } else {
-        final id = await insertCategory(
+        id = (await insertCategory(
           bookId: info.bookId,
           groupId: g.id,
           name: result.name,
-        );
-        _styles[id.toInt()] = (result.icon, result.color);
+        )).toInt();
       }
-      await _persistStyles();
+      await setCategoryStyle(
+        categoryId: id,
+        icon: '${result.icon}',
+        color: _hexOf(result.color),
+      );
+      _styles[id] = (result.icon, result.color);
     });
   }
 
@@ -320,40 +369,49 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       setState(() {
                         _typeIndex = index;
                         _tree = <CategoryGroupTreeDto>[];
+                        _loading = true;
                       });
                       _reload();
                     },
                   ),
                 ),
                 Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: _reload,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(
-                        Tokens.s8,
-                        Tokens.s8,
-                        Tokens.s8,
-                        Tokens.s32,
-                      ),
-                      children: <Widget>[
-                        if (_tree.isEmpty)
-                          EmptyState(
-                            message: s.emptyList,
-                            illustration: Icon(
-                              Icons.category_outlined,
-                              size: Tokens.iconEmpty,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.outline,
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : RefreshIndicator(
+                          onRefresh: _reload,
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(
+                              Tokens.s8,
+                              Tokens.s8,
+                              Tokens.s8,
+                              Tokens.s32,
                             ),
-                          )
-                        else
-                          for (var i = 0; i < _tree.length; i++)
-                            _groupCard(_tree[i], i, s),
-                      ],
-                    ),
-                  ),
+                            children: <Widget>[
+                              if (_tree.isEmpty)
+                                EmptyState(
+                                  message: s.emptyList,
+                                  illustration: Icon(
+                                    Icons.category_outlined,
+                                    size: Tokens.iconEmpty,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .outline,
+                                  ),
+                                  action: FilledButton.tonal(
+                                    onPressed: _info == null
+                                        ? null
+                                        : () => _openGroupForm(),
+                                    child: Text(s.newGroup),
+                                  ),
+                                )
+                              else
+                                for (var i = 0; i < _tree.length; i++)
+                                  _groupCard(_tree[i], i, s),
+                            ],
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -476,6 +534,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
             ],
             GroupedListTile(
               icon: Icons.add,
+              iconColor: scheme.onSurfaceVariant,
               title: s.newCategory,
               onTap: () => _openCategoryForm(g),
             ),
@@ -485,41 +544,72 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  /// 二级分类行：彩色图标 + 名称 + 行操作菜单（编辑 / 上移 / 下移 / 删除）。
-  Widget _categoryRow(
-    CategoryGroupTreeDto g,
-    CategoryDto c,
-    RstarStrings s,
-  ) {
+  /// 二级分类行：正圆分类圆标 + 名称 + 行操作菜单（编辑 / 上移 / 下移 / 删除）。
+  Widget _categoryRow(CategoryGroupTreeDto g, CategoryDto c, RstarStrings s) {
+    final theme = Theme.of(context);
     final index = _categoryIndex(g, c);
     final color = _colorOf(c);
-    return GroupedListTile(
-      icon: _iconOf(c),
-      iconColor: color,
-      title: c.name,
-      onTap: () => _openCategoryForm(g, edit: c),
-      trailing: PopupMenuButton<String>(
-        icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
-        tooltip: s.edit,
-        onSelected: (value) => switch (value) {
-          'rename' => _openCategoryForm(g, edit: c),
-          'up' => _run(() => moveCategory(id: c.id, up: true)),
-          'down' => _run(() => moveCategory(id: c.id, up: false)),
-          'delete' => _confirmThen(
-            title: s.delete,
-            message: s.msgDeleteCategoryWarn,
-            action: () => softDeleteCategory(id: c.id),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => _openCategoryForm(g, edit: c),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s8,
+              Tokens.s4,
+              Tokens.s8,
+            ),
+            child: Row(
+              children: <Widget>[
+                CategoryAvatar(icon: _iconOf(c), color: color),
+                const SizedBox(width: Tokens.s12),
+                Expanded(
+                  child: Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
+                  tooltip: s.edit,
+                  onSelected: (value) => switch (value) {
+                    'rename' => _openCategoryForm(g, edit: c),
+                    'up' => _run(() => moveCategory(id: c.id, up: true)),
+                    'down' => _run(() => moveCategory(id: c.id, up: false)),
+                    'delete' => _confirmThen(
+                      title: s.delete,
+                      message: s.msgDeleteCategoryWarn,
+                      action: () => softDeleteCategory(id: c.id),
+                    ),
+                    _ => null,
+                  },
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'rename',
+                      child: Text(s.rename),
+                    ),
+                    if (index > 0)
+                      PopupMenuItem<String>(value: 'up', child: Text(s.moveUp)),
+                    if (index >= 0 && index < g.categories.length - 1)
+                      PopupMenuItem<String>(
+                        value: 'down',
+                        child: Text(s.moveDown),
+                      ),
+                    PopupMenuItem<String>(
+                      value: 'delete',
+                      child: Text(s.delete),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          _ => null,
-        },
-        itemBuilder: (_) => <PopupMenuEntry<String>>[
-          PopupMenuItem<String>(value: 'rename', child: Text(s.rename)),
-          if (index > 0)
-            PopupMenuItem<String>(value: 'up', child: Text(s.moveUp)),
-          if (index >= 0 && index < g.categories.length - 1)
-            PopupMenuItem<String>(value: 'down', child: Text(s.moveDown)),
-          PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
-        ],
+        ),
       ),
     );
   }
@@ -673,7 +763,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   late final TextEditingController _name = TextEditingController(
     text: widget.initialName,
   );
-  late int _icon = widget.initialIcon % _categoryIcons.length;
+  late int _icon = widget.initialIcon % categoryIconChoices.length;
   late int _color = widget.initialColor % Tokens.categoryPalette.length;
 
   bool get _isEdit => widget.edit != null;
@@ -697,9 +787,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   void _save() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    Navigator.of(
-      context,
-    ).pop((name: name, icon: _icon, color: _color));
+    Navigator.of(context).pop((name: name, icon: _icon, color: _color));
   }
 
   @override
@@ -741,7 +829,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
                 spacing: Tokens.s8,
                 runSpacing: Tokens.s8,
                 children: <Widget>[
-                  for (var i = 0; i < _categoryIcons.length; i++)
+                  for (var i = 0; i < categoryIconChoices.length; i++)
                     _iconChoice(i, color),
                 ],
               ),
@@ -792,7 +880,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
             ),
           ),
           child: Icon(
-            _categoryIcons[index],
+            categoryIconChoices[index],
             size: Tokens.iconMd,
             color: selected ? color : scheme.onSurfaceVariant,
           ),

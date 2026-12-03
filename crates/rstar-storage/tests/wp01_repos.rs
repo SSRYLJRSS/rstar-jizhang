@@ -262,10 +262,11 @@ fn balance_transfer_borrow_and_not_include() {
     let deleted_id = details.insert(&deleted).unwrap();
     details.soft_delete(deleted_id).unwrap(); // 软删 → 不计入
 
-    // acct1: -5000 + 20000 - 3000 + 1000 - 500 + 200 - 100 + 60000 = 72600
-    assert_eq!(accounts.recalc_balance(1).unwrap(), 72_600);
+    // S2（源 AccountEntity::f）：余额只排软删/未结算 pre，not_include 仍入账。
+    // acct1: -5000 + 20000 - 3000 + 1000 - 500 + 200 - 100 + 60000 - 999 = 71601
+    assert_eq!(accounts.recalc_balance(1).unwrap(), 71_601);
     assert_eq!(accounts.recalc_balance(acct2).unwrap(), 3_000, "转账双向");
-    assert_eq!(accounts.get(1).unwrap().balance_cents, 72_600, "写回缓存");
+    assert_eq!(accounts.get(1).unwrap().balance_cents, 71_601, "写回缓存");
 }
 
 #[test]

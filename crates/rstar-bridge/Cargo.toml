@@ -7,7 +7,7 @@ license.workspace = true
 description = "WP-11：Flutter(Dart) ↔ Rust 的 FFI API 面（flutter_rust_bridge 生成绑定）"
 
 [dependencies]
-rstar-storage = { workspace = true }
+rstar-storage = { workspace = true, features = ["host-import"] }
 rstar-core = { workspace = true }
 # WP-14：无障碍服务的规则引擎（迁入 auto.rs 后需要；旧 egui 端原本也依赖）
 rstar-autoparse = { workspace = true }

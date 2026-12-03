@@ -14,6 +14,7 @@ import 'package:rstar_flutter/src/pages/search_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
+  comboGroupId: 0,
   id: id,
   detailType: 0,
   timeMs: 1_000 + id,
@@ -45,6 +46,17 @@ DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
   dueDateMs: 0,
   photoCount: 0,
   address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+
+  comboName: '',
+
+  splitParentId: 0,
+
+  mergedIntoId: 0,
+
+  importBatchId: 0,
 );
 
 const AppInfo _info = AppInfo(
@@ -78,8 +90,7 @@ ReimbursePageDto _pendingPage(
   totalCount: totalCount,
 );
 
-Widget _app(Widget home) =>
-    MaterialApp(locale: const Locale('en'), home: home);
+Widget _app(Widget home) => MaterialApp(locale: const Locale('en'), home: home);
 
 /// 进入搜索页并触发一次带关键字的搜索（300ms 防抖）。
 Future<void> _searchFor(WidgetTester tester, String keyword) async {
@@ -94,10 +105,8 @@ void main() {
       _app(
         SearchPage(
           initialInfo: _info,
-          loadPage: (book, keyword, filter, limit, offset) async => _searchPage(
-            const <DetailDto>[],
-            totalCount: 0,
-          ),
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              _searchPage(const <DetailDto>[], totalCount: 0),
         ),
       ),
     );

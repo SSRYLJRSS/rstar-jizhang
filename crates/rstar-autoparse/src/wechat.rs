@@ -150,6 +150,11 @@ pub fn is_bill_page(activity: &str, texts: &[String]) -> bool {
 
 /// 页面分类汇总。
 pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
+    // 无任何文本节点（无障碍 getSource() 为 null / 节点被回收）时无法判定页面：
+    // 白名单 activity 也不能无条件命中，否则下游按下标取文本会越界。
+    if texts.is_empty() {
+        return (PageKind::Unknown, false);
+    }
     if is_lqt_save_input(activity, texts) || is_lqt_save_finish(activity) {
         return (PageKind::TransferSuccess, true);
     }
@@ -163,7 +168,7 @@ pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
         if texts.iter().any(|t| t.contains("的红包")) {
             return (PageKind::ReceiveSuccess, true);
         }
-        if texts[0].ends_with("发起的群收款") {
+        if texts.first().is_some_and(|t| t.ends_with("发起的群收款")) {
             return (PageKind::ReceiveSuccess, true);
         }
         return (PageKind::PaySuccess, true);
@@ -289,6 +294,17 @@ mod tests {
         let (page, ok) = classify("x", &t);
         assert_eq!(page, PageKind::BillDetail);
         assert!(ok);
+    }
+
+    /// 回归：无障碍 `getSource()` 为 null 时文本为空数组，白名单 activity
+    /// 不能因此越界（曾在 `texts[0]` 处 index out of bounds，release panic=abort）。
+    #[test]
+    fn empty_texts_on_watched_activity_does_not_panic() {
+        for act in WECHAT_ACTIVITIES {
+            let (page, ok) = classify(act, &[]);
+            assert_eq!(page, PageKind::Unknown, "activity={act}");
+            assert!(!ok, "activity={act}");
+        }
     }
 
     #[test]

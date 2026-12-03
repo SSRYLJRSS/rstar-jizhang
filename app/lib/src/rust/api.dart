@@ -7,8 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `convert_currency`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `detail_dto_of`, `detail_dtos`, `ensure_current_book_writable`, `ensure_rmb_ledger`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_tree_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_members_on`, `list_detail_tags_on`, `list_groups_on`, `list_members_on`, `list_recent_on`, `list_recycle_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `month_text_of`, `move_category_on`, `move_group_on`, `move_plan`, `next_window_start`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `row_sign`, `run_due_cycles_on`, `save_detail_full_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `switch_book_on`, `tag_dto_of`, `to_base_cents_inner`, `today_window`, `update_account_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `add_detail_tags_batch_on`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `convert_currency`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_tag_ids`, `ensure_current_book_writable`, `ensure_rmb_ledger`, `execute_cycle_early_on`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `insert_template_from_detail_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_members_on`, `list_detail_refunds_on`, `list_detail_tags_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_shop_groups_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `merge_details_on`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `next_window_start`, `normalize_address`, `normalize_color`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recalc_accounts`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_shop_group_on`, `save_tag_group_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `set_tag_group_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `split_detail_on`, `switch_book_on`, `tag_dto_of`, `template_dto_of`, `to_base_cents_inner`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `undo_reconcile_on`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `XxjzTicketState`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
@@ -115,6 +116,50 @@ Future<void> updateDetail({
 Future<void> softDeleteDetail({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteDetail(id: id);
 
+/// 批量软删明细（F1-04：列表多选的删除改为单事务）。
+///
+/// 与逐笔 [`soft_delete_detail`] 的差别：所有明细与余额重算在**同一事务**内，
+/// 任一笔不存在/账本不可写则整体回滚，不会出现「删了几笔、余额只算了一部分」
+/// 的半成品。空集合视为参数错误。
+Future<void> softDeleteDetails({required Int64List ids}) =>
+    RustLib.instance.api.crateApiSoftDeleteDetails(ids: ids);
+
+/// 给多笔明细追加标签（不覆盖各自已有标签；同标签重复提交幂等）。
+///
+/// 空 id 集合/空标签集合拒绝；任一笔明细不存在/已软删、或标签不属于该明细所在
+/// 账本，整体回滚。标签不参与余额计算，因此不触发账户重算。
+Future<void> addDetailTagsBatch({
+  required Int64List ids,
+  required Int64List tagIds,
+}) => RustLib.instance.api.crateApiAddDetailTagsBatch(ids: ids, tagIds: tagIds);
+
+/// 批量覆盖备注（空串 = 清空）；不改金额，不重算余额。
+Future<void> setDetailsRemarkBatch({
+  required Int64List ids,
+  required String remark,
+}) => RustLib.instance.api.crateApiSetDetailsRemarkBatch(
+  ids: ids,
+  remark: remark,
+);
+
+/// 列出父账单的有效退款子单（按时间正序）。
+Future<List<RefundDto>> listDetailRefunds({required PlatformInt64 parentId}) =>
+    RustLib.instance.api.crateApiListDetailRefunds(parentId: parentId);
+
+/// 新增 / 编辑退款子单（父单、子单、父单累计与余额同一事务）。
+///
+/// 口径（原 App `c3/m.java::j` + ADR-0039 D5）：
+/// - 子单 = 系统行（`detail_type=4`、`from=5`），`cycle_id` 指向父单；
+/// - 金额带符号：支出退款为正（钱回到账户）、收入退款为负（钱退出去）；
+/// - 父单只累计 `refund_amount_cents`，普通统计用 `amount - refund` 净额；
+/// - 子单不参与普通收支，避免「既冲父单又加子单」的双计。
+Future<PlatformInt64> saveDetailRefund({required RefundSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveDetailRefund(input: input);
+
+/// 删除退款子单（软删子单 + 重算父单累计/余额）。
+Future<void> deleteDetailRefund({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteDetailRefund(id: id);
+
 /// 某账单类型下的一级分类组列表（复用 `CategoryRepo::list_groups`，无新增 SQL）。
 Future<List<CategoryGroupDto>> listGroups({
   required PlatformInt64 bookId,
@@ -204,6 +249,78 @@ Future<PlatformInt64> createExpense({
 Future<PlatformInt64> saveDetailFull({required DetailSaveInput input}) =>
     RustLib.instance.api.crateApiSaveDetailFull(input: input);
 
+/// 组合保存：整组插入/替换与余额重算在同一事务内，任一失败整体回滚。
+Future<Int64List> saveDetailCombo({required ComboSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveDetailCombo(input: input);
+
+/// 组合组有效子单（组根或任一行 id 均可；非组合行返回其自身一条）。
+Future<List<DetailDto>> listComboParts({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiListComboParts(id: id);
+
+/// 整组软删（组合支付/收款/转出/还款）；有退款子单时拒绝。
+Future<void> softDeleteCombo({required PlatformInt64 groupId}) =>
+    RustLib.instance.api.crateApiSoftDeleteCombo(groupId: groupId);
+
+/// 拆分一条明细（原单软删；子单同账户/币种/类型，标签/图片/地址复刻）。
+Future<Int64List> splitDetail({required SplitDetailInput input}) =>
+    RustLib.instance.api.crateApiSplitDetail(input: input);
+
+/// 合并 2..N 条同账户/同币种/同类型明细。
+Future<PlatformInt64> mergeDetails({required MergeDetailsInput input}) =>
+    RustLib.instance.api.crateApiMergeDetails(input: input);
+
+/// 同账本复制明细（新 id、可选新发生时间；标签一并复制）。
+Future<Int64List> copyDetails({
+  required Int64List ids,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiCopyDetails(ids: ids, nowMs: nowMs);
+
+/// 复制明细到其他账本（同币种；按名称映射，缺失/歧义整单拒绝）。
+Future<Int64List> copyDetailsToBook({required BookTransferInput input}) =>
+    RustLib.instance.api.crateApiCopyDetailsToBook(input: input);
+
+/// 迁移明细到其他账本（复制成功后软删原明细，单事务）。
+Future<Int64List> moveDetailsToBook({required BookTransferInput input}) =>
+    RustLib.instance.api.crateApiMoveDetailsToBook(input: input);
+
+/// 批量改分类/账户/日期（单事务，余额冒泡）。
+Future<void> updateDetailsBatch({required BatchUpdateInput input}) =>
+    RustLib.instance.api.crateApiUpdateDetailsBatch(input: input);
+
+/// 待确认的应收/应付列表（`is_pre=1 AND paid=0`；ADR-0039 D3）。
+///
+/// `detail_type` 0 = 应付（支出）、1 = 应收（收入）；按发生时间倒序。
+Future<List<DetailDto>> listPreDetails({
+  required PlatformInt64 bookId,
+  required PlatformInt64 detailType,
+}) => RustLib.instance.api.crateApiListPreDetails(
+  bookId: bookId,
+  detailType: detailType,
+);
+
+/// 确认一笔应收/应付（F2-02）：全额或部分确认，返回实际入账明细 id。
+///
+/// - 全额：原行 `is_pre=0, paid=1`，开始进入余额与收支；
+/// - 部分：原行金额减去确认额继续待确认，另插一条已确认明细（同字段、同时间）；
+/// - 已确认、超原额、带退款子单的行拒绝。
+Future<PlatformInt64> confirmPreDetail({
+  required PlatformInt64 id,
+  required PlatformInt64 amountCents,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiConfirmPreDetail(
+  id: id,
+  amountCents: amountCents,
+  nowMs: nowMs,
+);
+
+/// 批量确认多笔应收/应付（每笔全额），单事务；任一笔失败全部回滚。
+///
+/// 只允许同一账本、同一方向（应收或应付）的待确认行；跨账本/混合方向拒绝。
+Future<Int64List> confirmPreDetails({
+  required Int64List ids,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiConfirmPreDetails(ids: ids, nowMs: nowMs);
+
 /// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
 Future<PlatformInt64> createIncome({
   required PlatformInt64 bookId,
@@ -277,6 +394,11 @@ Future<PlatformInt64> createLoan({
 Future<AccountsPageDto> listAccountsFull({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListAccountsFull(bookId: bookId);
 
+/// 共享额度组汇总（按组名聚合；空白组名忽略）。
+Future<List<SharedLimitDto>> listSharedLimits({
+  required PlatformInt64 bookId,
+}) => RustLib.instance.api.crateApiListSharedLimits(bookId: bookId);
+
 /// 新建账户（口径同旧 UI `save_account_form` 新建分支）：
 /// 余额取初始余额、排序接到队尾、币种随当前账本；额度仅信用卡且 > 0 才写入。
 Future<PlatformInt64> insertAccount({
@@ -311,9 +433,29 @@ Future<void> updateAccount({
   includeInNet: includeInNet,
 );
 
+/// 账户完整保存（F2-01）：新增/编辑共用；编辑不改余额（余额由明细驱动）。
+Future<PlatformInt64> saveAccountFull({required AccountSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveAccountFull(input: input);
+
 /// 软删账户（调用方 UI 负责两击确认；不重算余额，历史明细保留——同旧 UI 语义）。
 Future<void> softDeleteAccount({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteAccount(id: id);
+
+/// 某账本全部未删分类的图标/颜色（一次取全；分类页/记账页共用）。
+Future<List<CategoryStyleDto>> listCategoryStyles({
+  required PlatformInt64 bookId,
+}) => RustLib.instance.api.crateApiListCategoryStyles(bookId: bookId);
+
+/// 设置二级分类图标/颜色（只改展示属性；空串表示清空）。
+Future<void> setCategoryStyle({
+  required PlatformInt64 categoryId,
+  required String icon,
+  required String color,
+}) => RustLib.instance.api.crateApiSetCategoryStyle(
+  categoryId: categoryId,
+  icon: icon,
+  color: color,
+);
 
 /// 分类页数据：某账单类型下的一级组 + 各组二级分类（分类页 ExpansionTile 一次取全）。
 Future<List<CategoryGroupTreeDto>> listCategoryTree({
@@ -411,6 +553,21 @@ Future<AppInfo> updateBook({
 Future<void> softDeleteBook({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiSoftDeleteBook(bookId: bookId);
 
+/// 设置账本封面图标（空串 = 清除；最长 64 字符）。
+Future<void> updateBookIcon({
+  required PlatformInt64 bookId,
+  required String icon,
+}) => RustLib.instance.api.crateApiUpdateBookIcon(bookId: bookId, icon: icon);
+
+/// 把来源账本的模板复制到目标账本（模板名与字段快照原样复制），返回复制条数。
+Future<PlatformInt64> copyTemplatesToBook({
+  required PlatformInt64 sourceBookId,
+  required PlatformInt64 targetBookId,
+}) => RustLib.instance.api.crateApiCopyTemplatesToBook(
+  sourceBookId: sourceBookId,
+  targetBookId: targetBookId,
+);
+
 /// 币种列表（含人民币基准币；账本页币种区展示 + rate 手填）。
 Future<List<CurrencyDto>> listCurrencies() =>
     RustLib.instance.api.crateApiListCurrencies();
@@ -421,6 +578,14 @@ Future<void> setCurrencyRate({
   required PlatformInt64 rateX1000,
 }) =>
     RustLib.instance.api.crateApiSetCurrencyRate(id: id, rateX1000: rateX1000);
+
+/// 新增/编辑币种（人民币 id=0 只读；代码忽略大小写唯一）。
+Future<PlatformInt64> saveCurrency({required CurrencySaveInput input}) =>
+    RustLib.instance.api.crateApiSaveCurrency(input: input);
+
+/// 软删币种（人民币不可删；被账本/账户/明细引用时拒绝）。
+Future<void> deleteCurrency({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteCurrency(id: id);
 
 /// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
 ///
@@ -635,6 +800,32 @@ Future<void> updateCycle({
   remark: remark,
 );
 
+/// 周期账单保存（v2；新建返回新 id，编辑返回原 id）。
+Future<PlatformInt64> saveCycleV2({required CycleSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveCycleV2(input: input);
+
+/// 新建/编辑亲情卡补差周期。
+Future<PlatformInt64> saveFamilyCycle({required FamilyCycleInput input}) =>
+    RustLib.instance.api.crateApiSaveFamilyCycle(input: input);
+
+/// 执行一次亲情卡补差：只生成「来源 → 卡」或「卡 → 来源」的差额转账。
+///
+/// 返回生成的明细 id（0 = 余额已达标，无需转账）；`next_after_ms` 写回游标。
+Future<PlatformInt64> runFamilyCycle({
+  required PlatformInt64 id,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 nextAfterMs,
+}) => RustLib.instance.api.crateApiRunFamilyCycle(
+  id: id,
+  nowMs: nowMs,
+  nextAfterMs: nextAfterMs,
+);
+
+/// 创建分期计划（拆成 N 个 `cycle_type=1` 的一次性周期行，尾差归最后一期）。
+Future<PlatformInt64> saveInstallmentPlan({
+  required InstallmentPlanInput input,
+}) => RustLib.instance.api.crateApiSaveInstallmentPlan(input: input);
+
 /// 周期账单启用/暂停开关（`is_pause = !enabled`，口径同旧 UI `toggle_cycle`）。
 Future<void> setCycleEnabled({
   required PlatformInt64 id,
@@ -644,6 +835,41 @@ Future<void> setCycleEnabled({
 /// 软删周期账单（调用方 UI 负责两击确认；回收站周期档可恢复）。
 Future<void> softDeleteCycle({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteCycle(id: id);
+
+/// 删除周期账单（可选连带软删它生成的明细并重算余额）。
+///
+/// 返回被连带软删的明细数。周期本身与明细在同一事务，失败整体回滚。
+Future<PlatformInt64> deleteCycleV2({
+  required PlatformInt64 id,
+  required bool deleteDetails,
+}) => RustLib.instance.api.crateApiDeleteCycleV2(
+  id: id,
+  deleteDetails: deleteDetails,
+);
+
+/// 周期任务上移/下移一格（`delta = -1 / +1`；同账本内按 sort 重排）。
+Future<void> moveCycle({
+  required PlatformInt64 id,
+  required PlatformInt64 delta,
+}) => RustLib.instance.api.crateApiMoveCycle(id: id, delta: delta);
+
+/// 清除周期任务的错误标记（执行失败后由用户手动重试）。
+Future<void> retryCycle({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiRetryCycle(id: id);
+
+/// 提前执行一期（不等到 next_create_ms；下一期由宿主按本地日历给出）。
+///
+/// 返回新生成的明细 id。只支持支出/收入人民币周期，与自动补跑口径一致；
+/// 结束条件、金额与账户余额在同一事务内校验/写入。
+Future<PlatformInt64> executeCycleEarly({
+  required PlatformInt64 id,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 nextAfterMs,
+}) => RustLib.instance.api.crateApiExecuteCycleEarly(
+  id: id,
+  nowMs: nowMs,
+  nextAfterMs: nextAfterMs,
+);
 
 /// 触发周期补跑（storage 引擎，幂等：同一 `next_create_ms` 不重复生成）。
 ///
@@ -720,9 +946,41 @@ Future<List<TagDto>> listTags({required PlatformInt64 bookId}) =>
 Future<List<TagGroupDto>> listTagGroups({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListTagGroups(bookId: bookId);
 
-/// 新建标签，返回新 id（排序接到该账本队尾）。
-///
-/// `color` 当前仅透传占位：v1 schema 的 `tags` 表无 color 列（见任务书「没有的给默认值」）。
+/// 新建或重命名标签分组（id = 0 新建），返回分组 id。
+Future<PlatformInt64> saveTagGroup({
+  required PlatformInt64 id,
+  required PlatformInt64 bookId,
+  required String name,
+}) => RustLib.instance.api.crateApiSaveTagGroup(
+  id: id,
+  bookId: bookId,
+  name: name,
+);
+
+/// 软删标签分组；组内标签自动变为未分组。
+Future<void> deleteTagGroup({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteTagGroup(id: id);
+
+/// 列出账本下未删商家分组。
+Future<List<ShopGroupDto>> listShopGroups({required PlatformInt64 bookId}) =>
+    RustLib.instance.api.crateApiListShopGroups(bookId: bookId);
+
+/// 新建或重命名商家分组（id = 0 新建），返回分组 id。
+Future<PlatformInt64> saveShopGroup({
+  required PlatformInt64 id,
+  required PlatformInt64 bookId,
+  required String name,
+}) => RustLib.instance.api.crateApiSaveShopGroup(
+  id: id,
+  bookId: bookId,
+  name: name,
+);
+
+/// 软删商家分组；组内商家自动变为未分组。
+Future<void> deleteShopGroup({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteShopGroup(id: id);
+
+/// 新建标签，返回新 id（排序接到该账本队尾；v6 起颜色真实落库）。
 Future<PlatformInt64> insertTag({
   required PlatformInt64 bookId,
   required PlatformInt64 groupId,
@@ -735,12 +993,18 @@ Future<PlatformInt64> insertTag({
   color: color,
 );
 
-/// 标签改名（`color` 同 [`insert_tag`]，仅占位）。
+/// 标签改名 / 改颜色。
 Future<void> updateTag({
   required PlatformInt64 id,
   required String name,
   required String color,
 }) => RustLib.instance.api.crateApiUpdateTag(id: id, name: name, color: color);
+
+/// 调整标签所属分组（0 = 未分组）。
+Future<void> setTagGroup({
+  required PlatformInt64 id,
+  required PlatformInt64 groupId,
+}) => RustLib.instance.api.crateApiSetTagGroup(id: id, groupId: groupId);
 
 /// 软删标签。
 Future<void> softDeleteTag({required PlatformInt64 id}) =>
@@ -785,6 +1049,15 @@ Future<void> updateMember({
   isDefault: isDefault,
 );
 
+/// 设置或清除成员头像（空串 = 清除）。
+Future<void> setMemberAvatar({
+  required PlatformInt64 id,
+  required String avatarPath,
+}) => RustLib.instance.api.crateApiSetMemberAvatar(
+  id: id,
+  avatarPath: avatarPath,
+);
+
 /// 软删成员。
 Future<void> softDeleteMember({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteMember(id: id);
@@ -809,9 +1082,7 @@ Future<void> setDetailMembers({
 Future<List<ShopDto>> listShops({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListShops(bookId: bookId);
 
-/// 新建商家，返回新 id（账本内同名未删商家直接返回原 id）。
-///
-/// `address` 当前仅透传占位：v1 schema 的 `shops` 表无 address 列。
+/// 新建商家，返回新 id（账本内同名未删商家直接返回原 id；v6 起地址真实落库）。
 Future<PlatformInt64> insertShop({
   required PlatformInt64 bookId,
   required PlatformInt64 groupId,
@@ -824,7 +1095,7 @@ Future<PlatformInt64> insertShop({
   address: address,
 );
 
-/// 商家改名 / 换组（`address` 同 [`insert_shop`]，仅占位）。
+/// 商家改名 / 换组 / 改地址。
 Future<void> updateShop({
   required PlatformInt64 id,
   required PlatformInt64 groupId,
@@ -840,6 +1111,30 @@ Future<void> updateShop({
 /// 软删商家。
 Future<void> softDeleteShop({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteShop(id: id);
+
+/// 列出账本下未删模板（按 sort、id）。
+Future<List<TemplateDto>> listTemplates({required PlatformInt64 bookId}) =>
+    RustLib.instance.api.crateApiListTemplates(bookId: bookId);
+
+/// 新建或编辑模板（单行写入；返回模板 id）。
+Future<PlatformInt64> saveTemplate({required TemplateSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveTemplate(input: input);
+
+/// 从一笔明细提取模板（只复制白名单字段）。
+///
+/// 明确不复制：退款、实际支付/还款日、报销状态、预付/对账状态、来源主键、
+/// 成员分摊（成员是历史归属，不是记账表单的默认值）。
+Future<PlatformInt64> insertTemplateFromDetail({
+  required PlatformInt64 detailId,
+  required String name,
+}) => RustLib.instance.api.crateApiInsertTemplateFromDetail(
+  detailId: detailId,
+  name: name,
+);
+
+/// 软删模板。
+Future<void> softDeleteTemplate({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiSoftDeleteTemplate(id: id);
 
 /// 读取字符串配置；键不存在返回空串。
 Future<String> getConfig({required String key}) =>
@@ -1016,6 +1311,77 @@ Future<AppInfo> restoreBackup({
   nowMs: nowMs,
 );
 
+/// 创建 `.rstar` 加密备份（WinZip AES-256；包内自动剔除 `alipan_` 凭据）。
+Future<RstarBackupDto> createRstarBackup({
+  required String dir,
+  required String password,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiCreateRstarBackup(
+  dir: dir,
+  password: password,
+  nowMs: nowMs,
+);
+
+/// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
+Future<RstarRestorePreviewDto> inspectRstarBackup({
+  required String path,
+  required String password,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiInspectRstarBackup(
+  path: path,
+  password: password,
+  nowMs: nowMs,
+);
+
+/// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
+Future<AppInfo> commitRstarRestore({
+  required String ticket,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiCommitRstarRestore(
+  ticket: ticket,
+  nowMs: nowMs,
+);
+
+/// 取消 `.rstar` 恢复预检（删除暂存与票据）。
+Future<void> cancelRstarRestore({required String ticket}) =>
+    RustLib.instance.api.crateApiCancelRstarRestore(ticket: ticket);
+
+/// 预检小星 `.lch` 导出：用户口令解包、读取来源、冻结目标绑定。
+///
+/// 口令只用于本次解密，不落盘；`active_book_id = 0` 表示自动（id=1 或最小
+/// 存活本）。成功后返回一次性票据与全部来源账本预览。
+Future<XxjzPreviewDto> inspectXxjzImport({
+  required String path,
+  required String password,
+  required PlatformInt64 activeBookId,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiInspectXxjzImport(
+  path: path,
+  password: password,
+  activeBookId: activeBookId,
+  nowMs: nowMs,
+);
+
+/// 用同一暂存切换活动本并重新预检（不重新解包、不再要口令）。
+Future<XxjzPreviewDto> reprepareXxjzImport({
+  required String ticket,
+  required PlatformInt64 activeBookId,
+}) => RustLib.instance.api.crateApiReprepareXxjzImport(
+  ticket: ticket,
+  activeBookId: activeBookId,
+);
+
+/// 提交导入：构建候选并原子替换（安全副本 + 重开复验），返回导入后的账本。
+Future<XxjzCommitDto> commitXxjzImport({
+  required String ticket,
+  required PlatformInt64 nowMs,
+}) =>
+    RustLib.instance.api.crateApiCommitXxjzImport(ticket: ticket, nowMs: nowMs);
+
+/// 取消导入预检（删除暂存与票据；不改目标库）。
+Future<void> cancelXxjzImport({required String ticket}) =>
+    RustLib.instance.api.crateApiCancelXxjzImport(ticket: ticket);
+
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。
 Future<void> deleteBackup({required String dir, required String path}) =>
     RustLib.instance.api.crateApiDeleteBackup(dir: dir, path: path);
@@ -1035,6 +1401,21 @@ Future<CsvExportDto> exportCsv({
   utcOffsetMs: utcOffsetMs,
 );
 
+/// 导出六表 XLSX（支出/收入/转账/借贷/应付/应收）。
+Future<ExportFileDto> exportXlsx({
+  required String dir,
+  required PlatformInt64 bookId,
+  required PlatformInt64 startMs,
+  required PlatformInt64 endMs,
+  required PlatformInt64 utcOffsetMs,
+}) => RustLib.instance.api.crateApiExportXlsx(
+  dir: dir,
+  bookId: bookId,
+  startMs: startMs,
+  endMs: endMs,
+  utcOffsetMs: utcOffsetMs,
+);
+
 /// 导入 CSV（写当前账本；异常行跳过）。
 Future<ImportReportDto> importCsv({
   required String path,
@@ -1045,6 +1426,234 @@ Future<ImportReportDto> importCsv({
   nowMs: nowMs,
   utcOffsetMs: utcOffsetMs,
 );
+
+/// 预览 CSV 表头（自定义列映射第一步）。
+Future<CsvColumnsDto> previewCsvColumns({required String path}) =>
+    RustLib.instance.api.crateApiPreviewCsvColumns(path: path);
+
+/// 按自定义列映射导入 CSV（写当前账本；逐行失败会返回行号）。
+Future<ImportReportDto> importCsvMapped({
+  required String path,
+  required CsvColumnMappingDto mapping,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+}) => RustLib.instance.api.crateApiImportCsvMapped(
+  path: path,
+  mapping: mapping,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
+);
+
+/// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
+Future<PhotoZipDto> exportPhotosZip({
+  required PlatformInt64 bookId,
+  required String bookDir,
+  required String outPath,
+}) => RustLib.instance.api.crateApiExportPhotosZip(
+  bookId: bookId,
+  bookDir: bookDir,
+  outPath: outPath,
+);
+
+/// 最近导入批次（含已撤销；按时间倒序）。
+Future<List<ImportBatchDto>> listImportBatches({
+  required PlatformInt64 bookId,
+  required PlatformInt64 limit,
+}) => RustLib.instance.api.crateApiListImportBatches(
+  bookId: bookId,
+  limit: limit,
+);
+
+/// 撤销导入批次（软删该批次明细与派生行，重算余额；返回删除行数）。
+Future<PlatformInt64> undoImportBatch({required PlatformInt64 batchId}) =>
+    RustLib.instance.api.crateApiUndoImportBatch(batchId: batchId);
+
+/// 某账本下未删关联（含笔数与收支合计）。
+Future<List<DetailLinkDto>> listDetailLinks({required PlatformInt64 bookId}) =>
+    RustLib.instance.api.crateApiListDetailLinks(bookId: bookId);
+
+/// 新建关联，返回 id。
+Future<PlatformInt64> createDetailLink({
+  required PlatformInt64 bookId,
+  required String name,
+}) => RustLib.instance.api.crateApiCreateDetailLink(bookId: bookId, name: name);
+
+/// 关联改名。
+Future<void> renameDetailLink({
+  required PlatformInt64 id,
+  required String name,
+}) => RustLib.instance.api.crateApiRenameDetailLink(id: id, name: name);
+
+/// 软删关联（成员解绑，明细保留）。
+Future<void> deleteDetailLink({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteDetailLink(id: id);
+
+/// 把明细加入关联（单事务）。
+Future<void> addDetailsToLink({
+  required PlatformInt64 linkId,
+  required Int64List detailIds,
+}) => RustLib.instance.api.crateApiAddDetailsToLink(
+  linkId: linkId,
+  detailIds: detailIds,
+);
+
+/// 从关联移除明细。
+Future<void> removeDetailsFromLink({required Int64List detailIds}) =>
+    RustLib.instance.api.crateApiRemoveDetailsFromLink(detailIds: detailIds);
+
+/// 关联内明细（渲染 DTO；按时间倒序）。
+Future<List<DetailDto>> listLinkDetails({required PlatformInt64 linkId}) =>
+    RustLib.instance.api.crateApiListLinkDetails(linkId: linkId);
+
+/// 设置账户「已核对」标记（只改标记，不碰余额）。
+Future<void> setAccountChecked({
+  required PlatformInt64 accountId,
+  required bool checked,
+}) => RustLib.instance.api.crateApiSetAccountChecked(
+  accountId: accountId,
+  checked: checked,
+);
+
+/// 批量设置明细「已核对」标记（单事务；只改标记，不影响金额与余额）。
+Future<void> setDetailsChecked({
+  required Int64List detailIds,
+  required bool checked,
+}) => RustLib.instance.api.crateApiSetDetailsChecked(
+  detailIds: detailIds,
+  checked: checked,
+);
+
+/// 账户对账：把余额校准到实际值，差额落一条系统明细（`from_src=7`）。
+///
+/// 返回差额（实际 − 账面；正 = 少记，负 = 多记）。差额为 0 时不落明细，
+/// 仍会把账户标记为已核对。余额重算与标记在同一事务内。
+Future<PlatformInt64> reconcileAccount({
+  required PlatformInt64 accountId,
+  required PlatformInt64 actualBalanceCents,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiReconcileAccount(
+  accountId: accountId,
+  actualBalanceCents: actualBalanceCents,
+  nowMs: nowMs,
+);
+
+/// 对账 v2：调整最近一条对账差额（`from_src=7`）而不是不断追加新行。
+///
+/// 返回本次差额（实际 − 调整前账面）。无历史差额行时退化为新增一条。
+Future<PlatformInt64> reconcileAccountV2({
+  required PlatformInt64 accountId,
+  required PlatformInt64 actualBalanceCents,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiReconcileAccountV2(
+  accountId: accountId,
+  actualBalanceCents: actualBalanceCents,
+  nowMs: nowMs,
+);
+
+/// 撤销最近一次对账（软删最近的差额行并重算余额）。
+Future<PlatformInt64> undoReconcile({required PlatformInt64 accountId}) =>
+    RustLib.instance.api.crateApiUndoReconcile(accountId: accountId);
+
+/// 某账本预算分组（按 sort、id）。
+Future<List<BudgetGroupDto>> listBudgetGroups({
+  required PlatformInt64 bookId,
+}) => RustLib.instance.api.crateApiListBudgetGroups(bookId: bookId);
+
+/// 新建/编辑预算分组（单行，返回 id）。
+Future<PlatformInt64> saveBudgetGroup({required BudgetGroupSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveBudgetGroup(input: input);
+
+/// 软删预算分组（成员 `group_id` 由 purge 或后续编辑处理）。
+Future<void> deleteBudgetGroup({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteBudgetGroup(id: id);
+
+/// 新建/编辑周期预算项（单行，返回 id）。
+Future<PlatformInt64> saveBudgetItem({required BudgetItemSaveInput input}) =>
+    RustLib.instance.api.crateApiSaveBudgetItem(input: input);
+
+/// 软删周期预算项。
+Future<void> deleteBudgetItem({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiDeleteBudgetItem(id: id);
+
+/// 预算项区间统计（按保存的五维范围）。
+Future<BudgetStatsDto> budgetItemStats({
+  required PlatformInt64 itemId,
+  required PlatformInt64 startMs,
+  required PlatformInt64 endMs,
+}) => RustLib.instance.api.crateApiBudgetItemStats(
+  itemId: itemId,
+  startMs: startMs,
+  endMs: endMs,
+);
+
+/// 结转落库（乐观并发：当前 `next_carry_over_ms` 必须等于期望旧值）。
+Future<void> applyBudgetCarry({
+  required PlatformInt64 itemId,
+  required PlatformInt64 expectedNextMs,
+  required PlatformInt64 carryOverCents,
+  required PlatformInt64 nextMs,
+}) => RustLib.instance.api.crateApiApplyBudgetCarry(
+  itemId: itemId,
+  expectedNextMs: expectedNextMs,
+  carryOverCents: carryOverCents,
+  nextMs: nextMs,
+);
+
+/// 某账本下周期预算项。
+Future<List<BudgetItemDto>> listBudgetItems({required PlatformInt64 bookId}) =>
+    RustLib.instance.api.crateApiListBudgetItems(bookId: bookId);
+
+/// 预算转移：从 `from_item_id` 转出 `amount_cents` 到 `to_item_id`（单事务）。
+///
+/// 只调整 `transfer_amount_cents`（正转出/负转入），不改原预算额，
+/// 便于撤销与对账；转出不得超过可用额（预算额 + 结转 − 已转出）。
+Future<void> transferBudget({
+  required PlatformInt64 fromItemId,
+  required PlatformInt64 toItemId,
+  required PlatformInt64 amountCents,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiTransferBudget(
+  fromItemId: fromItemId,
+  toItemId: toItemId,
+  amountCents: amountCents,
+  nowMs: nowMs,
+);
+
+/// 账户当前年费规则（无 = `None`）。
+Future<CreditFeeDto?> getCreditFee({required PlatformInt64 accountId}) =>
+    RustLib.instance.api.crateApiGetCreditFee(accountId: accountId);
+
+/// 保存年费规则（同账户旧规则自动软删），返回新 id。
+Future<PlatformInt64> saveCreditFee({
+  required PlatformInt64 accountId,
+  required PlatformInt64 feeType,
+  required PlatformInt64 valueCount,
+  required PlatformInt64 valueCents,
+  required PlatformInt64 startMs,
+}) => RustLib.instance.api.crateApiSaveCreditFee(
+  accountId: accountId,
+  feeType: feeType,
+  valueCount: valueCount,
+  valueCents: valueCents,
+  startMs: startMs,
+);
+
+/// 计算某账户在窗口内的年费达标进度。
+Future<CreditFeeProgressDto> creditFeeProgress({
+  required PlatformInt64 accountId,
+  required PlatformInt64 startMs,
+  required PlatformInt64 endMs,
+  required PlatformInt64 utcOffsetMs,
+}) => RustLib.instance.api.crateApiCreditFeeProgress(
+  accountId: accountId,
+  startMs: startMs,
+  endMs: endMs,
+  utcOffsetMs: utcOffsetMs,
+);
+
+/// 删除账户年费规则（软删当前未删规则）。
+Future<void> deleteCreditFee({required PlatformInt64 accountId}) =>
+    RustLib.instance.api.crateApiDeleteCreditFee(accountId: accountId);
 
 /// 账户（记账页账户 chips；余额供后续页展示）。
 class AccountDto {
@@ -1099,8 +1708,47 @@ class AccountRowDto {
   /// 信用卡额度（分；0 = 未设置）
   final PlatformInt64 limitCents;
 
+  /// 信用卡最大/共享额度（分；0 = 未设置）
+  final PlatformInt64 maxLimitCents;
+
+  /// 卡号（敏感；空 = 未设置）
+  final String cardNum;
+
+  /// 图标名（空 = 默认）
+  final String icon;
+
+  /// 到期时间（毫秒；0 = 无）
+  final PlatformInt64 expireDateMs;
+
+  /// 共享额度组（空 = 不共享）
+  final String sharedLimitGroup;
+
+  /// 账单日归属（0 当天归本期 / 1 归下期）
+  final PlatformInt64 billingDayMode;
+
   /// 是否计入净资产
   final bool includeInNet;
+
+  /// 账单日（1..31；0 = 未设置，F2-01）
+  final PlatformInt64 billingDate;
+
+  /// 还款日（1..31；0 = 未设置）
+  final PlatformInt64 repayDate;
+
+  /// 还款日类型（0 固定日 / 1 账单日后延 N 天）
+  final PlatformInt64 repayDayType;
+
+  /// 隐藏方式（0 不隐藏 / 1 余额为零隐藏）
+  final PlatformInt64 hideType;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  /// 币种 id
+  final PlatformInt64 currencyId;
+
+  /// 已核对（v6；仅标记，不影响余额）
+  final bool checked;
 
   const AccountRowDto({
     required this.id,
@@ -1108,7 +1756,20 @@ class AccountRowDto {
     required this.kind,
     required this.balanceCents,
     required this.limitCents,
+    required this.maxLimitCents,
+    required this.cardNum,
+    required this.icon,
+    required this.expireDateMs,
+    required this.sharedLimitGroup,
+    required this.billingDayMode,
     required this.includeInNet,
+    required this.billingDate,
+    required this.repayDate,
+    required this.repayDayType,
+    required this.hideType,
+    required this.sort,
+    required this.currencyId,
+    required this.checked,
   });
 
   @override
@@ -1118,7 +1779,20 @@ class AccountRowDto {
       kind.hashCode ^
       balanceCents.hashCode ^
       limitCents.hashCode ^
-      includeInNet.hashCode;
+      maxLimitCents.hashCode ^
+      cardNum.hashCode ^
+      icon.hashCode ^
+      expireDateMs.hashCode ^
+      sharedLimitGroup.hashCode ^
+      billingDayMode.hashCode ^
+      includeInNet.hashCode ^
+      billingDate.hashCode ^
+      repayDate.hashCode ^
+      repayDayType.hashCode ^
+      hideType.hashCode ^
+      sort.hashCode ^
+      currencyId.hashCode ^
+      checked.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1130,7 +1804,152 @@ class AccountRowDto {
           kind == other.kind &&
           balanceCents == other.balanceCents &&
           limitCents == other.limitCents &&
-          includeInNet == other.includeInNet;
+          maxLimitCents == other.maxLimitCents &&
+          cardNum == other.cardNum &&
+          icon == other.icon &&
+          expireDateMs == other.expireDateMs &&
+          sharedLimitGroup == other.sharedLimitGroup &&
+          billingDayMode == other.billingDayMode &&
+          includeInNet == other.includeInNet &&
+          billingDate == other.billingDate &&
+          repayDate == other.repayDate &&
+          repayDayType == other.repayDayType &&
+          hideType == other.hideType &&
+          sort == other.sort &&
+          currencyId == other.currencyId &&
+          checked == other.checked;
+}
+
+/// 账户完整保存输入（F2-01；`id = 0` 为新建）。
+class AccountSaveInput {
+  /// 编辑目标 id（0 = 新建）
+  final PlatformInt64 id;
+
+  /// 所属账本（新建必填）
+  final PlatformInt64 bookId;
+
+  /// 名称
+  final String name;
+
+  /// 类型 0..7
+  final PlatformInt64 kind;
+
+  /// 初始余额（分；仅新建使用）
+  final PlatformInt64 initialBalanceCents;
+
+  /// 信用卡额度（分；0 = 未设置）
+  final PlatformInt64 limitCents;
+
+  /// 计入净资产
+  final bool includeInNet;
+
+  /// 账单日（1..31；0 = 未设置）
+  final PlatformInt64 billingDate;
+
+  /// 还款日（1..31；0 = 未设置；延后方式时为天数 1..31）
+  final PlatformInt64 repayDate;
+
+  /// 还款日类型（0 固定日 / 1 延后 N 天）
+  final PlatformInt64 repayDayType;
+
+  /// 隐藏方式（0 不隐藏 / 1 零余额隐藏）
+  final PlatformInt64 hideType;
+
+  /// 信用卡最大/共享额度（分；仅信用卡）
+  final PlatformInt64 maxLimitCents;
+
+  /// 卡号末四位/掩码（敏感，仅展示用途）
+  final String cardNum;
+
+  /// 图标名（空 = 默认）
+  final String icon;
+
+  /// 到期时间（毫秒 UTC；0 = 无）
+  final PlatformInt64 expireDateMs;
+
+  /// 共享额度组名（空 = 不共享）
+  final String sharedLimitGroup;
+
+  /// 账单日归属（0 当天归本期 / 1 归下期）
+  final PlatformInt64 billingDayMode;
+
+  /// 排序（0 = 接队尾/保持）
+  final PlatformInt64 sort;
+
+  /// 币种 id（0 = 账本本位币/保持）
+  final PlatformInt64 currencyId;
+
+  const AccountSaveInput({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.kind,
+    required this.initialBalanceCents,
+    required this.limitCents,
+    required this.includeInNet,
+    required this.billingDate,
+    required this.repayDate,
+    required this.repayDayType,
+    required this.hideType,
+    required this.maxLimitCents,
+    required this.cardNum,
+    required this.icon,
+    required this.expireDateMs,
+    required this.sharedLimitGroup,
+    required this.billingDayMode,
+    required this.sort,
+    required this.currencyId,
+  });
+
+  static Future<AccountSaveInput> default_() =>
+      RustLib.instance.api.crateApiAccountSaveInputDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      initialBalanceCents.hashCode ^
+      limitCents.hashCode ^
+      includeInNet.hashCode ^
+      billingDate.hashCode ^
+      repayDate.hashCode ^
+      repayDayType.hashCode ^
+      hideType.hashCode ^
+      maxLimitCents.hashCode ^
+      cardNum.hashCode ^
+      icon.hashCode ^
+      expireDateMs.hashCode ^
+      sharedLimitGroup.hashCode ^
+      billingDayMode.hashCode ^
+      sort.hashCode ^
+      currencyId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountSaveInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          kind == other.kind &&
+          initialBalanceCents == other.initialBalanceCents &&
+          limitCents == other.limitCents &&
+          includeInNet == other.includeInNet &&
+          billingDate == other.billingDate &&
+          repayDate == other.repayDate &&
+          repayDayType == other.repayDayType &&
+          hideType == other.hideType &&
+          maxLimitCents == other.maxLimitCents &&
+          cardNum == other.cardNum &&
+          icon == other.icon &&
+          expireDateMs == other.expireDateMs &&
+          sharedLimitGroup == other.sharedLimitGroup &&
+          billingDayMode == other.billingDayMode &&
+          sort == other.sort &&
+          currencyId == other.currencyId;
 }
 
 /// 账户页数据：列表 + 净资产合计。
@@ -1440,6 +2259,51 @@ class BackupFileDto {
           legacy == other.legacy;
 }
 
+/// 批量修改明细（0/空 = 不修改；分类会同步其一级组）。
+class BatchUpdateInput {
+  /// 目标明细
+  final Int64List ids;
+
+  /// 一级分类（0 = 不改）
+  final PlatformInt64 groupId;
+
+  /// 二级分类（0 = 不改）
+  final PlatformInt64 categoryId;
+
+  /// 账户（0 = 不改）
+  final PlatformInt64 accountId;
+
+  /// 发生时间（毫秒 UTC；0 = 不改）
+  final PlatformInt64 timeMs;
+
+  const BatchUpdateInput({
+    required this.ids,
+    required this.groupId,
+    required this.categoryId,
+    required this.accountId,
+    required this.timeMs,
+  });
+
+  @override
+  int get hashCode =>
+      ids.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      accountId.hashCode ^
+      timeMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchUpdateInput &&
+          runtimeType == other.runtimeType &&
+          ids == other.ids &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          accountId == other.accountId &&
+          timeMs == other.timeMs;
+}
+
 /// 账本行（账本页卡片：当前账本高亮 + 币种代码/月起算日副标题）。
 class BookDto {
   /// 账本 id
@@ -1457,6 +2321,9 @@ class BookDto {
   /// 账单月起算日 1..=31
   final PlatformInt64 monthStart;
 
+  /// 封面图标（emoji/短文本；空 = 用默认图标）
+  final String icon;
+
   /// 是否当前账本
   final bool isCurrent;
 
@@ -1466,6 +2333,7 @@ class BookDto {
     required this.currencyId,
     required this.currencyCode,
     required this.monthStart,
+    required this.icon,
     required this.isCurrent,
   });
 
@@ -1476,6 +2344,7 @@ class BookDto {
       currencyId.hashCode ^
       currencyCode.hashCode ^
       monthStart.hashCode ^
+      icon.hashCode ^
       isCurrent.hashCode;
 
   @override
@@ -1488,7 +2357,38 @@ class BookDto {
           currencyId == other.currencyId &&
           currencyCode == other.currencyCode &&
           monthStart == other.monthStart &&
+          icon == other.icon &&
           isCurrent == other.isCurrent;
+}
+
+/// 跨账本复制/迁移输入（名称映射：账户/分类/标签/商家必须同名且唯一）。
+class BookTransferInput {
+  /// 明细 id
+  final Int64List ids;
+
+  /// 目标账本
+  final PlatformInt64 targetBookId;
+
+  /// 新发生时间（毫秒 UTC；0 = 保留原时间）
+  final PlatformInt64 nowMs;
+
+  const BookTransferInput({
+    required this.ids,
+    required this.targetBookId,
+    required this.nowMs,
+  });
+
+  @override
+  int get hashCode => ids.hashCode ^ targetBookId.hashCode ^ nowMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BookTransferInput &&
+          runtimeType == other.runtimeType &&
+          ids == other.ids &&
+          targetBookId == other.targetBookId &&
+          nowMs == other.nowMs;
 }
 
 /// FFI 层错误（消息串透传给 Dart 弹提示）。
@@ -1507,6 +2407,330 @@ class BridgeError implements FrbException {
       other is BridgeError &&
           runtimeType == other.runtimeType &&
           message == other.message;
+}
+
+/// 预算分组行（v7；预算页分组卡）。
+class BudgetGroupDto {
+  /// 分组 id
+  final PlatformInt64 id;
+
+  /// 账本 id
+  final PlatformInt64 bookId;
+
+  /// 名称
+  final String name;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  const BudgetGroupDto({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.sort,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ bookId.hashCode ^ name.hashCode ^ sort.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BudgetGroupDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          sort == other.sort;
+}
+
+/// 预算分组保存输入（id=0 新建）。
+class BudgetGroupSaveInput {
+  /// 编辑目标（0 = 新建）
+  final PlatformInt64 id;
+
+  /// 账本 id
+  final PlatformInt64 bookId;
+
+  /// 名称
+  final String name;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  const BudgetGroupSaveInput({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.sort,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ bookId.hashCode ^ name.hashCode ^ sort.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BudgetGroupSaveInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          sort == other.sort;
+}
+
+/// 周期预算项（v7 起含范围/周期/排序；供预算页与转移选择）。
+class BudgetItemDto {
+  /// 预算项 id
+  final PlatformInt64 id;
+
+  /// 所属账本
+  final PlatformInt64 bookId;
+
+  /// 所属分组（0 = 无）
+  final PlatformInt64 groupId;
+
+  /// 名称
+  final String name;
+
+  /// 图标
+  final String icon;
+
+  /// 预算额（分）
+  final PlatformInt64 amountCents;
+
+  /// 结转金额（分）
+  final PlatformInt64 carryOverCents;
+
+  /// 下次结转时间（毫秒；0 = 无）
+  final PlatformInt64 nextCarryOverMs;
+
+  /// 转出金额（分；正 = 转出，负 = 转入）
+  final PlatformInt64 transferAmountCents;
+
+  /// 账单类型（0支出/1收入/2结余）
+  final PlatformInt64 detailType;
+
+  /// 周期类型（0月/1年/2周/3日/4自定义 N 天）
+  final PlatformInt64 periodType;
+
+  /// 自定义周期天数
+  final PlatformInt64 periodNum;
+
+  /// 开始/结束时间（毫秒；0 = 无）
+  final PlatformInt64 startMs;
+
+  /// 结束时间（毫秒；0 = 无）
+  final PlatformInt64 endMs;
+
+  /// 是否重复
+  final bool isRepeat;
+
+  /// 是否结转
+  final bool isCarryOver;
+
+  /// 五维范围 JSON（空 = 不限）
+  final String scopeJson;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  /// 是否首页显示
+  final bool showHome;
+
+  const BudgetItemDto({
+    required this.id,
+    required this.bookId,
+    required this.groupId,
+    required this.name,
+    required this.icon,
+    required this.amountCents,
+    required this.carryOverCents,
+    required this.nextCarryOverMs,
+    required this.transferAmountCents,
+    required this.detailType,
+    required this.periodType,
+    required this.periodNum,
+    required this.startMs,
+    required this.endMs,
+    required this.isRepeat,
+    required this.isCarryOver,
+    required this.scopeJson,
+    required this.sort,
+    required this.showHome,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      groupId.hashCode ^
+      name.hashCode ^
+      icon.hashCode ^
+      amountCents.hashCode ^
+      carryOverCents.hashCode ^
+      nextCarryOverMs.hashCode ^
+      transferAmountCents.hashCode ^
+      detailType.hashCode ^
+      periodType.hashCode ^
+      periodNum.hashCode ^
+      startMs.hashCode ^
+      endMs.hashCode ^
+      isRepeat.hashCode ^
+      isCarryOver.hashCode ^
+      scopeJson.hashCode ^
+      sort.hashCode ^
+      showHome.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BudgetItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          groupId == other.groupId &&
+          name == other.name &&
+          icon == other.icon &&
+          amountCents == other.amountCents &&
+          carryOverCents == other.carryOverCents &&
+          nextCarryOverMs == other.nextCarryOverMs &&
+          transferAmountCents == other.transferAmountCents &&
+          detailType == other.detailType &&
+          periodType == other.periodType &&
+          periodNum == other.periodNum &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          isRepeat == other.isRepeat &&
+          isCarryOver == other.isCarryOver &&
+          scopeJson == other.scopeJson &&
+          sort == other.sort &&
+          showHome == other.showHome;
+}
+
+/// 周期预算项保存输入（v7；金额单位分）。
+class BudgetItemSaveInput {
+  /// 编辑目标（0 = 新建）
+  final PlatformInt64 id;
+
+  /// 账本 id
+  final PlatformInt64 bookId;
+
+  /// 分组（0 = 无）
+  final PlatformInt64 groupId;
+
+  /// 名称
+  final String name;
+
+  /// 图标
+  final String icon;
+
+  /// 预算额（分）
+  final PlatformInt64 amountCents;
+
+  /// 目标类型（0支出/1收入/2结余）
+  final PlatformInt64 detailType;
+
+  /// 周期类型（0月/1年/2周/3日/4自定义 N 天）
+  final PlatformInt64 periodType;
+
+  /// 自定义周期天数
+  final PlatformInt64 periodNum;
+
+  /// 开始/结束时间（毫秒；0 = 无）
+  final PlatformInt64 startMs;
+
+  /// 结束时间（毫秒；0 = 无）
+  final PlatformInt64 endMs;
+
+  /// 是否重复
+  final bool isRepeat;
+
+  /// 是否结转
+  final bool isCarryOver;
+
+  /// 下次结转时间（毫秒；0 = 无）
+  final PlatformInt64 nextCarryOverMs;
+
+  /// 结转金额（分）
+  final PlatformInt64 carryOverCents;
+
+  /// 五维范围 JSON（空 = 不限）
+  final String scopeJson;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  /// 首页显示
+  final bool showHome;
+
+  const BudgetItemSaveInput({
+    required this.id,
+    required this.bookId,
+    required this.groupId,
+    required this.name,
+    required this.icon,
+    required this.amountCents,
+    required this.detailType,
+    required this.periodType,
+    required this.periodNum,
+    required this.startMs,
+    required this.endMs,
+    required this.isRepeat,
+    required this.isCarryOver,
+    required this.nextCarryOverMs,
+    required this.carryOverCents,
+    required this.scopeJson,
+    required this.sort,
+    required this.showHome,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      groupId.hashCode ^
+      name.hashCode ^
+      icon.hashCode ^
+      amountCents.hashCode ^
+      detailType.hashCode ^
+      periodType.hashCode ^
+      periodNum.hashCode ^
+      startMs.hashCode ^
+      endMs.hashCode ^
+      isRepeat.hashCode ^
+      isCarryOver.hashCode ^
+      nextCarryOverMs.hashCode ^
+      carryOverCents.hashCode ^
+      scopeJson.hashCode ^
+      sort.hashCode ^
+      showHome.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BudgetItemSaveInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          groupId == other.groupId &&
+          name == other.name &&
+          icon == other.icon &&
+          amountCents == other.amountCents &&
+          detailType == other.detailType &&
+          periodType == other.periodType &&
+          periodNum == other.periodNum &&
+          startMs == other.startMs &&
+          endMs == other.endMs &&
+          isRepeat == other.isRepeat &&
+          isCarryOver == other.isCarryOver &&
+          nextCarryOverMs == other.nextCarryOverMs &&
+          carryOverCents == other.carryOverCents &&
+          scopeJson == other.scopeJson &&
+          sort == other.sort &&
+          showHome == other.showHome;
 }
 
 /// 预算行（预算页列表卡；已花/剩余在 Rust 侧算好，Dart 只渲染）。
@@ -1582,6 +2806,45 @@ class BudgetRowDto {
           classGroupId == other.classGroupId &&
           classCategoryId == other.classCategoryId &&
           name == other.name;
+}
+
+/// 预算区间统计 DTO。
+class BudgetStatsDto {
+  /// 支出（预算口径）
+  final PlatformInt64 expenseCents;
+
+  /// 收入
+  final PlatformInt64 incomeCents;
+
+  /// 结余 = 收入 − 支出
+  final PlatformInt64 balanceCents;
+
+  /// 命中明细数
+  final PlatformInt64 detailCount;
+
+  const BudgetStatsDto({
+    required this.expenseCents,
+    required this.incomeCents,
+    required this.balanceCents,
+    required this.detailCount,
+  });
+
+  @override
+  int get hashCode =>
+      expenseCents.hashCode ^
+      incomeCents.hashCode ^
+      balanceCents.hashCode ^
+      detailCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BudgetStatsDto &&
+          runtimeType == other.runtimeType &&
+          expenseCents == other.expenseCents &&
+          incomeCents == other.incomeCents &&
+          balanceCents == other.balanceCents &&
+          detailCount == other.detailCount;
 }
 
 /// 预算页数据（当月预算列表 + 表单分类缓存）。
@@ -1737,6 +3000,36 @@ class CategoryGroupTreeDto {
           categories == other.categories;
 }
 
+/// 分类图标/颜色（F3-04：分类样式真实落库；空串 = 未设置）。
+class CategoryStyleDto {
+  /// 分类 id
+  final PlatformInt64 id;
+
+  /// 图标标识（本应用图标下标或导入数据的原生资源名）
+  final String icon;
+
+  /// 颜色（`#RRGGBB`/`#AARRGGBB` 或导入数据原值）
+  final String color;
+
+  const CategoryStyleDto({
+    required this.id,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ icon.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryStyleDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          icon == other.icon &&
+          color == other.color;
+}
+
 /// 图表分类切片（支出按一级分类聚合，金额降序；名称已解析，未分类 = 空串）。
 class ChartCategoryDto {
   /// 分类名（空串 = 未分类，文案由 Dart l10n 渲染）
@@ -1830,6 +3123,416 @@ class ChartDto {
           trendUnit == other.trendUnit;
 }
 
+/// 组合行的一个账户分片。
+class ComboPartInput {
+  /// 出资/入账账户 id
+  final PlatformInt64 accountId;
+
+  /// 该账户承担/收到的金额（分，> 0）
+  final PlatformInt64 amountCents;
+
+  /// 转账对方账户 id（仅转账动作使用；0 = 用组级 `target_account_id`）
+  final PlatformInt64 targetAccountId;
+
+  const ComboPartInput({
+    required this.accountId,
+    required this.amountCents,
+    required this.targetAccountId,
+  });
+
+  @override
+  int get hashCode =>
+      accountId.hashCode ^ amountCents.hashCode ^ targetAccountId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ComboPartInput &&
+          runtimeType == other.runtimeType &&
+          accountId == other.accountId &&
+          amountCents == other.amountCents &&
+          targetAccountId == other.targetAccountId;
+}
+
+/// 组合保存输入：一次事务写入 2..N 条普通明细，共享 `combo_group_id`。
+class ComboSaveInput {
+  /// 编辑目标（0 = 新建；> 0 = 组根或组内任一行 id）
+  final PlatformInt64 editGroupId;
+
+  /// 所属账本（编辑时以旧行为准）
+  final PlatformInt64 bookId;
+
+  /// 账单类型 0支出/1收入/2转账/3借贷
+  final PlatformInt64 detailType;
+
+  /// 用户确认的总额（分；必须等于分片之和）
+  final PlatformInt64 totalCents;
+
+  /// 一级分类 id（0 = 无）
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id（0 = 无；借贷必填）
+  final PlatformInt64 categoryId;
+
+  /// 转账对方账户 id（转账动作必填）
+  final PlatformInt64 targetAccountId;
+
+  /// 发生时间（毫秒 UTC）
+  final PlatformInt64 occurredAtMs;
+
+  /// 本次保存时间（毫秒 UTC）
+  final PlatformInt64 nowMs;
+
+  /// 备注（写各分片）
+  final String remark;
+
+  /// 组合组名（v7；空 = 不留组名）
+  final String comboName;
+
+  /// 消费地址（v7；只写首片）
+  final String address;
+
+  /// 图片 JSON（v7；只写首片）
+  final String imgJson;
+
+  /// 币种 id
+  final PlatformInt64 currencyId;
+
+  /// 汇率 ×1000
+  final PlatformInt64 currencyRateX1000;
+
+  /// 标签；`Some` 覆盖写入每个分片
+  final Int64List? tagIds;
+
+  /// 成员分摊：组合账单拒绝（分片金额与成员分摊是两套口径，见 ADR-0045 D3）
+  final List<MemberShareDto>? memberShares;
+
+  /// 报销状态；`Some` 写每个分片
+  final PlatformInt64? bxState;
+
+  /// 是否计入收支；`Some` 写每个分片
+  final bool? notInclude;
+
+  /// 已付/未付；`Some` 写每个分片
+  final bool? paid;
+
+  /// 还款日毫秒；`Some` 写每个分片（仅借贷）
+  final PlatformInt64? dueDateMs;
+
+  /// 优惠金额（分；只记首片，对齐原版）
+  final PlatformInt64 preferentialCents;
+
+  /// 手续费金额（分；只记首片）
+  final PlatformInt64 feeCents;
+
+  /// 手续费是否含在金额内
+  final bool feeIncluded;
+
+  /// 账户分片（至少 2 个）
+  final List<ComboPartInput> parts;
+
+  const ComboSaveInput({
+    required this.editGroupId,
+    required this.bookId,
+    required this.detailType,
+    required this.totalCents,
+    required this.groupId,
+    required this.categoryId,
+    required this.targetAccountId,
+    required this.occurredAtMs,
+    required this.nowMs,
+    required this.remark,
+    required this.comboName,
+    required this.address,
+    required this.imgJson,
+    required this.currencyId,
+    required this.currencyRateX1000,
+    this.tagIds,
+    this.memberShares,
+    this.bxState,
+    this.notInclude,
+    this.paid,
+    this.dueDateMs,
+    required this.preferentialCents,
+    required this.feeCents,
+    required this.feeIncluded,
+    required this.parts,
+  });
+
+  static Future<ComboSaveInput> default_() =>
+      RustLib.instance.api.crateApiComboSaveInputDefault();
+
+  @override
+  int get hashCode =>
+      editGroupId.hashCode ^
+      bookId.hashCode ^
+      detailType.hashCode ^
+      totalCents.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      targetAccountId.hashCode ^
+      occurredAtMs.hashCode ^
+      nowMs.hashCode ^
+      remark.hashCode ^
+      comboName.hashCode ^
+      address.hashCode ^
+      imgJson.hashCode ^
+      currencyId.hashCode ^
+      currencyRateX1000.hashCode ^
+      tagIds.hashCode ^
+      memberShares.hashCode ^
+      bxState.hashCode ^
+      notInclude.hashCode ^
+      paid.hashCode ^
+      dueDateMs.hashCode ^
+      preferentialCents.hashCode ^
+      feeCents.hashCode ^
+      feeIncluded.hashCode ^
+      parts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ComboSaveInput &&
+          runtimeType == other.runtimeType &&
+          editGroupId == other.editGroupId &&
+          bookId == other.bookId &&
+          detailType == other.detailType &&
+          totalCents == other.totalCents &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          targetAccountId == other.targetAccountId &&
+          occurredAtMs == other.occurredAtMs &&
+          nowMs == other.nowMs &&
+          remark == other.remark &&
+          comboName == other.comboName &&
+          address == other.address &&
+          imgJson == other.imgJson &&
+          currencyId == other.currencyId &&
+          currencyRateX1000 == other.currencyRateX1000 &&
+          tagIds == other.tagIds &&
+          memberShares == other.memberShares &&
+          bxState == other.bxState &&
+          notInclude == other.notInclude &&
+          paid == other.paid &&
+          dueDateMs == other.dueDateMs &&
+          preferentialCents == other.preferentialCents &&
+          feeCents == other.feeCents &&
+          feeIncluded == other.feeIncluded &&
+          parts == other.parts;
+}
+
+/// 信用卡年费规则。
+class CreditFeeDto {
+  /// 规则 id
+  final PlatformInt64 id;
+
+  /// 信用卡账户 id
+  final PlatformInt64 accountId;
+
+  /// 0 固定金额 / 1 刷次数免 / 2 累计金额免 / 3 交易月数免
+  final PlatformInt64 feeType;
+
+  /// 次数（type=1）
+  final PlatformInt64 valueCount;
+
+  /// 年费金额（分；type=0）
+  final PlatformInt64 valueCents;
+
+  /// 起算时间（毫秒；0 = 未设置）
+  final PlatformInt64 startMs;
+
+  const CreditFeeDto({
+    required this.id,
+    required this.accountId,
+    required this.feeType,
+    required this.valueCount,
+    required this.valueCents,
+    required this.startMs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      accountId.hashCode ^
+      feeType.hashCode ^
+      valueCount.hashCode ^
+      valueCents.hashCode ^
+      startMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreditFeeDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          accountId == other.accountId &&
+          feeType == other.feeType &&
+          valueCount == other.valueCount &&
+          valueCents == other.valueCents &&
+          startMs == other.startMs;
+}
+
+/// 年费达标进度（F2-01）：次数 / 累计金额 / 交易月数。
+class CreditFeeProgressDto {
+  /// 规则类型
+  final PlatformInt64 feeType;
+
+  /// 当前值（次数 / 金额分 / 月数）
+  final PlatformInt64 current;
+
+  /// 目标值
+  final PlatformInt64 target;
+
+  /// 是否已达标
+  final bool met;
+
+  const CreditFeeProgressDto({
+    required this.feeType,
+    required this.current,
+    required this.target,
+    required this.met,
+  });
+
+  @override
+  int get hashCode =>
+      feeType.hashCode ^ current.hashCode ^ target.hashCode ^ met.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreditFeeProgressDto &&
+          runtimeType == other.runtimeType &&
+          feeType == other.feeType &&
+          current == other.current &&
+          target == other.target &&
+          met == other.met;
+}
+
+/// 通用 CSV 列映射（值 = 源文件表头名；空串 = 不使用）。
+class CsvColumnMappingDto {
+  /// 类型列
+  final String detailType;
+
+  /// 日期列
+  final String date;
+
+  /// 大类列
+  final String group;
+
+  /// 小类/分类列
+  final String category;
+
+  /// 金额列（外币时为原币金额）
+  final String amount;
+
+  /// 账户列
+  final String account;
+
+  /// 对方账户列
+  final String targetAccount;
+
+  /// 报销状态列
+  final String reimburse;
+
+  /// 备注列
+  final String remark;
+
+  /// 币种列
+  final String currency;
+
+  /// 商家列
+  final String shop;
+
+  /// 基准金额列（外币）
+  final String baseAmount;
+
+  /// 原币金额列（外币）
+  final String originalAmount;
+
+  /// 汇率 ×1000 列（外币）
+  final String rate;
+
+  const CsvColumnMappingDto({
+    required this.detailType,
+    required this.date,
+    required this.group,
+    required this.category,
+    required this.amount,
+    required this.account,
+    required this.targetAccount,
+    required this.reimburse,
+    required this.remark,
+    required this.currency,
+    required this.shop,
+    required this.baseAmount,
+    required this.originalAmount,
+    required this.rate,
+  });
+
+  static Future<CsvColumnMappingDto> default_() =>
+      RustLib.instance.api.crateApiCsvColumnMappingDtoDefault();
+
+  @override
+  int get hashCode =>
+      detailType.hashCode ^
+      date.hashCode ^
+      group.hashCode ^
+      category.hashCode ^
+      amount.hashCode ^
+      account.hashCode ^
+      targetAccount.hashCode ^
+      reimburse.hashCode ^
+      remark.hashCode ^
+      currency.hashCode ^
+      shop.hashCode ^
+      baseAmount.hashCode ^
+      originalAmount.hashCode ^
+      rate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CsvColumnMappingDto &&
+          runtimeType == other.runtimeType &&
+          detailType == other.detailType &&
+          date == other.date &&
+          group == other.group &&
+          category == other.category &&
+          amount == other.amount &&
+          account == other.account &&
+          targetAccount == other.targetAccount &&
+          reimburse == other.reimburse &&
+          remark == other.remark &&
+          currency == other.currency &&
+          shop == other.shop &&
+          baseAmount == other.baseAmount &&
+          originalAmount == other.originalAmount &&
+          rate == other.rate;
+}
+
+/// CSV 表头预览（自定义列映射）。
+class CsvColumnsDto {
+  /// 表头所在行（0-based）
+  final PlatformInt64 headerRow;
+
+  /// 列名（去首尾空白）
+  final List<String> columns;
+
+  const CsvColumnsDto({required this.headerRow, required this.columns});
+
+  @override
+  int get hashCode => headerRow.hashCode ^ columns.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CsvColumnsDto &&
+          runtimeType == other.runtimeType &&
+          headerRow == other.headerRow &&
+          columns == other.columns;
+}
+
 /// CSV 导出结果。
 class CsvExportDto {
   /// 临时文件路径（Dart 接着用 SAF 另存）
@@ -1858,6 +3561,28 @@ class CsvExportDto {
           path == other.path &&
           rows == other.rows &&
           amountSumCents == other.amountSumCents;
+}
+
+/// CSV 导入逐行失败。
+class CsvRowIssueDto {
+  /// 源文件行号（1-based）
+  final PlatformInt64 line;
+
+  /// 未入库原因
+  final String reason;
+
+  const CsvRowIssueDto({required this.line, required this.reason});
+
+  @override
+  int get hashCode => line.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CsvRowIssueDto &&
+          runtimeType == other.runtimeType &&
+          line == other.line &&
+          reason == other.reason;
 }
 
 /// 记账入库的币种字段组合（见 [`currency_amount_fields`]）。
@@ -1944,6 +3669,54 @@ class CurrencyDto {
           isBase == other.isBase;
 }
 
+/// 币种新增/编辑输入（id=0 表示新增；人民币 id=0 不可编辑）。
+class CurrencySaveInput {
+  /// 币种 id（0 = 新增；已有币种传真实 id）
+  final PlatformInt64 id;
+
+  /// ISO 代码（唯一，忽略大小写）
+  final String code;
+
+  /// 显示名
+  final String name;
+
+  /// 对人民币汇率 ×1000
+  final PlatformInt64 rateX1000;
+
+  /// 排序（越小越靠前）
+  final PlatformInt64 sort;
+
+  const CurrencySaveInput({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.rateX1000,
+    required this.sort,
+  });
+
+  static Future<CurrencySaveInput> default_() =>
+      RustLib.instance.api.crateApiCurrencySaveInputDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      code.hashCode ^
+      name.hashCode ^
+      rateX1000.hashCode ^
+      sort.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurrencySaveInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          code == other.code &&
+          name == other.name &&
+          rateX1000 == other.rateX1000 &&
+          sort == other.sort;
+}
+
 /// 周期账单行（列表卡；模板名/周期单位/导入历史标记在 Rust 侧解析）。
 class CycleRowDto {
   /// 周期 id
@@ -1960,6 +3733,36 @@ class CycleRowDto {
 
   /// 周期单位（0每天/1每周/2每月/3每季/4每年/5自定义 N 天；导入历史行 = -1）
   final PlatformInt64 period;
+
+  /// 工作日规则（0无/1普通/2法定；v7）
+  final PlatformInt64 workday;
+
+  /// 周期类型（0普通/1分期/2还款/3亲情卡）
+  final PlatformInt64 cycleType;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  /// 是否出错
+  final bool isError;
+
+  /// 错误信息（空 = 无）
+  final String errorMsg;
+
+  /// 分期计划 id（0 = 非分期）
+  final PlatformInt64 planId;
+
+  /// 分期期号（0 = 非分期）
+  final PlatformInt64 planSeq;
+
+  /// 分期类型（0消费/1账单）
+  final PlatformInt64 planKind;
+
+  /// 亲情卡目标余额（分；0 = 非亲情卡）
+  final PlatformInt64 familyTargetCents;
+
+  /// 亲情卡补差来源账户（0 = 非亲情卡）
+  final PlatformInt64 familyFromAccountId;
 
   /// 自定义周期天数（period=5 时有效；其余 = 0）
   final PlatformInt64 num;
@@ -2006,6 +3809,16 @@ class CycleRowDto {
     required this.detailType,
     required this.amountCents,
     required this.period,
+    required this.workday,
+    required this.cycleType,
+    required this.sort,
+    required this.isError,
+    required this.errorMsg,
+    required this.planId,
+    required this.planSeq,
+    required this.planKind,
+    required this.familyTargetCents,
+    required this.familyFromAccountId,
     required this.num,
     required this.nextCreateMs,
     required this.startMs,
@@ -2028,6 +3841,16 @@ class CycleRowDto {
       detailType.hashCode ^
       amountCents.hashCode ^
       period.hashCode ^
+      workday.hashCode ^
+      cycleType.hashCode ^
+      sort.hashCode ^
+      isError.hashCode ^
+      errorMsg.hashCode ^
+      planId.hashCode ^
+      planSeq.hashCode ^
+      planKind.hashCode ^
+      familyTargetCents.hashCode ^
+      familyFromAccountId.hashCode ^
       num.hashCode ^
       nextCreateMs.hashCode ^
       startMs.hashCode ^
@@ -2052,6 +3875,16 @@ class CycleRowDto {
           detailType == other.detailType &&
           amountCents == other.amountCents &&
           period == other.period &&
+          workday == other.workday &&
+          cycleType == other.cycleType &&
+          sort == other.sort &&
+          isError == other.isError &&
+          errorMsg == other.errorMsg &&
+          planId == other.planId &&
+          planSeq == other.planSeq &&
+          planKind == other.planKind &&
+          familyTargetCents == other.familyTargetCents &&
+          familyFromAccountId == other.familyFromAccountId &&
           num == other.num &&
           nextCreateMs == other.nextCreateMs &&
           startMs == other.startMs &&
@@ -2075,13 +3908,18 @@ class CycleRunReportDto {
   /// 因导入历史/金额缺失被跳过的周期数
   final PlatformInt64 skippedImport;
 
+  /// 因带工作日规则、需宿主日历而跳过的周期数
+  final PlatformInt64 skippedWorkday;
+
   const CycleRunReportDto({
     required this.generated,
     required this.skippedImport,
+    required this.skippedWorkday,
   });
 
   @override
-  int get hashCode => generated.hashCode ^ skippedImport.hashCode;
+  int get hashCode =>
+      generated.hashCode ^ skippedImport.hashCode ^ skippedWorkday.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2089,7 +3927,146 @@ class CycleRunReportDto {
       other is CycleRunReportDto &&
           runtimeType == other.runtimeType &&
           generated == other.generated &&
-          skippedImport == other.skippedImport;
+          skippedImport == other.skippedImport &&
+          skippedWorkday == other.skippedWorkday;
+}
+
+/// 周期账单保存输入（v2：自定义 N/工作日/结束条件/分期元数据）。
+///
+/// `id=0` 新建，否则编辑。编辑时若调度字段未变（周期、N、工作日、首次执行、
+/// 结束条件），保留 `start/next/add_count`，避免把已完成历史期重复生成。
+class CycleSaveInput {
+  /// 0 = 新建；否则为周期 id
+  final PlatformInt64 id;
+
+  /// 账本 id（编辑时必须与现有行一致）
+  final PlatformInt64 bookId;
+
+  /// 显示名
+  final String name;
+
+  /// 账单类型（0 支出 / 1 收入）
+  final PlatformInt64 detailType;
+
+  /// 每期金额（分）
+  final PlatformInt64 amountCents;
+
+  /// 周期单位 0..5
+  final PlatformInt64 period;
+
+  /// 周期天数（period=5 时生效；其余至少为 1）
+  final PlatformInt64 num;
+
+  /// 首次执行时间（毫秒 UTC）
+  final PlatformInt64 firstRunMs;
+
+  /// 账户 id
+  final PlatformInt64 accountId;
+
+  /// 一级分类 id
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id
+  final PlatformInt64 categoryId;
+
+  /// 备注
+  final String remark;
+
+  /// 工作日规则（0 无 / 1 普通 / 2 法定；仅每天有效）
+  final PlatformInt64 workday;
+
+  /// 周期类型（0 普通 / 1 分期）
+  final PlatformInt64 cycleType;
+
+  /// 结束模式（0 永不 / 1 到期日 / 2 按期数）
+  final PlatformInt64 endMode;
+
+  /// 到期日（毫秒 UTC；0 = 无）
+  final PlatformInt64 endMs;
+
+  /// 期数上限（end_mode=2）
+  final PlatformInt64 executeCount;
+
+  /// 分期计划 id（0 = 非分期）
+  final PlatformInt64 planId;
+
+  /// 分期期号（从 1 开始）
+  final PlatformInt64 planSeq;
+
+  /// 分期类型（0 消费 / 1 账单）
+  final PlatformInt64 planKind;
+
+  const CycleSaveInput({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.detailType,
+    required this.amountCents,
+    required this.period,
+    required this.num,
+    required this.firstRunMs,
+    required this.accountId,
+    required this.groupId,
+    required this.categoryId,
+    required this.remark,
+    required this.workday,
+    required this.cycleType,
+    required this.endMode,
+    required this.endMs,
+    required this.executeCount,
+    required this.planId,
+    required this.planSeq,
+    required this.planKind,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      detailType.hashCode ^
+      amountCents.hashCode ^
+      period.hashCode ^
+      num.hashCode ^
+      firstRunMs.hashCode ^
+      accountId.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      remark.hashCode ^
+      workday.hashCode ^
+      cycleType.hashCode ^
+      endMode.hashCode ^
+      endMs.hashCode ^
+      executeCount.hashCode ^
+      planId.hashCode ^
+      planSeq.hashCode ^
+      planKind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CycleSaveInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          detailType == other.detailType &&
+          amountCents == other.amountCents &&
+          period == other.period &&
+          num == other.num &&
+          firstRunMs == other.firstRunMs &&
+          accountId == other.accountId &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          remark == other.remark &&
+          workday == other.workday &&
+          cycleType == other.cycleType &&
+          endMode == other.endMode &&
+          endMs == other.endMs &&
+          executeCount == other.executeCount &&
+          planId == other.planId &&
+          planSeq == other.planSeq &&
+          planKind == other.planKind;
 }
 
 /// 宿主展开的周期计划（RP-05）：Flutter 用本地日历算好 occurrence，Rust 校验后落库。
@@ -2287,6 +4264,21 @@ class DetailDto {
   /// 退款金额（分；0 = 无退款）
   final PlatformInt64 refundCents;
 
+  /// 组合组 id（0 = 非组合；同组各行相同，值为组根明细 id，ADR-0045 D3）
+  final PlatformInt64 comboGroupId;
+
+  /// 组合组名（v7；空 = 未命名）
+  final String comboName;
+
+  /// 拆分父单 id（v7；0 = 非拆分）
+  final PlatformInt64 splitParentId;
+
+  /// 合并去向 id（v7；0 = 非被合并原单）
+  final PlatformInt64 mergedIntoId;
+
+  /// 导入批次 id（v7；0 = 非导入/无批次）
+  final PlatformInt64 importBatchId;
+
   /// 手续费金额（分；v1 schema 无此列，恒 0）
   final PlatformInt64 feeCents;
 
@@ -2302,8 +4294,17 @@ class DetailDto {
   /// 图片张数（解析 `img_json` 的 `s` 数组；0 = 无图）
   final PlatformInt64 photoCount;
 
-  /// 商家地址（v1 schema 无此列，恒空串）
+  /// 商家地址（v6 起读 `details.address`；空 = 无）
   final String address;
+
+  /// 关联分组 id（0 = 未关联；v6）
+  final PlatformInt64 linkId;
+
+  /// 已核对（v6；仅标记，不影响金额）
+  final bool checked;
+
+  /// 图片 JSON 原文（`{"s":["rstar-photos/..."]}`；空 = 无图）
+  final String imgJson;
 
   const DetailDto({
     required this.id,
@@ -2331,12 +4332,20 @@ class DetailDto {
     required this.shopName,
     required this.preferentialCents,
     required this.refundCents,
+    required this.comboGroupId,
+    required this.comboName,
+    required this.splitParentId,
+    required this.mergedIntoId,
+    required this.importBatchId,
     required this.feeCents,
     required this.includeInBudget,
     required this.paid,
     required this.dueDateMs,
     required this.photoCount,
     required this.address,
+    required this.linkId,
+    required this.checked,
+    required this.imgJson,
   });
 
   @override
@@ -2366,12 +4375,20 @@ class DetailDto {
       shopName.hashCode ^
       preferentialCents.hashCode ^
       refundCents.hashCode ^
+      comboGroupId.hashCode ^
+      comboName.hashCode ^
+      splitParentId.hashCode ^
+      mergedIntoId.hashCode ^
+      importBatchId.hashCode ^
       feeCents.hashCode ^
       includeInBudget.hashCode ^
       paid.hashCode ^
       dueDateMs.hashCode ^
       photoCount.hashCode ^
-      address.hashCode;
+      address.hashCode ^
+      linkId.hashCode ^
+      checked.hashCode ^
+      imgJson.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2403,12 +4420,71 @@ class DetailDto {
           shopName == other.shopName &&
           preferentialCents == other.preferentialCents &&
           refundCents == other.refundCents &&
+          comboGroupId == other.comboGroupId &&
+          comboName == other.comboName &&
+          splitParentId == other.splitParentId &&
+          mergedIntoId == other.mergedIntoId &&
+          importBatchId == other.importBatchId &&
           feeCents == other.feeCents &&
           includeInBudget == other.includeInBudget &&
           paid == other.paid &&
           dueDateMs == other.dueDateMs &&
           photoCount == other.photoCount &&
-          address == other.address;
+          address == other.address &&
+          linkId == other.linkId &&
+          checked == other.checked &&
+          imgJson == other.imgJson;
+}
+
+/// 明细关联分组 + 汇总。
+class DetailLinkDto {
+  /// 关联 id
+  final PlatformInt64 id;
+
+  /// 所属账本
+  final PlatformInt64 bookId;
+
+  /// 名称
+  final String name;
+
+  /// 关联内未删明细笔数
+  final PlatformInt64 detailCount;
+
+  /// 收入合计（分）
+  final PlatformInt64 incomeCents;
+
+  /// 支出合计（分）
+  final PlatformInt64 expenseCents;
+
+  const DetailLinkDto({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.detailCount,
+    required this.incomeCents,
+    required this.expenseCents,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      detailCount.hashCode ^
+      incomeCents.hashCode ^
+      expenseCents.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DetailLinkDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          detailCount == other.detailCount &&
+          incomeCents == other.incomeCents &&
+          expenseCents == other.expenseCents;
 }
 
 /// 记一笔完整保存输入（RP-11：明细 + 标签 + 成员分摊 + 报销一次事务提交）。
@@ -2472,6 +4548,21 @@ class DetailSaveInput {
   /// 还款日毫秒 UTC；`None` = 不修改，`Some(0)` = 明确清除（RP-31）
   final PlatformInt64? dueDateMs;
 
+  /// 优惠金额（分）；`None` = 不修改，`Some` = 覆盖（ADR-0045）
+  final PlatformInt64? preferentialCents;
+
+  /// 手续费金额（分）；`None` = 不修改，`Some` = 覆盖（ADR-0045）
+  final PlatformInt64? feeCents;
+
+  /// 手续费是否已含在金额内；`None` = 不修改（ADR-0045）
+  final bool? feeIncluded;
+
+  /// 地址；`None` = 不修改，`Some(空)` = 清除（v6）
+  final String? address;
+
+  /// 图片 JSON；`None` = 不修改，`Some(空)` = 清除（v6）
+  final String? imgJson;
+
   const DetailSaveInput({
     required this.editId,
     required this.bookId,
@@ -2492,6 +4583,11 @@ class DetailSaveInput {
     this.notInclude,
     this.paid,
     this.dueDateMs,
+    this.preferentialCents,
+    this.feeCents,
+    this.feeIncluded,
+    this.address,
+    this.imgJson,
   });
 
   static Future<DetailSaveInput> default_() =>
@@ -2517,7 +4613,12 @@ class DetailSaveInput {
       bxState.hashCode ^
       notInclude.hashCode ^
       paid.hashCode ^
-      dueDateMs.hashCode;
+      dueDateMs.hashCode ^
+      preferentialCents.hashCode ^
+      feeCents.hashCode ^
+      feeIncluded.hashCode ^
+      address.hashCode ^
+      imgJson.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2542,7 +4643,121 @@ class DetailSaveInput {
           bxState == other.bxState &&
           notInclude == other.notInclude &&
           paid == other.paid &&
-          dueDateMs == other.dueDateMs;
+          dueDateMs == other.dueDateMs &&
+          preferentialCents == other.preferentialCents &&
+          feeCents == other.feeCents &&
+          feeIncluded == other.feeIncluded &&
+          address == other.address &&
+          imgJson == other.imgJson;
+}
+
+/// 导出文件结果（路径 + 数据行数）。
+class ExportFileDto {
+  /// 临时文件路径
+  final String path;
+
+  /// 数据行数（不含表头）
+  final PlatformInt64 rows;
+
+  const ExportFileDto({required this.path, required this.rows});
+
+  @override
+  int get hashCode => path.hashCode ^ rows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportFileDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          rows == other.rows;
+}
+
+/// 亲情卡周期输入（目标余额 + 补差来源账户；每期只补差额，不生成收入）。
+class FamilyCycleInput {
+  /// 0 = 新建；>0 = 编辑
+  final PlatformInt64 id;
+
+  /// 账本
+  final PlatformInt64 bookId;
+
+  /// 显示名
+  final String name;
+
+  /// 亲情卡账户（余额被补到目标）
+  final PlatformInt64 accountId;
+
+  /// 补差来源账户
+  final PlatformInt64 fromAccountId;
+
+  /// 目标余额（分）
+  final PlatformInt64 targetCents;
+
+  /// 周期单位（0..5）
+  final PlatformInt64 period;
+
+  /// 自定义周期天数（period=5）
+  final PlatformInt64 num;
+
+  /// 首次执行（毫秒 UTC）
+  final PlatformInt64 firstRunMs;
+
+  /// 结束模式（0永不/1到期日/2按期数）
+  final PlatformInt64 endMode;
+
+  /// 到期日（毫秒 UTC；0 = 无）
+  final PlatformInt64 endMs;
+
+  /// 期数上限
+  final PlatformInt64 executeCount;
+
+  const FamilyCycleInput({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.accountId,
+    required this.fromAccountId,
+    required this.targetCents,
+    required this.period,
+    required this.num,
+    required this.firstRunMs,
+    required this.endMode,
+    required this.endMs,
+    required this.executeCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      accountId.hashCode ^
+      fromAccountId.hashCode ^
+      targetCents.hashCode ^
+      period.hashCode ^
+      num.hashCode ^
+      firstRunMs.hashCode ^
+      endMode.hashCode ^
+      endMs.hashCode ^
+      executeCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FamilyCycleInput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          accountId == other.accountId &&
+          fromAccountId == other.fromAccountId &&
+          targetCents == other.targetCents &&
+          period == other.period &&
+          num == other.num &&
+          firstRunMs == other.firstRunMs &&
+          endMode == other.endMode &&
+          endMs == other.endMs &&
+          executeCount == other.executeCount;
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。
@@ -2602,6 +4817,69 @@ class HomeSummary {
           monthEndMs == other.monthEndMs;
 }
 
+/// 导入批次（导入页「撤销上次导入」）。
+class ImportBatchDto {
+  /// 批次 id
+  final PlatformInt64 id;
+
+  /// 来源（csv 等）
+  final String source;
+
+  /// 文件名
+  final String fileName;
+
+  /// 导入时间（毫秒 UTC）
+  final PlatformInt64 createdMs;
+
+  /// 数据区总行数
+  final PlatformInt64 total;
+
+  /// 成功入库笔数
+  final PlatformInt64 imported;
+
+  /// 跳过行数
+  final PlatformInt64 skipped;
+
+  /// 1 = 已完成；2 = 已撤销
+  final PlatformInt64 status;
+
+  const ImportBatchDto({
+    required this.id,
+    required this.source,
+    required this.fileName,
+    required this.createdMs,
+    required this.total,
+    required this.imported,
+    required this.skipped,
+    required this.status,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      source.hashCode ^
+      fileName.hashCode ^
+      createdMs.hashCode ^
+      total.hashCode ^
+      imported.hashCode ^
+      skipped.hashCode ^
+      status.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportBatchDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          source == other.source &&
+          fileName == other.fileName &&
+          createdMs == other.createdMs &&
+          total == other.total &&
+          imported == other.imported &&
+          skipped == other.skipped &&
+          status == other.status;
+}
+
 /// CSV 导入报告。
 class ImportReportDto {
   /// 数据区总行数
@@ -2613,14 +4891,27 @@ class ImportReportDto {
   /// 跳过行数
   final PlatformInt64 skipped;
 
+  /// 导入批次 id（0 = 未记录；用于撤销）
+  final PlatformInt64 batchId;
+
+  /// 逐行失败明细（最多 200 条；行号为源文件 1-based）
+  final List<CsvRowIssueDto> issues;
+
   const ImportReportDto({
     required this.total,
     required this.imported,
     required this.skipped,
+    required this.batchId,
+    required this.issues,
   });
 
   @override
-  int get hashCode => total.hashCode ^ imported.hashCode ^ skipped.hashCode;
+  int get hashCode =>
+      total.hashCode ^
+      imported.hashCode ^
+      skipped.hashCode ^
+      batchId.hashCode ^
+      issues.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2629,7 +4920,96 @@ class ImportReportDto {
           runtimeType == other.runtimeType &&
           total == other.total &&
           imported == other.imported &&
-          skipped == other.skipped;
+          skipped == other.skipped &&
+          batchId == other.batchId &&
+          issues == other.issues;
+}
+
+/// 分期计划创建输入（每期一个周期行；日期由宿主按本地日历展开）。
+class InstallmentPlanInput {
+  /// 账本 id
+  final PlatformInt64 bookId;
+
+  /// 计划名
+  final String name;
+
+  /// 账单类型（0 支出 / 1 收入）
+  final PlatformInt64 detailType;
+
+  /// 总金额（分）
+  final PlatformInt64 totalCents;
+
+  /// 期数（2..120）
+  final PlatformInt64 periods;
+
+  /// 各期应执行时间（毫秒 UTC；长度必须等于 periods，严格递增）
+  final Int64List dueMs;
+
+  /// 周期单位（用于后续展示/推进；每期仍按 due_ms 执行）
+  final PlatformInt64 period;
+
+  /// 账户 id
+  final PlatformInt64 accountId;
+
+  /// 一级分类 id
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id
+  final PlatformInt64 categoryId;
+
+  /// 备注
+  final String remark;
+
+  /// 分期类型（0 消费 / 1 账单）
+  final PlatformInt64 planKind;
+
+  const InstallmentPlanInput({
+    required this.bookId,
+    required this.name,
+    required this.detailType,
+    required this.totalCents,
+    required this.periods,
+    required this.dueMs,
+    required this.period,
+    required this.accountId,
+    required this.groupId,
+    required this.categoryId,
+    required this.remark,
+    required this.planKind,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      name.hashCode ^
+      detailType.hashCode ^
+      totalCents.hashCode ^
+      periods.hashCode ^
+      dueMs.hashCode ^
+      period.hashCode ^
+      accountId.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      remark.hashCode ^
+      planKind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InstallmentPlanInput &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          name == other.name &&
+          detailType == other.detailType &&
+          totalCents == other.totalCents &&
+          periods == other.periods &&
+          dueMs == other.dueMs &&
+          period == other.period &&
+          accountId == other.accountId &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          remark == other.remark &&
+          planKind == other.planKind;
 }
 
 /// 角色（成员）。同一账本内 `is_default` 至多一个（storage 保证）。
@@ -2646,16 +5026,24 @@ class MemberDto {
   /// 是否默认成员（「自己」）
   final bool isDefault;
 
+  /// 头像相对路径（v7；空 = 无）
+  final String avatarPath;
+
   const MemberDto({
     required this.id,
     required this.bookId,
     required this.name,
     required this.isDefault,
+    required this.avatarPath,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ bookId.hashCode ^ name.hashCode ^ isDefault.hashCode;
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      isDefault.hashCode ^
+      avatarPath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2665,7 +5053,8 @@ class MemberDto {
           id == other.id &&
           bookId == other.bookId &&
           name == other.name &&
-          isDefault == other.isDefault;
+          isDefault == other.isDefault &&
+          avatarPath == other.avatarPath;
 }
 
 /// 明细上的成员分摊行（金额单位：分）。
@@ -2697,6 +5086,28 @@ class MemberShareDto {
           memberId == other.memberId &&
           amountCents == other.amountCents &&
           isCustom == other.isCustom;
+}
+
+/// 合并输入：2..N 条原单软删，生成一条新单（金额求和）。
+class MergeDetailsInput {
+  /// 原明细 id（至少 2 条）
+  final Int64List ids;
+
+  /// 新备注（空 = 拼接原备注）
+  final String remark;
+
+  const MergeDetailsInput({required this.ids, required this.remark});
+
+  @override
+  int get hashCode => ids.hashCode ^ remark.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MergeDetailsInput &&
+          runtimeType == other.runtimeType &&
+          ids == other.ids &&
+          remark == other.remark;
 }
 
 /// 月视图明细（明细列表页一次取全：月窗口/月合计/按本地日分组，分组在 Rust 内完成，
@@ -2761,6 +5172,36 @@ class MonthDetailDto {
           incomeCents == other.incomeCents &&
           transferCents == other.transferCents &&
           days == other.days;
+}
+
+/// 图片 ZIP 导出结果。
+class PhotoZipDto {
+  /// ZIP 路径（调用方提供）
+  final String path;
+
+  /// 图片数
+  final PlatformInt64 files;
+
+  /// 图片总字节数
+  final PlatformInt64 bytes;
+
+  const PhotoZipDto({
+    required this.path,
+    required this.files,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ files.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoZipDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          files == other.files &&
+          bytes == other.bytes;
 }
 
 /// 回收站全量数据（六档一次取全，Dart 按 Tab 渲染；口径同旧 ui/recycle.rs）。
@@ -2918,6 +5359,135 @@ class RecycleRowDto {
           imported == other.imported;
 }
 
+/// 一笔退款子单。
+class RefundDto {
+  /// 子单 id（系统行）
+  final PlatformInt64 id;
+
+  /// 父账单 id
+  final PlatformInt64 parentId;
+
+  /// 退款入账账户 id
+  final PlatformInt64 accountId;
+
+  /// 退款入账账户名
+  final String accountName;
+
+  /// 退款金额（分；恒为正，方向由父单类型决定）
+  final PlatformInt64 amountCents;
+
+  /// 退款差额（分；同一父单下与原单同类型的补差明细，0 = 无；v6）
+  final PlatformInt64 differenceCents;
+
+  /// 退款时间（毫秒 UTC）
+  final PlatformInt64 timeMs;
+
+  /// 备注
+  final String remark;
+
+  const RefundDto({
+    required this.id,
+    required this.parentId,
+    required this.accountId,
+    required this.accountName,
+    required this.amountCents,
+    required this.differenceCents,
+    required this.timeMs,
+    required this.remark,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      parentId.hashCode ^
+      accountId.hashCode ^
+      accountName.hashCode ^
+      amountCents.hashCode ^
+      differenceCents.hashCode ^
+      timeMs.hashCode ^
+      remark.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RefundDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          parentId == other.parentId &&
+          accountId == other.accountId &&
+          accountName == other.accountName &&
+          amountCents == other.amountCents &&
+          differenceCents == other.differenceCents &&
+          timeMs == other.timeMs &&
+          remark == other.remark;
+}
+
+/// 退款保存输入（原 App `DetailRefundModel` 的字段子集）。
+class RefundSaveInput {
+  /// 编辑目标 id（0 = 新增）
+  final PlatformInt64 editId;
+
+  /// 父账单 id（新增必填；编辑以子单记录的父单为准）
+  final PlatformInt64 parentId;
+
+  /// 退款入账账户（0 = 父单账户）
+  final PlatformInt64 accountId;
+
+  /// 退款金额（分，必须 > 0）
+  final PlatformInt64 amountCents;
+
+  /// 退款时间（毫秒 UTC）
+  final PlatformInt64 timeMs;
+
+  /// 备注（空 = 自动「退款」）
+  final String remark;
+
+  /// 退款差额（分，≥0；0 = 无；v6：生成与原单同类型的补差明细）
+  final PlatformInt64 differenceCents;
+
+  /// 本次保存时间（毫秒 UTC）
+  final PlatformInt64 nowMs;
+
+  const RefundSaveInput({
+    required this.editId,
+    required this.parentId,
+    required this.accountId,
+    required this.amountCents,
+    required this.timeMs,
+    required this.remark,
+    required this.differenceCents,
+    required this.nowMs,
+  });
+
+  static Future<RefundSaveInput> default_() =>
+      RustLib.instance.api.crateApiRefundSaveInputDefault();
+
+  @override
+  int get hashCode =>
+      editId.hashCode ^
+      parentId.hashCode ^
+      accountId.hashCode ^
+      amountCents.hashCode ^
+      timeMs.hashCode ^
+      remark.hashCode ^
+      differenceCents.hashCode ^
+      nowMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RefundSaveInput &&
+          runtimeType == other.runtimeType &&
+          editId == other.editId &&
+          parentId == other.parentId &&
+          accountId == other.accountId &&
+          amountCents == other.amountCents &&
+          timeMs == other.timeMs &&
+          remark == other.remark &&
+          differenceCents == other.differenceCents &&
+          nowMs == other.nowMs;
+}
+
 /// 报销页数据（待报销支出行 + 合计；口径同旧 ui/reimburse.rs）。
 class ReimbursePageDto {
   /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名与原币小字）
@@ -2955,6 +5525,144 @@ class ReimbursePageDto {
           totalCents == other.totalCents &&
           hasMore == other.hasMore &&
           totalCount == other.totalCount;
+}
+
+/// `.rstar` 加密备份文件（创建结果）。
+class RstarBackupDto {
+  /// 包路径
+  final String path;
+
+  /// 文件名
+  final String name;
+
+  /// 字节数
+  final PlatformInt64 sizeBytes;
+
+  /// 创建时间（调用方传入的 `now_ms`）
+  final PlatformInt64 createdMs;
+
+  /// 包内照片数
+  final PlatformInt64 photoCount;
+
+  const RstarBackupDto({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.createdMs,
+    required this.photoCount,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      name.hashCode ^
+      sizeBytes.hashCode ^
+      createdMs.hashCode ^
+      photoCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RstarBackupDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          name == other.name &&
+          sizeBytes == other.sizeBytes &&
+          createdMs == other.createdMs &&
+          photoCount == other.photoCount;
+}
+
+/// `.rstar` 恢复预检结果（不含口令/照片内容）。
+class RstarRestorePreviewDto {
+  /// 一次性票据
+  final String ticket;
+
+  /// 包文件 SHA-256
+  final String sourceDigest;
+
+  /// 包创建时间（毫秒 UTC）
+  final PlatformInt64 createdMs;
+
+  /// 包内 DB schema 版本（迁移前）
+  final PlatformInt64 schemaVersion;
+
+  /// 未删明细笔数
+  final PlatformInt64 detailCount;
+
+  /// 未删明细金额合计（分）
+  final PlatformInt64 amountSumCents;
+
+  /// 照片张数
+  final PlatformInt64 photoCount;
+
+  /// 账本数
+  final PlatformInt64 bookCount;
+
+  /// 当前账本 id（配置失效回落 1）
+  final PlatformInt64 currentBookId;
+
+  /// 目标库当前是否存在
+  final bool targetExists;
+
+  /// 目标当前未删明细数
+  final PlatformInt64 targetDetailCount;
+
+  /// 目标当前账本数
+  final PlatformInt64 targetBookCount;
+
+  /// 提示（旧 schema、无照片等）
+  final List<String> warnings;
+
+  const RstarRestorePreviewDto({
+    required this.ticket,
+    required this.sourceDigest,
+    required this.createdMs,
+    required this.schemaVersion,
+    required this.detailCount,
+    required this.amountSumCents,
+    required this.photoCount,
+    required this.bookCount,
+    required this.currentBookId,
+    required this.targetExists,
+    required this.targetDetailCount,
+    required this.targetBookCount,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^
+      sourceDigest.hashCode ^
+      createdMs.hashCode ^
+      schemaVersion.hashCode ^
+      detailCount.hashCode ^
+      amountSumCents.hashCode ^
+      photoCount.hashCode ^
+      bookCount.hashCode ^
+      currentBookId.hashCode ^
+      targetExists.hashCode ^
+      targetDetailCount.hashCode ^
+      targetBookCount.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RstarRestorePreviewDto &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          sourceDigest == other.sourceDigest &&
+          createdMs == other.createdMs &&
+          schemaVersion == other.schemaVersion &&
+          detailCount == other.detailCount &&
+          amountSumCents == other.amountSumCents &&
+          photoCount == other.photoCount &&
+          bookCount == other.bookCount &&
+          currentBookId == other.currentBookId &&
+          targetExists == other.targetExists &&
+          targetDetailCount == other.targetDetailCount &&
+          targetBookCount == other.targetBookCount &&
+          warnings == other.warnings;
 }
 
 /// 明细搜索过滤器（WP-22）。
@@ -3123,6 +5831,45 @@ class SearchPageDto {
           totalAmountCents == other.totalAmountCents;
 }
 
+/// 共享额度组（同组额度只计一次，已用按组内负余额求和）。
+class SharedLimitDto {
+  /// 组名
+  final String groupName;
+
+  /// 组额度（组内 `max_limit_cents`/`limit_cents` 最大值；分）
+  final PlatformInt64 limitCents;
+
+  /// 已用（组内负余额绝对值求和；分）
+  final PlatformInt64 usedCents;
+
+  /// 组内账户数
+  final PlatformInt64 accountCount;
+
+  const SharedLimitDto({
+    required this.groupName,
+    required this.limitCents,
+    required this.usedCents,
+    required this.accountCount,
+  });
+
+  @override
+  int get hashCode =>
+      groupName.hashCode ^
+      limitCents.hashCode ^
+      usedCents.hashCode ^
+      accountCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharedLimitDto &&
+          runtimeType == other.runtimeType &&
+          groupName == other.groupName &&
+          limitCents == other.limitCents &&
+          usedCents == other.usedCents &&
+          accountCount == other.accountCount;
+}
+
 /// 商家（含分组；v1 schema 无 address 列，`address` 恒空串）。
 class ShopDto {
   /// 商家 id
@@ -3178,6 +5925,97 @@ class ShopDto {
           name == other.name &&
           address == other.address &&
           sort == other.sort;
+}
+
+/// 商家分组（设置页与筛选器用）。
+class ShopGroupDto {
+  /// 分组 id
+  final PlatformInt64 id;
+
+  /// 所属账本 id
+  final PlatformInt64 bookId;
+
+  /// 分组名
+  final String name;
+
+  const ShopGroupDto({
+    required this.id,
+    required this.bookId,
+    required this.name,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ bookId.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShopGroupDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name;
+}
+
+/// 拆分输入：原单软删，生成 2..N 条子单，金额守恒。
+class SplitDetailInput {
+  /// 原明细 id
+  final PlatformInt64 detailId;
+
+  /// 拆分片（至少 2 片，金额合计必须等于原单）
+  final List<SplitPartInput> parts;
+
+  const SplitDetailInput({required this.detailId, required this.parts});
+
+  @override
+  int get hashCode => detailId.hashCode ^ parts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SplitDetailInput &&
+          runtimeType == other.runtimeType &&
+          detailId == other.detailId &&
+          parts == other.parts;
+}
+
+/// 拆分后的一片。
+class SplitPartInput {
+  /// 金额（分，> 0）
+  final PlatformInt64 amountCents;
+
+  /// 一级分类（0 = 沿用原单）
+  final PlatformInt64 groupId;
+
+  /// 二级分类（0 = 沿用原单）
+  final PlatformInt64 categoryId;
+
+  /// 备注（空 = 沿用原单）
+  final String remark;
+
+  const SplitPartInput({
+    required this.amountCents,
+    required this.groupId,
+    required this.categoryId,
+    required this.remark,
+  });
+
+  @override
+  int get hashCode =>
+      amountCents.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      remark.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SplitPartInput &&
+          runtimeType == other.runtimeType &&
+          amountCents == other.amountCents &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          remark == other.remark;
 }
 
 /// 标签（含所属分组；v1 schema 无 color 列，`color` 恒空串）。
@@ -3253,4 +6091,514 @@ class TagGroupDto {
           id == other.id &&
           bookId == other.bookId &&
           name == other.name;
+}
+
+/// 模板（记账表单可回填字段；不含退款/支付/报销/来源等已发生状态）。
+class TemplateDto {
+  /// 模板 id
+  final PlatformInt64 id;
+
+  /// 所属账本 id
+  final PlatformInt64 bookId;
+
+  /// 模板名
+  final String name;
+
+  /// 排序
+  final PlatformInt64 sort;
+
+  /// 账单类型（0支出/1收入/2转账/3借贷）
+  final PlatformInt64 detailType;
+
+  /// 基准币金额（分）
+  final PlatformInt64 amountCents;
+
+  /// 原币金额（分；0 = 无原币）
+  final PlatformInt64 currencyAmountCents;
+
+  /// 币种 id
+  final PlatformInt64 currencyId;
+
+  /// 汇率 ×1000
+  final PlatformInt64 currencyRateX1000;
+
+  /// 一级分类 id（0 = 无/需按二级反查）
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id（0 = 无）
+  final PlatformInt64 categoryId;
+
+  /// 账户 id（0 = 无）
+  final PlatformInt64 accountId;
+
+  /// 转账/借贷对方账户 id（0 = 无）
+  final PlatformInt64 targetAccountId;
+
+  /// 商家 id（0 = 无）
+  final PlatformInt64 shopId;
+
+  /// 商家名
+  final String shopName;
+
+  /// 备注
+  final String remark;
+
+  /// 标签 id 列表
+  final Int64List tagIds;
+
+  const TemplateDto({
+    required this.id,
+    required this.bookId,
+    required this.name,
+    required this.sort,
+    required this.detailType,
+    required this.amountCents,
+    required this.currencyAmountCents,
+    required this.currencyId,
+    required this.currencyRateX1000,
+    required this.groupId,
+    required this.categoryId,
+    required this.accountId,
+    required this.targetAccountId,
+    required this.shopId,
+    required this.shopName,
+    required this.remark,
+    required this.tagIds,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      sort.hashCode ^
+      detailType.hashCode ^
+      amountCents.hashCode ^
+      currencyAmountCents.hashCode ^
+      currencyId.hashCode ^
+      currencyRateX1000.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      accountId.hashCode ^
+      targetAccountId.hashCode ^
+      shopId.hashCode ^
+      shopName.hashCode ^
+      remark.hashCode ^
+      tagIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TemplateDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          bookId == other.bookId &&
+          name == other.name &&
+          sort == other.sort &&
+          detailType == other.detailType &&
+          amountCents == other.amountCents &&
+          currencyAmountCents == other.currencyAmountCents &&
+          currencyId == other.currencyId &&
+          currencyRateX1000 == other.currencyRateX1000 &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          accountId == other.accountId &&
+          targetAccountId == other.targetAccountId &&
+          shopId == other.shopId &&
+          shopName == other.shopName &&
+          remark == other.remark &&
+          tagIds == other.tagIds;
+}
+
+/// 模板保存输入（`edit_id > 0` 为编辑，`0` 为新建）。
+class TemplateSaveInput {
+  /// 编辑目标 id（0 = 新建）
+  final PlatformInt64 editId;
+
+  /// 所属账本
+  final PlatformInt64 bookId;
+
+  /// 模板名
+  final String name;
+
+  /// 账单类型（0支出/1收入/2转账/3借贷）
+  final PlatformInt64 detailType;
+
+  /// 基准币金额（分）
+  final PlatformInt64 amountCents;
+
+  /// 原币金额（分；0 = 无）
+  final PlatformInt64 currencyAmountCents;
+
+  /// 币种 id
+  final PlatformInt64 currencyId;
+
+  /// 汇率 ×1000
+  final PlatformInt64 currencyRateX1000;
+
+  /// 一级分类 id
+  final PlatformInt64 groupId;
+
+  /// 二级分类 id
+  final PlatformInt64 categoryId;
+
+  /// 账户 id
+  final PlatformInt64 accountId;
+
+  /// 转账/借贷对方账户 id
+  final PlatformInt64 targetAccountId;
+
+  /// 商家 id
+  final PlatformInt64 shopId;
+
+  /// 商家名
+  final String shopName;
+
+  /// 备注
+  final String remark;
+
+  /// 标签 id 列表
+  final Int64List tagIds;
+
+  const TemplateSaveInput({
+    required this.editId,
+    required this.bookId,
+    required this.name,
+    required this.detailType,
+    required this.amountCents,
+    required this.currencyAmountCents,
+    required this.currencyId,
+    required this.currencyRateX1000,
+    required this.groupId,
+    required this.categoryId,
+    required this.accountId,
+    required this.targetAccountId,
+    required this.shopId,
+    required this.shopName,
+    required this.remark,
+    required this.tagIds,
+  });
+
+  static Future<TemplateSaveInput> default_() =>
+      RustLib.instance.api.crateApiTemplateSaveInputDefault();
+
+  @override
+  int get hashCode =>
+      editId.hashCode ^
+      bookId.hashCode ^
+      name.hashCode ^
+      detailType.hashCode ^
+      amountCents.hashCode ^
+      currencyAmountCents.hashCode ^
+      currencyId.hashCode ^
+      currencyRateX1000.hashCode ^
+      groupId.hashCode ^
+      categoryId.hashCode ^
+      accountId.hashCode ^
+      targetAccountId.hashCode ^
+      shopId.hashCode ^
+      shopName.hashCode ^
+      remark.hashCode ^
+      tagIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TemplateSaveInput &&
+          runtimeType == other.runtimeType &&
+          editId == other.editId &&
+          bookId == other.bookId &&
+          name == other.name &&
+          detailType == other.detailType &&
+          amountCents == other.amountCents &&
+          currencyAmountCents == other.currencyAmountCents &&
+          currencyId == other.currencyId &&
+          currencyRateX1000 == other.currencyRateX1000 &&
+          groupId == other.groupId &&
+          categoryId == other.categoryId &&
+          accountId == other.accountId &&
+          targetAccountId == other.targetAccountId &&
+          shopId == other.shopId &&
+          shopName == other.shopName &&
+          remark == other.remark &&
+          tagIds == other.tagIds;
+}
+
+/// 来源账本预览（只含结构/计数）。
+class XxjzBookDto {
+  /// 源账本 id
+  final PlatformInt64 id;
+
+  /// 账本名
+  final String name;
+
+  /// 源标记：隐藏
+  final bool hidden;
+
+  /// 源标记：已删除（保留数据，不可选为活动本）
+  final bool deleted;
+
+  /// 明细条数（含软删）
+  final PlatformInt64 detailCount;
+
+  /// 明细金额合计（分）
+  final PlatformInt64 amountSumCents;
+
+  /// 最早发生时间（毫秒；0 = 无）
+  final PlatformInt64 minTimeMs;
+
+  /// 最晚发生时间（毫秒；0 = 无）
+  final PlatformInt64 maxTimeMs;
+
+  const XxjzBookDto({
+    required this.id,
+    required this.name,
+    required this.hidden,
+    required this.deleted,
+    required this.detailCount,
+    required this.amountSumCents,
+    required this.minTimeMs,
+    required this.maxTimeMs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      hidden.hashCode ^
+      deleted.hashCode ^
+      detailCount.hashCode ^
+      amountSumCents.hashCode ^
+      minTimeMs.hashCode ^
+      maxTimeMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XxjzBookDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          hidden == other.hidden &&
+          deleted == other.deleted &&
+          detailCount == other.detailCount &&
+          amountSumCents == other.amountSumCents &&
+          minTimeMs == other.minTimeMs &&
+          maxTimeMs == other.maxTimeMs;
+}
+
+/// 导入提交结果。
+class XxjzCommitDto {
+  /// 导入后明细条数（含软删）
+  final PlatformInt64 detailCount;
+
+  /// 导入后明细金额合计（分）
+  final PlatformInt64 amountSumCents;
+
+  /// 导入后账本数
+  final PlatformInt64 bookCount;
+
+  /// 硬对账检查项数
+  final PlatformInt64 reconciliationChecks;
+
+  /// 是否替换了既有库（false = 首次安装）
+  final bool replaced;
+
+  /// 已存在且未变化，本次未重复写入
+  final bool alreadyImported;
+
+  /// 替换前安全副本路径（空串 = 无；仅本地展示，不进日志）
+  final String safetyCopy;
+
+  /// 已写入幂等回执
+  final bool receiptWritten;
+
+  /// 提示
+  final List<String> warnings;
+
+  const XxjzCommitDto({
+    required this.detailCount,
+    required this.amountSumCents,
+    required this.bookCount,
+    required this.reconciliationChecks,
+    required this.replaced,
+    required this.alreadyImported,
+    required this.safetyCopy,
+    required this.receiptWritten,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      detailCount.hashCode ^
+      amountSumCents.hashCode ^
+      bookCount.hashCode ^
+      reconciliationChecks.hashCode ^
+      replaced.hashCode ^
+      alreadyImported.hashCode ^
+      safetyCopy.hashCode ^
+      receiptWritten.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XxjzCommitDto &&
+          runtimeType == other.runtimeType &&
+          detailCount == other.detailCount &&
+          amountSumCents == other.amountSumCents &&
+          bookCount == other.bookCount &&
+          reconciliationChecks == other.reconciliationChecks &&
+          replaced == other.replaced &&
+          alreadyImported == other.alreadyImported &&
+          safetyCopy == other.safetyCopy &&
+          receiptWritten == other.receiptWritten &&
+          warnings == other.warnings;
+}
+
+/// 导入预检结果（不含口令；`ticket` 是一次性凭证）。
+class XxjzPreviewDto {
+  /// 一次性票据
+  final String ticket;
+
+  /// 来源文件名（仅展示）
+  final String sourceName;
+
+  /// 来源归档字节数
+  final PlatformInt64 sourceBytes;
+
+  /// 包内数据库条目名（受控名）
+  final String sourceEntry;
+
+  /// 来源数据库 SHA-256（前 16 位展示用；完整值仅供诊断）
+  final String sourceDigest;
+
+  /// 全部来源账本
+  final List<XxjzBookDto> books;
+
+  /// 导入后活动本（0 = 未选定）
+  final PlatformInt64 selectedBookId;
+
+  /// 来源明细条数（含软删）
+  final PlatformInt64 totalDetails;
+
+  /// 来源明细金额合计（分）
+  final PlatformInt64 amountSumCents;
+
+  /// 软删明细条数
+  final PlatformInt64 deletedDetails;
+
+  /// 负掩码修复的明细条数
+  final PlatformInt64 repairedMaskRows;
+
+  /// 未支持的明细条数（不导入）
+  final PlatformInt64 unsupportedDetailRows;
+
+  /// 空来源（不覆盖）
+  final bool emptySource;
+
+  /// 该来源已导入且目标未变化
+  final bool alreadyImported;
+
+  /// 阻断项（非空不可导入）
+  final List<String> blockers;
+
+  /// 提示项
+  final List<String> warnings;
+
+  /// 目标库是否存在
+  final bool targetExists;
+
+  /// 目标账本数
+  final PlatformInt64 targetBooks;
+
+  /// 目标明细数
+  final PlatformInt64 targetDetails;
+
+  /// 目标明细金额合计（分）
+  final PlatformInt64 targetAmountSumCents;
+
+  /// 目标配置项数
+  final PlatformInt64 targetConfigs;
+
+  /// 目标账户数
+  final PlatformInt64 targetAccounts;
+
+  const XxjzPreviewDto({
+    required this.ticket,
+    required this.sourceName,
+    required this.sourceBytes,
+    required this.sourceEntry,
+    required this.sourceDigest,
+    required this.books,
+    required this.selectedBookId,
+    required this.totalDetails,
+    required this.amountSumCents,
+    required this.deletedDetails,
+    required this.repairedMaskRows,
+    required this.unsupportedDetailRows,
+    required this.emptySource,
+    required this.alreadyImported,
+    required this.blockers,
+    required this.warnings,
+    required this.targetExists,
+    required this.targetBooks,
+    required this.targetDetails,
+    required this.targetAmountSumCents,
+    required this.targetConfigs,
+    required this.targetAccounts,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^
+      sourceName.hashCode ^
+      sourceBytes.hashCode ^
+      sourceEntry.hashCode ^
+      sourceDigest.hashCode ^
+      books.hashCode ^
+      selectedBookId.hashCode ^
+      totalDetails.hashCode ^
+      amountSumCents.hashCode ^
+      deletedDetails.hashCode ^
+      repairedMaskRows.hashCode ^
+      unsupportedDetailRows.hashCode ^
+      emptySource.hashCode ^
+      alreadyImported.hashCode ^
+      blockers.hashCode ^
+      warnings.hashCode ^
+      targetExists.hashCode ^
+      targetBooks.hashCode ^
+      targetDetails.hashCode ^
+      targetAmountSumCents.hashCode ^
+      targetConfigs.hashCode ^
+      targetAccounts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XxjzPreviewDto &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          sourceName == other.sourceName &&
+          sourceBytes == other.sourceBytes &&
+          sourceEntry == other.sourceEntry &&
+          sourceDigest == other.sourceDigest &&
+          books == other.books &&
+          selectedBookId == other.selectedBookId &&
+          totalDetails == other.totalDetails &&
+          amountSumCents == other.amountSumCents &&
+          deletedDetails == other.deletedDetails &&
+          repairedMaskRows == other.repairedMaskRows &&
+          unsupportedDetailRows == other.unsupportedDetailRows &&
+          emptySource == other.emptySource &&
+          alreadyImported == other.alreadyImported &&
+          blockers == other.blockers &&
+          warnings == other.warnings &&
+          targetExists == other.targetExists &&
+          targetBooks == other.targetBooks &&
+          targetDetails == other.targetDetails &&
+          targetAmountSumCents == other.targetAmountSumCents &&
+          targetConfigs == other.targetConfigs &&
+          targetAccounts == other.targetAccounts;
 }

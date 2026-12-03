@@ -31,6 +31,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountRowDto dco_decode_account_row_dto(dynamic raw);
 
   @protected
+  AccountSaveInput dco_decode_account_save_input(dynamic raw);
+
+  @protected
   AccountsPageDto dco_decode_accounts_page_dto(dynamic raw);
 
   @protected
@@ -49,28 +52,105 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BackupFileDto dco_decode_backup_file_dto(dynamic raw);
 
   @protected
+  BatchUpdateInput dco_decode_batch_update_input(dynamic raw);
+
+  @protected
   BookDto dco_decode_book_dto(dynamic raw);
+
+  @protected
+  BookTransferInput dco_decode_book_transfer_input(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AccountSaveInput dco_decode_box_autoadd_account_save_input(dynamic raw);
+
+  @protected
+  BatchUpdateInput dco_decode_box_autoadd_batch_update_input(dynamic raw);
+
+  @protected
+  BookTransferInput dco_decode_box_autoadd_book_transfer_input(dynamic raw);
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  BudgetGroupSaveInput dco_decode_box_autoadd_budget_group_save_input(
+    dynamic raw,
+  );
+
+  @protected
+  BudgetItemSaveInput dco_decode_box_autoadd_budget_item_save_input(
+    dynamic raw,
+  );
+
+  @protected
+  ComboSaveInput dco_decode_box_autoadd_combo_save_input(dynamic raw);
+
+  @protected
+  CreditFeeDto dco_decode_box_autoadd_credit_fee_dto(dynamic raw);
+
+  @protected
+  CsvColumnMappingDto dco_decode_box_autoadd_csv_column_mapping_dto(
+    dynamic raw,
+  );
+
+  @protected
+  CurrencySaveInput dco_decode_box_autoadd_currency_save_input(dynamic raw);
+
+  @protected
+  CycleSaveInput dco_decode_box_autoadd_cycle_save_input(dynamic raw);
 
   @protected
   DetailSaveInput dco_decode_box_autoadd_detail_save_input(dynamic raw);
 
   @protected
+  FamilyCycleInput dco_decode_box_autoadd_family_cycle_input(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  InstallmentPlanInput dco_decode_box_autoadd_installment_plan_input(
+    dynamic raw,
+  );
+
+  @protected
+  MergeDetailsInput dco_decode_box_autoadd_merge_details_input(dynamic raw);
+
+  @protected
+  RefundSaveInput dco_decode_box_autoadd_refund_save_input(dynamic raw);
 
   @protected
   SearchFilterDto dco_decode_box_autoadd_search_filter_dto(dynamic raw);
 
   @protected
+  SplitDetailInput dco_decode_box_autoadd_split_detail_input(dynamic raw);
+
+  @protected
+  TemplateSaveInput dco_decode_box_autoadd_template_save_input(dynamic raw);
+
+  @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
 
   @protected
+  BudgetGroupDto dco_decode_budget_group_dto(dynamic raw);
+
+  @protected
+  BudgetGroupSaveInput dco_decode_budget_group_save_input(dynamic raw);
+
+  @protected
+  BudgetItemDto dco_decode_budget_item_dto(dynamic raw);
+
+  @protected
+  BudgetItemSaveInput dco_decode_budget_item_save_input(dynamic raw);
+
+  @protected
   BudgetRowDto dco_decode_budget_row_dto(dynamic raw);
+
+  @protected
+  BudgetStatsDto dco_decode_budget_stats_dto(dynamic raw);
 
   @protected
   BudgetsPageDto dco_decode_budgets_page_dto(dynamic raw);
@@ -85,13 +165,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CategoryGroupTreeDto dco_decode_category_group_tree_dto(dynamic raw);
 
   @protected
+  CategoryStyleDto dco_decode_category_style_dto(dynamic raw);
+
+  @protected
   ChartCategoryDto dco_decode_chart_category_dto(dynamic raw);
 
   @protected
   ChartDto dco_decode_chart_dto(dynamic raw);
 
   @protected
+  ComboPartInput dco_decode_combo_part_input(dynamic raw);
+
+  @protected
+  ComboSaveInput dco_decode_combo_save_input(dynamic raw);
+
+  @protected
+  CreditFeeDto dco_decode_credit_fee_dto(dynamic raw);
+
+  @protected
+  CreditFeeProgressDto dco_decode_credit_fee_progress_dto(dynamic raw);
+
+  @protected
+  CsvColumnMappingDto dco_decode_csv_column_mapping_dto(dynamic raw);
+
+  @protected
+  CsvColumnsDto dco_decode_csv_columns_dto(dynamic raw);
+
+  @protected
   CsvExportDto dco_decode_csv_export_dto(dynamic raw);
+
+  @protected
+  CsvRowIssueDto dco_decode_csv_row_issue_dto(dynamic raw);
 
   @protected
   CurrencyAmountDto dco_decode_currency_amount_dto(dynamic raw);
@@ -100,10 +204,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CurrencyDto dco_decode_currency_dto(dynamic raw);
 
   @protected
+  CurrencySaveInput dco_decode_currency_save_input(dynamic raw);
+
+  @protected
   CycleRowDto dco_decode_cycle_row_dto(dynamic raw);
 
   @protected
   CycleRunReportDto dco_decode_cycle_run_report_dto(dynamic raw);
+
+  @protected
+  CycleSaveInput dco_decode_cycle_save_input(dynamic raw);
 
   @protected
   CycleScheduleDto dco_decode_cycle_schedule_dto(dynamic raw);
@@ -118,7 +228,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DetailDto dco_decode_detail_dto(dynamic raw);
 
   @protected
+  DetailLinkDto dco_decode_detail_link_dto(dynamic raw);
+
+  @protected
   DetailSaveInput dco_decode_detail_save_input(dynamic raw);
+
+  @protected
+  ExportFileDto dco_decode_export_file_dto(dynamic raw);
+
+  @protected
+  FamilyCycleInput dco_decode_family_cycle_input(dynamic raw);
 
   @protected
   HomeSummary dco_decode_home_summary(dynamic raw);
@@ -127,7 +246,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  ImportBatchDto dco_decode_import_batch_dto(dynamic raw);
+
+  @protected
   ImportReportDto dco_decode_import_report_dto(dynamic raw);
+
+  @protected
+  InstallmentPlanInput dco_decode_installment_plan_input(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -151,6 +276,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BookDto> dco_decode_list_book_dto(dynamic raw);
 
   @protected
+  List<BudgetGroupDto> dco_decode_list_budget_group_dto(dynamic raw);
+
+  @protected
+  List<BudgetItemDto> dco_decode_list_budget_item_dto(dynamic raw);
+
+  @protected
   List<BudgetRowDto> dco_decode_list_budget_row_dto(dynamic raw);
 
   @protected
@@ -165,7 +296,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<CategoryStyleDto> dco_decode_list_category_style_dto(dynamic raw);
+
+  @protected
   List<ChartCategoryDto> dco_decode_list_chart_category_dto(dynamic raw);
+
+  @protected
+  List<ComboPartInput> dco_decode_list_combo_part_input(dynamic raw);
+
+  @protected
+  List<CsvRowIssueDto> dco_decode_list_csv_row_issue_dto(dynamic raw);
 
   @protected
   List<CurrencyDto> dco_decode_list_currency_dto(dynamic raw);
@@ -183,6 +323,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DetailDto> dco_decode_list_detail_dto(dynamic raw);
 
   @protected
+  List<DetailLinkDto> dco_decode_list_detail_link_dto(dynamic raw);
+
+  @protected
+  List<ImportBatchDto> dco_decode_list_import_batch_dto(dynamic raw);
+
+  @protected
   List<MemberDto> dco_decode_list_member_dto(dynamic raw);
 
   @protected
@@ -198,7 +344,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecycleRowDto> dco_decode_list_recycle_row_dto(dynamic raw);
 
   @protected
+  List<RefundDto> dco_decode_list_refund_dto(dynamic raw);
+
+  @protected
+  List<SharedLimitDto> dco_decode_list_shared_limit_dto(dynamic raw);
+
+  @protected
   List<ShopDto> dco_decode_list_shop_dto(dynamic raw);
+
+  @protected
+  List<ShopGroupDto> dco_decode_list_shop_group_dto(dynamic raw);
+
+  @protected
+  List<SplitPartInput> dco_decode_list_split_part_input(dynamic raw);
 
   @protected
   List<TagDto> dco_decode_list_tag_dto(dynamic raw);
@@ -207,16 +365,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TagGroupDto> dco_decode_list_tag_group_dto(dynamic raw);
 
   @protected
+  List<TemplateDto> dco_decode_list_template_dto(dynamic raw);
+
+  @protected
+  List<XxjzBookDto> dco_decode_list_xxjz_book_dto(dynamic raw);
+
+  @protected
   MemberDto dco_decode_member_dto(dynamic raw);
 
   @protected
   MemberShareDto dco_decode_member_share_dto(dynamic raw);
 
   @protected
+  MergeDetailsInput dco_decode_merge_details_input(dynamic raw);
+
+  @protected
   MonthDetailDto dco_decode_month_detail_dto(dynamic raw);
 
   @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CreditFeeDto? dco_decode_opt_box_autoadd_credit_fee_dto(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -228,6 +401,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
 
   @protected
+  PhotoZipDto dco_decode_photo_zip_dto(dynamic raw);
+
+  @protected
   (PlatformInt64, PlatformInt64) dco_decode_record_i_64_i_64(dynamic raw);
 
   @protected
@@ -237,7 +413,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecycleRowDto dco_decode_recycle_row_dto(dynamic raw);
 
   @protected
+  RefundDto dco_decode_refund_dto(dynamic raw);
+
+  @protected
+  RefundSaveInput dco_decode_refund_save_input(dynamic raw);
+
+  @protected
   ReimbursePageDto dco_decode_reimburse_page_dto(dynamic raw);
+
+  @protected
+  RstarBackupDto dco_decode_rstar_backup_dto(dynamic raw);
+
+  @protected
+  RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw);
 
   @protected
   SearchFilterDto dco_decode_search_filter_dto(dynamic raw);
@@ -246,7 +434,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchPageDto dco_decode_search_page_dto(dynamic raw);
 
   @protected
+  SharedLimitDto dco_decode_shared_limit_dto(dynamic raw);
+
+  @protected
   ShopDto dco_decode_shop_dto(dynamic raw);
+
+  @protected
+  ShopGroupDto dco_decode_shop_group_dto(dynamic raw);
+
+  @protected
+  SplitDetailInput dco_decode_split_detail_input(dynamic raw);
+
+  @protected
+  SplitPartInput dco_decode_split_part_input(dynamic raw);
 
   @protected
   TagDto dco_decode_tag_dto(dynamic raw);
@@ -255,10 +455,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TagGroupDto dco_decode_tag_group_dto(dynamic raw);
 
   @protected
+  TemplateDto dco_decode_template_dto(dynamic raw);
+
+  @protected
+  TemplateSaveInput dco_decode_template_save_input(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  XxjzBookDto dco_decode_xxjz_book_dto(dynamic raw);
+
+  @protected
+  XxjzCommitDto dco_decode_xxjz_commit_dto(dynamic raw);
+
+  @protected
+  XxjzPreviewDto dco_decode_xxjz_preview_dto(dynamic raw);
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -268,6 +483,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AccountRowDto sse_decode_account_row_dto(SseDeserializer deserializer);
+
+  @protected
+  AccountSaveInput sse_decode_account_save_input(SseDeserializer deserializer);
 
   @protected
   AccountsPageDto sse_decode_accounts_page_dto(SseDeserializer deserializer);
@@ -288,13 +506,71 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BackupFileDto sse_decode_backup_file_dto(SseDeserializer deserializer);
 
   @protected
+  BatchUpdateInput sse_decode_batch_update_input(SseDeserializer deserializer);
+
+  @protected
   BookDto sse_decode_book_dto(SseDeserializer deserializer);
+
+  @protected
+  BookTransferInput sse_decode_book_transfer_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  AccountSaveInput sse_decode_box_autoadd_account_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BatchUpdateInput sse_decode_box_autoadd_batch_update_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BookTransferInput sse_decode_box_autoadd_book_transfer_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  BudgetGroupSaveInput sse_decode_box_autoadd_budget_group_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BudgetItemSaveInput sse_decode_box_autoadd_budget_item_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ComboSaveInput sse_decode_box_autoadd_combo_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CreditFeeDto sse_decode_box_autoadd_credit_fee_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CsvColumnMappingDto sse_decode_box_autoadd_csv_column_mapping_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CurrencySaveInput sse_decode_box_autoadd_currency_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CycleSaveInput sse_decode_box_autoadd_cycle_save_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DetailSaveInput sse_decode_box_autoadd_detail_save_input(
@@ -302,7 +578,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FamilyCycleInput sse_decode_box_autoadd_family_cycle_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  InstallmentPlanInput sse_decode_box_autoadd_installment_plan_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MergeDetailsInput sse_decode_box_autoadd_merge_details_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RefundSaveInput sse_decode_box_autoadd_refund_save_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SearchFilterDto sse_decode_box_autoadd_search_filter_dto(
@@ -310,10 +606,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SplitDetailInput sse_decode_box_autoadd_split_detail_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TemplateSaveInput sse_decode_box_autoadd_template_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
 
   @protected
+  BudgetGroupDto sse_decode_budget_group_dto(SseDeserializer deserializer);
+
+  @protected
+  BudgetGroupSaveInput sse_decode_budget_group_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BudgetItemDto sse_decode_budget_item_dto(SseDeserializer deserializer);
+
+  @protected
+  BudgetItemSaveInput sse_decode_budget_item_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BudgetRowDto sse_decode_budget_row_dto(SseDeserializer deserializer);
+
+  @protected
+  BudgetStatsDto sse_decode_budget_stats_dto(SseDeserializer deserializer);
 
   @protected
   BudgetsPageDto sse_decode_budgets_page_dto(SseDeserializer deserializer);
@@ -330,13 +655,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CategoryStyleDto sse_decode_category_style_dto(SseDeserializer deserializer);
+
+  @protected
   ChartCategoryDto sse_decode_chart_category_dto(SseDeserializer deserializer);
 
   @protected
   ChartDto sse_decode_chart_dto(SseDeserializer deserializer);
 
   @protected
+  ComboPartInput sse_decode_combo_part_input(SseDeserializer deserializer);
+
+  @protected
+  ComboSaveInput sse_decode_combo_save_input(SseDeserializer deserializer);
+
+  @protected
+  CreditFeeDto sse_decode_credit_fee_dto(SseDeserializer deserializer);
+
+  @protected
+  CreditFeeProgressDto sse_decode_credit_fee_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CsvColumnMappingDto sse_decode_csv_column_mapping_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CsvColumnsDto sse_decode_csv_columns_dto(SseDeserializer deserializer);
+
+  @protected
   CsvExportDto sse_decode_csv_export_dto(SseDeserializer deserializer);
+
+  @protected
+  CsvRowIssueDto sse_decode_csv_row_issue_dto(SseDeserializer deserializer);
 
   @protected
   CurrencyAmountDto sse_decode_currency_amount_dto(
@@ -347,12 +700,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CurrencyDto sse_decode_currency_dto(SseDeserializer deserializer);
 
   @protected
+  CurrencySaveInput sse_decode_currency_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CycleRowDto sse_decode_cycle_row_dto(SseDeserializer deserializer);
 
   @protected
   CycleRunReportDto sse_decode_cycle_run_report_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CycleSaveInput sse_decode_cycle_save_input(SseDeserializer deserializer);
 
   @protected
   CycleScheduleDto sse_decode_cycle_schedule_dto(SseDeserializer deserializer);
@@ -367,7 +728,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DetailDto sse_decode_detail_dto(SseDeserializer deserializer);
 
   @protected
+  DetailLinkDto sse_decode_detail_link_dto(SseDeserializer deserializer);
+
+  @protected
   DetailSaveInput sse_decode_detail_save_input(SseDeserializer deserializer);
+
+  @protected
+  ExportFileDto sse_decode_export_file_dto(SseDeserializer deserializer);
+
+  @protected
+  FamilyCycleInput sse_decode_family_cycle_input(SseDeserializer deserializer);
 
   @protected
   HomeSummary sse_decode_home_summary(SseDeserializer deserializer);
@@ -376,7 +746,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  ImportBatchDto sse_decode_import_batch_dto(SseDeserializer deserializer);
+
+  @protected
   ImportReportDto sse_decode_import_report_dto(SseDeserializer deserializer);
+
+  @protected
+  InstallmentPlanInput sse_decode_installment_plan_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -406,6 +784,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BookDto> sse_decode_list_book_dto(SseDeserializer deserializer);
 
   @protected
+  List<BudgetGroupDto> sse_decode_list_budget_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BudgetItemDto> sse_decode_list_budget_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BudgetRowDto> sse_decode_list_budget_row_dto(
     SseDeserializer deserializer,
   );
@@ -424,7 +812,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<CategoryStyleDto> sse_decode_list_category_style_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChartCategoryDto> sse_decode_list_chart_category_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ComboPartInput> sse_decode_list_combo_part_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CsvRowIssueDto> sse_decode_list_csv_row_issue_dto(
     SseDeserializer deserializer,
   );
 
@@ -446,6 +849,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DetailDto> sse_decode_list_detail_dto(SseDeserializer deserializer);
 
   @protected
+  List<DetailLinkDto> sse_decode_list_detail_link_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportBatchDto> sse_decode_list_import_batch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MemberDto> sse_decode_list_member_dto(SseDeserializer deserializer);
 
   @protected
@@ -465,7 +878,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RefundDto> sse_decode_list_refund_dto(SseDeserializer deserializer);
+
+  @protected
+  List<SharedLimitDto> sse_decode_list_shared_limit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ShopDto> sse_decode_list_shop_dto(SseDeserializer deserializer);
+
+  @protected
+  List<ShopGroupDto> sse_decode_list_shop_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SplitPartInput> sse_decode_list_split_part_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TagDto> sse_decode_list_tag_dto(SseDeserializer deserializer);
@@ -474,16 +905,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TagGroupDto> sse_decode_list_tag_group_dto(SseDeserializer deserializer);
 
   @protected
+  List<TemplateDto> sse_decode_list_template_dto(SseDeserializer deserializer);
+
+  @protected
+  List<XxjzBookDto> sse_decode_list_xxjz_book_dto(SseDeserializer deserializer);
+
+  @protected
   MemberDto sse_decode_member_dto(SseDeserializer deserializer);
 
   @protected
   MemberShareDto sse_decode_member_share_dto(SseDeserializer deserializer);
 
   @protected
+  MergeDetailsInput sse_decode_merge_details_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MonthDetailDto sse_decode_month_detail_dto(SseDeserializer deserializer);
 
   @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CreditFeeDto? sse_decode_opt_box_autoadd_credit_fee_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -497,6 +947,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
+  PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer);
+
+  @protected
   (PlatformInt64, PlatformInt64) sse_decode_record_i_64_i_64(
     SseDeserializer deserializer,
   );
@@ -508,7 +961,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecycleRowDto sse_decode_recycle_row_dto(SseDeserializer deserializer);
 
   @protected
+  RefundDto sse_decode_refund_dto(SseDeserializer deserializer);
+
+  @protected
+  RefundSaveInput sse_decode_refund_save_input(SseDeserializer deserializer);
+
+  @protected
   ReimbursePageDto sse_decode_reimburse_page_dto(SseDeserializer deserializer);
+
+  @protected
+  RstarBackupDto sse_decode_rstar_backup_dto(SseDeserializer deserializer);
+
+  @protected
+  RstarRestorePreviewDto sse_decode_rstar_restore_preview_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SearchFilterDto sse_decode_search_filter_dto(SseDeserializer deserializer);
@@ -517,7 +984,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchPageDto sse_decode_search_page_dto(SseDeserializer deserializer);
 
   @protected
+  SharedLimitDto sse_decode_shared_limit_dto(SseDeserializer deserializer);
+
+  @protected
   ShopDto sse_decode_shop_dto(SseDeserializer deserializer);
+
+  @protected
+  ShopGroupDto sse_decode_shop_group_dto(SseDeserializer deserializer);
+
+  @protected
+  SplitDetailInput sse_decode_split_detail_input(SseDeserializer deserializer);
+
+  @protected
+  SplitPartInput sse_decode_split_part_input(SseDeserializer deserializer);
 
   @protected
   TagDto sse_decode_tag_dto(SseDeserializer deserializer);
@@ -526,10 +1005,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TagGroupDto sse_decode_tag_group_dto(SseDeserializer deserializer);
 
   @protected
+  TemplateDto sse_decode_template_dto(SseDeserializer deserializer);
+
+  @protected
+  TemplateSaveInput sse_decode_template_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  XxjzBookDto sse_decode_xxjz_book_dto(SseDeserializer deserializer);
+
+  @protected
+  XxjzCommitDto sse_decode_xxjz_commit_dto(SseDeserializer deserializer);
+
+  @protected
+  XxjzPreviewDto sse_decode_xxjz_preview_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -542,6 +1038,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_account_row_dto(AccountRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_save_input(
+    AccountSaveInput self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_accounts_page_dto(
@@ -568,17 +1070,95 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_backup_file_dto(BackupFileDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_batch_update_input(
+    BatchUpdateInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_book_dto(BookDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_book_transfer_input(
+    BookTransferInput self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_account_save_input(
+    AccountSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_batch_update_input(
+    BatchUpdateInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_book_transfer_input(
+    BookTransferInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_budget_group_save_input(
+    BudgetGroupSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_budget_item_save_input(
+    BudgetItemSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_combo_save_input(
+    ComboSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_credit_fee_dto(
+    CreditFeeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_csv_column_mapping_dto(
+    CsvColumnMappingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_currency_save_input(
+    CurrencySaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_cycle_save_input(
+    CycleSaveInput self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_detail_save_input(
     DetailSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_family_cycle_input(
+    FamilyCycleInput self,
     SseSerializer serializer,
   );
 
@@ -589,8 +1169,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_installment_plan_input(
+    InstallmentPlanInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_merge_details_input(
+    MergeDetailsInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_refund_save_input(
+    RefundSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_search_filter_dto(
     SearchFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_split_detail_input(
+    SplitDetailInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_template_save_input(
+    TemplateSaveInput self,
     SseSerializer serializer,
   );
 
@@ -598,7 +1208,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
 
   @protected
+  void sse_encode_budget_group_dto(
+    BudgetGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_budget_group_save_input(
+    BudgetGroupSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_budget_item_dto(BudgetItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_budget_item_save_input(
+    BudgetItemSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_budget_row_dto(BudgetRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_budget_stats_dto(
+    BudgetStatsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_budgets_page_dto(
@@ -622,6 +1259,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_category_style_dto(
+    CategoryStyleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_chart_category_dto(
     ChartCategoryDto self,
     SseSerializer serializer,
@@ -631,7 +1274,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chart_dto(ChartDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_combo_part_input(
+    ComboPartInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_combo_save_input(
+    ComboSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_credit_fee_dto(CreditFeeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_credit_fee_progress_dto(
+    CreditFeeProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_csv_column_mapping_dto(
+    CsvColumnMappingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_csv_columns_dto(CsvColumnsDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_csv_export_dto(CsvExportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_csv_row_issue_dto(
+    CsvRowIssueDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_currency_amount_dto(
@@ -643,11 +1322,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_currency_dto(CurrencyDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_currency_save_input(
+    CurrencySaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_cycle_row_dto(CycleRowDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_cycle_run_report_dto(
     CycleRunReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cycle_save_input(
+    CycleSaveInput self,
     SseSerializer serializer,
   );
 
@@ -667,8 +1358,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_detail_dto(DetailDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_detail_link_dto(DetailLinkDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_detail_save_input(
     DetailSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_file_dto(ExportFileDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_family_cycle_input(
+    FamilyCycleInput self,
     SseSerializer serializer,
   );
 
@@ -679,8 +1382,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_import_batch_dto(
+    ImportBatchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_report_dto(
     ImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_installment_plan_input(
+    InstallmentPlanInput self,
     SseSerializer serializer,
   );
 
@@ -721,6 +1436,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_book_dto(List<BookDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_budget_group_dto(
+    List<BudgetGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_budget_item_dto(
+    List<BudgetItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_budget_row_dto(
     List<BudgetRowDto> self,
     SseSerializer serializer,
@@ -745,8 +1472,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_category_style_dto(
+    List<CategoryStyleDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_chart_category_dto(
     List<ChartCategoryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_combo_part_input(
+    List<ComboPartInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_csv_row_issue_dto(
+    List<CsvRowIssueDto> self,
     SseSerializer serializer,
   );
 
@@ -781,6 +1526,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_detail_link_dto(
+    List<DetailLinkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_batch_dto(
+    List<ImportBatchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_member_dto(
     List<MemberDto> self,
     SseSerializer serializer,
@@ -811,7 +1568,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_refund_dto(
+    List<RefundDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_shared_limit_dto(
+    List<SharedLimitDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_shop_dto(List<ShopDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_shop_group_dto(
+    List<ShopGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_split_part_input(
+    List<SplitPartInput> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_tag_dto(List<TagDto> self, SseSerializer serializer);
@@ -819,6 +1600,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_tag_group_dto(
     List<TagGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_template_dto(
+    List<TemplateDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_xxjz_book_dto(
+    List<XxjzBookDto> self,
     SseSerializer serializer,
   );
 
@@ -832,13 +1625,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_merge_details_input(
+    MergeDetailsInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_month_detail_dto(
     MonthDetailDto self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_credit_fee_dto(
+    CreditFeeDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(
@@ -859,6 +1667,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_record_i_64_i_64(
     (PlatformInt64, PlatformInt64) self,
     SseSerializer serializer,
@@ -871,8 +1682,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_recycle_row_dto(RecycleRowDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_refund_dto(RefundDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_refund_save_input(
+    RefundSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_reimburse_page_dto(
     ReimbursePageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_backup_dto(
+    RstarBackupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_restore_preview_dto(
+    RstarRestorePreviewDto self,
     SseSerializer serializer,
   );
 
@@ -886,7 +1718,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_search_page_dto(SearchPageDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_shared_limit_dto(
+    SharedLimitDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_shop_dto(ShopDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shop_group_dto(ShopGroupDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_split_detail_input(
+    SplitDetailInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_split_part_input(
+    SplitPartInput self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_tag_dto(TagDto self, SseSerializer serializer);
@@ -895,10 +1748,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_tag_group_dto(TagGroupDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_template_dto(TemplateDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_template_save_input(
+    TemplateSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_xxjz_book_dto(XxjzBookDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_xxjz_commit_dto(XxjzCommitDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_xxjz_preview_dto(
+    XxjzPreviewDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);

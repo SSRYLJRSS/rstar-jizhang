@@ -76,7 +76,9 @@ pub fn parse(input: PageInput<'_>) -> ParseOutcome {
         return unknown();
     }
     match input.package {
-        alipay::PKG_ALIPAY => parse_alipay(input),
+        // 网商银行与支付宝共用详情页规则（alipay::is_detail_page 的 b1「网商银行·账单详情」）；
+        // 旧实现只在监听名单里，解析永远不命中（RP-35 审计）。
+        alipay::PKG_ALIPAY | alipay::PKG_MYBANK => parse_alipay(input),
         wechat::PKG_WECHAT => parse_wechat(input),
         _ => {
             if others::is_other_package(input.package) {
@@ -172,6 +174,25 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
 }
 
 /// 由识别结果构建草稿（金额/方向 + 分类关键词映射）。
+/// 账单详情页的收支方向推断。
+///
+/// 原版账单详情默认 detailType=0（支出），只有类型/备注文本命中转账或收入关键词才换向
+/// （docs/research/app-autoparser.md §5/§6 的匹配顺序：转账/借贷 → 收入 → 支出）。
+/// 旧实现把 BillDetail 一律当转账，导致「点开账单看一眼」就弹转账草稿/跳过通知。
+fn detail_kind(texts: &[String]) -> BillKind {
+    const TRANSFER: &[&str] = &["转账", "还款", "提现", "转出", "转入"];
+    const INCOME: &[&str] = &[
+        "退款", "收款", "收入", "入账", "返款", "退回", "收益", "利息",
+    ];
+    if texts.iter().any(|t| TRANSFER.iter().any(|k| t.contains(k))) {
+        return BillKind::Transfer;
+    }
+    if texts.iter().any(|t| INCOME.iter().any(|k| t.contains(k))) {
+        return BillKind::Income;
+    }
+    BillKind::Expense
+}
+
 fn build_outcome(
     input: PageInput<'_>,
     page: PageKind,
@@ -200,7 +221,8 @@ fn build_outcome(
     let kind = match page {
         PageKind::PaySuccess => BillKind::Expense,
         PageKind::ReceiveSuccess => BillKind::Income,
-        PageKind::TransferSuccess | PageKind::BillDetail => BillKind::Transfer,
+        PageKind::TransferSuccess => BillKind::Transfer,
+        PageKind::BillDetail => detail_kind(input.texts),
         PageKind::Unknown => return unknown(),
     };
     // 商户/对方：取金额前的首个非关键词节点（简化实现；深度解析 WP-03b 补）
@@ -338,6 +360,43 @@ mod tests {
         assert!(d.note.contains("汉堡王") || d.note.is_empty() || true); // 商户猜测尽力而为
     }
 
+    /// 回归：空文本是生产常态（无障碍 `ev.getSource()` 为 null、节点被回收），
+    /// 规则引擎对任何受支持包名都不得 panic（release `panic = "abort"` 会直接杀进程）。
+    #[test]
+    fn empty_texts_never_panic_across_supported_packages() {
+        const PKGS: &[&str] = &[
+            "com.eg.android.AlipayGphone",
+            "com.tencent.mm",
+            "com.unionpay",
+            "com.jingdong.app.mall",
+            "com.jd.jrapp",
+            "com.taobao.taobao",
+            "com.tmall.wireless",
+            "com.sankuai.meituan",
+            "com.sstxwl.dd",
+            "com.ss.android.ugc.aweme",
+            "com.xunmeng.pinduoduo",
+            "cn.gov.pbc.dcep",
+            "com.mybank.android.phone",
+        ];
+        const ACTS: &[&str] = &[
+            "",
+            "com.tencent.mm.plugin.remittance.ui.RemittanceUI",
+            "com.tencent.mm.plugin.remittance.ui.RemittanceBusiUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyDetailUI",
+            "com.unionpay.activity.payment.UPActivityScan",
+        ];
+        for pkg in PKGS {
+            for act in ACTS {
+                let out = parse(input(pkg, act, &[], 0, 12));
+                assert!(
+                    out.draft.is_none(),
+                    "空文本不应产出草稿：pkg={pkg} act={act}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn wechat_end_to_end_with_meal_category() {
         let t = v(&["支付成功", "¥25.00", "支付方式", "零钱", "完成", "肯德基"]);
@@ -374,6 +433,37 @@ mod tests {
     }
 
     // —— 其它 App（WP-03b）端到端 ——
+
+    /// 回归（N-P1-3）：账单详情默认按支出记，不再一律当转账。
+    /// 旧实现会在用户只是点开账单详情时弹「转账草稿 / 转账目标未识别，已跳过」。
+    #[test]
+    fn bill_detail_defaults_to_expense_not_transfer() {
+        let t = v(&[
+            "账单详情",
+            "评论",
+            "账单备注",
+            "汉堡王",
+            "¥23.45",
+            "交易成功",
+        ]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &t, 0, 12));
+        assert_eq!(out.page, PageKind::BillDetail);
+        let d = out.draft.unwrap();
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 2345);
+    }
+
+    /// 账单详情里的转账/收入关键词仍按原版顺序换向。
+    #[test]
+    fn bill_detail_keyword_direction() {
+        let transfer = v(&["账单详情", "评论", "账单备注", "转账给张三", "¥88.00"]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &transfer, 0, 12));
+        assert_eq!(out.draft.unwrap().kind, BillKind::Transfer);
+
+        let income = v(&["账单详情", "评论", "账单备注", "退款成功", "¥12.00"]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &income, 0, 12));
+        assert_eq!(out.draft.unwrap().kind, BillKind::Income);
+    }
 
     #[test]
     fn unionpay_end_to_end() {

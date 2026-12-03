@@ -18,7 +18,7 @@
 ## 2. 构建与发布
 
 ```bash
-cd /f/vibecode/jizhang/rust-rewrite
+cd <repo-root>
 
 # Rust 检查（宿主侧）
 cargo fmt --all
@@ -29,7 +29,7 @@ cargo test --workspace                 # 基线 279 tests
 cd app && flutter analyze && flutter test
 
 # 发布 APK（唯一发布路径）
-cd /f/vibecode/jizhang/rust-rewrite/app
+cd app
 flutter build apk --release
 # 产物：app/build/app/outputs/flutter-apk/app-release.apk
 ```

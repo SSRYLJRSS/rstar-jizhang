@@ -14,28 +14,55 @@ import 'tokens.dart';
 
 /// 构建浅色主题。
 ///
-/// [swapAmountColors] 为 true 时支出/收入两色互换（红涨绿跌）；默认 false，
-/// 现有调用点无需改动。
-ThemeData buildLightTheme({bool swapAmountColors = false}) =>
-    _build(Brightness.light, swapAmountColors);
+/// [swapAmountColors] 为 true 时支出/收入两色互换（红涨绿跌）；默认 false。
+/// [seedColor] 非空时作为主题种子色；null = 默认品牌蓝。
+ThemeData buildLightTheme({bool swapAmountColors = false, Color? seedColor}) =>
+    _build(Brightness.light, swapAmountColors, seedColor);
 
 /// 构建深色主题（阴影全部关闭，靠 surface tonal 分层）。
 ///
-/// [swapAmountColors] 语义同 [buildLightTheme]。
-ThemeData buildDarkTheme({bool swapAmountColors = false}) =>
-    _build(Brightness.dark, swapAmountColors);
+/// [swapAmountColors]/[seedColor] 语义同 [buildLightTheme]。
+ThemeData buildDarkTheme({bool swapAmountColors = false, Color? seedColor}) =>
+    _build(Brightness.dark, swapAmountColors, seedColor);
 
-ThemeData _build(Brightness brightness, bool swapAmountColors) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: Tokens.seed,
+ThemeData _build(
+  Brightness brightness,
+  bool swapAmountColors,
+  Color? seedColor,
+) {
+  final dark = brightness == Brightness.dark;
+  // v5.2：单蓝强调 + 中性表面（ui-migration-v5/01-target-design.md §2.1）。
+  // fromSeed 只负责补充未显式覆盖的容器角色；关键色一律按目标令牌收口，
+  // 避免 seed 派生出偏紫的 primary/surface。用户显式选色时才用种子色作主色。
+  final seed = seedColor ?? Tokens.seed;
+  final baseSeed = ColorScheme.fromSeed(
+    seedColor: seed,
     brightness: brightness,
   );
-  final expense = brightness == Brightness.dark
-      ? Tokens.expenseDark
-      : Tokens.expenseLight;
-  final income = brightness == Brightness.dark
-      ? Tokens.incomeDark
-      : Tokens.incomeLight;
+  final scheme = baseSeed.copyWith(
+    primary: seedColor ?? (dark ? Tokens.accentDark : Tokens.accentLight),
+    onPrimary: seedColor != null
+        ? baseSeed.onPrimary
+        : (dark ? const Color(0xFF0B1D2E) : Tokens.surfaceLight),
+    surface: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
+    onSurface: dark ? Tokens.textPrimaryDark : Tokens.textPrimaryLight,
+    onSurfaceVariant: dark
+        ? Tokens.textSecondaryDark
+        : Tokens.textSecondaryLight,
+    outline: dark ? Tokens.dividerStrongDark : Tokens.dividerStrongLight,
+    outlineVariant: dark ? Tokens.hairlineDark : Tokens.hairlineLight,
+    surfaceDim: dark ? Tokens.pageBackgroundDark : const Color(0xFFF2F2F5),
+    surfaceBright: dark ? const Color(0xFF2A2F35) : Tokens.surfaceLight,
+    surfaceContainerLowest: dark
+        ? const Color(0xFF14171B)
+        : Tokens.surfaceLight,
+    surfaceContainerLow: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
+    surfaceContainer: dark ? const Color(0xFF1E2226) : const Color(0xFFFAFAFC),
+    surfaceContainerHigh: dark ? Tokens.fillDark : Tokens.fillLight,
+    surfaceContainerHighest: dark ? Tokens.fillDark : Tokens.fillLight,
+  );
+  final expense = dark ? Tokens.expenseDark : Tokens.expenseLight;
+  final income = dark ? Tokens.incomeDark : Tokens.incomeLight;
   // 收支配色（WP-21c）：挂到主题扩展上，Tokens.expenseOf/incomeOf 优先读取。
   final amountPalette = swapAmountColors
       ? AmountPalette(expense: income, income: expense)
@@ -55,7 +82,10 @@ ThemeData _build(Brightness brightness, bool swapAmountColors) {
     // 主题扩展：目前只有收支配色（AmountPalette）。
     extensions: <ThemeExtension<dynamic>>[amountPalette],
     primaryTextTheme: text,
-    scaffoldBackgroundColor: scheme.surface,
+    // v5.2：页面背景与卡片表面分离（#FBFBFD / #FFFFFF；深色 #101418 / #191C20）。
+    scaffoldBackgroundColor: dark
+        ? Tokens.pageBackgroundDark
+        : Tokens.pageBackgroundLight,
     canvasColor: scheme.surface,
     dividerColor: scheme.outlineVariant,
     iconTheme: iconTheme,
@@ -80,10 +110,10 @@ ThemeData _build(Brightness brightness, bool swapAmountColors) {
       ),
     ),
     cardTheme: CardThemeData(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surface,
       surfaceTintColor: Tokens.transparent,
       shadowColor: Tokens.shadowColor,
-      elevation: brightness == Brightness.dark ? 0 : 1,
+      elevation: dark ? 0 : 1,
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       shape: const RoundedSuperellipseBorder(borderRadius: Tokens.br16),
@@ -155,7 +185,7 @@ ThemeData _build(Brightness brightness, bool swapAmountColors) {
       shape: const RoundedSuperellipseBorder(borderRadius: Tokens.brTop28),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: scheme.surfaceContainerHigh,
+      backgroundColor: scheme.surface,
       surfaceTintColor: Tokens.transparent,
       elevation: 0,
       shape: const RoundedSuperellipseBorder(borderRadius: Tokens.br28),
@@ -217,7 +247,8 @@ ThemeData _build(Brightness brightness, bool swapAmountColors) {
       shape: const RoundedSuperellipseBorder(borderRadius: Tokens.br12),
     ),
     listTileTheme: ListTileThemeData(
-      iconColor: scheme.primary,
+      // 功能图标保持中性色（v5.2 §2.1）；分类色只用于分类圆标。
+      iconColor: scheme.onSurfaceVariant,
       textColor: scheme.onSurface,
       contentPadding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
       minLeadingWidth: Tokens.iconLg,

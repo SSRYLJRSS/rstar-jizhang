@@ -14,8 +14,7 @@ import 'package:rstar_flutter/src/pages/placeholder_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 
-Widget _app(Widget home) =>
-    MaterialApp(locale: const Locale('en'), home: home);
+Widget _app(Widget home) => MaterialApp(locale: const Locale('en'), home: home);
 
 ({String name, int code}) _pubspecVersion() {
   final text = File('pubspec.yaml').readAsStringSync();
@@ -29,11 +28,17 @@ Widget _app(Widget home) =>
 
 void main() {
   testWidgets('release 设置页不含占位入口，关于页为真实页面', (tester) async {
-    await tester.pumpWidget(
-      _app(const SettingsPage(showUnfinished: false)),
-    );
+    await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     expect(find.text('Books'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Theme & display'), 120);
     expect(find.text('Theme & display'), findsOneWidget);
+    // v6 新增真实入口：标签与商家、每日提醒。
+    expect(find.text('Tags & merchants'), findsOneWidget);
+    // 入口变多后每日提醒可能不在首屏，滚动到可见再断言。
+    await tester.scrollUntilVisible(find.text('Daily reminder'), 120);
+    expect(find.text('Daily reminder'), findsOneWidget);
+    // 关于入口在列表末尾：先滚到底再断言/点击。
+    await tester.scrollUntilVisible(find.text('About'), 120);
     expect(find.text('About'), findsOneWidget);
     // 未实装入口全部隐藏
     expect(find.text('Entry settings'), findsNothing);
@@ -48,10 +53,9 @@ void main() {
   });
 
   testWidgets('debug 门控仍可看到占位入口（不误伤开发）', (tester) async {
-    await tester.pumpWidget(
-      _app(const SettingsPage(showUnfinished: true)),
-    );
-    expect(find.text('Entry settings'), findsOneWidget);
+    await tester.pumpWidget(_app(const SettingsPage(showUnfinished: true)));
+    await tester.scrollUntilVisible(find.text('App lock'), 200);
+    expect(find.text('App lock'), findsOneWidget);
   });
 
   testWidgets('关于页展示 PackageManager 版本且与 pubspec 一致', (tester) async {
@@ -69,7 +73,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    expect(find.text('Version ${version.name} (${version.code})'), findsOneWidget);
+    expect(
+      find.text('Version ${version.name} (${version.code})'),
+      findsOneWidget,
+    );
     expect(find.text(version.name), findsOneWidget);
     expect(find.text('${version.code}'), findsOneWidget);
     expect(find.text('com.cxincx.rstar_flutter'), findsOneWidget);
@@ -78,9 +85,7 @@ void main() {
   });
 
   testWidgets('关于页读取失败显示版本不可用', (tester) async {
-    await tester.pumpWidget(
-      _app(AboutPage(loadVersion: () async => null)),
-    );
+    await tester.pumpWidget(_app(AboutPage(loadVersion: () async => null)));
     await tester.pump();
     await tester.pump();
     expect(find.text('Version unavailable'), findsOneWidget);

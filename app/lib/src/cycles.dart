@@ -17,6 +17,90 @@ const int kCyclePeriodQuarter = 3;
 const int kCyclePeriodYear = 4;
 const int kCyclePeriodCustom = 5;
 
+/// 工作日规则（与 storage `CycleTemplate.workday` 对齐）。
+const int kCycleWorkdayNone = 0;
+const int kCycleWorkdayWeekday = 1;
+const int kCycleWorkdayLegal = 2;
+
+/// 节假日覆盖（`MM-DD` → true 放假 / false 调休补班）。
+typedef CycleHolidayOverrides = Map<String, bool>;
+
+String _mmdd(DateTime d) =>
+    '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// 某天是否满足工作日规则。
+///
+/// - 0：不限制；
+/// - 1：周一至周五；
+/// - 2：法定工作日（含调休补班）；`available=false` 时抛 [StateError]，
+///   绝不把「没有节假日数据」当成普通工作日。
+bool isCycleWorkday(
+  DateTime day,
+  int workday, {
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  switch (workday) {
+    case kCycleWorkdayWeekday:
+      return day.weekday <= DateTime.friday;
+    case kCycleWorkdayLegal:
+      if (!holidaysAvailable) {
+        throw StateError('法定节假日数据不可用');
+      }
+      final override = holidays[_mmdd(day)];
+      if (override != null) return !override;
+      return day.weekday <= DateTime.friday;
+    case kCycleWorkdayNone:
+    default:
+      return true;
+  }
+}
+
+/// 按工作日规则把日期前进到下一个符合规则的日子（含当天）。
+DateTime alignCycleWorkday(
+  DateTime day,
+  int workday, {
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  if (workday == kCycleWorkdayNone) return day;
+  var d = day;
+  for (var i = 0; i < 400; i++) {
+    if (isCycleWorkday(
+      d,
+      workday,
+      holidays: holidays,
+      holidaysAvailable: holidaysAvailable,
+    )) {
+      return d;
+    }
+    d = DateTime(d.year, d.month, d.day + 1, d.hour, d.minute, d.second);
+  }
+  throw StateError('工作日展开超过上限');
+}
+
+/// 从 `current` 推进到下一个 occurrence，考虑工作日规则。
+///
+/// 工作日只对「每天」开放；其它周期即使带 workday 也按普通日历推进，
+/// 避免历史脏数据把月周期错改成逐日扫描。
+DateTime advanceCycleOccurrence(
+  DateTime current,
+  int period,
+  int num, {
+  int workday = kCycleWorkdayNone,
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  final next = advanceCycleLocal(current, period, num);
+  if (period != kCyclePeriodDay || workday == kCycleWorkdayNone) return next;
+  return alignCycleWorkday(
+    next,
+    workday,
+    holidays: holidays,
+    holidaysAvailable: holidaysAvailable,
+  );
+}
+
 /// 从 `current` 按本地日历推进一个周期，保留本地时分秒。
 ///
 /// - 月/季/年：日越界夹到目标月最后一天（如 1-31 → 2-28/29）；
@@ -37,12 +121,7 @@ DateTime advanceCycleLocal(DateTime current, int period, int num) {
       return _clamped(current, y, m, current.day);
     case kCyclePeriodQuarter:
       final total = current.year * 12 + (current.month - 1) + 3;
-      return _clamped(
-        current,
-        total ~/ 12,
-        total % 12 + 1,
-        current.day,
-      );
+      return _clamped(current, total ~/ 12, total % 12 + 1, current.day);
     case kCyclePeriodYear:
       return _clamped(current, current.year + 1, current.month, current.day);
     case kCyclePeriodCustom:
@@ -54,15 +133,15 @@ DateTime advanceCycleLocal(DateTime current, int period, int num) {
 
 /// 日/周/自定义：按本地日历加天，日/月溢出交给 `DateTime` 进位。
 DateTime _plain(DateTime c, int year, int month, int day) => DateTime(
-      year,
-      month,
-      day,
-      c.hour,
-      c.minute,
-      c.second,
-      c.millisecond,
-      c.microsecond,
-    );
+  year,
+  month,
+  day,
+  c.hour,
+  c.minute,
+  c.second,
+  c.millisecond,
+  c.microsecond,
+);
 
 /// 月/季/年：日越界夹到目标月最后一天（原 `a()` 的 clamp 语义）。
 DateTime _clamped(DateTime c, int year, int month, int day) {
@@ -84,11 +163,25 @@ List<int> planCycleOccurrences({
   required int period,
   required int num,
   required DateTime now,
+  int workday = kCycleWorkdayNone,
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
   int maxOccurrences = kCycleMaxOccurrences,
 }) {
   if (nextMs <= 0 || maxOccurrences <= 0) return const <int>[];
+  if (workday == kCycleWorkdayLegal && !holidaysAvailable) {
+    throw StateError('法定节假日数据不可用');
+  }
   final out = <int>[];
   var cur = DateTime.fromMillisecondsSinceEpoch(nextMs);
+  if (period == kCyclePeriodDay && workday != kCycleWorkdayNone) {
+    cur = alignCycleWorkday(
+      cur,
+      workday,
+      holidays: holidays,
+      holidaysAvailable: holidaysAvailable,
+    );
+  }
   var added = addCount;
   final nowMs = now.millisecondsSinceEpoch;
   var last = 0;
@@ -102,15 +195,31 @@ List<int> planCycleOccurrences({
     out.add(ms);
     last = ms;
     added++;
-    cur = advanceCycleLocal(cur, period, num);
+    cur = advanceCycleOccurrence(
+      cur,
+      period,
+      num,
+      workday: workday,
+      holidays: holidays,
+      holidaysAvailable: holidaysAvailable,
+    );
   }
   return out;
 }
 
 /// 本批最后一条之后的下一次计划时间（毫秒 UTC；用于 Rust 推进 next_at）。
-int nextAfterLastOccurrence(int lastMs, int period, int num) =>
-    advanceCycleLocal(
-      DateTime.fromMillisecondsSinceEpoch(lastMs),
-      period,
-      num,
-    ).millisecondsSinceEpoch;
+int nextAfterLastOccurrence(
+  int lastMs,
+  int period,
+  int num, {
+  int workday = kCycleWorkdayNone,
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) => advanceCycleOccurrence(
+  DateTime.fromMillisecondsSinceEpoch(lastMs),
+  period,
+  num,
+  workday: workday,
+  holidays: holidays,
+  holidaysAvailable: holidaysAvailable,
+).millisecondsSinceEpoch;

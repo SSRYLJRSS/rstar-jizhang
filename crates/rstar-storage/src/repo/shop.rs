@@ -29,6 +29,8 @@ pub struct Shop {
     pub group_id: Option<i64>,
     /// 名称
     pub name: String,
+    /// 地址（v6；普通文本，可空）
+    pub address: Option<String>,
     /// 排序
     pub sort: i64,
     /// 软删标记
@@ -61,6 +63,7 @@ impl<'a> ShopRepo<'a> {
             book_id: row.get("book_id")?,
             group_id: row.get("group_id")?,
             name: row.get("name")?,
+            address: row.get("address")?,
             sort: row.get("sort")?,
             deleted: row.get("deleted")?,
         })
@@ -95,11 +98,37 @@ impl<'a> ShopRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 更新商家分组名称。
+    pub fn update_group(&self, g: &ShopGroup) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE shop_groups SET name = ?1 WHERE id = ?2",
+            rusqlite::params![g.name, g.id],
+        )?;
+        if n == 0 {
+            return Err(not_found(g.id, "shop_groups"));
+        }
+        Ok(())
+    }
+
+    /// 软删商家分组，并把组内商家置为未分组（保留商家本身）。
+    pub fn soft_delete_group(&self, id: i64) -> Result<(), StorageError> {
+        self.conn
+            .execute("UPDATE shops SET group_id = NULL WHERE group_id = ?1", [id])?;
+        let n = self
+            .conn
+            .execute("UPDATE shop_groups SET deleted = 1 WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(not_found(id, "shop_groups"));
+        }
+        Ok(())
+    }
+
     /// 插入商家，返回新 id。
     pub fn insert(&self, s: &Shop) -> Result<i64, StorageError> {
         self.conn.execute(
-            "INSERT INTO shops(book_id, group_id, name, sort, deleted) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![s.book_id, s.group_id, s.name, s.sort, s.deleted],
+            "INSERT INTO shops(book_id, group_id, name, address, sort, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![s.book_id, s.group_id, s.name, s.address, s.sort, s.deleted],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -107,9 +136,9 @@ impl<'a> ShopRepo<'a> {
     /// 更新商家。
     pub fn update(&self, s: &Shop) -> Result<(), StorageError> {
         let n = self.conn.execute(
-            "UPDATE shops SET book_id = ?1, group_id = ?2, name = ?3, sort = ?4, deleted = ?5
-             WHERE id = ?6",
-            rusqlite::params![s.book_id, s.group_id, s.name, s.sort, s.deleted, s.id],
+            "UPDATE shops SET book_id = ?1, group_id = ?2, name = ?3, address = ?4, sort = ?5,
+             deleted = ?6 WHERE id = ?7",
+            rusqlite::params![s.book_id, s.group_id, s.name, s.address, s.sort, s.deleted, s.id],
         )?;
         if n == 0 {
             return Err(not_found(s.id, "shops"));

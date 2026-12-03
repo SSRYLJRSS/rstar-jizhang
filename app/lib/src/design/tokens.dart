@@ -99,6 +99,66 @@ abstract final class Tokens {
   static const double alphaCoverLabel = 0.70;
 
   // ==========================================================================
+  // v5.2 表面 / 文字 / 描边（ADR-0037；ui-migration-v5/01-target-design.md §2.1）
+  // ==========================================================================
+  // 说明：这组常量是 v5.2 的**唯一色值来源**，主题与组件都从这里取值；
+  // 页面里不要再写 `#FBFBFD` 一类字面量。
+
+  /// 页面背景 — 浅色 `#FBFBFD`。
+  static const Color pageBackgroundLight = Color(0xFFFBFBFD);
+
+  /// 页面背景 — 深色 `#101418`。
+  static const Color pageBackgroundDark = Color(0xFF101418);
+
+  /// 卡片表面 — 浅色 `#FFFFFF`。
+  static const Color surfaceLight = Color(0xFFFFFFFF);
+
+  /// 卡片表面 — 深色 `#191C20`。
+  static const Color surfaceDark = Color(0xFF191C20);
+
+  /// 输入框 / 浅色分区 — 浅色 `#F5F5F7`。
+  static const Color fillLight = Color(0xFFF5F5F7);
+
+  /// 输入框 / 浅色分区 — 深色 `#22262B`。
+  static const Color fillDark = Color(0xFF22262B);
+
+  /// 主文字 — 浅色 `#1D1D1F`。
+  static const Color textPrimaryLight = Color(0xFF1D1D1F);
+
+  /// 主文字 — 深色 `#ECEEF1`。
+  static const Color textPrimaryDark = Color(0xFFECEEF1);
+
+  /// 次文字 — 浅色 `#6E6E73`。
+  static const Color textSecondaryLight = Color(0xFF6E6E73);
+
+  /// 次文字 — 深色 `#B7BDC5`。
+  static const Color textSecondaryDark = Color(0xFFB7BDC5);
+
+  /// 弱文字 — 浅色 `#86868B`（v5.2 弱层级；不是旧文档里的 `tertiaryText`）。
+  static const Color textTertiaryLight = Color(0xFF86868B);
+
+  /// 弱文字 — 深色 `#9AA1A9`。
+  static const Color textTertiaryDark = Color(0xFF9AA1A9);
+
+  /// 发丝线 — 浅色黑 7%（卡片边框、行分隔）。
+  static const Color hairlineLight = Color(0x12000000);
+
+  /// 发丝线 — 深色白 9%。
+  static const Color hairlineDark = Color(0x17FFFFFF);
+
+  /// 强分隔 / 焦点线 — 浅色黑 12%（输入框、必要边界）。
+  static const Color dividerStrongLight = Color(0x1F000000);
+
+  /// 强分隔 / 焦点线 — 深色白 16%。
+  static const Color dividerStrongDark = Color(0x29FFFFFF);
+
+  /// 单蓝强调 — 浅色 `#2C7AD9`（与 [seed] 同值）。
+  static const Color accentLight = Color(0xFF2C7AD9);
+
+  /// 单蓝强调 — 深色 `#7FB5EC`。
+  static const Color accentDark = Color(0xFF7FB5EC);
+
+  // ==========================================================================
   // 间距（4 网格，§B3）
   // ==========================================================================
 
@@ -184,6 +244,9 @@ abstract final class Tokens {
   /// 20sp：区块标题。
   static const double fontTitle = 20;
 
+  /// 17sp：卡片标题 / 流水二级金额（v5.2 新增档，先登记再使用）。
+  static const double fontCardTitle = 17;
+
   /// 15sp：正文。
   static const double fontBody = 15;
 
@@ -237,8 +300,11 @@ abstract final class Tokens {
   // 尺寸（§A2 尺寸表 / §B4 无障碍硬要求）
   // ==========================================================================
 
-  /// 最小触控目标 44dp（§B4）。
+  /// 最小触控目标 44dp（历史值，旧控件继续沿用）。
   static const double touchMin = 44;
+
+  /// 新/改交互目标 48dp（v5.2 起新增和迁移的控件按下限；§4 可访问性）。
+  static const double touchTarget = 48;
 
   /// 关键操作（金额 / 保存）最小高度 48dp（§B4）。
   static const double actionMin = 48;
@@ -343,6 +409,38 @@ abstract final class Tokens {
   /// 当前上下文是否深色。
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
+
+  /// 页面背景（浅 `#FBFBFD` / 深 `#101418`）。
+  static Color pageBackgroundOf(BuildContext context) =>
+      isDark(context) ? pageBackgroundDark : pageBackgroundLight;
+
+  /// 卡片表面（浅 `#FFFFFF` / 深 `#191C20`）。
+  static Color surfaceOf(BuildContext context) =>
+      isDark(context) ? surfaceDark : surfaceLight;
+
+  /// 输入 / 浅色分区底（浅 `#F5F5F7` / 深 `#22262B`）。
+  static Color fillOf(BuildContext context) =>
+      isDark(context) ? fillDark : fillLight;
+
+  /// 次文字色（浅 `#6E6E73` / 深 `#B7BDC5`）。
+  static Color textSecondaryOf(BuildContext context) =>
+      isDark(context) ? textSecondaryDark : textSecondaryLight;
+
+  /// 弱文字色（浅 `#86868B` / 深 `#9AA1A9`）。
+  static Color textTertiaryOf(BuildContext context) =>
+      isDark(context) ? textTertiaryDark : textTertiaryLight;
+
+  /// 发丝线（浅 黑 7% / 深 白 9%）。
+  static Color hairlineOf(BuildContext context) =>
+      isDark(context) ? hairlineDark : hairlineLight;
+
+  /// 强分隔 / 焦点线（浅 黑 12% / 深 白 16%）。
+  static Color dividerStrongOf(BuildContext context) =>
+      isDark(context) ? dividerStrongDark : dividerStrongLight;
+
+  /// 单蓝强调（浅 `#2C7AD9` / 深 `#7FB5EC`）。
+  static Color accentOf(BuildContext context) =>
+      isDark(context) ? accentDark : accentLight;
 
   /// 支出（负）色：优先取主题扩展 [AmountPalette]（WP-21c 收支配色/红涨绿跌），
   /// 主题未注册扩展时回退到按亮暗取档的常量。

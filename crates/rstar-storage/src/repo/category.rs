@@ -191,6 +191,30 @@ impl<'a> CategoryRepo<'a> {
         Ok(())
     }
 
+    /// 设置二级分类的图标/颜色（只改展示属性，不动名称/排序/使用次数）。
+    ///
+    /// 空串表示清空为默认（由 UI 按分类名/id 兜底）；不校验具体图标名或颜色格式，
+    /// 以便兼容导入数据里的原生资源名（如 `iw7c_123`）。
+    pub fn set_style(&self, id: i64, icon: &str, color: &str) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE categories SET icon = ?1, color = ?2 WHERE id = ?3 AND deleted = 0",
+            rusqlite::params![icon, color, id],
+        )?;
+        if n == 0 {
+            return Err(not_found(id, "categories"));
+        }
+        Ok(())
+    }
+
+    /// 某账本下全部未删二级分类（含图标/颜色；分类样式页一次取全）。
+    pub fn list_styles(&self, book_id: i64) -> Result<Vec<Category>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM categories WHERE book_id = ?1 AND deleted = 0 ORDER BY id")?;
+        let rows = stmt.query_map([book_id], Self::map_category)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// 软删一级分类，并级联软删其下全部二级分类。
     pub fn soft_delete_group(&self, id: i64) -> Result<(), StorageError> {
         let tx = self.conn.unchecked_transaction()?;
@@ -533,5 +557,114 @@ mod tests {
             .unwrap();
         assert_eq!(d[0].category_id, None);
         assert_eq!(d[0].group_id, Some(gid));
+    }
+
+    /// R1b 审 B4a 反例：一级分类彻底删除在最后一步失败时应整体回滚。
+    ///
+    /// 现状（锁定反例）：`purge_group` 先解绑明细、再删二级、最后删一级，无外围
+    /// 事务；最后一步被注入失败后，二级已删、明细引用已清空而一级仍在。
+    /// 修复只针对经确认的孤立事务，属后续卡。
+    #[test]
+    #[ignore = "R1b B4a 反例：组 purge 无事务，最后一步失败会留下已删二级与已解绑明细"]
+    fn r1b_b4a_group_purge_is_atomic_on_failure() {
+        let conn = seeded_conn();
+        let (gid, cid) = insert_pair(&conn);
+        let repo = CategoryRepo::new(&conn);
+        let did = crate::repo::DetailRepo::new(&conn)
+            .insert(&crate::repo::Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                group_id: Some(gid),
+                category_id: Some(cid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER r1b_b4a_block_group_delete
+             BEFORE DELETE ON type_groups
+             BEGIN SELECT RAISE(ABORT, 'r1b_b4a injected'); END;",
+        )
+        .unwrap();
+        assert!(repo.purge_group(gid).is_err(), "注入失败应向上返回错误");
+        let fk_violations: i64 = conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count() as i64;
+        let detail = crate::repo::DetailRepo::new(&conn).get(did).unwrap();
+        let mut leaked = Vec::new();
+        if repo.get_group(gid).is_err() {
+            leaked.push("一级分类被删除".to_string());
+        }
+        if repo.get_category(cid).is_err() {
+            leaked.push("二级分类被删除".to_string());
+        }
+        if detail.group_id != Some(gid) {
+            leaked.push(format!("明细 group_id 已解绑：{:?}", detail.group_id));
+        }
+        if detail.category_id != Some(cid) {
+            leaked.push(format!("明细 category_id 已解绑：{:?}", detail.category_id));
+        }
+        if fk_violations != 0 {
+            leaked.push(format!("外键检查非空：{fk_violations}"));
+        }
+        conn.execute_batch("DROP TRIGGER r1b_b4a_block_group_delete")
+            .unwrap();
+        assert!(leaked.is_empty(), "B4a 组 purge 反例：{leaked:#?}");
+    }
+
+    /// R1b 审 B4a 反例：二级分类彻底删除在最后一步失败时应整体回滚。
+    #[test]
+    #[ignore = "R1b B4a 反例：分类 purge 无事务，最后一步失败会留下已解绑明细"]
+    fn r1b_b4a_category_purge_is_atomic_on_failure() {
+        let conn = seeded_conn();
+        let (_gid, cid) = insert_pair(&conn);
+        let repo = CategoryRepo::new(&conn);
+        let did = crate::repo::DetailRepo::new(&conn)
+            .insert(&crate::repo::Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                category_id: Some(cid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER r1b_b4a_block_category_delete
+             BEFORE DELETE ON categories
+             BEGIN SELECT RAISE(ABORT, 'r1b_b4a injected'); END;",
+        )
+        .unwrap();
+        assert!(repo.purge_category(cid).is_err(), "注入失败应向上返回错误");
+        let fk_violations: i64 = conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count() as i64;
+        let detail = crate::repo::DetailRepo::new(&conn).get(did).unwrap();
+        let mut leaked = Vec::new();
+        if repo.get_category(cid).is_err() {
+            leaked.push("二级分类被删除".to_string());
+        }
+        if detail.category_id != Some(cid) {
+            leaked.push(format!("明细 category_id 已解绑：{:?}", detail.category_id));
+        }
+        if fk_violations != 0 {
+            leaked.push(format!("外键检查非空：{fk_violations}"));
+        }
+        conn.execute_batch("DROP TRIGGER r1b_b4a_block_category_delete")
+            .unwrap();
+        assert!(leaked.is_empty(), "B4a 分类 purge 反例：{leaked:#?}");
     }
 }

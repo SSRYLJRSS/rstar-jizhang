@@ -12,7 +12,7 @@ bounds 中心点去 tap，零猜测。
     python scripts/ui_probe.py tapidx 文本 N               # 第 N 个匹配（0 起）
     python scripts/ui_probe.py shot  文件名                 # 截图到 build-cache/shots/
 
-匹配顺序：先精确相等，再包含。可用 --serial 指定设备（默认模拟器 emulator-5554）。
+匹配顺序：先精确相等，再包含。可用 --serial 指定设备（默认模拟器 <emulator-serial>）。
 只做 dump / screencap / tap，不做长按、滑动、输入 —— 需要输入时用 `input text`。
 """
 
@@ -107,7 +107,7 @@ def main() -> int:
     ap.add_argument("cmd", choices=["dump", "find", "tap", "tapidx", "shot"])
     ap.add_argument("value", nargs="?")
     ap.add_argument("index", nargs="?", type=int, default=0)
-    ap.add_argument("--serial", default="emulator-5554")
+    ap.add_argument("--serial", default="<emulator-serial>")
     a = ap.parse_args()
 
     if a.cmd == "shot":

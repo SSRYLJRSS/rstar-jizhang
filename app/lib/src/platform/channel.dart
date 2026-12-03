@@ -8,6 +8,24 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+/// SAF 选文件结果：`path != null` 成功；`cancelled` 用户取消；否则带错误码。
+class PickedFile {
+  /// 创建结果。
+  const PickedFile({this.path, this.name = '', this.errorCode = ''});
+
+  /// 应用 cache 内的副本路径（成功时）。
+  final String? path;
+
+  /// 原文件名（仅展示；不参与路径拼接）。
+  final String name;
+
+  /// 平台错误码（empty_stream/too_large/empty_file/copy_failed/unavailable）。
+  final String errorCode;
+
+  /// 用户取消（既无路径也无错误）。
+  bool get cancelled => path == null && errorCode.isEmpty;
+}
+
 /// 平台能力的 Dart 门面（全部为静态方法，无需实例）。
 class PlatformChannel {
   PlatformChannel._();
@@ -40,6 +58,62 @@ class PlatformChannel {
     }
   }
 
+  /// 确保通知权限（Android 13+ 弹系统授权框；已授予/低版本直接 true）。
+  ///
+  /// 拒绝不影响自动记账入库，只影响「已记账」通知。
+  static Future<bool> ensureNotificationPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'ensureNotificationPermission',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 挂起每日提醒（本地时间 [hour]:[minute]）；成功只代表已交给系统闹钟。
+  static Future<bool> scheduleDailyReminder({
+    required int hour,
+    required int minute,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'scheduleDailyReminder',
+            <String, Object?>{'hour': hour, 'minute': minute},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 取消每日提醒。
+  static Future<bool> cancelDailyReminder() async {
+    try {
+      return await _channel.invokeMethod<bool>('cancelDailyReminder') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 系统侧是否已挂起提醒（SharedPreferences 状态）。
+  static Future<bool> dailyReminderEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('dailyReminderEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 用系统浏览器打开 URL（阿里云盘授权页）。
   static Future<bool> openUrl(String url) async {
     try {
@@ -54,14 +128,79 @@ class PlatformChannel {
     }
   }
 
-  /// 让用户选一个文件（SAF），成功返回 cache 内的副本路径，取消/失败返回 null。
-  static Future<String?> pickFile() async {
+  /// 让用户选一个文件（SAF），带限额复制到 cache。
+  ///
+  /// 取消与复制失败可区分：失败带错误码，由页面给出可行动提示。
+  static Future<PickedFile> pickFile() async {
     try {
-      return await _channel.invokeMethod<String>('pickFile');
-    } on PlatformException {
-      return null;
+      final raw = await _channel.invokeMethod<dynamic>('pickFile');
+      if (raw is Map) {
+        return PickedFile(
+          path: raw['path']?.toString(),
+          name: raw['name']?.toString() ?? '',
+        );
+      }
+      // 兼容旧通道返回值（纯路径）。
+      return PickedFile(path: raw?.toString());
+    } on PlatformException catch (e) {
+      return PickedFile(errorCode: e.code);
     } on MissingPluginException {
-      return null;
+      return const PickedFile(errorCode: 'unavailable');
+    }
+  }
+
+  /// 同步多条本地提醒（先撤销旧列表，再按新列表挂起）。
+  static Future<bool> syncReminders(List<ScheduledReminder> items) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'syncReminders',
+            <String, Object?>{
+              'items': <Map<String, Object?>>[
+                for (final item in items)
+                  <String, Object?>{
+                    'id': item.id,
+                    'timeMs': item.timeMs,
+                    'title': item.title,
+                    'text': item.text,
+                    'route': item.route,
+                  },
+              ],
+            },
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 撤销全部本地提醒。
+  static Future<bool> cancelAllReminders() async {
+    try {
+      return await _channel.invokeMethod<bool>('cancelAllReminders') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 用系统分享面板分享一个应用内文件（照片/导出包）。
+  static Future<bool> shareFile(
+    String path, {
+    String mime = 'application/octet-stream',
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareFile', <String, Object?>{
+            'path': path,
+            'mime': mime,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
     }
   }
 
@@ -98,7 +237,10 @@ class PlatformChannel {
   /// 打开应用内阿里云盘网页授权页（WebView，自动提取 code）。
   ///
   /// [state] 为本次授权会话的一次性随机值，原生侧用它校验回调。
-  static Future<bool> startAlipanAuth(String url, {required String state}) async {
+  static Future<bool> startAlipanAuth(
+    String url, {
+    required String state,
+  }) async {
     try {
       return await _channel.invokeMethod<bool>(
             'startAlipanAuth',
@@ -129,16 +271,25 @@ class PlatformChannel {
 
   static Completer<AuthCallback>? _authWait;
 
-  /// 等待阿里云盘授权回调（code + 本次会话 state）。
-  ///
-  /// 回调由系统 deep link（scheme `ypauth<client_id>`）或应用内 WebView 触发，
-  /// 见 `AlipanAuthActivity` / [MainActivity.deliverAuth]。
-  static Future<AuthCallback> waitAuthCode({
-    Duration timeout = const Duration(minutes: 5),
-  }) {
-    final completer = Completer<AuthCallback>();
-    _authWait = completer;
+  /// 日期/时间/时区变化监听（F2-03；仅应用存活时由 Android 广播触发）。
+  static void Function()? _systemDateListener;
+  static bool _handlerInstalled = false;
+
+  /// 注册日期变化监听（会安装统一的平台回调处理器）。
+  static set onSystemDateChanged(void Function()? listener) {
+    _systemDateListener = listener;
+    _ensureHandler();
+  }
+
+  /// 统一平台回调：授权码 + 日期变化；只安装一次，避免覆盖已有处理器。
+  static void _ensureHandler() {
+    if (_handlerInstalled) return;
+    _handlerInstalled = true;
     _channel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'systemDateChanged') {
+        _systemDateListener?.call();
+        return null;
+      }
       if (call.method != 'alipanAuthCode') return null;
       final args = call.arguments;
       String? code;
@@ -152,6 +303,18 @@ class PlatformChannel {
       _finishAuth(code, error, state);
       return null;
     });
+  }
+
+  /// 等待阿里云盘授权回调（code + 本次会话 state）。
+  ///
+  /// 回调由系统 deep link（scheme `ypauth<client_id>`）或应用内 WebView 触发，
+  /// 见 `AlipanAuthActivity` / [MainActivity.deliverAuth]。
+  static Future<AuthCallback> waitAuthCode({
+    Duration timeout = const Duration(minutes: 5),
+  }) {
+    final completer = Completer<AuthCallback>();
+    _authWait = completer;
+    _ensureHandler();
     return completer.future.timeout(
       timeout,
       onTimeout: () {
@@ -224,6 +387,33 @@ class PlatformChannel {
     if (value is num) return value.toInt();
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
+}
+
+/// 一条待挂起的本地提醒。
+class ScheduledReminder {
+  /// 创建提醒。
+  const ScheduledReminder({
+    required this.id,
+    required this.timeMs,
+    required this.title,
+    required this.text,
+    this.route = '/',
+  });
+
+  /// 稳定 id（同一业务事件重复同步时覆盖旧闹钟）。
+  final int id;
+
+  /// 触发时间（毫秒 UTC）。
+  final int timeMs;
+
+  /// 通知标题。
+  final String title;
+
+  /// 通知正文。
+  final String text;
+
+  /// 点击后打开的命名路由。
+  final String route;
 }
 
 /// 应用版本信息（来自 Android PackageManager）。

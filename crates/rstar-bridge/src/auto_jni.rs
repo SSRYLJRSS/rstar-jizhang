@@ -112,9 +112,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         return 0;
     };
     let db_path = dir.join("ledger.db");
+    // 页面指纹进持久去重键：同一支付页的重复事件（含重启后重放）只入库一次，
+    // 两笔内容不同（单号/时间不同）的真实交易仍各自保留（RP-21）。
+    let page_fp = rstar_autoparse::fingerprint(&list);
     let result = crate::auto::store_draft(
         &db_path,
         &pkg,
+        &page_fp,
         &draft,
         outcome.account_name.as_deref(),
         outcome.target_account_name.as_deref(),
@@ -146,7 +150,10 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
             1
         }
         Ok(crate::auto::StoreResult::Disabled) => {
-            // WP-23a：总开关关闭 / 应用被禁用 —— 不消费、不通知，状态不变
+            // WP-23a：总开关关闭 / 应用被禁用 —— 不通知，但消费本页事件。
+            // ADR-0038：否则关闭状态下每个内容变化事件都会重新开库读配置；
+            // 用户重新开启后从新页面重新识别，不会漏记。
+            crate::auto::mark_handled(&list, now);
             0
         }
         Ok(crate::auto::StoreResult::Drafted { draft_id }) => {

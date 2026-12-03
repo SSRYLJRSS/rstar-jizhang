@@ -22,6 +22,12 @@ dependencies:
   # WP-13 唯一新增 pub 依赖：趋势折线图。理由（WP-13 §页面规格 4）：自绘折线在 Dart 侧
   # 成本高（坐标轴/刻度/触摸提示全手写），fl_chart 是 Flutter 图表事实标准。
   fl_chart: ^1.1.1
+  # v6 照片：相册/相机选图（用户已批准新增依赖）；文件落到应用私有 rstar-photos/。
+  image_picker: ^1.1.2
+  # v6 位置：取经纬度填入账单地址（用户已批准；不引入反向地理编码服务）。
+  geolocator: ^13.0.2
+  # v6 农历/节气：MIT、纯 Dart、离线计算（不调用远程农历接口）。
+  tyme: ^1.5.1
 
 dev_dependencies:
   flutter_test:
@@ -30,3 +36,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # 关于页品牌标识（与桌面图标同源，仅运行时展示用）
+    - assets/brand/app_icon.png

@@ -1,6 +1,7 @@
 //! 预算仓储：分组（BudgetGroupEntity）+ 月度预算（BudgetEntity）+ 周期预算项（BudgetItemEntity）。
 
-use rusqlite::Connection;
+use rusqlite::types::Value;
+use rusqlite::{params_from_iter, Connection};
 
 use crate::repo::{map_no_row, not_found};
 use crate::StorageError;
@@ -66,14 +67,22 @@ pub struct BudgetItem {
     pub end_ms: Option<i64>,
     /// 是否周期重复
     pub is_repeat: bool,
-    /// 周期类型（原 type：0月/1年/2周/3日）
+    /// 周期类型（原 type：0月/1年/2周/3日；4=自定义 N 天）
     pub period_type: i32,
+    /// 自定义周期天数（period_type=4）
+    pub period_num: i32,
+    /// 五维范围 JSON（v7；空 = 不限）
+    pub scope_json: Option<String>,
+    /// 排序（v7；修复 list_items_by_book ORDER BY sort）
+    pub sort: i64,
     /// 是否结转
     pub is_carry_over: bool,
     /// 下次结转时间（毫秒）
     pub next_carry_over_ms: Option<i64>,
     /// 结转金额（分）
     pub carry_over_cents: i64,
+    /// 预算转出（正 = 转出，负 = 转入；v6）
+    pub transfer_amount_cents: i64,
     /// 转账有效期（毫秒）
     pub transfer_valid_ms: Option<i64>,
     /// 是否在首页显示
@@ -82,6 +91,102 @@ pub struct BudgetItem {
     pub is_default: bool,
     /// 软删标记
     pub deleted: bool,
+}
+
+/// 周期预算的五维范围（v7）。维度内 OR、维度间 AND；空 = 不限。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BudgetScope {
+    /// 一级分类（含其下二级分类）
+    pub groups: Vec<i64>,
+    /// 二级分类
+    pub categories: Vec<i64>,
+    /// 出账账户
+    pub accounts: Vec<i64>,
+    /// 成员（任一命中）
+    pub members: Vec<i64>,
+    /// 商家
+    pub shops: Vec<i64>,
+    /// 标签（任一命中）
+    pub tags: Vec<i64>,
+}
+
+impl BudgetScope {
+    /// 解析 `scope_json`；空/`NULL` = 不限。只接受本文档定义的六个数组键。
+    pub fn parse(scope_json: Option<&str>) -> Result<Self, StorageError> {
+        let Some(text) = scope_json.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(Self::default());
+        };
+        Ok(Self {
+            groups: json_ids(text, "groups")?,
+            categories: json_ids(text, "categories")?,
+            accounts: json_ids(text, "accounts")?,
+            members: json_ids(text, "members")?,
+            shops: json_ids(text, "shops")?,
+            tags: json_ids(text, "tags")?,
+        })
+    }
+
+    /// 是否所有维度都为空（= 不限）。
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+            && self.categories.is_empty()
+            && self.accounts.is_empty()
+            && self.members.is_empty()
+            && self.shops.is_empty()
+            && self.tags.is_empty()
+    }
+}
+
+/// 在对象文本内提取 `"key":[1,2]` 的整数数组；缺失键 = 空数组。
+fn json_ids(text: &str, key: &str) -> Result<Vec<i64>, StorageError> {
+    let pat = format!("\"{key}\"");
+    let Some(start) = text.find(&pat) else {
+        return Ok(Vec::new());
+    };
+    let rest = text[start + pat.len()..].trim_start();
+    let rest = rest
+        .strip_prefix(':')
+        .ok_or_else(|| StorageError::Invalid(format!("预算范围 {key} 缺少冒号")))?;
+    let rest = rest.trim_start();
+    let rest = rest
+        .strip_prefix('[')
+        .ok_or_else(|| StorageError::Invalid(format!("预算范围 {key} 必须是数组")))?;
+    let Some(end) = rest.find(']') else {
+        return Err(StorageError::Invalid(format!("预算范围 {key} 缺少 ]")));
+    };
+    let body = &rest[..end];
+    let mut out = Vec::new();
+    for part in body.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let id = part
+            .parse::<i64>()
+            .map_err(|_| StorageError::Invalid(format!("预算范围 {key} 含非法 id: {part}")))?;
+        if id <= 0 {
+            return Err(StorageError::Invalid(format!(
+                "预算范围 {key} 的 id 必须 > 0"
+            )));
+        }
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// 预算区间统计（分）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BudgetStats {
+    /// 支出（沿用预算口径：报销/待报销/pre 不计）
+    pub expense_cents: i64,
+    /// 收入
+    pub income_cents: i64,
+    /// 结余 = 收入 − 支出
+    pub balance_cents: i64,
+    /// 命中明细数
+    pub detail_count: i64,
 }
 
 /// 预算仓储。
@@ -132,9 +237,13 @@ impl<'a> BudgetRepo<'a> {
             end_ms: row.get("end_ms")?,
             is_repeat: row.get("is_repeat")?,
             period_type: row.get("period_type")?,
+            period_num: row.get("period_num")?,
+            scope_json: row.get("scope_json")?,
+            sort: row.get("sort")?,
             is_carry_over: row.get("is_carry_over")?,
             next_carry_over_ms: row.get("next_carry_over_ms")?,
             carry_over_cents: row.get("carry_over_cents")?,
+            transfer_amount_cents: row.get("transfer_amount_cents")?,
             transfer_valid_ms: row.get("transfer_valid_ms")?,
             show_home: row.get("show_home")?,
             is_default: row.get("is_default")?,
@@ -175,9 +284,11 @@ impl<'a> BudgetRepo<'a> {
     pub fn insert_item(&self, i: &BudgetItem) -> Result<i64, StorageError> {
         self.conn.execute(
             "INSERT INTO budget_items(book_id, group_id, name, icon, amount_cents, detail_type,
-                 start_ms, end_ms, is_repeat, period_type, is_carry_over, next_carry_over_ms,
-                 carry_over_cents, transfer_valid_ms, show_home, is_default, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                 start_ms, end_ms, is_repeat, period_type, period_num, scope_json, sort,
+                 is_carry_over, next_carry_over_ms, carry_over_cents, transfer_amount_cents,
+                 transfer_valid_ms, show_home, is_default, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21)",
             rusqlite::params![
                 i.book_id,
                 i.group_id,
@@ -189,9 +300,13 @@ impl<'a> BudgetRepo<'a> {
                 i.end_ms,
                 i.is_repeat,
                 i.period_type,
+                i.period_num,
+                i.scope_json,
+                i.sort,
                 i.is_carry_over,
                 i.next_carry_over_ms,
                 i.carry_over_cents,
+                i.transfer_amount_cents,
                 i.transfer_valid_ms,
                 i.show_home,
                 i.is_default,
@@ -229,9 +344,10 @@ impl<'a> BudgetRepo<'a> {
         let n = self.conn.execute(
             "UPDATE budget_items SET book_id = ?1, group_id = ?2, name = ?3, icon = ?4,
              amount_cents = ?5, detail_type = ?6, start_ms = ?7, end_ms = ?8, is_repeat = ?9,
-             period_type = ?10, is_carry_over = ?11, next_carry_over_ms = ?12,
-             carry_over_cents = ?13, transfer_valid_ms = ?14, show_home = ?15, is_default = ?16,
-             deleted = ?17 WHERE id = ?18",
+             period_type = ?10, period_num = ?11, scope_json = ?12, sort = ?13,
+             is_carry_over = ?14, next_carry_over_ms = ?15, carry_over_cents = ?16,
+             transfer_amount_cents = ?17, transfer_valid_ms = ?18, show_home = ?19,
+             is_default = ?20, deleted = ?21 WHERE id = ?22",
             rusqlite::params![
                 i.book_id,
                 i.group_id,
@@ -243,9 +359,13 @@ impl<'a> BudgetRepo<'a> {
                 i.end_ms,
                 i.is_repeat,
                 i.period_type,
+                i.period_num,
+                i.scope_json,
+                i.sort,
                 i.is_carry_over,
                 i.next_carry_over_ms,
                 i.carry_over_cents,
+                i.transfer_amount_cents,
                 i.transfer_valid_ms,
                 i.show_home,
                 i.is_default,
@@ -346,6 +466,107 @@ impl<'a> BudgetRepo<'a> {
         )?;
         let rows = stmt.query_map([book_id], Self::map_item)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 按五维范围统计区间明细（支出预算口径 / 收入 / 结余）。
+    ///
+    /// 维度内 OR、维度间 AND；一级分类范围包含其下二级分类；空范围 = 不限。
+    /// 支出沿用 `Detail::budget_spent_delta` 的排除口径（报销/待报销/pre 不计）。
+    pub fn stats(
+        &self,
+        book_id: i64,
+        scope: &BudgetScope,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<BudgetStats, StorageError> {
+        if start_ms >= end_ms {
+            return Err(StorageError::Invalid("预算窗口必须左闭右开且非空".into()));
+        }
+        let mut sql = String::from(
+            "SELECT d.detail_type, d.amount_cents, d.refund_amount_cents,
+                    d.is_reimburse, d.bx_state, d.is_pre, d.paid
+             FROM details d
+             WHERE d.book_id = ?1 AND d.time_ms >= ?2 AND d.time_ms < ?3
+               AND d.deleted = 0 AND d.detail_type IN (0, 1) AND d.not_include = 0",
+        );
+        let mut params: Vec<Value> = vec![
+            Value::Integer(book_id),
+            Value::Integer(start_ms),
+            Value::Integer(end_ms),
+        ];
+        let placeholders = |n: usize| vec!["?"; n].join(", ");
+        if !scope.groups.is_empty() {
+            let p = placeholders(scope.groups.len());
+            sql.push_str(&format!(
+                " AND (d.group_id IN ({p}) OR d.category_id IN
+                   (SELECT id FROM categories WHERE group_id IN ({p})))"
+            ));
+            params.extend(scope.groups.iter().map(|v| Value::Integer(*v)));
+            params.extend(scope.groups.iter().map(|v| Value::Integer(*v)));
+        }
+        if !scope.categories.is_empty() {
+            sql.push_str(&format!(
+                " AND d.category_id IN ({})",
+                placeholders(scope.categories.len())
+            ));
+            params.extend(scope.categories.iter().map(|v| Value::Integer(*v)));
+        }
+        if !scope.accounts.is_empty() {
+            sql.push_str(&format!(
+                " AND d.account_id IN ({})",
+                placeholders(scope.accounts.len())
+            ));
+            params.extend(scope.accounts.iter().map(|v| Value::Integer(*v)));
+        }
+        if !scope.shops.is_empty() {
+            sql.push_str(&format!(
+                " AND d.shop_id IN ({})",
+                placeholders(scope.shops.len())
+            ));
+            params.extend(scope.shops.iter().map(|v| Value::Integer(*v)));
+        }
+        if !scope.tags.is_empty() {
+            sql.push_str(&format!(
+                " AND EXISTS (SELECT 1 FROM detail_tags dt
+                              WHERE dt.detail_id = d.id AND dt.tag_id IN ({}))",
+                placeholders(scope.tags.len())
+            ));
+            params.extend(scope.tags.iter().map(|v| Value::Integer(*v)));
+        }
+        if !scope.members.is_empty() {
+            sql.push_str(&format!(
+                " AND EXISTS (SELECT 1 FROM detail_members dm
+                              WHERE dm.detail_id = d.id AND dm.member_id IN ({}))",
+                placeholders(scope.members.len())
+            ));
+            params.extend(scope.members.iter().map(|v| Value::Integer(*v)));
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(params.iter()))?;
+        let mut stats = BudgetStats::default();
+        while let Some(row) = rows.next()? {
+            let detail_type: i32 = row.get(0)?;
+            let amount: i64 = row.get(1)?;
+            let refund: Option<i64> = row.get(2)?;
+            let is_reimburse: bool = row.get(3)?;
+            let bx_state: i32 = row.get(4)?;
+            let is_pre: bool = row.get(5)?;
+            let paid: Option<bool> = row.get(6)?;
+            if is_pre && paid == Some(false) {
+                continue;
+            }
+            stats.detail_count += 1;
+            let net = amount - refund.unwrap_or(0);
+            if detail_type == 0 {
+                if !is_reimburse && bx_state == 0 {
+                    stats.expense_cents += net;
+                }
+            } else if detail_type == 1 {
+                stats.income_cents += net;
+            }
+        }
+        stats.balance_cents = stats.income_cents - stats.expense_cents;
+        Ok(stats)
     }
 
     // ------------------------------------------------------------------
@@ -452,6 +673,69 @@ mod tests {
     use crate::testutil::seeded_conn;
 
     const BOOK: i64 = crate::seed::DEFAULT_BOOK_ID;
+
+    #[test]
+    fn scope_stats_or_within_dimension_and_across_dimensions() {
+        let conn = seeded_conn();
+        let repo = BudgetRepo::new(&conn);
+        conn.execute_batch(
+            "INSERT INTO type_groups(id, book_id, name, detail_type)
+                 VALUES (901, 1, '餐饮', 0), (902, 1, '交通', 0);
+             INSERT INTO categories(id, book_id, group_id, name, detail_type)
+                 VALUES (911, 1, 901, '早餐', 0), (912, 1, 901, '午餐', 0),
+                        (921, 1, 902, '地铁', 0);
+             INSERT INTO tags(id, book_id, name) VALUES (901, 1, 'tag1');
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, group_id, category_id, account_id)
+                 VALUES (1, 0, 100, 1000, 901, 911, 1),
+                        (1, 0, 100, 2000, 901, 912, 1),
+                        (1, 0, 100, 4000, 902, 921, 1),
+                        (1, 1, 100, 5000, NULL, NULL, 1);
+             INSERT INTO detail_tags(detail_id, tag_id) VALUES (1, 901);",
+        )
+        .unwrap();
+        let scope = BudgetScope::parse(Some(
+            r#"{"groups":[901],"tags":[901],"accounts":[1],"categories":[],"members":[],"shops":[]}"#,
+        ))
+        .unwrap();
+        // 一级分类含子类；tag 与账户维度 AND；收入不计入支出。
+        let stats = repo.stats(1, &scope, 0, 200).unwrap();
+        assert_eq!(stats.expense_cents, 1000);
+        assert_eq!(stats.income_cents, 0);
+        assert_eq!(stats.detail_count, 1);
+
+        // 多标签 OR：同一维度内任一命中。
+        let scope2 = BudgetScope::parse(Some(
+            r#"{"tags":[901,2],"groups":[],"categories":[],"accounts":[],"members":[],"shops":[]}"#,
+        ))
+        .unwrap();
+        assert_eq!(repo.stats(1, &scope2, 0, 200).unwrap().expense_cents, 1000);
+    }
+
+    #[test]
+    fn budget_item_sort_is_persisted_and_ordered() {
+        let conn = seeded_conn();
+        let repo = BudgetRepo::new(&conn);
+        let a = repo
+            .insert_item(&BudgetItem {
+                book_id: BOOK,
+                name: "b".into(),
+                amount_cents: 1,
+                sort: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        let b = repo
+            .insert_item(&BudgetItem {
+                book_id: BOOK,
+                name: "a".into(),
+                amount_cents: 1,
+                sort: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        let items = repo.list_items_by_book(BOOK).unwrap();
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![b, a]);
+    }
 
     #[test]
     fn budget_deleted_restore_roundtrip() {

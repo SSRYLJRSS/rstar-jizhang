@@ -57,31 +57,74 @@ pub struct Account {
     pub expire_date: Option<i64>,
     /// 最近使用时间（毫秒）
     pub recent_used_at: Option<i64>,
+    /// 共享额度组（v7；同组额度只计一次）
+    pub shared_limit_group: Option<String>,
+    /// 账单日归属（v7；0 当天归本期 / 1 归下期）
+    pub billing_day_mode: i32,
+    /// 已核对（v6；仅标记，不改金额）
+    pub checked: bool,
     /// 软删标记
     pub deleted: bool,
 }
 
-/// 余额重算 SQL：期初基线 + 明细实时聚合（转账双向、借贷按二级分类名定方向、
-/// isNotInclude 过滤）。
+/// 余额重算 SQL：期初基线 + 明细实时聚合（ADR-0039 D1/D3/D4）。
+///
+/// - 转账/借贷的**两条账户腿分别**入账；第二端优先用 `target_amount_cents`，
+///   缺失才回退 `amount_cents`；
+/// - 借贷优先按 `loan_role` 定号，不再读分类显示名；`loan_role IS NULL` 的
+///   历史行走旧的分类名回退，保证旧库首开余额不突变（I1 回填/预检前）；
+/// - 未结算 pre（`is_pre=1 AND paid=0`）排除；软删排除；
+///   `not_include`/`bx`/`is_reimburse` **不影响账户余额**（源
+///   `AccountEntity::f` 只过滤 isDelete/isPre，S2 例：not_include 后余额仍 8800）。
 fn recalc_sql() -> String {
     format!(
         "UPDATE accounts SET balance_cents = accounts.opening_balance_cents + (
             SELECT COALESCE(SUM(CASE d.detail_type
                 WHEN 0 THEN -d.amount_cents                       -- 支出
                 WHEN 1 THEN d.amount_cents                        -- 收入
-                WHEN 2 THEN (CASE WHEN d.account_id = accounts.id  -- 转账：双向
-                                  THEN -d.amount_cents ELSE d.amount_cents END)
-                WHEN 3 THEN (CASE c.name                          -- 借贷：按分类名
-                                  WHEN '{borrow_in}' THEN d.amount_cents
-                                  WHEN '{collect}'  THEN d.amount_cents
-                                  WHEN '{lend_out}' THEN -d.amount_cents
-                                  WHEN '{repay}'    THEN -d.amount_cents
+                WHEN 2 THEN (CASE                                  -- 转账：两条腿独立
+                                  WHEN d.account_id = accounts.id
+                                       AND d.target_account_id = accounts.id THEN 0
+                                  WHEN d.account_id = accounts.id THEN -d.amount_cents
+                                  WHEN d.target_account_id = accounts.id
+                                       THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                  ELSE 0 END)
+                WHEN 3 THEN (CASE                                  -- 借贷：角色优先
+                                  WHEN d.account_id = accounts.id
+                                       AND d.target_account_id = accounts.id THEN 0
+                                  WHEN d.account_id = accounts.id THEN
+                                      CASE d.loan_role
+                                          WHEN 'borrow_in' THEN d.amount_cents
+                                          WHEN 'collect'   THEN d.amount_cents
+                                          WHEN 'lend_out'  THEN -d.amount_cents
+                                          WHEN 'repay'     THEN -d.amount_cents
+                                          ELSE (CASE c.name
+                                              WHEN '{borrow_in}' THEN d.amount_cents
+                                              WHEN '{collect}'  THEN d.amount_cents
+                                              WHEN '{lend_out}' THEN -d.amount_cents
+                                              WHEN '{repay}'    THEN -d.amount_cents
+                                              ELSE 0 END)
+                                      END
+                                  WHEN d.target_account_id = accounts.id THEN
+                                      CASE d.loan_role
+                                          WHEN 'borrow_in' THEN -COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'collect'   THEN -COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'lend_out'  THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'repay'     THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                          ELSE (CASE c.name
+                                              WHEN '{borrow_in}' THEN d.amount_cents
+                                              WHEN '{collect}'  THEN d.amount_cents
+                                              WHEN '{lend_out}' THEN -d.amount_cents
+                                              WHEN '{repay}'    THEN -d.amount_cents
+                                              ELSE 0 END)
+                                      END
                                   ELSE 0 END)
                 WHEN 4 THEN d.amount_cents                        -- 系统（余额变更等）
                 ELSE 0 END), 0)
             FROM details d
             LEFT JOIN categories c ON c.id = d.category_id
-            WHERE d.deleted = 0 AND d.not_include = 0
+            WHERE d.deleted = 0
+              AND NOT (d.is_pre = 1 AND d.paid = 0)
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         ) WHERE accounts.id = ?1 RETURNING balance_cents",
         borrow_in = seed::BORROW_IN,
@@ -128,6 +171,9 @@ impl<'a> AccountRepo<'a> {
             sort: row.get("sort")?,
             expire_date: row.get("expire_date")?,
             recent_used_at: row.get("recent_used_at")?,
+            shared_limit_group: row.get("shared_limit_group")?,
+            billing_day_mode: row.get("billing_day_mode")?,
+            checked: row.get("checked")?,
             deleted: row.get("deleted")?,
         })
     }
@@ -138,9 +184,10 @@ impl<'a> AccountRepo<'a> {
             "INSERT INTO accounts(book_id, books_json, type, name, icon, icon_res, currency_id,
                  balance_cents, opening_balance_cents, limit_cents, max_limit_cents, billing_date,
                  repay_date, repay_day_type, include_in_net, hide_type, delete_state, card_num,
-                 other_info, remark, sort, expire_date, recent_used_at, deleted)
+                 other_info, remark, sort, expire_date, recent_used_at,
+                 shared_limit_group, billing_day_mode, checked, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
             rusqlite::params![
                 a.book_id,
                 a.books_json,
@@ -165,6 +212,9 @@ impl<'a> AccountRepo<'a> {
                 a.sort,
                 a.expire_date,
                 a.recent_used_at,
+                a.shared_limit_group,
+                a.billing_day_mode,
+                a.checked,
                 a.deleted
             ],
         )?;
@@ -179,7 +229,8 @@ impl<'a> AccountRepo<'a> {
              limit_cents = ?10, max_limit_cents = ?11, billing_date = ?12, repay_date = ?13,
              repay_day_type = ?14, include_in_net = ?15, hide_type = ?16, delete_state = ?17,
              card_num = ?18, other_info = ?19, remark = ?20, sort = ?21, expire_date = ?22,
-             recent_used_at = ?23, deleted = ?24 WHERE id = ?25",
+             recent_used_at = ?23, shared_limit_group = ?24, billing_day_mode = ?25,
+             checked = ?26, deleted = ?27 WHERE id = ?28",
             rusqlite::params![
                 a.book_id,
                 a.books_json,
@@ -204,6 +255,9 @@ impl<'a> AccountRepo<'a> {
                 a.sort,
                 a.expire_date,
                 a.recent_used_at,
+                a.shared_limit_group,
+                a.billing_day_mode,
+                a.checked,
                 a.deleted,
                 a.id
             ],
@@ -281,6 +335,18 @@ impl<'a> AccountRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 标记/取消账户已核对（v6；只改标记，不碰余额）。
+    pub fn set_checked(&self, id: i64, checked: bool) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE accounts SET checked = ?1 WHERE id = ?2",
+            rusqlite::params![checked, id],
+        )?;
+        if n == 0 {
+            return Err(not_found(id, "accounts"));
+        }
+        Ok(())
+    }
+
     /// 从期初基线 + 全部未删、未标记「不计收支」的明细重算账户余额并写回
     /// `balance_cents`，返回新余额。
     ///
@@ -304,6 +370,7 @@ impl<'a> AccountRepo<'a> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::repo::category::CategoryRepo;
     use crate::repo::detail::{Detail, DetailRepo};
     use crate::testutil::seeded_conn;
     use rstar_core::detail_type;
@@ -402,5 +469,156 @@ mod tests {
         // 恢复 → 重新扣减
         details.restore(did).unwrap();
         assert_eq!(repo.recalc_balance(id).unwrap(), 98_000);
+    }
+
+    /// R1b 审 B4a 反例：账户彻底删除在最后一步失败时应整体回滚。
+    ///
+    /// 现状（锁定反例）：`AccountRepo::purge` 先解绑明细再 DELETE 账户，无外围
+    /// 事务；DELETE 被注入失败后，明细的 `account_id` 已被清空而账户仍在。
+    /// 修复只针对经确认的孤立事务，不重写账本级删除，属后续卡。
+    #[test]
+    #[ignore = "R1b B4a 反例：账户 purge 无事务，最后一步失败会留下已解绑明细"]
+    fn r1b_b4a_account_purge_is_atomic_on_failure() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let aid = repo
+            .insert(&Account {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                name: "待删账户".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let did = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: 1_000,
+                amount_cents: 100,
+                account_id: Some(aid),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER r1b_b4a_block_account_delete
+             BEFORE DELETE ON accounts
+             BEGIN SELECT RAISE(ABORT, 'r1b_b4a injected'); END;",
+        )
+        .unwrap();
+        assert!(repo.purge(aid).is_err(), "注入失败应向上返回错误");
+        let fk_violations: i64 = conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count() as i64;
+        let detail = DetailRepo::new(&conn).get(did).unwrap();
+        let mut leaked = Vec::new();
+        if repo.get(aid).is_err() {
+            leaked.push("账户被删除".to_string());
+        }
+        if detail.account_id != Some(aid) {
+            leaked.push(format!("明细已被解绑：account_id={:?}", detail.account_id));
+        }
+        if fk_violations != 0 {
+            leaked.push(format!("外键检查非空：{fk_violations}"));
+        }
+        conn.execute_batch("DROP TRIGGER r1b_b4a_block_account_delete")
+            .unwrap();
+        assert!(leaked.is_empty(), "B4a 账户 purge 反例：{leaked:#?}");
+    }
+
+    /// R1b 审 B4b 反例：借贷方向按分类名判定，改名/清空分类会让余额跳变。
+    ///
+    /// 现状（锁定反例）：`recalc_sql` 用 `c.name` 匹配“借入/借出/还款/收款”；
+    /// 分类改名或 `category_id` 置空后，同一笔借贷的贡献从 ±amount 变为 0。
+    /// 方向契约属 S0–S2，本用例先固定行为。
+    #[test]
+    #[ignore = "R1b B4b 反例：借贷方向依赖分类名，改名/清分类后余额跳变"]
+    fn r1b_b4b_loan_direction_follows_category_name() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let acc = crate::seed::DEFAULT_ACCOUNT_ID;
+        let cat = CategoryRepo::new(&conn)
+            .find_category_by_name(crate::seed::DEFAULT_BOOK_ID, crate::seed::BORROW_IN)
+            .unwrap()
+            .unwrap();
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::BORROW,
+                time_ms: 1_000,
+                amount_cents: 50_000,
+                account_id: Some(acc),
+                group_id: Some(cat.group_id),
+                category_id: Some(cat.id),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        let before = repo.recalc_balance(acc).unwrap();
+        // 只改显示名，不改任何金额与关联。
+        let mut renamed = cat.clone();
+        renamed.name = "借入（改名）".into();
+        CategoryRepo::new(&conn).update_category(&renamed).unwrap();
+        let after_rename = repo.recalc_balance(acc).unwrap();
+        conn.execute("UPDATE details SET category_id = NULL", [])
+            .unwrap();
+        let after_clear = repo.recalc_balance(acc).unwrap();
+        let mut leaked = Vec::new();
+        if after_rename != before {
+            leaked.push(format!(
+                "分类改名后余额跳变：before={before} after={after_rename}"
+            ));
+        }
+        if after_clear != before {
+            leaked.push(format!(
+                "清空分类后余额跳变：before={before} after={after_clear}"
+            ));
+        }
+        assert!(leaked.is_empty(), "B4b 借贷方向反例：{leaked:#?}");
+    }
+
+    /// R1b 审 B4b 反例：双账户借贷两端同号，账户合计凭空增加。
+    #[test]
+    #[ignore = "R1b B4b 反例：双账户借贷两端同号，合计凭空增加"]
+    fn r1b_b4b_two_sided_loan_is_not_double_counted() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let a = crate::seed::DEFAULT_ACCOUNT_ID;
+        let b = repo
+            .insert(&Account {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                name: "对方账户".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cat = CategoryRepo::new(&conn)
+            .find_category_by_name(crate::seed::DEFAULT_BOOK_ID, crate::seed::BORROW_IN)
+            .unwrap()
+            .unwrap();
+        let before_a = repo.get(a).unwrap().balance_cents;
+        let before_b = repo.get(b).unwrap().balance_cents;
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::BORROW,
+                time_ms: 1_000,
+                amount_cents: 10_000,
+                account_id: Some(a),
+                target_account_id: Some(b),
+                group_id: Some(cat.group_id),
+                category_id: Some(cat.id),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        let after_a = repo.recalc_balance(a).unwrap();
+        let after_b = repo.recalc_balance(b).unwrap();
+        let delta = (after_a - before_a) + (after_b - before_b);
+        assert_eq!(
+            delta, 0,
+            "双账户借贷两端合计变化={delta}（a {before_a}→{after_a}，b {before_b}→{after_b}）"
+        );
     }
 }

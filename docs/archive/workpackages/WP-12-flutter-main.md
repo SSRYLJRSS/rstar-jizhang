@@ -45,7 +45,7 @@ Dart 禁 SQL；金额 i64 分；文案集中 Dart 侧 l10n 常量类（中英两
 - `app/lib/src/{amount,db,format,l10n}.dart`（金额输入状态机 / DB 入口 / 格式化 / 中英文案表）
 - 截图：`docs/evidence/flutter-wp12-{home,create,list}-light.png` + `{home,create}-dark.png`
 
-### 端到端验收（模拟器 emulator-5554，api34，release APK 装机）
+### 端到端验收（模拟器 <emulator-serial>，api34，release APK 装机）
 1. **新建**：FAB → 记一笔 → 键盘输入 88 → 餐饮/早餐 → 选「现金」账户 → 保存。
    首页今日支出 0.00 → **88.00**，本月支出 12.34 → **100.34**（= 12.34 + 88，逐分吻合）；
    最近明细新增该行。
@@ -67,7 +67,7 @@ Dart 禁 SQL；金额 i64 分；文案集中 Dart 侧 l10n 常量类（中英两
 
 ### 验收中发现的第二个真实缺陷（已修复）
 **备注 IME 与自绘键盘抢屏**：点备注框后系统 IME 弹出，而自绘金额键盘仍常驻底部，
-两套键盘同时占满下半屏、自绘键盘被顶出可视区（emulator-5554 实测复现）。
+两套键盘同时占满下半屏、自绘键盘被顶出可视区（<emulator-serial> 实测复现）。
 旧 egui 版无系统 IME 故不存在该冲突，属 Flutter 侧新增问题。修复：
 - 新增 `_remarkFocus`（FocusNode）+ `_remarkFocused` 状态；备注聚焦时隐藏自绘键盘
   （`if (!_remarkFocused) _keyboard(s, theme)`），让位给系统 IME；

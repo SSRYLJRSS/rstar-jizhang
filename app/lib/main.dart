@@ -15,22 +15,30 @@ import 'package:material_ui/material_ui.dart';
 
 import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
-import 'src/feature_flags.dart';
 import 'src/pages/accounts_page.dart';
 import 'src/pages/auto_bookkeeping_page.dart';
 import 'src/pages/backup_page.dart';
 import 'src/pages/books_page.dart';
 import 'src/pages/budgets_page.dart';
+import 'src/pages/calendar_page.dart';
 import 'src/pages/categories_page.dart';
+import 'src/pages/tags_shops_page.dart';
+import 'src/pages/members_page.dart';
+import 'src/pages/links_page.dart';
+import 'src/pages/help_page.dart';
+import 'src/pages/create_settings_page.dart';
+import 'src/pages/home_settings_page.dart';
+import 'src/pages/reminder_page.dart';
 import 'src/pages/charts_page.dart';
 import 'src/pages/cloud_page.dart';
 import 'src/pages/cycles_page.dart';
 import 'src/pages/list_page.dart';
 import 'src/pages/create_page.dart';
 import 'src/pages/import_export_page.dart';
-import 'src/pages/placeholder_page.dart';
+import 'src/pages/receivable_page.dart';
 import 'src/pages/recycle_page.dart';
 import 'src/pages/reimburse_page.dart';
+import 'src/pages/report_custom_page.dart';
 import 'src/pages/search_page.dart';
 import 'src/pages/settings_page.dart';
 import 'src/rust/frb_generated.dart';
@@ -60,8 +68,18 @@ class RstarApp extends StatelessWidget {
           // 设计系统主题（WP-16 / ADR-0017）：深浅两套由 design/theme.dart 统一产出，
           // 页面禁止再自建 ThemeData；令牌见 design/tokens.dart。
           // 收支配色（WP-21c）：swap 写进主题扩展 AmountPalette，全应用金额色一起切换。
-          theme: buildLightTheme(swapAmountColors: settings.amountColorSwap),
-          darkTheme: buildDarkTheme(swapAmountColors: settings.amountColorSwap),
+          theme: buildLightTheme(
+            swapAmountColors: settings.amountColorSwap,
+            seedColor: settings.seedColor == 0
+                ? null
+                : Color(settings.seedColor),
+          ),
+          darkTheme: buildDarkTheme(
+            swapAmountColors: settings.amountColorSwap,
+            seedColor: settings.seedColor == 0
+                ? null
+                : Color(settings.seedColor),
+          ),
           // 深浅色：来自设置页（跟随系统 / 浅色 / 深色），默认跟随系统
           themeMode: settings.themeMode,
           // 字体大小（WP-21c）：在 builder 里包一层 MediaQuery.textScaler。
@@ -91,10 +109,20 @@ class RstarApp extends StatelessWidget {
               editId: ModalRoute.of(ctx)?.settings.arguments as int?,
             ),
             '/list': (ctx) => const ListPage(),
+            // 日历：账单月网格 + 支出热力 + 当日明细（F1-07）
+            '/calendar': (ctx) => const CalendarPage(),
             // 管理页组（WP-13）：账户 / 分类 / 账本 / 图表
             '/charts': (ctx) => const ChartsPage(),
             '/accounts': (ctx) => const AccountsPage(),
             '/categories': (ctx) => const CategoriesPage(),
+            '/tags-shops': (ctx) => const TagsShopsPage(),
+            '/members': (ctx) => const MembersPage(),
+            '/links': (ctx) => const LinksPage(),
+            '/reminder': (ctx) => const ReminderPage(),
+            '/notifications': (ctx) => const ReminderPage(),
+            '/help': (ctx) => const HelpPage(),
+            '/create-settings': (ctx) => const CreateSettingsPage(),
+            '/home-settings': (ctx) => const HomeSettingsPage(),
             '/books': (ctx) => const BooksPage(),
             // 功能页组（WP-14）：回收站 / 预算 / 周期账单 / 报销
             '/recycle': (ctx) => const RecyclePage(),
@@ -103,20 +131,15 @@ class RstarApp extends StatelessWidget {
             '/reimburse': (ctx) => const ReimbursePage(),
             // 设置（WP-21a 重写）：大标题 + 8 入口卡片；主题与显示为真实二级页。
             '/settings': (ctx) => const SettingsPage(),
+            // 自定义报表（UI-07）：只存展示偏好，入口仅在设置页。
+            '/report-custom': (ctx) => const ReportCustomPage(),
             // 外壳入口（WP-17）：P1/P2 未实装项统一落占位页（入口必须在、不崩溃）
             '/search': (ctx) => const SearchPage(),
             '/backup': (ctx) => const BackupPage(),
             '/import-export': (ctx) => const ImportExportPage(),
             '/cloud': (ctx) => const CloudPage(),
             '/auto-bookkeeping': (ctx) => const AutoBookkeepingPage(),
-            // 未完成入口仅在 debug/设计走查构建注册；release 无占位路由（RP-34）。
-            if (kShowUnfinishedEntries) ...<String, WidgetBuilder>{
-              '/receivable': (ctx) =>
-                  const PlaceholderPage(pageKey: PageKey.receivable),
-              '/help': (ctx) => const PlaceholderPage(pageKey: PageKey.help),
-              '/home-settings': (ctx) =>
-                  const PlaceholderPage(pageKey: PageKey.homeSettings),
-            },
+            '/receivable': (ctx) => const ReceivablePage(),
             // 设计系统陈列页（WP-16）：仅 debug 构建注册，release APK 无此入口
             if (kDebugMode) '/design': (ctx) => const DesignGalleryPage(),
           },

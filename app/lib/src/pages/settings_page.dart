@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
+import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
 import '../l10n.dart';
@@ -58,6 +59,7 @@ class SettingsPage extends StatelessWidget {
               style: Theme.of(context).textTheme.headlineLarge,
             ),
           ),
+          SectionHeader(s.settingsSectionLedger),
           _entry(
             icon: Icons.book_outlined,
             iconColor: iconColor,
@@ -65,6 +67,51 @@ class SettingsPage extends StatelessWidget {
             subtitle: s.settingsBooksSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/books'),
           ),
+          _entry(
+            icon: Icons.sell_outlined,
+            iconColor: iconColor,
+            title: s.manageTagsShops,
+            subtitle: s.tagColor,
+            onTap: () => Navigator.of(context).pushNamed('/tags-shops'),
+          ),
+          _entry(
+            icon: Icons.people_outline,
+            iconColor: iconColor,
+            title: s.manageMembers,
+            subtitle: s.memberPickerTitle,
+            onTap: () => Navigator.of(context).pushNamed('/members'),
+          ),
+          _entry(
+            icon: Icons.link,
+            iconColor: iconColor,
+            title: s.linkTitle,
+            subtitle: s.newLink,
+            onTap: () => Navigator.of(context).pushNamed('/links'),
+          ),
+          _entry(
+            icon: Icons.edit_note,
+            iconColor: iconColor,
+            title: s.createDefaultsTitle,
+            subtitle: s.defaultKind,
+            onTap: () => Navigator.of(context).pushNamed('/create-settings'),
+          ),
+          SectionHeader(s.settingsSectionReport),
+          _entry(
+            icon: Icons.insights_outlined,
+            iconColor: iconColor,
+            title: s.settingsReportCustomTitle,
+            subtitle: s.settingsReportCustomSubtitle,
+            onTap: () => Navigator.of(context).pushNamed('/report-custom'),
+          ),
+          if (showUnfinished)
+            _entry(
+              icon: Icons.pie_chart_outline,
+              iconColor: iconColor,
+              title: s.settingsChartTitle,
+              subtitle: s.settingsChartSubtitle,
+              onTap: () => _openPlaceholder(context, s.settingsChartTitle),
+            ),
+          SectionHeader(s.settingsSectionGeneral),
           _entry(
             icon: Icons.palette_outlined,
             iconColor: iconColor,
@@ -76,28 +123,21 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ),
+          _entry(
+            icon: Icons.notifications_none,
+            iconColor: iconColor,
+            title: s.dailyReminderTitle,
+            subtitle: s.dailyReminderSubtitle,
+            onTap: () => Navigator.of(context).pushNamed('/reminder'),
+          ),
+          _entry(
+            icon: Icons.notifications_active_outlined,
+            iconColor: iconColor,
+            title: s.settingsNotifyTitle,
+            subtitle: s.settingsNotifySubtitle,
+            onTap: () => Navigator.of(context).pushNamed('/notifications'),
+          ),
           if (showUnfinished) ...<Widget>[
-            _entry(
-              icon: Icons.edit_outlined,
-              iconColor: iconColor,
-              title: s.settingsCreateTitle,
-              subtitle: s.settingsCreateSubtitle,
-              onTap: () => _openPlaceholder(context, s.settingsCreateTitle),
-            ),
-            _entry(
-              icon: Icons.pie_chart_outline,
-              iconColor: iconColor,
-              title: s.settingsChartTitle,
-              subtitle: s.settingsChartSubtitle,
-              onTap: () => _openPlaceholder(context, s.settingsChartTitle),
-            ),
-            _entry(
-              icon: Icons.notifications_none,
-              iconColor: iconColor,
-              title: s.settingsNotifyTitle,
-              subtitle: s.settingsNotifySubtitle,
-              onTap: () => _openPlaceholder(context, s.settingsNotifyTitle),
-            ),
             _entry(
               icon: Icons.lock_outline,
               iconColor: iconColor,
@@ -113,6 +153,13 @@ class SettingsPage extends StatelessWidget {
               onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
             ),
           ],
+          _entry(
+            icon: Icons.help_outline,
+            iconColor: iconColor,
+            title: s.helpTitle,
+            subtitle: s.helpIntro,
+            onTap: () => Navigator.of(context).pushNamed('/help'),
+          ),
           _entry(
             icon: Icons.info_outline,
             iconColor: iconColor,

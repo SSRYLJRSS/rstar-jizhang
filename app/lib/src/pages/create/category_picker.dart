@@ -1,16 +1,20 @@
-// 分类选择器 Sheet（WP-18）：左列一级组（主色竖条）+ 右列二级分类（圆角方标 + 对勾）。
+// 分类选择器 Sheet（UI-04）：左列一级组、右列二级分类，跨大类搜索。
 //
-// 形态（§04 §3.8 / §A3「选择器 Sheet」）：
-// - 顶栏只保留标题与关闭（搜索/新建/设置未实现，入口已移除）；
-// - 左列一级组：选中项左侧 4dp 主色竖条 + 主色文字；
-// - 右列二级分类：40dp 圆角方标 + 名称 + 右侧对勾；点即选中并关闭。
+// 形态（docs/ui-migration-v5/02-page-specs.md §3.3）：
+// - 复用 PickerSheet（safe area / 28dp 顶圆角 / 键盘 inset / 50%～90% 限高），
+//   scrollable: false，由 DualPanePicker 自己建立双列与搜索结果滚动；
+// - 左列一级大类、右列二级小类，两列独立滚动；当前大类有选中态；
+// - 搜索跨全部大类，结果行显示「大类 / 小类」；无结果由通用组件给出提示与清除；
+// - 点二级分类立即返回同一分类 id（连同所属大类），页面据此只更新分类字段。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/category_avatar.dart';
+import '../../design/components/dual_pane_picker.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
+import '../../category_style.dart';
 import '../../rust/api.dart';
 import 'category_icon.dart';
 
@@ -35,12 +39,15 @@ abstract final class CategoryPickerSheet {
     required int groupId,
     required int categoryId,
     required String title,
+    Map<int, CategoryStyle> styles = const <int, CategoryStyle>{},
   }) {
     return PickerSheet.show<CategoryChoice>(
       context: context,
       title: title,
+      scrollable: false,
       child: _CategoryPickerBody(
         tree: tree,
+        styles: styles,
         initialGroupId: groupId,
         initialCategoryId: categoryId,
       ),
@@ -48,15 +55,17 @@ abstract final class CategoryPickerSheet {
   }
 }
 
-/// 左组右类的双列主体（固定高度，避免嵌套滚动冲突）。
+/// 双列主体：DualPanePicker + 跨组搜索结果过滤。
 class _CategoryPickerBody extends StatefulWidget {
   const _CategoryPickerBody({
     required this.tree,
+    required this.styles,
     required this.initialGroupId,
     required this.initialCategoryId,
   });
 
   final List<CategoryGroupTreeDto> tree;
+  final Map<int, CategoryStyle> styles;
   final int initialGroupId;
   final int initialCategoryId;
 
@@ -65,164 +74,57 @@ class _CategoryPickerBody extends StatefulWidget {
 }
 
 class _CategoryPickerBodyState extends State<_CategoryPickerBody> {
-  /// 左列宽（一级组名 2~4 字可容）。
-  static const double _leftWidth = 108;
+  late final List<DualPaneGroup<CategoryDto>> _groups =
+      <DualPaneGroup<CategoryDto>>[
+        for (final g in widget.tree)
+          DualPaneGroup<CategoryDto>(
+            id: g.id,
+            title: g.name,
+            items: g.categories,
+          ),
+      ];
 
-  late int _groupId;
+  /// 当前搜索的跨组命中（空查询时为 null，恢复双列）。
+  List<DualPaneSearchHit<CategoryDto>>? _hits;
 
-  @override
-  void initState() {
-    super.initState();
-    _groupId = _resolveInitialGroup();
-  }
-
-  int _resolveInitialGroup() {
-    for (final g in widget.tree) {
-      if (g.id == widget.initialGroupId) return g.id;
+  void _onSearchChanged(String query) {
+    final keyword = query.trim().toLowerCase();
+    if (keyword.isEmpty) {
+      setState(() => _hits = null);
+      return;
     }
-    for (final g in widget.tree) {
-      if (g.categories.isNotEmpty) return g.id;
+    final hits = <DualPaneSearchHit<CategoryDto>>[];
+    for (final group in _groups) {
+      for (final item in group.items) {
+        if (item.name.toLowerCase().contains(keyword)) {
+          hits.add(DualPaneSearchHit<CategoryDto>(group: group, item: item));
+        }
+      }
     }
-    return widget.tree.isEmpty ? 0 : widget.tree.first.id;
-  }
-
-  List<CategoryDto> get _categories {
-    for (final g in widget.tree) {
-      if (g.id == _groupId) return g.categories;
-    }
-    return const <CategoryDto>[];
+    setState(() => _hits = hits);
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final height =
-        MediaQuery.sizeOf(context).height * Tokens.sheetMaxHeightRatio -
-        Tokens.sheetHeaderHeight -
-        Tokens.s32;
-    return SizedBox(
-      height: height,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          // 左列：一级组（选中项左侧 4dp 主色竖条）
-          SizedBox(
-            width: _leftWidth,
-            child: ListView.builder(
-              itemCount: widget.tree.length,
-              itemBuilder: (BuildContext context, int i) {
-                final g = widget.tree[i];
-                final selected = g.id == _groupId;
-                return Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () => setState(() => _groupId = g.id),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: Tokens.touchMin,
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Container(
-                            width: Tokens.s4,
-                            height: Tokens.s24,
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? scheme.primary
-                                  : Tokens.transparent,
-                              borderRadius: Tokens.brFull,
-                            ),
-                          ),
-                          const SizedBox(width: Tokens.s8),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: Tokens.s12,
-                                horizontal: Tokens.s4,
-                              ),
-                              child: Text(
-                                g.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: Tokens.fontLabel,
-                                  fontWeight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                  color: selected
-                                      ? scheme.primary
-                                      : scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          // 右列：二级分类（圆角方标 + 名称 + 对勾）
-          Expanded(
-            child: ListView.builder(
-              itemCount: _categories.length,
-              itemBuilder: (BuildContext context, int i) {
-                final c = _categories[i];
-                final selected = c.id == widget.initialCategoryId;
-                return Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () => Navigator.of(context)
-                        .pop(CategoryChoice(groupId: _groupId, category: c)),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: Tokens.rowHeight,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Tokens.s16,
-                          vertical: Tokens.s8,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            CategoryAvatar(
-                              icon: categoryIconFor(c.name),
-                              color: Tokens.categoryColor(c.id),
-                            ),
-                            const SizedBox(width: Tokens.s12),
-                            Expanded(
-                              child: Text(
-                                c.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: Tokens.fontBody,
-                                  fontWeight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            if (selected)
-                              Icon(
-                                Icons.check,
-                                size: Tokens.iconMd,
-                                color: scheme.primary,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+    return DualPanePicker<CategoryDto>(
+      groups: _groups,
+      titleOf: (CategoryDto c) => c.name,
+      idOf: (CategoryDto c) => c.id,
+      selectedId: widget.initialCategoryId,
+      initialGroupId: widget.initialGroupId,
+      leadingOf: (CategoryDto c) {
+        final style = widget.styles[c.id.toInt()];
+        return CategoryAvatar(
+          icon: style?.icon ?? categoryIconFor(c.name),
+          color: style?.color ?? Tokens.categoryColor(c.id.toInt()),
+        );
+      },
+      onSelected: (DualPaneGroup<CategoryDto> group, CategoryDto item) {
+        Navigator.of(context)
+            .pop(CategoryChoice(groupId: group.id as int, category: item));
+      },
+      onSearchChanged: _onSearchChanged,
+      searchResults: _hits,
     );
   }
 }

@@ -36,6 +36,10 @@ pub struct Detail {
     pub account_id: Option<i64>,
     /// 转账对方账户
     pub target_account_id: Option<i64>,
+    /// 对方账户币种的金额（分；ADR-0039 D4；`None` = 无双端金额/历史行）
+    pub target_amount_cents: Option<i64>,
+    /// 借贷角色（ADR-0039 D1；`None` = 未识别/非借贷）
+    pub loan_role: Option<String>,
     /// 商家
     pub shop_id: Option<i64>,
     /// 商家名快照
@@ -50,6 +54,28 @@ pub struct Detail {
     pub refund_account_id: Option<i64>,
     /// 退款金额（分）
     pub refund_amount_cents: Option<i64>,
+    /// 优惠金额（分；ADR-0045：只记录/展示，不减余额与统计）
+    pub preferential_cents: i64,
+    /// 手续费金额（分；ADR-0045：本期只记录/展示）
+    pub fee_cents: i64,
+    /// 金额是否已含手续费（对应原版 outIncludeHandlingFee）
+    pub fee_included: bool,
+    /// 组合账户分组（`None` = 非组合；组 id = 组合首行明细 id）
+    pub combo_group_id: Option<i64>,
+    /// 组合组名（v7；非组合为空）
+    pub combo_name: Option<String>,
+    /// 拆分父单（v7；子单指向原单）
+    pub split_parent_id: Option<i64>,
+    /// 合并去向（v7；被合并的原单指向新单）
+    pub merged_into_id: Option<i64>,
+    /// 导入批次（v7）
+    pub import_batch_id: Option<i64>,
+    /// 关联分组（v6；`None` = 未关联）
+    pub link_id: Option<i64>,
+    /// 已核对（v6；仅标记，不改金额）
+    pub checked: bool,
+    /// 消费地址（v6；普通文本）
+    pub address: Option<String>,
     /// 报销状态（0无/1等待/2完成）
     pub bx_state: i32,
     /// 是否报销单
@@ -72,6 +98,57 @@ pub struct Detail {
     pub last_update_ms: i64,
     /// 软删标记
     pub deleted: bool,
+}
+
+impl Detail {
+    /// 待收付未结算：`is_pre` 且明确 `paid = false`。
+    ///
+    /// `paid = NULL` 是 RP-31 的历史/内部写入，按已付解释；不能因为历史行
+    /// 没有 paid 就把它们全部排除。
+    pub fn is_pre_pending(&self) -> bool {
+        self.is_pre && self.paid == Some(false)
+    }
+
+    /// 是否计入普通收支统计（余额、日分组、月报同一口径；ADR-0039 D3/D5）。
+    ///
+    /// - 软删、`not_include`、`bx_state != 0` 排除；
+    /// - 未结算 pre 排除，结算后只计一次；
+    /// - `is_reimburse` 只影响预算，不影响普通收支。
+    pub fn counts_in_regular_stats(&self) -> bool {
+        !self.deleted && !self.not_include && self.bx_state == 0 && !self.is_pre_pending()
+    }
+
+    /// 普通收支贡献 `(收入, 支出)`，已按退款净额（`amount - refundAmount`）计算。
+    ///
+    /// 转账/借贷/系统行不进入普通收支；退款子单（系统行）也不在这里重复计。
+    pub fn regular_stat_delta(&self) -> (i64, i64) {
+        if !self.counts_in_regular_stats() {
+            return (0, 0);
+        }
+        let net = self.amount_cents - self.refund_amount_cents.unwrap_or(0);
+        match self.detail_type {
+            detail_type::INCOME => (net, 0),
+            detail_type::EXPENSE => (0, net),
+            _ => (0, 0),
+        }
+    }
+
+    /// 预算“已花”贡献（ADR-0039 D5 + I1.3 源证据 `q.h`）。
+    ///
+    /// 源 `q.h`（`G(..., true)`）**计入 `not_include`**，同时排软删、未结算
+    /// pre、`bx_state != 0` 与 `is_reimburse`；按退款净额。只计支出。
+    /// 这与普通收支口径不同，不能复用 [`Self::counts_in_regular_stats`]。
+    pub fn budget_spent_delta(&self) -> i64 {
+        if self.deleted
+            || self.is_reimburse
+            || self.bx_state != 0
+            || self.is_pre_pending()
+            || self.detail_type != detail_type::EXPENSE
+        {
+            return 0;
+        }
+        self.amount_cents - self.refund_amount_cents.unwrap_or(0)
+    }
 }
 
 /// 月度收支聚合结果。
@@ -112,6 +189,8 @@ impl<'a> DetailRepo<'a> {
             category_id: row.get("category_id")?,
             account_id: row.get("account_id")?,
             target_account_id: row.get("target_account_id")?,
+            target_amount_cents: row.get("target_amount_cents")?,
+            loan_role: row.get("loan_role")?,
             shop_id: row.get("shop_id")?,
             shop_name: row.get("shop_name")?,
             remark: row.get("remark")?,
@@ -119,6 +198,17 @@ impl<'a> DetailRepo<'a> {
             member_amount_json: row.get("member_amount_json")?,
             refund_account_id: row.get("refund_account_id")?,
             refund_amount_cents: row.get("refund_amount_cents")?,
+            preferential_cents: row.get("preferential_cents")?,
+            fee_cents: row.get("fee_cents")?,
+            fee_included: row.get("fee_included")?,
+            combo_group_id: row.get("combo_group_id")?,
+            combo_name: row.get("combo_name")?,
+            split_parent_id: row.get("split_parent_id")?,
+            merged_into_id: row.get("merged_into_id")?,
+            import_batch_id: row.get("import_batch_id")?,
+            link_id: row.get("link_id")?,
+            checked: row.get("checked")?,
+            address: row.get("address")?,
             bx_state: row.get("bx_state")?,
             is_reimburse: row.get("is_reimburse")?,
             not_include: row.get("not_include")?,
@@ -136,8 +226,10 @@ impl<'a> DetailRepo<'a> {
     /// 插入，返回新 id。
     ///
     /// 不变量：金额非负；转账必须有对方账户（与 [`rstar_core::DraftBill::validated`] 一致）。
+    /// 例外（F1-02）：系统行允许负金额——退款子单用带符号金额表达方向
+    /// （支出退款为正、收入退款为负；原 App 同语义），普通账单仍禁止负数。
     pub fn insert(&self, d: &Detail) -> Result<i64, StorageError> {
-        if d.amount_cents < 0 {
+        if d.amount_cents < 0 && d.detail_type != detail_type::SYSTEM {
             return Err(StorageError::Invalid(format!(
                 "明细金额为负: {}",
                 d.amount_cents
@@ -149,12 +241,15 @@ impl<'a> DetailRepo<'a> {
         self.conn.execute(
             "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents,
                  currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
-                 account_id, target_account_id, shop_id, shop_name, remark, img_json,
-                 member_amount_json, refund_account_id, refund_amount_cents, bx_state,
-                 is_reimburse, not_include, paid, due_date_ms, is_pre, installment, cycle_id,
-                 borrow_date, last_update_ms, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
+                 remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
+                 bx_state, is_reimburse, not_include, paid, due_date_ms, is_pre, installment,
+                 cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
+                 fee_included, combo_group_id, combo_name, split_parent_id, merged_into_id,
+                 import_batch_id, link_id, checked, address, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
+                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -168,6 +263,8 @@ impl<'a> DetailRepo<'a> {
                 d.category_id,
                 d.account_id,
                 d.target_account_id,
+                d.target_amount_cents,
+                d.loan_role,
                 d.shop_id,
                 d.shop_name,
                 d.remark,
@@ -185,6 +282,17 @@ impl<'a> DetailRepo<'a> {
                 d.cycle_id,
                 d.borrow_date,
                 d.last_update_ms,
+                d.preferential_cents,
+                d.fee_cents,
+                d.fee_included,
+                d.combo_group_id,
+                d.combo_name,
+                d.split_parent_id,
+                d.merged_into_id,
+                d.import_batch_id,
+                d.link_id,
+                d.checked,
+                d.address,
                 d.deleted
             ],
         )?;
@@ -197,11 +305,17 @@ impl<'a> DetailRepo<'a> {
             "UPDATE details SET book_id = ?1, detail_type = ?2, from_src = ?3, time_ms = ?4,
              amount_cents = ?5, currency_id = ?6, currency_amount_cents = ?7,
              currency_rate_x1000 = ?8, group_id = ?9, category_id = ?10, account_id = ?11,
-             target_account_id = ?12, shop_id = ?13, shop_name = ?14, remark = ?15,
-             img_json = ?16, member_amount_json = ?17, refund_account_id = ?18,
-             refund_amount_cents = ?19, bx_state = ?20, is_reimburse = ?21, not_include = ?22,
-             paid = ?23, due_date_ms = ?24, is_pre = ?25, installment = ?26, cycle_id = ?27,
-             borrow_date = ?28, last_update_ms = ?29, deleted = ?30 WHERE id = ?31",
+             target_account_id = ?12, target_amount_cents = ?13, loan_role = ?14,
+             shop_id = ?15, shop_name = ?16, remark = ?17, img_json = ?18,
+             member_amount_json = ?19, refund_account_id = ?20, refund_amount_cents = ?21,
+             bx_state = ?22, is_reimburse = ?23, not_include = ?24, paid = ?25,
+             due_date_ms = ?26, is_pre = ?27, installment = ?28, cycle_id = ?29,
+             borrow_date = ?30, last_update_ms = ?31, deleted = ?32,
+             preferential_cents = ?33, fee_cents = ?34, fee_included = ?35,
+             combo_group_id = ?36, combo_name = ?37, split_parent_id = ?38,
+             merged_into_id = ?39, import_batch_id = ?40, link_id = ?41,
+             checked = ?42, address = ?43
+             WHERE id = ?44",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -215,6 +329,8 @@ impl<'a> DetailRepo<'a> {
                 d.category_id,
                 d.account_id,
                 d.target_account_id,
+                d.target_amount_cents,
+                d.loan_role,
                 d.shop_id,
                 d.shop_name,
                 d.remark,
@@ -233,6 +349,17 @@ impl<'a> DetailRepo<'a> {
                 d.borrow_date,
                 d.last_update_ms,
                 d.deleted,
+                d.preferential_cents,
+                d.fee_cents,
+                d.fee_included,
+                d.combo_group_id,
+                d.combo_name,
+                d.split_parent_id,
+                d.merged_into_id,
+                d.import_batch_id,
+                d.link_id,
+                d.checked,
+                d.address,
                 d.id
             ],
         )?;
@@ -249,6 +376,35 @@ impl<'a> DetailRepo<'a> {
             .execute("UPDATE details SET deleted = 1 WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "details"));
+        }
+        Ok(())
+    }
+
+    /// 批量软删（单事务，F1-04）。
+    ///
+    /// 任一行不存在即整体回滚，不会留下「删了一半」的选中集合。
+    /// 余额重算由调用方在同一事务内完成（本层不依赖账户仓储）。
+    pub fn soft_delete_many(&self, ids: &[i64]) -> Result<(), StorageError> {
+        if ids.is_empty() {
+            return Err(StorageError::Invalid("未选择要删除的明细".into()));
+        }
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        for id in ids {
+            let n = conn.execute("UPDATE details SET deleted = 1 WHERE id = ?1", [id])?;
+            if n == 0 {
+                return Err(not_found(*id, "details"));
+            }
+        }
+        if let Some(tx) = tx {
+            tx.commit()?;
         }
         Ok(())
     }
@@ -354,8 +510,73 @@ impl<'a> DetailRepo<'a> {
         Ok((rows, total_count, total_cents))
     }
 
-    /// 某账本下按来源取未删明细（`from_src`，按时间倒序，最多 `limit` 条；WP-23a 自动记账明细）。
-    ///
+    /// 某周期任务生成的有效明细（删除周期时可选连带清理；按时间/id 正序）。
+    pub fn list_by_cycle(&self, cycle_id: i64) -> Result<Vec<Detail>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM details
+             WHERE cycle_id = ?1 AND deleted = 0
+             ORDER BY time_ms, id",
+        )?;
+        let rows = stmt.query_map([cycle_id], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 某父账单下的有效退款子单（F1-02：`detail_type=4`、`from_src=5`、
+    /// `cycle_id=父 id`；按时间正序）。
+    pub fn list_refunds(&self, parent_id: i64) -> Result<Vec<Detail>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM details
+             WHERE detail_type = 4 AND from_src = 5 AND cycle_id = ?1 AND deleted = 0
+             ORDER BY time_ms, id",
+        )?;
+        let rows = stmt.query_map([parent_id], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 父账单的有效退款累计（金额绝对值之和；无子单 = 0）。
+    pub fn refund_sum(&self, parent_id: i64) -> Result<i64, StorageError> {
+        let sum = self.conn.query_row(
+            "SELECT COALESCE(SUM(ABS(amount_cents)), 0) FROM details
+             WHERE detail_type = 4 AND from_src = 5 AND cycle_id = ?1 AND deleted = 0",
+            [parent_id],
+            |r| r.get(0),
+        )?;
+        Ok(sum)
+    }
+
+    /// 组合支付/收款/转出/还款的整组有效子单（ADR-0045 D3：`combo_group_id` =
+    /// 首行 id；按 id 正序，首行即组根）。无成员 = 空。
+    pub fn list_combo_group(&self, group_id: i64) -> Result<Vec<Detail>, StorageError> {
+        if group_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM details
+             WHERE combo_group_id = ?1 AND deleted = 0
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map([group_id], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 待确认的应收/应付（`is_pre = 1 AND paid = 0`；ADR-0039 D3），
+    /// 按发生时间倒序。`detail_type` 0 = 应付（支出）、1 = 应收（收入）。
+    pub fn list_pending_pre(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+    ) -> Result<Vec<Detail>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM details
+             WHERE book_id = ?1 AND deleted = 0 AND is_pre = 1 AND paid = 0
+               AND detail_type = ?2
+             ORDER BY time_ms DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([book_id, i64::from(detail_type)], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// 某账本下按来源取未删明细（`from_src`，按时间倒序，最多 `limit` 条；WP-23a 自动记账明细）。    ///
     /// 口径：`deleted = 0`；`limit <= 0` 视为不限制（调用方传正数）。
     pub fn list_by_source(
         &self,
@@ -392,7 +613,11 @@ impl<'a> DetailRepo<'a> {
         Ok(n)
     }
 
-    /// 月度收支聚合（未删 + 过滤 not_include；转账不计收支，仅给出转出合计）。
+    /// 月度收支聚合（ADR-0039 D3/D5；与日分组共用同一谓词）。
+    ///
+    /// - 排软删、`not_include`、`bx_state != 0`、未结算 pre；
+    /// - 收入/支出按退款净额 `amount - refundAmount`；
+    /// - 转账单列，不计收支；退款子单（系统行）不重复计。
     pub fn month_summary(
         &self,
         book_id: i64,
@@ -402,11 +627,14 @@ impl<'a> DetailRepo<'a> {
         self.conn
             .query_row(
                 "SELECT
-                    COALESCE(SUM(CASE WHEN detail_type = 1 THEN amount_cents END), 0),
-                    COALESCE(SUM(CASE WHEN detail_type = 0 THEN amount_cents END), 0),
+                    COALESCE(SUM(CASE WHEN detail_type = 1
+                                      THEN amount_cents - COALESCE(refund_amount_cents, 0) END), 0),
+                    COALESCE(SUM(CASE WHEN detail_type = 0
+                                      THEN amount_cents - COALESCE(refund_amount_cents, 0) END), 0),
                     COALESCE(SUM(CASE WHEN detail_type = 2 THEN amount_cents END), 0)
                  FROM details
-                 WHERE book_id = ?1 AND deleted = 0 AND not_include = 0
+                 WHERE book_id = ?1 AND deleted = 0 AND not_include = 0 AND bx_state = 0
+                   AND NOT (is_pre = 1 AND paid = 0)
                    AND time_ms >= ?2 AND time_ms < ?3",
                 [book_id, start_ms, end_ms],
                 |row| {

@@ -9,27 +9,35 @@ pub mod book;
 pub mod budget;
 pub mod category;
 pub mod config;
+pub mod credit_fee;
 pub mod currency;
 pub mod cycle;
 pub mod detail;
+pub mod link;
 pub mod member;
 pub mod search;
 pub mod shop;
 pub mod tag;
+pub mod template;
 
 pub use account::{Account, AccountRepo};
 pub use automap::{AutoMap, AutoMapRepo};
 pub use book::{Book, BookRepo};
-pub use budget::{Budget, BudgetGroup, BudgetItem, BudgetRepo};
+pub use budget::{Budget, BudgetGroup, BudgetItem, BudgetRepo, BudgetScope, BudgetStats};
 pub use category::{Category, CategoryGroup, CategoryMatch, CategoryRepo};
 pub use config::ConfigRepo;
+pub use credit_fee::{CreditFee, CreditFeeRepo};
 pub use currency::{Currency, CurrencyRepo};
 pub use cycle::{Cycle, CycleRepo};
 pub use detail::{Detail, DetailRepo, MonthSummary};
+pub use link::{DetailLink, DetailLinkRepo};
 pub use member::{DetailMemberShare, Member, MemberRepo};
 pub use search::{AmountOp, SearchFilter, SearchRepo, SearchSort};
 pub use shop::{Shop, ShopGroup, ShopRepo};
 pub use tag::{Tag, TagGroup, TagRepo};
+pub use template::{
+    fields_from_detail, fields_from_json, fields_to_json, Template, TemplateFields, TemplateRepo,
+};
 
 /// 构造「记录不存在」错误。
 pub(crate) fn not_found(id: i64, table: &'static str) -> crate::StorageError {

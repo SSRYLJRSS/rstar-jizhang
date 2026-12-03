@@ -10,21 +10,27 @@
 //
 // 纪律（AGENTS §5 / ADR-0017 D4）：
 // - 颜色 / 圆角 / 字号一律取 design/tokens.dart；本文件只保留**布局尺寸**私有常量
-//   （抽屉 320dp、页头 152dp 等规格数值，tokens.dart 未登记，非颜色/圆角/字号）；
+//   （抽屉 320dp、菜单行 48dp 等规格数值，tokens.dart 未登记，非颜色/圆角/字号）；
 // - 业务文案全部经 l10n.dart（中英两套）；
 // - 切 Tab 走 IndexedStack（保活 + 保留滚动位置），禁左右滑动（原版亦不可滑）。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
+import '../cycle_runner.dart';
 import '../db.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
-import '../format.dart';
 import '../l10n.dart';
+import '../reminder_planner.dart';
 import '../pages/accounts_page.dart';
+import '../pages/books/book_form_sheet.dart';
+import '../pages/charts/report_period_bar.dart';
+import '../platform/channel.dart';
 import '../pages/charts_page.dart';
 import '../pages/home_page.dart';
 import '../rust/api.dart';
@@ -33,20 +39,165 @@ import '../theme_controller.dart';
 /// 抽屉宽 320dp（规格 §1.2）。
 const double _drawerWidth = 320;
 
-/// 抽屉页头高 152dp（规格 §1）。
-const double _drawerHeaderHeight = 152;
-
 /// 抽屉菜单行高 48dp（原版实测 132px ≈ 48dp）。
 const double _drawerItemHeight = 48;
 
 /// 自动备份开关的配置键（WP-23 实装读写；此处只读，空 = 未开启 → 顶栏 ☁ 显示红点）。
 const String _autoBackupKey = 'auto_backup';
 
-/// 自动记账开关的配置键（WP-23 实装读写；空 = 未开启 → 抽屉「自动记账」显示提示点）。
-const String _autoBookkeepingKey = 'auto_bookkeeping';
+/// 首页账名下拉按钮 Key（测试定位）。
+const Key homeBookMenuKey = ValueKey<String>('home-book-menu');
 
-/// 首次使用时间戳的配置键（抽屉「已陪伴 N 天」基准；首次进入时写入）。
-const String _firstUseKey = 'first_use_ms';
+/// 账本菜单项 Key（[bookId] 为账本 id）。
+Key bookMenuItemKey(int bookId) =>
+    ValueKey<String>('home-book-menu-item-$bookId');
+
+/// 「管理账本」菜单项 Key。
+const Key bookMenuManageKey = ValueKey<String>('home-book-menu-manage');
+
+/// 「新增账本」菜单项 Key。
+const Key bookMenuAddKey = ValueKey<String>('home-book-menu-add');
+
+/// 账本菜单哨兵：进入账本管理页。
+const int _bookMenuManage = -1;
+
+/// 账本菜单哨兵：打开新增账本表单。
+const int _bookMenuAdd = -2;
+
+/// 切换账本后统一刷新（先切库，再刷新外壳与首页/账户/报表）。
+///
+/// 生产把 [doSwitch] 接到 bridge `switchBook`、[refresh] 接到外壳 `_refreshAll`；
+/// 测试注入记录器验证顺序，不触碰真实数据库。
+Future<void> switchBookAndRefresh({
+  required int bookId,
+  required Future<void> Function(int bookId) doSwitch,
+  required Future<void> Function() refresh,
+}) async {
+  await doSwitch(bookId);
+  await refresh();
+}
+
+/// 首页顶栏账本名下拉：账本名 + 向下 chevron，最小触控高度 48dp。
+///
+/// 菜单顺序：现有账本（当前项 check，其他可切换）→「管理账本」→「新增账本」。
+class HomeBookMenu extends StatelessWidget {
+  /// 创建账本名下拉。
+  const HomeBookMenu({
+    super.key,
+    required this.bookName,
+    required this.books,
+    required this.currentBookId,
+    required this.onSelectBook,
+    required this.onManageBooks,
+    required this.onAddBook,
+  });
+
+  /// 当前账本名（顶栏显示）。
+  final String bookName;
+
+  /// 现有账本列表。
+  final List<BookDto> books;
+
+  /// 当前账本 id（用于 check 与去重切换）。
+  final int currentBookId;
+
+  /// 选择其他账本。
+  final ValueChanged<int> onSelectBook;
+
+  /// 进入账本管理页。
+  final VoidCallback onManageBooks;
+
+  /// 打开真实新增账本表单。
+  final VoidCallback onAddBook;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return PopupMenuButton<int>(
+      key: homeBookMenuKey,
+      tooltip: s.selectBook,
+      position: PopupMenuPosition.under,
+      onSelected: (int value) {
+        if (value == _bookMenuManage) {
+          onManageBooks();
+          return;
+        }
+        if (value == _bookMenuAdd) {
+          onAddBook();
+          return;
+        }
+        if (value != currentBookId) onSelectBook(value);
+      },
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<int>>[
+        for (final b in books)
+          CheckedPopupMenuItem<int>(
+            key: bookMenuItemKey(b.id.toInt()),
+            value: b.id.toInt(),
+            checked: b.isCurrent || b.id.toInt() == currentBookId,
+            child: Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        if (books.isNotEmpty) const PopupMenuDivider(),
+        PopupMenuItem<int>(
+          key: bookMenuManageKey,
+          value: _bookMenuManage,
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.menu_book_outlined,
+                size: Tokens.iconMd,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Text(s.manageBooks),
+            ],
+          ),
+        ),
+        PopupMenuItem<int>(
+          key: bookMenuAddKey,
+          value: _bookMenuAdd,
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.add,
+                size: Tokens.iconMd,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Text(s.addBook),
+            ],
+          ),
+        ),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  bookName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              Icon(
+                Icons.expand_more,
+                size: Tokens.iconLg,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// 应用外壳：三 Tab + 抽屉 + 顶栏 + FAB。
 class AppShell extends StatefulWidget {
@@ -81,17 +232,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 当前账本名（顶栏标题）。
   String _bookName = '';
 
+  /// 当前账本 id（传给首页；变化时首页重建数据）。
+  int _currentBookId = 0;
+
+  /// 现有账本列表（首页账名下拉）。
+  List<BookDto> _books = <BookDto>[];
+
   /// 自动备份是否已开启（☁ 红点）。
   bool _autoBackup = false;
-
-  /// 自动记账是否已开启（抽屉「自动记账」提示点）。
-  bool _autoBookkeeping = false;
-
-  /// 回收站条目数（抽屉徽标）。
-  int _recycleCount = 0;
-
-  /// 已陪伴天数（抽屉页头）。
-  int _daysTogether = 1;
 
   /// 报表顶栏标题（`2026-11` / `2026`，由图表页回调）。
   String _reportTitle = '';
@@ -100,14 +248,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, 2);
-    _reportTitle = _monthTitleOf(DateTime.now());
+    _reportTitle = '';
     WidgetsBinding.instance.addObserver(this);
-    _loadShellState();
-    _autoBackupTick();
+    // 日期/时间/时区改变（应用存活期间）→ 同一补跑处理器。
+    PlatformChannel.onSystemDateChanged = () => unawaited(_runDueCycles());
+    // 顺序：先建/开库并落地账本上下文，再补跑到期周期，最后检查自动备份
+    // （备份读配置依赖已打开的库；并行会撞上「数据库未打开」）。
+    unawaited(_startupTasks());
+  }
+
+  /// 启动序列：账本上下文 → 周期补跑 → 自动备份。
+  Future<void> _startupTasks() async {
+    await _loadShellState();
+    await _runDueCycles();
+    await _autoBackupTick();
+    if (mounted) await ReminderPlanner.sync(stringsOf(context));
   }
 
   @override
   void dispose() {
+    PlatformChannel.onSystemDateChanged = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -115,8 +275,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _autoBackupTick();
+      unawaited(_runDueCycles().then((_) => _autoBackupTick()));
     }
+  }
+
+  /// 周期补跑（启动/回到前台；同一处理器可重复调用，Rust 侧推进 next_at 保持幂等）。
+  ///
+  /// 有新入账时刷新首页/账户/报表，避免三 Tab 继续显示补跑前的余额与图表。
+  Future<void> _runDueCycles() async {
+    final generated = await runDueCyclesForCurrentBook();
+    if (generated <= 0 || !mounted) return;
+    await _homeKey.currentState?.reload();
+    await _accountsKey.currentState?.reload();
+    await _chartsKey.currentState?.reload();
   }
 
   /// 自动备份检查（WP-23b）：到期则后台静默备份，成功后刷新外壳红点。
@@ -129,52 +300,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// 外壳基础数据：账本名 / 备份开关 / 回收站计数 / 已陪伴天数。
+  /// 外壳基础数据：当前账本 / 账本列表 / 备份开关。
   ///
-  /// 从子页返回后也要再跑一次（可能切了账本、清空/新增了回收站内容、
-  /// 或刚开启了自动备份）。
+  /// 从子页返回后也要再跑一次（可能切了账本或刚开启了自动备份）。
+  /// 账本上下文优先落地：即使列表或开关读取失败，也必须切到真实当前账本，
+  /// 否则切换账本后首页仍可能停在旧账本数据上。
   Future<void> _loadShellState() async {
     try {
       final info = await ensureDb();
-      final recycle = await listRecycle(bookId: info.bookId);
-      final backup = await getConfig(key: _autoBackupKey);
-      final autoBookkeeping = await getConfig(key: _autoBookkeepingKey);
-      final days = await _daysTogetherSinceFirstUse();
+      List<BookDto>? books;
+      bool? autoBackup;
+      try {
+        books = await listBooks();
+      } catch (_) {
+        // 账本列表失败不影响顶栏账本名与首页数据切换。
+      }
+      try {
+        autoBackup = (await getConfig(key: _autoBackupKey)) == '1';
+      } catch (_) {
+        // 备份开关失败只影响 ☁ 红点，不影响账本上下文。
+      }
       if (!mounted) return;
       setState(() {
         _bookName = info.bookName;
-        _autoBackup = backup == '1';
-        _autoBookkeeping = autoBookkeeping == '1';
-        _recycleCount = recycle.details.length;
-        _daysTogether = days;
+        _currentBookId = info.bookId.toInt();
+        if (books != null) _books = books;
+        if (autoBackup != null) _autoBackup = autoBackup;
       });
     } catch (_) {
       // 外壳信息失败不阻断首页/账户/报表本身；保持上一次值（首帧为默认值）。
     }
   }
 
-  /// 「已陪伴 N 天」：以首次进入时间戳为基准，按本地自然日计（首日 = 1 天）。
-  Future<int> _daysTogetherSinceFirstUse() async {
-    final stored = await getConfig(key: _firstUseKey);
-    final now = DateTime.now();
-    var firstMs = int.tryParse(stored);
-    if (firstMs == null || firstMs <= 0) {
-      firstMs = now.millisecondsSinceEpoch;
-      await setConfig(key: _firstUseKey, value: '$firstMs');
-    }
-    final first = DateTime.fromMillisecondsSinceEpoch(firstMs);
-    final days =
-        DateTime(
-          now.year,
-          now.month,
-          now.day,
-        ).difference(DateTime(first.year, first.month, first.day)).inDays +
-        1;
-    return days < 1 ? 1 : days;
-  }
-
-  /// 报表顶栏默认标题（真实标题由图表页 [ChartsPage.onTitleChanged] 覆盖）。
-  String _monthTitleOf(DateTime t) => monthTitle(t.year, t.month);
+  /// 报表顶栏：☰ + 上一期 / 居中日期 / 下一期（无齿轮、无额外不对称按钮）。
 
   /// 切换 Tab：目标 Tab 重新拉一次数据（别的 Tab 里可能改过数据）。
   void _selectTab(int index) {
@@ -197,11 +355,72 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// 子页返回后的统一刷新：外壳信息 + 首页 + 账户 + 报表
   /// （备份恢复会整库替换，三个常驻 Tab 都必须重新读取）。
+  ///
+  /// 账本变化时首页会因 [HomePage.bookId] 变化自行重载（清空旧账本数据），
+  /// 这里不再重复 reload，避免同一账本被加载两次。
   Future<void> _refreshAll() async {
+    final previousBookId = _currentBookId;
     await _loadShellState();
-    await _homeKey.currentState?.reload();
+    if (_currentBookId == previousBookId) {
+      await _homeKey.currentState?.reload();
+    }
     await _accountsKey.currentState?.reload();
     await _chartsKey.currentState?.reload();
+  }
+
+  /// 首页账名下拉：调用真实 `switchBook` 并刷新外壳与三个 Tab。
+  Future<void> _switchToBook(int bookId) async {
+    if (bookId == _currentBookId) return;
+    final s = stringsOf(context);
+    try {
+      await switchBookAndRefresh(
+        bookId: bookId,
+        doSwitch: (int id) => switchBook(bookId: id),
+        refresh: _refreshAll,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${s.msgSaveFailed}: $e');
+    }
+  }
+
+  /// 首页账名下拉：打开真实的新增账本表单（复用账本管理页同一 widget）。
+  ///
+  /// `insertBook` 成功后按现有语义自动切到新账本；这里刷新外壳与各 Tab，
+  /// 首页随即显示新账本的空态。失败由表单自己提示并保留输入。
+  Future<void> _openAddBook() async {
+    final s = stringsOf(context);
+    final List<CurrencyDto> currencies;
+    try {
+      await ensureDb();
+      currencies = await listCurrencies();
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${s.loadFailed}: $e');
+      return;
+    }
+    if (!mounted) return;
+    final created = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
+      builder: (_) => BookFormSheet(currencies: currencies),
+    );
+    if (created == true && mounted) await _refreshAll();
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// 抽屉项点击：先关抽屉再 push（原版：点击即进入并自动关闭抽屉）。
@@ -225,12 +444,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           key: _scaffoldKey,
           drawer: Drawer(
             width: _drawerWidth,
-            child: _AppDrawer(
-              daysTogether: _daysTogether,
-              recycleCount: _recycleCount,
-              autoBookkeepingEnabled: _autoBookkeeping,
-              onSelected: _onDrawerSelected,
-            ),
+            child: AppDrawer(onSelected: _onDrawerSelected),
           ),
           appBar: _buildAppBar(s),
           body: IndexedStack(
@@ -294,7 +508,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         setState(() => _reportTitle = title);
       },
     ),
-    _ => HomePage(key: _homeKey),
+    _ => HomePage(key: _homeKey, bookId: _currentBookId),
   };
 
   /// 导航键 → 底部导航项（图标 / 文案与原版一致）。
@@ -318,7 +532,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     };
   }
 
-  /// 顶栏：首页 = ☰ + 账本名▾ + 🔍 + ☁；账户 = ☰ + 账户▾ + ⊕ + ◔；
+  /// 顶栏：首页 = ☰ + 账本名▾（下拉切换/管理/新增）+ 🔍 + ☁；账户 = ☰ + 账户▾ + ⊕ + ◔；
   /// 报表 = ☰ + ‹ 2026-11 › + 选择账本（原版三个 Tab 顶栏各不相同）。
   PreferredSizeWidget _buildAppBar(RstarStrings s) {
     if (_index == _tabReport) return _reportAppBar(s);
@@ -331,29 +545,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       titleSpacing: 0,
-      title: InkWell(
-        onTap: () => _push('/books'),
-        borderRadius: Tokens.br8,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s8,
-            vertical: Tokens.s4,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(
-                child: Text(
-                  _bookName.isEmpty ? s.appName : _bookName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-            ],
-          ),
-        ),
+      title: HomeBookMenu(
+        bookName: _bookName.isEmpty ? s.appName : _bookName,
+        books: _books,
+        currentBookId: _currentBookId,
+        onSelectBook: _switchToBook,
+        onManageBooks: () => _push('/books'),
+        onAddBook: _openAddBook,
       ),
       actions: <Widget>[
         IconButton(
@@ -429,8 +627,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// 报表顶栏：☰ + `‹ 2026-11 ›` + 选择账本。
+  /// 报表顶栏：☰ + 上一期 / 居中日期 / 下一期（无齿轮、无额外不对称按钮）。
   PreferredSizeWidget _reportAppBar(RstarStrings s) {
+    final now = DateTime.now();
+    final title = _reportTitle.isEmpty
+        ? s.reportPeriodMonthTitle(now.year, now.month)
+        : _reportTitle;
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.menu),
@@ -438,62 +640,41 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       titleSpacing: 0,
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.chevron_left),
-            tooltip: s.prevPeriod,
-            onPressed: () => _chartsKey.currentState?.shift(-1),
-          ),
-          Text(_reportTitle, style: Theme.of(context).textTheme.titleLarge),
-          IconButton(
-            icon: const Icon(Icons.chevron_right),
-            tooltip: s.nextPeriod,
-            onPressed: () => _chartsKey.currentState?.shift(1),
-          ),
-        ],
+      title: ReportPeriodBar(
+        title: title,
+        prevTooltip: s.prevPeriod,
+        nextTooltip: s.nextPeriod,
+        onPrev: () => _chartsKey.currentState?.shift(-1),
+        onNext: () => _chartsKey.currentState?.shift(1),
+        onTapTitle: () => _chartsKey.currentState?.openPeriodPicker(),
       ),
-      actions: <Widget>[
-        IconButton(
-          icon: const Icon(Icons.menu_book_outlined),
-          tooltip: s.selectBook,
-          onPressed: () => _push('/books'),
-        ),
-      ],
     );
   }
 }
 
-/// 左侧抽屉（规格 §1.2 原版实测顺序）。
+/// 左侧抽屉（v5.2 UI-03）：顶部只保留简洁产品标识（平坦表面、无渐变），
+/// 下面是功能导航与设置；不再重复账本名 / 切换账本 / 本月结余。
 ///
-/// 页头（Logo + 已陪伴 N 天）→ 自动记账 / 周期记账 / 报销管理 / 应收应付 / 设置
-/// → 「数据」：数据备份与恢复 / 账单导入与导出 / 回收站 → 「产品」：帮助与反馈。
-class _AppDrawer extends StatelessWidget {
-  const _AppDrawer({
-    required this.daysTogether,
-    required this.recycleCount,
-    required this.autoBookkeepingEnabled,
+/// 顺序：自动记账 / 周期记账 / 报销管理 / 应收应付（门控）/ 设置
+/// → 「数据」：数据备份与恢复 / 账单导入与导出 / 回收站 → 「产品」：帮助与反馈（门控）。
+class AppDrawer extends StatelessWidget {
+  /// 创建抽屉。
+  const AppDrawer({
+    super.key,
     required this.onSelected,
+    this.showUnfinished = kShowUnfinishedEntries,
   });
-
-  /// 已陪伴天数。
-  final int daysTogether;
-
-  /// 回收站条目数（0 = 不显示徽标）。
-  final int recycleCount;
-
-  /// 自动记账是否开启（未开启时该行显示提示点）。
-  final bool autoBookkeepingEnabled;
 
   /// 条目点击（参数为目标路由）。
   final ValueChanged<String> onSelected;
+
+  /// 是否显示未完成入口（release 默认关闭，见 ADR-0036）。
+  final bool showUnfinished;
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     return SafeArea(
-      // 页面顶部不内缩：渐变页头铺到状态栏下（原版抽屉页头自屏幕顶部起）
       top: false,
       child: Column(
         children: <Widget>[
@@ -506,7 +687,6 @@ class _AppDrawer extends StatelessWidget {
                   context,
                   icon: Icons.auto_mode_outlined,
                   label: s.drawerAutoBookkeeping,
-                  hint: !autoBookkeepingEnabled,
                   route: '/auto-bookkeeping',
                 ),
                 _item(
@@ -521,7 +701,7 @@ class _AppDrawer extends StatelessWidget {
                   label: s.drawerReimburse,
                   route: '/reimburse',
                 ),
-                if (kShowUnfinishedEntries)
+                if (showUnfinished)
                   _item(
                     context,
                     icon: Icons.swap_vert_outlined,
@@ -559,10 +739,9 @@ class _AppDrawer extends StatelessWidget {
                   context,
                   icon: Icons.delete_outline,
                   label: s.drawerRecycle,
-                  badge: recycleCount > 0 ? '$recycleCount' : null,
                   route: '/recycle',
                 ),
-                if (kShowUnfinishedEntries) ...<Widget>[
+                if (showUnfinished) ...<Widget>[
                   SectionHeader(
                     s.sectionProduct,
                     padding: const EdgeInsets.fromLTRB(
@@ -587,61 +766,36 @@ class _AppDrawer extends StatelessWidget {
     );
   }
 
-  /// 抽屉页头（152dp 渐变 + 状态栏内缩，Logo + 应用名 + 已陪伴 N 天）。
+  /// 抽屉页头：平坦表面 + 产品标识（无渐变、无账本摘要、无装饰角标）。
   Widget _header(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
-    return Container(
-      height: _drawerHeaderHeight + topInset,
-      width: double.infinity,
+    return Padding(
       padding: EdgeInsets.fromLTRB(
         Tokens.s20,
-        Tokens.s20 + topInset,
+        topInset + Tokens.s20,
         Tokens.s20,
-        Tokens.s20,
+        Tokens.s12,
       ),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[Tokens.coverGradientStart, Tokens.coverGradientEnd],
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.end,
+      child: Row(
         children: <Widget>[
-          Container(
-            width: Tokens.avatarLg,
-            height: Tokens.avatarLg,
-            decoration: BoxDecoration(
-              color: Tokens.onCover.withValues(alpha: Tokens.alphaMedium),
-              borderRadius: Tokens.br12,
-            ),
-            child: const Icon(
-              Icons.auto_awesome,
-              size: Tokens.iconLg,
-              color: Tokens.onCover,
+          // 品牌标识与桌面图标同源（RP-35）；白底圆标与图标底色一致
+          ClipOval(
+            child: Image.asset(
+              'assets/brand/app_icon.png',
+              width: Tokens.avatarLg,
+              height: Tokens.avatarLg,
+              cacheWidth: 88,
+              fit: BoxFit.cover,
             ),
           ),
-          const SizedBox(height: Tokens.s12),
-          Text(
-            s.appName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: Tokens.fontTitle,
-              fontWeight: FontWeight.w600,
-              color: Tokens.onCover,
-            ),
-          ),
-          const SizedBox(height: Tokens.s4),
-          Text(
-            s.daysTogether(daysTogether),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: Tokens.fontCaption,
-              color: Tokens.coverLabel,
+          const SizedBox(width: Tokens.s12),
+          Expanded(
+            child: Text(
+              s.appName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleLarge,
             ),
           ),
         ],
@@ -649,14 +803,12 @@ class _AppDrawer extends StatelessWidget {
     );
   }
 
-  /// 抽屉菜单行（图标 + 标题 + 可选徽标 / 提示点）。
+  /// 抽屉菜单行（中性功能图标 + 标题）。
   Widget _item(
     BuildContext context, {
     required IconData icon,
     required String label,
     required String route,
-    String? badge,
-    bool hint = false,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -687,35 +839,6 @@ class _AppDrawer extends StatelessWidget {
                       style: theme.textTheme.titleMedium,
                     ),
                   ),
-                  if (hint)
-                    Container(
-                      width: Tokens.r8,
-                      height: Tokens.r8,
-                      decoration: BoxDecoration(
-                        color: scheme.error,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  if (badge != null) ...<Widget>[
-                    const SizedBox(width: Tokens.s8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: Tokens.s8,
-                        vertical: Tokens.s4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.errorContainer,
-                        borderRadius: Tokens.brFull,
-                      ),
-                      child: Text(
-                        badge,
-                        style: TextStyle(
-                          fontSize: Tokens.fontCaption,
-                          color: scheme.onErrorContainer,
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),

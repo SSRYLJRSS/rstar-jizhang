@@ -19,7 +19,6 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
-import '../feature_flags.dart';
 import '../l10n.dart';
 import '../theme_controller.dart';
 
@@ -94,6 +93,16 @@ class ThemeSettingsPage extends StatelessWidget {
                   onTap: () => _pickThemeMode(context, s, settings.themeMode),
                 ),
                 _valueRow(
+                  icon: Icons.color_lens_outlined,
+                  iconColor: iconColor,
+                  title: s.themeSeed,
+                  value: settings.seedColor == 0
+                      ? s.themeSeedDefault
+                      : '#${settings.seedColor.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+                  valueStyle: valueStyle,
+                  onTap: () => _pickSeedColor(context, s, settings.seedColor),
+                ),
+                _valueRow(
                   icon: Icons.palette_outlined,
                   iconColor: iconColor,
                   title: s.themeAmountColor,
@@ -127,18 +136,15 @@ class ThemeSettingsPage extends StatelessWidget {
               // ---- 首页导航 ----
               SectionHeader(s.themeSectionHomeNav),
               _card(<Widget>[
-                if (kShowUnfinishedEntries)
-                  _valueRow(
-                    icon: Icons.dashboard_customize_outlined,
-                    iconColor: iconColor,
-                    title: s.themeCustomHome,
-                    value: null,
-                    valueStyle: valueStyle,
-                    // 未接线（WP-21c）：自定义首页仍是占位页（main.dart 既有路由）。
-                    subtitle: s.settingsNotWired,
-                    onTap: () =>
-                        Navigator.of(context).pushNamed('/home-settings'),
-                  ),
+                _valueRow(
+                  icon: Icons.dashboard_customize_outlined,
+                  iconColor: iconColor,
+                  title: s.themeCustomHome,
+                  value: null,
+                  valueStyle: valueStyle,
+                  onTap: () =>
+                      Navigator.of(context).pushNamed('/home-settings'),
+                ),
                 _valueRow(
                   icon: Icons.reorder,
                   iconColor: iconColor,
@@ -292,6 +298,71 @@ class ThemeSettingsPage extends StatelessWidget {
     );
     if (picked == null || !context.mounted) return;
     await _save(context, () => _ctrl.setThemeMode(picked));
+  }
+
+  /// 自选主题色：默认品牌蓝 + 令牌调色板（不引入第三方取色器）。
+  Future<void> _pickSeedColor(
+    BuildContext context,
+    RstarStrings s,
+    int current,
+  ) async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.themeSeed),
+        content: Wrap(
+          spacing: Tokens.s12,
+          runSpacing: Tokens.s12,
+          children: <Widget>[
+            _seedDot(ctx, 0, current, s.themeSeedDefault),
+            for (final color in Tokens.categoryPalette)
+              _seedDot(ctx, color.toARGB32(), current, null, color: color),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    await _save(context, () => _ctrl.setSeedColor(picked));
+  }
+
+  Widget _seedDot(
+    BuildContext context,
+    int value,
+    int current,
+    String? label, {
+    Color? color,
+  }) {
+    final selected = value == current;
+    return InkWell(
+      onTap: () => Navigator.of(context).pop(value),
+      borderRadius: Tokens.brFull,
+      child: Tooltip(
+        message: label ?? '',
+        child: Container(
+          width: Tokens.s32,
+          height: Tokens.s32,
+          decoration: BoxDecoration(
+            color: value == 0 ? Theme.of(context).colorScheme.primary : color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              width: selected ? 3 : 1,
+              color: selected
+                  ? Theme.of(context).colorScheme.onSurface
+                  : Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+          child: selected
+              ? const Icon(Icons.check, color: Colors.white, size: 16)
+              : null,
+        ),
+      ),
+    );
   }
 
   /// 收支配色：默认（支出红/收入绿）/ 互换（红涨绿跌）。

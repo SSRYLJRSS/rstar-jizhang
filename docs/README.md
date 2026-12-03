@@ -7,6 +7,9 @@
 | [`../AGENTS.md`](../AGENTS.md) | 维护约定、红线、必跑检查、编码规范、架构地图 | **每次开工前** |
 | [`../GOALS.md`](../GOALS.md) | 产品目标、当前状态、已知限制、路线图 | 判断"该不该做/做到哪" |
 | [`maintenance/pitfalls.md`](maintenance/pitfalls.md) | 环境、构建、jniLibs 同步、装机 adb、故障速查 | 构建/装机/排障时 |
+| [`core-port-v2/README.md`](core-port-v2/README.md) | 小星 v4.0.8 → R星核心移植最终版：范围、依赖、决策门和分卡 | **派移植任务从这里进；每次只读一张卡** |
+| [`maintenance/repair-plan-2026-11-30/00-master.md`](maintenance/repair-plan-2026-11-30/00-master.md) | RP 缺陷血缘与验收；先核当前代码 | 修复或复验既有缺陷时 |
+| [`ui-migration-v5/README.md`](ui-migration-v5/README.md) | v5.2 视觉与页面验收 | 改 Flutter 页面时按卡取用 |
 | [`maintenance/`](maintenance/) | 审计报告等一次性维护记录 | 按文件名取用 |
 | [`adr/`](adr/) | 架构决策记录 + 索引 | 想改结构/依赖/schema 时 |
 | [`ui-spec/`](ui-spec/) | 页面结构、设计语言、逐页规格、差距表 | 改 UI 前 |

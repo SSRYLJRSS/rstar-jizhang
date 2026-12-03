@@ -1,6 +1,8 @@
 # UI 规格库（原版拆解 → 重做依据）
 
-本目录是 **重写 UI 的唯一事实来源**。所有 Flutter 页面必须按这里写，不再凭感觉发明。
+> 2026-11-30 适用性更新：本目录继续作为**原版页面地图、信息架构、行为与实测事实**的依据；其中旧视觉目标不再是唯一事实来源。当前 v5.2 目标视觉、执行卡和验收以 [`../ui-migration-v5/README.md`](../ui-migration-v5/README.md) 与 [`../adr/ADR-0037-ui-v5-visual-migration.md`](../adr/ADR-0037-ui-v5-visual-migration.md) 为准。真实代码和数据合同优先于任何原型。
+
+所有 Flutter 页面必须遵守上述当前目标与真实行为证据，不再凭感觉发明。
 
 ## 为什么有这一层
 
@@ -31,7 +33,9 @@ Material 默认件直出——用户评价「毛坯房」，且功能面相对�
 | [07-spec-settings-admin.md](07-spec-settings-admin.md) | 设置 8 页 + 账本/分类/标签/角色/商家管理 + 预算/周期/报销/回收站/备份 |
 | [08-gap-analysis.md](08-gap-analysis.md) | 原版 ↔ Rust 后端 ↔ 当前 Flutter 三列差距表（含缺失功能清单） |
 | [screens.json](screens.json) | 机读屏幕清单，子代理直接消费 |
-| [../adr/ADR-0017-ui-language.md](../adr/ADR-0017-ui-language.md) | UI 语言与设计系统决策 |
+| [../adr/ADR-0017-ui-language.md](../adr/ADR-0017-ui-language.md) | 历史 UI 语言与设计系统决策 |
+| [../adr/ADR-0037-ui-v5-visual-migration.md](../adr/ADR-0037-ui-v5-visual-migration.md) | 当前 v5.2 视觉与选择器迁移决策 |
+| [../ui-migration-v5/README.md](../ui-migration-v5/README.md) | 当前 UI 迁移总入口、执行卡、测试与提示词 |
 
 ## 实施纪律（给子代理）
 

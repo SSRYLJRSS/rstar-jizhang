@@ -45,10 +45,10 @@ class CalendarWindows {
 
   /// 本地日窗口 `[当天 00:00, 次日 00:00)`。
   static TimeWindow localDay(DateTime now) => TimeWindow(
-        DateTime(now.year, now.month, now.day).millisecondsSinceEpoch,
-        // 用「次日 0 点」而不是 +24h：DST 日可能是 23/25 小时。
-        DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch,
-      );
+    DateTime(now.year, now.month, now.day).millisecondsSinceEpoch,
+    // 用「次日 0 点」而不是 +24h：DST 日可能是 23/25 小时。
+    DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch,
+  );
 
   /// `anchor` 所在账单月的窗口。
   ///
@@ -72,18 +72,12 @@ class CalendarWindows {
       ny += 1;
     }
     final end = DateTime(ny, nm, effectiveStart(ny, nm, monthStart));
-    return TimeWindow(
-      start.millisecondsSinceEpoch,
-      end.millisecondsSinceEpoch,
-    );
+    return TimeWindow(start.millisecondsSinceEpoch, end.millisecondsSinceEpoch);
   }
 
   /// 以锚点毫秒（UTC）计算所在账单月窗口（内部转成本地时间）。
   static TimeWindow billingMonthAt(int anchorMs, int monthStart) =>
-      billingMonth(
-        DateTime.fromMillisecondsSinceEpoch(anchorMs),
-        monthStart,
-      );
+      billingMonth(DateTime.fromMillisecondsSinceEpoch(anchorMs), monthStart);
 
   /// 相邻账单月窗口：`dir < 0` 上一月，`dir > 0` 下一月。
   static TimeWindow shiftBillingMonth(
@@ -116,9 +110,21 @@ class CalendarWindows {
 
   /// 自然年窗口 `[当年 1/1 00:00, 次年 1/1 00:00)`（本地时区）。
   static TimeWindow civilYear(int year) => TimeWindow(
-        DateTime(year, 1, 1).millisecondsSinceEpoch,
-        DateTime(year + 1, 1, 1).millisecondsSinceEpoch,
-      );
+    DateTime(year, 1, 1).millisecondsSinceEpoch,
+    DateTime(year + 1, 1, 1).millisecondsSinceEpoch,
+  );
+
+  /// 某个自然年的 12 个自然月窗口 `[当月 1 日, 次月 1 日)`（本地时区，旧→新）。
+  ///
+  /// 年度报表的柱/线固定使用自然月，12 个点首尾相接正好覆盖 [civilYear]，
+  /// 不能用账单月拼接成“年度”（账单月可能跨到上年 12 月或次年 1 月）。
+  static List<TimeWindow> civilYearMonths(int year) => <TimeWindow>[
+    for (var month = 1; month <= 12; month++)
+      TimeWindow(
+        DateTime(year, month, 1).millisecondsSinceEpoch,
+        DateTime(year, month + 1, 1).millisecondsSinceEpoch,
+      ),
+  ];
 
   /// 账单月标签 `YYYY-MM`（窗口起点所在本地月）。
   static String monthLabel(TimeWindow window) {
@@ -134,8 +140,8 @@ class CalendarWindows {
 class LocalWindows {
   /// 计算 `now` 对应的今日/当月窗口。
   LocalWindows(DateTime now, int monthStart)
-      : day = CalendarWindows.localDay(now),
-        month = CalendarWindows.billingMonth(now, monthStart);
+    : day = CalendarWindows.localDay(now),
+      month = CalendarWindows.billingMonth(now, monthStart);
 
   /// 今日窗口。
   final TimeWindow day;
