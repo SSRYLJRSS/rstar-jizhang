@@ -1,0 +1,24 @@
+Third-party notices
+===================
+
+This project includes or links against third-party open-source software.
+
+Rust / native
+-------------
+- rusqlite and SQLite: MIT; SQLite itself is in the public domain.
+- flutter_rust_bridge: MIT / Apache-2.0.
+- zip, sha2, thiserror, log and other crates listed in Cargo.lock: MIT or
+  Apache-2.0 as declared by their respective authors.
+- vendor/lmdb-master-sys: Apache-2.0 crate wrapper. The bundled LMDB C sources
+  are distributed under the OpenLDAP Public License; see the files under
+  vendor/lmdb-master-sys for the full text.
+
+Flutter / Dart
+--------------
+- Flutter and the material_ui package: BSD-3-Clause.
+- image_picker, geolocator, path_provider and other packages listed in
+  app/pubspec.lock: licensed by their respective authors (BSD/MIT/Apache-2.0).
+- tyme: Apache-2.0 (lunar calendar calculations).
+
+No third-party payment SDK, analytics SDK, advertising SDK or proprietary
+service credential is bundled with this source tree.

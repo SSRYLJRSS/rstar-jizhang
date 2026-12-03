@@ -1,0 +1,553 @@
+package com.cxincx.rstar_flutter
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.text.TextUtils
+import androidx.core.content.FileProvider
+import com.cxincx.rstar.RstarAccessibilityService
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+/**
+ * 平台通道（WP-23a/23b/23c，ADR-0019 D3/D7）：
+ * 无障碍状态/设置页跳转、浏览器打开授权页、SAF 选文件/另存为、设备名。
+ *
+ * 只用系统 API，不引入任何 Flutter 插件；channel 名与 Dart 侧
+ * `app/lib/src/platform/channel.dart` 严格一致。
+ */
+class MainActivity : FlutterActivity() {
+
+    override fun getInitialRoute(): String =
+        intent.getStringExtra("rstar_route") ?: "/"
+
+    private var pendingPick: MethodChannel.Result? = null
+    private var pendingSave: MethodChannel.Result? = null
+    private var pendingNotifPermission: MethodChannel.Result? = null
+
+    /** 日期/时间/时区变化广播（F2-03：同一补跑处理器接日期改变）。 */
+    private var dateReceiver: BroadcastReceiver? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        sChannel = channel
+        registerDateReceiver()
+        flushAuth()
+        channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isAccessibilityEnabled" -> result.success(isAccessibilityEnabled())
+                    "openAccessibilitySettings" -> {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(true)
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrEmpty()) {
+                            result.error("bad_args", "url 为空", null)
+                        } else {
+                            try {
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("no_browser", e.message, null)
+                            }
+                        }
+                    }
+                    "pickFile" -> pickFile(result)
+                    // v7：分享照片/导出文件（FileProvider；不引分享插件）。
+                    "shareFile" -> {
+                        val path = call.argument<String>("path")
+                        val mime = call.argument<String>("mime") ?: "application/octet-stream"
+                        if (path.isNullOrEmpty()) {
+                            result.error("bad_args", "path 为空", null)
+                        } else {
+                            try {
+                                shareFile(path, mime)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("share_failed", e.message, null)
+                            }
+                        }
+                    }
+                    "saveFileAs" -> {
+                        val src = call.argument<String>("srcPath")
+                        val name = call.argument<String>("name")
+                        if (src.isNullOrEmpty() || name.isNullOrEmpty()) {
+                            result.error("bad_args", "srcPath/name 为空", null)
+                        } else {
+                            saveFileAs(src, name, result)
+                        }
+                    }
+                    "showPreviewPanel" -> {
+                        val id = (call.argument<Number>("draftId") ?: 0).toLong()
+                        android.util.Log.d("RSTAR", "showPreviewPanel draft=$id")
+                        RstarAccessibilityService.showPanelForDraft(id)
+                        result.success(true)
+                    }
+                    "deviceLabel" -> result.success(
+                        (Build.MANUFACTURER + " " + Build.MODEL).trim()
+                    )
+                    // RP-34：关于页版本号唯一来源是 PackageManager，不在 Dart 硬编码。
+                    "appVersion" -> {
+                        try {
+                            val info = packageManager.getPackageInfo(packageName, 0)
+                            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                info.longVersionCode
+                            } else {
+                                @Suppress("DEPRECATION")
+                                info.versionCode.toLong()
+                            }
+                            result.success(
+                                mapOf(
+                                    "versionName" to (info.versionName ?: ""),
+                                    "versionCode" to code,
+                                    "packageName" to packageName
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("no_version", e.message, null)
+                        }
+                    }
+                    "isAppInstalled" -> {
+                        val pkg = call.argument<String>("package")
+                        result.success(pkg != null && isInstalled(pkg))
+                    }
+                    // 自动记账的「已记账」通知在 API 33+ 需要运行时授权；
+                    // 拒绝只影响通知，不影响入库本身。
+                    "ensureNotificationPermission" -> ensureNotificationPermission(result)
+                    // v6：最小每日记账提醒（AlarmManager；不引额外插件）。
+                    "scheduleDailyReminder" -> {
+                        val hour = (call.argument<Number>("hour") ?: 20).toInt()
+                        val minute = (call.argument<Number>("minute") ?: 0).toInt()
+                        ensureNotificationPermission(
+                            object : MethodChannel.Result {
+                                override fun success(res: Any?) {
+                                    DailyReminder.schedule(applicationContext, hour, minute)
+                                    result.success(true)
+                                }
+                                override fun error(code: String, msg: String?, details: Any?) {
+                                    // 权限被拒也挂闹钟：通知可能被系统静默，但不影响后续授权。
+                                    DailyReminder.schedule(applicationContext, hour, minute)
+                                    result.success(true)
+                                }
+                                override fun notImplemented() {
+                                    DailyReminder.schedule(applicationContext, hour, minute)
+                                    result.success(true)
+                                }
+                            }
+                        )
+                    }
+                    "cancelDailyReminder" -> {
+                        DailyReminder.cancel(applicationContext)
+                        result.success(true)
+                    }
+                    // v7：一次同步多条账单提醒（还款/到期/年费/预算/备份）。
+                    "syncReminders" -> {
+                        val items = call.argument<List<Map<String, Any?>>>("items")
+                            ?: emptyList()
+                        ReminderScheduler.sync(applicationContext, items)
+                        result.success(true)
+                    }
+                    "cancelAllReminders" -> {
+                        ReminderScheduler.cancelAll(applicationContext)
+                        result.success(true)
+                    }
+                    "dailyReminderEnabled" ->
+                        result.success(DailyReminder.isEnabled(applicationContext))
+                    "takePendingAuthCode" -> result.success(takePendingAuth())
+                    "startAlipanAuth" -> {
+                        val url = call.argument<String>("url")
+                        val state = call.argument<String>("state")
+                        if (url.isNullOrEmpty() || state.isNullOrEmpty()) {
+                            result.error("bad_args", "url/state 为空", null)
+                        } else {
+                            try {
+                                // RP-42：持久化本次会话的 state，供进程冷启动后的回调校验。
+                                getSharedPreferences(
+                                    AlipanAuthActivity.PREFS,
+                                    MODE_PRIVATE
+                                ).edit()
+                                    .putString(AlipanAuthActivity.KEY_EXPECTED_STATE, state)
+                                    .apply()
+                                startActivity(
+                                    Intent(this, AlipanAuthActivity::class.java)
+                                        .putExtra(AlipanAuthActivity.EXTRA_URL, url)
+                                        .putExtra(AlipanAuthActivity.EXTRA_STATE, state)
+                                )
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("no_auth_ui", e.message, null)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** 本应用的无障碍服务是否已启用（读系统安全设置，不依赖服务自身）。 */
+    private fun isAccessibilityEnabled(): Boolean {
+        val expected = "$packageName/${SERVICE_CLASS}"
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabled)
+        for (item in splitter) {
+            if (item.equals(expected, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun ensureNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        if (pendingNotifPermission != null) {
+            // 系统弹窗已在进行：不排队，避免页面拿到过期结果
+            result.success(false)
+            return
+        }
+        pendingNotifPermission = result
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_NOTIF) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pendingNotifPermission?.success(granted)
+        pendingNotifPermission = null
+    }
+
+    private fun pickFile(result: MethodChannel.Result) {
+        if (pendingPick != null) {
+            result.error("busy", "已有选择文件请求进行中", null)
+            return
+        }
+        pendingPick = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(intent, REQ_PICK)
+        } catch (e: Exception) {
+            pendingPick = null
+            result.error("no_picker", e.message, null)
+        }
+    }
+
+    private fun shareFile(path: String, mime: String) {
+        val file = File(path)
+        if (!file.exists()) throw IllegalArgumentException("文件不存在")
+        val uri = FileProvider.getUriForFile(
+            this,
+            "$packageName.fileprovider",
+            file
+        )
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    private fun saveFileAs(srcPath: String, name: String, result: MethodChannel.Result) {
+        if (pendingSave != null) {
+            result.error("busy", "已有另存为请求进行中", null)
+            return
+        }
+        if (!File(srcPath).exists()) {
+            result.error("not_found", "源文件不存在", null)
+            return
+        }
+        pendingSave = result
+        pendingSourcePath = srcPath
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, name)
+            }
+            startActivityForResult(intent, REQ_SAVE)
+        } catch (e: Exception) {
+            pendingSave = null
+            result.error("no_saver", e.message, null)
+        }
+    }
+
+    @Deprecated("FlutterActivity 仍以 onActivityResult 为主通道")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode == REQ_PICK) {
+            val result = pendingPick ?: return
+            pendingPick = null
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result.success(null)
+                return
+            }
+            try {
+                // SAF 副本：固定受控文件名（不用 provider 的显示名拼路径），
+                // 流式限额复制；空流/超限/空间不足分别返回错误码。
+                val dest = File(
+                    cacheDir,
+                    "picked-${System.currentTimeMillis()}-${pickSeq++}.bin"
+                )
+                try {
+                    contentResolver.openInputStream(uri).use { input ->
+                        if (input == null) {
+                            throw CopyError("empty_stream", "无法读取所选文件")
+                        }
+                        var total = 0L
+                        FileOutputStream(dest).use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_PICK_BYTES) {
+                                    throw CopyError("too_large", "所选文件超过 2 GB")
+                                }
+                                output.write(buf, 0, n)
+                            }
+                            output.flush()
+                            output.fd.sync()
+                        }
+                        if (total == 0L) {
+                            throw CopyError("empty_file", "所选文件为空")
+                        }
+                    }
+                } catch (e: CopyError) {
+                    dest.delete()
+                    result.error(e.code, e.message, null)
+                    return
+                } catch (e: Exception) {
+                    dest.delete()
+                    result.error("copy_failed", e.message, null)
+                    return
+                }
+                result.success(
+                    mapOf(
+                        "path" to dest.absolutePath,
+                        "name" to displayName(uri)
+                    )
+                )
+            } catch (e: Exception) {
+                result.error("copy_failed", e.message, null)
+            }
+        } else if (requestCode == REQ_SAVE) {
+            val result = pendingSave ?: return
+            pendingSave = null
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                result.success(false)
+                return
+            }
+            try {
+                val src = File(pendingSourcePath)
+                val expected = src.length()
+                var written = 0L
+                contentResolver.openOutputStream(uri).use { output ->
+                    if (output == null) {
+                        throw CopyError("empty_stream", "无法写入所选位置")
+                    }
+                    FileInputStream(src).use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            written += n
+                        }
+                        output.flush()
+                    }
+                }
+                if (written != expected) {
+                    result.error("short_write", "写入不完整", null)
+                    return
+                }
+                result.success(true)
+            } catch (e: Exception) {
+                result.error("copy_failed", e.message, null)
+            }
+        }
+    }
+
+    private var pendingSourcePath: String = ""
+    private var pickSeq: Int = 0
+
+    /** SAF 复制失败：带可区分错误码。 */
+    private class CopyError(val code: String, override val message: String) :
+        Exception(message)
+
+    /**
+     * 仅供展示的文件名：只取最后一段并去掉控制字符/超长部分。
+     *
+     * 绝不用于拼接路径（SAF 副本名由本类固定生成）。
+     */
+    private fun displayName(uri: Uri): String {
+        val raw = try {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val name = raw
+            ?.substringAfterLast('/')
+            ?.filter { !it.isISOControl() }
+            ?.trim()
+            ?.take(120)
+        return if (name.isNullOrBlank()) "import.bin" else name
+    }
+
+    /**
+     * 注册日期/时间/时区变化广播（仅应用存活时）。
+     *
+     * 只通知 Flutter 重跑同一补跑处理器，不做任何后台常驻或跨进程调度；
+     * 应用不在前台时由下次冷启动/回到前台的补跑兜底。
+     */
+    private fun registerDateReceiver() {
+        if (dateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                sChannel?.invokeMethod("systemDateChanged", null)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(receiver, filter)
+            }
+            dateReceiver = receiver
+        } catch (e: Exception) {
+            android.util.Log.w("RSTAR", "date receiver unavailable: ${e.message}")
+        }
+    }
+
+    override fun onDestroy() {
+        dateReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        dateReceiver = null
+        super.onDestroy()
+    }
+
+    /** 指定包名是否已安装（阿里云盘 App 一键授权判断）。 */
+    private fun isInstalled(pkg: String): Boolean = try {
+        packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** 取走进程被杀期间落地的授权回调（无则 null）。 */
+    private fun takePendingAuth(): Map<String, String?>? {
+        val sp = getSharedPreferences(AlipanAuthActivity.PREFS, MODE_PRIVATE)
+        if (!sp.contains("code") && !sp.contains("error")) return null
+        val out = mapOf(
+            "code" to sp.getString("code", null),
+            "error" to sp.getString("error", null),
+            "state" to sp.getString("state", null),
+        )
+        sp.edit().clear().apply()
+        return out
+    }
+
+    companion object {
+        const val CHANNEL = "com.cxincx.rstar_flutter/platform"
+        const val SERVICE_CLASS = "com.cxincx.rstar.RstarAccessibilityService"
+        const val REQ_PICK = 1001
+        const val REQ_SAVE = 1002
+        const val REQ_NOTIF = 1003
+
+        /** 单次选文件复制上限（与 Rust 侧归档上限一致）。 */
+        private const val MAX_PICK_BYTES = 2L * 1024 * 1024 * 1024
+
+        @Volatile
+        private var sChannel: MethodChannel? = null
+
+        @Volatile
+        private var sPendingAuthCode: String? = null
+
+        @Volatile
+        private var sPendingAuthError: String? = null
+
+        @Volatile
+        private var sPendingAuthState: String? = null
+
+        /**
+         * 阿里云盘授权回调（由 [AlipanAuthActivity] 调用）。
+         *
+         * Flutter 引擎在就绪时直接下发；否则暂存，等 `configureFlutterEngine`
+         * 或下次 `takePendingAuthCode` 取走。
+         */
+        fun deliverAuth(code: String?, error: String?, state: String?) {
+            val ch = sChannel
+            if (ch == null) {
+                sPendingAuthCode = code
+                sPendingAuthError = error
+                sPendingAuthState = state
+                return
+            }
+            ch.invokeMethod(
+                "alipanAuthCode",
+                mapOf("code" to code, "error" to error, "state" to state)
+            )
+        }
+
+        private fun flushAuth() {
+            val code = sPendingAuthCode
+            val error = sPendingAuthError
+            val state = sPendingAuthState
+            if (code == null && error == null) return
+            sPendingAuthCode = null
+            sPendingAuthError = null
+            sPendingAuthState = null
+            sChannel?.invokeMethod(
+                "alipanAuthCode",
+                mapOf("code" to code, "error" to error, "state" to state)
+            )
+        }
+    }
+}

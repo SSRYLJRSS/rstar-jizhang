@@ -1,0 +1,186 @@
+// 自动记账设置页的数据与写入边界（UI-11）。
+//
+// 页面只依赖 [AutoBookkeepingGateway]：真实实现走 bridge + 平台通道；
+// 测试注入合成数据，不加载原生库、不触碰生成绑定。
+library;
+
+import '../../calendar.dart';
+import '../../db.dart';
+import '../../platform/channel.dart';
+import '../../rust/api.dart';
+
+/// 自动记账设置页一次加载得到的全部事实。
+class AutoPageData {
+  /// 创建页面快照。
+  const AutoPageData({
+    required this.settings,
+    required this.apps,
+    required this.saved,
+    required this.drafts,
+    required this.books,
+    required this.accounts,
+    required this.accessibilityEnabled,
+  });
+
+  /// 设置（含今日/本月/累计计数）。
+  final AutoSettingsDto settings;
+
+  /// 10 个内置应用的逐项开关状态。
+  final List<AutoAppDto> apps;
+
+  /// 已保存的自动记账明细（新→旧）。
+  final List<DetailDto> saved;
+
+  /// 待确认草稿（新→旧）。
+  final List<AutoDraftDto> drafts;
+
+  /// 可选的默认账本。
+  final List<BookDto> books;
+
+  /// 目标账本下的可选账户。
+  final List<AccountDto> accounts;
+
+  /// 系统无障碍服务当前是否已启用（独立于应用内总开关）。
+  final bool accessibilityEnabled;
+}
+
+/// 自动记账设置页的数据源与写入接口。
+abstract class AutoBookkeepingGateway {
+  /// 读取页面全部事实。
+  Future<AutoPageData> load();
+
+  /// 整组写回设置（bridge 侧校验账本/账户归属）。
+  Future<void> saveSettings({
+    required bool enabled,
+    required bool notify,
+    required int bookId,
+    required int defaultAccountId,
+    required List<String> disabledApps,
+    required bool draftMode,
+  });
+
+  /// 单应用开关。
+  Future<void> setAppEnabled({required String key, required bool enabled});
+
+  /// 确认草稿入库。
+  Future<void> confirmDraft(AutoDraftDto draft);
+
+  /// 丢弃草稿。
+  Future<void> discardDraft(AutoDraftDto draft);
+
+  /// 重新读取系统无障碍服务状态。
+  Future<bool> isAccessibilityEnabled();
+
+  /// 打开系统无障碍设置页。
+  Future<bool> openAccessibilitySettings();
+
+  /// 确保通知权限（Android 13+）；拒绝不影响记账，只影响「已记账」通知。
+  Future<bool> ensureNotificationPermission();
+
+  /// 让无障碍服务弹出预览面板；返回是否真的展示。
+  Future<bool> previewPanel();
+}
+
+/// 真实实现：bridge 与 Android 平台通道。
+class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
+  /// 创建 bridge 网关。
+  const BridgeAutoBookkeepingGateway();
+
+  @override
+  Future<AutoPageData> load() async {
+    final info = await ensureDb();
+    final now = DateTime.now();
+    // 先取生效账本 id（含配置回落），再按该账本的月起算日算本地账单月窗口，
+    // 保证自动“本月”与首页账单月完全一致（RP-02/B6）。
+    final probe = await autoSettings(
+      nowMs: now.millisecondsSinceEpoch,
+      utcOffsetMs: now.timeZoneOffset.inMilliseconds,
+    );
+    final books = await listBooks();
+    var monthStart = info.monthStart;
+    for (final b in books) {
+      if (b.id.toInt() == probe.bookId.toInt()) {
+        monthStart = b.monthStart.toInt();
+        break;
+      }
+    }
+    final windows = LocalWindows(now, monthStart);
+    final settings = await autoSettingsWindow(
+      dayStartMs: windows.day.startMs,
+      dayEndMs: windows.day.endMs,
+      monthStartMs: windows.month.startMs,
+      monthEndMs: windows.month.endMs,
+    );
+    final apps = await autoApps();
+    final saved = await listAutoDetails(bookId: settings.bookId, limit: 50);
+    final drafts = await autoDrafts();
+    final accounts = await listAccounts(bookId: settings.bookId);
+    final accessibility = await PlatformChannel.isAccessibilityEnabled();
+    return AutoPageData(
+      settings: settings,
+      apps: apps,
+      saved: saved,
+      drafts: drafts,
+      books: books,
+      accounts: accounts,
+      accessibilityEnabled: accessibility,
+    );
+  }
+
+  @override
+  Future<void> saveSettings({
+    required bool enabled,
+    required bool notify,
+    required int bookId,
+    required int defaultAccountId,
+    required List<String> disabledApps,
+    required bool draftMode,
+  }) => setAutoSettings(
+    enabled: enabled,
+    notify: notify,
+    bookId: bookId,
+    defaultAccountId: defaultAccountId,
+    disabledApps: disabledApps,
+    draftMode: draftMode,
+  );
+
+  @override
+  Future<void> setAppEnabled({required String key, required bool enabled}) =>
+      setAutoAppEnabled(key: key, enabled: enabled);
+
+  @override
+  Future<void> confirmDraft(AutoDraftDto draft) => autoConfirmDraft(
+    draftId: draft.id,
+    kind: draft.kind,
+    amountCents: draft.amountCents,
+    categoryId: 0,
+    accountId: 0,
+    targetAccountId: 0,
+    remark: draft.note,
+    nowMs: DateTime.now().millisecondsSinceEpoch,
+    langTag: 'zh',
+  );
+
+  @override
+  Future<void> discardDraft(AutoDraftDto draft) =>
+      autoDiscardDraft(draftId: draft.id);
+
+  @override
+  Future<bool> isAccessibilityEnabled() =>
+      PlatformChannel.isAccessibilityEnabled();
+
+  @override
+  Future<bool> openAccessibilitySettings() =>
+      PlatformChannel.openAccessibilitySettings();
+
+  @override
+  Future<bool> ensureNotificationPermission() =>
+      PlatformChannel.ensureNotificationPermission();
+
+  @override
+  Future<bool> previewPanel() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final draftId = await autoPreviewPanel(nowMs: now);
+    return PlatformChannel.showPreviewPanel(draftId);
+  }
+}

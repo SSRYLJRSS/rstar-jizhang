@@ -1,0 +1,990 @@
+// 首页（v5.2 UI-03）：本月结余 Hero + 条件提示 + 今日卡 + 最近记录 + 预算卡 + 快捷入口。
+//
+// 口径：
+// - 数据全部来自 bridge；日历窗口由 Dart `calendar.dart` 按设备本地时区算好，
+//   Rust 只按显式 [start, end) 聚合；
+// - 金额一律 int 分；结余 = 本月收入 − 本月支出（允许在 Dart 侧计算）；
+// - 最近记录保持 `dayGroupsWindow` + 固定 3 个日分组（[_maxDayGroups]），
+//   不新增 `home_recent_n` / `home_show_budget` 等配置；
+// - 视觉只用 design/ 的令牌与组件（页面内无颜色/圆角/字号字面量）。
+//
+// 账本切换：外壳把当前账本 id 经 [HomePage.bookId] 传入；id 变化时本页重新加载
+// （[HomePageState.reload] 带 generation 丢弃过期响应），普通 Tab 切换不会因此重建页面。
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../calendar.dart';
+import '../category_style.dart';
+import '../db.dart';
+import '../design/components/app_card.dart';
+import '../design/components/budget_progress.dart';
+import '../design/components/category_avatar.dart';
+import '../design/components/day_group_card.dart';
+import '../design/components/detail_row.dart';
+import '../design/components/empty_state.dart';
+import '../design/components/money_text.dart';
+import '../design/components/section_header.dart';
+import '../design/tokens.dart';
+import '../format.dart';
+import '../home_prefs.dart';
+import '../l10n.dart';
+import '../rust/api.dart';
+
+/// 今日卡高 60dp（规格 §2 ③）。
+const double _todayCardHeight = 60;
+
+/// 流水空态高 298dp（规格 §2 ④ / 原版实测 819px）。
+const double _emptyFlowHeight = 298;
+
+/// 快捷入口项高 56dp（规格 §2 ⑥）。
+const double _quickEntryHeight = 56;
+
+/// 自动备份开关的配置键（空 = 未开启 → 首页提示条）。
+const String _autoBackupKey = 'auto_backup';
+
+/// 本月结余 Hero 卡 Key（测试定位）。
+const Key homeHeroKey = ValueKey<String>('home-hero');
+
+/// 首页空态卡 Key（测试定位）。
+const Key homeEmptyStateKey = ValueKey<String>('home-empty-state');
+
+/// 「全部明细」链接行 Key（测试定位）。
+const Key homeAllDetailsKey = ValueKey<String>('home-all-details');
+
+/// 明细圆标图标池（分类图标字段尚未接入；此处按分类 id 轮转占位）。
+const List<IconData> _detailIcons = <IconData>[
+  Icons.restaurant_outlined,
+  Icons.local_cafe_outlined,
+  Icons.shopping_bag_outlined,
+  Icons.directions_bus_outlined,
+  Icons.home_outlined,
+  Icons.phone_iphone_outlined,
+  Icons.medical_services_outlined,
+  Icons.sports_esports_outlined,
+  Icons.payments_outlined,
+  Icons.card_giftcard_outlined,
+];
+
+/// 首页一次加载的真实快照（展示层与数据加载解耦，测试可注入合成数据）。
+class HomeSnapshot {
+  /// 创建快照。
+  const HomeSnapshot({
+    required this.summary,
+    required this.month,
+    required this.budgets,
+    this.autoBackup = false,
+    this.recycleCount = 0,
+  });
+
+  /// 今日 / 本月汇总（bridge 口径，原样展示）。
+  final HomeSummary summary;
+
+  /// 本月完整日分组（`dayGroupsWindow`）。
+  final MonthDetailDto month;
+
+  /// 本月预算（与预算页同一账单月窗口）。
+  final BudgetsPageDto budgets;
+
+  /// 自动备份是否已开启。
+  final bool autoBackup;
+
+  /// 回收站条目数（> 0 显示条件提示卡）。
+  final int recycleCount;
+}
+
+/// 首页。
+class HomePage extends StatefulWidget {
+  /// 创建首页。
+  ///
+  /// [bookId] 为外壳当前账本 id：变化时重新加载；普通 Tab 切换不会改变它。
+  /// [loadSnapshot] 为测试注入的快照加载器（null = 走 bridge）。
+  const HomePage({
+    super.key,
+    this.bookId = 0,
+    this.loadSnapshot,
+    this.loadStyles,
+    this.loadPrefs,
+  });
+
+  /// 当前账本 id（外壳传入；0 = 尚未加载）。
+  final int bookId;
+
+  /// 快照加载器（null = 走 bridge；测试注入合成数据）。
+  final Future<HomeSnapshot> Function()? loadSnapshot;
+
+  /// 分类样式加载器（null = 生产走 bridge；测试不注入时按空样式处理）。
+  final CategoryStyleLoader? loadStyles;
+
+  /// 首页展示偏好加载器（null = 生产走 bridge；注入快照时默认不碰库）。
+  final Future<HomePrefs> Function()? loadPrefs;
+
+  @override
+  State<HomePage> createState() => HomePageState();
+}
+
+/// 首页状态（公开：外壳经 GlobalKey 调用 [reload] 刷新）。
+class HomePageState extends State<HomePage> {
+  HomeSnapshot? _snapshot;
+
+  /// 分类图标/颜色（F3-04；未设置走名称/id 兜底）。
+  Map<int, CategoryStyle> _catStyles = const <int, CategoryStyle>{};
+
+  /// 首页展示偏好（F3-03；默认与旧版一致）。
+  HomePrefs _prefs = const HomePrefs();
+
+  /// 最近一次 bridge 加载到的账本 id（widget.bookId 可能尚未由外壳回填）。
+  int _bookId = 0;
+
+  /// 条件提示卡本次会话内是否被手动关闭（不持久化：提示消失后仍应提醒）。
+  bool _backupHintDismissed = false;
+  bool _recycleHintDismissed = false;
+
+  String? _error;
+  bool _loading = true;
+
+  /// 加载代次：快速切账本/刷新时丢弃过期响应。
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 只响应真实账本变化；普通 Tab 切换/父级重建不重置页面。
+    // oldWidget.bookId == 0 表示外壳还没读到当前账本，首屏加载已覆盖，无需重复。
+    if (oldWidget.bookId != 0 && oldWidget.bookId != widget.bookId) {
+      reload(clear: true);
+    }
+  }
+
+  /// 全量刷新：账本 → 汇总 → 本月日分组 → 预算 → 回收站计数 → 备份开关。
+  ///
+  /// 记一笔保存/编辑/删除后由调用方（外壳 FAB 或本页 push）重新调用，保证
+  /// 今日/本月/结余/流水/预算同时刷新。
+  ///
+  /// [clear] 为 true 时先清空旧数据并显示加载态（切换账本用），避免旧账本数字
+  /// 短暂冒充新账本；普通刷新保留当前内容，减少闪烁。
+  Future<void> reload({bool clear = false}) async {
+    final generation = ++_generation;
+    if (clear && mounted) {
+      setState(() {
+        _loading = true;
+        _snapshot = null;
+        _error = null;
+      });
+    }
+    try {
+      final snapshot = await (widget.loadSnapshot ?? _loadFromBridge)();
+      final styles = await _loadStyleList(
+        widget.bookId > 0 ? widget.bookId : _bookId,
+      );
+      final prefs = await _loadPrefs();
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _snapshot = snapshot;
+        _catStyles = parseCategoryStyles(styles);
+        _prefs = prefs;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _error = errorText(e);
+        _snapshot = null;
+        _loading = false;
+      });
+    }
+  }
+
+  /// 生产环境加载器：bridge 取数（接口与口径保持原样）。
+  Future<HomeSnapshot> _loadFromBridge() async {
+    final info = await ensureDb();
+    _bookId = info.bookId;
+    final now = DateTime.now();
+    final windows = LocalWindows(now, info.monthStart);
+    final summary = await homeSummaryWindow(
+      bookId: info.bookId,
+      dayStartMs: windows.day.startMs,
+      dayEndMs: windows.day.endMs,
+      monthStartMs: windows.month.startMs,
+      monthEndMs: windows.month.endMs,
+    );
+    final monthLocal = windows.month.startLocal;
+    final month = await dayGroupsWindow(
+      bookId: info.bookId,
+      startMs: windows.month.startMs,
+      endMs: windows.month.endMs,
+      year: monthLocal.year,
+      month: monthLocal.month,
+      utcOffsetMs: now.timeZoneOffset.inMilliseconds,
+    );
+    final budgets = await listBudgetsWindow(
+      bookId: info.bookId,
+      monthStartMs: windows.month.startMs,
+      monthEndMs: windows.month.endMs,
+      monthText: CalendarWindows.monthLabel(windows.month),
+    );
+    final recycle = await listRecycle(bookId: info.bookId);
+    final backup = await getConfig(key: _autoBackupKey);
+    return HomeSnapshot(
+      summary: summary,
+      month: month,
+      budgets: budgets,
+      autoBackup: backup == '1',
+      recycleCount: recycle.details.length,
+    );
+  }
+
+  /// 分类样式：注入优先；纯快照测试不触碰 bridge。
+  Future<List<CategoryStyleDto>> _loadStyleList(int bookId) {
+    final loader = widget.loadStyles;
+    if (loader != null) return loader(bookId);
+    if (widget.loadSnapshot != null) {
+      return Future<List<CategoryStyleDto>>.value(const <CategoryStyleDto>[]);
+    }
+    return listCategoryStyles(bookId: bookId);
+  }
+
+  /// 首页偏好：测试注入优先；纯快照测试使用默认值；生产读 configs。
+  Future<HomePrefs> _loadPrefs() async {
+    final loader = widget.loadPrefs;
+    if (loader != null) return normalizeHomePrefs(await loader());
+    if (widget.loadSnapshot != null) return const HomePrefs();
+    try {
+      return await loadHomePrefs();
+    } catch (_) {
+      // 偏好读取失败不阻塞首页，回退默认布局。
+      return const HomePrefs();
+    }
+  }
+
+  /// 进记一笔（新建 / 编辑）：返回 true（保存或删除过）则刷新本页。
+  Future<void> _openCreate([int? editId]) async {
+    final saved = await Navigator.of(context)
+        .pushNamed('/create', arguments: editId);
+    if (saved == true && mounted) await reload();
+  }
+
+  /// push 子页；返回后刷新（子页可能改了明细/账户/预算）。
+  Future<void> _open(String route) async {
+    await Navigator.of(context).pushNamed(route);
+    if (mounted) await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final snapshot = _snapshot;
+    if (_error != null) return _errorView(s);
+    if (_loading || snapshot == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return RefreshIndicator(
+      onRefresh: reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s12,
+          Tokens.s16,
+          Tokens.s32,
+        ),
+        children: <Widget>[
+          // ① 本月结余 Hero
+          _heroBlock(s, snapshot.summary),
+          const SizedBox(height: Tokens.s12),
+          // ② 条件提示卡
+          ..._hintBlocks(s, snapshot),
+          // ③ 今日卡
+          //    今天有流水时日期头由日分组卡承担，今天没流水时才单独显示一条。
+          if (!_hasTodayGroup(snapshot.month)) _todayCard(s, snapshot.summary),
+          const SizedBox(height: Tokens.s12),
+          // ④⑤⑥ 最近记录 / 预算 / 快捷入口：顺序与开关来自首页设置。
+          ..._homeBlocks(s, snapshot),
+          // 底部留白：避免「记一笔」FAB 压住快捷入口（56 + 16）
+          const SizedBox(height: Tokens.fabSize + Tokens.s16),
+        ],
+      ),
+    );
+  }
+
+  /// 加载失败 / 数据库异常视图（不显示 0.00 冒充真实空账）。
+  Widget _errorView(RstarStrings s) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text('${s.loadFailed}: $_error', textAlign: TextAlign.center),
+        const SizedBox(height: Tokens.s12),
+        FilledButton(onPressed: reload, child: Text(s.retry)),
+      ],
+    ),
+  );
+
+  // ==========================================================================
+  // ① 本月结余 Hero（平坦卡片：结余 Hero + 收入 / 支出两列）
+  // ==========================================================================
+
+  Widget _heroBlock(RstarStrings s, HomeSummary summary) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    // 本月结余 = 收入 − 支出（bridge 未提供该字段，Dart 侧整型相减）
+    final balance = summary.monthIncomeCents - summary.monthExpenseCents;
+    return AppCard(
+      key: homeHeroKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            s.monthBalance,
+            style: TextStyle(
+              fontSize: Tokens.fontLabel,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: Tokens.s4),
+          MoneyText(
+            balance,
+            size: MoneySize.display,
+            kind: balance < 0 ? MoneyKind.expense : MoneyKind.neutral,
+          ),
+          const SizedBox(height: Tokens.s16),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _HeroStat(
+                  label: s.monthIncome,
+                  cents: summary.monthIncomeCents,
+                  kind: MoneyKind.income,
+                ),
+              ),
+              const SizedBox(width: Tokens.s16),
+              Expanded(
+                child: _HeroStat(
+                  label: s.monthExpense,
+                  cents: summary.monthExpenseCents,
+                  kind: MoneyKind.expense,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================================================
+  // ② 条件提示卡（回收站有内容 / 未开启自动备份；出现即整宽一行）
+  //
+  // 「按需出现」：空账本不提示备份（空态位置保持简洁），有流水后才提醒；
+  // 回收站非空才提示。
+  // ==========================================================================
+
+  List<Widget> _hintBlocks(RstarStrings s, HomeSnapshot snapshot) {
+    final hasBills = snapshot.month.days.isNotEmpty;
+    final blocks = <Widget>[];
+    if (snapshot.recycleCount > 0 && !_recycleHintDismissed) {
+      blocks
+        ..add(
+          _HintCard(
+            icon: Icons.delete_outline,
+            message: s.recycleHasItems(snapshot.recycleCount),
+            onTap: () => _open('/recycle'),
+            onClose: () => setState(() => _recycleHintDismissed = true),
+          ),
+        )
+        ..add(const SizedBox(height: Tokens.s12));
+    }
+    if (hasBills && !snapshot.autoBackup && !_backupHintDismissed) {
+      blocks
+        ..add(
+          _HintCard(
+            icon: Icons.cloud_off_outlined,
+            message: s.backupNotEnabled,
+            onTap: () => _open('/backup'),
+            onClose: () => setState(() => _backupHintDismissed = true),
+          ),
+        )
+        ..add(const SizedBox(height: Tokens.s12));
+    }
+    return blocks;
+  }
+
+  // ==========================================================================
+  // ③ 今日卡
+  // ==========================================================================
+
+  Widget _todayCard(RstarStrings s, HomeSummary summary) {
+    final now = DateTime.now();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dateLabel =
+        '${dayHeaderText(now.month, now.day)} ${s.weekday(now.weekday - 1)}';
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+      onTap: () => _open('/calendar'),
+      child: SizedBox(
+        height: _todayCardHeight,
+        child: Row(
+          children: <Widget>[
+            // 功能图标中性色（v5.2）
+            Icon(
+              Icons.calendar_month_outlined,
+              size: Tokens.iconMd,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: Tokens.s8),
+            Expanded(
+              child: Text(
+                dateLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            _TodayTotal(
+              label: s.incomeShort,
+              cents: summary.todayIncomeCents,
+              kind: MoneyKind.income,
+            ),
+            const SizedBox(width: Tokens.s12),
+            _TodayTotal(
+              label: s.expenseShort,
+              cents: summary.todayExpenseCents,
+              kind: MoneyKind.expense,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================================================
+  // ④ 最近记录
+  // ==========================================================================
+
+  /// 今天是否已有日分组：有则今日日期头由该分组卡承担（原版只有一个「今天」头）。
+  bool _hasTodayGroup(MonthDetailDto month) {
+    final days = month.days;
+    if (days.isEmpty) return false;
+    final first = days.first;
+    final now = DateTime.now();
+    return first.year.toInt() == now.year &&
+        first.month.toInt() == now.month &&
+        first.day.toInt() == now.day;
+  }
+
+  /// 按偏好拼装首页区块（最近记录 / 预算 / 快捷入口）。
+  List<Widget> _homeBlocks(RstarStrings s, HomeSnapshot snapshot) {
+    final blocks = <Widget>[];
+    for (final key in _prefs.cardOrder) {
+      switch (key) {
+        case kHomeBlockRecent:
+          blocks.addAll(<Widget>[
+            SectionHeader(
+              s.homeRecent,
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s4,
+                0,
+                Tokens.s4,
+                Tokens.s8,
+              ),
+            ),
+            ..._flowBlocks(s, snapshot.month),
+          ]);
+        case kHomeBlockBudget:
+          if (_prefs.showBudget) {
+            blocks.addAll(_budgetBlocks(s, snapshot.budgets));
+          }
+        case kHomeBlockQuick:
+          if (_prefs.quickEntries.isNotEmpty) {
+            blocks.add(_quickEntryBar(s));
+          }
+      }
+    }
+    return blocks;
+  }
+
+  List<Widget> _flowBlocks(RstarStrings s, MonthDetailDto month) {
+    final days = month.days;
+    if (days.isEmpty) {
+      return <Widget>[
+        AppCard(
+          key: homeEmptyStateKey,
+          padding: EdgeInsets.zero,
+          child: SizedBox(
+            height: _emptyFlowHeight,
+            child: EmptyState(
+              message: s.emptyMonthDetails,
+              action: FilledButton(
+                onPressed: _openCreate,
+                child: Text(s.fabAdd),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: Tokens.s12),
+      ];
+    }
+    // 最新 N 个日分组（N 来自首页设置，默认 3；不是无限加载）。
+    final shown = days.take(_prefs.recentDays).toList();
+    return <Widget>[
+      for (final group in shown) ...<Widget>[
+        _dayCard(group, s),
+        const SizedBox(height: Tokens.s12),
+      ],
+      // 明确的链接行，不藏在只能长按的手势里
+      _footerLink(
+        s.homeAllDetails,
+        () => _open('/list'),
+        key: homeAllDetailsKey,
+      ),
+      const SizedBox(height: Tokens.s12),
+    ];
+  }
+
+  /// 单个日分组卡（日期头 + 明细行；日期头点击进本月明细）。
+  Widget _dayCard(DayGroupDto group, RstarStrings s) {
+    return DayGroupCard(
+      dateLabel:
+          '${dayHeaderText(group.month, group.day)} '
+          '${s.weekday(group.weekdayIndex)}',
+      incomeCents: group.incomeCents,
+      expenseCents: group.expenseCents,
+      onHeaderTap: () => _open('/list'),
+      children: <Widget>[
+        for (final detail in group.rows) _detailRow(detail, s),
+      ],
+    );
+  }
+
+  /// 明细行：圆标 + 分类名 + 金额；副行「时间 · 商家 · 备注 · 账户」。
+  Widget _detailRow(DetailDto detail, RstarStrings s) {
+    final kind = switch (detail.sign) {
+      '-' => MoneyKind.expense,
+      '+' => MoneyKind.income,
+      _ => MoneyKind.neutral,
+    };
+    final meta = <String>[localHhmm(detail.timeMs)];
+    if (detail.shopName.isNotEmpty) meta.add(detail.shopName);
+    if (detail.remark.isNotEmpty) meta.add(detail.remark);
+    if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
+    final marks = <String>[
+      if (detail.bxState == 1) s.bxPending,
+      if (detail.detailType != 0 && detail.detailType != 1)
+        detailTypeName(detail.detailType, s),
+    ];
+    final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
+    final style = _catStyles[detail.categoryId.toInt()];
+    return DetailRow(
+      avatar: CategoryAvatar(
+        icon: style?.icon ?? _detailIcons[colorId.abs() % _detailIcons.length],
+        color: style?.color ?? Tokens.categoryColor(colorId),
+        size: Tokens.avatarMd,
+      ),
+      title: detail.categoryName.isEmpty
+          ? s.uncategorized
+          : detail.categoryName,
+      subtitle: meta.join(' · '),
+      marks: marks,
+      amountCents: detail.amountCents,
+      amountKind: kind,
+      signed: kind != MoneyKind.neutral,
+      onTap: detailEditable(detail.detailType)
+          ? () => _openCreate(detail.id)
+          : null,
+    );
+  }
+
+  // ==========================================================================
+  // ⑤ 预算卡组
+  // ==========================================================================
+
+  List<Widget> _budgetBlocks(RstarStrings s, BudgetsPageDto page) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final total = page.totalLimitCents.toInt();
+    final spent = page.monthSpentCents.toInt();
+    final hasTotal = page.hasTotalBudget;
+    final remaining = total - spent;
+    // 功能图标中性色（v5.2）
+    final neutral = scheme.onSurfaceVariant;
+
+    if (!hasTotal) {
+      // 无总预算：只给真实的「设置本月预算」入口，不伪造 0.00 预算卡。
+      return <Widget>[
+        AppCard(
+          onTap: () => _open('/budgets'),
+          child: Row(
+            children: <Widget>[
+              CategoryAvatar(
+                icon: Icons.savings_outlined,
+                color: neutral,
+                size: Tokens.avatarMd,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Text(
+                  s.monthBudget,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              Text(
+                s.homeSetBudget,
+                style: TextStyle(
+                  fontSize: Tokens.fontLabel,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              Icon(Icons.chevron_right, size: Tokens.iconSm, color: neutral),
+            ],
+          ),
+        ),
+        const SizedBox(height: Tokens.s12),
+      ];
+    }
+
+    // 「今天」刻度位置 = 本月已过时间占比（仅展示用浮点，金额仍是 int 分）。
+    // 预算窗口与预算页同一账单月（由 Rust 按显式窗口返回）。
+    final summary = _snapshot?.summary;
+    final monthStartMs = summary?.monthStartMs ?? 0;
+    final monthEndMs = summary?.monthEndMs ?? 0;
+    final windowSpan = monthEndMs - monthStartMs;
+    final elapsed = windowSpan <= 0
+        ? 0.0
+        : ((DateTime.now().millisecondsSinceEpoch - monthStartMs) / windowSpan)
+              .clamp(0.0, 1.0);
+    // 剩余日均 = 剩余 / 本账单月剩余天数（含今天；至少 1 天，整数除法）
+    final endLocal = DateTime.fromMillisecondsSinceEpoch(monthEndMs);
+    final now = DateTime.now();
+    var daysLeft = endLocal
+        .difference(DateTime(now.year, now.month, now.day))
+        .inDays;
+    if (daysLeft <= 0) daysLeft = 1;
+    final perDay = remaining ~/ daysLeft;
+
+    return <Widget>[
+      AppCard(
+        onTap: () => _open('/budgets'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                CategoryAvatar(
+                  icon: Icons.savings_outlined,
+                  color: neutral,
+                  size: Tokens.avatarMd,
+                ),
+                const SizedBox(width: Tokens.s12),
+                Expanded(
+                  child: Text(
+                    s.monthBudget,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  s.budgetRemaining,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: Tokens.s4),
+                // 窄屏/大字号下让金额缩放，而不是把「剩余」这一行撑溢出
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: MoneyText(
+                      remaining,
+                      size: MoneySize.title,
+                      kind: remaining < 0
+                          ? MoneyKind.expense
+                          : MoneyKind.neutral,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Tokens.s12),
+            BudgetProgressBar(
+              usedCents: spent,
+              totalCents: total,
+              markerLabel: s.todayMarker,
+              markerRatio: elapsed,
+            ),
+            const SizedBox(height: Tokens.s4),
+            Row(
+              children: <Widget>[
+                // 已用 / 总额（与旧 UI `0.00 / 2,000.00` 同格式）
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: MoneyText(spent, size: MoneySize.label),
+                        ),
+                      ),
+                      Text(
+                        ' / ',
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: MoneyText(total, size: MoneySize.label),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          '${s.budgetRemainingPerDay} ',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: Tokens.s4),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: MoneyText(perDay, size: MoneySize.label),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: Tokens.s12),
+    ];
+  }
+
+  // ==========================================================================
+  // ⑥ 快捷入口条
+  // ==========================================================================
+
+  Widget _quickEntryBar(RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final all = <String, (IconData, String)>{
+      '/list': (Icons.receipt_long_outlined, s.entryDetails),
+      '/charts': (Icons.pie_chart_outline, s.entryCharts),
+      '/accounts': (Icons.account_balance_wallet_outlined, s.entryAccounts),
+      '/categories': (Icons.category_outlined, s.entryCategories),
+      '/books': (Icons.menu_book_outlined, s.entryBooks),
+    };
+    final entries = <(IconData, String, String)>[
+      for (final route in _prefs.quickEntries)
+        if (all.containsKey(route)) (all[route]!.$1, all[route]!.$2, route),
+    ];
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+      child: Row(
+        children: <Widget>[
+          for (final (icon, label, route) in entries)
+            Expanded(
+              child: InkWell(
+                onTap: () => _open(route),
+                borderRadius: Tokens.br12,
+                child: SizedBox(
+                  height: _quickEntryHeight,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      // 功能图标中性色（v5.2）
+                      Icon(
+                        icon,
+                        size: Tokens.iconMd,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================================================
+  // 公共小件
+  // ==========================================================================
+
+  /// 区块末尾的整宽链接行（明确的点击行，不藏在长按手势里）。
+  Widget _footerLink(String label, VoidCallback onTap, {Key? key}) {
+    final scheme = Theme.of(context).colorScheme;
+    return AppCard(
+      key: key,
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+      onTap: onTap,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(fontSize: Tokens.fontLabel, color: scheme.primary),
+          ),
+          const SizedBox(width: Tokens.s4),
+          Icon(Icons.chevron_right, size: Tokens.iconSm, color: scheme.primary),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hero 卡内的「收入 / 支出」单列（标签 + 金额）。
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    required this.label,
+    required this.cents,
+    required this.kind,
+  });
+
+  final String label;
+  final int cents;
+  final MoneyKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = kind == MoneyKind.income
+        ? Tokens.incomeOf(context)
+        : Tokens.expenseOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(fontSize: Tokens.fontCaption, color: color),
+        ),
+        const SizedBox(height: Tokens.s4),
+        // 两列等分，窄屏（320dp）下长金额按比例缩小
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: MoneyText(cents, kind: kind, size: MoneySize.title),
+        ),
+      ],
+    );
+  }
+}
+
+/// 条件提示卡（图标 + 文案 + 关闭 ✕；整行可点进入对应页）。
+class _HintCard extends StatelessWidget {
+  const _HintCard({
+    required this.icon,
+    required this.message,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final IconData icon;
+  final String message;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return AppCard(
+      variant: AppCardVariant.outlined,
+      padding: const EdgeInsets.only(left: Tokens.s16, top: Tokens.s4),
+      onTap: onTap,
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: Tokens.iconMd, color: scheme.primary),
+          const SizedBox(width: Tokens.s12),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onClose,
+            icon: const Icon(Icons.close),
+            iconSize: Tokens.iconSm,
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 今日卡内的「收 / 支」合计小件（标签与金额同语义色）。
+class _TodayTotal extends StatelessWidget {
+  const _TodayTotal({
+    required this.label,
+    required this.cents,
+    required this.kind,
+  });
+
+  final String label;
+  final int cents;
+  final MoneyKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = kind == MoneyKind.income
+        ? Tokens.incomeOf(context)
+        : Tokens.expenseOf(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: color,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(width: Tokens.s4),
+        MoneyText(cents, kind: kind, size: MoneySize.label),
+      ],
+    );
+  }
+}

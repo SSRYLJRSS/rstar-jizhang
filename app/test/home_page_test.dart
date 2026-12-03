@@ -1,0 +1,366 @@
+// UI-03 回归：首页账本上下文、Hero、最近记录 3 个日分组、空态/失败态与预算入口。
+//
+// 依据 docs/ui-migration-v5/02-page-specs.md §2 / 04-work-packages.md UI-03：
+// - 页面只展示真实快照；加载/失败不得用 0.00 冒充真实空账；
+// - 空态为「本月还没有记录 + 记一笔」；
+// - 最近记录固定 3 个日分组，并提供明确的「全部明细」链接行；
+// - 无总预算显示「设置本月预算」，有总预算显示预算卡；
+// - 账本 id 变化时重新加载；普通 Tab/父级重建不重置首页。
+//
+// 测试注入合成 HomeSnapshot（展示层与 bridge 加载已分离），不触碰真实账单。
+
+import 'dart:async';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/day_group_card.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/home_prefs.dart';
+import 'package:rstar_flutter/src/pages/home_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+/// 合成明细（支出 1 笔，金额 12.34）。
+DetailDto _detail({required int id, String category = '餐饮'}) => DetailDto(
+  comboGroupId: 0,
+  id: id,
+  detailType: 0,
+  timeMs: DateTime(2026, 11, 28, 12, 30).millisecondsSinceEpoch,
+  amountCents: 1234,
+  sign: '-',
+  categoryName: category,
+  accountName: '现金',
+  remark: '',
+  groupId: 1,
+  categoryId: 2,
+  accountId: 1,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: 0,
+  currencyId: 0,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  tagIds: Int64List(0),
+  memberIds: Int64List(0),
+  shopId: 0,
+  shopName: '',
+  preferentialCents: 0,
+  refundCents: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  paid: true,
+  dueDateMs: 0,
+  photoCount: 0,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+
+  comboName: '',
+
+  splitParentId: 0,
+
+  mergedIntoId: 0,
+
+  importBatchId: 0,
+);
+
+DayGroupDto _day(int day) => DayGroupDto(
+  year: 2026,
+  month: 11,
+  day: day,
+  weekdayIndex: 0,
+  expenseCents: 1234,
+  incomeCents: 0,
+  rows: <DetailDto>[_detail(id: day)],
+);
+
+MonthDetailDto _month(List<DayGroupDto> days) => MonthDetailDto(
+  year: 2026,
+  month: 11,
+  monthStartMs: DateTime(2026, 11, 1).millisecondsSinceEpoch,
+  monthEndMs: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+  expenseCents: 1234,
+  incomeCents: 0,
+  transferCents: 0,
+  days: days,
+);
+
+BudgetsPageDto _budgets({
+  bool hasTotal = false,
+  int total = 0,
+  int spent = 0,
+}) => BudgetsPageDto(
+  month: '2026-11',
+  rows: const <BudgetRowDto>[],
+  totalLimitCents: total,
+  monthSpentCents: spent,
+  hasTotalBudget: hasTotal,
+  groups: const <CategoryGroupDto>[],
+  categories: const <CategoryDto>[],
+);
+
+HomeSnapshot _snapshot({
+  int income = 0,
+  int expense = 0,
+  List<DayGroupDto> days = const <DayGroupDto>[],
+  bool hasTotal = false,
+  int total = 0,
+  int spent = 0,
+}) => HomeSnapshot(
+  summary: HomeSummary(
+    todayExpenseCents: 0,
+    todayIncomeCents: 0,
+    monthExpenseCents: expense,
+    monthIncomeCents: income,
+    monthTransferCents: 0,
+    monthStartMs: DateTime(2026, 11, 1).millisecondsSinceEpoch,
+    monthEndMs: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+  ),
+  month: _month(days),
+  budgets: _budgets(hasTotal: hasTotal, total: total, spent: spent),
+);
+
+Widget _host(Widget child) => MaterialApp(
+  locale: const Locale('zh'),
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  theme: buildLightTheme(),
+  home: Scaffold(body: child),
+);
+
+Future<void> _pump(
+  WidgetTester tester,
+  Future<HomeSnapshot> Function() loader,
+) async {
+  tester.view.physicalSize = const Size(393, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    _host(HomePage(key: UniqueKey(), bookId: 1, loadSnapshot: loader)),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('首页 · 空态与失败态', () {
+    testWidgets('空账本显示「本月还没有记录」和「记一笔」，不是占位 0.00 假数据', (tester) async {
+      await _pump(tester, () async => _snapshot());
+      expect(find.byKey(homeEmptyStateKey), findsOneWidget);
+      expect(find.text('本月还没有记录'), findsOneWidget);
+      expect(find.text('记一笔'), findsOneWidget);
+    });
+
+    testWidgets('加载中只显示进度，不显示 0.00', (tester) async {
+      final completer = Completer<HomeSnapshot>();
+      tester.view.physicalSize = const Size(393, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _host(
+          HomePage(
+            key: UniqueKey(),
+            bookId: 1,
+            loadSnapshot: () => completer.future,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('0.00'), findsNothing);
+      completer.complete(_snapshot());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('加载失败显示重试，不显示 0.00', (tester) async {
+      await _pump(tester, () async => throw Exception('合成失败'));
+      expect(find.textContaining('加载失败'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+      expect(find.text('0.00'), findsNothing);
+    });
+  });
+
+  group('首页 · 内容', () {
+    testWidgets('最近记录固定 3 个日分组，并提供「全部明细」链接行', (tester) async {
+      await _pump(
+        tester,
+        () async => _snapshot(
+          income: 100000,
+          expense: 25000,
+          days: <DayGroupDto>[_day(28), _day(27), _day(26), _day(25)],
+        ),
+      );
+      expect(find.byType(DayGroupCard), findsNWidgets(3));
+      // 第 4 个日分组不展示（固定只取最新 3 组）。
+      expect(find.textContaining('11-25'), findsNothing);
+      expect(find.byKey(homeAllDetailsKey), findsOneWidget);
+      expect(find.text('全部明细'), findsOneWidget);
+    });
+
+    testWidgets('无总预算显示「设置本月预算」，有总预算显示预算卡', (tester) async {
+      await _pump(tester, () async => _snapshot());
+      expect(find.text('设置本月预算'), findsOneWidget);
+
+      await _pump(
+        tester,
+        () async => _snapshot(hasTotal: true, total: 500000, spent: 120000),
+      );
+      expect(find.text('设置本月预算'), findsNothing);
+      expect(find.text('本月预算'), findsOneWidget);
+      expect(find.text('剩余'), findsOneWidget);
+    });
+
+    testWidgets('Hero 结余为收入减支出（负数用支出色与负号）', (tester) async {
+      await _pump(tester, () async => _snapshot(income: 10000, expense: 25000));
+      // 100.00 - 250.00 = -150.00
+      expect(find.text('-150.00'), findsOneWidget);
+    });
+  });
+
+  group('首页 · 展示偏好', () {
+    testWidgets('关闭预算卡且最近记录只取 1 天', (tester) async {
+      tester.view.physicalSize = const Size(393, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _host(
+          HomePage(
+            bookId: 1,
+            loadSnapshot: () async =>
+                _snapshot(days: <DayGroupDto>[_day(28), _day(27), _day(26)]),
+            loadPrefs: () async =>
+                const HomePrefs(showBudget: false, recentDays: 1),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(DayGroupCard), findsOneWidget);
+      expect(find.text('设置本月预算'), findsNothing);
+    });
+  });
+
+  group('首页 · 账本变化', () {
+    testWidgets('bookId 变化触发重新加载并显示新账本数据', (tester) async {
+      final hostKey = GlobalKey<_SwitchHostState>();
+      await tester.pumpWidget(
+        _host(_SwitchHost(key: hostKey, initialBookId: 1)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1,000.00'), findsWidgets);
+      expect(hostKey.currentState!.loads, 1);
+
+      await tester.tap(find.byKey(_SwitchHostState.switchKey));
+      await tester.pumpAndSettle();
+
+      expect(hostKey.currentState!.loads, 2);
+      expect(find.text('2,000.00'), findsWidgets);
+      expect(find.text('1,000.00'), findsNothing);
+    });
+
+    testWidgets('同一 bookId 的父级重建不触发加载、不重建首页 State', (tester) async {
+      final hostKey = GlobalKey<_RebuildHostState>();
+      await tester.pumpWidget(_host(_RebuildHost(key: hostKey)));
+      await tester.pumpAndSettle();
+      expect(hostKey.currentState!.loads, 1);
+      final homeState = tester.state<HomePageState>(find.byType(HomePage));
+
+      await tester.tap(find.byKey(_RebuildHostState.rebuildKey));
+      await tester.pumpAndSettle();
+
+      expect(hostKey.currentState!.loads, 1);
+      expect(
+        tester.state<HomePageState>(find.byType(HomePage)),
+        same(homeState),
+      );
+    });
+  });
+}
+
+/// 模拟外壳切换账本：bookId 变化 → 首页重新加载。
+class _SwitchHost extends StatefulWidget {
+  const _SwitchHost({super.key, required this.initialBookId});
+
+  final int initialBookId;
+
+  @override
+  State<_SwitchHost> createState() => _SwitchHostState();
+}
+
+class _SwitchHostState extends State<_SwitchHost> {
+  static const Key switchKey = ValueKey<String>('switch-book');
+
+  late int _bookId = widget.initialBookId;
+  int loads = 0;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: <Widget>[
+      SizedBox(
+        height: 48,
+        child: TextButton(
+          key: switchKey,
+          onPressed: () => setState(() => _bookId = 2),
+          child: const Text('switch'),
+        ),
+      ),
+      Expanded(
+        child: HomePage(
+          bookId: _bookId,
+          loadSnapshot: () async {
+            loads++;
+            return _bookId == 1
+                ? _snapshot(income: 100000, days: <DayGroupDto>[_day(28)])
+                : _snapshot(income: 200000, days: <DayGroupDto>[_day(28)]);
+          },
+        ),
+      ),
+    ],
+  );
+}
+
+/// 模拟普通 Tab/父级重建：bookId 不变，首页 State 与数据都不应重置。
+class _RebuildHost extends StatefulWidget {
+  const _RebuildHost({super.key});
+
+  @override
+  State<_RebuildHost> createState() => _RebuildHostState();
+}
+
+class _RebuildHostState extends State<_RebuildHost> {
+  static const Key rebuildKey = ValueKey<String>('rebuild');
+
+  int loads = 0;
+  int tick = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    // tick 只影响外层文本，不改变 HomePage 的 bookId。
+    return Column(
+      children: <Widget>[
+        SizedBox(
+          height: 48,
+          child: TextButton(
+            key: rebuildKey,
+            onPressed: () => setState(() => tick++),
+            child: Text('rebuild $tick'),
+          ),
+        ),
+        Expanded(
+          child: HomePage(
+            bookId: 1,
+            loadSnapshot: () async {
+              loads++;
+              return _snapshot(income: 100000, days: <DayGroupDto>[_day(28)]);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}

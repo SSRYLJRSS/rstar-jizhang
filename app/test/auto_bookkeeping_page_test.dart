@@ -1,0 +1,470 @@
+// UI-11：自动记账 Flutter 设置页状态测试。
+//
+// 页面通过 [AutoBookkeepingGateway] 注入合成数据，不加载原生库：
+// - 应用内总开关与系统无障碍授权是两个独立事实；
+// - 默认账户 0 显示「未设置（按支付页识别）」，不自动选第一个账户；
+// - 开关写回失败回退原状态并在页面内提示；
+// - 统计、草稿列表与逐项开关来自注入的真实数据。
+
+import 'dart:async';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
+import 'package:rstar_flutter/src/pages/auto_bookkeeping_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+const List<AutoAppDto> _apps = <AutoAppDto>[
+  AutoAppDto(
+    key: 'alipay',
+    pkgs: <String>['com.eg.android.AlipayGphone'],
+    enabled: true,
+  ),
+  AutoAppDto(key: 'wechat', pkgs: <String>['com.tencent.mm'], enabled: true),
+  AutoAppDto(key: 'unionpay', pkgs: <String>['com.unionpay'], enabled: true),
+  AutoAppDto(key: 'jd', pkgs: <String>['com.jingdong.app.mall'], enabled: true),
+  AutoAppDto(key: 'taobao', pkgs: <String>['com.taobao.taobao'], enabled: true),
+  AutoAppDto(
+    key: 'meituan',
+    pkgs: <String>['com.sankuai.meituan'],
+    enabled: true,
+  ),
+  AutoAppDto(
+    key: 'douyin',
+    pkgs: <String>['com.ss.android.ugc.aweme'],
+    enabled: true,
+  ),
+  AutoAppDto(
+    key: 'pdd',
+    pkgs: <String>['com.xunmeng.pinduoduo'],
+    enabled: false,
+  ),
+  AutoAppDto(key: 'dcep', pkgs: <String>['cn.gov.pbc.dcep'], enabled: true),
+  AutoAppDto(
+    key: 'mybank',
+    pkgs: <String>['com.mybank.android.phone'],
+    enabled: true,
+  ),
+];
+
+AutoPageData _data({
+  bool enabled = false,
+  bool accessibility = false,
+  int defaultAccountId = 0,
+  int today = 13,
+  int month = 27,
+  int total = 99,
+  List<AutoDraftDto> drafts = const <AutoDraftDto>[],
+}) => AutoPageData(
+  settings: AutoSettingsDto(
+    enabled: enabled,
+    notify: true,
+    bookId: 1,
+    defaultAccountId: defaultAccountId,
+    disabledApps: const <String>['pdd'],
+    todayCount: today,
+    monthCount: month,
+    totalCount: total,
+    draftMode: true,
+  ),
+  apps: _apps,
+  saved: const <DetailDto>[],
+  drafts: drafts,
+  books: const <BookDto>[
+    BookDto(
+      id: 1,
+      name: '日常账本',
+      currencyId: 0,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: true,
+    ),
+  ],
+  accounts: const <AccountDto>[
+    AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
+  ],
+  accessibilityEnabled: accessibility,
+);
+
+AutoDraftDto _draft({
+  int id = 1,
+  int kind = 0,
+  int amount = 1234,
+  String account = '现金',
+  String category = '餐饮',
+  String note = '午饭',
+  int timeMs = 1700000000000,
+}) => AutoDraftDto(
+  id: id,
+  pkg: 'com.eg.android.AlipayGphone',
+  kind: kind,
+  amountCents: amount,
+  timeMs: timeMs,
+  accountName: account,
+  targetName: '',
+  categoryName: category,
+  note: note,
+  createdMs: timeMs,
+);
+
+class _FakeGateway implements AutoBookkeepingGateway {
+  _FakeGateway(this.data);
+
+  AutoPageData data;
+  bool failSave = false;
+  Completer<void>? saveGate;
+  int saveCalls = 0;
+  bool previewShown = true;
+
+  @override
+  Future<AutoPageData> load() async => data;
+
+  @override
+  Future<void> saveSettings({
+    required bool enabled,
+    required bool notify,
+    required int bookId,
+    required int defaultAccountId,
+    required List<String> disabledApps,
+    required bool draftMode,
+  }) async {
+    saveCalls++;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    if (failSave) throw StateError('save failed');
+    final current = data.settings;
+    data = AutoPageData(
+      settings: AutoSettingsDto(
+        enabled: enabled,
+        notify: notify,
+        bookId: bookId,
+        defaultAccountId: defaultAccountId,
+        disabledApps: disabledApps,
+        todayCount: current.todayCount,
+        monthCount: current.monthCount,
+        totalCount: current.totalCount,
+        draftMode: draftMode,
+      ),
+      apps: data.apps,
+      saved: data.saved,
+      drafts: data.drafts,
+      books: data.books,
+      accounts: data.accounts,
+      accessibilityEnabled: data.accessibilityEnabled,
+    );
+  }
+
+  @override
+  Future<void> setAppEnabled({
+    required String key,
+    required bool enabled,
+  }) async {
+    if (failSave) throw StateError('save failed');
+    data = AutoPageData(
+      settings: data.settings,
+      apps: <AutoAppDto>[
+        for (final app in data.apps)
+          AutoAppDto(
+            key: app.key,
+            pkgs: app.pkgs,
+            enabled: app.key == key ? enabled : app.enabled,
+          ),
+      ],
+      saved: data.saved,
+      drafts: data.drafts,
+      books: data.books,
+      accounts: data.accounts,
+      accessibilityEnabled: data.accessibilityEnabled,
+    );
+  }
+
+  @override
+  Future<void> confirmDraft(AutoDraftDto draft) async {
+    data = AutoPageData(
+      settings: data.settings,
+      apps: data.apps,
+      saved: data.saved,
+      drafts: <AutoDraftDto>[
+        for (final item in data.drafts)
+          if (item.id != draft.id) item,
+      ],
+      books: data.books,
+      accounts: data.accounts,
+      accessibilityEnabled: data.accessibilityEnabled,
+    );
+  }
+
+  @override
+  Future<void> discardDraft(AutoDraftDto draft) async {
+    await confirmDraft(draft);
+  }
+
+  @override
+  Future<bool> isAccessibilityEnabled() async => data.accessibilityEnabled;
+
+  @override
+  Future<bool> openAccessibilitySettings() async => true;
+
+  @override
+  Future<bool> ensureNotificationPermission() async {
+    notifyPermissionCalls++;
+    return false; // 模拟用户拒绝：记账开关仍应保持开启
+  }
+
+  int notifyPermissionCalls = 0;
+
+  @override
+  Future<bool> previewPanel() async => previewShown;
+}
+
+/// 已保存明细行（真实页面只用到展示字段）。
+DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
+  comboGroupId: 0,
+  id: id,
+  detailType: 0,
+  timeMs: 1700000000000,
+  amountCents: 2500,
+  sign: '-',
+  categoryName: category,
+  accountName: '现金',
+  remark: '',
+  groupId: 1,
+  categoryId: 1,
+  accountId: 2,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: 0,
+  currencyId: 0,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 1,
+  bxState: 1,
+  tagIds: Int64List(0),
+  memberIds: Int64List(0),
+  shopId: 0,
+  shopName: '',
+  preferentialCents: 0,
+  refundCents: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  paid: true,
+  dueDateMs: 0,
+  photoCount: 0,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+
+  comboName: '',
+
+  splitParentId: 0,
+
+  mergedIntoId: 0,
+
+  importBatchId: 0,
+);
+
+Widget _app(_FakeGateway gateway) => MaterialApp(
+  locale: const Locale('zh'),
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  home: AutoBookkeepingPage(gateway: gateway),
+);
+
+void _useTallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void main() {
+  testWidgets('总开关开启、无障碍未授权：两个事实独立渲染', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: true, accessibility: false));
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    final master = tester.widget<Switch>(
+      find.byKey(AutoBookkeepingView.masterSwitchKey),
+    );
+    expect(master.value, isTrue);
+    expect(find.text('系统无障碍服务'), findsOneWidget);
+    expect(find.text('无障碍服务未开启'), findsOneWidget);
+    expect(find.text('去开启'), findsOneWidget);
+    // 服务未开启时不给预览入口，避免谎称系统已展示。
+    expect(find.text('预览悬浮窗'), findsNothing);
+  });
+
+  // 回归（RP-35）：API 33+ 的通知权限在开启自动记账时申请；
+  // 用户拒绝也只影响通知，开关保持开启。
+  testWidgets('开启总开关时申请通知权限，拒绝不阻断', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: false));
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(AutoBookkeepingView.masterSwitchKey));
+    await tester.pumpAndSettle();
+
+    expect(gateway.notifyPermissionCalls, 1);
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.masterSwitchKey))
+          .value,
+      isTrue,
+    );
+  });
+
+  testWidgets('总开关关闭、无障碍已授权：服务状态不随总开关变化', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: false, accessibility: true));
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    final master = tester.widget<Switch>(
+      find.byKey(AutoBookkeepingView.masterSwitchKey),
+    );
+    expect(master.value, isFalse);
+    expect(find.text('无障碍服务已开启'), findsOneWidget);
+    expect(find.text('去开启'), findsNothing);
+    expect(find.text('预览悬浮窗'), findsOneWidget);
+  });
+
+  testWidgets('默认账户 0 显示未设置，不自动选择第一个账户', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(defaultAccountId: 0));
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('未设置（按支付页识别）'), findsOneWidget);
+    expect(find.text('现金'), findsNothing);
+  });
+
+  testWidgets('开关写回失败回退原状态并显示页面内提示', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: false, accessibility: true));
+    final gate = Completer<void>();
+    gateway
+      ..saveGate = gate
+      ..failSave = true;
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(AutoBookkeepingView.masterSwitchKey));
+    await tester.pump();
+
+    // 写回期间：临时显示新值且禁用重复提交。
+    final pending = tester.widget<Switch>(
+      find.byKey(AutoBookkeepingView.masterSwitchKey),
+    );
+    expect(pending.value, isTrue);
+    expect(pending.onChanged, isNull);
+    expect(find.text('设置未保存，请重试'), findsNothing);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    // 失败后恢复真实状态，并在页面内（非仅 toast）提示。
+    final restored = tester.widget<Switch>(
+      find.byKey(AutoBookkeepingView.masterSwitchKey),
+    );
+    expect(restored.value, isFalse);
+    expect(restored.onChanged, isNotNull);
+    expect(find.text('设置未保存，请重试'), findsOneWidget);
+    expect(gateway.saveCalls, 1);
+  });
+
+  testWidgets('统计与草稿箱来自注入数据', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        today: 13,
+        month: 27,
+        total: 99,
+        drafts: <AutoDraftDto>[
+          _draft(),
+          _draft(
+            id: 2,
+            kind: 1,
+            amount: 5678,
+            account: '',
+            category: '工资',
+            note: '',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('13'), findsOneWidget);
+    expect(find.text('27'), findsOneWidget);
+    expect(find.text('99'), findsOneWidget);
+    expect(find.text('2 条待确认'), findsOneWidget);
+    expect(find.text('餐饮'), findsOneWidget);
+    expect(find.text('-¥12.34'), findsOneWidget);
+    expect(find.text('+¥56.78'), findsOneWidget);
+    expect(find.textContaining('现金'), findsWidgets);
+    expect(find.textContaining('午饭'), findsOneWidget);
+  });
+
+  testWidgets('逐项应用开关与已保存明细来自注入数据', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(enabled: true, accessibility: true, drafts: <AutoDraftDto>[]),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('暂无待确认草稿'), findsOneWidget);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('auto_app_switch_alipay')),
+          )
+          .value,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('auto_app_switch_pdd')),
+          )
+          .value,
+      isFalse,
+    );
+    // 真实页面渲染出的 10 个应用开关（含 2 个设置开关与 1 个总开关）。
+    expect(find.byType(Switch), findsNWidgets(13));
+
+    // 已保存明细空态（注入空列表，不伪造行）。
+    expect(find.text('当前暂无自动识别的数据'), findsOneWidget);
+  });
+
+  testWidgets('已保存明细行来自注入数据', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      AutoPageData(
+        settings: _data(enabled: true, accessibility: true).settings,
+        apps: _apps,
+        saved: <DetailDto>[_savedDetail()],
+        drafts: const <AutoDraftDto>[],
+        books: _data().books,
+        accounts: _data().accounts,
+        accessibilityEnabled: true,
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('交通'), findsOneWidget);
+    expect(find.textContaining('现金'), findsWidgets);
+    expect(find.textContaining('25.00'), findsOneWidget);
+  });
+}

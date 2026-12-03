@@ -1,0 +1,786 @@
+package com.cxincx.rstar
+
+import android.content.Context
+import android.graphics.Typeface
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+/**
+ * 自动记账确认悬浮窗（WP-23a2 / ADR-0020；v5.2 视觉与分类交互见 UI-12）。
+ *
+ * 由无障碍服务以 `TYPE_ACCESSIBILITY_OVERLAY` 盖在支付页上；数据与入库全部在 Rust：
+ * - 数据：`nativePanelData(draftId)` → panel_json；
+ * - 保存：`nativeConfirmDraft(...)`（改金额/分类/账户/备注后入库）；
+ * - 取消：`nativeDiscardDraft(draftId)`；存草稿 = 直接关闭（草稿本来就在库里）。
+ *
+ * 这里只做原生 View 渲染与输入收集，不查库、不算余额、不实现判重/幂等。
+ * 全部交互（含完整分类选择器）都在同一个悬浮窗实例内，避免多窗口残留。
+ */
+class AutoPanel private constructor(
+    private val service: RstarAccessibilityService,
+    private val draftId: Long,
+    private val data: JSONObject,
+) {
+    private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val theme = AutoPanelTheme(service)
+
+    private lateinit var root: FrameLayout
+    private lateinit var panel: LinearLayout
+    private lateinit var amountInput: EditText
+    private lateinit var remarkInput: EditText
+    private lateinit var scroll: ScrollView
+    private lateinit var body: LinearLayout
+
+    private lateinit var categorySection: LinearLayout
+    private lateinit var categoryHeader: TextView
+    private lateinit var groupTabs: LinearLayout
+    private lateinit var categoryGrid: GridLayout
+
+    private lateinit var accountSection: LinearLayout
+    private lateinit var accountGrid: GridLayout
+
+    private lateinit var transferSection: LinearLayout
+    private lateinit var sourceGrid: GridLayout
+    private lateinit var targetGrid: GridLayout
+
+    private val tabViews = mutableListOf<TextView>()
+    private val actionButtons = mutableListOf<TextView>()
+
+    /** 当前输入状态（进入/返回完整选择器、旋转时都只改这些字段，不重建输入框）。 */
+    private var kind: Int = data.optInt("kind", 0)
+    private var categoryId: Long = 0
+    private var selectedGroup: String? = null
+    private var accountId: Long = data.optLong("accountId", 0)
+    private var targetId: Long = data.optLong("targetAccountId", 0)
+    private var saving = false
+
+    private val labels = data.optJSONObject("labels") ?: JSONObject()
+    private val accounts = data.optJSONArray("accounts") ?: org.json.JSONArray()
+    private val categories = data.optJSONObject("categories") ?: JSONObject()
+
+    /** 面板偏好：用户把哪些分类放进「常用」（CSV id，按最近使用排序）。 */
+    private val prefs by lazy {
+        service.getSharedPreferences("auto_panel", Context.MODE_PRIVATE)
+    }
+
+    /** 完整分类选择层（null = 未打开）；与主面板同一悬浮窗，不新开窗口。 */
+    private var picker: View? = null
+
+    /** 显示面板；返回实例（服务可持有以便关闭）。 */
+    fun show(): AutoPanel {
+        build()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            // 可获取焦点（备注输入需要 IME）；不拦截按键以外的系统手势
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        )
+        params.gravity = Gravity.BOTTOM
+        wm.addView(root, params)
+        root.post { applyScrollHeight() }
+        return this
+    }
+
+    /** 关闭面板：先撤完整选择层与输入法，再移除窗口（服务销毁/保存/取消/关闭共用）。 */
+    fun dismiss() {
+        closePicker()
+        hideIme()
+        try {
+            if (root.isAttachedToWindow) wm.removeView(root)
+        } catch (_: Exception) {
+            // 已移除
+        }
+    }
+
+    // ---- UI ----
+
+    private fun build() {
+        root = RootLayout(service).apply {
+            setBackgroundColor(theme.scrim)
+            isClickable = true // 拦截面板外的点击，避免穿透到支付页
+            setOnClickListener { dismiss() }
+        }
+        panel = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = theme.roundedTop(theme.sheet, 20)
+            isClickable = true // 吃掉面板内点击，避免透传到遮罩
+            setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(16))
+        }
+        root.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.BOTTOM },
+        )
+
+        buildHeader()
+        buildAmount()
+        buildTabs()
+        buildBody()
+        buildActions()
+        selectKind(kind)
+    }
+
+    /** 标题行：“自动记账”、账本名、关闭（关闭不删草稿，取消才是删除）。 */
+    private fun buildHeader() {
+        val header = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, theme.dp(2), 0, theme.dp(2))
+        }
+        header.addView(tv(labels.optString("title"), 16f, theme.textPrimary, bold = true))
+        header.addView(
+            tv(data.optString("bookName"), 13f, theme.textSecondary).apply {
+                singleLineEllipsize()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = theme.dp(8) },
+        )
+        header.addView(
+            tv("✕", 18f, theme.textTertiary).apply {
+                gravity = Gravity.CENTER
+                // 与基线语义一致：标题关闭按钮 = 取消（nativeDiscardDraft 后关闭）。
+                // 遮罩/返回键只关窗、保留草稿（02 §9.4 要求可关闭且不残留窗口）。
+                setOnClickListener { if (!saving) discard() }
+            },
+            LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)),
+        )
+        panel.addView(header)
+    }
+
+    /** 金额：浅色输入表面 + 32sp，文字与边框之间留白。 */
+    private fun buildAmount() {
+        val surface = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = theme.rounded(theme.fill, 16)
+            setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10))
+        }
+        amountInput = EditText(service).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            isSingleLine = true
+            setText(yuanText(data.optLong("amountCents", 0)))
+            setSelection(text.length)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(amountColor())
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            background = null
+            setPadding(0, theme.dp(2), 0, theme.dp(2))
+        }
+        surface.addView(amountInput, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(
+            surface,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+    }
+
+    /** 支出 / 收入 / 转账三档。 */
+    private fun buildTabs() {
+        val bar = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = theme.rounded(theme.fill, 12)
+            setPadding(theme.dp(3), theme.dp(3), theme.dp(3), theme.dp(3))
+        }
+        listOf(
+            labels.optString("expense") to 0,
+            labels.optString("income") to 1,
+            labels.optString("transfer") to 2,
+        ).forEach { (name, k) ->
+            val t = TextView(service).apply {
+                text = name
+                gravity = Gravity.CENTER
+                setPadding(theme.dp(2), theme.dp(8), theme.dp(2), theme.dp(8))
+                singleLineAutoSize(11f, 15f)
+                setOnClickListener { if (!saving) selectKind(k) }
+            }
+            bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+            tabViews.add(t)
+        }
+        panel.addView(
+            bar,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) },
+        )
+    }
+
+    private fun buildBody() {
+        scroll = ScrollView(service).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        body = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        // 内容随类型切换/旋转增减时重算滚动高度：内容少则收缩，超出 55% 才滚动。
+        body.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) applyScrollHeight()
+        }
+        scroll.addView(body)
+
+        // 分类：标题行（当前“大类 / 小类” + 全部）、一级大类横向切换、当前组四列快捷小类
+        categorySection = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val catHeaderRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        categoryHeader = tv("", 13f, theme.textSecondary).apply { singleLineEllipsize() }
+        catHeaderRow.addView(categoryHeader, LinearLayout.LayoutParams(0, -2, 1f))
+        catHeaderRow.addView(
+            tv(labels.optString("all"), 13f, theme.accent, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(theme.dp(12), theme.dp(8), theme.dp(2), theme.dp(8))
+                setOnClickListener { if (!saving) openPicker() }
+            },
+        )
+        categorySection.addView(catHeaderRow)
+
+        val groupScroll = HorizontalScrollView(service).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+        }
+        groupTabs = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        groupScroll.addView(groupTabs)
+        categorySection.addView(
+            groupScroll,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(2) },
+        )
+        categoryGrid = grid(4)
+        categorySection.addView(categoryGrid)
+        body.addView(categorySection)
+
+        // 账户（支出/收入）
+        accountSection = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        accountSection.addView(sectionLabel(labels.optString("account")))
+        accountGrid = grid(4)
+        accountSection.addView(accountGrid)
+        body.addView(
+            accountSection,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+
+        // 转账：转出 / 转入账户左右同排，长名称单行省略
+        transferSection = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        transferSection.addView(sectionLabel(labels.optString("transfer")))
+        val transferRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        sourceGrid = grid(2)
+        targetGrid = grid(2)
+        transferRow.addView(sourceGrid, LinearLayout.LayoutParams(0, -2, 1f))
+        transferRow.addView(
+            tv("→", 16f, theme.textTertiary).apply {
+                gravity = Gravity.TOP
+                setPadding(theme.dp(6), theme.dp(12), theme.dp(6), 0)
+            },
+            LinearLayout.LayoutParams(-2, -2),
+        )
+        transferRow.addView(targetGrid, LinearLayout.LayoutParams(0, -2, 1f))
+        transferSection.addView(transferRow)
+        body.addView(
+            transferSection,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+
+        // 备注
+        body.addView(
+            sectionLabel(labels.optString("remark")),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+        remarkInput = EditText(service).apply {
+            setText(data.optString("remark"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(theme.textPrimary)
+            setHintTextColor(theme.textTertiary)
+            background = theme.rounded(theme.fill, 12)
+            setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9))
+            maxLines = 3
+        }
+        body.addView(
+            remarkInput,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
+        )
+
+        // 中间内容独立滚动，高度不超过 55% 屏幕；布局后按实际内容收缩（applyScrollHeight）。
+        panel.addView(
+            scroll,
+            LinearLayout.LayoutParams(-1, maxScrollHeight()).apply { topMargin = theme.dp(2) },
+        )
+    }
+
+    private fun buildActions() {
+        panel.addView(
+            View(service).apply { setBackgroundColor(theme.hairline) },
+            LinearLayout.LayoutParams(-1, theme.dp(1)).apply { topMargin = theme.dp(10) },
+        )
+        val actions = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, theme.dp(10), 0, 0)
+        }
+        val cancel = actionButton(labels.optString("cancel"), primary = false) {
+            if (!saving) discard()
+        }
+        val draft = actionButton(labels.optString("draft"), primary = false) {
+            // 存草稿：草稿本来就在库里，提示后直接关闭；唯一不删草稿的“关闭”语义。
+            if (!saving) {
+                toast(labels.optString("draftSaved"))
+                dismiss()
+            }
+        }
+        val save = actionButton(labels.optString("save"), primary = true) { save() }
+        for (b in listOf(cancel, draft, save)) {
+            actions.addView(
+                b,
+                LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    marginStart = theme.dp(4)
+                    marginEnd = theme.dp(4)
+                },
+            )
+            actionButtons.add(b)
+        }
+        panel.addView(actions)
+    }
+
+    // ---- 状态 ----
+
+    private fun selectKind(k: Int) {
+        kind = k
+        tabViews.forEachIndexed { i, v ->
+            val selected = i == k
+            v.setTextColor(if (selected) theme.accent else theme.textSecondary)
+            v.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            v.background = if (selected) theme.rounded(theme.accentSoft, 10) else null
+        }
+        amountInput.setTextColor(amountColor())
+
+        val all = cats(k)
+        // 切档后原分类可能不属于新类型：丢弃选择，避免把其他类型分类 id 传给 Rust。
+        if (categoryId != 0L && all.none { it.id == categoryId }) {
+            categoryId = 0
+            selectedGroup = null
+        }
+
+        val transfer = k == 2
+        categorySection.visibility = if (transfer) View.GONE else View.VISIBLE
+        accountSection.visibility = if (transfer) View.GONE else View.VISIBLE
+        transferSection.visibility = if (transfer) View.VISIBLE else View.GONE
+
+        fillCategories()
+        fillAccounts()
+        if (transfer) fillTargets()
+    }
+
+    private fun amountColor(): Int = when (kind) {
+        1 -> theme.income
+        2 -> theme.textPrimary
+        else -> theme.expense
+    }
+
+    /** 分类区：当前组标题、一级大类横向切换、本组四列快捷小类（最多 12 个，常用优先）。 */
+    private fun fillCategories() {
+        val all = cats(kind)
+        if (kind == 2 || all.isEmpty()) {
+            categorySection.visibility = View.GONE
+            return
+        }
+        categorySection.visibility = View.VISIBLE
+        val groups = all.map { it.group }.distinct()
+        if (selectedGroup == null || groups.none { it == selectedGroup }) {
+            selectedGroup = all.firstOrNull { it.id == categoryId }?.group ?: groups.first()
+        }
+
+        val current = all.firstOrNull { it.id == categoryId }
+        categoryHeader.text = when {
+            current != null && current.group.isNotEmpty() -> current.group + " / " + current.name
+            current != null -> current.name
+            else -> labels.optString("chooseCategory")
+        }
+
+        groupTabs.removeAllViews()
+        for (g in groups) {
+            val selected = g == selectedGroup
+            val tab = TextView(service).apply {
+                text = g
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(if (selected) theme.accent else theme.textSecondary)
+                if (selected) setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7))
+                background = if (selected) theme.rounded(theme.accentSoft, 12) else null
+                singleLineEllipsize()
+                setOnClickListener {
+                    if (saving || selectedGroup == g) return@setOnClickListener
+                    selectedGroup = g
+                    fillCategories()
+                }
+            }
+            groupTabs.addView(
+                tab,
+                LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = theme.dp(2)
+                    marginEnd = theme.dp(2)
+                },
+            )
+        }
+
+        categoryGrid.removeAllViews()
+        val quick = quickCats(all, selectedGroup).toMutableList()
+        // 已选分类若不在本组前 12 个，仍需在网格里可见（不改变“最多 12 个”的容量）。
+        if (categoryId != 0L && quick.none { it.id == categoryId }) {
+            val selectedCat = all.firstOrNull { it.id == categoryId && it.group == selectedGroup }
+            if (selectedCat != null) {
+                quick.add(0, selectedCat)
+                if (quick.size > 12) quick.removeAt(quick.size - 1)
+            }
+        }
+        for (c in quick) {
+            chip(categoryGrid, c.name, c.id == categoryId) { applyCategory(c) }
+        }
+    }
+
+    /** 应用一次分类选择：更新 categoryId、当前组、常用排序并刷新分类区。 */
+    private fun applyCategory(c: CategoryItem) {
+        categoryId = c.id
+        selectedGroup = c.group
+        rememberCategory(c.id)
+        fillCategories()
+    }
+
+    /** 当前档位的全部分类（panel_json 已按一级组顺序展开）。 */
+    private fun cats(k: Int): List<CategoryItem> {
+        val arr = categories.optJSONArray(k.toString()) ?: return emptyList()
+        val out = ArrayList<CategoryItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            out.add(CategoryItem(c.optLong("id"), c.optString("name"), c.optString("groupName")))
+        }
+        return out
+    }
+
+    /** 当前组快捷小类：常用顺序优先，再按库内顺序，最多 12 个（4×3）。 */
+    private fun quickCats(all: List<CategoryItem>, group: String?): List<CategoryItem> {
+        if (group == null) return emptyList()
+        val inGroup = all.filter { it.group == group }
+        if (inGroup.isEmpty()) return emptyList()
+        val rank = commonIds(all).withIndex().associate { it.value to it.index }
+        val order = inGroup.withIndex().associate { it.value.id to it.index }
+        return inGroup
+            .sortedWith(
+                compareBy(
+                    { rank[it.id] ?: Int.MAX_VALUE },
+                    { order[it.id] ?: Int.MAX_VALUE },
+                ),
+            )
+            .take(12)
+    }
+
+    /** 常用分类 id：默认前 12 个；用户选过的排到最前（沿用 `auto_panel/common_<kind>`）。 */
+    private fun commonIds(all: List<CategoryItem>): List<Long> {
+        val saved = prefs.getString("common_$kind", null)
+        if (saved == null) return all.take(12).map { it.id }
+        val ids = saved.split(',').mapNotNull { it.trim().toLongOrNull() }
+        val valid = ids.filter { id -> all.any { it.id == id } }
+        return (valid + all.map { it.id }).distinct().take(12)
+    }
+
+    /** 记住选择：最近选的分类排到「常用」第一位（最多 12 个）。 */
+    private fun rememberCategory(id: Long) {
+        val all = cats(kind)
+        val rest = commonIds(all).filter { it != id }
+        prefs.edit()
+            .putString("common_$kind", (listOf(id) + rest).take(12).joinToString(","))
+            .apply()
+    }
+
+    /** 账户：主面板与转账“转出”列共用同一份选择状态。 */
+    private fun fillAccounts() {
+        accountGrid.removeAllViews()
+        sourceGrid.removeAllViews()
+        val fallback = data.optLong("accountId", 0)
+        if (accountId == 0L) accountId = fallback
+        val list = accountList()
+        if (accountId != 0L && list.none { it.first == accountId }) accountId = fallback
+
+        for ((id, name) in list) {
+            chip(accountGrid, name, accountId == id) { onAccountPicked(id) }
+            chip(sourceGrid, name, accountId == id) { onAccountPicked(id) }
+        }
+    }
+
+    private fun onAccountPicked(id: Long) {
+        accountId = id
+        if (targetId == id) targetId = 0
+        fillAccounts()
+        fillTargets()
+    }
+
+    /** 转账“转入”列：排除已选转出账户。 */
+    private fun fillTargets() {
+        targetGrid.removeAllViews()
+        val fallback = data.optLong("targetAccountId", 0)
+        if (targetId == accountId) targetId = fallback
+        val list = accountList().filter { it.first != accountId }
+        if (targetId != 0L && list.none { it.first == targetId }) {
+            targetId = if (list.any { it.first == fallback }) fallback else 0L
+        }
+        for ((id, name) in list) {
+            chip(targetGrid, name, targetId == id) {
+                targetId = id
+                fillTargets()
+            }
+        }
+    }
+
+    private fun accountList(): List<Pair<Long, String>> {
+        val out = ArrayList<Pair<Long, String>>(accounts.length())
+        for (i in 0 until accounts.length()) {
+            val a = accounts.optJSONObject(i) ?: continue
+            out.add(a.optLong("id") to a.optString("name"))
+        }
+        return out
+    }
+
+    // ---- 完整分类选择器（同一悬浮窗内） ----
+
+    /** 打开左组右项、可跨类搜索的完整选择器；不新开窗口，主面板输入保持原样。 */
+    private fun openPicker() {
+        if (picker != null || saving) return
+        val all = cats(kind)
+        if (all.isEmpty()) return
+        val view = CategoryPicker(
+            service,
+            theme,
+            labels,
+            all,
+            categoryId,
+            selectedGroup,
+        ) { item ->
+            applyCategory(item)
+            closePicker()
+        }.build { closePicker() }
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        picker = view
+    }
+
+    private fun closePicker() {
+        val p = picker ?: return
+        picker = null
+        try {
+            if (p.isAttachedToWindow) root.removeView(p)
+        } catch (_: Exception) {
+            // 已移除
+        }
+    }
+
+    // ---- 保存 / 取消 / 存草稿 / 关闭 ----
+
+    /**
+     * 保存：调 Rust 确认入账。保存中禁用所有动作按钮防双击；失败保留面板与全部输入。
+     */
+    private fun save() {
+        if (saving) return
+        val cents = parseCents(amountInput.text.toString())
+        if (cents <= 0) {
+            toast(labels.optString("invalidAmount"))
+            return
+        }
+        if (kind == 2 && (accountId == 0L || targetId == 0L || targetId == accountId)) {
+            toast(labels.optString("transfer"))
+            return
+        }
+        setSaving(true)
+        val ok = try {
+            service.nativeConfirmDraft(
+                draftId,
+                kind,
+                cents,
+                categoryId,
+                accountId,
+                if (kind == 2) targetId else 0L,
+                remarkInput.text.toString(),
+            )
+        } catch (_: Throwable) {
+            false
+        }
+        if (ok) {
+            dismiss()
+        } else {
+            setSaving(false)
+            toast(labels.optString("saveFailed"))
+        }
+    }
+
+    /** 取消：删除草稿后关闭（唯一会丢弃草稿的入口）。 */
+    private fun discard() {
+        service.nativeDiscardDraft(draftId)
+        dismiss()
+    }
+
+    private fun setSaving(on: Boolean) {
+        saving = on
+        for (b in actionButtons) {
+            b.isEnabled = !on
+            b.alpha = if (on) 0.55f else 1f
+        }
+    }
+
+    // ---- 高度策略 ----
+
+    private fun maxScrollHeight(): Int {
+        val h = if (root.isLaidOut && root.height > 0) root.height
+        else service.resources.displayMetrics.heightPixels
+        return (h * 0.55f).toInt()
+    }
+
+    /**
+     * 中部内容不超过 55% 屏幕；同时保证面板总高不超出屏幕（横屏/大字体时先压内容区），
+     * 少量内容时按实际高度收缩，避免大片空白。旋转后由 [RootLayout.onSizeChanged] 重算。
+     */
+    private fun applyScrollHeight() {
+        if (!this::scroll.isInitialized) return
+        val screenH = if (root.isLaidOut && root.height > 0) root.height
+        else service.resources.displayMetrics.heightPixels
+        val chrome = if (panel.height > 0 && scroll.height > 0) panel.height - scroll.height
+        else theme.dp(200)
+        val maxByChrome = (screenH - chrome - theme.dp(4)).coerceAtLeast(theme.dp(96))
+        val maxH = minOf((screenH * 0.55f).toInt(), maxByChrome)
+        val contentH = body.measuredHeight
+        val target = if (contentH in 1 until maxH) contentH else maxH
+        val lp = scroll.layoutParams ?: return
+        if (lp.height != target) {
+            lp.height = target
+            scroll.layoutParams = lp
+        }
+    }
+
+    // ---- 小工具 ----
+
+    /** 收起输入法；返回是否真的有关联输入法在显示（用于返回键“先收键盘再关窗”）。 */
+    private fun hideIme(): Boolean {
+        val imm = service.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            ?: return false
+        if (!imm.isAcceptingText) return false
+        val token = root.windowToken ?: return false
+        imm.hideSoftInputFromWindow(token, 0)
+        return true
+    }
+
+    /** 根视图：拦截返回键（先收键盘，再关选择器，最后关面板），并在旋转/尺寸变化后重算滚动高度。 */
+    private inner class RootLayout(context: Context) : FrameLayout(context) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    when {
+                        hideIme() -> Unit // 先收起输入法，保留面板与输入
+                        picker != null -> closePicker()
+                        saving -> Unit // 保存中忽略，等结果返回
+                        else -> dismiss() // 遮罩/返回关闭：不删草稿
+                    }
+                }
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            post { applyScrollHeight() }
+        }
+    }
+
+    private fun tv(text: String, sp: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(service).apply {
+            setText(text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            setTextColor(color)
+            if (bold) setTypeface(null, Typeface.BOLD)
+        }
+
+    private fun sectionLabel(text: String): TextView = tv(text, 13f, theme.textSecondary)
+
+    private fun grid(columns: Int): GridLayout = GridLayout(service).apply {
+        columnCount = columns
+        setPadding(0, theme.dp(4), 0, theme.dp(6))
+    }
+
+    private fun chip(parent: GridLayout, name: String, selected: Boolean, onClick: () -> Unit) {
+        val t = TextView(service).apply {
+            setText(name)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            setPadding(theme.dp(8), theme.dp(7), theme.dp(8), theme.dp(7))
+            minHeight = theme.dp(40)
+            setTextColor(if (selected) theme.accent else theme.textPrimary)
+            background = theme.rounded(if (selected) theme.accentSoft else theme.fill, 12)
+            if (selected) setTypeface(null, Typeface.BOLD)
+            singleLineEllipsize()
+            setOnClickListener { if (!saving) onClick() }
+        }
+        val p = GridLayout.LayoutParams().apply {
+            width = 0
+            height = GridLayout.LayoutParams.WRAP_CONTENT
+            columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            setMargins(theme.dp(2), theme.dp(3), theme.dp(2), theme.dp(3))
+        }
+        parent.addView(t, p)
+    }
+
+    private fun actionButton(text: String, primary: Boolean, onClick: () -> Unit): TextView =
+        TextView(service).apply {
+            setText(text)
+            gravity = Gravity.CENTER
+            minHeight = theme.dp(48)
+            setPadding(theme.dp(10), theme.dp(11), theme.dp(10), theme.dp(11))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (primary) theme.onAccent else theme.textSecondary)
+            background = theme.rounded(if (primary) theme.accent else theme.fill, 20)
+            singleLineAutoSize(11f, 15f)
+            setOnClickListener { onClick() }
+        }
+
+    private fun toast(text: String) {
+        Toast.makeText(service, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun yuanText(cents: Long): String =
+        BigDecimal(cents).divide(BigDecimal(100)).setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+    private fun parseCents(text: String): Long = try {
+        BigDecimal(text.trim()).multiply(BigDecimal(100))
+            .setScale(0, RoundingMode.HALF_UP).toLong()
+    } catch (_: Exception) {
+        0
+    }
+
+    companion object {
+        /** 由服务调用：拉取数据并显示面板；数据为空则不弹。 */
+        @JvmStatic
+        fun show(service: RstarAccessibilityService, draftId: Long): AutoPanel? {
+            val json = service.nativePanelData(draftId)
+            android.util.Log.d("RSTAR", "panel data len=" + (json?.length ?: -1))
+            if (json.isNullOrEmpty()) return null
+            return try {
+                AutoPanel(service, draftId, JSONObject(json)).show()
+            } catch (e: Exception) {
+                android.util.Log.e("RstarAuto", "panel build failed", e)
+                null
+            }
+        }
+    }
+}

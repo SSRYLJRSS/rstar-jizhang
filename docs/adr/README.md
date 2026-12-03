@@ -1,0 +1,46 @@
+# ADR 索引
+
+> 架构决策记录。编号只增不改；推翻旧决策时新增一条并在旧条目标注「被 ADR-xxxx 取代」。
+> ADR-1~8 是项目启动期的决策，已并入 ADR-0009 起的正式记录体系（早期内容见 `docs/history/CHANGELOG.md`）。
+> 注：旧 ADR 正文里的「AGENTS §N」指当时版本的章节号，现行约束以根目录 `AGENTS.md` 为准。
+
+| 编号 | 决策 | 状态 |
+|---|---|---|
+| [0009](ADR-0009-rusqlite.md) | 存储层用 rusqlite 0.37（bundled），单文件 `ledger.db` | 生效 |
+| [0010](ADR-0010-importer-deps.md) | ObjectBox 导入器依赖 heed / flatbuffers / clap（host-only） | 生效 |
+| [0011](ADR-0011-objectbox-lmdb.md) | ObjectBox LMDB 磁盘格式实测结论（解码依据） | 生效 |
+| [0012](ADR-0012-eframe-android.md) | eframe/egui + NativeActivity 集成与 JNI 选型 | 被 0016 取代（代码为 legacy） |
+| [0013](ADR-0013-ime-result.md) | IME/中文输入验证结果 | 生效 |
+| [0014](ADR-0014-wp05-ui-host-preview.md) | 旧 UI 宿主预览与平台门控 | 随旧 UI legacy |
+| [0015](ADR-0015-csvio-storage-log.md) | storage 引入 log 依赖 | 生效 |
+| [0016](ADR-0016-flutter-ui.md) | UI 迁移 Flutter + flutter_rust_bridge，Rust 后端零重写 | 生效（现行） |
+| [0017](ADR-0017-ui-language.md) | UI 语言与设计系统（M8 重做基线） | 生效 |
+| [0018](ADR-0018-schema-v2.md) | schema v2：标签颜色/商家地址/明细优惠·手续费·地址 | 提议（待实施） |
+| [0019](ADR-0019-backup-cloud.md) | 备份/恢复/阿里云盘同步架构 | 生效 |
+| [0020](ADR-0020-auto-overlay.md) | 自动记账确认悬浮窗用原生 View | 生效 |
+| [0021](ADR-0021-accessibility-filter.md) | 无障碍事件白名单 + 包级节流（修 ANR） | 生效 |
+| [0022](ADR-0022-rename-rstar.md) | 品牌改名 R星记账 / Rstar，保留旧数据只读兼容 | 生效 |
+| [0023](ADR-0023-alipan-builtin-client.md) | 阿里云盘凭据内置（终端用户零配置） | 生效 |
+| [0024](ADR-0024-overlay-category-picker.md) | 悬浮窗分类「更多 + 常用替换」 | 生效 |
+| [0038](ADR-0038-auto-bookkeeping-threading.md) | 自动记账主线程只采集，解析/入库串行后台 | 生效 |
+| [0039](ADR-0039-s0-field-and-legacy-contract.md) | S0 字段与存量兼容决策（借贷角色/双边金额/统计口径） | 已批准（D1/D4 仅隔离副本先行） |
+| [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器） |
+| [0041](ADR-0041-import-preflight-candidate-publish.md) | 小星导入：冻结预检 / 同盘候选 / 硬对账 / 原子发布 | 已实施（I2 宿主组件） |
+| [0042](ADR-0042-bundle-restore-generations.md) | `.rstar` 整组恢复：照片代 + 持久日志 + 启动收敛 | 已实施（B2 storage 组件） |
+| [0043](ADR-0043-xxjz-lch-device-import.md) | 小星 `.lch` 设备内导入：用户口令 + LMDB 构建补丁 | 已实施（I3）；口令决策被 0044 取代 |
+| [0044](ADR-0044-xxjz-legacy-password-compat.md) | 小星旧版导出包兼容解密（空口令 = 内置固定口令） | 已实施 |
+| [0045](ADR-0045-f1-f2-extension-fields.md) | F1/F2 扩展：优惠/手续费/组合账户/账户表单字段 | 已批准，分步实施 |
+| [0046](ADR-0046-receivable-payable-pre.md) | 应收应付（预记）与部分确认 | 已实施 |
+| [0047](ADR-0047-v6-additive-fields.md) | v6 只加不删：关联/对账/预算转移/年费/颜色地址/照片/农历/提醒 | 已实施 |
+| [0048](ADR-0048-v7-budget-cycle-detail-completion.md) | v7 只加不删：预算范围/拆分合并/导入批次/共享额度 | 已批准，实施中 |
+
+## 新增 ADR 的最小格式
+
+```md
+# ADR-00xx：标题
+- 状态：提议 / 生效 / 被取代
+- 背景：为什么要做这个决定（问题、约束）
+## 决策
+## 影响（迁移、兼容、测试）
+## 备选与否决理由
+```

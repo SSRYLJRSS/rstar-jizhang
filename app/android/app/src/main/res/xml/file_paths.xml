@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v7：分享照片/导出文件的最小暴露面（不含外部存储与数据库目录）。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="app_flutter" path="app_flutter/" />
+    <cache-path name="cache" path="." />
+</paths>

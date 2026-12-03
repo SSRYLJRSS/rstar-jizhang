@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WP-14：自旧 egui 工程 assets-android/res/values/strings.xml 迁入。
+     应用显示名「R星记账」（英文名 Rstar，见 values-en）；
+     auto_service_desc 供无障碍服务配置页展示。 -->
+<resources>
+    <string name="app_name">R星记账</string>
+    <string name="auto_service_desc">R星记账自动记账（读取支付页面文本生成账单）</string>
+</resources>

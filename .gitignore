@@ -1,0 +1,42 @@
+# gitignore — Rstar / R星记账
+/target/
+**/target/
+target-gc/
+*.apk
+*.idsig
+dist/
+build-cache/
+*.log
+.cargo-home/
+# 本地产物与临时
+*.tmp
+.DS_Store
+Thumbs.db
+# 不把用户真实数据带进来
+data.mdb
+lock.mdb
+*.mdb
+# Java 编译中间物
+*.class
+# 本地数据库 / 安装包 / 签名（绝不入库）
+/build/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.aab
+*.jks
+*.keystore
+# 本机编辑器/代理配置
+.zcode/
+.env
+app/android/local.properties
+
+# 只读参考与反编译产物（体积大、不可信，不入库）
+/reference/
+# Flutter 构建与 IDE 产物
+/app/build/
+/app/android/build/
+/app/android/.gradle/
+/app/.dart_tool/
+/app/*.iml

@@ -1,0 +1,221 @@
+// UI-03 回归：首页账名下拉与抽屉。
+//
+// 依据 docs/ui-migration-v5/02-page-specs.md §2 / 04-work-packages.md UI-03：
+// - 账名下拉含现有账本（当前项 check）、管理账本、新增账本；
+// - 选择其他账本回调账本 id；切换编排先切库再刷新；
+// - 抽屉不再重复账本名/本月结余，顶部无渐变，真实入口保留；
+// - 应收应付/帮助仍受 kShowUnfinishedEntries 门控。
+//
+// 测试直接注入合成账本列表与回调，不触碰真实数据库。
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/shell/app_shell.dart';
+
+BookDto _book(int id, String name, {bool current = false}) => BookDto(
+  id: id,
+  name: name,
+  currencyId: 0,
+  currencyCode: 'CNY',
+  monthStart: 1,
+  icon: '',
+  isCurrent: current,
+);
+
+Widget _host(Widget child) => MaterialApp(
+  locale: const Locale('zh'),
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  theme: buildLightTheme(),
+  home: Scaffold(body: child),
+);
+
+void main() {
+  group('首页账名下拉', () {
+    testWidgets('显示当前账本 check、管理账本与新增账本，触控高度 ≥ 48dp', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          HomeBookMenu(
+            bookName: '日常账本',
+            books: <BookDto>[_book(1, '日常账本', current: true), _book(2, '旅行账本')],
+            currentBookId: 1,
+            onSelectBook: (_) {},
+            onManageBooks: () {},
+            onAddBook: () {},
+          ),
+        ),
+      );
+
+      final size = tester.getSize(find.byKey(homeBookMenuKey));
+      expect(size.height, greaterThanOrEqualTo(48));
+
+      await tester.tap(find.byKey(homeBookMenuKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<CheckedPopupMenuItem<int>>(find.byKey(bookMenuItemKey(1)))
+            .checked,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<CheckedPopupMenuItem<int>>(find.byKey(bookMenuItemKey(2)))
+            .checked,
+        isFalse,
+      );
+      expect(find.text('管理账本'), findsOneWidget);
+      expect(find.text('新增账本'), findsOneWidget);
+    });
+
+    testWidgets('选择其他账本回调 id；点当前账本不重复切换', (tester) async {
+      final selected = <int>[];
+      await tester.pumpWidget(
+        _host(
+          HomeBookMenu(
+            bookName: '日常账本',
+            books: <BookDto>[_book(1, '日常账本', current: true), _book(2, '旅行账本')],
+            currentBookId: 1,
+            onSelectBook: selected.add,
+            onManageBooks: () {},
+            onAddBook: () {},
+          ),
+        ),
+      );
+
+      // 点当前账本：菜单关闭但不触发切换。
+      await tester.tap(find.byKey(homeBookMenuKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(bookMenuItemKey(1)));
+      await tester.pumpAndSettle();
+      expect(selected, isEmpty);
+
+      // 点其他账本：回调其 id。
+      await tester.tap(find.byKey(homeBookMenuKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(bookMenuItemKey(2)));
+      await tester.pumpAndSettle();
+      expect(selected, <int>[2]);
+    });
+
+    testWidgets('管理账本与新增账本分别进入真实入口回调', (tester) async {
+      var managed = 0;
+      var added = 0;
+      await tester.pumpWidget(
+        _host(
+          HomeBookMenu(
+            bookName: '日常账本',
+            books: <BookDto>[_book(1, '日常账本', current: true)],
+            currentBookId: 1,
+            onSelectBook: (_) {},
+            onManageBooks: () => managed++,
+            onAddBook: () => added++,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(homeBookMenuKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(bookMenuManageKey));
+      await tester.pumpAndSettle();
+      expect(managed, 1);
+
+      await tester.tap(find.byKey(homeBookMenuKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(bookMenuAddKey));
+      await tester.pumpAndSettle();
+      expect(added, 1);
+    });
+  });
+
+  group('账本切换编排', () {
+    test('先调用切换账本，再刷新首页', () async {
+      final calls = <String>[];
+      await switchBookAndRefresh(
+        bookId: 7,
+        doSwitch: (int id) async => calls.add('switch:$id'),
+        refresh: () async => calls.add('refresh'),
+      );
+      expect(calls, <String>['switch:7', 'refresh']);
+    });
+
+    test('切换失败时不刷新首页', () async {
+      final calls = <String>[];
+      await expectLater(
+        switchBookAndRefresh(
+          bookId: 7,
+          doSwitch: (int id) async => throw Exception('切换失败'),
+          refresh: () async => calls.add('refresh'),
+        ),
+        throwsException,
+      );
+      expect(calls, isEmpty);
+    });
+  });
+
+  group('抽屉', () {
+    testWidgets('无账本名/本月结余/渐变头部，已实装入口仍在', (tester) async {
+      final routes = <String>[];
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 320,
+            child: AppDrawer(onSelected: routes.add, showUnfinished: true),
+          ),
+        ),
+      );
+
+      // 不再重复账本上下文与装饰页头。
+      expect(find.text('日常账本'), findsNothing);
+      expect(find.text('本月结余'), findsNothing);
+      expect(find.textContaining('已陪伴'), findsNothing);
+      final gradientContainers = tester
+          .widgetList<Container>(find.byType(Container))
+          .where((Container c) {
+            final decoration = c.decoration;
+            return decoration is BoxDecoration && decoration.gradient != null;
+          });
+      expect(gradientContainers, isEmpty);
+
+      // 真实入口全部保留。
+      const labels = <String>[
+        '自动记账',
+        '周期记账',
+        '报销管理',
+        '设置',
+        '数据备份与恢复',
+        '账单导入与导出',
+        '回收站',
+        '应收应付',
+        '帮助与反馈',
+      ];
+      for (final label in labels) {
+        expect(find.text(label), findsOneWidget, reason: '缺少抽屉入口: $label');
+      }
+
+      await tester.tap(find.text('设置'));
+      await tester.pumpAndSettle();
+      expect(routes, contains('/settings'));
+
+      await tester.tap(find.text('回收站'));
+      await tester.pumpAndSettle();
+      expect(routes, contains('/recycle'));
+    });
+
+    testWidgets('release 门控隐藏应收应付与帮助', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 320,
+            child: AppDrawer(onSelected: (_) {}, showUnfinished: false),
+          ),
+        ),
+      );
+      expect(find.text('应收应付'), findsNothing);
+      expect(find.text('帮助与反馈'), findsNothing);
+      expect(find.text('设置'), findsOneWidget);
+    });
+  });
+}

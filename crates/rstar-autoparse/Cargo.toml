@@ -1,0 +1,13 @@
+[package]
+name = "rstar-autoparse"
+description = "rstar-rs 自动记账规则引擎：支付页面识别与账单草稿抽取（WP-03）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rstar-core.workspace = true
+
+[lints]
+workspace = true

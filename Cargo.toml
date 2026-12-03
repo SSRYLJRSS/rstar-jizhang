@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rstar-core",
+    "crates/rstar-storage",
+    "crates/rstar-autoparse",
+    "crates/rstar-android",
+    "crates/rstar-bridge",
+    "crates/xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+# 领域内 crate
+rstar-core = { path = "crates/rstar-core" }
+rstar-autoparse = { path = "crates/rstar-autoparse" }
+rstar-storage = { path = "crates/rstar-storage" }
+
+# 通用（后续按工作包逐步引入，引入前需在 docs/adr/ 记录）
+thiserror = "2"
+anyhow = "1"
+# WP-01：存储层 SQLite（ADR-2 / ADR-0009），bundled 免系统依赖
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+# WP-02：ObjectBox 导入器（ADR-0010），在 rstar-storage 以 host-import feature 门控
+heed = "0.21"
+flatbuffers = "25"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help"] }
+
+# B1（ADR-0039 批准记录）：便携 .rstar = WinZip AES-256 ZIP；
+# sha2 用于条目完整性（流式 SHA-256）。均为用户批准的依赖。
+zip = { version = "=7.4.0", default-features = false, features = ["aes-crypto", "deflate"] }
+sha2 = "0.10"
+
+[workspace.lints.rust]
+unsafe_code = "deny"                 # 例外：rstar-android 的 JNI 入口按模块 #[] 允许
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"                 # 非测试代码禁止 unwrap（测试模块内可 #allow）
+expect_used = "deny"
+float_arithmetic = "warn"            # 金额禁用浮点，见到就查
+print_stdout = "warn"                # UI 代码禁止 println（xtask 除外）
+
+# I3（ADR-0043）：lmdb-master-sys 0.2.6 的 build.rs 用宿主 cfg 判断 Windows，
+# 交叉编译 Android 时会错误注入 -ladvapi32。仅修正该 build.rs，版本与 API 不变；
+# 详见 vendor/lmdb-master-sys/README-rstar.md。
+[patch.crates-io]
+lmdb-master-sys = { path = "vendor/lmdb-master-sys" }

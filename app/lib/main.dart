@@ -1,0 +1,150 @@
+// R星记账（Rust 重写版）Flutter UI —— WP-12 主界面组（首页 / 记一笔 / 明细列表）。
+//
+// WP-11 最小闭环上扩展：FAB 记一笔、明细行点击进编辑、入口行挂真实/占位路由；
+// 记一笔页（四档/键盘/分类/账户/时间/备注）与月视图明细页见 src/pages/。
+//
+// 红线（WP-12 / ADR-0016）：
+// - Dart 侧禁直接写 SQL——一切数据经 `src/rust` 生成的 bridge API；
+// - 金额一律 int 分、时间一律 int 毫秒 UTC（ADR-8）；
+// - 业务文案集中在 src/l10n.dart 常量类（中英两套，模仿 rstar-core/i18n.rs）；
+// - 旧 egui 代码零触碰；bridge 一律薄封装复用 storage。
+library;
+
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:material_ui/material_ui.dart';
+
+import 'src/design/design_gallery_page.dart';
+import 'src/design/theme.dart';
+import 'src/pages/accounts_page.dart';
+import 'src/pages/auto_bookkeeping_page.dart';
+import 'src/pages/backup_page.dart';
+import 'src/pages/books_page.dart';
+import 'src/pages/budgets_page.dart';
+import 'src/pages/calendar_page.dart';
+import 'src/pages/categories_page.dart';
+import 'src/pages/tags_shops_page.dart';
+import 'src/pages/members_page.dart';
+import 'src/pages/links_page.dart';
+import 'src/pages/help_page.dart';
+import 'src/pages/create_settings_page.dart';
+import 'src/pages/home_settings_page.dart';
+import 'src/pages/reminder_page.dart';
+import 'src/pages/charts_page.dart';
+import 'src/pages/cloud_page.dart';
+import 'src/pages/cycles_page.dart';
+import 'src/pages/list_page.dart';
+import 'src/pages/create_page.dart';
+import 'src/pages/import_export_page.dart';
+import 'src/pages/receivable_page.dart';
+import 'src/pages/recycle_page.dart';
+import 'src/pages/reimburse_page.dart';
+import 'src/pages/report_custom_page.dart';
+import 'src/pages/search_page.dart';
+import 'src/pages/settings_page.dart';
+import 'src/rust/frb_generated.dart';
+import 'src/shell/app_shell.dart';
+import 'src/theme_controller.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 初始化 FRB（加载 librstar_bridge.so，stem 由 codegen 生成）
+  await RustLib.init();
+  runApp(const RstarApp());
+}
+
+/// 应用根：Material 3 + 深浅色跟随系统（对照 FlClash 观感，ADR-0016）。
+class RstarApp extends StatelessWidget {
+  const RstarApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // 深色模式由 ThemeController 驱动（WP-21a）：设置页改动先落库再广播，
+    // 这里监听快照并重建 MaterialApp → 浅色/深色/跟随系统全应用立即生效，重启保持。
+    return ValueListenableBuilder<ThemeSettings>(
+      valueListenable: ThemeController.instance.settings,
+      builder: (BuildContext context, ThemeSettings settings, Widget? child) {
+        return MaterialApp(
+          title: 'R星记账',
+          // 设计系统主题（WP-16 / ADR-0017）：深浅两套由 design/theme.dart 统一产出，
+          // 页面禁止再自建 ThemeData；令牌见 design/tokens.dart。
+          // 收支配色（WP-21c）：swap 写进主题扩展 AmountPalette，全应用金额色一起切换。
+          theme: buildLightTheme(
+            swapAmountColors: settings.amountColorSwap,
+            seedColor: settings.seedColor == 0
+                ? null
+                : Color(settings.seedColor),
+          ),
+          darkTheme: buildDarkTheme(
+            swapAmountColors: settings.amountColorSwap,
+            seedColor: settings.seedColor == 0
+                ? null
+                : Color(settings.seedColor),
+          ),
+          // 深浅色：来自设置页（跟随系统 / 浅色 / 深色），默认跟随系统
+          themeMode: settings.themeMode,
+          // 字体大小（WP-21c）：在 builder 里包一层 MediaQuery.textScaler。
+          //
+          // 为什么放 builder 而不是包住 MaterialApp：builder 是 MaterialApp 内部、Navigator
+          // 之上的钩子（WidgetsApp 用 `builder(context, routing)` 包住路由表），因此所有
+          // 路由页、对话框、bottom sheet 都在这一层 MediaQuery 之下，一处设置全应用生效；
+          // 包在 MaterialApp 外虽然今天也能被 `MediaQuery.of` 读到（由 View 提供），
+          // 但覆盖层在 App 之外，后续任何局部 MediaQuery 都会把它挡掉，语义也更绕。
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(settings.fontScale)),
+            child: child ?? const SizedBox.shrink(),
+          ),
+          // 证据采集用：`--dart-define=RSTAR_START_ROUTE=/design` 把 debug 包直接启动到指定路由；
+          // 默认空串 → 走 '/'，release 行为不变（陈列页无法经 am start 传路由）。
+          initialRoute: const String.fromEnvironment('RSTAR_START_ROUTE'),
+          // Material 3 自带文案本地化（组件文案）；业务文案经 l10n.dart 双语表
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          locale: const Locale('zh'),
+          routes: {
+            // '/' = 应用外壳（WP-17 / ADR-0017 D1）：抽屉 + 顶栏 + 三 Tab + FAB
+            '/': (ctx) => const AppShell(),
+            // 记一笔：新建 / 编辑双模式，arguments = 明细 id（可空）
+            '/create': (ctx) => CreatePage(
+              editId: ModalRoute.of(ctx)?.settings.arguments as int?,
+            ),
+            '/list': (ctx) => const ListPage(),
+            // 日历：账单月网格 + 支出热力 + 当日明细（F1-07）
+            '/calendar': (ctx) => const CalendarPage(),
+            // 管理页组（WP-13）：账户 / 分类 / 账本 / 图表
+            '/charts': (ctx) => const ChartsPage(),
+            '/accounts': (ctx) => const AccountsPage(),
+            '/categories': (ctx) => const CategoriesPage(),
+            '/tags-shops': (ctx) => const TagsShopsPage(),
+            '/members': (ctx) => const MembersPage(),
+            '/links': (ctx) => const LinksPage(),
+            '/reminder': (ctx) => const ReminderPage(),
+            '/notifications': (ctx) => const ReminderPage(),
+            '/help': (ctx) => const HelpPage(),
+            '/create-settings': (ctx) => const CreateSettingsPage(),
+            '/home-settings': (ctx) => const HomeSettingsPage(),
+            '/books': (ctx) => const BooksPage(),
+            // 功能页组（WP-14）：回收站 / 预算 / 周期账单 / 报销
+            '/recycle': (ctx) => const RecyclePage(),
+            '/budgets': (ctx) => const BudgetsPage(),
+            '/cycles': (ctx) => const CyclesPage(),
+            '/reimburse': (ctx) => const ReimbursePage(),
+            // 设置（WP-21a 重写）：大标题 + 8 入口卡片；主题与显示为真实二级页。
+            '/settings': (ctx) => const SettingsPage(),
+            // 自定义报表（UI-07）：只存展示偏好，入口仅在设置页。
+            '/report-custom': (ctx) => const ReportCustomPage(),
+            // 外壳入口（WP-17）：P1/P2 未实装项统一落占位页（入口必须在、不崩溃）
+            '/search': (ctx) => const SearchPage(),
+            '/backup': (ctx) => const BackupPage(),
+            '/import-export': (ctx) => const ImportExportPage(),
+            '/cloud': (ctx) => const CloudPage(),
+            '/auto-bookkeeping': (ctx) => const AutoBookkeepingPage(),
+            '/receivable': (ctx) => const ReceivablePage(),
+            // 设计系统陈列页（WP-16）：仅 debug 构建注册，release APK 无此入口
+            if (kDebugMode) '/design': (ctx) => const DesignGalleryPage(),
+          },
+        );
+      },
+    );
+  }
+}

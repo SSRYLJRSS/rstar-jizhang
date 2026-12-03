@@ -1,0 +1,2057 @@
+{
+ "AccountBookEntity": {
+  "entity_id": 2,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 3,
+    "pid": 3,
+    "name": "useCount"
+   },
+   {
+    "ord": 4,
+    "pid": 4,
+    "name": "isDelete"
+   },
+   {
+    "ord": 2,
+    "pid": 5,
+    "name": "icon"
+   },
+   {
+    "ord": 5,
+    "pid": 6,
+    "name": "theme"
+   },
+   {
+    "ord": 6,
+    "pid": 7,
+    "name": "currency"
+   },
+   {
+    "ord": 7,
+    "pid": 8,
+    "name": "monthStart"
+   },
+   {
+    "ord": 8,
+    "pid": 9,
+    "name": "order"
+   },
+   {
+    "ord": 9,
+    "pid": 10,
+    "name": "isHide"
+   },
+   {
+    "ord": 12,
+    "pid": 11,
+    "name": "defSpeedingId"
+   },
+   {
+    "ord": 13,
+    "pid": 12,
+    "name": "defIncomeId"
+   },
+   {
+    "ord": 11,
+    "pid": 13,
+    "name": "dataConfig"
+   },
+   {
+    "ord": 10,
+    "pid": 14,
+    "name": "chartBooks"
+   }
+  ]
+ },
+ "AccountEntity": {
+  "entity_id": 3,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 5,
+    "pid": 5,
+    "name": "isRecordNetAssets"
+   },
+   {
+    "ord": 6,
+    "pid": 6,
+    "name": "isHide"
+   },
+   {
+    "ord": 8,
+    "pid": 7,
+    "name": "remark"
+   },
+   {
+    "ord": 11,
+    "pid": 8,
+    "name": "limit"
+   },
+   {
+    "ord": 12,
+    "pid": 9,
+    "name": "billingDate"
+   },
+   {
+    "ord": 13,
+    "pid": 10,
+    "name": "repayDate"
+   },
+   {
+    "ord": 15,
+    "pid": 12,
+    "name": "isInclude"
+   },
+   {
+    "ord": 16,
+    "pid": 13,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 15,
+    "name": "iconRes"
+   },
+   {
+    "ord": 18,
+    "pid": 16,
+    "name": "recentUseData"
+   },
+   {
+    "ord": 19,
+    "pid": 17,
+    "name": "order"
+   },
+   {
+    "ord": 20,
+    "pid": 18,
+    "name": "canDelete"
+   },
+   {
+    "ord": 21,
+    "pid": 19,
+    "name": "notifyType"
+   },
+   {
+    "ord": 14,
+    "pid": 20,
+    "name": "repayDayType"
+   },
+   {
+    "ord": 22,
+    "pid": 21,
+    "name": "bookId"
+   },
+   {
+    "ord": 23,
+    "pid": 22,
+    "name": "repayMark"
+   },
+   {
+    "ord": 9,
+    "pid": 23,
+    "name": "cardNum"
+   },
+   {
+    "ord": 4,
+    "pid": 24,
+    "name": "icon"
+   },
+   {
+    "ord": 24,
+    "pid": 25,
+    "name": "isNotRanking"
+   },
+   {
+    "ord": 17,
+    "pid": 26,
+    "name": "deleteState"
+   },
+   {
+    "ord": 25,
+    "pid": 27,
+    "name": "shareId"
+   },
+   {
+    "ord": 10,
+    "pid": 29,
+    "name": "otherInfo"
+   },
+   {
+    "ord": 27,
+    "pid": 30,
+    "name": "books"
+   },
+   {
+    "ord": 26,
+    "pid": 31,
+    "name": "currency"
+   },
+   {
+    "ord": 28,
+    "pid": 32,
+    "name": "expireDate"
+   },
+   {
+    "ord": 29,
+    "pid": 33,
+    "name": "expireShowOnly"
+   },
+   {
+    "ord": 7,
+    "pid": 34,
+    "name": "hideType"
+   }
+  ]
+ },
+ "BudgetEntity": {
+  "entity_id": 4,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "date"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "limit"
+   },
+   {
+    "ord": 6,
+    "pid": 6,
+    "name": "classTypeId"
+   },
+   {
+    "ord": 7,
+    "pid": 7,
+    "name": "classItemTypeId"
+   },
+   {
+    "ord": 4,
+    "pid": 8,
+    "name": "order"
+   },
+   {
+    "ord": 5,
+    "pid": 9,
+    "name": "bookId"
+   }
+  ]
+ },
+ "DetailEntity": {
+  "entity_id": 6,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "time"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "amount"
+   },
+   {
+    "ord": 5,
+    "pid": 5,
+    "name": "currency"
+   },
+   {
+    "ord": 11,
+    "pid": 6,
+    "name": "isReimbursement"
+   },
+   {
+    "ord": 13,
+    "pid": 7,
+    "name": "remark"
+   },
+   {
+    "ord": 38,
+    "pid": 11,
+    "name": "accountId"
+   },
+   {
+    "ord": 40,
+    "pid": 12,
+    "name": "accountBookId"
+   },
+   {
+    "ord": 2,
+    "pid": 13,
+    "name": "detailType"
+   },
+   {
+    "ord": 36,
+    "pid": 14,
+    "name": "typeId"
+   },
+   {
+    "ord": 37,
+    "pid": 15,
+    "name": "itemTypeId"
+   },
+   {
+    "ord": 14,
+    "pid": 16,
+    "name": "isDelete"
+   },
+   {
+    "ord": 39,
+    "pid": 17,
+    "name": "account2Id"
+   },
+   {
+    "ord": 15,
+    "pid": 19,
+    "name": "amountDisplay"
+   },
+   {
+    "ord": 17,
+    "pid": 20,
+    "name": "itemTypeName"
+   },
+   {
+    "ord": 18,
+    "pid": 21,
+    "name": "typeName"
+   },
+   {
+    "ord": 21,
+    "pid": 22,
+    "name": "from"
+   },
+   {
+    "ord": 12,
+    "pid": 23,
+    "name": "bx"
+   },
+   {
+    "ord": 22,
+    "pid": 24,
+    "name": "cycleId"
+   },
+   {
+    "ord": 23,
+    "pid": 25,
+    "name": "refundAmount"
+   },
+   {
+    "ord": 25,
+    "pid": 26,
+    "name": "refundAccountId"
+   },
+   {
+    "ord": 26,
+    "pid": 27,
+    "name": "img"
+   },
+   {
+    "ord": 19,
+    "pid": 29,
+    "name": "tagName"
+   },
+   {
+    "ord": 27,
+    "pid": 31,
+    "name": "installment"
+   },
+   {
+    "ord": 28,
+    "pid": 32,
+    "name": "isPre"
+   },
+   {
+    "ord": 6,
+    "pid": 33,
+    "name": "currencyAmount"
+   },
+   {
+    "ord": 24,
+    "pid": 34,
+    "name": "refundCurrencyAmount"
+   },
+   {
+    "ord": 29,
+    "pid": 35,
+    "name": "isNotInclude"
+   },
+   {
+    "ord": 30,
+    "pid": 36,
+    "name": "preferentialAmount"
+   },
+   {
+    "ord": 41,
+    "pid": 37,
+    "name": "shopId"
+   },
+   {
+    "ord": 20,
+    "pid": 38,
+    "name": "shopName"
+   },
+   {
+    "ord": 32,
+    "pid": 40,
+    "name": "bxCurrencyAmount"
+   },
+   {
+    "ord": 31,
+    "pid": 41,
+    "name": "bxAmount"
+   },
+   {
+    "ord": 16,
+    "pid": 42,
+    "name": "amountRawDisplay"
+   },
+   {
+    "ord": 35,
+    "pid": 43,
+    "name": "memberAmount"
+   },
+   {
+    "ord": 10,
+    "pid": 44,
+    "name": "currencyRate"
+   },
+   {
+    "ord": 4,
+    "pid": 45,
+    "name": "baseCurrency"
+   },
+   {
+    "ord": 9,
+    "pid": 46,
+    "name": "baseCurrencyAmount"
+   },
+   {
+    "ord": 33,
+    "pid": 47,
+    "name": "borrowDate"
+   },
+   {
+    "ord": 7,
+    "pid": 48,
+    "name": "accountAmount"
+   },
+   {
+    "ord": 8,
+    "pid": 49,
+    "name": "accountAmount2"
+   },
+   {
+    "ord": 42,
+    "pid": 50,
+    "name": "linkId"
+   },
+   {
+    "ord": 43,
+    "pid": 51,
+    "name": "locationId"
+   },
+   {
+    "ord": 34,
+    "pid": 52,
+    "name": "lastUpdateTime"
+   }
+  ]
+ },
+ "MemberEntity": {
+  "entity_id": 7,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 6,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 7,
+    "name": "isDefault"
+   },
+   {
+    "ord": 4,
+    "pid": 8,
+    "name": "order"
+   },
+   {
+    "ord": 5,
+    "pid": 9,
+    "name": "icon"
+   },
+   {
+    "ord": 6,
+    "pid": 10,
+    "name": "bookId"
+   }
+  ]
+ },
+ "ItemTypeEntity": {
+  "entity_id": 13,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "useCount"
+   },
+   {
+    "ord": 10,
+    "pid": 5,
+    "name": "typeId"
+   },
+   {
+    "ord": 3,
+    "pid": 7,
+    "name": "detailType"
+   },
+   {
+    "ord": 4,
+    "pid": 8,
+    "name": "isDelete"
+   },
+   {
+    "ord": 5,
+    "pid": 9,
+    "name": "order"
+   },
+   {
+    "ord": 6,
+    "pid": 10,
+    "name": "bookId"
+   },
+   {
+    "ord": 7,
+    "pid": 11,
+    "name": "icon"
+   },
+   {
+    "ord": 8,
+    "pid": 12,
+    "name": "tint"
+   },
+   {
+    "ord": 9,
+    "pid": 13,
+    "name": "commonlyOrder"
+   }
+  ]
+ },
+ "TypeEntity": {
+  "entity_id": 14,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 4,
+    "pid": 3,
+    "name": "detailType"
+   },
+   {
+    "ord": 2,
+    "pid": 4,
+    "name": "icon"
+   },
+   {
+    "ord": 5,
+    "pid": 5,
+    "name": "isDelete"
+   },
+   {
+    "ord": 6,
+    "pid": 6,
+    "name": "order"
+   },
+   {
+    "ord": 7,
+    "pid": 7,
+    "name": "bookId"
+   },
+   {
+    "ord": 3,
+    "pid": 8,
+    "name": "tint"
+   }
+  ]
+ },
+ "ConfigEntity": {
+  "entity_id": 17,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 3,
+    "name": "firstStart"
+   },
+   {
+    "ord": 2,
+    "pid": 4,
+    "name": "voiceMapData"
+   },
+   {
+    "ord": 3,
+    "pid": 5,
+    "name": "monthStart"
+   },
+   {
+    "ord": 33,
+    "pid": 6,
+    "name": "defaultBookId"
+   },
+   {
+    "ord": 34,
+    "pid": 7,
+    "name": "defaultAccountId"
+   },
+   {
+    "ord": 5,
+    "pid": 8,
+    "name": "accountSort"
+   },
+   {
+    "ord": 7,
+    "pid": 9,
+    "name": "ic"
+   },
+   {
+    "ord": 8,
+    "pid": 10,
+    "name": "headUrl"
+   },
+   {
+    "ord": 9,
+    "pid": 11,
+    "name": "rc"
+   },
+   {
+    "ord": 10,
+    "pid": 12,
+    "name": "pc"
+   },
+   {
+    "ord": 12,
+    "pid": 13,
+    "name": "cc"
+   },
+   {
+    "ord": 19,
+    "pid": 14,
+    "name": "hideBudget"
+   },
+   {
+    "ord": 21,
+    "pid": 16,
+    "name": "hideQuickEntry"
+   },
+   {
+    "ord": 20,
+    "pid": 17,
+    "name": "hideBudgetItem"
+   },
+   {
+    "ord": 6,
+    "pid": 18,
+    "name": "currency"
+   },
+   {
+    "ord": 22,
+    "pid": 19,
+    "name": "smsFilter"
+   },
+   {
+    "ord": 4,
+    "pid": 20,
+    "name": "weekStart"
+   },
+   {
+    "ord": 13,
+    "pid": 21,
+    "name": "irc"
+   },
+   {
+    "ord": 11,
+    "pid": 22,
+    "name": "bc"
+   },
+   {
+    "ord": 14,
+    "pid": 23,
+    "name": "imc"
+   },
+   {
+    "ord": 23,
+    "pid": 25,
+    "name": "bxNotInclude"
+   },
+   {
+    "ord": 25,
+    "pid": 26,
+    "name": "showPraise"
+   },
+   {
+    "ord": 24,
+    "pid": 27,
+    "name": "bxNotShow"
+   },
+   {
+    "ord": 29,
+    "pid": 28,
+    "name": "detailRestart"
+   },
+   {
+    "ord": 30,
+    "pid": 29,
+    "name": "homeOrder"
+   },
+   {
+    "ord": 31,
+    "pid": 30,
+    "name": "chartOrder"
+   },
+   {
+    "ord": 26,
+    "pid": 31,
+    "name": "accountStyle"
+   },
+   {
+    "ord": 15,
+    "pid": 32,
+    "name": "bdc"
+   },
+   {
+    "ord": 27,
+    "pid": 33,
+    "name": "notAutoBackupManage"
+   },
+   {
+    "ord": 28,
+    "pid": 34,
+    "name": "homeRefresh"
+   },
+   {
+    "ord": 16,
+    "pid": 35,
+    "name": "sxc"
+   },
+   {
+    "ord": 32,
+    "pid": 36,
+    "name": "detailAction"
+   },
+   {
+    "ord": 17,
+    "pid": 37,
+    "name": "usc"
+   },
+   {
+    "ord": 18,
+    "pid": 38,
+    "name": "cdc"
+   }
+  ]
+ },
+ "AutoAccountMapEntity": {
+  "entity_id": 18,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "accountId"
+   }
+  ]
+ },
+ "AutoTypeMapEntity": {
+  "entity_id": 19,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "itemTypeId"
+   }
+  ]
+ },
+ "AccountGroupEntity": {
+  "entity_id": 20,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "order"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "close"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "name"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "remark"
+   }
+  ]
+ },
+ "CycleEntity": {
+  "entity_id": 21,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 5,
+    "pid": 4,
+    "name": "num"
+   },
+   {
+    "ord": 7,
+    "pid": 6,
+    "name": "isPause"
+   },
+   {
+    "ord": 2,
+    "pid": 8,
+    "name": "data"
+   },
+   {
+    "ord": 3,
+    "pid": 9,
+    "name": "startTime"
+   },
+   {
+    "ord": 4,
+    "pid": 10,
+    "name": "endTime"
+   },
+   {
+    "ord": 8,
+    "pid": 12,
+    "name": "nextCreateTime"
+   },
+   {
+    "ord": 9,
+    "pid": 13,
+    "name": "endMode"
+   },
+   {
+    "ord": 10,
+    "pid": 15,
+    "name": "executeCount"
+   },
+   {
+    "ord": 11,
+    "pid": 16,
+    "name": "addCount"
+   },
+   {
+    "ord": 12,
+    "pid": 18,
+    "name": "error"
+   },
+   {
+    "ord": 1,
+    "pid": 19,
+    "name": "cycleType"
+   },
+   {
+    "ord": 17,
+    "pid": 20,
+    "name": "handleFee"
+   },
+   {
+    "ord": 18,
+    "pid": 21,
+    "name": "handleFeeType"
+   },
+   {
+    "ord": 19,
+    "pid": 22,
+    "name": "recentType"
+   },
+   {
+    "ord": 14,
+    "pid": 23,
+    "name": "accountId"
+   },
+   {
+    "ord": 20,
+    "pid": 24,
+    "name": "handleFeeInLimit"
+   },
+   {
+    "ord": 21,
+    "pid": 25,
+    "name": "notIncludeSum"
+   },
+   {
+    "ord": 22,
+    "pid": 26,
+    "name": "customList"
+   },
+   {
+    "ord": 15,
+    "pid": 27,
+    "name": "bookId"
+   },
+   {
+    "ord": 16,
+    "pid": 28,
+    "name": "order"
+   },
+   {
+    "ord": 13,
+    "pid": 29,
+    "name": "errorMsg"
+   }
+  ]
+ },
+ "ItemTypeAccountMapEntity": {
+  "entity_id": 22,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 3,
+    "name": "accountId"
+   }
+  ]
+ },
+ "ImportBillEntity": {
+  "entity_id": 23,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "remark"
+   }
+  ]
+ },
+ "ImportTypeMapEntity": {
+  "entity_id": 24,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 4,
+    "pid": 3,
+    "name": "itemTypeId"
+   },
+   {
+    "ord": 2,
+    "pid": 4,
+    "name": "bookId"
+   },
+   {
+    "ord": 3,
+    "pid": 5,
+    "name": "detailType"
+   }
+  ]
+ },
+ "ItemTypeMemberMapEntity": {
+  "entity_id": 25,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   }
+  ]
+ },
+ "TagEntity": {
+  "entity_id": 26,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "bookId"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   },
+   {
+    "ord": 5,
+    "pid": 6,
+    "name": "color"
+   },
+   {
+    "ord": 8,
+    "pid": 7,
+    "name": "groupId"
+   },
+   {
+    "ord": 6,
+    "pid": 8,
+    "name": "isMark"
+   },
+   {
+    "ord": 7,
+    "pid": 9,
+    "name": "markOrder"
+   }
+  ]
+ },
+ "SearchHistoryEntity": {
+  "entity_id": 27,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "bookId"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "text"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "filter"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   }
+  ]
+ },
+ "BudgetItemEntity": {
+  "entity_id": 28,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "icon"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "amount"
+   },
+   {
+    "ord": 9,
+    "pid": 5,
+    "name": "startDate"
+   },
+   {
+    "ord": 10,
+    "pid": 6,
+    "name": "endDate"
+   },
+   {
+    "ord": 11,
+    "pid": 7,
+    "name": "isRepeat"
+   },
+   {
+    "ord": 13,
+    "pid": 10,
+    "name": "isCarryOver"
+   },
+   {
+    "ord": 16,
+    "pid": 11,
+    "name": "order"
+   },
+   {
+    "ord": 17,
+    "pid": 12,
+    "name": "bookId"
+   },
+   {
+    "ord": 4,
+    "pid": 13,
+    "name": "itemTypes"
+   },
+   {
+    "ord": 14,
+    "pid": 15,
+    "name": "nextCarryOverTime"
+   },
+   {
+    "ord": 15,
+    "pid": 16,
+    "name": "carryOverAmount"
+   },
+   {
+    "ord": 18,
+    "pid": 17,
+    "name": "detailType"
+   },
+   {
+    "ord": 19,
+    "pid": 18,
+    "name": "showHome"
+   },
+   {
+    "ord": 5,
+    "pid": 19,
+    "name": "accounts"
+   },
+   {
+    "ord": 6,
+    "pid": 20,
+    "name": "members"
+   },
+   {
+    "ord": 7,
+    "pid": 21,
+    "name": "shops"
+   },
+   {
+    "ord": 20,
+    "pid": 22,
+    "name": "isDefault"
+   },
+   {
+    "ord": 21,
+    "pid": 23,
+    "name": "transferAmount"
+   },
+   {
+    "ord": 22,
+    "pid": 24,
+    "name": "transferValidTime"
+   },
+   {
+    "ord": 8,
+    "pid": 25,
+    "name": "tags"
+   },
+   {
+    "ord": 24,
+    "pid": 27,
+    "name": "groupId"
+   },
+   {
+    "ord": 23,
+    "pid": 28,
+    "name": "isHide"
+   }
+  ]
+ },
+ "SmsEntity": {
+  "entity_id": 30,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "content"
+   },
+   {
+    "ord": 2,
+    "pid": 4,
+    "name": "read"
+   },
+   {
+    "ord": 3,
+    "pid": 6,
+    "name": "time"
+   }
+  ]
+ },
+ "CurrencyEntity": {
+  "entity_id": 31,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "code"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "rate"
+   },
+   {
+    "ord": 7,
+    "pid": 6,
+    "name": "order"
+   },
+   {
+    "ord": 5,
+    "pid": 7,
+    "name": "custom"
+   },
+   {
+    "ord": 6,
+    "pid": 8,
+    "name": "use"
+   },
+   {
+    "ord": 8,
+    "pid": 9,
+    "name": "isDelete"
+   }
+  ]
+ },
+ "TemplateEntity": {
+  "entity_id": 32,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "isAuto"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "name"
+   },
+   {
+    "ord": 4,
+    "pid": 4,
+    "name": "order"
+   },
+   {
+    "ord": 5,
+    "pid": 5,
+    "name": "detailType"
+   },
+   {
+    "ord": 6,
+    "pid": 7,
+    "name": "currency"
+   },
+   {
+    "ord": 7,
+    "pid": 8,
+    "name": "currencyAmount"
+   },
+   {
+    "ord": 8,
+    "pid": 9,
+    "name": "isReimbursement"
+   },
+   {
+    "ord": 9,
+    "pid": 10,
+    "name": "bx"
+   },
+   {
+    "ord": 10,
+    "pid": 11,
+    "name": "remark"
+   },
+   {
+    "ord": 11,
+    "pid": 12,
+    "name": "isPre"
+   },
+   {
+    "ord": 17,
+    "pid": 14,
+    "name": "itemTypeId"
+   },
+   {
+    "ord": 18,
+    "pid": 15,
+    "name": "accountId"
+   },
+   {
+    "ord": 19,
+    "pid": 16,
+    "name": "account2Id"
+   },
+   {
+    "ord": 12,
+    "pid": 18,
+    "name": "handingFeeAmount"
+   },
+   {
+    "ord": 13,
+    "pid": 19,
+    "name": "outIncludeHandlingFee"
+   },
+   {
+    "ord": 14,
+    "pid": 20,
+    "name": "interest"
+   },
+   {
+    "ord": 3,
+    "pid": 21,
+    "name": "bookId"
+   },
+   {
+    "ord": 15,
+    "pid": 22,
+    "name": "isNotInclude"
+   },
+   {
+    "ord": 20,
+    "pid": 23,
+    "name": "shopId"
+   },
+   {
+    "ord": 16,
+    "pid": 24,
+    "name": "preferentialAmount"
+   }
+  ]
+ },
+ "AutoRemarkMapEntity": {
+  "entity_id": 33,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "remark"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "useTime"
+   }
+  ]
+ },
+ "AutoTagMapEntity": {
+  "entity_id": 34,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   }
+  ]
+ },
+ "AutoBookMapEntity": {
+  "entity_id": 35,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "bookId"
+   }
+  ]
+ },
+ "ShopEntity": {
+  "entity_id": 36,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 2,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 3,
+    "pid": 3,
+    "name": "isDelete"
+   },
+   {
+    "ord": 4,
+    "pid": 4,
+    "name": "order"
+   },
+   {
+    "ord": 1,
+    "pid": 5,
+    "name": "bookId"
+   },
+   {
+    "ord": 5,
+    "pid": 6,
+    "name": "icon"
+   },
+   {
+    "ord": 6,
+    "pid": 7,
+    "name": "groupId"
+   }
+  ]
+ },
+ "AutoShopMapEntity": {
+  "entity_id": 37,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "shopId"
+   }
+  ]
+ },
+ "AutoMemberMapEntity": {
+  "entity_id": 38,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "text"
+   }
+  ]
+ },
+ "CreditManageFeeEntity": {
+  "entity_id": 39,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "accountId"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "startTime"
+   },
+   {
+    "ord": 4,
+    "pid": 7,
+    "name": "value"
+   }
+  ]
+ },
+ "AutoDraftEntity": {
+  "entity_id": 40,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "read"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "time"
+   },
+   {
+    "ord": 1,
+    "pid": 6,
+    "name": "model"
+   },
+   {
+    "ord": 3,
+    "pid": 7,
+    "name": "packageName"
+   }
+  ]
+ },
+ "TagGroupEntity": {
+  "entity_id": 42,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "bookId"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   }
+  ]
+ },
+ "ItemTypeShopMapEntity": {
+  "entity_id": 43,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "shopId"
+   }
+  ]
+ },
+ "AccountBalanceEditEntity": {
+  "entity_id": 44,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "isCheck"
+   }
+  ]
+ },
+ "ShopGroupEntity": {
+  "entity_id": 45,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "bookId"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   }
+  ]
+ },
+ "DetailRestartConfig": {
+  "entity_id": 47,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "clearAmount"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "clearImage"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "clearRemark"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "clearDate"
+   },
+   {
+    "ord": 5,
+    "pid": 6,
+    "name": "clearTag"
+   },
+   {
+    "ord": 6,
+    "pid": 7,
+    "name": "clearShop"
+   },
+   {
+    "ord": 7,
+    "pid": 8,
+    "name": "clearMember"
+   }
+  ]
+ },
+ "AccountBalanceNotifyEntity": {
+  "entity_id": 48,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 3,
+    "name": "amount"
+   },
+   {
+    "ord": 2,
+    "pid": 4,
+    "name": "isGreater"
+   }
+  ]
+ },
+ "PraiseEntity": {
+  "entity_id": 49,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "device"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "praise"
+   },
+   {
+    "ord": 3,
+    "pid": 5,
+    "name": "date"
+   },
+   {
+    "ord": 4,
+    "pid": 6,
+    "name": "count"
+   }
+  ]
+ },
+ "DbFixEntity": {
+  "entity_id": 50,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "key"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "fix"
+   }
+  ]
+ },
+ "AppConfigEntity": {
+  "entity_id": 51,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "key"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "value"
+   }
+  ]
+ },
+ "HookEntity": {
+  "entity_id": 52,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "time"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "device"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "uid"
+   }
+  ]
+ },
+ "DetailLinkEntity": {
+  "entity_id": 53,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   }
+  ]
+ },
+ "ChartSummaryEntity": {
+  "entity_id": 54,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "key"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "value"
+   },
+   {
+    "ord": 3,
+    "pid": 5,
+    "name": "time"
+   },
+   {
+    "ord": 4,
+    "pid": 6,
+    "name": "bookId"
+   }
+  ]
+ },
+ "LocationEntity": {
+  "entity_id": 55,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "latitude"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "longitude"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "address"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "addressDetail"
+   }
+  ]
+ },
+ "BudgetGroupEntity": {
+  "entity_id": 56,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "name"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "isDelete"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "bookId"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   }
+  ]
+ },
+ "CommonRemarkEntity": {
+  "entity_id": 57,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "remark"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "order"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "books"
+   }
+  ]
+ },
+ "CommonFilterEntity": {
+  "entity_id": 58,
+  "props": [
+   {
+    "ord": 0,
+    "pid": 1,
+    "name": "id"
+   },
+   {
+    "ord": 1,
+    "pid": 2,
+    "name": "bookId"
+   },
+   {
+    "ord": 2,
+    "pid": 3,
+    "name": "text"
+   },
+   {
+    "ord": 3,
+    "pid": 4,
+    "name": "filter"
+   },
+   {
+    "ord": 4,
+    "pid": 5,
+    "name": "order"
+   }
+  ]
+ }
+}

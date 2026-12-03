@@ -1,0 +1,6026 @@
+// 用户可见文案集中表（WP-12；AGENTS.md §2「文案禁止散落在 UI 代码」的 Dart 侧对位）。
+//
+// 结构模仿 crates/rstar-core/src/i18n.rs：抽象常量类 + 中英两个 const 实现，
+// 运行时按语言代码分派（"zh*" → 中文，其它 → 英文，与 Rust `Lang::from_tag` 同法）。
+library;
+
+// 仅供 stringsOf(BuildContext) 使用（Flutter 3.50+ 组件入口为 material_ui 包）
+import 'package:material_ui/material_ui.dart' show BuildContext, Localizations;
+
+/// 按 Material 本地化 locale 取文案表（App 当前固定 zh，WP-11 沿袭；
+/// 改跟随系统时本函数无需变化）。
+RstarStrings stringsOf(BuildContext context) =>
+    RstarStrings.fromTag(Localizations.localeOf(context).languageCode);
+
+/// 全部用户可见文案（抽象基类；中英子类编译期保证字段齐全）。
+abstract class RstarStrings {
+  const RstarStrings();
+
+  // ---- 通用 ----
+  String get appName; // R星记账（英文 Rstar）
+  String get retry; // 重试
+  String get refresh; // 刷新
+  String get loadFailed; // 加载失败
+  String get uncategorized; // 未分类
+  String get comingSoon; // 占位页提示前缀
+  String get yuan; // 元
+
+  // ---- 首页 ----
+  String get todayExpense; // 今日支出
+  String get todayIncome; // 今日收入
+  String get monthExpense; // 本月支出
+  String get monthIncome; // 本月收入
+  String get monthTransfer; // 本月转账
+  String get recentTitle; // 最近明细
+  String get noRecentBill; // 本月暂无账单
+  String get entryDetails; // 明细
+  String get entryCharts; // 图表
+  String get entryAccounts; // 账户
+  String get entryCategories; // 分类
+  String get entryBooks; // 账本
+  String get entrySettings; // 设置
+  String get fabAdd; // 记一笔
+
+  // ---- 应用外壳 / 抽屉（WP-17；规格 docs/ui-spec/03-spec-shell-home.md §1） ----
+  String get tabHome; // 首页（底部导航）
+  String get tabAccount; // 账户（底部导航）
+  String get tabReport; // 报表（底部导航）
+  String get openDrawer; // 打开抽屉（☰ 无障碍文案）
+  String get selectBook; // 选择账本（▾ / 报表顶栏）
+  String get globalSearch; // 全局搜索（🔍）
+  String get drawerAutoBookkeeping; // 自动记账
+  String get drawerCycle; // 周期记账
+  String get drawerReimburse; // 报销管理
+  String get drawerReceivable; // 应收应付
+  String get preReceiveTab; // 应收页签
+  String get prePayTab; // 应付页签
+  String get prePendingTotal; // 待确认合计
+  String get preEmptyReceive; // 应收空态
+  String get preEmptyPay; // 应付空态
+  String get preConfirmTitle; // 确认应收应付标题
+  String get preConfirmAmount; // 确认金额
+  String get preConfirmOk; // 确认入账
+  String get msgPreAmountInvalid; // 确认金额非法
+  String get msgPreConfirmFailed; // 确认失败
+  String get batchConfirm; // 批量确认
+  String selectedCount(int count); // 已选 N 笔
+  String get msgPreBatchConfirmHint; // 批量全额确认提示
+  String get drawerSettings; // 设置
+  String get sectionData; // 数据（抽屉分组标题）
+  String get drawerBackup; // 数据备份与恢复
+  String get drawerImportExport; // 账单导入与导出
+  String get drawerRecycle; // 回收站
+  String get sectionProduct; // 产品（抽屉分组标题）
+  String get drawerHelp; // 帮助与反馈
+  String get searchTitle; // 全局搜索（占位页标题）
+  String get homeSettingsTitle; // 首页设置（占位页标题）
+  String get homeSettingsHint; // 首页设置说明
+  String get homeDisplaySection; // 首页设置：展示
+  String get homeShowBudget; // 首页显示预算卡
+  String get homeRecentDays; // 最近记录天数
+  String get homeCardOrder; // 首页卡片顺序
+  String get homeQuickEntries; // 快捷入口
+  String get homeQuickEmpty; // 快捷入口全部隐藏
+  String get close; // 关闭（提示胶囊右上 ✕）
+  String get todayMarker; // 今天（预算进度条刻度）
+
+  /// 抽屉页头「已陪伴 N 天」（原版 `已陪伴2天`，N 为首次使用至今天数）。
+  String daysTogether(int days);
+
+  // ---- 首页重做（WP-17；规格 §2 ①~⑥） ----
+  String get monthBalance; // 本月结余（封面卡）
+  String get coverHint; // 点击封面可进入首页设置
+  String get backupNotEnabled; // 尚未开启数据自动备份
+  String get moreDetails; // 更多明细
+  String get moreBudgets; // 更多预算
+  String get monthBudget; // 本月预算
+  String get budgetRemainingPerDay; // 剩余日均
+  String get emptyHome; // 当前没有数据，快去添加一笔吧~
+
+  /// 回收站提示条「回收站有 N 项待处理」。
+  String recycleHasItems(int count);
+
+  // ---- 记一笔 ----
+  String get createTitle; // 记一笔
+  String get editTitle; // 编辑明细
+  String get duplicateEntry; // 复制（编辑态）
+  String get duplicateReady; // 已复制，修改后保存
+  String get kindExpense; // 支出
+  String get kindIncome; // 收入
+  String get kindTransfer; // 转账
+  String get kindLoan; // 借贷
+  String get save; // 保存
+  String get groupLabel; // 分类（一级组行）
+  String get categoryLabel; // 分类（二级网格）
+  String get accountLabel; // 账户
+  String get fromAccount; // 转出账户
+  String get toAccount; // 转入账户
+  String get timeLabel; // 时间
+  String get remarkHint; // 备注（选填）
+  String get keySign; // ±
+  String get keyBackspace; // ⌫
+  String get hideKeyboard; // 收起键盘（备注聚焦时退出 IME）
+
+  // ---- 明细列表 ----
+  String get detailsTitle; // 明细
+  String get expenseShort; // 支
+  String get incomeShort; // 收
+  String get noDetails; // 本月暂无明细
+  String get delete; // 删除
+  String get confirmDelete; // 确认删除
+  String get deleteFailed; // 删除失败
+  String get weekday1; // 周一
+  String get weekday2; // 周二
+  String get weekday3; // 周三
+  String get weekday4; // 周四
+  String get weekday5; // 周五
+  String get weekday6; // 周六
+  String get weekday7; // 周日
+
+  // ---- 提示消息（对齐 i18n.rs Msg） ----
+  String get msgEnterAmount; // 请输入金额
+  String get msgSelectAccount; // 请选择账户
+  String get msgSelectTargetAccount; // 请选择转入账户
+  String get msgSameAccounts; // 转出与转入账户相同
+  String get msgSaveFailed; // 保存失败
+  String get msgDeleteFailed; // 删除失败
+  String get msgSelectCategory; // 请选择分类
+
+  // ---- 通用表单（管理页组 WP-13） ----
+  String get edit; // 编辑
+  String get cancel; // 取消
+  String get name; // 名称
+  String get nameHint; // 输入名称…
+  String get emptyList; // 暂无内容
+  String get enterName; // 请输入名称
+
+  // ---- 账户页 ----
+  String get netAssets; // 净资产
+  String get newAccount; // 新建账户
+
+  /// 资产报表（账户 Tab 顶栏动作）
+  String get accountReport;
+  String get editAccount; // 编辑账户
+  String get accountKind; // 账户类型
+  String get initialBalance; // 初始余额
+  String get creditLimit; // 信用额度
+  String get includeInNet; // 计入净资产
+  String get balanceByDetails; // 余额由明细驱动，编辑时不改余额
+  String get kindCash; // 现金
+  String get kindBankCard; // 储蓄卡
+  String get kindCreditCard; // 信用卡
+  String get kindNetAsset; // 净资产账户
+  String get kindInvestment; // 投资
+  String get kindStoredValue; // 储值卡
+  String get kindVirtual; // 虚拟账户
+  String get kindDebt; // 借款负债
+
+  // ---- 分类页 ----
+  String get newGroup; // 新建一级分类
+  String get newCategory; // 新建二级分类
+  String get rename; // 改名
+  String get moveUp; // 上移
+  String get moveDown; // 下移
+  String get typeSystem; // 系统
+
+  // ---- 账本页 ----
+  String get newBook; // 新建账本
+  String get monthStartDay; // 月起算日
+  String get currency; // 币种
+  String get addCurrency; // 新增币种
+  String get currencyCode; // 币种代码
+  String get currencyDeleteHint; // 删除币种确认
+  String get currentBook; // 当前
+  String get cannotDeleteCurrent; // 当前账本不可删
+  String get rate; // 汇率
+  String get editRate; // 改汇率
+
+  // ---- 图表页 ----
+  String get chartMonthTab; // 月
+  String get chartYearTab; // 年
+  String get expenseCategoryRatio; // 支出分类占比
+  String get expenseTrend; // 支出趋势
+  String get categoryOther; // 其它
+  String get noChartData; // 暂无数据
+  String get prevPeriod; // 上一区间
+  String get nextPeriod; // 下一区间
+
+  // ---- 回收站（WP-14） ----
+  String get recycleTitle; // 回收站
+  String get recycleDetails; // 明细
+  String get recycleAccounts; // 账户
+  String get recycleCategories; // 分类
+  String get recycleBooks; // 账本
+  String get recycleBudgets; // 预算
+  String get recycleCycles; // 周期账单
+  String get restore; // 恢复
+  String get purge; // 彻底删除
+  String get confirmPurge; // 确认彻底删除
+  String get emptyRecycle; // 回收站为空
+
+  // ---- 预算页（WP-14） ----
+  String get budgetsTitle; // 预算
+  String get newBudget; // 新建预算
+  String get editBudget; // 编辑预算
+  String get budgetTotal; // 总预算
+  String get budgetSpent; // 已花
+  String get budgetRemaining; // 剩余
+  String get noTotalBudgetHint; // 未设总预算：按分类预算展示，不合并总额
+  String get budgetOverspent; // 超支
+  String get budgetBind; // 绑定
+  String get budgetGroupLabel; // 预算组
+  String get budgetLimit; // 限额
+  String get noBudget; // 本月暂无预算
+
+  // ---- 周期账单页（WP-14） ----
+  String get cyclesTitle; // 周期账单
+  String get newCycle; // 新建周期账单
+  String get editCycle; // 编辑周期账单
+  String get cyclePeriod; // 周期
+  String get cycleName; // 名称
+  String get cycleAmount; // 每期金额
+  String get nextRun; // 下次执行
+  String get firstRun; // 首次执行
+  String get enabledLabel; // 启用
+  String get pausedLabel; // 已暂停
+  String get importedHistory; // 导入历史，需重建
+  String get cycleGenerated; // 本次生成账单数
+  String get periodDay; // 每天
+  String get periodWeek; // 每周
+  String get periodMonth; // 每月
+  String get periodQuarter; // 每季
+  String get periodYear; // 每年
+  String get periodCustom; // 自定义
+
+  /// 自定义周期天数。
+  String get cycleCustomDays; // 间隔天数
+
+  /// 工作日规则。
+  String get cycleWorkday;
+
+  /// 不限制工作日。
+  String get workdayNone;
+
+  /// 普通工作日（周一至周五）。
+  String get workdayWeekday;
+
+  /// 法定工作日（含调休补班）。
+  String get workdayLegal;
+
+  /// 法定节假日数据不可用。
+  String get workdayUnavailable;
+
+  /// 结束条件。
+  String get cycleEndMode;
+
+  /// 永不结束。
+  String get endNever;
+
+  /// 到指定日期。
+  String get cycleEndsOn;
+
+  /// 按执行次数。
+  String get endCount;
+
+  /// 结束日期。
+  String get cycleEndDate;
+
+  /// 执行次数。
+  String get cycleExecuteCount;
+
+  /// 修改调度会重置未来执行进度提示。
+  String get cycleScheduleResetHint;
+
+  /// 周期已按工作日规则顺延。
+  String get cycleWorkdaySkipped;
+
+  /// 周期执行失败。
+  String get cycleError;
+
+  /// 新建分期。
+  String get newInstallment;
+
+  /// 分期总金额。
+  String get installmentTotal;
+
+  /// 分期期数。
+  String get installmentPeriods;
+
+  /// 批量合并。
+  String get batchMerge;
+
+  /// 批量复制。
+  String get batchCopy;
+
+  /// 拆分账单。
+  String get batchSplit;
+
+  /// 批量改日期。
+  String get batchChangeDate;
+
+  /// 复制到其他账本。
+  String get copyToBook;
+
+  /// 迁移到其他账本。
+  String get moveToBook;
+
+  /// 迁移确认。
+  String moveToBookHint(String name);
+
+  /// 没有其他账本。
+  String get noOtherBook;
+
+  /// 拆分第 N 片金额。
+  String splitPartAmount(int index);
+
+  /// 合并提示。
+  String get batchMergeHint;
+
+  /// 删除关联提示。
+  String get linkDeleteHint;
+
+  /// 从关联移出。
+  String get removeFromLink;
+
+  /// 账户扩展信息。
+  String get accountExtra;
+
+  /// 卡号。
+  String get accountCardNum;
+
+  /// 共享额度组。
+  String get sharedLimitGroup;
+  String get sharedLimits;
+  String sharedLimitCount(int count);
+
+  /// 最大额度。
+  String get maxLimit;
+
+  /// 账户排序。
+  String get accountSort;
+
+  /// 卡有效期。
+  String get accountExpireDate;
+
+  /// 账单日归属：当天归本期 / 归下期。
+  String get billingDayModeThis;
+
+  /// 归下期。
+  String get billingDayModeNext;
+
+  /// 年费：累计金额 / 交易月数 / 达标进度。
+  String get annualFeeTypeAmount;
+
+  /// 交易月数。
+  String get annualFeeTypeMonths;
+
+  /// 达标进度。
+  String get annualFeeProgress;
+
+  /// 撤销对账 / 已撤销。
+  String get undoReconcile;
+
+  /// 撤销完成。
+  String get undoReconcileDone;
+
+  /// 今日信用卡提示。
+  String creditBillToday(String name);
+
+  /// 今天还款。
+  String creditRepayToday(String name);
+
+  /// 还有 N 天还款。
+  String creditRepaySoon(String name, int days);
+
+  /// 分享照片。
+  String get sharePhoto;
+
+  /// 裁剪照片。
+  String get cropPhoto;
+
+  /// 还款提醒正文 / 有效期提醒正文。
+  String reminderRepayText(String name);
+
+  /// 卡有效期提醒。
+  String reminderExpiryText(String name);
+
+  /// 还款提醒开关。
+  String get remindRepay;
+
+  /// 卡有效期提醒开关。
+  String get remindExpiry;
+
+  /// XLSX 六表导出。
+  String get exportXlsxTitle;
+
+  /// XLSX 导出说明。
+  String get exportXlsxHint;
+
+  /// 帮助页。
+  String get helpTitle;
+
+  /// 帮助简介。
+  String get helpIntro;
+
+  /// 数据说明标题/正文。
+  String get helpDataTitle;
+
+  /// 数据说明正文。
+  String get helpDataBody;
+
+  /// 备份说明标题/正文。
+  String get helpBackupTitle;
+
+  /// 备份说明正文。
+  String get helpBackupBody;
+
+  /// 导入说明标题/正文。
+  String get helpImportTitle;
+
+  /// 导入说明正文。
+  String get helpImportBody;
+
+  /// 记账默认项。
+  String get createDefaultsTitle;
+
+  /// 再记一笔时重置金额。
+  String get createResetAmount;
+
+  /// 常用备注。
+  String get commonRemarks;
+
+  /// 常用备注说明。
+  String get commonRemarksHint;
+
+  /// 添加常用备注。
+  String get addRemark;
+
+  /// 默认账单类型。
+  String get defaultKind;
+
+  /// 默认账户。
+  String get defaultAccount;
+
+  /// 自动选第一个账户。
+  String get autoFirstAccount;
+
+  /// 连同已生成账单一起删除。
+  String get deleteGeneratedDetails;
+
+  /// 提前执行。
+  String get executeNow;
+
+  /// 重试。
+  String get retryCycle;
+
+  /// 周期单位文案（0每天/1每周/2每月/3每季/4每年/5自定义；越界按自定义兜底）。
+  String periodName(int period) => switch (period) {
+    0 => periodDay,
+    1 => periodWeek,
+    2 => periodMonth,
+    3 => periodQuarter,
+    4 => periodYear,
+    _ => periodCustom,
+  };
+
+  // ---- 报销页（WP-14） ----
+  String get reimburseTitle; // 报销
+  String get bxPending; // 待报销
+  String get bxDone; // 已报销
+  String get bxNone; // 未标记
+  String get bxTotal; // 待报销合计
+  String get noReimburse; // 暂无待报销
+  String get bxToggle; // 切换报销状态
+
+  // ---- 币种选择（WP-14 记账页） ----
+  String get currencyLabel; // 币种
+  String get baseCurrencyHint; // 基准币，按汇率换算
+  String get convertedHint; // 换算
+
+  // ---- 记一笔重做（WP-18） ----
+  String get keyAgain; // 再记（键盘右列中）
+  String get payAccount; // 付款账户
+  String get receiveAccount; // 收款账户
+  String get unselected; // 未选择（借贷对方）
+  String get noMember; // 无成员（角色 chip）
+  String get noTag; // 无标签
+  String get noShop; // 无商家
+  String get noDiscount; // 无优惠
+  String get discountLabel; // 优惠
+  String get noRefund; // 无退款
+  String get refundLabel; // 退款
+  String get paid; // 已付款
+  String get unpaid; // 未付款
+  String get received; // 已收款
+  String get notReceived; // 未收款
+  String get bxNot; // 非报销
+  String get includeInBudgetLabel; // 计入收支和预算
+  String get excludeFromBudget; // 不计入收支和预算
+  String get noFee; // 无手续费/补贴
+  String get feeLabel; // 手续费
+  String get dueDate; // 还款日
+  String get billingDay; // 账单日
+  String get repayDayTypeLabel; // 还款日方式
+  String get repayFixedDay; // 固定日
+  String get repayDelayed; // 账单日后延
+  String get hideWhenZero; // 余额为零时隐藏
+  String get showZeroBalanceAccounts; // 显示零余额账户
+  String get hideZeroBalanceAccounts; // 隐藏零余额账户
+  String get accountActions; // 账户操作
+  String get accountChecked; // 已核对
+  String get accountReconcile; // 对账
+  String get accountMarkChecked; // 标记已核对
+  String get accountMarkUnchecked; // 取消核对标记
+  String get reconcileActualBalance; // 实际余额
+  String get reconcileDone; // 已对账
+  String get reconcileDiff; // 差额
+  String get annualFee; // 年费
+  String get annualFeeTypeFixed; // 固定年费
+  String get annualFeeTypeCount; // 刷次数免年费
+  String get annualFeeAmount; // 年费金额
+  String get annualFeeCount; // 免年费次数
+  String get annualFeeDelete; // 删除年费规则
+  String get remarkTitle; // 备注（弹层标题）
+  String get remarkEllipsis; // 备注…
+  String get addPhoto; // 添加账单图片（相机按钮）
+  String get singleAccount; // 单选（账户选择器段控）
+  String get comboAccount; // 组合（账户选择器段控）
+  String get calculatorTitle; // 计算器
+  String get calculatorApply; // 填入金额
+  String get calculatorDivideByZero; // 除数不能为 0
+  String get recentRemarkTitle; // 常用备注
+  String get noRecentRemark; // 暂无常用备注
+  String get templates; // 模板（顶栏 ♡）
+  String get tagPickerTitle; // 标签（选择器标题）
+  String get manageTagsShops; // 标签与商家
+  String get tagColor; // 标签颜色
+  String get shopAddress; // 商家地址
+  String get addTag; // 新建标签
+  String get addShop; // 新建商家
+  String get manageGroups; // 分组管理（标签/商家）
+  String get addGroup; // 新建分组
+  String get groupName; // 分组名
+  String get ungrouped; // 未分组
+  String get memberPickerTitle; // 成员（角色选择器标题）
+  String get manageMembers; // 成员管理
+  String get addMember; // 新建成员
+  String get defaultMember; // 默认成员（自己）
+  String get changeAvatar; // 更换头像
+  String get removeAvatar; // 移除头像
+  String get memberSplitTitle; // 成员分摊（多成员金额分配）
+  String get splitEvenly; // 平均分摊
+  String get splitShareTotal; // 分摊合计
+  String get msgSplitSumMismatch; // 分摊合计需等于账单金额
+  String get msgSelectMemberShare; // 至少选择一名分摊成员
+  String get comboAccountTitle; // 组合账户（分账户金额）
+  String get comboDeleteHint; // 整组删除确认
+  String get msgComboAtLeastTwo; // 组合账户至少选择两个账户
+  String get msgComboSumMismatch; // 各账户金额合计需等于账单金额
+  String get msgComboNoMemberSplit; // 组合账户不支持成员分摊
+  String get saveAsTemplate; // 存为模板
+  String get templateName; // 模板名称
+  String get msgTemplateSaved; // 模板已保存
+  String get msgTemplateNameRequired; // 请输入模板名称
+  String get msgNoTemplates; // 暂无模板
+  String get refundTitle; // 退款
+  String get addRefund; // 新增退款
+  String get refundedTotal; // 已退款
+  String get refundable; // 可退
+  String get refundAmount; // 退款金额
+  String get refundExceeds; // 退款金额超过可退金额
+  String get refundDifference; // 退款差额
+  String get refundDifferenceHint; // 换货补差等，可留空
+  String get refundDifferenceInvalid; // 退款差额格式不正确
+  String get refundAccount; // 退款账户
+  String get shopPickerTitle; // 商家（选择器标题）
+  String get myBooks; // 账本（选择器标题）
+  String get msgSelectCounterparty; // 请选择对方账户
+  String get msgNoAccount; // 还没有账户
+  String get msgLocationDisabled; // 请开启定位服务
+  String get msgLocationDenied; // 未获得定位权限
+  String get msgNoTemplate; // 模板功能待接入
+
+  // ---- 明细列表 + 搜索（WP-19；规格 docs/ui-spec/05-spec-list-search.md） ----
+  String get sortLabel; // 排序
+  String get sortByTime; // 时间（排序档）
+  String get sortByAmount; // 金额（排序档）
+  String get selectAll; // 全选（批量态）
+  String get totalLabel; // 合计（批量工具栏 / 搜索结果头）
+  String get deleteRecycleHint; // 删除后可在回收站找回
+  String get markRefund; // 退款（明细行状态标记）
+  String get markExcludeBudget; // 不计入收支（明细行状态标记）
+  String get markCycle; // 周期生成（明细行行尾图标提示）
+  String get emptyMonthDetails; // 本月还没有记录
+  String get monthPickerTitle; // 选择月份（明细页 🗓）
+  String get searchHint; // 请输入关键字（搜索框占位）
+  String get searchTip; // 可输入金额、类别、标签、商家和备注
+  String get searchTipFilter; // 点击右上角漏斗可进行高级筛选
+  String get searchFilterTitle; // 高级筛选
+  String get searchNoResult; // 没有找到相关记录
+  String get clear; // 清空（关键字输入框 ✕）
+  String get amountRange; // 金额区间
+  String get minAmount; // 最低金额
+  String get maxAmount; // 最高金额
+  String get dateRange; // 日期区间
+  String get startDate; // 起始日期
+  String get endDate; // 截止日期
+  String get all; // 全部（筛选项取值）
+  String get dateThisWeek; // 本周（日期快捷）
+  String get dateThisMonth; // 本月（日期快捷）
+  String get dateLastMonth; // 上月（日期快捷）
+  String get dateLast3Months; // 近三月（日期快捷）
+  String get dateThisYear; // 本年（日期快捷）
+  String get dateLast7Days; // 近7天（日期快捷）
+  String get attrHasPhoto; // 有图片（属性筛选项）
+  String get attrHasRefund; // 有退款（属性筛选项）
+  String get attrHasDiscount; // 有优惠（属性筛选项）
+  String get attrExcludeBudget; // 不计入收支（属性筛选项）
+  String get attrReimbursed; // 已报销（属性筛选项）
+  String get filterBook; // 账本（筛选项）
+  String get filterCategory; // 类别（筛选项）
+  String get filterAccount; // 账户（筛选项）
+  String get filterTag; // 标签（筛选项）
+  String get filterMember; // 角色（筛选项）
+  String get filterShop; // 商家（筛选项）
+  String get filterCurrency; // 币种（筛选项）
+  String get filterBx; // 报销（筛选项）
+  String get reset; // 重置（高级筛选底部）
+  String get ok; // 确定（高级筛选底部）
+
+  /// 批量工具栏「已选 N 笔」。
+  String selectedSummary(int count);
+
+  /// 搜索结果头「共 N 笔」。
+  String searchResultSummary(int count);
+
+  /// 明细行行尾图片角标「N 张图片」。
+  String photoBadge(int count);
+
+  /// 报销状态标签（0无/1待报销/2已报销；越界按未标记兜底）。
+  String bxStateName(int state) => switch (state) {
+    1 => bxPending,
+    2 => bxDone,
+    _ => bxNone,
+  };
+
+  /// 账户类型标签（口径同旧 UI `accounts::kind_label`：越界值按借款负债兜底）。
+  String accountKindName(int kind) => switch (kind) {
+    0 => kindCash,
+    1 => kindBankCard,
+    2 => kindCreditCard,
+    3 => kindNetAsset,
+    4 => kindInvestment,
+    5 => kindStoredValue,
+    6 => kindVirtual,
+    _ => kindDebt,
+  };
+
+  /// 星期索引（0=周一）→ 文案（与 bridge `DayGroupDto.weekday_index` 对齐）。
+  String weekday(int index) => switch (index) {
+    0 => weekday1,
+    1 => weekday2,
+    2 => weekday3,
+    3 => weekday4,
+    4 => weekday5,
+    5 => weekday6,
+    _ => weekday7,
+  };
+
+  /// 从 BCP-47 语言标记分派（"zh*" → 中文，其它 → 英文；对齐 Rust `Lang::from_tag`：
+  /// 空串/未知标记按默认中文处理）。
+  static RstarStrings fromTag(String tag) {
+    final t = tag.trim();
+    if (t.isEmpty) return const RstarStringsZh();
+    return t.toLowerCase().startsWith('zh')
+        ? const RstarStringsZh()
+        : const RstarStringsEn();
+  }
+
+  // ---- 账户 Tab / 报表 Tab 重做（WP-20；规格 docs/ui-spec/06-spec-account-report.md） ----
+  /// 空态：还没有账户，点击右上角 + 添加。
+  String get emptyAccounts;
+
+  /// 净资产卡左下：总资产。
+  String get totalAssets;
+
+  /// 净资产卡右下：总负债。
+  String get totalLiabilities;
+
+  /// 眼睛按钮（无障碍文案）：隐藏全部金额。
+  String get hideAmount;
+
+  /// 眼睛按钮（无障碍文案）：显示全部金额。
+  String get showAmount;
+
+  /// 信用卡账户行副标题前缀「已用」（后接 已用金额 / 额度）。
+  String get creditUsed;
+
+  /// 编辑账户 Sheet 的删除入口。
+  String get deleteAccount;
+
+  /// 删除账户确认弹窗说明（可在回收站恢复）。
+  String get msgDeleteAccountConfirm;
+
+  /// 账户分组名：现金。
+  String get groupCash;
+
+  /// 账户分组名：储蓄。
+  String get groupSavings;
+
+  /// 账户分组名：信用。
+  String get groupCredit;
+
+  /// 账户分组名：投资。
+  String get groupInvestment;
+
+  /// 账户分组名：借贷。
+  String get groupDebt;
+
+  /// 账户分组名：其他。
+  String get groupOther;
+
+  /// 报表维度页签：小类（二级分类）。
+  String get dimSubcategory;
+
+  /// 报表维度页签：大类（一级分类）。
+  String get dimCategory;
+
+  /// 收入卡维度页签：类别（原版收入卡首档文案）。
+  String get dimType;
+
+  /// 环形图中心：总支出。
+  String get totalExpense;
+
+  /// 环形图中心：总收入。
+  String get totalIncome;
+
+  /// 支出卡空态：暂无支出数据。
+  String get noExpenseData;
+
+  /// 收入卡空态：暂无收入数据。
+  String get noIncomeData;
+
+  /// 支出卡提示条：所有图表均可点击查看详情。
+  String get chartTipTap;
+
+  /// 逐月支出卡标题。
+  String get monthlyExpense;
+
+  /// 横轴月份单位（中文「月」后缀；英文为空串）。
+  String get monthUnit;
+
+  /// 账户分组名（0现金/1储蓄/2信用/3投资/4借贷/其它 → 其他；越界按其他兜底）。
+  String accountGroupName(int index) => switch (index) {
+    0 => groupCash,
+    1 => groupSavings,
+    2 => groupCredit,
+    3 => groupInvestment,
+    4 => groupDebt,
+    _ => groupOther,
+  };
+
+  /// 逐月支出横轴月份文案（`11月` / 英文 `11`，由 [monthUnit] 决定）。
+  String monthLabel(int month) => '$month$monthUnit';
+
+  /// 图例/排行被截断时的剩余条数文案：`还有 N 项`。
+  String moreCount(int count);
+
+  // ---- 账本 / 分类管理（WP-21b；规格 07-spec-settings-admin §2） ----
+  /// 账本卡第三行：共 N 笔明细（N 为精确值）。
+  String bookDetailCount(int count);
+
+  /// 账本卡第三行：共 N+ 笔明细（bridge 无计数函数，超过探测上限时按 N+ 显示）。
+  String bookDetailCountMore(int count);
+
+  /// 账本编辑 Sheet 标题（新建走已有 [newBook]）。
+  String get editBook;
+
+  /// 账本编辑 Sheet 的封面字段标签。
+  String get bookCover;
+
+  /// 封面字段说明：暂用令牌色块（图片封面待 bridge 暴露 `books.icon`）。
+  String get bookCoverHint;
+
+  /// 账本图标（emoji/短文本；空 = 默认）。
+  String get bookIcon;
+
+  /// 复制模板入口。
+  String get copyTemplates;
+
+  /// 复制模板说明（来源账本 → 当前账本）。
+  String get copyTemplatesHint;
+
+  /// 复制模板结果提示。
+  String templatesCopied(int count);
+
+  /// 币种字段禁用态说明（编辑账本时币种不可改，同 bridge `update_book` 语义）。
+  String get currencyLocked;
+
+  /// 新建账本币种说明：多币种语义落地前仅支持人民币。
+  String get currencyRmbOnly;
+
+  /// 已有非人民币账本的只读警告。
+  String get currencyNonRmbReadOnly;
+
+  /// 删除账本入口文案。
+  String get deleteBook;
+
+  /// 删除账本确认说明（软删 → 回收站可恢复）。
+  String get msgDeleteBookConfirm;
+
+  /// 切换账本成功提示（随后返回上一页，外壳重载数据）。
+  String get msgBookSwitched;
+
+  /// 分类管理页标题（原版「类别管理」）。
+  String get categoryManage;
+
+  /// 一级组行尾的二级分类数量。
+  String categoryCount(int count);
+
+  /// 删除一级组的确认说明（提示影响历史明细 + 可回收站恢复）。
+  String get msgDeleteGroupWarn;
+
+  /// 删除二级分类的确认说明（提示影响历史明细 + 可回收站恢复）。
+  String get msgDeleteCategoryWarn;
+
+  /// 分类编辑 Sheet 的图标字段标签。
+  String get categoryIcon;
+
+  /// 分类编辑 Sheet 的颜色字段标签。
+  String get categoryColor;
+
+  /// 分类编辑 Sheet 标题（新建走已有 [newCategory]）。
+  String get editCategory;
+
+  /// 分组编辑 Sheet 标题（新建走已有 [newGroup]）。
+  String get editGroup;
+
+  /// 表单分组标题：收支类型（周期表单的支出/收入分档）。
+  String get detailTypeLabel;
+
+  // ---- 预算页视觉重排（WP-21b；规格 07-spec §4） ----
+  /// 预算详情大数标签（原版「预算剩余」）。
+  String get budgetBalanceTitle;
+
+  /// 预算详情「今日额度」标签（bridge 未提供，展示层按剩余/剩余天数推导）。
+  String get budgetTodayQuota;
+
+  /// 预算详情进度条右上「剩余 xx%」（入参已带两位小数，如 `100.00`）。
+  String budgetRemainPercent(String percent);
+
+  /// 预算详情操作按钮：转移。
+  String get budgetTransfer;
+
+  /// 周期预算：空态/新建/编辑/分组/目标/周期/范围等（v7）。
+  String get budgetItemEmpty;
+  String get budgetItemPeriodic;
+  String get newBudgetGroup;
+  String get newBudgetItem;
+  String get editBudgetItem;
+  String get budgetUngrouped;
+  String get budgetTarget;
+  String get budgetTargetExpense;
+  String get budgetTargetIncome;
+  String get budgetTargetBalance;
+  String get budgetName;
+  String get budgetItemNameRequired;
+  String get budgetAmount;
+  String get budgetAmountRequired;
+  String get budgetUsed;
+  String get budgetCarry;
+  String get budgetCarryOver;
+  String get budgetCarryOverHint;
+  String get budgetShowHome;
+  String get budgetGroup;
+  String get budgetScope;
+  String get budgetScopeAll;
+  String get budgetScopeGroup;
+  String get budgetScopeCategory;
+  String get budgetScopeAccount;
+  String get budgetScopeMember;
+  String get budgetScopeShop;
+  String get budgetScopeTag;
+  String get budgetPeriodMonth;
+  String get budgetPeriodYear;
+  String get budgetPeriodWeek;
+  String get budgetPeriodDay;
+  String get budgetPeriodCustom;
+  String get budgetCustomDays;
+  String get budgetTransferFrom;
+  String get budgetTransferTo;
+  String get budgetTransferPick;
+
+  /// 预算周期名（0月/1年/2周/3日/4自定义）。
+  String budgetPeriodName(int period);
+
+  /// 预算详情操作按钮：报表（进入报表 Tab）。
+  String get budgetReport;
+
+  /// 双卡副行：日均。
+  String get budgetDailyAvg;
+
+  /// 预算转移未接入提示（bridge 无转移函数，WP-22b 补）。
+  String get msgBudgetTransferSoon;
+
+  // ---- 周期页视觉重排（WP-21b；规格 07-spec §5） ----
+  /// 周期页页签：周期（区别于分期）。
+  String get cycleTypeCycle;
+
+  /// 周期页页签：分期。
+  String get cycleTypeInstallment;
+
+  /// 周期页页签：亲情卡。
+  String get cycleTypeFamily;
+  String get newFamilyCycle;
+  String get familyTarget;
+  String get familyFromAccount;
+  String get familyHint;
+  String get familySameAccount;
+
+  /// 周期页主按钮 / 空态文案：创建任务。
+  String get cycleCreateTask;
+
+  /// 周期页空态：暂无任务。
+  String get cycleEmpty;
+
+  /// 分期页签说明（bridge 未提供分期字段，WP-22b 补）。
+  String get msgInstallmentSoon;
+
+  // ---- 报销页视觉重排（WP-21b；规格 07-spec §6） ----
+  /// 已报销页签的合计标签。
+  String get bxDoneTotal;
+
+  /// 已报销页签空态。
+  String get noDoneReimburse;
+
+  /// 待报销行操作：标记已报销。
+  String get bxMarkDone;
+
+  /// 已报销行操作：取消报销（状态回落到未标记，同 bridge 状态机 2→0）。
+  String get bxCancel;
+
+  // ---- 回收站视觉重排（WP-21b；规格 07-spec §7） ----
+  /// 回收站页脚说明：已删除的数据会被存放在回收站中。
+  String get recycleHint;
+
+  // ---- 设置 + 主题与显示（WP-21a；规格 07-spec-settings-admin §1/§1.1） ----
+  String get settingsBooksTitle; // 账本管理（设置首屏卡片 1）
+  String get settingsBooksSubtitle; // 收支类别、标签等数据管理
+  String get settingsThemeTitle; // 主题与显示（卡片 2）
+  String get settingsThemeSubtitle; // 界面外观、功能显示等选项
+  String get settingsCreateTitle; // 记账设置（卡片 3）
+  String get settingsCreateSubtitle; // 记账选项、报销、币种
+  String get settingsChartTitle; // 报表与统计（卡片 4）
+  String get settingsChartSubtitle; // 报表显示、每月起始日
+  String get settingsNotifyTitle; // 通知与提醒（卡片 5）
+  String get dailyReminderTitle; // 每日记账提醒
+  String get dailyReminderSubtitle; // 每天固定时间提醒记账
+  String get reminderTime; // 提醒时间
+  String get reminderEnabled; // 开启每日提醒
+  String get reminderScheduled; // 已设置每天提醒
+  String get reminderCancelled; // 已关闭每日提醒
+  String get settingsNotifySubtitle; // 记账提醒、还款提醒
+  String get settingsLockTitle; // 应用锁（卡片 6）
+  String get settingsLockSubtitle; // 指纹解锁、手势解锁
+  String get settingsMoreTitle; // 扩展功能（卡片 7）
+  String get settingsMoreSubtitle; // 桌面小组件、URL Scheme
+  String get settingsAboutTitle; // 关于（卡片 8）
+  String get settingsAboutSubtitle; // 应用信息与隐私说明
+  String get aboutVersion; // 版本
+  String get aboutVersionName; // 版本名
+  String get aboutVersionCode; // 构建号
+  String get aboutPackageName; // 包名
+  String get aboutVersionLoading; // 正在读取版本…
+  String get aboutVersionUnavailable; // 版本信息不可用
+  String get aboutPrivacyTitle; // 隐私与数据
+  String get aboutPrivacyBody; // 账本数据仅保存在本机……
+  String get settingsSaveFailed; // 设置项落库失败的提示（SnackBar）
+  String get settingsNotWired; // 设置项尚未接线（仅落库、暂无界面效果）的副标题
+  String get themeSectionAppearance; // 主题与显示 → 分组标题：主题外观
+  String get themeDynamic; // 动态主题
+  String get themeDynamicHint; // 跟随系统主题自动切换应用配色
+  String get themeDarkMode; // 深色模式
+  String get themeSeed; // 主题色
+  String get themeSeedDefault; // 主题色：默认品牌蓝
+  String get themeModeSystem; // 深色模式选项：跟随系统
+  String get themeModeLight; // 深色模式选项：浅色
+  String get themeModeDark; // 深色模式选项：深色
+  String get themeAmountColor; // 收支配色
+  String get themeAmountColorDefault; // 收支配色选项：支出红色，收入绿色
+  String get themeAmountColorSwap; // 收支配色选项：支出绿色，收入红色（红涨绿跌）
+  String get themeAmountColorDefaultShort; // 收支配色行右侧短标签：默认
+  String get themeAmountColorSwapShort; // 收支配色行右侧短标签：红涨绿跌
+  String get themeAmountFont; // 金额字体
+  String get themeAmountFontBuiltin; // 金额字体选项：内置
+  String get themeFontSize; // 字体大小
+  String get themeFontSizeSmall; // 字体大小选项：小
+  String get themeFontSizeStandard; // 字体大小选项：标准
+  String get themeFontSizeLarge; // 字体大小选项：大
+  String get themeSectionHomeNav; // 主题与显示 → 分组标题：首页导航
+  String get themeCustomHome; // 自定义首页
+  String get themeNavOrder; // 主页导航顺序
+  String get themeBottomNav; // 主页底部导航栏（开关）
+  String get themeSectionData; // 主题与显示 → 分组标题：数据展示
+  String get themeDetailStyle; // 明细列表样式
+  String get themeDetailStyleHint; // 设置明细列表的数据显示样式
+  String get themeDetailStyleCard; // 明细列表样式选项：卡片
+  String get themeDetailStyleCompact; // 明细列表样式选项：紧凑
+  String get themeHideSystem; // 隐藏系统明细（开关）
+
+  // ---- 自动记账（WP-23a；规格 docs/ui-spec/01-app-map.md §24） ----
+  /// 页面大标题。
+  String get autoTitle;
+
+  /// 无障碍服务：已开启。
+  String get autoServiceOn;
+
+  /// 无障碍服务：未开启。
+  String get autoServiceOff;
+
+  /// 按钮：去系统设置开启。
+  String get autoGoEnable;
+
+  /// 未开启时的路径说明。
+  String get autoServiceHint;
+
+  /// 分组：支持的应用。
+  String get autoAppsTitle;
+
+  /// 分组：记账设置。
+  String get autoTargetTitle;
+
+  /// 目标账本行。
+  String get autoBookTitle;
+
+  /// 默认账户行。
+  String get autoAccountTitle;
+
+  /// 默认账户未设置时的值。
+  String get autoAccountNone;
+
+  /// 统计：今日。
+  String get autoStatDay;
+
+  /// 统计：本月。
+  String get autoStatMonth;
+
+  /// 统计：累计。
+  String get autoStatTotal;
+
+  /// 通知开关标题。
+  String get autoNotifyTitle;
+
+  /// 通知开关副标题。
+  String get autoNotifySubtitle;
+
+  /// 已保存明细标题。
+  String get autoSavedTitle;
+
+  /// 已保存明细空态。
+  String get autoSavedEmpty;
+
+  /// 隐私说明标题。
+  String get autoPrivacyTitle;
+
+  /// 隐私说明正文。
+  String get autoPrivacyBody;
+
+  /// 应用名：支付宝。
+  String get autoAppAlipay;
+
+  /// 应用名：微信。
+  String get autoAppWechat;
+
+  /// 应用名：云闪付。
+  String get autoAppUnionpay;
+
+  /// 应用名：京东。
+  String get autoAppJd;
+
+  /// 应用名：淘宝/天猫。
+  String get autoAppTaobao;
+
+  /// 应用名：美团。
+  String get autoAppMeituan;
+
+  /// 应用名：抖音。
+  String get autoAppDouyin;
+
+  /// 应用名：拼多多。
+  String get autoAppPdd;
+
+  /// 应用名：数字人民币。
+  String get autoAppDcep;
+
+  /// 应用名：网商银行。
+  String get autoAppMybank;
+
+  /// 落库策略开关：先存草稿确认后入账。
+  String get autoDraftMode;
+
+  /// 落库策略说明。
+  String get autoDraftModeHint;
+
+  /// 草稿箱标题。
+  String get autoDraftBox;
+
+  /// 草稿箱空态。
+  String get autoDraftEmpty;
+
+  /// 草稿箱：保存。
+  String get autoDraftConfirm;
+
+  /// 草稿箱：删除草稿。
+  String get autoDraftDiscard;
+
+  /// 草稿确认入账后的提示。
+  String get autoDraftConfirmed;
+
+  /// 预览悬浮窗（验收/调试）。
+  String get autoPreviewPanel;
+
+  // ---- 备份 / 导入导出（WP-23b） ----
+  /// 本地备份标题。
+  String get backupLocalTitle;
+
+  /// 本地备份说明。
+  String get backupLocalHint;
+
+  /// 立即备份。
+  String get backupNow;
+
+  /// 上次备份时间前缀。
+  String get backupLastAt;
+
+  /// 从未备份。
+  String get backupNever;
+
+  /// 备份记录标题。
+  String get backupListTitle;
+
+  /// 备份列表空态。
+  String get backupEmpty;
+
+  /// 恢复备份。
+  String get backupRestore;
+
+  /// 恢复确认说明。
+  String get backupRestoreConfirm;
+
+  /// 备份另存为。
+  String get backupSaveAs;
+
+  /// 备份完成。
+  String get backupDone;
+
+  /// 恢复完成。
+  String get backupRestoreDone;
+
+  /// 备份失败。
+  String get backupFailed;
+
+  /// 恢复失败。
+  String get backupRestoreFailed;
+
+  /// `.rstar` 加密备份标题。
+  String get rstarBackupTitle;
+
+  /// `.rstar` 说明。
+  String get rstarBackupHint;
+
+  /// 创建加密备份。
+  String get rstarCreate;
+
+  /// 加密备份空态。
+  String get rstarEmpty;
+
+  /// 设置备份口令标题。
+  String get rstarPasswordTitle;
+
+  /// 口令规则说明。
+  String get rstarPasswordHint;
+
+  /// 再次输入口令。
+  String get rstarPasswordConfirm;
+
+  /// 两次口令不一致。
+  String get rstarPasswordMismatch;
+
+  /// 口令过短。
+  String get rstarPasswordTooShort;
+
+  /// 输入恢复口令。
+  String get rstarPasswordPrompt;
+
+  /// 加密备份完成。
+  String get rstarBackupDone;
+
+  /// 创建加密备份失败。
+  String get rstarCreateFailed;
+
+  /// 加密备份恢复标题。
+  String get rstarRestoreTitle;
+
+  /// 恢复预检标题。
+  String get rstarPreviewTitle;
+
+  /// 整库替换确认。
+  String get rstarRestoreConfirm;
+
+  /// 加密备份恢复完成。
+  String get rstarRestoreDone;
+
+  /// 加密备份恢复失败。
+  String get rstarRestoreFailed;
+
+  /// 预检字段：明细。
+  String get rstarPreviewDetails;
+
+  /// 预检字段：照片。
+  String get rstarPreviewPhotos;
+
+  /// 预检字段：当前库。
+  String get rstarPreviewTarget;
+
+  /// 预检字段：提示。
+  String get rstarPreviewWarnings;
+
+  // ---- 从小星记账移植数据（I3） ----
+  /// 入口标题。
+  String get xxjzImportTitle;
+
+  /// 入口说明（口令来源/不内置）。
+  String get xxjzImportHint;
+
+  /// 选择本地导出文件。
+  String get xxjzPickFile;
+
+  /// 导出文件口令标题。
+  String get xxjzPasswordTitle;
+
+  /// 导出文件口令说明。
+  String get xxjzPasswordHint;
+
+  /// 预检按钮。
+  String get xxjzCheck;
+
+  /// 预检/确认页标题。
+  String get xxjzPreviewTitle;
+
+  /// 来源账本列表标题。
+  String get xxjzBooksLabel;
+
+  /// 活动账本选择标题。
+  String get xxjzActiveBook;
+
+  /// 活动账本说明。
+  String get xxjzActiveBookHint;
+
+  /// 非空目标将整库替换。
+  String get xxjzTargetReplace;
+
+  /// 目标为空（首次安装）。
+  String get xxjzTargetEmpty;
+
+  /// 阻断项标题。
+  String get xxjzBlocked;
+
+  /// 提示项标题。
+  String get xxjzWarnings;
+
+  /// 确认导入。
+  String get xxjzConfirm;
+
+  /// 导入完成标题。
+  String get xxjzDone;
+
+  /// 导入完成摘要（明细数、账本数）。
+  String xxjzDoneDetail(int details, int books);
+
+  /// 导入失败。
+  String get xxjzFailed;
+
+  /// 导入动作（云端旧包）。
+  String get xxjzImportAction;
+
+  /// 云端入口标题。
+  String get xxjzCloudTitle;
+
+  /// 云端入口说明。
+  String get xxjzCloudHint;
+
+  /// 云端旧目录没有可导入文件。
+  String get xxjzCloudEmpty;
+
+  /// 正在下载。
+  String get xxjzDownloading;
+
+  /// 下载失败。
+  String get xxjzDownloadFailed;
+
+  /// 来源文件字段。
+  String get xxjzSourceLabel;
+
+  /// 选择文件失败（带错误码时展示原因）。
+  String get pickFileFailed;
+
+  /// 图片备份暂不支持说明。
+  String get xxjzNoPhotos;
+
+  /// 自动备份开关。
+  String get backupAutoTitle;
+
+  /// 自动备份说明。
+  String get backupAutoHint;
+
+  /// 频率：每天。
+  String get backupFreqDaily;
+
+  /// 频率：每 3 天。
+  String get backupFreqEvery3Days;
+
+  /// 频率：每周。
+  String get backupFreqWeekly;
+
+  /// 保留份数。
+  String get backupKeep;
+
+  /// 云盘分组标题。
+  String get backupCloudTitle;
+
+  /// 云盘未连接。
+  String get backupCloudNotConnected;
+
+  /// 连接阿里云盘。
+  String get backupCloudConnect;
+
+  /// 上传当前备份到云盘。
+  String get backupCloudUploadNow;
+
+  /// 从云端恢复。
+  String get backupCloudRestore;
+
+  /// 云端备份列表标题。
+  String get backupCloudList;
+
+  /// 云端备份空态。
+  String get backupCloudEmpty;
+
+  /// 断开云盘连接。
+  String get backupCloudDisconnect;
+
+  /// 自动上传开关。
+  String get backupCloudAuto;
+
+  /// 应用 client_id 输入标题。
+  String get backupCloudClientId;
+  String get backupCloudClientIdRequired;
+
+  /// 应用 client_secret 输入标题。
+  String get backupCloudClientSecret;
+
+  /// client_secret 可空说明。
+  String get backupCloudSecretOptional;
+
+  /// 云盘授权：应用凭据已内置的提示。
+  String get backupCloudBuiltinHint;
+
+  /// 打开授权页。
+  String get backupCloudOpenAuth;
+
+  /// 粘贴授权码。
+  String get backupCloudPasteCode;
+  String get backupCloudWaitingAuth;
+  String get backupCloudAuthTimeout;
+
+  /// 授权码输入提示。
+  String get backupCloudCodeHint;
+
+  /// 云盘已连接。
+  String get backupCloudConnected;
+
+  /// 云盘操作失败。
+  String get backupCloudFailed;
+
+  /// 云盘保留份数。
+  String get backupCloudKeep;
+
+  /// 导出 CSV。
+  String get exportCsvTitle;
+  String get exportCsvHint;
+
+  /// 范围：本月。
+  String get exportRangeMonth;
+
+  /// 范围：今年。
+  String get exportRangeYear;
+
+  /// 范围：全部。
+  String get exportRangeAll;
+
+  /// 导入 CSV。
+  String get importCsvTitle;
+
+  /// 导入说明。
+  String get importCsvHint;
+
+  /// 导入报告（N 笔成功 / M 行跳过）。
+  String importCsvReport(int inserted, int skipped);
+
+  /// 最近导入批次。
+  String get importBatches;
+
+  /// 撤销导入。
+  String get undoImport;
+
+  /// 撤销导入确认。
+  String get undoImportConfirm;
+
+  /// 批次已撤销。
+  String get batchUndone;
+
+  /// 微信/支付宝账单暂不支持。
+  String get importCsvUnsupported;
+
+  /// 自定义列映射导入入口。
+  String get importMappedTitle;
+
+  /// 自定义列映射导入说明。
+  String get importMappedHint;
+
+  /// 跳过行明细标题。
+  String importIssuesTitle(int count);
+
+  /// 单行失败：第 N 行：原因。
+  String importIssueLine(int line, String reason);
+
+  /// 映射字段名。
+  String get csvColType;
+  String get csvColDate;
+  String get csvColGroup;
+  String get csvColCategory;
+  String get csvColAmount;
+  String get csvColAccount;
+  String get csvColAccount2;
+  String get csvColReimburse;
+  String get csvColRemark;
+  String get csvColCurrency;
+  String get csvColShop;
+  String get csvColBaseAmount;
+  String get csvColOriginalAmount;
+  String get csvColRate;
+
+  /// 必填列未选择。
+  String get msgMappingRequired;
+
+  /// 未使用该列。
+  String get csvColUnused;
+
+  /// 导出图片 ZIP。
+  String get exportPhotosZip;
+
+  /// 导出图片 ZIP 说明。
+  String get exportPhotosZipHint;
+
+  /// 图片 ZIP 完成（N 张）。
+  String exportPhotosZipDone(int files);
+
+  /// 导出完成（N 笔）。
+  String exportCsvDone(int rows);
+
+  /// 导出/导入失败。
+  String get importExportFailed;
+
+  // ---- 通用选择器（UI-02） ----
+  /// 分类选择器搜索框占位。
+  String get searchCategoryHint;
+
+  /// 搜索无结果。
+  String get noMatchingCategory;
+
+  /// 清除搜索。
+  String get clearSearch;
+
+  /// 应用内总开关标题（独立于系统无障碍授权）。
+  String get autoMasterSwitchTitle;
+
+  /// 应用内总开关副标题。
+  String get autoMasterSwitchSubtitle;
+
+  /// 系统无障碍授权状态标题（独立于应用内总开关）。
+  String get autoServiceStateTitle;
+
+  /// 自动入账统计分组标题。
+  String get autoStatsTitle;
+
+  /// 草稿箱待确认条数（N 为真实草稿数）。
+  String autoDraftCount(int count);
+
+  /// 设置写回失败。
+  String get autoSaveFailed;
+
+  /// 草稿确认 / 删除等操作失败。
+  String get autoActionFailed;
+
+  /// 无障碍服务未开启时不能预览悬浮窗。
+  String get autoPreviewNeedService;
+
+  // ---- 明细 / 搜索 / 筛选（UI-05） ----
+  /// 明细汇总：收入。
+  String get summaryIncome;
+
+  /// 明细汇总：支出。
+  String get summaryExpense;
+
+  /// 明细汇总：结余。
+  String get summaryBalance;
+
+  /// 顶栏「更多」菜单的无障碍文案。
+  String get moreActions;
+
+  /// 「更多 → 批量管理」。
+  String get batchManage;
+
+  /// 批量工具栏：添加标签 / 修改备注。
+  String get batchAddTags;
+  String get batchSetRemark;
+  String get batchLink; // 加入关联（批量）
+  String get batchCheck; // 标记已核对（批量）
+  String get linkTitle; // 关联
+  String get newLink; // 新建关联
+  String get noLinks; // 暂无关联
+
+  /// 钻取/筛选后没有记录。
+  String get emptyFilteredDetails;
+
+  /// 清除钻取条件。
+  String get clearConditions;
+
+  /// 搜索无结果时清除筛选。
+  String get clearFilters;
+
+  /// 搜索页「最近搜索」分组标题。
+  String get recentSearchTitle;
+
+  /// 搜索页「最近搜索（关键词历史）」分组标题。
+  String get searchHistoryTitle;
+
+  /// 常用筛选方案列表 / 保存入口。
+  String get savedFilters;
+  String get saveFilter;
+  String get filterName;
+  String get msgFilterNameEmpty;
+  String get msgFilterEmpty;
+  String get filterSaved;
+  String get msgDeleteFilterConfirm;
+
+  /// 筛选页「更多条件」分组标题。
+  String get moreConditions;
+
+  /// 日历页文案（F1-07：月网格 / 热力 / 当日明细）。
+  String get calendarTitle;
+  String get calendarNoDetails;
+  String get calendarHeatmapHint;
+  String get calendarBackToToday;
+
+  /// 星期短标签（0=周一）。
+  String weekdayShort(int index);
+
+  /// 最低金额高于最高金额的行内提示。
+  String get amountRangeInvalid;
+
+  /// 筛选主按钮「查看 N 笔」。
+  String applyFilterCount(int count);
+
+  /// 首页「最近记录」分组标题。
+  String get homeRecent;
+
+  /// 首页「全部明细」链接行。
+  String get homeAllDetails;
+
+  /// 首页无总预算时的「设置本月预算」入口。
+  String get homeSetBudget;
+
+  /// 首页账名下拉的「管理账本」入口。
+  String get manageBooks;
+
+  /// 首页账名下拉的「新增账本」入口。
+  String get addBook;
+
+  // ---- 报表（UI-08） ----
+  /// 期间选择 Sheet 标题。
+  String get reportSelectPeriod;
+
+  /// 期间选择 Sheet 的月份按钮（`11月` / `11`）。
+  String reportMonthOnly(int month);
+
+  /// 年模式标题（`2026年`）。
+  String reportPeriodYearTitle(int year);
+
+  /// 月模式标题（`2026年11月`）。
+  String reportPeriodMonthTitle(int year, int month);
+
+  /// 摘要：与上一期比较的前缀。
+  String get reportCompareWithPrev;
+
+  /// 摘要：上一期无支出。
+  String get reportNoPrevExpense;
+
+  /// 摘要：与上一期持平。
+  String get reportSameAsPrev;
+
+  /// 支出构成卡标题。
+  String get reportExpenseBreakdown;
+
+  /// 收入构成卡标题。
+  String get reportIncomeBreakdown;
+
+  /// 维度：标签。
+  String get dimTag;
+
+  /// 维度：角色/成员。
+  String get dimMember;
+
+  /// 维度：账户。
+  String get dimAccount;
+
+  /// 维度：商家。
+  String get dimShop;
+
+  /// 空值桶：未设置分类。
+  String get reportEmptyCategory;
+
+  /// 空值桶：无标签。
+  String get reportNoTag;
+
+  /// 空值桶：未设置成员。
+  String get reportEmptyMember;
+
+  /// 空值桶：未设置账户。
+  String get reportEmptyAccount;
+
+  /// 空值桶：未填写商家。
+  String get reportEmptyShop;
+
+  /// 字典缺失的历史 id 桶（不暴露 id）。
+  String get reportUnknownItem;
+
+  /// 标签/角色多归属口径说明。
+  String get reportMultiAttribution;
+
+  /// Top5 之外的合并桶。
+  String get reportOther;
+
+  /// 展开全部构成项。
+  String get reportShowAll;
+
+  /// 收起全部构成项。
+  String get reportCollapse;
+
+  /// 趋势卡标题。
+  String get reportTrendTitle;
+
+  /// 收支对比卡标题。
+  String get reportCompareTitle;
+
+  /// 当前期收支差。
+  String get reportBalanceDiff;
+
+  /// 多账本对比卡标题。
+  String get reportCompareBooks;
+
+  /// 多账本对比说明 / 选择入口。
+  String get reportCompareBooksHint;
+
+  /// 多账本对比空态。
+  String get reportCompareBooksEmpty;
+
+  /// 选择对比账本。
+  String get reportCompareChoose;
+
+  /// 本月小结标题。
+  String get reportMonthNoteTitle;
+
+  /// 本月小结占位。
+  String get reportMonthNoteHint;
+
+  /// 小结已保存。
+  String get reportMonthNoteSaved;
+
+  /// 每日支出卡标题。
+  String get reportDailyTitle;
+
+  /// 每日支出空态。
+  String get reportDailyEmpty;
+
+  /// 查看明细。
+  String get reportViewDetails;
+
+  /// 资产构成卡标题。
+  String get reportAssetTitle;
+
+  /// 资产趋势空态（没有历史快照时不伪造折线）。
+  String get reportAssetTrendEmpty;
+
+  /// 全部卡片被隐藏时的说明。
+  String get reportAllHidden;
+
+  /// 去自定义报表设置。
+  String get reportGoSettings;
+
+  /// 暂无账户。
+  String get reportNoAccounts;
+
+  /// 查看账户。
+  String get reportOpenAccounts;
+
+  // ==== ANCHOR_ABSTRACT_V5 （迁移卡在下方追加 getter；保留本行） ====
+
+  // ---- 预算 / 周期 / 报销（UI-09） ----
+  /// 预算三列：已支出。
+  String get budgetSpentColumn;
+
+  /// 预算三列：日均可用。
+  String get budgetDailyAvailable;
+
+  /// 超支提示（后接超出金额）。
+  String get budgetOverspentBy;
+
+  /// 无预算时的「设置预算」动作。
+  String get budgetSetAction;
+
+  /// 分类预算分组标题。
+  String get budgetCategorySection;
+
+  /// 没有分类预算时的说明。
+  String get budgetNoCategory;
+
+  /// 添加分类预算动作。
+  String get budgetAddCategory;
+
+  /// 本月未设置总预算的事实。
+  String get budgetNoTotalYet;
+
+  /// 本期剩余天数。
+  String budgetDaysLeft(int days);
+
+  /// 预算账期标签。
+  String get budgetPeriodLabel;
+
+  /// 通用「未设置」。
+  String get notSet;
+
+  /// 周期任务：已启用状态。
+  String get cycleStatusOn;
+
+  /// 周期任务：导入历史需重建。
+  String get cycleNeedsRebuild;
+
+  /// 周期任务：没有下次执行时间。
+  String get cycleNotScheduled;
+
+  /// 分期计划无真实能力时的说明（仅 debug 页签展示）。
+  String get cycleNoInstallment;
+
+  /// 报销空态：去记一笔。
+  String get bxGoCreate;
+
+  /// 报销空态：查看待报销。
+  String get bxViewPending;
+
+  // ---- 次级页面统一（UI-10） ----
+  /// 占位页在未完成入口关闭时的说明（不承诺后续版本）。
+  String get pageNotAvailable;
+
+  /// 占位页返回按钮。
+  String get backToPrev;
+
+  /// 回收站：彻底删除确认正文（含对象与不可恢复后果）。
+  String purgeConfirmBody(String name);
+
+  /// 备份：备份频率行标题。
+  String get backupFreqTitle;
+
+  /// 备份：最近一次自动备份失败的原因标题。
+  String get backupLastErrorTitle;
+
+  /// 备份：备份记录中的明细笔数。
+  String backupDetailCount(int count);
+
+  /// 备份：备份文件不可恢复的标记。
+  String get backupFileInvalid;
+
+  /// 云盘：本地备份状态分组标题（与云盘状态分离）。
+  String get cloudLocalTitle;
+
+  /// 云盘：本地备份与云盘上传彼此独立的说明。
+  String get cloudLocalHint;
+
+  /// 云盘：本地备份份数。
+  String cloudLocalCount(int count);
+
+  /// 云盘：云端最新一份备份的时间。
+  String get cloudLastUpload;
+
+  /// 云盘：云盘账号行标题。
+  String get cloudAccountTitle;
+
+  /// 云盘：删除云端备份确认正文（含对象与不可恢复后果）。
+  String cloudDeleteConfirmBody(String name);
+
+  /// 云盘：打开授权页失败。
+  String get cloudOpenAuthFailed;
+
+  /// 云盘：本机没有可上传的备份。
+  String get cloudNoLocalBackup;
+
+  /// 导入导出：导入来源分组标题。
+  String get importSourceTitle;
+
+  /// 导入导出：本应用导出的 CSV 文件（唯一受支持的来源）。
+  String get importSourceLocalCsv;
+
+  /// 导入导出：字段对应标题。
+  String get csvFieldMappingTitle;
+
+  /// 导入导出：14 列字段名称。
+  String get csvFieldMappingBody;
+
+  /// 导入导出：上次导入结果标题。
+  String get importResultTitle;
+
+  /// 导入导出：上次导入的文件名标签。
+  String get importResultFile;
+
+  /// 导入导出：导入总行数。
+  String importTotalRows(int count);
+
+  /// 导入导出：导入成功笔数。
+  String importImportedRows(int count);
+
+  /// 导入导出：导入跳过行数。
+  String importSkippedRows(int count);
+
+  /// 导入导出：跳过行暂不提供逐行清单。
+  String get importRowDetailsUnavailable;
+
+  /// 导入导出：上次导出结果标题。
+  String get exportResultTitle;
+
+  /// 导入导出：导出文件已保存。
+  String exportSavedFile(String name);
+
+  /// 导入导出：导出保存被取消。
+  String get exportCancelled;
+
+  /// 关于：开源许可入口。
+  String get aboutLicenses;
+
+  /// 关于：开源许可入口说明。
+  String get aboutLicensesHint;
+
+  /// 关于：Material 图标许可标题。
+  String get aboutMaterialIcons;
+
+  /// 关于：Material 图标许可说明（Apache License 2.0）。
+  String get aboutMaterialIconsBody;
+
+  // ---- 记一笔（UI-04） ----
+  /// 常用分类分组标题。
+  String get commonCategories;
+
+  /// 常用分类数量。
+  String get commonCategoryCount;
+  String commonCategoryCountValue(int count);
+
+  /// 全部分类（打开完整分类选择器）。
+  String get allCategories;
+
+  /// 借贷对方。
+  String get counterparty;
+
+  // ---- 设置分组 / 自定义报表（UI-07） ----
+  /// 设置分组：账本与记账。
+  String get settingsSectionLedger;
+
+  /// 设置分组：报表。
+  String get settingsSectionReport;
+
+  /// 设置分组：通用。
+  String get settingsSectionGeneral;
+
+  /// 设置入口：自定义报表。
+  String get settingsReportCustomTitle;
+
+  /// 设置入口副标题：自定义报表。
+  String get settingsReportCustomSubtitle;
+
+  /// 报表卡：收支摘要。
+  String get reportCardSummary;
+
+  /// 报表卡：本月预算。
+  String get reportCardBudget;
+
+  /// 报表卡：支出构成。
+  String get reportCardExpense;
+
+  /// 报表卡：逐月趋势。
+  String get reportCardTrend;
+
+  /// 报表卡：收支对比。
+  String get reportCardCompare;
+
+  /// 报表卡：每日支出。
+  String get reportCardDaily;
+
+  /// 报表卡：收入构成。
+  String get reportCardIncome;
+
+  /// 偏好分组：默认期间。
+  String get reportPeriodMode;
+
+  /// 期间：月度。
+  String get reportPeriodMonth;
+
+  /// 期间：年度。
+  String get reportPeriodYear;
+
+  /// 趋势指标标题。
+  String get reportTrendMetric;
+
+  /// 指标：支出。
+  String get reportMetricExpense;
+
+  /// 指标：收入。
+  String get reportMetricIncome;
+
+  /// 指标：结余。
+  String get reportMetricBalance;
+
+  /// 趋势图形标题。
+  String get reportTrendChart;
+
+  /// 图形：柱状。
+  String get reportChartBar;
+
+  /// 图形：折线。
+  String get reportChartLine;
+
+  /// 趋势范围标题。
+  String get reportTrendPoints;
+
+  /// 趋势范围：最近 6 个账单月。
+  String get reportMonths6;
+
+  /// 趋势范围：最近 12 个账单月。
+  String get reportMonths12;
+
+  /// 构成视图标题。
+  String get reportBreakdownView;
+
+  /// 构成视图：排行。
+  String get reportViewRank;
+
+  /// 构成视图：占比。
+  String get reportViewDonut;
+
+  /// 偏好保存失败（已恢复原设置）。
+  String get reportPrefSaveFailed;
+}
+
+/// 中文文案（默认：目标用户与原 App 均为中文）。
+class RstarStringsZh extends RstarStrings {
+  const RstarStringsZh();
+
+  @override
+  String get appName => 'R星记账';
+  @override
+  String get retry => '重试';
+  @override
+  String get refresh => '刷新';
+  @override
+  String get loadFailed => '加载失败';
+  @override
+  String get uncategorized => '未分类';
+  @override
+  String get comingSoon => '将在后续版本接入';
+  @override
+  String get yuan => '元';
+
+  @override
+  String get todayExpense => '今日支出';
+  @override
+  String get todayIncome => '今日收入';
+  @override
+  String get monthExpense => '本月支出';
+  @override
+  String get monthIncome => '本月收入';
+  @override
+  String get monthTransfer => '本月转账';
+  @override
+  String get recentTitle => '最近明细';
+  @override
+  String get noRecentBill => '本月暂无账单';
+  @override
+  String get entryDetails => '明细';
+  @override
+  String get entryCharts => '图表';
+  @override
+  String get entryAccounts => '账户';
+  @override
+  String get entryCategories => '分类';
+  @override
+  String get entryBooks => '账本';
+  @override
+  String get entrySettings => '设置';
+  @override
+  String get fabAdd => '记一笔';
+
+  // ---- 应用外壳 / 抽屉（WP-17） ----
+  @override
+  String get tabHome => '首页';
+  @override
+  String get tabAccount => '账户';
+  @override
+  String get tabReport => '报表';
+  @override
+  String get openDrawer => '打开抽屉';
+  @override
+  String get selectBook => '选择账本';
+  @override
+  String get globalSearch => '全局搜索';
+  @override
+  String get drawerAutoBookkeeping => '自动记账';
+  @override
+  String get drawerCycle => '周期记账';
+  @override
+  String get drawerReimburse => '报销管理';
+  @override
+  String get drawerReceivable => '应收应付';
+  @override
+  String get preReceiveTab => '应收';
+  @override
+  String get prePayTab => '应付';
+  @override
+  String get prePendingTotal => '待确认合计';
+  @override
+  String get preEmptyReceive => '暂无待收款项';
+  @override
+  String get preEmptyPay => '暂无待付款项';
+  @override
+  String get preConfirmTitle => '确认应收应付';
+  @override
+  String get preConfirmAmount => '确认金额';
+  @override
+  String get preConfirmOk => '确认入账';
+  @override
+  String get msgPreAmountInvalid => '确认金额需大于 0 且不超过待确认金额';
+  @override
+  String get msgPreConfirmFailed => '确认失败';
+  @override
+  String get batchConfirm => '批量确认';
+  @override
+  String selectedCount(int count) => '已选 $count 笔';
+  @override
+  String get msgPreBatchConfirmHint => '将对选中的待确认账单按全额确认，确定继续吗？';
+  @override
+  String get drawerSettings => '设置';
+  @override
+  String get sectionData => '数据';
+  @override
+  String get drawerBackup => '数据备份与恢复';
+  @override
+  String get drawerImportExport => '账单导入与导出';
+  @override
+  String get drawerRecycle => '回收站';
+  @override
+  String get sectionProduct => '产品';
+  @override
+  String get drawerHelp => '帮助与反馈';
+  @override
+  String get searchTitle => '全局搜索';
+  @override
+  String get homeSettingsTitle => '首页设置';
+  @override
+  String get homeSettingsHint => '只调整首页展示顺序与开关，不改动任何账单数据。';
+  @override
+  String get homeDisplaySection => '展示';
+  @override
+  String get homeShowBudget => '显示预算卡';
+  @override
+  String get homeRecentDays => '最近记录天数';
+  @override
+  String get homeCardOrder => '卡片顺序';
+  @override
+  String get homeQuickEntries => '快捷入口';
+  @override
+  String get homeQuickEmpty => '快捷入口已全部隐藏';
+  @override
+  String get close => '关闭';
+  @override
+  String get todayMarker => '今天';
+  @override
+  String daysTogether(int days) => '已陪伴 $days 天';
+
+  // ---- 首页重做（WP-17） ----
+  @override
+  String get monthBalance => '本月结余';
+  @override
+  String get coverHint => '点击封面可进入首页设置';
+  @override
+  String get backupNotEnabled => '尚未开启数据自动备份';
+  @override
+  String get moreDetails => '更多明细';
+  @override
+  String get moreBudgets => '更多预算';
+  @override
+  String get monthBudget => '本月预算';
+  @override
+  String get budgetRemainingPerDay => '剩余日均';
+  @override
+  String get emptyHome => '当前没有数据，快去添加一笔吧~';
+  @override
+  String recycleHasItems(int count) => '回收站有 $count 项待处理';
+
+  @override
+  String get createTitle => '记一笔';
+  @override
+  String get editTitle => '编辑明细';
+  @override
+  String get duplicateEntry => '复制';
+  @override
+  String get duplicateReady => '已复制，修改后保存即可';
+  @override
+  String get kindExpense => '支出';
+  @override
+  String get kindIncome => '收入';
+  @override
+  String get kindTransfer => '转账';
+  @override
+  String get kindLoan => '借贷';
+  @override
+  String get save => '保存';
+  @override
+  String get groupLabel => '分类';
+  @override
+  String get categoryLabel => '二级分类';
+  @override
+  String get accountLabel => '账户';
+  @override
+  String get fromAccount => '转出账户';
+  @override
+  String get toAccount => '转入账户';
+  @override
+  String get timeLabel => '时间';
+  @override
+  String get remarkHint => '备注（选填）';
+  @override
+  String get keySign => '±';
+  @override
+  String get keyBackspace => '⌫';
+  @override
+  String get hideKeyboard => '收起键盘';
+
+  @override
+  String get detailsTitle => '明细';
+  @override
+  String get expenseShort => '支';
+  @override
+  String get incomeShort => '收';
+  @override
+  String get noDetails => '本月暂无明细';
+  @override
+  String get delete => '删除';
+  @override
+  String get confirmDelete => '确认删除';
+  @override
+  String get deleteFailed => '删除失败';
+  @override
+  String get weekday1 => '周一';
+  @override
+  String get weekday2 => '周二';
+  @override
+  String get weekday3 => '周三';
+  @override
+  String get weekday4 => '周四';
+  @override
+  String get weekday5 => '周五';
+  @override
+  String get weekday6 => '周六';
+  @override
+  String get weekday7 => '周日';
+
+  @override
+  String get msgEnterAmount => '请输入金额';
+  @override
+  String get msgSelectAccount => '请选择账户';
+  @override
+  String get msgSelectTargetAccount => '请选择转入账户';
+  @override
+  String get msgSameAccounts => '转出与转入账户相同';
+  @override
+  String get msgSaveFailed => '保存失败';
+  @override
+  String get msgDeleteFailed => '删除失败';
+  @override
+  String get msgSelectCategory => '请选择分类';
+
+  // ---- 通用表单（WP-13） ----
+  @override
+  String get edit => '编辑';
+  @override
+  String get cancel => '取消';
+  @override
+  String get name => '名称';
+  @override
+  String get nameHint => '输入名称…';
+  @override
+  String get emptyList => '暂无内容';
+  @override
+  String get enterName => '请输入名称';
+
+  // ---- 账户页 ----
+  @override
+  String get netAssets => '净资产';
+  @override
+  String get newAccount => '新建账户';
+
+  @override
+  String get accountReport => '资产报表';
+  @override
+  String get editAccount => '编辑账户';
+  @override
+  String get accountKind => '账户类型';
+  @override
+  String get initialBalance => '初始余额';
+  @override
+  String get creditLimit => '信用额度';
+  @override
+  String get includeInNet => '计入净资产';
+  @override
+  String get balanceByDetails => '余额由明细驱动，编辑时不改余额';
+  @override
+  String get kindCash => '现金';
+  @override
+  String get kindBankCard => '储蓄卡';
+  @override
+  String get kindCreditCard => '信用卡';
+  @override
+  String get kindNetAsset => '净资产账户';
+  @override
+  String get kindInvestment => '投资';
+  @override
+  String get kindStoredValue => '储值卡';
+  @override
+  String get kindVirtual => '虚拟账户';
+  @override
+  String get kindDebt => '借款负债';
+
+  // ---- 分类页 ----
+  @override
+  String get newGroup => '新建一级分类';
+  @override
+  String get newCategory => '新建二级分类';
+  @override
+  String get rename => '改名';
+  @override
+  String get moveUp => '上移';
+  @override
+  String get moveDown => '下移';
+  @override
+  String get typeSystem => '系统';
+
+  // ---- 账本页 ----
+  @override
+  String get newBook => '新建账本';
+  @override
+  String get monthStartDay => '月起算日';
+  @override
+  String get currency => '币种';
+  @override
+  String get addCurrency => '新增币种';
+  @override
+  String get currencyCode => '代码';
+  @override
+  String get currencyDeleteHint => '删除后不可恢复；仍被账本、账户或明细使用时会被拒绝。';
+  @override
+  String get currentBook => '当前';
+  @override
+  String get cannotDeleteCurrent => '当前账本不可删';
+  @override
+  String get rate => '汇率';
+  @override
+  String get editRate => '改汇率';
+
+  // ---- 图表页 ----
+  @override
+  String get chartMonthTab => '月';
+  @override
+  String get chartYearTab => '年';
+  @override
+  String get expenseCategoryRatio => '支出分类占比';
+  @override
+  String get expenseTrend => '支出趋势';
+  @override
+  String get categoryOther => '其它';
+  @override
+  String get noChartData => '暂无数据';
+  @override
+  String get prevPeriod => '上一区间';
+  @override
+  String get nextPeriod => '下一区间';
+
+  // ---- 回收站（WP-14） ----
+  @override
+  String get recycleTitle => '回收站';
+  @override
+  String get recycleDetails => '明细';
+  @override
+  String get recycleAccounts => '账户';
+  @override
+  String get recycleCategories => '分类';
+  @override
+  String get recycleBooks => '账本';
+  @override
+  String get recycleBudgets => '预算';
+  @override
+  String get recycleCycles => '周期账单';
+  @override
+  String get restore => '恢复';
+  @override
+  String get purge => '彻底删除';
+  @override
+  String get confirmPurge => '确认彻底删除';
+  @override
+  String get emptyRecycle => '回收站为空';
+
+  // ---- 预算页（WP-14） ----
+  @override
+  String get budgetsTitle => '预算';
+  @override
+  String get newBudget => '新建预算';
+  @override
+  String get editBudget => '编辑预算';
+  @override
+  String get budgetTotal => '总预算';
+  @override
+  String get budgetSpent => '已花';
+  @override
+  String get budgetRemaining => '剩余';
+  @override
+  String get noTotalBudgetHint => '未设置总预算，按分类预算展示，不合并总额';
+  @override
+  String get budgetOverspent => '超支';
+  @override
+  String get budgetBind => '绑定';
+  @override
+  String get budgetGroupLabel => '预算组';
+  @override
+  String get budgetLimit => '限额';
+  @override
+  String get noBudget => '本月暂无预算';
+
+  // ---- 周期账单页（WP-14） ----
+  @override
+  String get cyclesTitle => '周期账单';
+  @override
+  String get newCycle => '新建周期账单';
+  @override
+  String get editCycle => '编辑周期账单';
+  @override
+  String get cyclePeriod => '周期';
+  @override
+  String get cycleName => '名称';
+  @override
+  String get cycleAmount => '每期金额';
+  @override
+  String get nextRun => '下次执行';
+  @override
+  String get firstRun => '首次执行';
+  @override
+  String get enabledLabel => '启用';
+  @override
+  String get pausedLabel => '已暂停';
+  @override
+  String get importedHistory => '导入历史，需重建';
+  @override
+  String get cycleGenerated => '本次生成账单数';
+  @override
+  String get periodDay => '每天';
+  @override
+  String get periodWeek => '每周';
+  @override
+  String get periodMonth => '每月';
+  @override
+  String get periodQuarter => '每季';
+  @override
+  String get periodYear => '每年';
+  @override
+  String get periodCustom => '自定义';
+  @override
+  String get cycleCustomDays => '间隔天数';
+  @override
+  String get cycleWorkday => '工作日';
+  @override
+  String get workdayNone => '不限制';
+  @override
+  String get workdayWeekday => '周一至周五';
+  @override
+  String get workdayLegal => '法定工作日';
+  @override
+  String get workdayUnavailable => '法定节假日数据不可用，请联网后重试';
+  @override
+  String get cycleEndMode => '结束条件';
+  @override
+  String get endNever => '永不结束';
+  @override
+  String get cycleEndsOn => '到指定日期';
+  @override
+  String get endCount => '按执行次数';
+  @override
+  String get cycleEndDate => '结束日期';
+  @override
+  String get cycleExecuteCount => '执行次数';
+  @override
+  String get cycleScheduleResetHint => '修改周期/首次执行/结束条件会重置未来进度';
+  @override
+  String get cycleWorkdaySkipped => '法定节假日数据不可用，已跳过工作日周期';
+  @override
+  String get cycleError => '执行失败';
+  @override
+  String get newInstallment => '新建分期';
+  @override
+  String get installmentTotal => '分期总额';
+  @override
+  String get installmentPeriods => '分期期数';
+  @override
+  String get batchMerge => '合并';
+  @override
+  String get batchCopy => '复制';
+  @override
+  String get batchSplit => '拆分';
+  @override
+  String get batchChangeDate => '改日期';
+  @override
+  String get copyToBook => '复制到其他账本';
+  @override
+  String get moveToBook => '迁移到其他账本';
+  @override
+  String moveToBookHint(String name) =>
+      '迁移会把这些明细从当前账本移到「$name」，原账本不再保留。账户/分类/标签按同名映射，缺失或重名会整单拒绝。';
+  @override
+  String get noOtherBook => '没有其他账本可接收';
+  @override
+  String splitPartAmount(int index) => '第 $index 片金额';
+  @override
+  String get batchMergeHint => '仅支持同账户、同币种、同类型的支出/收入，合计金额不变';
+  @override
+  String get linkDeleteHint => '删除关联后，组内明细会保留并变为未关联';
+  @override
+  String get removeFromLink => '从关联移出';
+  @override
+  String get accountExtra => '账户扩展信息';
+  @override
+  String get accountCardNum => '卡号';
+  @override
+  String get sharedLimitGroup => '共享额度组';
+  @override
+  String get sharedLimits => '共享额度';
+  @override
+  String sharedLimitCount(int count) => '$count 个账户共用';
+  @override
+  String get maxLimit => '最大额度';
+  @override
+  String get accountSort => '排序';
+  @override
+  String get accountExpireDate => '卡有效期';
+  @override
+  String get billingDayModeThis => '账单日当天归本期';
+  @override
+  String get billingDayModeNext => '账单日当天归下期';
+  @override
+  String get annualFeeTypeAmount => '累计金额免';
+  @override
+  String get annualFeeTypeMonths => '交易月数免';
+  @override
+  String get annualFeeProgress => '达标进度';
+  @override
+  String get undoReconcile => '撤销对账';
+  @override
+  String get undoReconcileDone => '已撤销最近一次对账';
+  @override
+  String creditBillToday(String name) => '$name · 今天是账单日';
+  @override
+  String creditRepayToday(String name) => '$name · 今天还款';
+  @override
+  String creditRepaySoon(String name, int days) => '$name · $days 天后还款';
+  @override
+  String get sharePhoto => '分享照片';
+  @override
+  String get cropPhoto => '裁剪';
+  @override
+  String reminderRepayText(String name) => '$name 今天还款';
+  @override
+  String reminderExpiryText(String name) => '$name 即将到期';
+  @override
+  String get remindRepay => '信用卡还款日提醒';
+  @override
+  String get remindExpiry => '卡有效期提醒';
+  @override
+  String get exportXlsxTitle => '导出 XLSX 六表';
+  @override
+  String get exportXlsxHint => '支出 / 收入 / 转账 / 借贷 / 应付 / 应收，按 Excel 打开';
+  @override
+  String get helpTitle => '帮助';
+  @override
+  String get helpIntro => 'R星记账把数据保存在本机 SQLite，离线也能完整记账。';
+  @override
+  String get helpDataTitle => '数据保存在哪里';
+  @override
+  String get helpDataBody => '所有账本、明细和照片都在应用私有目录；卸载应用会一并删除，卸载前请先备份。';
+  @override
+  String get helpBackupTitle => '备份与恢复';
+  @override
+  String get helpBackupBody => '在「备份」页生成 .rstar 包（可选密码）；恢复会整库替换当前数据，并先做安全副本。';
+  @override
+  String get helpImportTitle => '导入与导出';
+  @override
+  String get helpImportBody =>
+      'CSV 支持本应用 14 列模板；XLSX 导出六张表。微信/支付宝账单需先整理列映射，当前不做自动识别。';
+  @override
+  String get createDefaultsTitle => '记账默认项';
+  @override
+  String get createResetAmount => '「再记一笔」时清空金额';
+  @override
+  String get commonRemarks => '常用备注';
+  @override
+  String get commonRemarksHint => '这些备注会与最近备注一起出现在备注弹层中。';
+  @override
+  String get addRemark => '添加备注';
+  @override
+  String get defaultKind => '默认账单类型';
+  @override
+  String get defaultAccount => '默认账户';
+  @override
+  String get autoFirstAccount => '自动选择第一个账户';
+  @override
+  String get deleteGeneratedDetails => '连同已生成账单删除';
+  @override
+  String get executeNow => '提前执行';
+  @override
+  String get retryCycle => '重试';
+
+  // ---- 报销页（WP-14） ----
+  @override
+  String get reimburseTitle => '报销';
+  @override
+  String get bxPending => '待报销';
+  @override
+  String get bxDone => '已报销';
+  @override
+  String get bxNone => '未标记';
+  @override
+  String get bxTotal => '待报销合计';
+  @override
+  String get noReimburse => '暂无待报销';
+  @override
+  String get bxToggle => '切换报销状态';
+
+  // ---- 币种选择（WP-14 记账页） ----
+  @override
+  String get currencyLabel => '币种';
+  @override
+  String get baseCurrencyHint => '基准币，按汇率换算';
+  @override
+  String get convertedHint => '换算';
+
+  // ---- 记一笔重做（WP-18） ----
+  @override
+  String get keyAgain => '再记';
+  @override
+  String get payAccount => '付款账户';
+  @override
+  String get receiveAccount => '收款账户';
+  @override
+  String get unselected => '未选择';
+  @override
+  String get noMember => '无成员';
+  @override
+  String get noTag => '无标签';
+  @override
+  String get noShop => '无商家';
+  @override
+  String get noDiscount => '无优惠';
+  @override
+  String get discountLabel => '优惠';
+  @override
+  String get noRefund => '无退款';
+  @override
+  String get refundLabel => '退款';
+  @override
+  String get paid => '已付款';
+  @override
+  String get unpaid => '未付款';
+  @override
+  String get received => '已收款';
+  @override
+  String get notReceived => '未收款';
+  @override
+  String get bxNot => '非报销';
+  @override
+  String get includeInBudgetLabel => '计入收支和预算';
+  @override
+  String get excludeFromBudget => '不计入收支和预算';
+  @override
+  String get noFee => '无手续费/补贴';
+  @override
+  String get feeLabel => '手续费';
+  @override
+  String get dueDate => '还款日';
+  @override
+  String get billingDay => '账单日';
+  @override
+  String get repayDayTypeLabel => '还款日方式';
+  @override
+  String get repayFixedDay => '固定日';
+  @override
+  String get repayDelayed => '账单日后延';
+  @override
+  String get hideWhenZero => '余额为零时隐藏';
+  @override
+  String get showZeroBalanceAccounts => '显示零余额账户';
+  @override
+  String get hideZeroBalanceAccounts => '隐藏零余额账户';
+  @override
+  String get accountActions => '账户操作';
+  @override
+  String get accountChecked => '已核对';
+  @override
+  String get accountReconcile => '对账';
+  @override
+  String get accountMarkChecked => '标记已核对';
+  @override
+  String get accountMarkUnchecked => '取消核对标记';
+  @override
+  String get reconcileActualBalance => '实际余额';
+  @override
+  String get reconcileDone => '已对账';
+  @override
+  String get reconcileDiff => '差额';
+  @override
+  String get annualFee => '年费';
+  @override
+  String get annualFeeTypeFixed => '固定年费';
+  @override
+  String get annualFeeTypeCount => '刷次数免年费';
+  @override
+  String get annualFeeAmount => '年费金额';
+  @override
+  String get annualFeeCount => '免年费次数';
+  @override
+  String get annualFeeDelete => '删除年费规则';
+  @override
+  String get remarkTitle => '备注';
+  @override
+  String get remarkEllipsis => '备注…';
+  @override
+  String get addPhoto => '添加账单图片';
+  @override
+  String get singleAccount => '单选';
+  @override
+  String get comboAccount => '组合';
+  @override
+  String get calculatorTitle => '计算器';
+  @override
+  String get calculatorApply => '填入金额';
+  @override
+  String get calculatorDivideByZero => '除数不能为 0';
+  @override
+  String get recentRemarkTitle => '常用备注';
+  @override
+  String get noRecentRemark => '暂无常用备注';
+  @override
+  String get templates => '模板';
+  @override
+  String get tagPickerTitle => '标签';
+  @override
+  String get manageTagsShops => '标签与商家';
+  @override
+  String get tagColor => '标签颜色';
+  @override
+  String get shopAddress => '商家地址';
+  @override
+  String get addTag => '新建标签';
+  @override
+  String get addShop => '新建商家';
+  @override
+  String get manageGroups => '分组管理';
+  @override
+  String get addGroup => '新建分组';
+  @override
+  String get groupName => '分组名';
+  @override
+  String get ungrouped => '未分组';
+  @override
+  String get memberPickerTitle => '成员';
+  @override
+  String get manageMembers => '成员管理';
+  @override
+  String get addMember => '新建成员';
+  @override
+  String get defaultMember => '默认成员（自己）';
+  @override
+  String get changeAvatar => '更换头像';
+  @override
+  String get removeAvatar => '移除头像';
+  @override
+  String get memberSplitTitle => '成员分摊';
+  @override
+  String get splitEvenly => '平均分摊';
+  @override
+  String get splitShareTotal => '分摊合计';
+  @override
+  String get msgSplitSumMismatch => '分摊合计需等于账单金额';
+  @override
+  String get msgSelectMemberShare => '至少选择一名分摊成员';
+  @override
+  String get comboAccountTitle => '组合账户';
+  @override
+  String get comboDeleteHint => '整组记账及其各分账户明细将一起删除，确定继续吗？';
+  @override
+  String get msgComboAtLeastTwo => '组合账户至少选择两个账户';
+  @override
+  String get msgComboSumMismatch => '各账户金额合计需等于账单金额';
+  @override
+  String get msgComboNoMemberSplit => '组合账户不支持成员分摊';
+  @override
+  String get saveAsTemplate => '存为模板';
+  @override
+  String get templateName => '模板名称';
+  @override
+  String get msgTemplateSaved => '模板已保存';
+  @override
+  String get msgTemplateNameRequired => '请输入模板名称';
+  @override
+  String get msgNoTemplates => '暂无模板';
+  @override
+  String get refundTitle => '退款';
+  @override
+  String get addRefund => '新增退款';
+  @override
+  String get refundedTotal => '已退款';
+  @override
+  String get refundable => '可退';
+  @override
+  String get refundAmount => '退款金额';
+  @override
+  String get refundExceeds => '退款金额超过可退金额';
+  @override
+  String get refundDifference => '退款差额';
+  @override
+  String get refundDifferenceHint => '换货补差等，可留空';
+  @override
+  String get refundDifferenceInvalid => '退款差额格式不正确';
+  @override
+  String get refundAccount => '退款账户';
+  @override
+  String get shopPickerTitle => '商家';
+  @override
+  String get myBooks => '账本';
+  @override
+  String get msgSelectCounterparty => '请选择对方账户';
+  @override
+  String get msgNoAccount => '还没有账户';
+  @override
+  String get msgLocationDisabled => '请开启定位服务';
+  @override
+  String get msgLocationDenied => '未获得定位权限';
+  @override
+  String get msgNoTemplate => '模板功能待接入';
+
+  // ---- 账户 Tab / 报表 Tab 重做（WP-20） ----
+  @override
+  String get emptyAccounts => '还没有账户，点击右上角 + 添加';
+  @override
+  String get totalAssets => '总资产';
+  @override
+  String get totalLiabilities => '总负债';
+  @override
+  String get hideAmount => '隐藏金额';
+  @override
+  String get showAmount => '显示金额';
+  @override
+  String get creditUsed => '已用';
+  @override
+  String get deleteAccount => '删除账户';
+  @override
+  String get msgDeleteAccountConfirm => '删除后可在回收站恢复';
+  @override
+  String get groupCash => '现金';
+  @override
+  String get groupSavings => '储蓄';
+  @override
+  String get groupCredit => '信用';
+  @override
+  String get groupInvestment => '投资';
+  @override
+  String get groupDebt => '借贷';
+  @override
+  String get groupOther => '其他';
+  @override
+  String get dimSubcategory => '小类';
+  @override
+  String get dimCategory => '大类';
+  @override
+  String get dimType => '类别';
+  @override
+  String get totalExpense => '总支出';
+  @override
+  String get totalIncome => '总收入';
+  @override
+  String get noExpenseData => '暂无支出数据';
+  @override
+  String get noIncomeData => '暂无收入数据';
+  @override
+  String get chartTipTap => '所有图表均可点击查看详情';
+  @override
+  String get monthlyExpense => '逐月支出';
+  @override
+  String get monthUnit => '月';
+  @override
+  String moreCount(int count) => '还有 $count 项';
+
+  // ---- 明细列表 + 搜索（WP-19） ----
+  @override
+  String get sortLabel => '排序';
+  @override
+  String get sortByTime => '时间';
+  @override
+  String get sortByAmount => '金额';
+  @override
+  String get selectAll => '全选';
+  @override
+  String get totalLabel => '合计';
+  @override
+  String get deleteRecycleHint => '删除后可在回收站找回';
+  @override
+  String get markRefund => '退款';
+  @override
+  String get markExcludeBudget => '不计入收支';
+  @override
+  String get markCycle => '周期生成';
+  @override
+  String get emptyMonthDetails => '本月还没有记录';
+  @override
+  String get monthPickerTitle => '选择月份';
+  @override
+  String get searchHint => '搜索金额、分类、备注';
+  @override
+  String get searchTip => '可输入金额、类别、标签、商家和备注';
+  @override
+  String get searchTipFilter => '点击右上角漏斗可进行高级筛选';
+  @override
+  String get searchFilterTitle => '高级筛选';
+  @override
+  String get searchNoResult => '没有找到相关记录';
+  @override
+  String get clear => '清空';
+  @override
+  String get amountRange => '金额区间';
+  @override
+  String get minAmount => '最低金额';
+  @override
+  String get maxAmount => '最高金额';
+  @override
+  String get dateRange => '日期区间';
+  @override
+  String get startDate => '起始日期';
+  @override
+  String get endDate => '截止日期';
+  @override
+  String get all => '全部';
+  @override
+  String get dateThisWeek => '本周';
+  @override
+  String get dateThisMonth => '本月';
+  @override
+  String get dateLastMonth => '上月';
+  @override
+  String get dateLast3Months => '近三月';
+  @override
+  String get dateThisYear => '本年';
+  @override
+  String get dateLast7Days => '近7天';
+  @override
+  String get attrHasPhoto => '有图片';
+  @override
+  String get attrHasRefund => '有退款';
+  @override
+  String get attrHasDiscount => '有优惠';
+  @override
+  String get attrExcludeBudget => '不计入收支';
+  @override
+  String get attrReimbursed => '已报销';
+  @override
+  String get filterBook => '账本';
+  @override
+  String get filterCategory => '类别';
+  @override
+  String get filterAccount => '账户';
+  @override
+  String get filterTag => '标签';
+  @override
+  String get filterMember => '角色';
+  @override
+  String get filterShop => '商家';
+  @override
+  String get filterCurrency => '币种';
+  @override
+  String get filterBx => '报销';
+  @override
+  String get reset => '重置';
+  @override
+  String get ok => '确定';
+  @override
+  String selectedSummary(int count) => '已选 $count 笔';
+  @override
+  String searchResultSummary(int count) => '共 $count 笔';
+  @override
+  String photoBadge(int count) => '$count 张图片';
+
+  // ---- 账本 / 分类管理（WP-21b） ----
+  @override
+  String bookDetailCount(int count) => '共 $count 笔明细';
+  @override
+  String bookDetailCountMore(int count) => '共 $count+ 笔明细';
+  @override
+  String get editBook => '编辑账本';
+  @override
+  String get bookCover => '封面';
+  @override
+  String get bookCoverHint => '暂用色块封面，图片封面待接入';
+  @override
+  String get bookIcon => '账本图标';
+  @override
+  String get copyTemplates => '复制模板';
+  @override
+  String get copyTemplatesHint => '从其他账本复制模板到当前账本';
+  @override
+  String templatesCopied(int count) => '已复制 $count 个模板';
+  @override
+  String get currencyLocked => '创建后币种不可修改';
+  @override
+  String get currencyRmbOnly => '当前版本仅支持人民币账本';
+  @override
+  String get currencyNonRmbReadOnly => '该账本使用非人民币币种，当前版本只读：禁止记账/导入/自动记账，数据不会丢失';
+  @override
+  String get deleteBook => '删除账本';
+  @override
+  String get msgDeleteBookConfirm => '删除后账本及其明细一起进入回收站，可在回收站恢复';
+  @override
+  String get msgBookSwitched => '已切换账本';
+  @override
+  String get categoryManage => '类别管理';
+  @override
+  String categoryCount(int count) => '$count 个分类';
+  @override
+  String get msgDeleteGroupWarn => '删除后该分组与其下分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
+  @override
+  String get msgDeleteCategoryWarn => '删除后该分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
+  @override
+  String get categoryIcon => '图标';
+  @override
+  String get categoryColor => '颜色';
+  @override
+  String get editCategory => '编辑分类';
+  @override
+  String get editGroup => '编辑分组';
+  @override
+  String get detailTypeLabel => '收支类型';
+
+  // ---- 预算页视觉重排（WP-21b） ----
+  @override
+  String get budgetBalanceTitle => '预算剩余';
+  @override
+  String get budgetTodayQuota => '今日额度';
+  @override
+  String budgetRemainPercent(String percent) => '剩余 $percent%';
+  @override
+  String get budgetTransfer => '转移';
+  @override
+  String get budgetItemEmpty => '还没有周期预算';
+  @override
+  String get budgetItemPeriodic => '周期预算';
+  @override
+  String get newBudgetGroup => '新建预算分组';
+  @override
+  String get newBudgetItem => '新建周期预算';
+  @override
+  String get editBudgetItem => '编辑周期预算';
+  @override
+  String get budgetUngrouped => '未分组';
+  @override
+  String get budgetTarget => '目标类型';
+  @override
+  String get budgetTargetExpense => '支出预算';
+  @override
+  String get budgetTargetIncome => '收入目标';
+  @override
+  String get budgetTargetBalance => '结余目标';
+  @override
+  String get budgetName => '预算名称';
+  @override
+  String get budgetItemNameRequired => '请填写预算名称';
+  @override
+  String get budgetAmount => '预算金额';
+  @override
+  String get budgetAmountRequired => '请填写有效金额';
+  @override
+  String get budgetUsed => '已用';
+  @override
+  String get budgetCarry => '结转';
+  @override
+  String get budgetCarryOver => '自动结转';
+  @override
+  String get budgetCarryOverHint => '仅支出预算；剩余/超支结转到下一期';
+  @override
+  String get budgetShowHome => '首页显示';
+  @override
+  String get budgetGroup => '所属分组';
+  @override
+  String get budgetScope => '关联范围';
+  @override
+  String get budgetScopeAll => '全部';
+  @override
+  String get budgetScopeGroup => '一级分类';
+  @override
+  String get budgetScopeCategory => '二级分类';
+  @override
+  String get budgetScopeAccount => '账户';
+  @override
+  String get budgetScopeMember => '成员';
+  @override
+  String get budgetScopeShop => '商家';
+  @override
+  String get budgetScopeTag => '标签';
+  @override
+  String get budgetPeriodMonth => '月';
+  @override
+  String get budgetPeriodYear => '年';
+  @override
+  String get budgetPeriodWeek => '周';
+  @override
+  String get budgetPeriodDay => '日';
+  @override
+  String get budgetPeriodCustom => '自定义';
+  @override
+  String get budgetCustomDays => '自定义天数';
+  @override
+  String get budgetTransferFrom => '转出预算';
+  @override
+  String get budgetTransferTo => '转入预算';
+  @override
+  String get budgetTransferPick => '请选择不同的转出/转入预算';
+  @override
+  String budgetPeriodName(int period) => switch (period) {
+    1 => '年',
+    2 => '周',
+    3 => '日',
+    4 => '自定义',
+    _ => '月',
+  };
+  @override
+  String get budgetReport => '报表';
+  @override
+  String get budgetDailyAvg => '日均';
+  @override
+  String get msgBudgetTransferSoon => '预算转移待接入';
+
+  // ---- 周期页视觉重排（WP-21b） ----
+  @override
+  String get cycleTypeCycle => '周期';
+  @override
+  String get cycleTypeInstallment => '分期';
+  @override
+  String get cycleTypeFamily => '亲情卡';
+  @override
+  String get newFamilyCycle => '新建亲情卡';
+  @override
+  String get familyTarget => '目标余额';
+  @override
+  String get familyFromAccount => '补差来源账户';
+  @override
+  String get familyHint => '每期只把亲情卡余额补到目标值：低于目标从来源账户转入，高于目标转回来源账户。';
+  @override
+  String get familySameAccount => '亲情卡与来源账户不能相同';
+  @override
+  String get cycleCreateTask => '创建任务';
+  @override
+  String get cycleEmpty => '暂无任务';
+  @override
+  String get msgInstallmentSoon => '分期功能待接入';
+
+  // ---- 报销页视觉重排（WP-21b） ----
+  @override
+  String get bxDoneTotal => '已报销合计';
+  @override
+  String get noDoneReimburse => '暂无已报销记录';
+  @override
+  String get bxMarkDone => '标记已报销';
+  @override
+  String get bxCancel => '取消报销';
+
+  // ---- 回收站视觉重排（WP-21b） ----
+  @override
+  String get recycleHint => '已删除的数据会被存放在回收站中';
+
+  // ---- 设置 + 主题与显示（WP-21a） ----
+  @override
+  String get settingsBooksTitle => '账本管理';
+  @override
+  String get settingsBooksSubtitle => '收支类别、标签等数据管理';
+  @override
+  String get settingsThemeTitle => '主题与显示';
+  @override
+  String get settingsThemeSubtitle => '界面外观、功能显示等选项';
+  @override
+  String get settingsCreateTitle => '记账设置';
+  @override
+  String get settingsCreateSubtitle => '记账选项、报销、币种';
+  @override
+  String get settingsChartTitle => '报表与统计';
+  @override
+  String get settingsChartSubtitle => '报表显示、每月起始日';
+  @override
+  String get settingsNotifyTitle => '通知与提醒';
+  @override
+  String get dailyReminderTitle => '每日记账提醒';
+  @override
+  String get dailyReminderSubtitle => '每天固定时间提醒记账';
+  @override
+  String get reminderTime => '提醒时间';
+  @override
+  String get reminderEnabled => '开启每日提醒';
+  @override
+  String get reminderScheduled => '已设置每天提醒';
+  @override
+  String get reminderCancelled => '已关闭每日提醒';
+  @override
+  String get settingsNotifySubtitle => '记账提醒、还款提醒';
+  @override
+  String get settingsLockTitle => '应用锁';
+  @override
+  String get settingsLockSubtitle => '指纹解锁、手势解锁';
+  @override
+  String get settingsMoreTitle => '扩展功能';
+  @override
+  String get settingsMoreSubtitle => '桌面小组件、URL Scheme';
+  @override
+  String get settingsAboutTitle => '关于';
+  @override
+  String get settingsAboutSubtitle => '应用信息与隐私说明';
+  @override
+  String get aboutVersion => '版本';
+  @override
+  String get aboutVersionName => '版本名';
+  @override
+  String get aboutVersionCode => '构建号';
+  @override
+  String get aboutPackageName => '包名';
+  @override
+  String get aboutVersionLoading => '正在读取版本…';
+  @override
+  String get aboutVersionUnavailable => '版本信息不可用';
+  @override
+  String get aboutPrivacyTitle => '隐私与数据';
+  @override
+  String get aboutPrivacyBody =>
+      '账本数据仅保存在本机应用目录；备份、导入导出与云同步都由你主动触发。'
+      '应用不收集账本内容，也不需要联网即可记账。';
+  @override
+  String get settingsSaveFailed => '保存失败';
+  @override
+  String get settingsNotWired => '暂未接入';
+  @override
+  String get themeSectionAppearance => '主题外观';
+  @override
+  String get themeDynamic => '动态主题';
+  @override
+  String get themeDynamicHint => '跟随系统主题自动切换应用配色';
+  @override
+  String get themeDarkMode => '深色模式';
+  @override
+  String get themeSeed => '主题色';
+  @override
+  String get themeSeedDefault => '默认品牌蓝';
+  @override
+  String get themeModeSystem => '跟随系统';
+  @override
+  String get themeModeLight => '浅色';
+  @override
+  String get themeModeDark => '深色';
+  @override
+  String get themeAmountColor => '收支配色';
+  @override
+  String get themeAmountColorDefault => '支出红色，收入绿色';
+  @override
+  String get themeAmountColorSwap => '支出绿色，收入红色（红涨绿跌）';
+  @override
+  String get themeAmountColorDefaultShort => '默认';
+  @override
+  String get themeAmountColorSwapShort => '红涨绿跌';
+  @override
+  String get themeAmountFont => '金额字体';
+  @override
+  String get themeAmountFontBuiltin => '内置';
+  @override
+  String get themeFontSize => '字体大小';
+  @override
+  String get themeFontSizeSmall => '小';
+  @override
+  String get themeFontSizeStandard => '标准';
+  @override
+  String get themeFontSizeLarge => '大';
+  @override
+  String get themeSectionHomeNav => '首页导航';
+  @override
+  String get themeCustomHome => '自定义首页';
+  @override
+  String get themeNavOrder => '主页导航顺序';
+  @override
+  String get themeBottomNav => '主页底部导航栏';
+  @override
+  String get themeSectionData => '数据展示';
+  @override
+  String get themeDetailStyle => '明细列表样式';
+  @override
+  String get themeDetailStyleHint => '设置明细列表的数据显示样式';
+  @override
+  String get themeDetailStyleCard => '卡片';
+  @override
+  String get themeDetailStyleCompact => '紧凑';
+  @override
+  String get themeHideSystem => '隐藏系统明细';
+
+  // ---- 自动记账（WP-23a） ----
+  @override
+  String get autoTitle => '自动记账';
+  @override
+  String get autoServiceOn => '无障碍服务已开启';
+  @override
+  String get autoServiceOff => '无障碍服务未开启';
+  @override
+  String get autoGoEnable => '去开启';
+  @override
+  String get autoServiceHint =>
+      '在「系统设置 → 无障碍 → 已下载的应用」中找到「R星记账」并开启，'
+      '支付完成后即可自动记账。';
+  @override
+  String get autoAppsTitle => '支持的应用';
+  @override
+  String get autoTargetTitle => '记账设置';
+  @override
+  String get autoBookTitle => '默认账本';
+  @override
+  String get autoAccountTitle => '默认账户';
+  @override
+  String get autoAccountNone => '未设置（按支付页识别）';
+  @override
+  String get autoStatDay => '今日';
+  @override
+  String get autoStatMonth => '本月';
+  @override
+  String get autoStatTotal => '累计';
+  @override
+  String get autoNotifyTitle => '记账后通知';
+  @override
+  String get autoNotifySubtitle => '自动记账成功后发送系统通知';
+  @override
+  String get autoSavedTitle => '已保存的明细';
+  @override
+  String get autoSavedEmpty => '当前暂无自动识别的数据';
+  @override
+  String get autoPrivacyTitle => '隐私说明';
+  @override
+  String get autoPrivacyBody => '自动记账只在本机读取支付页面的文字并写入本机账本，不上传任何数据。';
+  @override
+  String get autoAppAlipay => '支付宝';
+  @override
+  String get autoAppWechat => '微信';
+  @override
+  String get autoAppUnionpay => '云闪付';
+  @override
+  String get autoAppJd => '京东';
+  @override
+  String get autoAppTaobao => '淘宝/天猫';
+  @override
+  String get autoAppMeituan => '美团';
+  @override
+  String get autoAppDouyin => '抖音';
+  @override
+  String get autoAppPdd => '拼多多';
+  @override
+  String get autoAppDcep => '数字人民币';
+  @override
+  String get autoAppMybank => '网商银行';
+  @override
+  String get autoDraftMode => '先存草稿，确认后入账';
+  @override
+  String get autoDraftModeHint => '识别到支付后弹窗确认；关闭则识别即入账';
+  @override
+  String get autoDraftBox => '草稿箱';
+  @override
+  String get autoDraftEmpty => '暂无待确认草稿';
+  @override
+  String get autoDraftConfirm => '保存';
+  @override
+  String get autoDraftDiscard => '删除';
+  @override
+  String get autoDraftConfirmed => '已入账';
+  @override
+  String get autoPreviewPanel => '预览悬浮窗';
+
+  // ---- 备份 / 导入导出（WP-23b） ----
+  @override
+  String get backupLocalTitle => '本地备份';
+  @override
+  String get backupLocalHint => '备份保存在本机，可随时恢复到当前账本';
+  @override
+  String get backupNow => '立即备份';
+  @override
+  String get backupLastAt => '上次备份';
+  @override
+  String get backupNever => '从未备份';
+  @override
+  String get backupListTitle => '备份记录';
+  @override
+  String get backupEmpty => '暂无备份';
+  @override
+  String get backupRestore => '恢复';
+  @override
+  String get backupRestoreConfirm => '恢复将用所选备份覆盖当前数据（会先生成一份恢复前副本）。确定继续？';
+  @override
+  String get backupSaveAs => '另存为';
+  @override
+  String get backupDone => '备份完成';
+  @override
+  String get backupRestoreDone => '已恢复，数据已刷新';
+  @override
+  String get backupFailed => '备份失败';
+  @override
+  String get backupRestoreFailed => '恢复失败';
+  @override
+  String get rstarBackupTitle => '加密备份（.rstar）';
+  @override
+  String get rstarBackupHint => '带口令的 WinZip AES-256 备份；换设备后可整库恢复，照片按代切换';
+  @override
+  String get rstarCreate => '创建加密备份';
+  @override
+  String get rstarEmpty => '暂无加密备份';
+  @override
+  String get rstarPasswordTitle => '设置备份口令';
+  @override
+  String get rstarPasswordHint => '至少 8 个字符；请自行保存，丢失无法找回';
+  @override
+  String get rstarPasswordConfirm => '再次输入口令';
+  @override
+  String get rstarPasswordMismatch => '两次口令不一致';
+  @override
+  String get rstarPasswordTooShort => '口令至少 8 个字符';
+  @override
+  String get rstarPasswordPrompt => '输入备份口令';
+  @override
+  String get rstarBackupDone => '加密备份已创建';
+  @override
+  String get rstarCreateFailed => '创建加密备份失败';
+  @override
+  String get rstarRestoreTitle => '加密备份恢复';
+  @override
+  String get rstarPreviewTitle => '恢复预检';
+  @override
+  String get rstarRestoreConfirm => '整库替换：当前账本与照片代都会被包内内容替换，先创建安全副本。确定继续？';
+  @override
+  String get rstarRestoreDone => '已恢复加密备份，数据已刷新';
+  @override
+  String get rstarRestoreFailed => '加密备份恢复失败';
+  @override
+  String get rstarPreviewDetails => '明细';
+  @override
+  String get rstarPreviewPhotos => '照片';
+  @override
+  String get rstarPreviewTarget => '当前库';
+  @override
+  String get rstarPreviewWarnings => '提示';
+  @override
+  String get xxjzImportTitle => '从小星记账移植数据';
+  @override
+  String get xxjzImportHint =>
+      '选择小星导出的 .lch 备份文件，先预览来源账本再确认。旧版导出包可直接留空口令（兼容模式）；若你另设过口令，请填写。口令只用于本次解密，不保存、不上传。';
+  @override
+  String get xxjzPickFile => '选择 .lch 文件';
+  @override
+  String get xxjzPasswordTitle => '导出文件口令';
+  @override
+  String get xxjzPasswordHint => '留空即可导入旧版导出包；仅本次解密使用，不会保存。';
+  @override
+  String get xxjzCheck => '预检';
+  @override
+  String get xxjzPreviewTitle => '确认导入';
+  @override
+  String get xxjzBooksLabel => '来源账本';
+  @override
+  String get xxjzActiveBook => '导入后活动账本';
+  @override
+  String get xxjzActiveBookHint => '只切换导入后的默认账本，不裁剪其它来源账本。';
+  @override
+  String get xxjzTargetReplace => '当前账本与明细将被整库替换（不合并）；替换前自动保留安全副本。';
+  @override
+  String get xxjzTargetEmpty => '当前没有账本数据：确认后按首次安装写入。';
+  @override
+  String get xxjzBlocked => '无法导入';
+  @override
+  String get xxjzWarnings => '注意';
+  @override
+  String get xxjzConfirm => '确认导入并替换';
+  @override
+  String get xxjzDone => '导入完成';
+  @override
+  String xxjzDoneDetail(int details, int books) =>
+      '已导入 $details 条明细、$books 个账本。';
+  @override
+  String get xxjzFailed => '导入失败';
+  @override
+  String get xxjzImportAction => '导入';
+  @override
+  String get xxjzCloudTitle => '从小星记账云端移植';
+  @override
+  String get xxjzCloudHint =>
+      '登录阿里云盘后，可从旧「小星记账备份」目录下载 .lch 导出包并导入。旧目录只读，不会删除或改写云端文件。';
+  @override
+  String get xxjzCloudEmpty => '旧目录没有找到可导入的 .lch 文件';
+  @override
+  String get xxjzDownloading => '正在下载…';
+  @override
+  String get xxjzDownloadFailed => '下载失败';
+  @override
+  String get xxjzSourceLabel => '来源';
+  @override
+  String get pickFileFailed => '读取所选文件失败';
+  @override
+  String get xxjzNoPhotos => '小星 .lch 只含账本数据库；旧版图片备份暂不支持导入，R星现有照片会保留。';
+  @override
+  String get backupAutoTitle => '自动备份';
+  @override
+  String get backupAutoHint => '打开应用时若已到期，会在后台自动备份';
+  @override
+  String get backupFreqDaily => '每天';
+  @override
+  String get backupFreqEvery3Days => '每 3 天';
+  @override
+  String get backupFreqWeekly => '每周';
+  @override
+  String get backupKeep => '保留份数';
+  @override
+  String get backupCloudTitle => '阿里云盘';
+  @override
+  String get backupCloudNotConnected => '未连接';
+  @override
+  String get backupCloudConnect => '连接阿里云盘';
+  @override
+  String get backupCloudUploadNow => '上传到云盘';
+  @override
+  String get backupCloudRestore => '从云端恢复';
+  @override
+  String get backupCloudList => '云端备份';
+  @override
+  String get backupCloudEmpty => '云端暂无备份';
+  @override
+  String get backupCloudDisconnect => '断开连接';
+  @override
+  String get backupCloudAuto => '自动上传';
+  @override
+  String get backupCloudClientId => 'client_id';
+  @override
+  String get backupCloudClientIdRequired => '请先填写 client_id';
+  @override
+  String get backupCloudClientSecret => 'client_secret';
+  @override
+  String get backupCloudSecretOptional => 'secret 可留空（PKCE 授权通常不需要）';
+  @override
+  String get backupCloudBuiltinHint => '应用凭据已内置，点击下方按钮登录阿里云盘完成授权即可';
+  @override
+  String get backupCloudOpenAuth => '打开授权页';
+  @override
+  @override
+  String get backupCloudPasteCode => '粘贴授权码';
+  @override
+  String get backupCloudWaitingAuth => '请在 R星记账 内完成阿里云盘登录授权，完成后会自动返回';
+  @override
+  String get backupCloudAuthTimeout => '授权超时，请重试';
+  @override
+  String get backupCloudCodeHint => '授权完成后浏览器会显示授权码，复制后粘贴到这里';
+  @override
+  String get backupCloudConnected => '已连接';
+  @override
+  String get backupCloudFailed => '云盘操作失败';
+  @override
+  String get backupCloudKeep => '云端保留份数';
+  @override
+  String get exportCsvTitle => '导出 CSV';
+  @override
+  String get exportCsvHint => '导出为 CSV 文件，可保存到手机任意位置';
+  @override
+  String get exportRangeMonth => '本月';
+  @override
+  String get exportRangeYear => '今年';
+  @override
+  String get exportRangeAll => '全部';
+  @override
+  String get importCsvTitle => '导入 CSV';
+  @override
+  String get importCsvHint => '支持本应用导出的 14 列 CSV（可先在电脑上编辑）';
+  @override
+  String importCsvReport(int inserted, int skipped) =>
+      '导入成功 $inserted 笔，跳过 $skipped 行';
+  @override
+  String get importBatches => '最近导入';
+  @override
+  String get undoImport => '撤销导入';
+  @override
+  String get undoImportConfirm => '撤销会删除该批次导入的明细（含其拆分/合并派生行），余额自动重算。';
+  @override
+  String get batchUndone => '已撤销';
+  @override
+  String get importCsvUnsupported => '微信/支付宝账单暂不支持，请先转换为 CSV';
+  @override
+  String get importMappedTitle => '自定义列映射导入';
+  @override
+  String get importMappedHint => '选择任意 CSV，按表头映射列；逐行报告无法导入的行';
+  @override
+  String importIssuesTitle(int count) => '跳过行明细（$count）';
+  @override
+  String importIssueLine(int line, String reason) => '第 $line 行：$reason';
+  @override
+  String get csvColType => '类型';
+  @override
+  String get csvColDate => '日期';
+  @override
+  String get csvColGroup => '大类';
+  @override
+  String get csvColCategory => '小类';
+  @override
+  String get csvColAmount => '金额';
+  @override
+  String get csvColAccount => '账户';
+  @override
+  String get csvColAccount2 => '账户2';
+  @override
+  String get csvColReimburse => '报销';
+  @override
+  String get csvColRemark => '备注';
+  @override
+  String get csvColCurrency => '币种';
+  @override
+  String get csvColShop => '商家';
+  @override
+  String get csvColBaseAmount => '基准金额';
+  @override
+  String get csvColOriginalAmount => '原币金额';
+  @override
+  String get csvColRate => '汇率x1000';
+  @override
+  String get msgMappingRequired => '请选择类型、日期、金额、账户列';
+  @override
+  String get csvColUnused => '未使用';
+  @override
+  String get exportPhotosZip => '导出图片 ZIP';
+  @override
+  String get exportPhotosZipHint => '打包账本照片与 manifest.csv 清单';
+  @override
+  String exportPhotosZipDone(int files) => '已导出 $files 张图片';
+  @override
+  String exportCsvDone(int rows) => '已导出 $rows 笔';
+  @override
+  String get importExportFailed => '操作失败';
+
+  // ---- 通用选择器（UI-02） ----
+  @override
+  String get searchCategoryHint => '搜索分类';
+  @override
+  String get noMatchingCategory => '没有匹配分类';
+  @override
+  String get clearSearch => '清除搜索';
+
+  @override
+  String get autoMasterSwitchTitle => '应用内总开关';
+  @override
+  String get autoMasterSwitchSubtitle => '关闭后不再识别和记录支付';
+  @override
+  String get autoServiceStateTitle => '系统无障碍服务';
+  @override
+  String get autoStatsTitle => '自动入账统计';
+  @override
+  String autoDraftCount(int count) => '$count 条待确认';
+  @override
+  String get autoSaveFailed => '设置未保存，请重试';
+  @override
+  String get autoActionFailed => '操作未完成，请重试';
+  @override
+  String get autoPreviewNeedService => '开启无障碍服务后才能预览';
+
+  @override
+  String get summaryIncome => '收入';
+  @override
+  String get summaryExpense => '支出';
+  @override
+  String get summaryBalance => '结余';
+  @override
+  String get moreActions => '更多';
+  @override
+  String get batchManage => '批量管理';
+  @override
+  String get batchAddTags => '添加标签';
+  @override
+  String get batchSetRemark => '修改备注';
+  @override
+  String get batchLink => '加入关联';
+  @override
+  String get batchCheck => '标记已核对';
+  @override
+  String get linkTitle => '关联';
+  @override
+  String get newLink => '新建关联';
+  @override
+  String get noLinks => '暂无关联';
+  @override
+  String get emptyFilteredDetails => '当前条件下没有记录';
+  @override
+  String get clearConditions => '清除条件';
+  @override
+  String get clearFilters => '清除筛选';
+  @override
+  String get recentSearchTitle => '最近备注';
+  @override
+  String get searchHistoryTitle => '最近搜索';
+  @override
+  String get savedFilters => '常用筛选';
+  @override
+  String get saveFilter => '保存筛选';
+  @override
+  String get filterName => '方案名称';
+  @override
+  String get msgFilterNameEmpty => '请输入方案名称';
+  @override
+  String get msgFilterEmpty => '请先设置筛选条件';
+  @override
+  String get filterSaved => '筛选方案已保存';
+  @override
+  String get msgDeleteFilterConfirm => '删除该筛选方案？';
+  @override
+  String get moreConditions => '更多条件';
+  @override
+  String get amountRangeInvalid => '最低金额不能高于最高金额';
+  @override
+  String applyFilterCount(int count) => '查看 $count 笔';
+  @override
+  String get calendarTitle => '日历';
+  @override
+  String get calendarNoDetails => '当天没有记录';
+  @override
+  String get calendarHeatmapHint => '颜色越深支出越多';
+  @override
+  String get calendarBackToToday => '回到今天';
+  @override
+  String weekdayShort(int index) =>
+      const <String>['一', '二', '三', '四', '五', '六', '日'][index.clamp(0, 6)];
+
+  @override
+  String get homeRecent => '最近记录';
+  @override
+  String get homeAllDetails => '全部明细';
+  @override
+  String get homeSetBudget => '设置本月预算';
+  @override
+  String get manageBooks => '管理账本';
+  @override
+  String get addBook => '新增账本';
+
+  // ---- 报表（UI-08） ----
+  @override
+  String get reportSelectPeriod => '选择期间';
+  @override
+  String reportMonthOnly(int month) => '$month月';
+  @override
+  String reportPeriodYearTitle(int year) => '$year年';
+  @override
+  String reportPeriodMonthTitle(int year, int month) => '$year年$month月';
+  @override
+  String get reportCompareWithPrev => '较上期';
+  @override
+  String get reportNoPrevExpense => '上期无支出';
+  @override
+  String get reportSameAsPrev => '与上期持平';
+  @override
+  String get reportExpenseBreakdown => '支出构成';
+  @override
+  String get reportIncomeBreakdown => '收入构成';
+  @override
+  String get dimTag => '标签';
+  @override
+  String get dimMember => '角色';
+  @override
+  String get dimAccount => '账户';
+  @override
+  String get dimShop => '商家';
+  @override
+  String get reportEmptyCategory => '未设置分类';
+  @override
+  String get reportNoTag => '无标签';
+  @override
+  String get reportEmptyMember => '未设置成员';
+  @override
+  String get reportEmptyAccount => '未设置账户';
+  @override
+  String get reportEmptyShop => '未填写商家';
+  @override
+  String get reportUnknownItem => '已删除或未知项';
+  @override
+  String get reportMultiAttribution => '标签与角色按多归属统计，单笔可计入多个桶';
+  @override
+  String get reportOther => '其他';
+  @override
+  String get reportShowAll => '展开全部';
+  @override
+  String get reportCollapse => '收起';
+  @override
+  String get reportTrendTitle => '逐月趋势';
+  @override
+  String get reportCompareTitle => '收支对比';
+  @override
+  String get reportCompareBooks => '多账本对比';
+  @override
+  String get reportCompareBooksHint => '选择同币种账本，按当前期间分别展示（不跨币种相加）';
+  @override
+  String get reportCompareBooksEmpty => '没有可对比的其他账本';
+  @override
+  String get reportCompareChoose => '选择账本';
+  @override
+  String get reportMonthNoteTitle => '本月小结';
+  @override
+  String get reportMonthNoteHint => '写几句这个月的收支感受…';
+  @override
+  String get reportMonthNoteSaved => '小结已保存';
+  @override
+  String get reportBalanceDiff => '收支差';
+  @override
+  String get reportDailyTitle => '每日支出';
+  @override
+  String get reportDailyEmpty => '本月暂无支出';
+  @override
+  String get reportViewDetails => '查看明细';
+  @override
+  String get reportAssetTitle => '资产构成';
+  @override
+  String get reportAssetTrendEmpty => '暂无可用的资产趋势';
+  @override
+  String get reportAllHidden => '已在自定义报表中隐藏全部卡片';
+  @override
+  String get reportGoSettings => '去设置';
+  @override
+  String get reportNoAccounts => '暂无账户';
+  @override
+  String get reportOpenAccounts => '查看账户';
+
+  // ==== ANCHOR_ZH_V5 （迁移卡在下方追加中文实现；保留本行） ====
+
+  @override
+  String get budgetSpentColumn => '已支出';
+  @override
+  String get budgetDailyAvailable => '日均可用';
+  @override
+  String get budgetOverspentBy => '已超出预算';
+  @override
+  String get budgetSetAction => '设置预算';
+  @override
+  String get budgetCategorySection => '分类预算';
+  @override
+  String get budgetNoCategory => '还没有分类预算';
+  @override
+  String get budgetAddCategory => '添加分类预算';
+  @override
+  String get budgetNoTotalYet => '本月还没有总预算';
+  @override
+  String budgetDaysLeft(int days) => '本期还剩 $days 天';
+  @override
+  String get budgetPeriodLabel => '账期';
+  @override
+  String get notSet => '未设置';
+  @override
+  String get cycleStatusOn => '已启用';
+  @override
+  String get cycleNeedsRebuild => '需重建';
+  @override
+  String get cycleNotScheduled => '未排定';
+  @override
+  String get cycleNoInstallment => '暂不支持分期计划';
+  @override
+  String get bxGoCreate => '去记一笔';
+  @override
+  String get bxViewPending => '查看待报销';
+
+  @override
+  String get pageNotAvailable => '当前版本暂未提供此功能';
+  @override
+  String get backToPrev => '返回';
+  @override
+  String purgeConfirmBody(String name) => '「$name」将被永久删除，且无法恢复。';
+  @override
+  String get backupFreqTitle => '备份频率';
+  @override
+  String get backupLastErrorTitle => '上次备份失败';
+  @override
+  String backupDetailCount(int count) => '$count 笔';
+  @override
+  String get backupFileInvalid => '文件不可用';
+  @override
+  String get cloudLocalTitle => '本地备份状态';
+  @override
+  String get cloudLocalHint => '本地备份与云盘上传彼此独立，一方成功不代表另一方已完成';
+  @override
+  String cloudLocalCount(int count) => '$count 份';
+  @override
+  String get cloudLastUpload => '云端最新备份';
+  @override
+  String get cloudAccountTitle => '云盘账号';
+  @override
+  String cloudDeleteConfirmBody(String name) => '云端备份「$name」将被删除，且无法恢复。';
+  @override
+  String get cloudOpenAuthFailed => '无法打开授权页';
+  @override
+  String get cloudNoLocalBackup => '本机没有可上传的备份';
+  @override
+  String get importSourceTitle => '导入来源';
+  @override
+  String get importSourceLocalCsv => '本应用导出的 CSV 文件';
+  @override
+  String get csvFieldMappingTitle => '字段对应（14 列）';
+  @override
+  String get csvFieldMappingBody =>
+      '类型、日期、大类、小类、金额、账户、账户2、报销、备注、图片、角色、标签、币种、商家';
+  @override
+  String get importResultTitle => '上次导入结果';
+  @override
+  String get importResultFile => '文件';
+  @override
+  String importTotalRows(int count) => '共 $count 行';
+  @override
+  String importImportedRows(int count) => '成功 $count 笔';
+  @override
+  String importSkippedRows(int count) => '跳过 $count 行';
+  @override
+  String get importRowDetailsUnavailable => '目前只统计跳过行数，不提供逐行清单';
+  @override
+  String get exportResultTitle => '上次导出结果';
+  @override
+  String exportSavedFile(String name) => '已保存：$name';
+  @override
+  String get exportCancelled => '已取消保存';
+  @override
+  String get aboutLicenses => '开源许可';
+  @override
+  String get aboutLicensesHint => '查看随应用分发的第三方组件许可';
+  @override
+  String get aboutMaterialIcons => 'Material 图标许可';
+  @override
+  String get aboutMaterialIconsBody =>
+      '本应用使用 Material Icons 图标，按 Apache License 2.0 授权使用。';
+
+  @override
+  String get commonCategories => '常用分类';
+  @override
+  String get commonCategoryCount => '常用分类数量';
+  @override
+  String commonCategoryCountValue(int count) => '$count 个';
+  @override
+  String get allCategories => '全部分类';
+  @override
+  String get counterparty => '对方';
+
+  @override
+  String get settingsSectionLedger => '账本与记账';
+  @override
+  String get settingsSectionReport => '报表';
+  @override
+  String get settingsSectionGeneral => '通用';
+  @override
+  String get settingsReportCustomTitle => '自定义报表';
+  @override
+  String get settingsReportCustomSubtitle => '选择报表卡片与默认视图';
+  @override
+  String get reportCardSummary => '收支摘要';
+  @override
+  String get reportCardBudget => '本月预算';
+  @override
+  String get reportCardExpense => '支出构成';
+  @override
+  String get reportCardTrend => '逐月趋势';
+  @override
+  String get reportCardCompare => '收支对比';
+  @override
+  String get reportCardDaily => '每日支出';
+  @override
+  String get reportCardIncome => '收入构成';
+  @override
+  String get reportPeriodMode => '默认期间';
+  @override
+  String get reportPeriodMonth => '月度';
+  @override
+  String get reportPeriodYear => '年度';
+  @override
+  String get reportTrendMetric => '趋势指标';
+  @override
+  String get reportMetricExpense => '支出';
+  @override
+  String get reportMetricIncome => '收入';
+  @override
+  String get reportMetricBalance => '结余';
+  @override
+  String get reportTrendChart => '趋势图形';
+  @override
+  String get reportChartBar => '柱状';
+  @override
+  String get reportChartLine => '折线';
+  @override
+  String get reportTrendPoints => '趋势范围';
+  @override
+  String get reportMonths6 => '最近 6 个账单月';
+  @override
+  String get reportMonths12 => '最近 12 个账单月';
+  @override
+  String get reportBreakdownView => '构成视图';
+  @override
+  String get reportViewRank => '排行';
+  @override
+  String get reportViewDonut => '占比';
+  @override
+  String get reportPrefSaveFailed => '保存失败，已恢复原设置';
+}
+
+/// 英文文案。
+class RstarStringsEn extends RstarStrings {
+  const RstarStringsEn();
+
+  @override
+  String get appName => 'Rstar';
+  @override
+  String get retry => 'Retry';
+  @override
+  String get refresh => 'Refresh';
+  @override
+  String get loadFailed => 'Load failed';
+  @override
+  String get uncategorized => 'Uncategorized';
+  @override
+  String get comingSoon => 'coming in a later release';
+  @override
+  String get yuan => 'CNY';
+
+  @override
+  String get todayExpense => 'Today expense';
+  @override
+  String get todayIncome => 'Today income';
+  @override
+  String get monthExpense => 'Month expense';
+  @override
+  String get monthIncome => 'Month income';
+  @override
+  String get monthTransfer => 'Month transfer';
+  @override
+  String get recentTitle => 'Recent';
+  @override
+  String get noRecentBill => 'No bills this month';
+  @override
+  String get entryDetails => 'Details';
+  @override
+  String get entryCharts => 'Charts';
+  @override
+  String get entryAccounts => 'Accounts';
+  @override
+  String get entryCategories => 'Categories';
+  @override
+  String get entryBooks => 'Books';
+  @override
+  String get entrySettings => 'Settings';
+  @override
+  String get fabAdd => 'New entry';
+
+  // ---- 应用外壳 / 抽屉（WP-17） ----
+  @override
+  String get tabHome => 'Home';
+  @override
+  String get tabAccount => 'Accounts';
+  @override
+  String get tabReport => 'Report';
+  @override
+  String get openDrawer => 'Open drawer';
+  @override
+  String get selectBook => 'Select book';
+  @override
+  String get globalSearch => 'Search';
+  @override
+  String get drawerAutoBookkeeping => 'Auto bookkeeping';
+  @override
+  String get drawerCycle => 'Recurring bills';
+  @override
+  String get drawerReimburse => 'Reimbursement';
+  @override
+  String get drawerReceivable => 'Receivables';
+  @override
+  String get preReceiveTab => 'Receivable';
+  @override
+  String get prePayTab => 'Payable';
+  @override
+  String get prePendingTotal => 'Pending total';
+  @override
+  String get preEmptyReceive => 'No pending receivables';
+  @override
+  String get preEmptyPay => 'No pending payables';
+  @override
+  String get preConfirmTitle => 'Confirm receivable/payable';
+  @override
+  String get preConfirmAmount => 'Confirm amount';
+  @override
+  String get preConfirmOk => 'Confirm';
+  @override
+  String get msgPreAmountInvalid =>
+      'Amount must be greater than 0 and not exceed the pending amount';
+  @override
+  String get msgPreConfirmFailed => 'Confirmation failed';
+  @override
+  String get batchConfirm => 'Confirm selected';
+  @override
+  String selectedCount(int count) =>
+      count == 1 ? '1 selected' : '$count selected';
+  @override
+  String get msgPreBatchConfirmHint =>
+      'Confirm the selected pending entries in full. Continue?';
+  @override
+  String get drawerSettings => 'Settings';
+  @override
+  String get sectionData => 'Data';
+  @override
+  String get drawerBackup => 'Backup & restore';
+  @override
+  String get drawerImportExport => 'Import & export';
+  @override
+  String get drawerRecycle => 'Recycle bin';
+  @override
+  String get sectionProduct => 'Product';
+  @override
+  String get drawerHelp => 'Help & feedback';
+  @override
+  String get searchTitle => 'Search';
+  @override
+  String get homeSettingsTitle => 'Home settings';
+  @override
+  String get homeSettingsHint =>
+      'Only changes how the home page is displayed, never your entries.';
+  @override
+  String get homeDisplaySection => 'Display';
+  @override
+  String get homeShowBudget => 'Show budget card';
+  @override
+  String get homeRecentDays => 'Recent entry days';
+  @override
+  String get homeCardOrder => 'Card order';
+  @override
+  String get homeQuickEntries => 'Quick entries';
+  @override
+  String get homeQuickEmpty => 'All quick entries are hidden';
+  @override
+  String get close => 'Close';
+  @override
+  String get todayMarker => 'Today';
+  @override
+  String daysTogether(int days) => 'Together for $days days';
+
+  // ---- 首页重做（WP-17） ----
+  @override
+  String get monthBalance => 'Balance this month';
+  @override
+  String get coverHint => 'Tap the cover to open home settings';
+  @override
+  String get backupNotEnabled => 'Auto backup is not enabled';
+  @override
+  String get moreDetails => 'More details';
+  @override
+  String get moreBudgets => 'More budgets';
+  @override
+  String get monthBudget => 'Budget this month';
+  @override
+  String get budgetRemainingPerDay => 'Left per day';
+  @override
+  String get emptyHome => 'No data yet. Add your first entry~';
+  @override
+  String recycleHasItems(int count) => 'Recycle bin has $count item(s)';
+
+  @override
+  String get createTitle => 'New entry';
+  @override
+  String get editTitle => 'Edit detail';
+  @override
+  String get duplicateEntry => 'Duplicate';
+  @override
+  String get duplicateReady => 'Copied — edit and save';
+  @override
+  String get kindExpense => 'Expense';
+  @override
+  String get kindIncome => 'Income';
+  @override
+  String get kindTransfer => 'Transfer';
+  @override
+  String get kindLoan => 'Loan';
+  @override
+  String get save => 'Save';
+  @override
+  String get groupLabel => 'Group';
+  @override
+  String get categoryLabel => 'Category';
+  @override
+  String get accountLabel => 'Account';
+  @override
+  String get fromAccount => 'From account';
+  @override
+  String get toAccount => 'To account';
+  @override
+  String get timeLabel => 'Time';
+  @override
+  String get remarkHint => 'Note (optional)';
+  @override
+  String get keySign => '±';
+  @override
+  String get keyBackspace => '⌫';
+  @override
+  String get hideKeyboard => 'Hide keyboard';
+
+  @override
+  String get detailsTitle => 'Details';
+  @override
+  String get expenseShort => 'Exp';
+  @override
+  String get incomeShort => 'Inc';
+  @override
+  String get noDetails => 'No details this month';
+  @override
+  String get delete => 'Delete';
+  @override
+  String get confirmDelete => 'Confirm delete';
+  @override
+  String get deleteFailed => 'Delete failed';
+  @override
+  String get weekday1 => 'Mon';
+  @override
+  String get weekday2 => 'Tue';
+  @override
+  String get weekday3 => 'Wed';
+  @override
+  String get weekday4 => 'Thu';
+  @override
+  String get weekday5 => 'Fri';
+  @override
+  String get weekday6 => 'Sat';
+  @override
+  String get weekday7 => 'Sun';
+
+  @override
+  String get msgEnterAmount => 'Enter an amount';
+  @override
+  String get msgSelectAccount => 'Select an account';
+  @override
+  String get msgSelectTargetAccount => 'Select the target account';
+  @override
+  String get msgSameAccounts => 'From and to accounts must differ';
+  @override
+  String get msgSaveFailed => 'Save failed';
+  @override
+  String get msgDeleteFailed => 'Delete failed';
+  @override
+  String get msgSelectCategory => 'Select a category';
+
+  // ---- 通用表单（WP-13） ----
+  @override
+  String get edit => 'Edit';
+  @override
+  String get cancel => 'Cancel';
+  @override
+  String get name => 'Name';
+  @override
+  String get nameHint => 'Enter a name…';
+  @override
+  String get emptyList => 'Nothing here yet';
+  @override
+  String get enterName => 'Enter a name';
+
+  // ---- 账户页 ----
+  @override
+  String get netAssets => 'Net assets';
+  @override
+  String get newAccount => 'New account';
+
+  @override
+  String get accountReport => 'Asset report';
+  @override
+  String get editAccount => 'Edit account';
+  @override
+  String get accountKind => 'Account type';
+  @override
+  String get initialBalance => 'Initial balance';
+  @override
+  String get creditLimit => 'Credit limit';
+  @override
+  String get includeInNet => 'Include in net assets';
+  @override
+  String get balanceByDetails =>
+      'Balance is driven by entries; not editable here';
+  @override
+  String get kindCash => 'Cash';
+  @override
+  String get kindBankCard => 'Debit card';
+  @override
+  String get kindCreditCard => 'Credit card';
+  @override
+  String get kindNetAsset => 'Net asset';
+  @override
+  String get kindInvestment => 'Investment';
+  @override
+  String get kindStoredValue => 'Stored-value card';
+  @override
+  String get kindVirtual => 'Virtual';
+  @override
+  String get kindDebt => 'Debt';
+
+  // ---- 分类页 ----
+  @override
+  String get newGroup => 'New group';
+  @override
+  String get newCategory => 'New subcategory';
+  @override
+  String get rename => 'Rename';
+  @override
+  String get moveUp => 'Up';
+  @override
+  String get moveDown => 'Down';
+  @override
+  String get typeSystem => 'System';
+
+  // ---- 账本页 ----
+  @override
+  String get newBook => 'New book';
+  @override
+  String get monthStartDay => 'Month starts on';
+  @override
+  String get currency => 'Currency';
+  @override
+  String get addCurrency => 'Add currency';
+  @override
+  String get currencyCode => 'Code';
+  @override
+  String get currencyDeleteHint =>
+      'This cannot be undone. Currencies used by books, accounts or entries are kept.';
+  @override
+  String get currentBook => 'Current';
+  @override
+  String get cannotDeleteCurrent => 'Cannot delete current book';
+  @override
+  String get rate => 'Rate';
+  @override
+  String get editRate => 'Edit rate';
+
+  // ---- 图表页 ----
+  @override
+  String get chartMonthTab => 'Month';
+  @override
+  String get chartYearTab => 'Year';
+  @override
+  String get expenseCategoryRatio => 'Expense by category';
+  @override
+  String get expenseTrend => 'Expense trend';
+  @override
+  String get categoryOther => 'Others';
+  @override
+  String get noChartData => 'No data';
+  @override
+  String get prevPeriod => 'Previous';
+  @override
+  String get nextPeriod => 'Next';
+
+  // ---- 回收站（WP-14） ----
+  @override
+  String get recycleTitle => 'Recycle bin';
+  @override
+  String get recycleDetails => 'Details';
+  @override
+  String get recycleAccounts => 'Accounts';
+  @override
+  String get recycleCategories => 'Categories';
+  @override
+  String get recycleBooks => 'Books';
+  @override
+  String get recycleBudgets => 'Budgets';
+  @override
+  String get recycleCycles => 'Recurring';
+  @override
+  String get restore => 'Restore';
+  @override
+  String get purge => 'Delete forever';
+  @override
+  String get confirmPurge => 'Confirm delete forever';
+  @override
+  String get emptyRecycle => 'Recycle bin is empty';
+
+  // ---- 预算页（WP-14） ----
+  @override
+  String get budgetsTitle => 'Budgets';
+  @override
+  String get newBudget => 'New budget';
+  @override
+  String get editBudget => 'Edit budget';
+  @override
+  String get budgetTotal => 'Total budget';
+  @override
+  String get budgetSpent => 'Spent';
+  @override
+  String get budgetRemaining => 'Remaining';
+  @override
+  String get noTotalBudgetHint =>
+      'No total budget set; category budgets are shown without a combined total.';
+  @override
+  String get budgetOverspent => 'Over budget';
+  @override
+  String get budgetBind => 'Scope';
+  @override
+  String get budgetGroupLabel => 'Budget group';
+  @override
+  String get budgetLimit => 'Limit';
+  @override
+  String get noBudget => 'No budgets this month';
+
+  // ---- 周期账单页（WP-14） ----
+  @override
+  String get cyclesTitle => 'Recurring bills';
+  @override
+  String get newCycle => 'New recurring bill';
+  @override
+  String get editCycle => 'Edit recurring bill';
+  @override
+  String get cyclePeriod => 'Period';
+  @override
+  String get cycleName => 'Name';
+  @override
+  String get cycleAmount => 'Amount per period';
+  @override
+  String get nextRun => 'Next run';
+  @override
+  String get firstRun => 'First run';
+  @override
+  String get enabledLabel => 'Enabled';
+  @override
+  String get pausedLabel => 'Paused';
+  @override
+  String get importedHistory => 'Imported history, needs rebuild';
+  @override
+  String get cycleGenerated => 'Entries generated';
+  @override
+  String get periodDay => 'Daily';
+  @override
+  String get periodWeek => 'Weekly';
+  @override
+  String get periodMonth => 'Monthly';
+  @override
+  String get periodQuarter => 'Quarterly';
+  @override
+  String get periodYear => 'Yearly';
+  @override
+  String get periodCustom => 'Custom';
+  @override
+  String get cycleCustomDays => 'Interval days';
+  @override
+  String get cycleWorkday => 'Workdays';
+  @override
+  String get workdayNone => 'Any day';
+  @override
+  String get workdayWeekday => 'Mon–Fri';
+  @override
+  String get workdayLegal => 'Statutory workdays';
+  @override
+  String get workdayUnavailable =>
+      'Holiday data unavailable; connect and retry';
+  @override
+  String get cycleEndMode => 'Ends';
+  @override
+  String get endNever => 'Never';
+  @override
+  String get cycleEndsOn => 'On date';
+  @override
+  String get endCount => 'After count';
+  @override
+  String get cycleEndDate => 'End date';
+  @override
+  String get cycleExecuteCount => 'Occurrences';
+  @override
+  String get cycleScheduleResetHint =>
+      'Changing period, first run or end condition resets future progress';
+  @override
+  String get cycleWorkdaySkipped =>
+      'Holiday data unavailable; workday cycles were skipped';
+  @override
+  String get cycleError => 'Run failed';
+  @override
+  String get newInstallment => 'New installment plan';
+  @override
+  String get installmentTotal => 'Total amount';
+  @override
+  String get installmentPeriods => 'Number of periods';
+  @override
+  String get batchMerge => 'Merge';
+  @override
+  String get batchCopy => 'Copy';
+  @override
+  String get batchSplit => 'Split';
+  @override
+  String get batchChangeDate => 'Change date';
+  @override
+  String get copyToBook => 'Copy to another book';
+  @override
+  String get moveToBook => 'Move to another book';
+  @override
+  String moveToBookHint(String name) =>
+      'Moves these entries to "$name"; the current book will no longer keep them. Accounts, categories and tags are matched by name and the whole batch is rejected on missing or duplicate names.';
+  @override
+  String get noOtherBook => 'No other book available';
+  @override
+  String splitPartAmount(int index) => 'Part $index amount';
+  @override
+  String get batchMergeHint =>
+      'Only same account, currency and type expense/income; total stays unchanged';
+  @override
+  String get linkDeleteHint =>
+      'Deleting a link keeps its entries and only removes the grouping';
+  @override
+  String get removeFromLink => 'Remove from link';
+  @override
+  String get accountExtra => 'Account details';
+  @override
+  String get accountCardNum => 'Card number';
+  @override
+  String get sharedLimitGroup => 'Shared limit group';
+  @override
+  String get sharedLimits => 'Shared limits';
+  @override
+  String sharedLimitCount(int count) => 'Shared by $count accounts';
+  @override
+  String get maxLimit => 'Maximum limit';
+  @override
+  String get accountSort => 'Sort order';
+  @override
+  String get accountExpireDate => 'Card expiry';
+  @override
+  String get billingDayModeThis => 'Statement day counts in current period';
+  @override
+  String get billingDayModeNext => 'Statement day counts in next period';
+  @override
+  String get annualFeeTypeAmount => 'Spend amount';
+  @override
+  String get annualFeeTypeMonths => 'Active months';
+  @override
+  String get annualFeeProgress => 'Progress';
+  @override
+  String get undoReconcile => 'Undo reconciliation';
+  @override
+  String get undoReconcileDone => 'The latest reconciliation was undone';
+  @override
+  String creditBillToday(String name) => '$name · statement day today';
+  @override
+  String creditRepayToday(String name) => '$name · repayment due today';
+  @override
+  String creditRepaySoon(String name, int days) =>
+      '$name · repayment in $days days';
+  @override
+  String get sharePhoto => 'Share photo';
+  @override
+  String get cropPhoto => 'Crop';
+  @override
+  String reminderRepayText(String name) => '$name repayment due today';
+  @override
+  String reminderExpiryText(String name) => '$name card is expiring';
+  @override
+  String get remindRepay => 'Credit card repayment reminder';
+  @override
+  String get remindExpiry => 'Card expiry reminder';
+  @override
+  String get exportXlsxTitle => 'Export XLSX workbook';
+  @override
+  String get exportXlsxHint =>
+      'Expense / income / transfer / loan / payable / receivable sheets';
+  @override
+  String get helpTitle => 'Help';
+  @override
+  String get helpIntro =>
+      'Rstar keeps your data in on-device SQLite; bookkeeping works offline.';
+  @override
+  String get helpDataTitle => 'Where data lives';
+  @override
+  String get helpDataBody =>
+      'Books, entries and photos live in the app private folder. Uninstalling removes them, so back up first.';
+  @override
+  String get helpBackupTitle => 'Backup and restore';
+  @override
+  String get helpBackupBody =>
+      'Create an optional password-protected .rstar package in Backup. Restore replaces the whole database and keeps a safety copy first.';
+  @override
+  String get helpImportTitle => 'Import and export';
+  @override
+  String get helpImportBody =>
+      'CSV uses this app 14-column template; XLSX exports six sheets. WeChat/Alipay presets need verified column mapping.';
+  @override
+  String get createDefaultsTitle => 'Entry defaults';
+  @override
+  String get createResetAmount => 'Clear amount on "Save & add another"';
+  @override
+  String get commonRemarks => 'Common remarks';
+  @override
+  String get commonRemarksHint =>
+      'These remarks appear in the remark sheet together with recent ones.';
+  @override
+  String get addRemark => 'Add remark';
+  @override
+  String get defaultKind => 'Default entry type';
+  @override
+  String get defaultAccount => 'Default account';
+  @override
+  String get autoFirstAccount => 'Use the first account automatically';
+  @override
+  String get deleteGeneratedDetails => 'Also delete generated entries';
+  @override
+  String get executeNow => 'Run now';
+  @override
+  String get retryCycle => 'Retry';
+
+  // ---- 报销页（WP-14） ----
+  @override
+  String get reimburseTitle => 'Reimbursement';
+  @override
+  String get bxPending => 'Pending';
+  @override
+  String get bxDone => 'Reimbursed';
+  @override
+  String get bxNone => 'Not marked';
+  @override
+  String get bxTotal => 'Pending total';
+  @override
+  String get noReimburse => 'Nothing pending';
+  @override
+  String get bxToggle => 'Toggle reimbursement state';
+
+  // ---- 币种选择（WP-14 记账页） ----
+  @override
+  String get currencyLabel => 'Currency';
+  @override
+  String get baseCurrencyHint => 'Base currency, converted by rate';
+  @override
+  String get convertedHint => 'Converted';
+
+  // ---- 记一笔重做（WP-18） ----
+  @override
+  String get keyAgain => 'Again';
+  @override
+  String get payAccount => 'Payment account';
+  @override
+  String get receiveAccount => 'Receiving account';
+  @override
+  String get unselected => 'Not selected';
+  @override
+  String get noMember => 'No member';
+  @override
+  String get noTag => 'No tag';
+  @override
+  String get noShop => 'No merchant';
+  @override
+  String get noDiscount => 'No discount';
+  @override
+  String get discountLabel => 'Discount';
+  @override
+  String get noRefund => 'No refund';
+  @override
+  String get refundLabel => 'Refund';
+  @override
+  String get paid => 'Paid';
+  @override
+  String get unpaid => 'Unpaid';
+  @override
+  String get received => 'Received';
+  @override
+  String get notReceived => 'Not received';
+  @override
+  String get bxNot => 'Not reimbursable';
+  @override
+  String get includeInBudgetLabel => 'In budget';
+  @override
+  String get excludeFromBudget => 'Excluded from budget';
+  @override
+  String get noFee => 'No fee/subsidy';
+  @override
+  String get feeLabel => 'Fee';
+  @override
+  String get dueDate => 'Due date';
+  @override
+  String get billingDay => 'Billing day';
+  @override
+  String get repayDayTypeLabel => 'Repayment style';
+  @override
+  String get repayFixedDay => 'Fixed day';
+  @override
+  String get repayDelayed => 'Days after billing';
+  @override
+  String get hideWhenZero => 'Hide when balance is zero';
+  @override
+  String get showZeroBalanceAccounts => 'Show zero-balance accounts';
+  @override
+  String get hideZeroBalanceAccounts => 'Hide zero-balance accounts';
+  @override
+  String get accountActions => 'Account actions';
+  @override
+  String get accountChecked => 'Checked';
+  @override
+  String get accountReconcile => 'Reconcile';
+  @override
+  String get accountMarkChecked => 'Mark checked';
+  @override
+  String get accountMarkUnchecked => 'Unmark checked';
+  @override
+  String get reconcileActualBalance => 'Actual balance';
+  @override
+  String get reconcileDone => 'Reconciled';
+  @override
+  String get reconcileDiff => 'Difference';
+  @override
+  String get annualFee => 'Annual fee';
+  @override
+  String get annualFeeTypeFixed => 'Fixed annual fee';
+  @override
+  String get annualFeeTypeCount => 'Waived after N swipes';
+  @override
+  String get annualFeeAmount => 'Annual fee amount';
+  @override
+  String get annualFeeCount => 'Swipes to waive';
+  @override
+  String get annualFeeDelete => 'Delete annual fee rule';
+  @override
+  String get remarkTitle => 'Note';
+  @override
+  String get remarkEllipsis => 'Note…';
+  @override
+  String get addPhoto => 'Add receipt photo';
+  @override
+  String get singleAccount => 'Single';
+  @override
+  String get comboAccount => 'Combine';
+  @override
+  String get calculatorTitle => 'Calculator';
+  @override
+  String get calculatorApply => 'Use amount';
+  @override
+  String get calculatorDivideByZero => 'Cannot divide by 0';
+  @override
+  String get recentRemarkTitle => 'Recent notes';
+  @override
+  String get noRecentRemark => 'No recent notes';
+  @override
+  String get templates => 'Templates';
+  @override
+  String get tagPickerTitle => 'Tags';
+  @override
+  String get manageTagsShops => 'Tags & merchants';
+  @override
+  String get tagColor => 'Tag color';
+  @override
+  String get shopAddress => 'Merchant address';
+  @override
+  String get addTag => 'New tag';
+  @override
+  String get addShop => 'New merchant';
+  @override
+  String get manageGroups => 'Manage groups';
+  @override
+  String get addGroup => 'New group';
+  @override
+  String get groupName => 'Group name';
+  @override
+  String get ungrouped => 'Ungrouped';
+  @override
+  String get memberPickerTitle => 'Members';
+  @override
+  String get manageMembers => 'Manage members';
+  @override
+  String get addMember => 'New member';
+  @override
+  String get defaultMember => 'Default member (me)';
+  @override
+  String get changeAvatar => 'Change avatar';
+  @override
+  String get removeAvatar => 'Remove avatar';
+  @override
+  String get memberSplitTitle => 'Split between members';
+  @override
+  String get splitEvenly => 'Split evenly';
+  @override
+  String get splitShareTotal => 'Shared total';
+  @override
+  String get msgSplitSumMismatch => 'Shares must add up to the bill amount';
+  @override
+  String get msgSelectMemberShare => 'Select at least one member';
+  @override
+  String get comboAccountTitle => 'Combined accounts';
+  @override
+  String get comboDeleteHint =>
+      'This removes the whole combo entry and all of its account parts. Continue?';
+  @override
+  String get msgComboAtLeastTwo => 'Choose at least two accounts';
+  @override
+  String get msgComboSumMismatch =>
+      'Account amounts must add up to the bill amount';
+  @override
+  String get msgComboNoMemberSplit =>
+      'Combined accounts do not support member splitting';
+  @override
+  String get saveAsTemplate => 'Save as template';
+  @override
+  String get templateName => 'Template name';
+  @override
+  String get msgTemplateSaved => 'Template saved';
+  @override
+  String get msgTemplateNameRequired => 'Enter a template name';
+  @override
+  String get msgNoTemplates => 'No templates yet';
+  @override
+  String get refundTitle => 'Refund';
+  @override
+  String get addRefund => 'Add refund';
+  @override
+  String get refundedTotal => 'Refunded';
+  @override
+  String get refundable => 'Refundable';
+  @override
+  String get refundAmount => 'Refund amount';
+  @override
+  String get refundExceeds => 'Refund exceeds the refundable amount';
+  @override
+  String get refundDifference => 'Refund difference';
+  @override
+  String get refundDifferenceHint => 'Optional, e.g. replacement price gap';
+  @override
+  String get refundDifferenceInvalid => 'Invalid refund difference';
+  @override
+  String get refundAccount => 'Refund account';
+  @override
+  String get shopPickerTitle => 'Merchants';
+  @override
+  String get myBooks => 'Books';
+  @override
+  String get msgSelectCounterparty => 'Select the counterparty account';
+  @override
+  String get msgNoAccount => 'No accounts yet';
+  @override
+  String get msgLocationDisabled => 'Please enable location services';
+  @override
+  String get msgLocationDenied => 'Location permission denied';
+  @override
+  String get msgNoTemplate => 'Templates are not available yet';
+
+  // ---- 账户 Tab / 报表 Tab 重做（WP-20） ----
+  @override
+  String get emptyAccounts =>
+      'No accounts yet. Tap + at the top right to add one';
+  @override
+  String get totalAssets => 'Total assets';
+  @override
+  String get totalLiabilities => 'Total liabilities';
+  @override
+  String get hideAmount => 'Hide amounts';
+  @override
+  String get showAmount => 'Show amounts';
+  @override
+  String get creditUsed => 'Used';
+  @override
+  String get deleteAccount => 'Delete account';
+  @override
+  String get msgDeleteAccountConfirm =>
+      'You can restore it from the recycle bin';
+  @override
+  String get groupCash => 'Cash';
+  @override
+  String get groupSavings => 'Savings';
+  @override
+  String get groupCredit => 'Credit';
+  @override
+  String get groupInvestment => 'Investment';
+  @override
+  String get groupDebt => 'Loans';
+  @override
+  String get groupOther => 'Other';
+  @override
+  String get dimSubcategory => 'Subcategory';
+  @override
+  String get dimCategory => 'Category';
+  @override
+  String get dimType => 'Category';
+  @override
+  String get totalExpense => 'Total expense';
+  @override
+  String get totalIncome => 'Total income';
+  @override
+  String get noExpenseData => 'No expense data';
+  @override
+  String get noIncomeData => 'No income data';
+  @override
+  String get chartTipTap => 'Tap any chart to see details';
+  @override
+  String get monthlyExpense => 'Monthly expense';
+  @override
+  String get monthUnit => '';
+  @override
+  String moreCount(int count) => '$count more';
+
+  // ---- 明细列表 + 搜索（WP-19） ----
+  @override
+  String get sortLabel => 'Sort';
+  @override
+  String get sortByTime => 'Time';
+  @override
+  String get sortByAmount => 'Amount';
+  @override
+  String get selectAll => 'Select all';
+  @override
+  String get totalLabel => 'Total';
+  @override
+  String get deleteRecycleHint =>
+      'Deleted entries can be restored from the recycle bin';
+  @override
+  String get markRefund => 'Refund';
+  @override
+  String get markExcludeBudget => 'Excluded';
+  @override
+  String get markCycle => 'Generated by cycle';
+  @override
+  String get emptyMonthDetails => 'No entries this month yet';
+  @override
+  String get monthPickerTitle => 'Select month';
+  @override
+  String get searchHint => 'Search amount, category or note';
+  @override
+  String get searchTip => 'Search by amount, category, tag, merchant and note';
+  @override
+  String get searchTipFilter =>
+      'Tap the funnel at top right for advanced filters';
+  @override
+  String get searchFilterTitle => 'Advanced filters';
+  @override
+  String get searchNoResult => 'No matching entries';
+  @override
+  String get clear => 'Clear';
+  @override
+  String get amountRange => 'Amount range';
+  @override
+  String get minAmount => 'Min amount';
+  @override
+  String get maxAmount => 'Max amount';
+  @override
+  String get dateRange => 'Date range';
+  @override
+  String get startDate => 'Start date';
+  @override
+  String get endDate => 'End date';
+  @override
+  String get all => 'All';
+  @override
+  String get dateThisWeek => 'This week';
+  @override
+  String get dateThisMonth => 'This month';
+  @override
+  String get dateLastMonth => 'Last month';
+  @override
+  String get dateLast3Months => 'Last 3 months';
+  @override
+  String get dateThisYear => 'This year';
+  @override
+  String get dateLast7Days => 'Last 7 days';
+  @override
+  String get attrHasPhoto => 'Has photos';
+  @override
+  String get attrHasRefund => 'Has refund';
+  @override
+  String get attrHasDiscount => 'Has discount';
+  @override
+  String get attrExcludeBudget => 'Excluded from budget';
+  @override
+  String get attrReimbursed => 'Reimbursed';
+  @override
+  String get filterBook => 'Book';
+  @override
+  String get filterCategory => 'Category';
+  @override
+  String get filterAccount => 'Account';
+  @override
+  String get filterTag => 'Tag';
+  @override
+  String get filterMember => 'Member';
+  @override
+  String get filterShop => 'Merchant';
+  @override
+  String get filterCurrency => 'Currency';
+  @override
+  String get filterBx => 'Reimbursement';
+  @override
+  String get reset => 'Reset';
+  @override
+  String get ok => 'OK';
+  @override
+  String selectedSummary(int count) => '$count selected';
+  @override
+  String searchResultSummary(int count) => '$count entries';
+  @override
+  String photoBadge(int count) => '$count photos';
+
+  // ---- 账本 / 分类管理（WP-21b） ----
+  @override
+  String bookDetailCount(int count) => '$count entries';
+  @override
+  String bookDetailCountMore(int count) => '$count+ entries';
+  @override
+  String get editBook => 'Edit book';
+  @override
+  String get bookCover => 'Cover';
+  @override
+  String get bookCoverHint => 'Color cover for now; image covers coming later';
+  @override
+  String get bookIcon => 'Book icon';
+  @override
+  String get copyTemplates => 'Copy templates';
+  @override
+  String get copyTemplatesHint =>
+      'Copy templates from another book into this one';
+  @override
+  String templatesCopied(int count) =>
+      count == 1 ? 'Copied 1 template' : 'Copied $count templates';
+  @override
+  String get currencyLocked => 'Currency cannot be changed after creation';
+  @override
+  String get currencyRmbOnly =>
+      'Only CNY ledgers are supported in this version';
+  @override
+  String get currencyNonRmbReadOnly =>
+      'This ledger uses a non-CNY currency. It is read-only in this version: new entries, imports and auto-bookkeeping are disabled; existing data is preserved.';
+  @override
+  String get deleteBook => 'Delete book';
+  @override
+  String get msgDeleteBookConfirm =>
+      'The book and its entries move to the recycle bin and can be restored';
+  @override
+  String get msgBookSwitched => 'Book switched';
+  @override
+  String get categoryManage => 'Category management';
+  @override
+  String categoryCount(int count) => '$count categories';
+  @override
+  String get msgDeleteGroupWarn =>
+      'The group and its categories will no longer appear when recording. '
+      'Existing entries are kept and can be restored from the recycle bin';
+  @override
+  String get msgDeleteCategoryWarn =>
+      'The category will no longer appear when recording. '
+      'Existing entries are kept and can be restored from the recycle bin';
+  @override
+  String get categoryIcon => 'Icon';
+  @override
+  String get categoryColor => 'Color';
+  @override
+  String get editCategory => 'Edit category';
+  @override
+  String get editGroup => 'Edit group';
+  @override
+  String get detailTypeLabel => 'Type';
+
+  // ---- 预算页视觉重排（WP-21b） ----
+  @override
+  String get budgetBalanceTitle => 'Budget left';
+  @override
+  String get budgetTodayQuota => "Today's quota";
+  @override
+  String budgetRemainPercent(String percent) => '$percent% left';
+  @override
+  String get budgetTransfer => 'Transfer';
+  @override
+  String get budgetItemEmpty => 'No periodic budgets yet';
+  @override
+  String get budgetItemPeriodic => 'Periodic budgets';
+  @override
+  String get newBudgetGroup => 'New budget group';
+  @override
+  String get newBudgetItem => 'New periodic budget';
+  @override
+  String get editBudgetItem => 'Edit periodic budget';
+  @override
+  String get budgetUngrouped => 'Ungrouped';
+  @override
+  String get budgetTarget => 'Target type';
+  @override
+  String get budgetTargetExpense => 'Expense budget';
+  @override
+  String get budgetTargetIncome => 'Income target';
+  @override
+  String get budgetTargetBalance => 'Balance target';
+  @override
+  String get budgetName => 'Budget name';
+  @override
+  String get budgetItemNameRequired => 'Enter a budget name';
+  @override
+  String get budgetAmount => 'Budget amount';
+  @override
+  String get budgetAmountRequired => 'Enter a valid amount';
+  @override
+  String get budgetUsed => 'Used';
+  @override
+  String get budgetCarry => 'Carry';
+  @override
+  String get budgetCarryOver => 'Carry over';
+  @override
+  String get budgetCarryOverHint =>
+      'Expense budgets only; carry left/overspend';
+  @override
+  String get budgetShowHome => 'Show on home';
+  @override
+  String get budgetGroup => 'Group';
+  @override
+  String get budgetScope => 'Scope';
+  @override
+  String get budgetScopeAll => 'All';
+  @override
+  String get budgetScopeGroup => 'Category group';
+  @override
+  String get budgetScopeCategory => 'Subcategory';
+  @override
+  String get budgetScopeAccount => 'Account';
+  @override
+  String get budgetScopeMember => 'Member';
+  @override
+  String get budgetScopeShop => 'Merchant';
+  @override
+  String get budgetScopeTag => 'Tag';
+  @override
+  String get budgetPeriodMonth => 'Month';
+  @override
+  String get budgetPeriodYear => 'Year';
+  @override
+  String get budgetPeriodWeek => 'Week';
+  @override
+  String get budgetPeriodDay => 'Day';
+  @override
+  String get budgetPeriodCustom => 'Custom';
+  @override
+  String get budgetCustomDays => 'Custom days';
+  @override
+  String get budgetTransferFrom => 'From budget';
+  @override
+  String get budgetTransferTo => 'To budget';
+  @override
+  String get budgetTransferPick => 'Pick two different budgets';
+  @override
+  String budgetPeriodName(int period) => switch (period) {
+    1 => 'Year',
+    2 => 'Week',
+    3 => 'Day',
+    4 => 'Custom',
+    _ => 'Month',
+  };
+  @override
+  String get budgetReport => 'Report';
+  @override
+  String get budgetDailyAvg => 'Daily avg';
+  @override
+  String get msgBudgetTransferSoon => 'Budget transfer is not available yet';
+
+  // ---- 周期页视觉重排（WP-21b） ----
+  @override
+  String get cycleTypeCycle => 'Recurring';
+  @override
+  String get cycleTypeInstallment => 'Installments';
+  @override
+  String get cycleTypeFamily => 'Family';
+  @override
+  String get newFamilyCycle => 'New family card';
+  @override
+  String get familyTarget => 'Target balance';
+  @override
+  String get familyFromAccount => 'Top-up source account';
+  @override
+  String get familyHint =>
+      'Each run brings the family card balance to the target: below target transfers in, above target transfers back.';
+  @override
+  String get familySameAccount =>
+      'Family card and source account must be different';
+  @override
+  String get cycleCreateTask => 'New task';
+  @override
+  String get cycleEmpty => 'No tasks';
+  @override
+  String get msgInstallmentSoon => 'Installments are not available yet';
+
+  // ---- 报销页视觉重排（WP-21b） ----
+  @override
+  String get bxDoneTotal => 'Reimbursed total';
+  @override
+  String get noDoneReimburse => 'Nothing reimbursed yet';
+  @override
+  String get bxMarkDone => 'Mark reimbursed';
+  @override
+  String get bxCancel => 'Cancel';
+
+  // ---- 回收站视觉重排（WP-21b） ----
+  @override
+  String get recycleHint => 'Deleted data is kept in the recycle bin';
+
+  // ---- 设置 + 主题与显示（WP-21a） ----
+  @override
+  String get settingsBooksTitle => 'Books';
+  @override
+  String get settingsBooksSubtitle => 'Categories, tags and data management';
+  @override
+  String get settingsThemeTitle => 'Theme & display';
+  @override
+  String get settingsThemeSubtitle => 'Appearance and display options';
+  @override
+  String get settingsCreateTitle => 'Entry settings';
+  @override
+  String get settingsCreateSubtitle => 'Entry options, reimbursement, currency';
+  @override
+  String get settingsChartTitle => 'Reports & statistics';
+  @override
+  String get settingsChartSubtitle => 'Report display, month start day';
+  @override
+  String get settingsNotifyTitle => 'Notifications';
+  @override
+  String get dailyReminderTitle => 'Daily reminder';
+  @override
+  String get dailyReminderSubtitle => 'Remind me to record at a fixed time';
+  @override
+  String get reminderTime => 'Reminder time';
+  @override
+  String get reminderEnabled => 'Enable daily reminder';
+  @override
+  String get reminderScheduled => 'Daily reminder scheduled';
+  @override
+  String get reminderCancelled => 'Daily reminder disabled';
+  @override
+  String get settingsNotifySubtitle => 'Entry and repayment reminders';
+  @override
+  String get settingsLockTitle => 'App lock';
+  @override
+  String get settingsLockSubtitle => 'Fingerprint and gesture unlock';
+  @override
+  String get settingsMoreTitle => 'Extensions';
+  @override
+  String get settingsMoreSubtitle => 'Widgets, URL Scheme';
+  @override
+  String get settingsAboutTitle => 'About';
+  @override
+  String get settingsAboutSubtitle => 'App info and privacy';
+  @override
+  String get aboutVersion => 'Version';
+  @override
+  String get aboutVersionName => 'Version name';
+  @override
+  String get aboutVersionCode => 'Build number';
+  @override
+  String get aboutPackageName => 'Package';
+  @override
+  String get aboutVersionLoading => 'Reading version…';
+  @override
+  String get aboutVersionUnavailable => 'Version unavailable';
+  @override
+  String get aboutPrivacyTitle => 'Privacy & data';
+  @override
+  String get aboutPrivacyBody =>
+      'Ledger data stays in this app local directory. Backup, import/export '
+      'and cloud sync are always started by you. The app does not collect '
+      'ledger contents and works offline.';
+  @override
+  String get settingsSaveFailed => 'Save failed';
+  @override
+  String get settingsNotWired => 'Not wired yet';
+  @override
+  String get themeSectionAppearance => 'Appearance';
+  @override
+  String get themeDynamic => 'Dynamic theme';
+  @override
+  String get themeDynamicHint => 'Adapt app colors to the system theme';
+  @override
+  String get themeDarkMode => 'Dark mode';
+  @override
+  String get themeSeed => 'Theme color';
+  @override
+  String get themeSeedDefault => 'Default blue';
+  @override
+  String get themeModeSystem => 'System';
+  @override
+  String get themeModeLight => 'Light';
+  @override
+  String get themeModeDark => 'Dark';
+  @override
+  String get themeAmountColor => 'Amount colors';
+  @override
+  String get themeAmountColorDefault => 'Red expense, green income';
+  @override
+  String get themeAmountColorSwap => 'Green expense, red income';
+  @override
+  String get themeAmountColorDefaultShort => 'Default';
+  @override
+  String get themeAmountColorSwapShort => 'Red up, green down';
+  @override
+  String get themeAmountFont => 'Amount font';
+  @override
+  String get themeAmountFontBuiltin => 'Built-in';
+  @override
+  String get themeFontSize => 'Font size';
+  @override
+  String get themeFontSizeSmall => 'Small';
+  @override
+  String get themeFontSizeStandard => 'Standard';
+  @override
+  String get themeFontSizeLarge => 'Large';
+  @override
+  String get themeSectionHomeNav => 'Home navigation';
+  @override
+  String get themeCustomHome => 'Custom home';
+  @override
+  String get themeNavOrder => 'Tab order';
+  @override
+  String get themeBottomNav => 'Bottom navigation bar';
+  @override
+  String get themeSectionData => 'Data display';
+  @override
+  String get themeDetailStyle => 'Detail list style';
+  @override
+  String get themeDetailStyleHint => 'Choose how detail rows look';
+  @override
+  String get themeDetailStyleCard => 'Cards';
+  @override
+  String get themeDetailStyleCompact => 'Compact';
+  @override
+  String get themeHideSystem => 'Hide system entries';
+
+  // ---- Auto bookkeeping (WP-23a) ----
+  @override
+  String get autoTitle => 'Auto bookkeeping';
+  @override
+  String get autoServiceOn => 'Accessibility service is on';
+  @override
+  String get autoServiceOff => 'Accessibility service is off';
+  @override
+  String get autoGoEnable => 'Enable';
+  @override
+  String get autoServiceHint =>
+      'Open Settings → Accessibility → Downloaded apps, find "Rstar" and turn it on. '
+      'Bills are then created automatically after payment.';
+  @override
+  String get autoAppsTitle => 'Supported apps';
+  @override
+  String get autoTargetTitle => 'Bookkeeping defaults';
+  @override
+  String get autoBookTitle => 'Target book';
+  @override
+  String get autoAccountTitle => 'Default account';
+  @override
+  String get autoAccountNone => 'Not set (detected from the payment page)';
+  @override
+  String get autoStatDay => 'Today';
+  @override
+  String get autoStatMonth => 'This month';
+  @override
+  String get autoStatTotal => 'Total';
+  @override
+  String get autoNotifyTitle => 'Notify after saving';
+  @override
+  String get autoNotifySubtitle =>
+      'Send a system notification when a bill is saved';
+  @override
+  String get autoSavedTitle => 'Saved entries';
+  @override
+  String get autoSavedEmpty => 'No auto-detected entries yet';
+  @override
+  String get autoPrivacyTitle => 'Privacy';
+  @override
+  String get autoPrivacyBody =>
+      'Auto bookkeeping reads payment page text on this device and writes to the local '
+      'ledger only. Nothing is uploaded.';
+  @override
+  String get autoAppAlipay => 'Alipay';
+  @override
+  String get autoAppWechat => 'WeChat';
+  @override
+  String get autoAppUnionpay => 'UnionPay';
+  @override
+  String get autoAppJd => 'JD';
+  @override
+  String get autoAppTaobao => 'Taobao/Tmall';
+  @override
+  String get autoAppMeituan => 'Meituan';
+  @override
+  String get autoAppDouyin => 'Douyin';
+  @override
+  String get autoAppPdd => 'Pinduoduo';
+  @override
+  String get autoAppDcep => 'e-CNY';
+  @override
+  String get autoAppMybank => 'MYbank';
+  @override
+  String get autoDraftMode => 'Save as draft first';
+  @override
+  String get autoDraftModeHint =>
+      'Show a confirm panel after a payment is detected; off = save directly';
+  @override
+  String get autoDraftBox => 'Draft box';
+  @override
+  String get autoDraftEmpty => 'No pending drafts';
+  @override
+  String get autoDraftConfirm => 'Save';
+  @override
+  String get autoDraftDiscard => 'Delete';
+  @override
+  String get autoDraftConfirmed => 'Saved to ledger';
+  @override
+  String get autoPreviewPanel => 'Preview floating panel';
+
+  // ---- Backup / import-export (WP-23b) ----
+  @override
+  String get backupLocalTitle => 'Local backup';
+  @override
+  String get backupLocalHint =>
+      'Backups stay on this device and can be restored anytime';
+  @override
+  String get backupNow => 'Back up now';
+  @override
+  String get backupLastAt => 'Last backup';
+  @override
+  String get backupNever => 'Never';
+  @override
+  String get backupListTitle => 'Backup history';
+  @override
+  String get backupEmpty => 'No backups yet';
+  @override
+  String get backupRestore => 'Restore';
+  @override
+  String get backupRestoreConfirm =>
+      'Restoring replaces current data with the selected backup (a pre-restore copy is '
+      'created first). Continue?';
+  @override
+  String get backupSaveAs => 'Save as';
+  @override
+  String get backupDone => 'Backup complete';
+  @override
+  String get backupRestoreDone => 'Restored. Data reloaded';
+  @override
+  String get backupFailed => 'Backup failed';
+  @override
+  String get backupRestoreFailed => 'Restore failed';
+  @override
+  String get rstarBackupTitle => 'Encrypted backup (.rstar)';
+  @override
+  String get rstarBackupHint =>
+      'Password-protected WinZip AES-256 backup; restores the whole ledger and photo '
+      'generation on a new device';
+  @override
+  String get rstarCreate => 'Create encrypted backup';
+  @override
+  String get rstarEmpty => 'No encrypted backups yet';
+  @override
+  String get rstarPasswordTitle => 'Set backup password';
+  @override
+  String get rstarPasswordHint =>
+      'At least 8 characters; keep it safe, it cannot be recovered';
+  @override
+  String get rstarPasswordConfirm => 'Repeat password';
+  @override
+  String get rstarPasswordMismatch => 'Passwords do not match';
+  @override
+  String get rstarPasswordTooShort => 'Password must be at least 8 characters';
+  @override
+  String get rstarPasswordPrompt => 'Enter backup password';
+  @override
+  String get rstarBackupDone => 'Encrypted backup created';
+  @override
+  String get rstarCreateFailed => 'Failed to create encrypted backup';
+  @override
+  String get rstarRestoreTitle => 'Restore encrypted backup';
+  @override
+  String get rstarPreviewTitle => 'Restore preview';
+  @override
+  String get rstarRestoreConfirm =>
+      'Whole-ledger replace: current books and photo generation will be replaced by '
+      'the bundle contents; a safety copy is created first. Continue?';
+  @override
+  String get rstarRestoreDone => 'Encrypted backup restored. Data reloaded';
+  @override
+  String get rstarRestoreFailed => 'Failed to restore encrypted backup';
+  @override
+  String get rstarPreviewDetails => 'Entries';
+  @override
+  String get rstarPreviewPhotos => 'Photos';
+  @override
+  String get rstarPreviewTarget => 'Current library';
+  @override
+  String get rstarPreviewWarnings => 'Notes';
+  @override
+  String get xxjzImportTitle => 'Migrate from Xiaoxing Ledger';
+  @override
+  String get xxjzImportHint =>
+      'Choose a .lch export from Xiaoxing, review the source books, then confirm. Legacy exports work with an empty password (compatibility mode); enter one only if you set your own. It is used for this decryption only and is never stored or uploaded.';
+  @override
+  String get xxjzPickFile => 'Choose .lch file';
+  @override
+  String get xxjzPasswordTitle => 'Export password';
+  @override
+  String get xxjzPasswordHint =>
+      'Leave empty to import a legacy export; used once for decryption and never stored.';
+  @override
+  String get xxjzCheck => 'Check';
+  @override
+  String get xxjzPreviewTitle => 'Confirm import';
+  @override
+  String get xxjzBooksLabel => 'Source books';
+  @override
+  String get xxjzActiveBook => 'Active book after import';
+  @override
+  String get xxjzActiveBookHint =>
+      'Only changes the default book after import; other source books are kept.';
+  @override
+  String get xxjzTargetReplace =>
+      'Current books and entries will be replaced as a whole (no merge). A safety copy is kept first.';
+  @override
+  String get xxjzTargetEmpty =>
+      'No ledger data yet: confirm to write as a first install.';
+  @override
+  String get xxjzBlocked => 'Cannot import';
+  @override
+  String get xxjzWarnings => 'Notes';
+  @override
+  String get xxjzConfirm => 'Import and replace';
+  @override
+  String get xxjzDone => 'Import complete';
+  @override
+  String xxjzDoneDetail(int details, int books) =>
+      'Imported $details entries across $books books.';
+  @override
+  String get xxjzFailed => 'Import failed';
+  @override
+  String get xxjzImportAction => 'Import';
+  @override
+  String get xxjzCloudTitle => 'Migrate from Xiaoxing cloud';
+  @override
+  String get xxjzCloudHint =>
+      'After signing in to Aliyun Drive, download a .lch export from the old "Xiaoxing backup" folder and import it. The old folder stays read-only.';
+  @override
+  String get xxjzCloudEmpty => 'No importable .lch file in the old folder';
+  @override
+  String get xxjzDownloading => 'Downloading…';
+  @override
+  String get xxjzDownloadFailed => 'Download failed';
+  @override
+  String get xxjzSourceLabel => 'Source';
+  @override
+  String get pickFileFailed => 'Could not read the selected file';
+  @override
+  String get xxjzNoPhotos =>
+      'A Xiaoxing .lch contains only the ledger database. Old photo backups are not imported yet; existing Rstar photos are kept.';
+  @override
+  String get backupAutoTitle => 'Auto backup';
+  @override
+  String get backupAutoHint =>
+      'Backs up in the background when due at app launch';
+  @override
+  String get backupFreqDaily => 'Daily';
+  @override
+  String get backupFreqEvery3Days => 'Every 3 days';
+  @override
+  String get backupFreqWeekly => 'Weekly';
+  @override
+  String get backupKeep => 'Keep';
+  @override
+  String get backupCloudTitle => 'Aliyun Drive';
+  @override
+  String get backupCloudNotConnected => 'Not connected';
+  @override
+  String get backupCloudConnect => 'Connect Aliyun Drive';
+  @override
+  String get backupCloudUploadNow => 'Upload to cloud';
+  @override
+  String get backupCloudRestore => 'Restore from cloud';
+  @override
+  String get backupCloudList => 'Cloud backups';
+  @override
+  String get backupCloudEmpty => 'No cloud backups';
+  @override
+  String get backupCloudDisconnect => 'Disconnect';
+  @override
+  String get backupCloudAuto => 'Auto upload';
+  @override
+  String get backupCloudClientId => 'client_id';
+  @override
+  String get backupCloudClientIdRequired => 'Enter client_id first';
+  @override
+  String get backupCloudClientSecret => 'client_secret';
+  @override
+  String get backupCloudSecretOptional =>
+      'secret optional (usually not needed for PKCE)';
+  @override
+  String get backupCloudBuiltinHint =>
+      'App credentials are built in — just sign in to Aliyun Drive to authorize.';
+  @override
+  String get backupCloudOpenAuth => 'Open authorization page';
+  @override
+  @override
+  String get backupCloudPasteCode => 'Paste authorization code';
+  @override
+  String get backupCloudWaitingAuth =>
+      'Sign in to Aliyun Drive in the page that just opened; you will return here automatically';
+  @override
+  String get backupCloudAuthTimeout => 'Authorization timed out, please retry';
+  @override
+  String get backupCloudCodeHint =>
+      'After authorizing, the browser shows a code. Copy and paste it here';
+  @override
+  String get backupCloudConnected => 'Connected';
+  @override
+  String get backupCloudFailed => 'Cloud operation failed';
+  @override
+  String get backupCloudKeep => 'Cloud copies to keep';
+  @override
+  String get exportCsvTitle => 'Export CSV';
+  @override
+  String get exportCsvHint => 'Export a CSV file to any location on your phone';
+  @override
+  String get exportRangeMonth => 'This month';
+  @override
+  String get exportRangeYear => 'This year';
+  @override
+  String get exportRangeAll => 'All';
+  @override
+  String get importCsvTitle => 'Import CSV';
+  @override
+  String get importCsvHint => 'Supports the 14-column CSV exported by this app';
+  @override
+  String importCsvReport(int inserted, int skipped) =>
+      'Imported $inserted entries, skipped $skipped rows';
+  @override
+  String get importBatches => 'Recent imports';
+  @override
+  String get undoImport => 'Undo import';
+  @override
+  String get undoImportConfirm =>
+      'This removes the entries imported in this batch (including split/merged rows) and recalculates balances.';
+  @override
+  String get batchUndone => 'Undone';
+  @override
+  String get importCsvUnsupported =>
+      'WeChat/Alipay statements are not supported yet; please convert to CSV first';
+  @override
+  String get importMappedTitle => 'Import with column mapping';
+  @override
+  String get importMappedHint =>
+      'Pick any CSV and map its headers; rows that fail are reported individually';
+  @override
+  String importIssuesTitle(int count) => 'Skipped rows ($count)';
+  @override
+  String importIssueLine(int line, String reason) => 'Line $line: $reason';
+  @override
+  String get csvColType => 'Type';
+  @override
+  String get csvColDate => 'Date';
+  @override
+  String get csvColGroup => 'Group';
+  @override
+  String get csvColCategory => 'Category';
+  @override
+  String get csvColAmount => 'Amount';
+  @override
+  String get csvColAccount => 'Account';
+  @override
+  String get csvColAccount2 => 'Account 2';
+  @override
+  String get csvColReimburse => 'Reimbursement';
+  @override
+  String get csvColRemark => 'Note';
+  @override
+  String get csvColCurrency => 'Currency';
+  @override
+  String get csvColShop => 'Merchant';
+  @override
+  String get csvColBaseAmount => 'Base amount';
+  @override
+  String get csvColOriginalAmount => 'Original amount';
+  @override
+  String get csvColRate => 'Rate x1000';
+  @override
+  String get msgMappingRequired =>
+      'Choose type, date, amount and account columns';
+  @override
+  String get csvColUnused => 'Not used';
+  @override
+  String get exportPhotosZip => 'Export photo ZIP';
+  @override
+  String get exportPhotosZipHint =>
+      'Package the book photos with a manifest.csv index';
+  @override
+  String exportPhotosZipDone(int files) =>
+      files == 1 ? 'Exported 1 photo' : 'Exported $files photos';
+  @override
+  String exportCsvDone(int rows) => 'Exported $rows entries';
+  @override
+  String get importExportFailed => 'Operation failed';
+
+  // ---- Shared picker (UI-02) ----
+  @override
+  String get searchCategoryHint => 'Search categories';
+  @override
+  String get noMatchingCategory => 'No matching categories';
+  @override
+  String get clearSearch => 'Clear search';
+
+  @override
+  String get autoMasterSwitchTitle => 'In-app switch';
+  @override
+  String get autoMasterSwitchSubtitle =>
+      'When off, payments are no longer detected or recorded';
+  @override
+  String get autoServiceStateTitle => 'System accessibility service';
+  @override
+  String get autoStatsTitle => 'Auto-bookkeeping stats';
+  @override
+  String autoDraftCount(int count) =>
+      count == 1 ? '1 pending draft' : '$count pending drafts';
+  @override
+  String get autoSaveFailed => "Couldn't save settings. Try again.";
+  @override
+  String get autoActionFailed => "Couldn't complete the action. Try again.";
+  @override
+  String get autoPreviewNeedService =>
+      'Turn on the accessibility service to preview';
+
+  @override
+  String get summaryIncome => 'Income';
+  @override
+  String get summaryExpense => 'Expense';
+  @override
+  String get summaryBalance => 'Balance';
+  @override
+  String get moreActions => 'More';
+  @override
+  String get batchManage => 'Select entries';
+  @override
+  String get batchAddTags => 'Add tags';
+  @override
+  String get batchSetRemark => 'Edit note';
+  @override
+  String get batchLink => 'Add to group';
+  @override
+  String get batchCheck => 'Mark checked';
+  @override
+  String get linkTitle => 'Link group';
+  @override
+  String get newLink => 'New link group';
+  @override
+  String get noLinks => 'No link groups';
+  @override
+  String get emptyFilteredDetails => 'No entries match these conditions';
+  @override
+  String get clearConditions => 'Clear conditions';
+  @override
+  String get clearFilters => 'Clear filters';
+  @override
+  String get recentSearchTitle => 'Recent notes';
+  @override
+  String get searchHistoryTitle => 'Recent searches';
+  @override
+  String get savedFilters => 'Saved filters';
+  @override
+  String get saveFilter => 'Save filter';
+  @override
+  String get filterName => 'Filter name';
+  @override
+  String get msgFilterNameEmpty => 'Enter a filter name';
+  @override
+  String get msgFilterEmpty => 'Set at least one filter first';
+  @override
+  String get filterSaved => 'Filter saved';
+  @override
+  String get msgDeleteFilterConfirm => 'Delete this saved filter?';
+  @override
+  String get moreConditions => 'More filters';
+  @override
+  String get amountRangeInvalid => "Min amount can't be higher than max";
+  @override
+  String applyFilterCount(int count) =>
+      count == 1 ? 'View 1 entry' : 'View $count entries';
+  @override
+  String get calendarTitle => 'Calendar';
+  @override
+  String get calendarNoDetails => 'No entries on this day';
+  @override
+  String get calendarHeatmapHint => 'Darker means more spending';
+  @override
+  String get calendarBackToToday => 'Back to today';
+  @override
+  String weekdayShort(int index) =>
+      const <String>['M', 'T', 'W', 'T', 'F', 'S', 'S'][index.clamp(0, 6)];
+
+  @override
+  String get homeRecent => 'Recent entries';
+  @override
+  String get homeAllDetails => 'All entries';
+  @override
+  String get homeSetBudget => 'Set monthly budget';
+  @override
+  String get manageBooks => 'Manage books';
+  @override
+  String get addBook => 'Add book';
+
+  // ---- 报表（UI-08） ----
+  @override
+  String get reportSelectPeriod => 'Select period';
+  @override
+  String reportMonthOnly(int month) => '$month';
+  @override
+  String reportPeriodYearTitle(int year) => '$year';
+  @override
+  String reportPeriodMonthTitle(int year, int month) => '$month/$year';
+  @override
+  String get reportCompareWithPrev => 'vs previous';
+  @override
+  String get reportNoPrevExpense => 'No expense last period';
+  @override
+  String get reportSameAsPrev => 'Same as previous';
+  @override
+  String get reportExpenseBreakdown => 'Expense breakdown';
+  @override
+  String get reportIncomeBreakdown => 'Income breakdown';
+  @override
+  String get dimTag => 'Tag';
+  @override
+  String get dimMember => 'Member';
+  @override
+  String get dimAccount => 'Account';
+  @override
+  String get dimShop => 'Merchant';
+  @override
+  String get reportEmptyCategory => 'No category';
+  @override
+  String get reportNoTag => 'No tag';
+  @override
+  String get reportEmptyMember => 'No member';
+  @override
+  String get reportEmptyAccount => 'No account';
+  @override
+  String get reportEmptyShop => 'No merchant';
+  @override
+  String get reportUnknownItem => 'Deleted or unknown';
+  @override
+  String get reportMultiAttribution =>
+      'Tags and members count per attribution; one entry can appear in several buckets';
+  @override
+  String get reportOther => 'Other';
+  @override
+  String get reportShowAll => 'Show all';
+  @override
+  String get reportCollapse => 'Collapse';
+  @override
+  String get reportTrendTitle => 'Monthly trend';
+  @override
+  String get reportCompareTitle => 'Income vs expense';
+  @override
+  String get reportCompareBooks => 'Compare books';
+  @override
+  String get reportCompareBooksHint =>
+      'Pick books with the same currency; totals are shown separately, never summed across currencies';
+  @override
+  String get reportCompareBooksEmpty => 'No other books to compare';
+  @override
+  String get reportCompareChoose => 'Choose books';
+  @override
+  String get reportMonthNoteTitle => 'Monthly note';
+  @override
+  String get reportMonthNoteHint => 'Write a few lines about this month…';
+  @override
+  String get reportMonthNoteSaved => 'Note saved';
+  @override
+  String get reportBalanceDiff => 'Difference';
+  @override
+  String get reportDailyTitle => 'Daily expense';
+  @override
+  String get reportDailyEmpty => 'No expense this month';
+  @override
+  String get reportViewDetails => 'View details';
+  @override
+  String get reportAssetTitle => 'Asset composition';
+  @override
+  String get reportAssetTrendEmpty => 'No asset trend available';
+  @override
+  String get reportAllHidden => 'All report cards are hidden';
+  @override
+  String get reportGoSettings => 'Open settings';
+  @override
+  String get reportNoAccounts => 'No accounts';
+  @override
+  String get reportOpenAccounts => 'View accounts';
+
+  // ==== ANCHOR_EN_V5 （迁移卡在下方追加英文实现；保留本行） ====
+
+  @override
+  String get budgetSpentColumn => 'Spent';
+  @override
+  String get budgetDailyAvailable => 'Per day';
+  @override
+  String get budgetOverspentBy => 'Over budget by';
+  @override
+  String get budgetSetAction => 'Set budget';
+  @override
+  String get budgetCategorySection => 'Category budgets';
+  @override
+  String get budgetNoCategory => 'No category budgets yet';
+  @override
+  String get budgetAddCategory => 'Add category budget';
+  @override
+  String get budgetNoTotalYet => 'No total budget this month';
+  @override
+  String budgetDaysLeft(int days) => '$days days left';
+  @override
+  String get budgetPeriodLabel => 'Period';
+  @override
+  String get notSet => 'Not set';
+  @override
+  String get cycleStatusOn => 'On';
+  @override
+  String get cycleNeedsRebuild => 'Needs rebuild';
+  @override
+  String get cycleNotScheduled => 'Not scheduled';
+  @override
+  String get cycleNoInstallment => 'Installment plans are not available';
+  @override
+  String get bxGoCreate => 'Add an entry';
+  @override
+  String get bxViewPending => 'View pending';
+
+  @override
+  String get pageNotAvailable =>
+      'This feature is not available in this version';
+  @override
+  String get backToPrev => 'Back';
+  @override
+  String purgeConfirmBody(String name) =>
+      '"$name" will be permanently deleted and cannot be undone.';
+  @override
+  String get backupFreqTitle => 'Backup frequency';
+  @override
+  String get backupLastErrorTitle => 'Last backup failed';
+  @override
+  String backupDetailCount(int count) =>
+      count == 1 ? '1 record' : '$count records';
+  @override
+  String get backupFileInvalid => 'File unavailable';
+  @override
+  String get cloudLocalTitle => 'Local backup status';
+  @override
+  String get cloudLocalHint =>
+      'Local backup and cloud upload are independent; one finishing does not mean the other did';
+  @override
+  String cloudLocalCount(int count) => count == 1 ? '1 file' : '$count files';
+  @override
+  String get cloudLastUpload => 'Latest cloud backup';
+  @override
+  String get cloudAccountTitle => 'Drive account';
+  @override
+  String cloudDeleteConfirmBody(String name) =>
+      'The cloud backup "$name" will be deleted and cannot be undone.';
+  @override
+  String get cloudOpenAuthFailed => 'Unable to open the authorization page';
+  @override
+  String get cloudNoLocalBackup => 'No local backup is available to upload';
+  @override
+  String get importSourceTitle => 'Import source';
+  @override
+  String get importSourceLocalCsv => 'CSV file exported by this app';
+  @override
+  String get csvFieldMappingTitle => 'Field mapping (14 columns)';
+  @override
+  String get csvFieldMappingBody =>
+      'Type, date, group, category, amount, account, account 2, reimbursement, note, image, role, tags, currency, merchant';
+  @override
+  String get importResultTitle => 'Last import result';
+  @override
+  String get importResultFile => 'File';
+  @override
+  String importTotalRows(int count) => '$count rows';
+  @override
+  String importImportedRows(int count) => '$count imported';
+  @override
+  String importSkippedRows(int count) => '$count skipped';
+  @override
+  String get importRowDetailsUnavailable =>
+      'Only the skipped row count is available; per-row details are not';
+  @override
+  String get exportResultTitle => 'Last export result';
+  @override
+  String exportSavedFile(String name) => 'Saved: $name';
+  @override
+  String get exportCancelled => 'Save cancelled';
+  @override
+  String get aboutLicenses => 'Open-source licenses';
+  @override
+  String get aboutLicensesHint =>
+      'Review licenses for bundled third-party components';
+  @override
+  String get aboutMaterialIcons => 'Material icon license';
+  @override
+  String get aboutMaterialIconsBody =>
+      'This app uses Material Icons, licensed under the Apache License, Version 2.0.';
+
+  @override
+  String get commonCategories => 'Common categories';
+  @override
+  String get commonCategoryCount => 'Common category count';
+  @override
+  String commonCategoryCountValue(int count) =>
+      count == 1 ? '1 item' : '$count items';
+  @override
+  String get allCategories => 'All categories';
+  @override
+  String get counterparty => 'Counterparty';
+
+  @override
+  String get settingsSectionLedger => 'Ledgers & entry';
+  @override
+  String get settingsSectionReport => 'Reports';
+  @override
+  String get settingsSectionGeneral => 'General';
+  @override
+  String get settingsReportCustomTitle => 'Custom report';
+  @override
+  String get settingsReportCustomSubtitle =>
+      'Choose report cards and default views';
+  @override
+  String get reportCardSummary => 'Summary';
+  @override
+  String get reportCardBudget => 'Monthly budget';
+  @override
+  String get reportCardExpense => 'Spending breakdown';
+  @override
+  String get reportCardTrend => 'Monthly trend';
+  @override
+  String get reportCardCompare => 'Income vs expense';
+  @override
+  String get reportCardDaily => 'Daily spending';
+  @override
+  String get reportCardIncome => 'Income sources';
+  @override
+  String get reportPeriodMode => 'Default period';
+  @override
+  String get reportPeriodMonth => 'Monthly';
+  @override
+  String get reportPeriodYear => 'Yearly';
+  @override
+  String get reportTrendMetric => 'Trend metric';
+  @override
+  String get reportMetricExpense => 'Expense';
+  @override
+  String get reportMetricIncome => 'Income';
+  @override
+  String get reportMetricBalance => 'Balance';
+  @override
+  String get reportTrendChart => 'Chart type';
+  @override
+  String get reportChartBar => 'Bar';
+  @override
+  String get reportChartLine => 'Line';
+  @override
+  String get reportTrendPoints => 'Trend range';
+  @override
+  String get reportMonths6 => 'Last 6 billing months';
+  @override
+  String get reportMonths12 => 'Last 12 billing months';
+  @override
+  String get reportBreakdownView => 'Breakdown view';
+  @override
+  String get reportViewRank => 'Ranking';
+  @override
+  String get reportViewDonut => 'Share';
+  @override
+  String get reportPrefSaveFailed => 'Save failed; previous settings restored';
+}

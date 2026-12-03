@@ -1,0 +1,336 @@
+{
+  "meta": {
+    "source": "小星记账 4.0.8 (com.cxincx.xxjz) 真机实测 @1080x2400/440dpi",
+    "dpScale": 2.75,
+    "capturedAt": "2026-11-29",
+    "evidenceDir": "build-cache/orig-ui (gitignored)",
+    "specDir": "docs/ui-spec"
+  },
+  "shell": {
+    "tabs": [
+      { "id": "home", "title": "首页" },
+      { "id": "account", "title": "账户" },
+      { "id": "chart", "title": "报表" }
+    ],
+    "drawer": [
+      { "id": "auto", "title": "自动记账", "route": "/auto", "priority": "P1" },
+      { "id": "cycle", "title": "周期记账", "route": "/cycles", "priority": "P1" },
+      { "id": "bx", "title": "报销管理", "route": "/reimburse", "priority": "P1" },
+      { "id": "pre", "title": "应收应付", "route": "/receivable", "priority": "P2" },
+      { "id": "settings", "title": "设置", "route": "/settings", "priority": "P0" },
+      { "group": "数据", "id": "backup", "title": "数据备份与恢复", "route": "/backup", "priority": "P1" },
+      { "group": "数据", "id": "import", "title": "账单导入与导出", "route": "/import", "priority": "P1" },
+      { "group": "数据", "id": "recycle", "title": "回收站", "route": "/recycle", "priority": "P0" },
+      { "group": "产品", "id": "help", "title": "帮助与反馈", "route": "/help", "priority": "P2" }
+    ],
+    "fab": { "label": "记一笔", "route": "/create", "sizeDp": 56 }
+  },
+  "screens": [
+    {
+      "id": "home",
+      "title": "首页",
+      "priority": "P0",
+      "evidence": ["02-home-empty.png", "52-home-dark.png", "01-home.png"],
+      "sections": ["封面卡(本月结余/收入/支出)", "条件提示卡", "今日卡", "流水日分组/空态", "预算卡+更多预算", "快捷入口条"],
+      "bridge": ["home_summary", "day_groups", "list_budgets"],
+      "gaps": ["本月结余字段", "封面配置", "快捷入口配置", "日分组需扩展字段"]
+    },
+    {
+      "id": "create",
+      "title": "记一笔",
+      "priority": "P0",
+      "evidence": ["04-detail-create.png", "05-tab-income", "06-tab-transfer", "07-tab-loan", "53-create-dark.png"],
+      "sections": ["四页签", "分类行", "常用分类4x3", "账户行/双账户", "备注行+相机", "属性chips两行", "自绘键盘+计算器+再记/保存"],
+      "bridge": ["create_expense", "create_income", "create_transfer", "create_loan", "update_detail", "list_category_tree", "list_accounts_full"],
+      "gaps": ["标签/角色/商家", "备注历史", "优惠/退款/手续费", "图片", "草稿", "模板"]
+    },
+    {
+      "id": "type_picker",
+      "title": "分类选择器",
+      "priority": "P0",
+      "evidence": ["08-type-picker.png"],
+      "sections": ["顶栏←标题🔍⊕⚙", "左列一级组(选中竖条)", "右列二级分类(圆标+对勾)"],
+      "bridge": ["list_category_tree"],
+      "gaps": ["常用分类排序标记"]
+    },
+    {
+      "id": "account_picker",
+      "title": "账户选择器",
+      "priority": "P0",
+      "evidence": ["09-account-picker.png"],
+      "sections": ["单选/组合段控", "按类型分组(可折叠+合计)", "账户行(图标/名称/余额)"],
+      "bridge": ["list_accounts_full"],
+      "gaps": ["组合账户"]
+    },
+    {
+      "id": "date_picker",
+      "title": "日期选择",
+      "priority": "P0",
+      "evidence": ["10-chip-date.png"],
+      "sections": ["Material 日历", "文本输入模式切换"],
+      "bridge": [],
+      "gaps": []
+    },
+    {
+      "id": "time_picker",
+      "title": "时间选择",
+      "priority": "P0",
+      "evidence": ["11-chip-time.png"],
+      "sections": ["表盘", "文本模式", "此刻/确定"],
+      "bridge": [],
+      "gaps": []
+    },
+    {
+      "id": "member_picker",
+      "title": "角色选择",
+      "priority": "P1",
+      "evidence": ["12-chip-member.png"],
+      "sections": ["单选/多选", "角色列表(默认标记)", "新增角色"],
+      "bridge": [],
+      "gaps": ["members bridge 全部"]
+    },
+    {
+      "id": "tag_picker",
+      "title": "标签选择",
+      "priority": "P1",
+      "evidence": ["13-chip-tag.png"],
+      "sections": ["单选/多选", "左组右标签", "新增标签"],
+      "bridge": [],
+      "gaps": ["tags bridge 全部"]
+    },
+    {
+      "id": "shop_picker",
+      "title": "商家选择",
+      "priority": "P2",
+      "evidence": ["14-chip-shop.png"],
+      "sections": ["不使用商家", "左组右商家", "新增商家"],
+      "bridge": [],
+      "gaps": ["shops bridge 全部"]
+    },
+    {
+      "id": "detail_list",
+      "title": "明细列表",
+      "priority": "P0",
+      "evidence": [], "note": "原版采集缺失：21-more-details 实为第三方应用（剪贴板与常用语）的隐私弹窗，25-more-details 实为预算详情；明细列表/批量态无有效原版截图，现按 05-spec 结构实现，待真机补采",
+      "sections": ["顶栏搜索/时间/批量", "收入支出结余头卡", "日分组卡", "明细行(三段式+标记)", "批量工具栏"],
+      "bridge": ["day_groups", "soft_delete_detail"],
+      "gaps": ["扩展字段", "批量操作", "日历视图"]
+    },
+    {
+      "id": "search",
+      "title": "全局搜索",
+      "priority": "P1",
+      "evidence": ["26-search.png"],
+      "sections": ["关键字输入", "提示区", "历史"],
+      "bridge": [],
+      "gaps": ["search_details SQL"]
+    },
+    {
+      "id": "search_filter",
+      "title": "高级筛选",
+      "priority": "P1",
+      "evidence": ["27-search-filter.png"],
+      "sections": ["金额区间", "日期区间+快捷chips", "属性chips", "8个择项行", "重置/确定/存为常用"],
+      "bridge": [],
+      "gaps": ["search_details filters"]
+    },
+    {
+      "id": "account_tab",
+      "title": "账户 Tab",
+      "priority": "P0",
+      "evidence": ["23-tab-account.png"],
+      "sections": ["净资产卡(总资产/总负债/眼睛)", "账户分组卡", "账户行"],
+      "bridge": ["list_accounts_full"],
+      "gaps": ["按类型分组", "隐藏金额配置", "信用卡额度"]
+    },
+    {
+      "id": "account_report",
+      "title": "资产报表",
+      "priority": "P1",
+      "evidence": ["layout: account_chart_activity"],
+      "sections": ["时间范围", "净资产趋势", "资产负债饼图"],
+      "bridge": [],
+      "gaps": ["account_trend"]
+    },
+    {
+      "id": "chart_tab",
+      "title": "报表 Tab",
+      "priority": "P0",
+      "evidence": ["24-tab-chart.png"],
+      "sections": ["月份导航", "支出6维度环形图", "逐月支出折线", "支出排行", "收入5维度环形图"],
+      "bridge": ["chart_summary"],
+      "gaps": ["标签/角色/商家/账户维度", "逐月序列"]
+    },
+    {
+      "id": "budget_detail",
+      "title": "预算详情",
+      "priority": "P0",
+      "evidence": ["25-more-details.png"],
+      "sections": ["周期区间", "预算剩余大数", "今日额度/剩余", "进度条+今天刻度", "编辑/转移/报表", "总预算/已支出双卡"],
+      "bridge": ["list_budgets", "update_budget"],
+      "gaps": ["结转", "分类关联", "转移"]
+    },
+    {
+      "id": "settings",
+      "title": "设置",
+      "priority": "P0",
+      "evidence": ["28-settings.png"],
+      "sections": ["8 个入口卡片"],
+      "bridge": [],
+      "gaps": []
+    },
+    {
+      "id": "settings_display",
+      "title": "主题与显示",
+      "priority": "P1",
+      "evidence": ["30-set-display.png"],
+      "sections": ["动态主题", "深色模式", "收支配色", "金额字体", "字体大小", "自定义首页", "导航顺序", "底部导航开关", "明细列表样式", "隐藏系统明细"],
+      "bridge": [],
+      "gaps": ["configs 通用读写"]
+    },
+    {
+      "id": "settings_create",
+      "title": "记账设置",
+      "priority": "P1",
+      "evidence": ["31-set-create.png"],
+      "sections": ["长按记账按钮", "记账按钮位置", "偏好设置", "报销设置", "关联设置", "币种管理", "语音默认备注"],
+      "bridge": ["list_currencies"],
+      "gaps": ["configs", "币种管理页"]
+    },
+    {
+      "id": "settings_chart",
+      "title": "报表与统计",
+      "priority": "P1",
+      "evidence": ["32-set-chart.png"],
+      "sections": ["自定义报表首页", "每月起始日", "每周起始日"],
+      "bridge": [],
+      "gaps": ["configs"]
+    },
+    {
+      "id": "settings_notify",
+      "title": "通知与提醒",
+      "priority": "P1",
+      "evidence": ["33-set-notify.png"],
+      "sections": ["自动记账常驻通知", "每日记账提醒", "信用卡还款提醒", "借贷收还款提醒"],
+      "bridge": [],
+      "gaps": ["通知调度"]
+    },
+    {
+      "id": "settings_lock",
+      "title": "应用锁",
+      "priority": "P1",
+      "evidence": ["34-set-lock.png"],
+      "sections": ["指纹解锁", "手势解锁", "未解锁允许快捷记账"],
+      "bridge": [],
+      "gaps": ["本地认证"]
+    },
+    {
+      "id": "settings_more",
+      "title": "扩展功能",
+      "priority": "P2",
+      "evidence": ["35-set-more.png"],
+      "sections": ["桌面小组件设置", "桌面快捷方式", "隐藏后台", "URL Scheme", "接口文档"],
+      "bridge": [],
+      "gaps": ["小组件", "scheme"]
+    },
+    {
+      "id": "settings_about",
+      "title": "关于",
+      "priority": "P2",
+      "evidence": ["36-set-about.png"],
+      "sections": ["版本", "检查更新", "更新日志", "公众号", "酷安", "协议"],
+      "bridge": [],
+      "gaps": []
+    },
+    {
+      "id": "book_select",
+      "title": "账本选择",
+      "priority": "P0",
+      "evidence": ["50-book-dropdown.png"],
+      "sections": ["卡片网格", "当前账本角标", "账本名/笔数", "编辑", "顶栏搜索/新增/更多"],
+      "bridge": ["list_books", "switch_book"],
+      "gaps": ["封面", "月起算日"]
+    },
+    {
+      "id": "home_custom",
+      "title": "自定义首页",
+      "priority": "P1",
+      "evidence": ["51-home-settings.png"],
+      "sections": ["数据一二三", "账本封面", "封面文字", "首页下拉操作", "明细条数"],
+      "bridge": [],
+      "gaps": ["configs"]
+    },
+    {
+      "id": "auto",
+      "title": "自动记账",
+      "priority": "P1",
+      "evidence": ["40-auto.png"],
+      "sections": ["使用手册", "后台权限教程", "开启自动记账", "开启短信识别", "草稿箱", "已接收短信", "已保存明细", "常驻通知设置", "应用开关"],
+      "bridge": [],
+      "gaps": ["settings configs", "草稿箱表", "短信列表", "自动记账设置 UI"]
+    },
+    {
+      "id": "cycles",
+      "title": "周期记账",
+      "priority": "P1",
+      "evidence": ["41-cycle.png"],
+      "sections": ["全部/周期/分期页签", "列表(名称/金额/周期/下次/开关)", "创建任务"],
+      "bridge": ["list_cycles", "insert_cycle", "run_due_cycles"],
+      "gaps": ["分期"]
+    },
+    {
+      "id": "reimburse",
+      "title": "报销管理",
+      "priority": "P1",
+      "evidence": ["42-bx.png"],
+      "sections": ["待报销/已报销页签", "列表", "添加", "高级筛选"],
+      "bridge": ["list_wait_reimburse", "set_bx_state"],
+      "gaps": ["确认报销", "合计卡"]
+    },
+    {
+      "id": "receivable",
+      "title": "应收应付",
+      "priority": "P2",
+      "evidence": ["43-pre.png", "48-check.png"],
+      "sections": ["说明弹窗", "应收款/应付款页签", "列表", "转收支"],
+      "bridge": [],
+      "gaps": ["应收应付模型"]
+    },
+    {
+      "id": "recycle",
+      "title": "回收站",
+      "priority": "P0",
+      "evidence": ["44-recycle.png"],
+      "sections": ["账本/账户/明细 计数入口", "各项列表", "恢复/彻底删除"],
+      "bridge": ["list_recycle", "restore_recycle", "purge_recycle"],
+      "gaps": ["账本/账户页签展示字段"]
+    },
+    {
+      "id": "backup",
+      "title": "数据备份与恢复",
+      "priority": "P1",
+      "evidence": ["45-backup.png"],
+      "sections": ["本地路径", "自动备份开关", "云盘"],
+      "bridge": [],
+      "gaps": ["zip 备份", "云盘"]
+    },
+    {
+      "id": "import_export",
+      "title": "账单导入与导出",
+      "priority": "P1",
+      "evidence": ["46-import.png"],
+      "sections": ["导入页签(微信/支付宝/CSV)", "导出页签"],
+      "bridge": [],
+      "gaps": ["设备端 SAF 导入导出"]
+    },
+    {
+      "id": "help",
+      "title": "帮助与反馈",
+      "priority": "P2",
+      "evidence": ["47-help.png"],
+      "sections": ["WebView", "反馈入口"],
+      "bridge": [],
+      "gaps": []
+    }
+  ]
+}

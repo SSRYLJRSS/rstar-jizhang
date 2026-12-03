@@ -1,0 +1,917 @@
+// UI-04 回归：记一笔页 v5.2 布局、四档切换、常用分类、完整分类搜索与统一保存。
+//
+// 依据 docs/ui-migration-v5/02-page-specs.md §3、
+// 04-work-packages.md UI-04 与 05-test-acceptance.md §2.2「记一笔」：
+// - 四档切换不清空不应丢失的输入；
+// - 支出/收入常用分类恰好 8 个、两行四列，标题右侧「全部分类」始终可见；
+// - 完整分类选择器跨大类搜索，结果行显示「大类 / 小类」；
+// - 无结果提示 + 清除恢复双列；
+// - 选择分类后金额 / 备注 / 账户仍保留；
+// - 保存失败保留全部输入；
+// - 再记只清金额与备注；
+// - 编辑时未显式改成员，memberShares 为 null（ADR-0035 补丁语义）。
+//
+// 页面数据访问通过 CreateDataSource 注入合成数据，不触碰真实账单与 Rust。
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
+import 'package:rstar_flutter/src/pages/create_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+// ---------------------------------------------------------------------------
+// 合成数据
+// ---------------------------------------------------------------------------
+
+const AppInfo _appInfo = AppInfo(
+  bookId: 1,
+  bookName: '测试账本',
+  currencyId: 1,
+  monthStart: 1,
+);
+
+const List<BookDto> _books = <BookDto>[
+  BookDto(
+    id: 1,
+    name: '测试账本',
+    currencyId: 1,
+    currencyCode: 'CNY',
+    monthStart: 1,
+    icon: '',
+    isCurrent: true,
+  ),
+];
+
+const List<CurrencyDto> _currencies = <CurrencyDto>[
+  CurrencyDto(id: 1, code: 'CNY', name: '人民币', rateX1000: 1000, isBase: true),
+];
+
+const List<MemberDto> _members = <MemberDto>[
+  MemberDto(id: 1, bookId: 1, name: '自己', isDefault: true, avatarPath: ''),
+  MemberDto(id: 2, bookId: 1, name: '家人', isDefault: false, avatarPath: ''),
+];
+
+const List<AccountDto> _accounts = <AccountDto>[
+  AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 0),
+  AccountDto(id: 2, name: '储蓄卡', kind: 1, balanceCents: 0),
+];
+
+CategoryDto _cat(int id, int groupId, String name) =>
+    CategoryDto(id: id, groupId: groupId, name: name);
+
+/// 支出：餐饮 6 个 + 交通 4 个（共 10 个，常用只取前 8 个）。
+final List<CategoryDto> _foodCats = <CategoryDto>[
+  _cat(100, 10, '早餐'),
+  _cat(101, 10, '午餐'),
+  _cat(102, 10, '晚餐'),
+  _cat(103, 10, '零食'),
+  _cat(104, 10, '饮料'),
+  _cat(105, 10, '水果'),
+];
+final List<CategoryDto> _trafficCats = <CategoryDto>[
+  _cat(200, 11, '地铁'),
+  _cat(201, 11, '打车'),
+  _cat(202, 11, '公交'),
+  _cat(203, 11, '加油'),
+];
+final List<CategoryDto> _incomeCats = <CategoryDto>[
+  _cat(300, 20, '工资'),
+  _cat(301, 20, '奖金'),
+  _cat(302, 20, '红包'),
+  _cat(303, 20, '利息'),
+  _cat(304, 20, '退款'),
+  _cat(305, 20, '报销'),
+  _cat(306, 20, '投资'),
+  _cat(307, 20, '兼职'),
+  _cat(308, 20, '其它收入'),
+];
+
+final Map<int, List<CategoryGroupDto>> _groupsByType =
+    <int, List<CategoryGroupDto>>{
+      0: const <CategoryGroupDto>[
+        CategoryGroupDto(id: 10, name: '餐饮', detailType: 0),
+        CategoryGroupDto(id: 11, name: '交通', detailType: 0),
+      ],
+      1: const <CategoryGroupDto>[
+        CategoryGroupDto(id: 20, name: '收入', detailType: 1),
+      ],
+      3: const <CategoryGroupDto>[
+        CategoryGroupDto(id: 30, name: '借贷', detailType: 3),
+      ],
+    };
+
+final Map<int, List<CategoryGroupTreeDto>> _treeByType =
+    <int, List<CategoryGroupTreeDto>>{
+      0: <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 10,
+          name: '餐饮',
+          detailType: 0,
+          categories: _foodCats,
+        ),
+        CategoryGroupTreeDto(
+          id: 11,
+          name: '交通',
+          detailType: 0,
+          categories: _trafficCats,
+        ),
+      ],
+      1: <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 20,
+          name: '收入',
+          detailType: 1,
+          categories: _incomeCats,
+        ),
+      ],
+      3: const <CategoryGroupTreeDto>[],
+    };
+
+final Map<int, List<CategoryDto>> _catsByGroup = <int, List<CategoryDto>>{
+  10: _foodCats,
+  11: _trafficCats,
+  20: _incomeCats,
+  30: const <CategoryDto>[],
+};
+
+/// 编辑态合成明细：两名成员的历史分摊（UI 只回显，不改金额时不动分摊）。
+DetailDto _editDetail({
+  int amountCents = 1234,
+  int refundCents = 0,
+  int comboGroupId = 0,
+}) => DetailDto(
+  comboGroupId: comboGroupId,
+  id: 5,
+  detailType: 0,
+  timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+  amountCents: amountCents,
+  sign: '-',
+  categoryName: '早餐',
+  accountName: '现金',
+  remark: '旧备注',
+  groupId: 10,
+  categoryId: 100,
+  accountId: 1,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: 0,
+  currencyId: 1,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  tagIds: Int64List.fromList(const <int>[]),
+  memberIds: Int64List.fromList(const <int>[1, 2]),
+  shopId: 0,
+  shopName: '',
+  preferentialCents: 0,
+  refundCents: refundCents,
+  feeCents: 0,
+  includeInBudget: true,
+  paid: true,
+  dueDateMs: 0,
+  photoCount: 0,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+
+  comboName: '',
+
+  splitParentId: 0,
+
+  mergedIntoId: 0,
+
+  importBatchId: 0,
+);
+
+/// 合成模板：支出 9 元 / 早餐 / 现金，带备注。
+TemplateDto _template({int amountCents = 900}) => TemplateDto(
+  id: 1,
+  bookId: 1,
+  name: '早餐模板',
+  sort: 0,
+  detailType: 0,
+  amountCents: amountCents,
+  currencyAmountCents: 0,
+  currencyId: 1,
+  currencyRateX1000: 1000,
+  groupId: 10,
+  categoryId: 100,
+  accountId: 1,
+  targetAccountId: 0,
+  shopId: 0,
+  shopName: '',
+  remark: '模板备注',
+  tagIds: Int64List.fromList(const <int>[]),
+);
+
+// ---------------------------------------------------------------------------
+// 可注入数据源
+// ---------------------------------------------------------------------------
+class _FakeCreateDataSource implements CreateDataSource {
+  _FakeCreateDataSource({this.editDetail});
+
+  final DetailDto? editDetail;
+
+  /// 编辑态成员分摊（bridge `listDetailMembers`）；默认无历史分摊。
+  List<MemberShareDto> detailShares = const <MemberShareDto>[];
+
+  DetailSaveInput? lastSave;
+  Object? saveError;
+  int saveCount = 0;
+  List<TemplateDto> templates = <TemplateDto>[];
+  TemplateSaveInput? lastTemplateSave;
+  String? lastTemplateFromDetailName;
+  final List<int> deletedTemplateIds = <int>[];
+  List<RefundDto> refunds = <RefundDto>[];
+  RefundSaveInput? lastRefundSave;
+  final List<int> deletedRefundIds = <int>[];
+
+  @override
+  Future<AppInfo> openDatabase() async => _appInfo;
+
+  @override
+  Future<AppInfo> switchToBook(int bookId) async => _appInfo;
+
+  @override
+  Future<DetailDto> loadDetail(int id) async => editDetail!;
+
+  @override
+  Future<List<BookDto>> loadBooks() async => _books;
+
+  @override
+  Future<List<CurrencyDto>> loadCurrencies() async => _currencies;
+
+  @override
+  Future<List<MemberDto>> loadMembers(int bookId) async => _members;
+
+  @override
+  Future<List<MemberShareDto>> loadDetailMembers(int detailId) async =>
+      detailShares;
+
+  @override
+  Future<List<TagDto>> loadTags(int bookId) async => const <TagDto>[];
+
+  @override
+  Future<List<ShopDto>> loadShops(int bookId) async => const <ShopDto>[];
+
+  @override
+  Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) async =>
+      const <String>[];
+
+  @override
+  Future<List<AccountDto>> loadAccounts(int bookId) async => _accounts;
+
+  @override
+  Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async =>
+      _groupsByType[detailType] ?? const <CategoryGroupDto>[];
+
+  @override
+  Future<List<CategoryGroupTreeDto>> loadCategoryTree(
+    int bookId,
+    int storageType,
+  ) async => _treeByType[storageType] ?? const <CategoryGroupTreeDto>[];
+
+  @override
+  Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) async =>
+      _catsByGroup[groupId] ?? const <CategoryDto>[];
+
+  @override
+  Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) async =>
+      const <CategoryStyleDto>[];
+
+  @override
+  Future<CurrencyAmountDto> convertAmount({
+    required int baseCurrencyId,
+    required int selectedCurrencyId,
+    required int inputCents,
+    required int rateX1000,
+  }) async => CurrencyAmountDto(
+    amountCents: inputCents,
+    currencyAmountCents: 0,
+    currencyId: baseCurrencyId,
+    currencyRateX1000: rateX1000,
+  );
+
+  @override
+  Future<int> saveDetail(DetailSaveInput input) async {
+    saveCount += 1;
+    lastSave = input;
+    final error = saveError;
+    if (error != null) throw error;
+    return 1;
+  }
+
+  @override
+  Future<List<TemplateDto>> loadTemplates(int bookId) async => templates;
+
+  @override
+  Future<int> saveTemplate(TemplateSaveInput input) async {
+    lastTemplateSave = input;
+    return input.editId > 0 ? input.editId : 99;
+  }
+
+  @override
+  Future<int> saveTemplateFromDetail(int detailId, String name) async {
+    lastTemplateFromDetailName = name;
+    return 99;
+  }
+
+  @override
+  Future<void> deleteTemplate(int id) async {
+    deletedTemplateIds.add(id);
+    templates = <TemplateDto>[
+      for (final t in templates)
+        if (t.id != id) t,
+    ];
+  }
+
+  @override
+  Future<List<RefundDto>> loadDetailRefunds(int parentId) async => refunds;
+
+  @override
+  Future<int> saveDetailRefund(RefundSaveInput input) async {
+    lastRefundSave = input;
+    return 7;
+  }
+
+  @override
+  Future<void> deleteDetailRefund(int id) async {
+    deletedRefundIds.add(id);
+  }
+
+  List<DetailDto> comboParts = <DetailDto>[];
+  ComboSaveInput? lastComboSave;
+  int comboSaveCount = 0;
+
+  @override
+  Future<List<DetailDto>> loadComboParts(int detailId) async => comboParts;
+
+  @override
+  Future<List<int>> saveCombo(ComboSaveInput input) async {
+    comboSaveCount += 1;
+    lastComboSave = input;
+    final error = saveError;
+    if (error != null) throw error;
+    return <int>[for (var i = 0; i < input.parts.length; i++) i + 1];
+  }
+
+  @override
+  Future<void> deleteCombo(int groupId) async {}
+}
+
+Widget _host(Widget child) => MaterialApp(
+  theme: buildLightTheme(),
+  locale: const Locale('zh'),
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  home: child,
+);
+
+Future<void> _pumpPage(
+  WidgetTester tester,
+  _FakeCreateDataSource source, {
+  int? editId,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(393, 852));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    _host(CreatePage(editId: editId, dataSource: source)),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// 点击前先滚动到可见（页面主体可滚动）。
+Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _enterAmount(WidgetTester tester, String digits) async {
+  for (final ch in digits.split('')) {
+    await tester.tap(find.text(ch));
+    await tester.pump();
+  }
+}
+
+Future<void> _openAllCategories(WidgetTester tester) async {
+  await _tapVisible(tester, find.text('全部分类'));
+}
+
+Future<void> _setRemark(WidgetTester tester, String text) async {
+  await _tapVisible(tester, find.text('备注…'));
+  await tester.enterText(find.byType(TextField), text);
+  await tester.pump();
+  await tester.tap(find.text('保存'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('四档切换保留金额输入且不清空', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('¥'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('收入'));
+    // 收入档是独立金额缓冲，初始仍为 0.00
+    expect(find.text('0.00'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('支出'));
+    expect(find.text('12'), findsOneWidget);
+  });
+
+  testWidgets('支出/收入常用分类恰好 8 个两行四列，「全部分类」始终可见', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    expect(find.text('常用分类'), findsOneWidget);
+    expect(find.text('全部分类'), findsOneWidget);
+
+    // 前 8 个（跨组顺序）：餐饮 6 + 交通前 2
+    for (final name in <String>[
+      '早餐',
+      '午餐',
+      '晚餐',
+      '零食',
+      '饮料',
+      '水果',
+      '地铁',
+      '打车',
+    ]) {
+      expect(find.text(name), findsWidgets, reason: '常用分类应包含 $name');
+    }
+    // 第 9/10 个不能进入常用网格（也不能用「全部」占第 9 格）
+    expect(find.text('公交'), findsNothing);
+    expect(find.text('加油'), findsNothing);
+
+    // 收入档同样 8 个常用分类，标题与「全部分类」仍可见
+    await _tapVisible(tester, find.text('收入'));
+    expect(find.text('常用分类'), findsOneWidget);
+    expect(find.text('全部分类'), findsOneWidget);
+    for (final name in <String>[
+      '工资',
+      '奖金',
+      '红包',
+      '利息',
+      '退款',
+      '报销',
+      '投资',
+      '兼职',
+    ]) {
+      expect(find.text(name), findsWidgets, reason: '收入常用分类应包含 $name');
+    }
+    expect(find.text('其它收入'), findsNothing);
+  });
+
+  testWidgets('320dp 下页面与完整分类双列仍可用且不溢出', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(CreatePage(dataSource: _FakeCreateDataSource())),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await _openAllCategories(tester);
+    expect(find.byKey(DualPanePicker.groupListKey), findsOneWidget);
+    expect(find.byKey(DualPanePicker.itemListKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('转账/借贷不显示普通收支常用分类，借贷显示对方与还款日表单行', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('转账'));
+    expect(find.text('常用分类'), findsNothing);
+    expect(find.text('全部分类'), findsNothing);
+
+    await _tapVisible(tester, find.text('借贷'));
+    expect(find.text('常用分类'), findsNothing);
+    expect(find.text('对方'), findsOneWidget);
+    expect(find.text('还款日'), findsOneWidget);
+  });
+
+  testWidgets('完整分类选择器跨大类搜索，结果行显示「大类 / 小类」', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _openAllCategories(tester);
+    expect(find.byKey(DualPanePicker.groupListKey), findsOneWidget);
+
+    // 当前展开餐饮，搜索「地铁」应命中交通组
+    await tester.enterText(find.byKey(DualPanePicker.searchFieldKey), '地铁');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(DualPanePicker.groupListKey), findsNothing);
+    expect(find.byKey(DualPanePicker.searchResultListKey), findsOneWidget);
+    expect(find.text('交通 / 地铁', findRichText: true), findsOneWidget);
+
+    await tester.tap(find.text('交通 / 地铁', findRichText: true));
+    await tester.pumpAndSettle();
+    // 选择后立即返回同一分类（分类行 + 常用网格都会显示该名称）
+    expect(find.text('地铁'), findsWidgets);
+  });
+
+  testWidgets('搜索无结果显示提示，清除后恢复双列', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _openAllCategories(tester);
+    await tester.enterText(find.byKey(DualPanePicker.searchFieldKey), '不存在的分类');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配分类'), findsOneWidget);
+
+    await tester.tap(find.byKey(DualPanePicker.emptyClearButtonKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有匹配分类'), findsNothing);
+    expect(find.byKey(DualPanePicker.groupListKey), findsOneWidget);
+    final field = tester.widget<TextField>(
+      find.byKey(DualPanePicker.searchFieldKey),
+    );
+    expect(field.controller!.text, isEmpty);
+  });
+
+  testWidgets('选择分类后金额 / 备注 / 账户仍保留', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    await _setRemark(tester, '午饭');
+    expect(find.text('午饭'), findsOneWidget);
+
+    await _openAllCategories(tester);
+    await tester.tap(find.text('交通'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(DualPanePicker.itemListKey),
+        matching: find.text('地铁'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('地铁'), findsWidgets);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('午饭'), findsOneWidget);
+    expect(find.text('现金'), findsOneWidget);
+  });
+
+  testWidgets('保存失败保留全部输入并提示', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource()..saveError = StateError('boom');
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('保存'));
+
+    expect(find.text('保存失败'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('现金'), findsOneWidget);
+    expect(find.text('早餐'), findsWidgets);
+  });
+
+  testWidgets('再记只清金额与备注，保留分类 / 账户 / 日期', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    await _setRemark(tester, '午饭');
+
+    await _tapVisible(tester, find.text('再记'));
+
+    expect(find.text('0.00'), findsOneWidget);
+    expect(find.text('午饭'), findsNothing);
+    expect(find.text('备注…'), findsOneWidget);
+    // 分类与账户保留
+    expect(find.text('早餐'), findsWidgets);
+    expect(find.text('现金'), findsOneWidget);
+    expect(source.saveCount, 1);
+  });
+
+  testWidgets('编辑态复制：改为新建并默认用当前时间', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource(editDetail: _editDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    // 已脱离编辑态：标题不再是「编辑明细」，保存走新建。
+    expect(find.text('编辑明细'), findsNothing);
+    // 复制提示 SnackBar 会短暂盖住底部保存按钮，等它消失。
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await _tapVisible(tester, find.text('保存'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 0);
+    final originalMs = DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch;
+    final savedMs = input.occurredAtMs.toInt();
+    expect(savedMs, isNot(originalMs));
+    expect(
+      (savedMs - DateTime.now().millisecondsSinceEpoch).abs(),
+      lessThan(60 * 1000),
+    );
+  });
+
+  testWidgets('编辑时未显式改成员，memberShares 为 null（不覆盖历史分摊）', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeCreateDataSource(editDetail: _editDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.text('12.34'), findsOneWidget);
+    await _tapVisible(tester, find.text('保存'));
+
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.memberShares, isNull);
+  });
+
+  testWidgets('多人历史分摊改金额但未重分：整笔不提交并保留输入', (WidgetTester tester) async {
+    final source =
+        _FakeCreateDataSource(editDetail: _editDetail(amountCents: 1001))
+          ..detailShares = const <MemberShareDto>[
+            MemberShareDto(memberId: 1, amountCents: 600, isCustom: true),
+            MemberShareDto(memberId: 2, amountCents: 401, isCustom: true),
+          ];
+    await _pumpPage(tester, source, editId: 5);
+
+    // 清空 10.01 后改成 10（元）：分摊仍是 600+401，合计不等于 1000。
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byIcon(Icons.backspace_outlined));
+      await tester.pump();
+    }
+    await _enterAmount(tester, '10');
+    await _tapVisible(tester, find.text('保存'));
+
+    // 前置校验拦下：不调用保存命令、显示合计不符、输入与账户都保留。
+    expect(source.saveCount, 0);
+    expect(find.text('分摊合计需等于账单金额'), findsOneWidget);
+    expect(find.text('现金'), findsOneWidget);
+    final amountTexts = tester.widgetList<Text>(find.text('10'));
+    expect(
+      amountTexts.any((Text t) => t.style?.fontSize == Tokens.fontAmount),
+      isTrue,
+    );
+  });
+
+  testWidgets('新建时多人分摊：平分后合计等于金额并整组提交', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '10.01');
+    // 角色 chip 打开分摊编辑器（默认「自己」整笔）。
+    await _tapVisible(tester, find.text('自己'));
+    expect(find.text('成员分摊'), findsOneWidget);
+
+    // 勾选第二名成员 → 平均分摊 → 保存分摊。
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('平均分摊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    await _tapVisible(tester, find.text('保存'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.memberShares, isNotNull);
+    final shares = input.memberShares!;
+    expect(shares.length, 2);
+    expect(
+      shares.fold<int>(0, (int s, MemberShareDto x) => s + x.amountCents),
+      1001,
+    );
+    expect(shares.first.amountCents, 501);
+    expect(shares.last.amountCents, 500);
+  });
+
+  testWidgets('组合账户：平均分配后整组提交，不走单账户保存', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '10.01');
+    // 付款账户 → 账户选择器 → 组合。
+    await tester.tap(find.text('现金').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('组合'));
+    await tester.pumpAndSettle();
+    expect(find.text('组合账户'), findsOneWidget);
+
+    await tester.tap(find.text('平均分摊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    // 账户行显示组合摘要；页面保存整组提交。
+    expect(find.textContaining('组合 · '), findsOneWidget);
+    await _tapVisible(tester, find.text('保存'));
+
+    final combo = source.lastComboSave;
+    expect(combo, isNotNull);
+    expect(combo!.totalCents, 1001);
+    expect(combo.parts.length, 2);
+    expect(
+      combo.parts.fold<int>(0, (int s, ComboPartInput p) => s + p.amountCents),
+      1001,
+    );
+    expect(combo.parts.first.amountCents, 501);
+    expect(combo.parts.last.amountCents, 500);
+    expect(source.comboSaveCount, 1);
+    expect(source.saveCount, 0, reason: '组合不能另发一条单账户明细');
+  });
+
+  testWidgets('组合账户：分片合计不等于金额时拒绝提交', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '10.01');
+    await tester.tap(find.text('现金').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('组合'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('平均分摊'));
+    await tester.pumpAndSettle();
+
+    // 改成 4.00 + 5.01 = 9.01，少于 10.01。
+    await tester.enterText(find.byType(TextField).first, '4.00');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('各账户金额合计需等于账单金额'), findsOneWidget);
+    expect(find.text('组合账户'), findsOneWidget, reason: '停留编辑层');
+    expect(source.comboSaveCount, 0);
+  });
+
+  testWidgets('编辑组合：回显分片并整组替换', (tester) async {
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(amountCents: 1001, comboGroupId: 7),
+    );
+    source.comboParts = <DetailDto>[
+      _editDetail(amountCents: 400),
+      _editDetail(amountCents: 601),
+    ];
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.textContaining('组合 · '), findsOneWidget);
+    await _tapVisible(tester, find.textContaining('组合 · '));
+    expect(find.text('组合账户'), findsOneWidget);
+
+    await tester.tap(find.text('平均分摊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('保存'));
+
+    final combo = source.lastComboSave;
+    expect(combo, isNotNull);
+    expect(combo!.editGroupId, 7);
+    expect(combo.parts.length, 2);
+    expect(
+      combo.parts.fold<int>(0, (int s, ComboPartInput p) => s + p.amountCents),
+      1001,
+    );
+  });
+
+  testWidgets('应用模板只回填表单，不产生明细/余额变化', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource()
+      ..templates = <TemplateDto>[_template()];
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('模板'));
+    expect(find.text('早餐模板'), findsOneWidget);
+    await tester.tap(find.text('早餐模板'));
+    await tester.pumpAndSettle();
+
+    // 预填：金额 9 元、分类早餐、账户现金、备注。
+    final amountTexts = tester.widgetList<Text>(find.text('9'));
+    expect(
+      amountTexts.any((Text t) => t.style?.fontSize == Tokens.fontAmount),
+      isTrue,
+    );
+    expect(find.text('早餐'), findsWidgets);
+    expect(find.text('现金'), findsOneWidget);
+    expect(find.text('模板备注'), findsOneWidget);
+    expect(source.saveCount, 0);
+    expect(source.deletedTemplateIds, isEmpty);
+  });
+
+  testWidgets('编辑态可从明细存为模板，取消不写库', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource(editDetail: _editDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('模板'));
+    await tester.tap(find.text('存为模板'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '早餐模板');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+
+    expect(source.lastTemplateFromDetailName, '早餐模板');
+  });
+
+  testWidgets('模板面板软删模板后列表刷新', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource()
+      ..templates = <TemplateDto>[_template()];
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('模板'));
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    // 确认删除
+    await tester.tap(find.widgetWithText(TextButton, '删除').last);
+    await tester.pumpAndSettle();
+
+    expect(source.deletedTemplateIds, <int>[1]);
+    expect(find.text('早餐模板'), findsNothing);
+    expect(find.text('暂无模板'), findsOneWidget);
+  });
+
+  testWidgets('编辑支出可新增/删除退款子单', (WidgetTester tester) async {
+    final source =
+        _FakeCreateDataSource(
+            editDetail: _editDetail(amountCents: 10000, refundCents: 500),
+          )
+          ..refunds = <RefundDto>[
+            RefundDto(
+              id: 3,
+              parentId: 5,
+              accountId: 1,
+              accountName: '现金',
+              amountCents: 500,
+              differenceCents: 0,
+              timeMs: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+              remark: '部分退',
+            ),
+          ];
+    await _pumpPage(tester, source, editId: 5);
+
+    // 退款行显示已退累计。
+    expect(find.text('¥5.00'), findsOneWidget);
+    await _tapVisible(tester, find.text('退款'));
+    expect(find.text('新增退款'), findsOneWidget);
+
+    // 删除已有退款（先取消一次，验证不写库；再确认）。
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.pumpAndSettle();
+    expect(source.deletedRefundIds, isEmpty);
+
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, '删除').last);
+    await tester.pumpAndSettle();
+    expect(source.deletedRefundIds, <int>[3]);
+
+    // 新增退款 1.00 元。
+    await tester.tap(find.text('新增退款'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '1');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+
+    expect(source.lastRefundSave, isNotNull);
+    expect(source.lastRefundSave!.parentId, 5);
+    expect(source.lastRefundSave!.amountCents, 100);
+    expect(source.lastRefundSave!.accountId, 1);
+  });
+
+  testWidgets('优惠/手续费录入并随保存提交', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('优惠'));
+    await tester.enterText(find.byType(TextField).first, '1');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+    expect(find.text('优惠 ¥1.00'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('手续费'));
+    await tester.enterText(find.byType(TextField).first, '0.5');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+    expect(find.text('手续费 ¥0.50'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('保存'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.preferentialCents, 100);
+    expect(input.feeCents, 50);
+    expect(input.memberShares, isNotNull, reason: '分摊仍按金额提交');
+  });
+}

@@ -1,0 +1,413 @@
+// 关联分组管理页（F1-04）：列表 / 新建 / 改名 / 删除 / 组内明细 / 移出。
+//
+// 后端已提供 listDetailLinks/createDetailLink/renameDetailLink/deleteDetailLink/
+// listLinkDetails/removeDetailsFromLink；本页只做展示与调用，不复制业务规则。
+library;
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:material_ui/material_ui.dart';
+
+import '../db.dart';
+import '../design/components/app_card.dart';
+import '../design/components/empty_state.dart';
+import '../design/components/money_text.dart';
+import '../design/tokens.dart';
+import '../l10n.dart';
+import '../rust/api.dart';
+
+/// 关联页数据加载器（null = bridge；测试可注入）。
+typedef LinksLoader = Future<List<DetailLinkDto>> Function();
+
+/// 关联分组管理页。
+class LinksPage extends StatefulWidget {
+  /// 创建关联页。
+  const LinksPage({super.key, this.loadLinks, this.loadDetails});
+
+  /// 列表加载器。
+  final LinksLoader? loadLinks;
+
+  /// 组内明细加载器。
+  final Future<List<DetailDto>> Function(int linkId)? loadDetails;
+
+  @override
+  State<LinksPage> createState() => _LinksPageState();
+}
+
+class _LinksPageState extends State<LinksPage> {
+  List<DetailLinkDto>? _links;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      List<DetailLinkDto> links;
+      if (widget.loadLinks != null) {
+        links = await widget.loadLinks!();
+      } else {
+        final info = await ensureDb();
+        links = await listDetailLinks(bookId: info.bookId);
+      }
+      if (!mounted) return;
+      setState(() {
+        _links = links;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<String?> _askName(String title, String initial) async {
+    final controller = TextEditingController(text: initial);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: stringsOf(context).nameHint),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(stringsOf(context).cancel),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: Text(stringsOf(context).save),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return value;
+  }
+
+  Future<void> _create() async {
+    final s = stringsOf(context);
+    final name = await _askName(s.newLink, '');
+    if (name == null || name.isEmpty) return;
+    try {
+      final info = await ensureDb();
+      await createDetailLink(bookId: info.bookId, name: name);
+      await _reload();
+    } catch (e) {
+      _toast('${s.msgSaveFailed}: $e');
+    }
+  }
+
+  Future<void> _rename(DetailLinkDto link) async {
+    final s = stringsOf(context);
+    final name = await _askName(s.rename, link.name);
+    if (name == null || name.isEmpty) return;
+    try {
+      await renameDetailLink(id: link.id, name: name);
+      await _reload();
+    } catch (e) {
+      _toast('${s.msgSaveFailed}: $e');
+    }
+  }
+
+  Future<void> _delete(DetailLinkDto link) async {
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.delete),
+        content: Text(s.linkDeleteHint),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await deleteDetailLink(id: link.id);
+      await _reload();
+    } catch (e) {
+      _toast('${s.msgDeleteFailed}: $e');
+    }
+  }
+
+  Future<void> _openDetails(DetailLinkDto link) async {
+    final s = stringsOf(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      builder: (_) => _LinkDetailsSheet(
+        link: link,
+        loadDetails: widget.loadDetails,
+        onChanged: _reload,
+        empty: s.noDetails,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(s.linkTitle)),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: widget.loadLinks != null ? null : _create,
+        icon: const Icon(Icons.add),
+        label: Text(s.newLink),
+      ),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(Tokens.s24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text('${s.loadFailed}: $_error'),
+                    const SizedBox(height: Tokens.s12),
+                    FilledButton(onPressed: _reload, child: Text(s.retry)),
+                  ],
+                ),
+              ),
+            )
+          : _links == null
+          ? const Center(child: CircularProgressIndicator())
+          : _links!.isEmpty
+          ? ListView(
+              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+              children: <Widget>[
+                EmptyState(
+                  message: s.noLinks,
+                  illustration: Icon(
+                    Icons.link,
+                    size: Tokens.iconEmpty,
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+              ],
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s32 * 2,
+              ),
+              itemCount: _links!.length,
+              itemBuilder: (_, index) {
+                final link = _links![index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: Tokens.s12),
+                  child: AppCard(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.link),
+                      title: Text(link.name),
+                      subtitle: Text('${link.detailCount}'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          MoneyText(
+                            link.expenseCents - link.incomeCents,
+                            size: MoneySize.label,
+                            kind: link.incomeCents > link.expenseCents
+                                ? MoneyKind.income
+                                : MoneyKind.expense,
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: s.moreActions,
+                            onSelected: (value) {
+                              switch (value) {
+                                case 'rename':
+                                  _rename(link);
+                                case 'delete':
+                                  _delete(link);
+                              }
+                            },
+                            itemBuilder: (_) => <PopupMenuEntry<String>>[
+                              PopupMenuItem<String>(
+                                value: 'rename',
+                                child: Text(s.rename),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'delete',
+                                child: Text(s.delete),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      onTap: () => _openDetails(link),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+class _LinkDetailsSheet extends StatefulWidget {
+  const _LinkDetailsSheet({
+    required this.link,
+    required this.loadDetails,
+    required this.onChanged,
+    required this.empty,
+  });
+
+  final DetailLinkDto link;
+  final Future<List<DetailDto>> Function(int linkId)? loadDetails;
+  final Future<void> Function() onChanged;
+  final String empty;
+
+  @override
+  State<_LinkDetailsSheet> createState() => _LinkDetailsSheetState();
+}
+
+class _LinkDetailsSheetState extends State<_LinkDetailsSheet> {
+  List<DetailDto>? _rows;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final rows = widget.loadDetails != null
+          ? await widget.loadDetails!(widget.link.id.toInt())
+          : await listLinkDetails(linkId: widget.link.id);
+      if (!mounted) return;
+      setState(() => _rows = rows);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _rows = const <DetailDto>[]);
+    }
+  }
+
+  Future<void> _remove(DetailDto d) async {
+    try {
+      await removeDetailsFromLink(detailIds: Int64List.fromList(<int>[d.id]));
+      await _reload();
+      await widget.onChanged();
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final rows = _rows;
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(Tokens.r20),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s8,
+          Tokens.s16,
+          Tokens.s24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                  borderRadius: Tokens.brFull,
+                ),
+              ),
+            ),
+            const SizedBox(height: Tokens.s12),
+            Text(
+              widget.link.name,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: Tokens.s12),
+            if (rows == null)
+              const Center(child: CircularProgressIndicator())
+            else if (rows.isEmpty)
+              EmptyState(message: widget.empty)
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: rows.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: Tokens.s8),
+                  itemBuilder: (_, index) {
+                    final d = rows[index];
+                    return AppCard(
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          d.remark.isEmpty ? s.emptyList : d.remark,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            MoneyText(
+                              d.amountCents,
+                              size: MoneySize.label,
+                              kind: d.detailType == 1
+                                  ? MoneyKind.income
+                                  : MoneyKind.expense,
+                            ),
+                            IconButton(
+                              tooltip: s.removeFromLink,
+                              icon: const Icon(Icons.link_off),
+                              onPressed: () => _remove(d),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: Tokens.s12),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(s.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

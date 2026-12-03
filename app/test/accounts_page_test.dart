@@ -1,0 +1,313 @@
+// UI-06 回归：账户页 v5.2 布局、掩码、折叠与真实额度口径。
+//
+// 依据 docs/ui-migration-v5/02-page-specs.md §5 / 04-work-packages.md UI-06：
+// - 摘要卡与首个分组、相邻分组均为实测 12dp；
+// - 眼睛隐藏时统一显示 `••••`，且不改变 Hero 高度；
+// - 折叠只隐藏账户行，净资产与组内合计不变；
+// - 320dp 下长账户名不横向溢出；
+// - 零账户显示真实空态；
+// - 信用卡只在真实额度 > 0 时显示「已用 / 额度」。
+//
+// 测试直接注入合成 AccountsPageDto（展示层与 bridge 加载已分离），不触碰真实账单。
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/empty_state.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/pages/accounts_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+/// 合成账户。
+AccountRowDto _account({
+  required int id,
+  required String name,
+  required int kind,
+  required int balanceCents,
+  int limitCents = 0,
+  bool includeInNet = true,
+  int billingDate = 0,
+  int repayDate = 0,
+  int repayDayType = 0,
+  int hideType = 0,
+  int sort = 0,
+}) => AccountRowDto(
+  id: id,
+  name: name,
+  kind: kind,
+  balanceCents: balanceCents,
+  limitCents: limitCents,
+  maxLimitCents: 0,
+  cardNum: '',
+  icon: '',
+  expireDateMs: 0,
+  sharedLimitGroup: '',
+  billingDayMode: 0,
+  includeInNet: includeInNet,
+  billingDate: billingDate,
+  repayDate: repayDate,
+  repayDayType: repayDayType,
+  hideType: hideType,
+  sort: sort,
+  currencyId: 0,
+  checked: false,
+);
+
+/// 现金 1,000.00 + 信用 -200.00（额度 5,000.00），净资产 800.00。
+AccountsPageDto _twoGroupsPage() => AccountsPageDto(
+  accounts: <AccountRowDto>[
+    _account(id: 1, name: 'Cash wallet', kind: 0, balanceCents: 100000),
+    _account(
+      id: 2,
+      name: 'Credit card',
+      kind: 2,
+      balanceCents: -20000,
+      limitCents: 500000,
+    ),
+  ],
+  netTotalCents: 80000,
+);
+
+Widget _host(Widget child, {bool dark = false}) => MaterialApp(
+  theme: dark ? buildDarkTheme() : buildLightTheme(),
+  home: Scaffold(body: child),
+);
+
+/// 可变状态的展示层宿主（模拟页面状态：眼睛与折叠）。
+class _ViewHarness extends StatefulWidget {
+  const _ViewHarness({required this.page});
+
+  final AccountsPageDto page;
+
+  @override
+  State<_ViewHarness> createState() => _ViewHarnessState();
+}
+
+class _ViewHarnessState extends State<_ViewHarness> {
+  bool _hidden = false;
+  bool _showHidden = false;
+  final Set<int> _collapsed = <int>{};
+
+  @override
+  Widget build(BuildContext context) => AccountsView(
+    page: widget.page,
+    hideAmount: _hidden,
+    collapsed: _collapsed,
+    showHidden: _showHidden,
+    onToggleShowHidden: () => setState(() => _showHidden = !_showHidden),
+    onToggleHide: () => setState(() => _hidden = !_hidden),
+    onToggleGroup: (index) => setState(() {
+      if (!_collapsed.remove(index)) _collapsed.add(index);
+    }),
+    onEditAccount: (_) {},
+  );
+}
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  Size size = const Size(393, 900),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(_host(child));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('账户页 · 间距与布局', () {
+    testWidgets('摘要卡→首个分组、相邻分组均为 12dp', (tester) async {
+      await _pump(tester, _ViewHarness(page: _twoGroupsPage()));
+      final net = tester.getRect(find.byKey(accountsNetCardKey));
+      final first = tester.getRect(find.byKey(accountGroupCardKey(0)));
+      final second = tester.getRect(find.byKey(accountGroupCardKey(2)));
+      expect(first.top - net.bottom, closeTo(Tokens.s12, 0.01));
+      expect(second.top - first.bottom, closeTo(Tokens.s12, 0.01));
+    });
+
+    testWidgets('320dp 下长账户名不横向溢出', (tester) async {
+      final longName = 'A very long savings account name for narrow screens';
+      await _pump(
+        tester,
+        _ViewHarness(
+          page: AccountsPageDto(
+            accounts: <AccountRowDto>[
+              _account(id: 1, name: longName, kind: 1, balanceCents: 123456789),
+            ],
+            netTotalCents: 123456789,
+          ),
+        ),
+        size: const Size(320, 800),
+      );
+      expect(tester.takeException(), isNull);
+      final nameText = tester.widget<Text>(find.text(longName));
+      expect(nameText.maxLines, 1);
+      expect(nameText.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets('零账户显示真实空态', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(
+          page: const AccountsPageDto(
+            accounts: <AccountRowDto>[],
+            netTotalCents: 0,
+          ),
+        ),
+      );
+      expect(find.byType(EmptyState), findsOneWidget);
+      expect(find.byKey(accountGroupCardKey(0)), findsNothing);
+    });
+
+    testWidgets('隐藏零余额账户默认不显示，可手动展开', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(
+          page: AccountsPageDto(
+            accounts: <AccountRowDto>[
+              _account(
+                id: 1,
+                name: 'Cash wallet',
+                kind: 0,
+                balanceCents: 100000,
+              ),
+              _account(
+                id: 2,
+                name: 'Dormant card',
+                kind: 0,
+                balanceCents: 0,
+                hideType: 1,
+              ),
+            ],
+            netTotalCents: 100000,
+          ),
+        ),
+      );
+
+      expect(find.text('Dormant card'), findsNothing);
+      await tester.tap(find.text('Show zero-balance accounts'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dormant card'), findsOneWidget);
+      expect(find.text('Hide zero-balance accounts'), findsOneWidget);
+    });
+  });
+
+  group('账户页 · 掩码与折叠', () {
+    testWidgets('眼睛切换统一掩码，且不改变 Hero 高度与总计', (tester) async {
+      await _pump(tester, _ViewHarness(page: _twoGroupsPage()));
+      final heightBefore = tester
+          .getSize(find.byKey(accountsNetCardKey))
+          .height;
+      expect(find.text('800.00'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.visibility_outlined));
+      await tester.pumpAndSettle();
+
+      expect(find.text('••••'), findsWidgets);
+      expect(find.text('800.00'), findsNothing);
+      expect(find.text('1,000.00'), findsNothing);
+      final heightAfter = tester.getSize(find.byKey(accountsNetCardKey)).height;
+      expect(heightAfter, closeTo(heightBefore, 0.01));
+    });
+
+    testWidgets('折叠不改变净资产与组内合计，只隐藏账户行', (tester) async {
+      await _pump(tester, _ViewHarness(page: _twoGroupsPage()));
+      expect(find.byKey(accountRowKey(2)), findsOneWidget);
+      // 组头合计 + 账户行余额各一处。
+      expect(find.text('-200.00'), findsNWidgets(2));
+      expect(find.text('800.00'), findsOneWidget);
+
+      await tester.tap(find.byKey(accountGroupHeaderKey(2)));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(accountRowKey(2)), findsNothing);
+      expect(find.text('-200.00'), findsOneWidget);
+      expect(find.text('800.00'), findsOneWidget);
+    });
+  });
+
+  group('账户页 · 信用卡真实额度', () {
+    testWidgets('额度未设置时不显示「已用 / 额度」', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(
+          page: AccountsPageDto(
+            accounts: <AccountRowDto>[
+              _account(
+                id: 1,
+                name: 'No limit card',
+                kind: 2,
+                balanceCents: -100,
+              ),
+            ],
+            netTotalCents: -100,
+          ),
+        ),
+      );
+      expect(find.textContaining('Used'), findsNothing);
+      expect(find.text('Credit card'), findsOneWidget);
+    });
+
+    testWidgets('额度存在时显示已用 / 额度', (tester) async {
+      await _pump(tester, _ViewHarness(page: _twoGroupsPage()));
+      expect(find.text('Used 200.00 / Credit limit 5,000.00'), findsOneWidget);
+    });
+
+    testWidgets('已设置的账单日 / 还款日追加到副行', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(
+          page: AccountsPageDto(
+            accounts: <AccountRowDto>[
+              _account(
+                id: 1,
+                name: 'Dated card',
+                kind: 2,
+                balanceCents: -100,
+                billingDate: 5,
+                repayDate: 25,
+              ),
+            ],
+            netTotalCents: -100,
+          ),
+        ),
+      );
+      expect(
+        find.text('Credit card · Billing day 5 · Due date 25'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('账户页 · 加载注入与偏好持久化', () {
+    testWidgets('眼睛与折叠写入 hide_amount / account_collapsed_kinds', (
+      tester,
+    ) async {
+      final writes = <String, String>{};
+      await tester.pumpWidget(
+        _host(
+          AccountsPage(
+            embedded: true,
+            loadSnapshot: () async => AccountsSnapshot(
+              page: _twoGroupsPage(),
+              hideAmount: false,
+              collapsed: const <int>{},
+            ),
+            saveConfig: (key, value) async => writes[key] = value,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.visibility_outlined));
+      await tester.pumpAndSettle();
+      expect(writes['hide_amount'], '1');
+
+      await tester.tap(find.byKey(accountGroupHeaderKey(2)));
+      await tester.pumpAndSettle();
+      expect(writes['account_collapsed_kinds'], '2');
+    });
+  });
+}
