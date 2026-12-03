@@ -1889,6 +1889,10 @@ abstract class RstarStrings {
   /// 常用分类分组标题。
   String get commonCategories;
 
+  /// 常用分类数量。
+  String get commonCategoryCount;
+  String commonCategoryCountValue(int count);
+
   /// 全部分类（打开完整分类选择器）。
   String get allCategories;
 
@@ -3893,6 +3897,10 @@ class RstarStringsZh extends RstarStrings {
 
   @override
   String get commonCategories => '常用分类';
+  @override
+  String get commonCategoryCount => '常用分类数量';
+  @override
+  String commonCategoryCountValue(int count) => '$count 个';
   @override
   String get allCategories => '全部分类';
   @override
@@ -5946,6 +5954,11 @@ class RstarStringsEn extends RstarStrings {
 
   @override
   String get commonCategories => 'Common categories';
+  @override
+  String get commonCategoryCount => 'Common category count';
+  @override
+  String commonCategoryCountValue(int count) =>
+      count == 1 ? '1 item' : '$count items';
   @override
   String get allCategories => 'All categories';
   @override

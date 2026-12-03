@@ -30,7 +30,10 @@ import '../platform/channel.dart';
 import '../rust/api.dart';
 import 'create/account_picker.dart';
 import 'create_settings_page.dart'
-    show kCreateCommonRemarksKey, kCreateResetAmountKey;
+    show
+        kCreateCommonCategoryCountKey,
+        kCreateCommonRemarksKey,
+        kCreateResetAmountKey;
 import 'create/attr_chip.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/calculator_sheet.dart';
@@ -157,6 +160,9 @@ class _CreatePageState extends State<CreatePage> {
   /// 设置页维护的常用备注（与最近备注合并展示）。
   List<String> _commonRemarks = <String>[];
 
+  /// 常用分类数量（设置页可配，4..12；默认 8）。
+  int _commonCategoryCount = 8;
+
   static List<String> _parseConfigRemarks(String raw) {
     if (raw.isEmpty) return <String>[];
     try {
@@ -252,6 +258,10 @@ class _CreatePageState extends State<CreatePage> {
         }
         final reset = await getConfig(key: kCreateResetAmountKey);
         _resetAmountAfterSave = reset.isEmpty || reset == '1';
+        final count = int.tryParse(
+          await getConfig(key: kCreateCommonCategoryCountKey),
+        );
+        _commonCategoryCount = (count ?? 8).clamp(4, 12);
         _commonRemarks = _parseConfigRemarks(
           await getConfig(key: kCreateCommonRemarksKey),
         );
@@ -1707,14 +1717,13 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 常用分类：支出/收入各 8 个，稳定两行四列；标题右侧「全部分类」始终可见。
+  /// 常用分类：数量由设置页配置（4..12，稳定四列；标题右侧「全部分类」始终可见）。
   ///
-  /// 顺序来自分类树的稳定顺序（`common_sort, sort, id`），跨组取前 8 个；
-  /// 第 9 格不再放「全部」，完整列表走标题右侧入口。
+  /// 顺序来自分类树的稳定顺序（`common_sort, sort, id`），跨组取前 N 个。
   Widget _commonCategoryGrid(RstarStrings s) {
     final cats = _commonCategories;
     const perRow = 4;
-    const rows = 2;
+    final rows = (cats.length / perRow).ceil();
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(Tokens.s12, 0, Tokens.s12, Tokens.s12),
@@ -1770,13 +1779,13 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 常用分类的前 8 个（分类树顺序稳定；不改变当前组选择器数据）。
+  /// 常用分类的前 N 个（分类树顺序稳定；不改变当前组选择器数据）。
   List<CategoryDto> get _commonCategories {
     final list = <CategoryDto>[];
     for (final g in _tree) {
       for (final c in g.categories) {
         list.add(c);
-        if (list.length >= 8) return list;
+        if (list.length >= _commonCategoryCount) return list;
       }
     }
     return list;

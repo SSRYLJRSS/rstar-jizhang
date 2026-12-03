@@ -26,6 +26,9 @@ const String kCreateResetAmountKey = 'create_reset_amount';
 /// 常用备注（JSON 字符串数组）。
 const String kCreateCommonRemarksKey = 'create_common_remarks';
 
+/// 常用分类数量（4..12，默认 8）。
+const String kCreateCommonCategoryCountKey = 'create_common_category_count';
+
 /// 记账默认项页。
 class CreateSettingsPage extends StatefulWidget {
   /// 创建页面。
@@ -40,6 +43,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
   int _kind = 0;
   int _accountId = 0;
   bool _resetAmount = true;
+  int _commonCount = 8;
   List<String> _remarks = <String>[];
   bool _loading = true;
   final TextEditingController _remarkCtrl = TextEditingController();
@@ -65,6 +69,9 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
         await getConfig(key: kCreateDefaultAccountKey),
       );
       final reset = await getConfig(key: kCreateResetAmountKey);
+      final count = int.tryParse(
+        await getConfig(key: kCreateCommonCategoryCountKey),
+      );
       final remarksRaw = await getConfig(key: kCreateCommonRemarksKey);
       if (!mounted) return;
       setState(() {
@@ -72,6 +79,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
         _kind = (kind ?? 0).clamp(0, 3);
         _accountId = account ?? 0;
         _resetAmount = reset.isEmpty || reset == '1';
+        _commonCount = (count ?? 8).clamp(4, 12);
         _remarks = _parseRemarks(remarksRaw);
         _loading = false;
       });
@@ -110,6 +118,12 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
   Future<void> _saveReset(bool value) async {
     setState(() => _resetAmount = value);
     await setConfig(key: kCreateResetAmountKey, value: value ? '1' : '0');
+  }
+
+  Future<void> _saveCommonCount(int value) async {
+    final count = value.clamp(4, 12);
+    setState(() => _commonCount = count);
+    await setConfig(key: kCreateCommonCategoryCountKey, value: '$count');
   }
 
   Future<void> _persistRemarks() async {
@@ -197,6 +211,31 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                       onChanged: _saveReset,
                     ),
                     onTap: () => _saveReset(!_resetAmount),
+                  ),
+                ),
+                AppCard(
+                  padding: EdgeInsets.zero,
+                  child: GroupedListTile(
+                    icon: Icons.grid_view_outlined,
+                    title: s.commonCategoryCount,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: _commonCount > 4
+                              ? () => _saveCommonCount(_commonCount - 1)
+                              : null,
+                        ),
+                        Text(s.commonCategoryCountValue(_commonCount)),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: _commonCount < 12
+                              ? () => _saveCommonCount(_commonCount + 1)
+                              : null,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 SectionHeader(s.commonRemarks),
