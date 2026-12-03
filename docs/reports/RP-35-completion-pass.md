@@ -34,6 +34,15 @@
 - `dart format --output=none --set-exit-if-changed lib test`、`flutter analyze`、`flutter test`（265 项）通过。
 - FRB 重新生成；双 ABI `librstar_bridge.so` 已刷新，`llvm-readelf` 确认 `p_align=0x4000`，JNI 符号 5 个齐全。
 - debug APK 构建成功（`1.0.0+1`），模拟器安装启动，首页正常渲染。
+- 最终 APK SHA-256：`8bfa291e36ec46efbd9ca32f8215410661970461da7437787eb4659cf3183b53`；
+  APK 内同时包含 `arm64-v8a` 与 `x86_64` 的 `librstar_bridge.so`。
+
+## GitHub
+
+- 私有仓库：<https://github.com/SSRYLJRSS/rstar-jizhang>（默认分支 `main`，单次初始提交）。
+- 未上传旧历史、APK/AAB、数据库、`.zcode/`、构建产物或 release 资产。
+- 阿里云盘内置凭据已改为 `--dart-define` 注入；**旧凭据曾出现在本地历史中，需在开放平台轮换**。
+
 
 ## 尚未闭环（下一轮继续）
 
