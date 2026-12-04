@@ -22,9 +22,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-ADB = os.environ.get(
-    "ADB", r"C:\Users\33887\AppData\Local\Android\Sdk\platform-tools\adb.exe"
-)
+ADB = os.environ.get("ADB", "adb")
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build-cache", "orig-ui")
 
 

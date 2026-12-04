@@ -18,9 +18,9 @@
 
 ## 2. 本机环境事实（实测）
 
-- SDK：`C:\Users\33887\AppData\Local\Android\Sdk`（build-tools 36.0.0/37.0.0、platforms android-34/android-37.0、cmdline-tools\latest、licenses 已接受、**platforms 无 android-35/36**，若 targetSdk 用 34 无需补装）
+- SDK：`%LOCALAPPDATA%\Android\Sdk`（build-tools 36.0.0/37.0.0、platforms android-34/android-37.0、cmdline-tools\latest、licenses 已接受、**platforms 无 android-35/36**，若 targetSdk 用 34 无需补装）
 - NDK：`...\Sdk\ndk\28.2.13676358`，clang wrapper 位于 `toolchains\llvm\prebuilt\windows-x86_64\bin\aarch64-linux-android{21..}-clang(.cmd)`（**Windows 下 .cmd 包装器不能直接当 linker；用 cargo-ndk 会自动处理，实测无障碍**）
-- JDK21：`C:\Users\33887\Tools\jdk-21.0.13+9`（sdkmanager/apksigner/d8 需要）
+- JDK21：`%USERPROFILE%\Tools\jdk-21`（sdkmanager/apksigner/d8 需要）
 - 模拟器：AVD `api34`（Android 14 / x86_64，dsh 已验证可 root）；真机小米 Android 16 arm64
 - 网络：`dl.google.com` ✅（0.2s）、`index.crates.io` / `static.crates.io` ✅、腾讯镜像 ✅、**github.com 直连 ❌**（不可用时改走 crates.io 获取一切）、crates.io 的 **API 域名 403**（下载/索引不受影响，搜索 API 不可用，用 `cargo search` 也走 index）
 - 磁盘：F: 剩余 188GB；编译废料上限 25GB 由 `scripts/prune-build-cache.sh` + workspace hook 管理（每次 Bash 调用后节流检查：incremental → registry/src → target/* → registry/cache，从旧到新删）
@@ -30,9 +30,9 @@
 环境变量（xtask 会设，手动执行时先 export）：
 
 ```bash
-export ANDROID_HOME='C:\Users\33887\AppData\Local\Android\Sdk'
+export ANDROID_HOME='%LOCALAPPDATA%\Android\Sdk'
 export NDK_HOME="$ANDROID_HOME\\ndk\\28.2.13676358"
-export JAVA_HOME='C:\Users\33887\Tools\jdk-21.0.13+9'
+export JAVA_HOME='%USERPROFILE%\Tools\jdk-21'
 ```
 
 交叉编译（**注意参数顺序：cargo 选项必须在 `build` 之后**，`cargo ndk -p xxx build` 会报 `unexpected argument '-p'`）：

@@ -356,10 +356,13 @@ fn now_ms() -> i64 {
 // ---------- 环境探测 ----------
 
 fn sdk() -> PathBuf {
-    PathBuf::from(
-        env::var("ANDROID_HOME")
-            .unwrap_or_else(|_| r"C:\Users\33887\AppData\Local\Android\Sdk".into()),
-    )
+    if let Ok(p) = env::var("ANDROID_HOME").or_else(|_| env::var("ANDROID_SDK_ROOT")) {
+        return PathBuf::from(p);
+    }
+    let home = env::var("USERPROFILE")
+        .or_else(|_| env::var("HOME"))
+        .unwrap_or_default();
+    PathBuf::from(home).join("AppData/Local/Android/Sdk")
 }
 
 fn ndk() -> Result<PathBuf> {
@@ -383,9 +386,13 @@ fn ndk() -> Result<PathBuf> {
 }
 
 fn java() -> PathBuf {
-    PathBuf::from(
-        env::var("JAVA_HOME").unwrap_or_else(|_| r"C:\Users\33887\Tools\jdk-21.0.13+9".into()),
-    )
+    if let Ok(p) = env::var("JAVA_HOME") {
+        return PathBuf::from(p);
+    }
+    let home = env::var("USERPROFILE")
+        .or_else(|_| env::var("HOME"))
+        .unwrap_or_default();
+    PathBuf::from(home).join("Tools/jdk-21")
 }
 
 fn build_tools() -> Result<PathBuf> {

@@ -7,9 +7,9 @@
 
 | 变量 | 值 |
 |---|---|
-| `ANDROID_HOME` | `C:\Users\33887\AppData\Local\Android\Sdk` |
+| `ANDROID_HOME` | `%LOCALAPPDATA%\Android\Sdk` |
 | `NDK_HOME` | `<SDK>\ndk\28.2.13676358` |
-| `JAVA_HOME` | `C:\Users\33887\Tools\jdk-21.0.13+9` |
+| `JAVA_HOME` | `%USERPROFILE%\Tools\jdk-21` |
 | Flutter | `/f/tools/flutter/bin`（3.50.x） |
 | 国内镜像 | `PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` |
 

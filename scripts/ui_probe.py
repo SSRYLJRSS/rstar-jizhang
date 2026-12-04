@@ -25,9 +25,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-ADB = os.environ.get(
-    "ADB", r"C:\Users\33887\AppData\Local\Android\Sdk\platform-tools\adb.exe"
-)
+ADB = os.environ.get("ADB", "adb")
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SHOTS = os.path.join(ROOT, "build-cache", "shots")
 REMOTE = "/sdcard/ui_probe.xml"

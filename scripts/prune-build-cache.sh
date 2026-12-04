@@ -12,9 +12,10 @@ LIMIT_GB=25
 LIMIT_MB=$((LIMIT_GB * 1024))
 W="$(cd "$(dirname "$0")/.." && pwd)"
 DIRS_WASTE_TARGET="$W/target"
-DIRS_REG_SRC="/c/Users/33887/.cargo/registry/src"
-DIRS_REG_CACHE="/c/Users/33887/.cargo/registry/cache"
-DIRS_REG_GITDB="/c/Users/33887/.cargo/git/db"
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+DIRS_REG_SRC="$CARGO_HOME_DIR/registry/src"
+DIRS_REG_CACHE="$CARGO_HOME_DIR/registry/cache"
+DIRS_REG_GITDB="$CARGO_HOME_DIR/git/db"
 LOG="$W/scripts/prune.log"
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
