@@ -4,7 +4,15 @@ Flutter + Rust + SQLite 的本地记账应用。界面用 Flutter，业务与存
 flutter_rust_bridge 暴露），数据落在本机 SQLite；不依赖云服务即可完成记账、预算、
 周期、账户、报表与备份恢复。
 
-> 本仓库是**开发源码仓库**，暂不发布 APK/AAB 或任何 release 资产。
+> 首个 release：[v1.0.1](https://github.com/SSRYLJRSS/rstar-jizhang/releases)。APK 为自签名、非应用商店分发；源码与构建脚本都在本仓库。
+
+## 下载与安装
+
+- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `app-release.apk`。
+- 支持 `arm64-v8a` 与 `x86_64`，minSdk 24（Android 7.0+），16 KB 页对齐。
+- 签名证书 SHA-256：`720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e`（自签名，非 CA 证书）。
+- 升级必须使用同一证书；若换了签名，需先卸载旧版（会清除本地账本），请先导出备份。
+- 校验下载：`sha256sum app-release.apk`，与 release 说明中的值比对。
 
 ## 结构
 
@@ -48,6 +56,10 @@ cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release
 # 本地可安装包（自签名 debug）
 cd app
 flutter build apk --debug
+
+# 正式包（自签名；versionCode 必须 > 1，且需要 rstar.release.* 签名参数）
+flutter build apk --release --target-platform android-arm64,android-x64 \
+  -Prstar.versionCode=2 -Prstar.versionName=1.0.1
 ```
 
 阿里云盘为可选的云备份能力。应用凭据不写入源码，构建时通过
