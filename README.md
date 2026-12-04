@@ -8,7 +8,7 @@ flutter_rust_bridge 暴露），数据落在本机 SQLite；不依赖云服务�
 
 ## 下载与安装
 
-- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `app-release.apk`。
+- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `rstar-v1.0.1.apk`。
 - 支持 `arm64-v8a` 与 `x86_64`，minSdk 24（Android 7.0+），16 KB 页对齐。
 - 签名证书 SHA-256：`720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e`（自签名，非 CA 证书）。
 - 升级必须使用同一证书；若换了签名，需先卸载旧版（会清除本地账本），请先导出备份。
