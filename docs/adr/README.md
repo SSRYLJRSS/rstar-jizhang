@@ -33,6 +33,7 @@
 | [0046](ADR-0046-receivable-payable-pre.md) | 应收应付（预记）与部分确认 | 已实施 |
 | [0047](ADR-0047-v6-additive-fields.md) | v6 只加不删：关联/对账/预算转移/年费/颜色地址/照片/农历/提醒 | 已实施 |
 | [0048](ADR-0048-v7-budget-cycle-detail-completion.md) | v7 只加不删：预算范围/拆分合并/导入批次/共享额度 | 已批准，实施中 |
+| [0049](ADR-0049-import-duplicate-detection.md) | CSV 重复导入识别：账本 + 文件摘要 + 列映射 | 已实施 |
 
 ## 新增 ADR 的最小格式
 
