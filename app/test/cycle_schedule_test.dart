@@ -1,6 +1,7 @@
 // RP-05 纯 Dart 测试：周期按真实本地日历推进（月/季/年 clamp、自定义 N 天、追赶上限）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cycles.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
 
 void main() {
   test('每月：1-31 → 2-28，闰年 → 2-29', () {
@@ -166,6 +167,53 @@ void main() {
     expect(days, <DateTime>[DateTime(2026, 1, 2, 8), DateTime(2026, 1, 4, 8)]);
   });
 
+  test('首页工作日补跑：周五起、周日补跑只出周五，下期周一，重跑不重复', () {
+    // 2026-11-06 是周五；周日晚补跑（首页/周期页共用同一展开函数）。
+    final friday = DateTime(2026, 11, 6, 8);
+    final sunday = DateTime(2026, 11, 8, 20);
+    List<int> plan(int nextMs, {int added = 0, Map<String, bool> holidays = const {}}) =>
+        planCycleOccurrences(
+          nextMs: nextMs,
+          startMs: friday.millisecondsSinceEpoch,
+          endMs: 0,
+          endMode: 2,
+          addCount: added,
+          executeCount: 3,
+          period: kCyclePeriodDay,
+          num: 0,
+          now: sunday,
+          workday: kCycleWorkdayLegal,
+          holidays: holidays,
+        );
+
+    final first = plan(friday.millisecondsSinceEpoch);
+    expect(
+      first,
+      <int>[friday.millisecondsSinceEpoch],
+      reason: '周六/周日不是法定工作日，只补周五那一笔',
+    );
+    final next = nextAfterLastOccurrence(
+      first.last,
+      kCyclePeriodDay,
+      0,
+      workday: kCycleWorkdayLegal,
+    );
+    expect(DateTime.fromMillisecondsSinceEpoch(next), DateTime(2026, 11, 9, 8));
+
+    // 游标已推进到周一：同一天再开首页/周期页都不再生成。
+    expect(plan(next, added: 1), isEmpty);
+
+    // 调休补班：11-08（周日）标记为工作日 → 周五 + 周日本身各一笔。
+    final withMakeup = plan(
+      friday.millisecondsSinceEpoch,
+      holidays: const <String, bool>{'11-08': false},
+    );
+    expect(withMakeup, <int>[
+      friday.millisecondsSinceEpoch,
+      DateTime(2026, 11, 8, 8).millisecondsSinceEpoch,
+    ]);
+  });
+
   test('法定节假日数据不可用时拒绝展开，不退化成周一至周五', () {
     expect(
       () => planCycleOccurrences(
@@ -182,6 +230,78 @@ void main() {
         holidaysAvailable: false,
       ),
       throwsStateError,
+    );
+  });
+
+  test('首页与周期页共用同一到期计划（双入口一致、重跑不重复）', () {
+    CycleRowDto row({required int nextMs}) => CycleRowDto(
+      id: 1,
+      name: 'Workday',
+      detailType: 0,
+      amountCents: 100000,
+      period: kCyclePeriodDay,
+      workday: kCycleWorkdayLegal,
+      cycleType: 0,
+      sort: 0,
+      isError: false,
+      errorMsg: '',
+      planId: 0,
+      planSeq: 0,
+      planKind: 0,
+      familyTargetCents: 0,
+      familyFromAccountId: 0,
+      num: 0,
+      nextCreateMs: nextMs,
+      startMs: nextMs,
+      endMs: 0,
+      isPause: false,
+      imported: false,
+      accountId: 1,
+      groupId: 1,
+      categoryId: 1,
+      remark: '',
+      endMode: 0,
+      addCount: 0,
+      executeCount: 3,
+    );
+
+    final friday = DateTime(2026, 11, 6, 8);
+    final sunday = DateTime(2026, 11, 8, 20);
+    const holidays = <String, bool>{'11-08': false};
+
+    // 首页入口：周日补跑，只出周五与补班周日两笔。
+    final home = planDueCycleRow(
+      row(nextMs: friday.millisecondsSinceEpoch),
+      now: sunday,
+      holidays: holidays,
+    );
+    expect(home, isNotNull);
+    expect(home!.occurrences, <int>[
+      friday.millisecondsSinceEpoch,
+      DateTime(2026, 11, 8, 8).millisecondsSinceEpoch,
+    ]);
+    // 下期 = 周一（11-09）。
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(home.nextAfter),
+      DateTime(2026, 11, 9, 8),
+    );
+
+    // 周期页入口：同一行以下期游标重跑，未来无到期 → 不再生成。
+    final cyclesPage = planDueCycleRow(
+      row(nextMs: home.nextAfter),
+      now: sunday,
+      holidays: holidays,
+    );
+    expect(cyclesPage, isNull);
+
+    // 缺法定日历：两个入口都返回 null（不按周一至周五硬算）。
+    expect(
+      planDueCycleRow(
+        row(nextMs: friday.millisecondsSinceEpoch),
+        now: sunday,
+        holidaysAvailable: false,
+      ),
+      isNull,
     );
   });
 }

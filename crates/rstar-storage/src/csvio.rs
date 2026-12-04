@@ -12,12 +12,17 @@
 //! 模板逐字一致才能互导），不是 UI 文案；UI 文案归 `rstar-core::i18n`。
 //!
 //! 与原 App 的已知偏差（简单优先）：导入遇到不存在的小类不自动创建（留空分类）；
-//! 图片/角色/标签三列不参与导出与导入（模板列保留为空）；导入无指纹级去重。
+//! 图片/角色/标签三列不参与导出与导入（模板列保留为空）。
+//!
+//! 重复导入识别（ADR-0049）：以「账本 + 源文件摘要 + 列映射」为身份，首次成功
+//! 导入后把身份与批次号写进 `configs`（无 schema 变更、随备份跨重启保留）；再次
+//! 导入同一身份默认拒绝并报出既有批次，调用方可用 `allow_duplicate` 显式再导一次。
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 
 use rstar_core::detail_type;
 use rstar_core::source;
@@ -25,6 +30,7 @@ use rstar_core::source;
 use crate::repo::account::AccountRepo;
 use crate::repo::book::BookRepo;
 use crate::repo::category::{CategoryMatch, CategoryRepo};
+use crate::repo::config::ConfigRepo;
 use crate::repo::currency::CurrencyRepo;
 use crate::repo::detail::{Detail, DetailRepo};
 use crate::seed;
@@ -418,8 +424,132 @@ pub struct ImportReport {
     pub issues: Vec<RowIssue>,
 }
 
+/// 把物理行拼成逻辑 CSV 记录：引号内的换行属于同一字段，不断行。
+///
+/// 返回 `(记录起始物理行号 0-based, 记录原文)`。只做分块，字段级解析仍由
+/// [`split_csv_line`] 完成（它已处理 `""` 转义与引号内换行）。
+fn collect_csv_records<'a>(
+    segments: impl Iterator<Item = (usize, &'a str)>,
+) -> Vec<(usize, String)> {
+    let mut records = Vec::new();
+    let mut buf = String::new();
+    let mut start = 0usize;
+    let mut started = false;
+    let mut in_quotes = false;
+    for (idx, segment) in segments {
+        if started {
+            buf.push('\n');
+        } else {
+            start = idx;
+            started = true;
+        }
+        buf.push_str(segment);
+        for ch in segment.chars() {
+            if ch == '"' {
+                in_quotes = !in_quotes;
+            }
+        }
+        if !in_quotes {
+            // 记录在此结束：末尾的 `\r` 是 CRLF 分隔符，不属于字段值。
+            if buf.ends_with('\r') {
+                buf.pop();
+            }
+            started = false;
+            let record = std::mem::take(&mut buf);
+            if !record.trim().is_empty() {
+                records.push((start, record));
+            }
+        }
+    }
+    if !buf.trim().is_empty() {
+        records.push((start, buf));
+    }
+    records
+}
+
+/// 导入身份摘要：源文件内容 + 列映射（无映射导入时只有内容）。
+///
+/// 同一账本下摘要相同 = 同一份文件按同一映射导入。列映射参与摘要，所以用户
+/// 调整映射后重导不会被误判成重复；文件内容任何改动（含备注/金额）都会换摘要。
+fn import_fingerprint(content: &str, mapping: Option<&CsvColumnMapping>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rstar-import-v1\n");
+    if let Some(m) = mapping {
+        // 字段顺序即结构体定义顺序；用 0x1f 分隔，避免不同组合拼出同一串。
+        for field in [
+            &m.detail_type,
+            &m.date,
+            &m.group,
+            &m.category,
+            &m.amount,
+            &m.account,
+            &m.target_account,
+            &m.reimburse,
+            &m.remark,
+            &m.currency,
+            &m.shop,
+            &m.base_amount,
+            &m.original_amount,
+            &m.rate,
+        ] {
+            hasher.update(field.trim().as_bytes());
+            hasher.update([0x1f]);
+        }
+    }
+    hasher.update(b"\n");
+    hasher.update(content.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// 既有的同身份导入批次（默认拒绝重复导入时用于报错文案）。
+struct PreviousImport {
+    batch_id: i64,
+    file_name: String,
+    created_ms: i64,
+    imported: i64,
+}
+
+/// 查同一账本下同摘要的既有批次（只认已完成且未撤销的批次）。
+fn find_previous_import(
+    conn: &Connection,
+    book_id: i64,
+    identity_key: &str,
+) -> Result<Option<PreviousImport>, StorageError> {
+    let Some(raw) = ConfigRepo::new(conn).get(identity_key)? else {
+        return Ok(None);
+    };
+    let Ok(batch_id) = raw.trim().parse::<i64>() else {
+        // 配置被手改/迁移残留：当作没有记录，不影响正常导入。
+        return Ok(None);
+    };
+    let found = conn.query_row(
+        "SELECT file_name, created_ms, imported FROM import_batches
+         WHERE id = ?1 AND book_id = ?2 AND deleted = 0 AND status = 1",
+        rusqlite::params![batch_id, book_id],
+        |r| {
+            Ok(PreviousImport {
+                batch_id,
+                file_name: r.get(0)?,
+                created_ms: r.get(1)?,
+                imported: r.get(2)?,
+            })
+        },
+    );
+    match found {
+        Ok(p) => Ok(Some(p)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// 从 CSV 文本导入到账本（from=IMPORT；返回报告）。
 ///
+/// 文本导入不记录文件身份（调用方没有「源文件」概念，允许同内容多次导入）；
+/// 文件与列映射导入见 [`import_book_from_path`] / [`import_book_from_mapped_str`]。
 /// 找不到表头行 → [`StorageError::Invalid`]；异常行整行跳过不中断。
 pub fn import_book_from_str(
     conn: &Connection,
@@ -428,10 +558,25 @@ pub fn import_book_from_str(
     content: &str,
     now_ms: i64,
 ) -> Result<ImportReport, StorageError> {
-    import_book_from_str_meta(conn, book_id, utc_offset_ms, content, now_ms, "csv", "")
+    import_book_from_str_meta(
+        conn,
+        book_id,
+        utc_offset_ms,
+        content,
+        now_ms,
+        "csv",
+        "",
+        None,
+        None,
+        true,
+    )
 }
 
 /// 带批次元数据的文本导入（文件导入用；`source` 如 `csv`，`file_name` 原样记录）。
+///
+/// `fingerprint = Some(..)` 时登记导入身份；同一身份已有未撤销的已完成批次且
+/// `allow_duplicate = false` 时在写入前拒绝，避免双击或重启重试多建一批。
+#[allow(clippy::too_many_arguments)]
 fn import_book_from_str_meta(
     conn: &Connection,
     book_id: i64,
@@ -440,8 +585,30 @@ fn import_book_from_str_meta(
     now_ms: i64,
     source: &str,
     file_name: &str,
+    // 记录序号 → 源文件起始物理行（0-based）；映射导入时用于把报错换算回源文件。
+    line_map: Option<&[usize]>,
+    fingerprint: Option<&str>,
+    allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
     ensure_book(conn, book_id)?;
+    let identity_key = fingerprint.map(|fp| format!("import_fp:{book_id}:{fp}"));
+    if let Some(key) = identity_key.as_deref() {
+        if !allow_duplicate {
+            if let Some(prev) = find_previous_import(conn, book_id, key)? {
+                let when = format_datetime(prev.created_ms, utc_offset_ms);
+                let name = if prev.file_name.trim().is_empty() {
+                    "未命名文件"
+                } else {
+                    prev.file_name.as_str()
+                };
+                return Err(StorageError::Invalid(format!(
+                    "重复导入：{name} 已于 {when} 导入（批次 #{id}，{n} 行）；如确需再导入一次，请选择「仍要导入」",
+                    id = prev.batch_id,
+                    n = prev.imported
+                )));
+            }
+        }
+    }
     // 表头定位：其前为模板说明段（原 App 模板带大段指引文字），其后为数据区。
     // RP-03：v2 表头优先识别；v1 旧文件继续按兼容分支读取。
     let (header_idx, v2) = content
@@ -458,14 +625,10 @@ fn import_book_from_str_meta(
             }
         })
         .ok_or_else(|| StorageError::Invalid("CSV 缺少表头行".into()))?;
-    let data_lines: Vec<(usize, &str)> = content
-        .lines()
-        .enumerate()
-        .skip(header_idx + 1)
-        .filter(|(_, l)| !l.trim().is_empty())
-        .collect();
+    // 记录级切分：备注里的换行在导出时被引号包裹，不能按物理行拆成两条。
+    let data_records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
     let mut report = ImportReport {
-        total: data_lines.len(),
+        total: data_records.len(),
         ..Default::default()
     };
     // 名称 → id 映射一次性构建（账户/币种）；分类按行内类型列查询
@@ -495,8 +658,12 @@ fn import_book_from_str_meta(
     )?;
     let batch_id = tx.last_insert_rowid();
     report.batch_id = Some(batch_id);
-    for (line_idx, line) in &data_lines {
-        let fields = split_csv_line(line);
+    // 身份键随批次同事务写入：导入失败回滚时不会留下「已导入」记录。
+    if let Some(key) = identity_key.as_deref() {
+        ConfigRepo::new(&tx).set_i64(key, batch_id)?;
+    }
+    for (record_idx, (line_idx, record)) in data_records.iter().enumerate() {
+        let fields = split_csv_line(record);
         let Some(parsed) = parse_row(
             &fields,
             utc_offset_ms,
@@ -509,8 +676,11 @@ fn import_book_from_str_meta(
         else {
             report.skipped += 1;
             if report.issues.len() < 200 {
+                let source_line = line_map
+                    .and_then(|m| m.get(record_idx).copied())
+                    .unwrap_or(*line_idx);
                 report.issues.push(RowIssue {
-                    line: *line_idx + 1,
+                    line: source_line + 1,
                     reason: "无法解析类型/日期/金额，或账户/分类/币种不一致".into(),
                 });
             }
@@ -557,24 +727,37 @@ fn import_book_from_str_meta(
             batch_id
         ],
     )?;
-    tx.commit()?;
-    // 入库后余额实时重算（失败仅记日志，不影响导入结果；与 UI 侧一致）
-    let a_repo = AccountRepo::new(conn);
+    // 余额与批次、明细同事务：重算失败则整批回滚，不能留下「导入成功但余额未更新」。
+    let a_repo = AccountRepo::new(&tx);
     for id in touched_accounts {
-        if let Err(e) = a_repo.recalc_balance(id) {
-            log_error_balance(id, &e);
-        }
+        a_repo.recalc_balance(id)?;
     }
+    tx.commit()?;
     Ok(report)
 }
 
 /// 从 CSV 文件导入（读取失败/缺表头 → 错误）。
+///
+/// 默认拒绝同一账本下「同文件内容」的重复导入；`allow_duplicate = true` 是用户
+/// 在提示后显式确认再次导入的入口，两次会各建一个批次，均可分别撤销。
 pub fn import_book_from_path(
     conn: &Connection,
     book_id: i64,
     utc_offset_ms: i64,
     path: &Path,
     now_ms: i64,
+) -> Result<ImportReport, StorageError> {
+    import_book_from_path_with(conn, book_id, utc_offset_ms, path, now_ms, false)
+}
+
+/// 带「允许重复」开关的文件导入（桥接层用）。
+pub fn import_book_from_path_with(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+    now_ms: i64,
+    allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
     let content = std::fs::read_to_string(path)?;
     let file_name = path
@@ -589,6 +772,9 @@ pub fn import_book_from_path(
         now_ms,
         "csv",
         &file_name,
+        None,
+        Some(&import_fingerprint(&content, None)),
+        allow_duplicate,
     )
 }
 
@@ -662,8 +848,9 @@ fn header_pos(headers: &[String], name: &str) -> Option<usize> {
 
 /// 按列映射导入 CSV 文本。
 ///
-/// 内部把源文件转换成标准 v2 行后复用 [`import_book_from_str`] 的校验/批次逻辑；
-/// 返回的 [`RowIssue.line`] 已换算回源文件行号。
+/// 内部把源文件转换成标准 v2 行后复用 [`import_book_from_str_meta`] 的校验/批次
+/// 逻辑；返回的 [`RowIssue.line`] 已换算回源文件行号。导入身份 = 源文件内容 +
+/// 列映射，所以同一文件换映射重导不算重复。
 pub fn import_book_from_mapped_str(
     conn: &Connection,
     book_id: i64,
@@ -673,6 +860,32 @@ pub fn import_book_from_mapped_str(
     now_ms: i64,
     source: &str,
     file_name: &str,
+) -> Result<ImportReport, StorageError> {
+    import_book_from_mapped_str_with(
+        conn,
+        book_id,
+        utc_offset_ms,
+        content,
+        mapping,
+        now_ms,
+        source,
+        file_name,
+        false,
+    )
+}
+
+/// 带「允许重复」开关的映射导入（桥接层用）。
+#[allow(clippy::too_many_arguments)]
+pub fn import_book_from_mapped_str_with(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    content: &str,
+    mapping: &CsvColumnMapping,
+    now_ms: i64,
+    source: &str,
+    file_name: &str,
+    allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
     let (header_idx, headers) = preview_csv_columns(content)?;
     for (label, name) in [
@@ -692,13 +905,11 @@ pub fn import_book_from_mapped_str(
     }
     let mut generated = String::from(HEADER_V2);
     generated.push_str(LINE_END);
-    for (_, line) in content
-        .lines()
-        .enumerate()
-        .skip(header_idx + 1)
-        .filter(|(_, l)| !l.trim().is_empty())
-    {
-        let fields = split_csv_line(line);
+    let records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
+    let mut source_lines: Vec<usize> = Vec::with_capacity(records.len());
+    for (line_idx, record) in &records {
+        source_lines.push(*line_idx);
+        let fields = split_csv_line(record);
         let pick = |name: &str| -> String {
             header_pos(&headers, name)
                 .and_then(|i| fields.get(i))
@@ -728,7 +939,7 @@ pub fn import_book_from_mapped_str(
         generated.push_str(&escaped.join(","));
         generated.push_str(LINE_END);
     }
-    let mut report = import_book_from_str_meta(
+    let report = import_book_from_str_meta(
         conn,
         book_id,
         utc_offset_ms,
@@ -736,16 +947,132 @@ pub fn import_book_from_mapped_str(
         now_ms,
         source,
         file_name,
+        Some(&source_lines),
+        Some(&import_fingerprint(content, Some(mapping))),
+        allow_duplicate,
     )?;
-    for issue in &mut report.issues {
-        issue.line += header_idx;
-    }
     Ok(report)
 }
 
-/// 日志包装（避免导入热路径上格式化参数重复）。
-fn log_error_balance(account_id: i64, e: &StorageError) {
-    log::error!("CSV 导入后余额重算失败 account={account_id}: {e}");
+/// 一次撤销需要处理的派生关系。
+#[derive(Default)]
+struct UndoPlan {
+    /// 需要软删的有效行（批次原单、拆分子单、合并结果）。
+    to_delete: Vec<i64>,
+    /// 混合来源合并里属于其他来源、应恢复为有效单的原单。
+    to_restore: Vec<i64>,
+}
+
+impl UndoPlan {
+    fn push_delete(&mut self, id: i64) {
+        if !self.to_delete.contains(&id) {
+            self.to_delete.push(id);
+        }
+    }
+
+    fn push_restore(&mut self, id: i64) {
+        if !self.to_restore.contains(&id) {
+            self.to_restore.push(id);
+        }
+    }
+}
+
+/// 沿「原单 → 合并结果 / 拆分父子」收集撤销影响面。
+///
+/// 合并结果只记「来源 → 结果」一个方向，所以必须从批次原单出发反查；不能
+/// 用 `merged_into_id IN (批次原单)` 匹配（方向相反，永远空集）。混合来源的
+/// 合并在结果金额与来源合计一致时拆回：本批原单随批次移除，其他原单恢复有效。
+fn plan_undo_batch(
+    conn: &Connection,
+    batch_id: i64,
+    seed_ids: &[i64],
+    book_id: i64,
+) -> Result<UndoPlan, StorageError> {
+    let d_repo = DetailRepo::new(conn);
+    let mut plan = UndoPlan::default();
+    let mut seen: Vec<i64> = Vec::new();
+    let mut results_seen: Vec<i64> = Vec::new();
+    let mut stack: Vec<i64> = seed_ids.to_vec();
+    while let Some(id) = stack.pop() {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let row = d_repo.get(id)?;
+        // 批次原单自身（未因拆分/合并退出有效账）也随批次软删。
+        if !row.deleted {
+            plan.push_delete(id);
+        }
+
+        // 拆分派生的子单不带批次号，但必须随父单一起撤销。
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM details
+                 WHERE split_parent_id = ?1 AND deleted = 0 AND book_id = ?2",
+            )?;
+            let children = stmt
+                .query_map(rusqlite::params![id, book_id], |r| r.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            for child in children {
+                plan.push_delete(child);
+                stack.push(child);
+            }
+        }
+
+        let Some(result_id) = row.merged_into_id else {
+            continue;
+        };
+        if results_seen.contains(&result_id) {
+            continue;
+        }
+        results_seen.push(result_id);
+        let result = d_repo.get(result_id)?;
+        let sources = d_repo.list_merge_sources(result_id)?;
+        if sources.is_empty() {
+            return Err(StorageError::Invalid(
+                "合并结果缺少来源，无法撤销本次导入".into(),
+            ));
+        }
+        let sum = sources
+            .iter()
+            .try_fold(0i64, |acc, s| acc.checked_add(s.amount_cents))
+            .ok_or_else(|| StorageError::Invalid("合并金额溢出".into()))?;
+        let all_from_batch = sources.iter().all(|s| s.import_batch_id == Some(batch_id));
+        if all_from_batch {
+            if !result.deleted {
+                plan.push_delete(result_id);
+                stack.push(result_id);
+            }
+            continue;
+        }
+        // 混合来源：结果必须仍是当时生成的形态，才能按来源拆回。
+        if result.deleted
+            || sum != result.amount_cents
+            || result.refund_amount_cents.unwrap_or(0) != 0
+            || result.is_pre
+            || !d_repo.list_refunds(result_id)?.is_empty()
+            || !d_repo.list_combo_group(result_id)?.is_empty()
+        {
+            return Err(StorageError::Invalid(
+                "合并结果已被修改，无法无损撤销本次导入".into(),
+            ));
+        }
+        for s in &sources {
+            if s.import_batch_id == Some(batch_id) {
+                continue;
+            }
+            if s.deleted && s.merged_into_id == Some(result_id) && s.split_parent_id.is_none() {
+                plan.push_restore(s.id);
+            } else {
+                return Err(StorageError::Invalid(
+                    "合并来源不可无损拆回，无法撤销本次导入".into(),
+                ));
+            }
+        }
+        plan.push_delete(result_id);
+        stack.push(result_id);
+    }
+    Ok(plan)
 }
 
 /// 撤销一次导入批次（软删该批次明细与其拆分/合并派生行，并重算余额）。
@@ -766,44 +1093,68 @@ pub fn undo_import_batch(
     if batch_book != book_id {
         return Err(StorageError::Invalid("导入批次不属于当前账本".into()));
     }
-    let mut accounts: Vec<i64> = Vec::new();
-    {
+    let seed_ids: Vec<i64> = {
         let mut stmt = conn.prepare(
-            "SELECT account_id FROM details
-             WHERE book_id = ?1 AND deleted = 0 AND import_batch_id = ?2 AND account_id IS NOT NULL
-             UNION
-             SELECT target_account_id FROM details
-             WHERE book_id = ?1 AND deleted = 0 AND import_batch_id = ?2 AND target_account_id IS NOT NULL",
+            "SELECT id FROM details
+             WHERE book_id = ?1 AND import_batch_id = ?2
+             ORDER BY id",
         )?;
         let rows = stmt.query_map(rusqlite::params![book_id, batch_id], |row| {
             row.get::<_, i64>(0)
         })?;
-        for row in rows {
-            accounts.push(row?);
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    if seed_ids.is_empty() {
+        return Err(StorageError::Invalid("导入批次没有明细".into()));
+    }
+    let plan = plan_undo_batch(conn, batch_id, &seed_ids, book_id)?;
+
+    let tx = conn.unchecked_transaction()?;
+    let mut accounts: Vec<i64> = Vec::new();
+    {
+        let push_accounts = |id: i64, accounts: &mut Vec<i64>| -> Result<(), StorageError> {
+            let row = DetailRepo::new(&tx).get(id)?;
+            for a in [row.account_id, row.target_account_id, row.refund_account_id]
+                .into_iter()
+                .flatten()
+            {
+                if !accounts.contains(&a) {
+                    accounts.push(a);
+                }
+            }
+            Ok(())
+        };
+        for id in &plan.to_delete {
+            push_accounts(*id, &mut accounts)?;
+        }
+        for id in &plan.to_restore {
+            push_accounts(*id, &mut accounts)?;
         }
     }
-    let tx = conn.unchecked_transaction()?;
-    // 批次内明细 + 由这些明细拆分/合并产生的派生行（避免撤销后父行消失、子行仍在）。
-    let deleted = tx.execute(
-        "UPDATE details SET deleted = 1
-         WHERE book_id = ?1 AND deleted = 0
-           AND (import_batch_id = ?2
-                OR split_parent_id IN (SELECT id FROM details WHERE import_batch_id = ?2)
-                OR merged_into_id IN (SELECT id FROM details WHERE import_batch_id = ?2))",
-        rusqlite::params![book_id, batch_id],
-    )?;
+    for id in &plan.to_delete {
+        tx.execute(
+            "UPDATE details SET deleted = 1 WHERE id = ?1 AND deleted = 0",
+            [id],
+        )?;
+    }
+    for id in &plan.to_restore {
+        tx.execute(
+            "UPDATE details SET deleted = 0, merged_into_id = NULL
+             WHERE id = ?1 AND deleted = 1",
+            [id],
+        )?;
+    }
     tx.execute(
         "UPDATE import_batches SET status = 2, deleted = 1 WHERE id = ?1",
         [batch_id],
     )?;
-    tx.commit()?;
-    let a_repo = AccountRepo::new(conn);
+    // 余额与批次状态、有效行同事务：失败回滚，避免「撤销成功但余额仍旧」。
+    let a_repo = AccountRepo::new(&tx);
     for id in accounts {
-        if let Err(e) = a_repo.recalc_balance(id) {
-            log_error_balance(id, &e);
-        }
+        a_repo.recalc_balance(id)?;
     }
-    Ok(deleted)
+    tx.commit()?;
+    Ok(plan.to_delete.len())
 }
 
 /// 单行解析结果。
@@ -1149,11 +1500,9 @@ mod tests {
 
     /// R1b 审 B8 反例：备注含换行时 CSV 整本往返。
     ///
-    /// 现状（锁定反例）：导出侧 `csv_escape` 会给含换行的字段加引号，导入侧却用
-    /// `.lines()` 切数据区，再逐行 `split_csv_line`；带引号的跨行字段被拆成两行，
-    /// 行数与备注都无法按 CSV 语义还原。CSV 契约调整属 S 卡，本用例先固定行为。
+    /// 导出侧给含换行的字段加引号；导入侧按「逻辑记录」切分（引号内换行不拆行），
+    /// 两笔账的行数、金额与备注必须逐字节还原。
     #[test]
-    #[ignore = "R1b B8 反例：备注含换行时整本往返不保行数/备注，待 CSV 契约裁决"]
     fn r1b_b8_multiline_remark_roundtrip() {
         let src = seeded_conn();
         let t0 = utc_ms(2026, 11, 1, 8, 0, 0);
@@ -1192,6 +1541,51 @@ mod tests {
         ];
         want.sort();
         assert_eq!(got, want);
+    }
+
+    /// T5 映射入口：备注跨行时仍按一条记录导入，坏行的报错指向源文件物理起始行。
+    #[test]
+    fn mapped_import_keeps_multiline_remark_and_source_lines() {
+        let conn = seeded_conn();
+        let content = "交易时间,收/支,金额,付款账户,分类,备注\r\n\
+2026-03-01 12:00:00,支出,12.34,现金,餐饮,\"第一行\r\n第二行,含\"\"引号\"\"\"\r\n\
+2026-03-01 13:00:00,支出,bad,现金,餐饮,坏行\r\n";
+        let mapping = CsvColumnMapping {
+            detail_type: "收/支".into(),
+            date: "交易时间".into(),
+            amount: "金额".into(),
+            account: "付款账户".into(),
+            category: "分类".into(),
+            remark: "备注".into(),
+            ..Default::default()
+        };
+        let report = import_book_from_mapped_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            content,
+            &mapping,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+            "csv",
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            (report.total, report.imported, report.skipped),
+            (2, 1, 1),
+            "跨行备注被拆行：{report:?}"
+        );
+        assert_eq!(report.issues[0].line, 4, "坏行应指向源文件第 4 行");
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].amount_cents, 1234);
+        assert_eq!(
+            rows[0].remark.as_deref(),
+            Some("第一行\r\n第二行,含\"引号\""),
+            "备注必须逐字节保留"
+        );
     }
 
     #[test]
@@ -1801,5 +2195,256 @@ mod tests {
             "x.csv"
         )
         .is_err());
+    }
+
+    // ===== ADR-0049：按账本 + 文件摘要 + 列映射识别重复导入 =====
+
+    /// 临时目录（测试自清理）。
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-csvio-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn batch_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM import_batches", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    const ONE_ROW_CSV: &str =
+        "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家\r\n\
+         支出,2026-11-06 12:00:00,餐饮,午餐,23.45,现金,,,,,,,人民币,\r\n";
+
+    /// 同一文件第二次导入被拒（双击/重试不多建批次），显式确认后各建一批。
+    #[test]
+    fn same_file_import_is_rejected_until_confirmed() {
+        let conn = seeded_conn();
+        let dir = temp_dir("dup-confirm");
+        let path = dir.join("ledger.csv");
+        std::fs::write(&path, ONE_ROW_CSV).unwrap();
+
+        let first = import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        let err = import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 1, 0),
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("重复导入"), "{msg}");
+        assert!(
+            msg.contains(&format!("#{}", first.batch_id.unwrap())),
+            "{msg}"
+        );
+        // 拒绝发生在写库前：没有只含 0 行的第三批。
+        assert_eq!(batch_count(&conn), 1);
+
+        let again = import_book_from_path_with(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 2, 0),
+            true,
+        )
+        .unwrap();
+        assert_ne!(first.batch_id, again.batch_id);
+        assert_eq!(batch_count(&conn), 2);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+                .unwrap()
+                .len(),
+            2
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 导入失败（余额重算报错）时批次、明细、身份键一并回滚；修好后可重导。
+    #[test]
+    fn failed_import_rolls_back_batch_details_and_identity() {
+        let conn = seeded_conn();
+        let dir = temp_dir("dup-fail");
+        let path = dir.join("ledger.csv");
+        std::fs::write(&path, ONE_ROW_CSV).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_balance BEFORE UPDATE OF balance_cents ON accounts
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        assert!(import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .is_err());
+        assert_eq!(batch_count(&conn), 0);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+                .unwrap()
+                .len(),
+            0
+        );
+        assert!(ConfigRepo::new(&conn)
+            .list_prefix("import_fp:")
+            .unwrap()
+            .is_empty());
+
+        // 故障解除后同一文件可正常导入：失败没有把它记成「已导入」。
+        conn.execute_batch("DROP TRIGGER fail_balance;").unwrap();
+        import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 1, 0),
+        )
+        .unwrap();
+        assert_eq!(batch_count(&conn), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 跨重启仍能识别：身份落在库里（configs），不是进程内缓存。
+    #[test]
+    fn duplicate_identity_survives_reopen() {
+        let dir = temp_dir("dup-reopen");
+        let db = dir.join("ledger.db");
+        let path = dir.join("ledger.csv");
+        std::fs::write(&path, ONE_ROW_CSV).unwrap();
+        {
+            let conn = crate::open(&db).unwrap();
+            seed::seed_default_data(&conn).unwrap();
+            import_book_from_path(
+                &conn,
+                seed::DEFAULT_BOOK_ID,
+                CST,
+                &path,
+                utc_ms(2026, 11, 28, 0, 0, 0),
+            )
+            .unwrap();
+        }
+        // 重开连接 == 重启后的进程。
+        let conn = crate::open(&db).unwrap();
+        let err = import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 5, 0),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("重复导入"), "{err}");
+        assert_eq!(batch_count(&conn), 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 撤销后允许重导（显式操作），并建出新批次。
+    #[test]
+    fn undo_then_reimport_same_file_is_allowed() {
+        let conn = seeded_conn();
+        let dir = temp_dir("dup-undo");
+        let path = dir.join("ledger.csv");
+        std::fs::write(&path, ONE_ROW_CSV).unwrap();
+        let first = import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, first.batch_id.unwrap()).unwrap();
+        let second = import_book_from_path(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &path,
+            utc_ms(2026, 11, 28, 0, 1, 0),
+        )
+        .unwrap();
+        assert_ne!(first.batch_id, second.batch_id);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 映射身份：同一文件换映射不算重复；同文件同映射才算。
+    #[test]
+    fn mapped_import_duplicate_uses_mapping_identity() {
+        let conn = seeded_conn();
+        let content = "收/支,交易时间,金额,付款账户,备注,备用列\n\
+                       支出,2026-11-06 12:00:00,12.34,现金,午饭,A\n";
+        let with_remark = CsvColumnMapping {
+            detail_type: "收/支".into(),
+            date: "交易时间".into(),
+            amount: "金额".into(),
+            account: "付款账户".into(),
+            remark: "备注".into(),
+            ..Default::default()
+        };
+        // 映射身份不同（备注列不参与）→ 允许再导。
+        let without_remark = CsvColumnMapping {
+            remark: String::new(),
+            ..with_remark.clone()
+        };
+        import_book_from_mapped_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            content,
+            &with_remark,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+            "csv-mapped",
+            "x.csv",
+        )
+        .unwrap();
+        import_book_from_mapped_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            content,
+            &without_remark,
+            utc_ms(2026, 11, 28, 0, 1, 0),
+            "csv-mapped",
+            "x.csv",
+        )
+        .unwrap();
+        // 同一映射再来一次 → 拒绝。
+        let err = import_book_from_mapped_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            content,
+            &without_remark,
+            utc_ms(2026, 11, 28, 0, 2, 0),
+            "csv-mapped",
+            "x.csv",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("重复导入"), "{err}");
+        assert_eq!(batch_count(&conn), 2);
     }
 }

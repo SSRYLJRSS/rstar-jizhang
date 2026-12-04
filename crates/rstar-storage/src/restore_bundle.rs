@@ -148,21 +148,27 @@ fn inspect_inner(
             )
             .ok();
         let parsed = saved.and_then(|s| s.parse::<i64>().ok());
-        match parsed {
-            Some(id)
-                if conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM books WHERE id = ?1 AND deleted = 0",
-                        [id],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .unwrap_or(0)
-                    == 1 =>
-            {
-                id
-            }
-            _ => 1,
-        }
+        let valid = parsed.filter(|id| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM books WHERE id = ?1 AND deleted = 0",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+                == 1
+        });
+        // 配置缺失/失效时按 `sort,id` 取首个未删账本（与 bridge 选择同一口径），
+        // 固定取 1 会让只有账本 7/9 的包在预览阶段就给出错误 ID。
+        valid
+            .or_else(|| {
+                conn.query_row(
+                    "SELECT id FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+            .unwrap_or(1)
     };
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     drop(conn);
@@ -303,6 +309,11 @@ where
             "预检后目标已变化，请重新预检并确认".into(),
         ));
     }
+    // 本机会话快照：恢复只认本机授权，旧包/外来包里的云凭据不生效。
+    let local_credentials = match slot.as_ref() {
+        Some(conn) => backup::capture_cloud_credentials(conn)?,
+        None => Vec::new(),
+    };
 
     let db_dir = db_path
         .parent()
@@ -413,7 +424,26 @@ where
         let _: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
         Ok(conn)
     }) {
-        Ok(conn) => *slot = Some(conn),
+        Ok(conn) => {
+            // 恢复后清掉包内可能夹带的外来授权，再写回本机会话。
+            if let Err(e) = backup::restore_local_cloud_credentials(&conn, &local_credentials) {
+                let _ = fs::remove_file(db_path);
+                if had_old_db {
+                    let _ = fs::rename(&rollback, db_path);
+                }
+                cleanup_prepared(
+                    photo_root,
+                    &new_gen,
+                    &db_dir.join(JOURNAL_FILE),
+                    &entry.staging,
+                );
+                restore_connection(slot, db_path, reopen);
+                return Err(StorageError::Invalid(format!(
+                    "恢复后写回本机会话失败，已回滚: {e}"
+                )));
+            }
+            *slot = Some(conn)
+        }
         Err(e) => {
             let _ = fs::remove_file(db_path);
             if had_old_db {
@@ -786,36 +816,82 @@ fn unique_dir(root: &Path, tag: &str) -> Result<PathBuf, StorageError> {
 }
 
 fn target_fingerprint(conn: &Connection) -> Result<String, StorageError> {
+    // 内容级摘要：明细逐行（含备注/商家原文）、账户与配置逐项纳入，
+    // 同长度备注改写也能使旧票据失效；字段用长度前缀避免拼接歧义。
     let mut h = Sha256::new();
-    h.update(b"rstar-restore-target-v1");
-    let fields = [
-        conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get::<_, i64>(0))?,
-        conn.query_row("SELECT COALESCE(SUM(id), 0) FROM books", [], |r| {
-            r.get::<_, i64>(0)
-        })?,
-        conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get::<_, i64>(0))?,
-        conn.query_row("SELECT COALESCE(SUM(id), 0) FROM details", [], |r| {
-            r.get::<_, i64>(0)
-        })?,
-        conn.query_row(
-            "SELECT COALESCE(SUM(last_update_ms), 0) FROM details",
-            [],
-            |r| r.get::<_, i64>(0),
-        )?,
-        conn.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0))?,
-        conn.query_row(
-            "SELECT COALESCE(SUM(balance_cents), 0) FROM accounts",
-            [],
-            |r| r.get::<_, i64>(0),
-        )?,
-        conn.query_row(
-            "SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM configs",
-            [],
-            |r| r.get::<_, i64>(0),
-        )?,
-    ];
-    for v in fields {
-        h.update(v.to_le_bytes());
+    h.update(b"rstar-restore-target-v2");
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, book_id, detail_type, time_ms, amount_cents,
+                    COALESCE(refund_amount_cents, 0), COALESCE(category_id, 0),
+                    COALESCE(group_id, 0), COALESCE(account_id, 0),
+                    COALESCE(target_account_id, 0), deleted,
+                    COALESCE(remark, ''), COALESCE(shop_name, '')
+             FROM details ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, book, kind, ms, amount, refund, cat, grp, acc, tgt, deleted, remark, shop) =
+                row?;
+            for v in [
+                id, book, kind, ms, amount, refund, cat, grp, acc, tgt, deleted,
+            ] {
+                h.update(v.to_le_bytes());
+            }
+            for text in [remark, shop] {
+                let bytes = text.as_bytes();
+                h.update((bytes.len() as u64).to_le_bytes());
+                h.update(bytes);
+            }
+        }
+    }
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, book_id, balance_cents, opening_balance_cents, deleted FROM accounts ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, book, balance, opening, deleted) = row?;
+            for v in [id, book, balance, opening, deleted] {
+                h.update(v.to_le_bytes());
+            }
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT key, value FROM configs ORDER BY key")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (key, value) = row?;
+            for text in [key, value] {
+                let bytes = text.as_bytes();
+                h.update((bytes.len() as u64).to_le_bytes());
+                h.update(bytes);
+            }
+        }
     }
     Ok(format!("{:x}", h.finalize()))
 }
@@ -1032,6 +1108,71 @@ mod tests {
         write_current(&photos, "gen-old").unwrap();
         let slot = reopen(&db).unwrap();
         (db, photos, safety, Some(slot))
+    }
+
+    /// 预览后即使只改同长度备注，旧票据也必须失效，且保留用户刚做的修改。
+    #[test]
+    fn ticket_invalidated_by_same_length_remark_edit() {
+        let dir = TempDir::new("ticket_remark");
+        let (db, photos, safety, mut slot) = setup_a(dir.path());
+        {
+            let conn = slot.as_ref().unwrap();
+            conn.execute("UPDATE details SET remark = 'AAAA'", [])
+                .unwrap();
+        }
+        let b_db = dir.path().join("b.db");
+        make_db(&b_db, 9, 2500, 0);
+        let pkg = build_package(dir.path(), &b_db, &[]);
+        let preview = inspect_bundle(
+            &pkg,
+            PW,
+            &dir.path().join("stage"),
+            slot.as_ref(),
+            1_700_000_600_000,
+        )
+        .unwrap();
+        {
+            let conn = slot.as_ref().unwrap();
+            conn.execute("UPDATE details SET remark = 'BBBB'", [])
+                .unwrap();
+        }
+        let err = commit_restore(
+            &mut slot,
+            &db,
+            &photos,
+            &safety,
+            &preview.ticket,
+            1_700_000_700_000,
+            reopen,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("目标已变化"), "{err}");
+        let conn = reopen(&db).unwrap();
+        let remark: String = conn
+            .query_row("SELECT remark FROM details LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remark, "BBBB", "用户刚改的备注必须保留");
+    }
+
+    /// T6：包内只有账本 9 且没有 `current_book_id` 时，预览必须给出 9（而不是固定 1）。
+    #[test]
+    fn preview_picks_first_book_when_config_missing() {
+        let dir = TempDir::new("preview_nocfg");
+        let b_db = dir.path().join("b.db");
+        make_db(&b_db, 9, 1234, 0);
+        {
+            let conn = Connection::open(&b_db).unwrap();
+            conn.execute("DELETE FROM configs WHERE key = 'current_book_id'", [])
+                .unwrap();
+        }
+        let pkg = build_package(dir.path(), &b_db, &[]);
+        let preview =
+            inspect_bundle(&pkg, PW, &dir.path().join("stage"), None, 1_700_000_600_000).unwrap();
+        assert_eq!(preview.current_book_id, 9);
+        assert_eq!(preview.book_count, 1);
+        assert_eq!(preview.detail_count, 1);
+        assert_eq!(preview.amount_sum_cents, 1234);
     }
 
     #[test]

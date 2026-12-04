@@ -25,6 +25,8 @@ DetailDto detail({
   List<int> tagIds = const <int>[],
   List<int> memberIds = const <int>[],
   bool includeInBudget = true,
+  bool? countsInRegularStats,
+  int refundCents = 0,
 }) {
   return DetailDto(
     comboGroupId: 0,
@@ -52,9 +54,10 @@ DetailDto detail({
     shopId: shopId,
     shopName: shopName,
     preferentialCents: 0,
-    refundCents: 0,
+    refundCents: refundCents,
     feeCents: 0,
     includeInBudget: includeInBudget,
+    countsInRegularStats: countsInRegularStats ?? includeInBudget,
     paid: true,
     dueDateMs: 0,
     photoCount: 0,
@@ -280,6 +283,79 @@ void main() {
       );
       expect(monthSum, yearTotal);
       expect(yearTotal, 60);
+    });
+  });
+
+  group('退款净额', () {
+    test('构成与每日支出都按「原额 − 退款」计', () {
+      final rows = <DetailDto>[
+        detail(
+          id: 1,
+          amountCents: 10000,
+          refundCents: 3000,
+          groupId: 1,
+          categoryId: 1,
+          categoryName: '餐饮',
+          accountId: 1,
+        ),
+      ];
+      final group = aggregateBreakdown(
+        rows: rows,
+        dimension: ReportDimension.group,
+        dictionaries: sampleDictionaries,
+      );
+      expect(amountById(group), <int, int>{1: 7000});
+      final window = TimeWindow(
+        DateTime(2026, 1, 15).millisecondsSinceEpoch,
+        DateTime(2026, 1, 16).millisecondsSinceEpoch,
+      );
+      final daily = dailyExpenses(rows: rows, window: window);
+      expect(
+        daily.fold<int>(0, (sum, p) => sum + p.expenseCents),
+        7000,
+        reason: '每日值之和必须与总览净额一致',
+      );
+    });
+
+    test('未结算预记/报销/不计入不进入任何报表口径', () {
+      final rows = <DetailDto>[
+        // 普通支出 10000，退 3000 → 7000
+        detail(id: 1, amountCents: 10000, refundCents: 3000, groupId: 1),
+        // 未结算预记：后端标记不计入普通统计
+        detail(
+          id: 2,
+          amountCents: 5000,
+          groupId: 1,
+          countsInRegularStats: false,
+        ),
+        // 待报销/已报销：同样不计入
+        detail(
+          id: 3,
+          amountCents: 800,
+          groupId: 1,
+          countsInRegularStats: false,
+        ),
+        // 不计入收支
+        detail(
+          id: 4,
+          amountCents: 600,
+          groupId: 1,
+          includeInBudget: false,
+        ),
+      ];
+      expect(expenseTotal(rows), 7000);
+      final group = aggregateBreakdown(
+        rows: rows,
+        dimension: ReportDimension.group,
+        dictionaries: sampleDictionaries,
+      );
+      expect(amountById(group), <int, int>{1: 7000});
+      final window = TimeWindow(
+        DateTime(2026, 1, 15).millisecondsSinceEpoch,
+        DateTime(2026, 1, 16).millisecondsSinceEpoch,
+      );
+      final daily = dailyExpenses(rows: rows, window: window);
+      expect(daily.fold<int>(0, (sum, p) => sum + p.expenseCents), 7000);
     });
   });
 

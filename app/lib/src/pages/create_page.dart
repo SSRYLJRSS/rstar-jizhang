@@ -37,6 +37,7 @@ import 'create_settings_page.dart'
 import 'create/attr_chip.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/calculator_sheet.dart';
+import 'create/category_copy.dart';
 import 'create/category_icon.dart';
 import 'create/category_picker.dart';
 import 'create/combo_account_sheet.dart';
@@ -49,6 +50,10 @@ import 'create/template_sheet.dart';
 /// 记账类型四档（对照旧 UI EntryKind；顺序即页签顺序）。
 enum EntryKind { expense, income, transfer, loan }
 
+/// 跨账本复制分类（生产走 bridge `listCategoryTree`/`insertGroup`/`insertCategory`；
+/// 测试注入计数结果）。
+typedef CategoryCopier = Future<CategoryCopyResult> Function(int fromBookId);
+
 /// 记一笔页。
 class CreatePage extends StatefulWidget {
   /// 创建记一笔页。
@@ -58,6 +63,7 @@ class CreatePage extends StatefulWidget {
     this.dataSource = const BridgeCreateDataSource(),
     this.initialKind,
     this.initialPaid,
+    this.categoryCopier,
   });
 
   /// 编辑目标明细 id（null = 新建模式）。
@@ -71,6 +77,9 @@ class CreatePage extends StatefulWidget {
 
   /// 新建时的初始收付状态（false = 待收/待付预记）；null = 已付。
   final bool? initialPaid;
+
+  /// 跨账本复制分类（null = 走 bridge；测试注入固定结果）。
+  final CategoryCopier? categoryCopier;
 
   @override
   State<CreatePage> createState() => _CreatePageState();
@@ -439,6 +448,10 @@ class _CreatePageState extends State<CreatePage> {
         !_accounts.any((a) => a.id == _selectedTarget)) {
       _selectedTarget = null;
     }
+    // 收/支档没有第二端；即使缓存里还留着转账目标也不带入。
+    if (_kind == EntryKind.expense || _kind == EntryKind.income) {
+      _selectedTarget = null;
+    }
     // 新建态默认选中第一个账户（原版默认「现金」；编辑态不兜底，避免静默换账户）
     if (_editId == null) {
       if (_selectedAccount == null && accounts.isNotEmpty) {
@@ -547,6 +560,11 @@ class _CreatePageState extends State<CreatePage> {
       // 组合分片只对当前档位有效：切档后回到单账户，避免把旧分片带进新类型。
       _comboParts = null;
       _comboGroupId = 0;
+      // 对方账户只属于转账/借贷档：切到收/支必须清掉，否则会把上一次
+      // 选中的转账目标一起提交成第二个付款账户。
+      if (kind == EntryKind.expense || kind == EntryKind.income) {
+        _selectedTarget = null;
+      }
       // 借贷档不预选对方（原版「未选择」）；支出 / 收入回到默认「自己」。
       if (!_memberTouched) {
         _selectedMemberId = kind == EntryKind.loan
@@ -1222,7 +1240,11 @@ class _CreatePageState extends State<CreatePage> {
             groupId: _selectedGroup ?? 0,
             categoryId: _selectedCategory ?? 0,
             accountId: account,
-            targetAccountId: _selectedTarget ?? 0,
+            // 只有转账/借贷有第二端；收/支即使残留选择也不提交。
+            targetAccountId:
+                (_kind == EntryKind.transfer || _kind == EntryKind.loan)
+                ? (_selectedTarget ?? 0)
+                : 0,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
@@ -1473,8 +1495,14 @@ class _CreatePageState extends State<CreatePage> {
         _amountBlock(),
         if (showCategory) ...<Widget>[
           _divider(),
-          _fieldSection(_categoryRow(s), _categoryError, scheme.error),
-          if (showCommon) _commonCategoryGrid(s),
+          // 缺分类账本（首装/第二账本/导入无分类）：分类选择器无处可选，
+          // 直接给一个到分类管理的可达入口，而不是让用户卡在「请选择分类」。
+          if (_tree.isEmpty)
+            _emptyCategoryEntry(s)
+          else ...<Widget>[
+            _fieldSection(_categoryRow(s), _categoryError, scheme.error),
+            if (showCommon) _commonCategoryGrid(s),
+          ],
         ],
         _divider(),
         if (isLoan) ...<Widget>[
@@ -1715,6 +1743,126 @@ class _CreatePageState extends State<CreatePage> {
         fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       ),
     );
+  }
+
+  /// 缺分类空态：提示 + 直达分类管理（返回后重载选择器）。
+  ///
+  /// 只负责「可达」，不在这里内联建分类——组的图标/颜色/排序规则都在
+  /// `/categories` 页统一维护，避免两套入口写出不同默认值。
+  Widget _emptyCategoryEntry(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s16, Tokens.s16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            s.noCategoriesYet,
+            style: TextStyle(
+              fontSize: Tokens.fontBody,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s8,
+            children: <Widget>[
+              TextButton.icon(
+                key: const ValueKey<String>('create.createCategory'),
+                onPressed: _openCategories,
+                icon: const Icon(Icons.add_circle_outline, size: Tokens.iconMd),
+                label: Text(s.goCreateCategories),
+              ),
+              TextButton.icon(
+                key: const ValueKey<String>('create.copyCategory'),
+                onPressed: _copyFromOtherBook,
+                icon: const Icon(Icons.copy_all_outlined, size: Tokens.iconMd),
+                label: Text(s.copyCategories),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 打开分类管理；返回后重载分类树（新建的分类立即可选）。
+  Future<void> _openCategories() async {
+    await Navigator.of(context).pushNamed('/categories');
+    if (!mounted) return;
+    await _reloadSelectors();
+  }
+
+  /// 默认复制通道：读来源账本分类树，写入当前账本（支出/收入/借贷三档）。
+  Future<CategoryCopyResult> _bridgeCategoryCopier(int fromBookId) {
+    final toBookId = _info?.bookId ?? 0;
+    return copyCategories(
+      fromBookId: fromBookId,
+      toBookId: toBookId,
+      detailTypes: const <int>[0, 1, 3],
+      loadTree: (bookId, type) =>
+          listCategoryTree(bookId: bookId, storageType: type),
+      addGroup: (bookId, type, name) async =>
+          (await insertGroup(
+            bookId: bookId,
+            detailType: type,
+            name: name,
+          )).toInt(),
+      addCategory: (bookId, groupId, name) async =>
+          (await insertCategory(
+            bookId: bookId,
+            groupId: groupId,
+            name: name,
+          )).toInt(),
+    );
+  }
+
+  /// 从其他账本复制分类（按名称去重），完成后重载选择器。
+  Future<void> _copyFromOtherBook() async {
+    final s = stringsOf(context);
+    final info = _info;
+    if (info == null) return;
+    List<BookDto> books;
+    try {
+      books = await widget.dataSource.loadBooks();
+    } catch (_) {
+      books = const <BookDto>[];
+    }
+    if (!mounted) return;
+    final others = <BookDto>[
+      for (final book in books)
+        if (book.id != info.bookId) book,
+    ];
+    if (others.isEmpty) {
+      _toast(s.noOtherBooks);
+      return;
+    }
+    final fromBookId = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(s.pickSourceBook),
+        children: <Widget>[
+          for (final book in others)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(book.id),
+              child: Text(book.name),
+            ),
+        ],
+      ),
+    );
+    if (fromBookId == null || !mounted) return;
+    final copier = widget.categoryCopier ?? _bridgeCategoryCopier;
+    try {
+      final result = await copier(fromBookId);
+      if (!mounted) return;
+      await _reloadSelectors();
+      if (!mounted) return;
+      _toast(s.copyCategoriesDone(result.groups, result.categories));
+    } catch (e) {
+      if (!mounted) return;
+      _toast(errorText(e));
+    }
   }
 
   /// 常用分类：数量由设置页配置（4..12，稳定四列；标题右侧「全部分类」始终可见）。

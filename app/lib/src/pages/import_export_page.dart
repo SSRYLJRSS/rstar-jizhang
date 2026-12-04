@@ -297,6 +297,60 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
+  /// 导入一个文件；后端判定重复导入时先弹窗，用户确认后才带 `allowDuplicate` 再导。
+  ///
+  /// 默认拒绝保证双击、重启后重试、系统重发都不会静默多建批次；「仍要导入」是
+  /// 用户显式同意，两批各自独立、可分别撤销。
+  Future<ImportReportDto> _importFile({
+    required String path,
+    CsvColumnMappingDto? mapping,
+  }) async {
+    Future<ImportReportDto> run({bool allowDuplicate = false}) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      return mapping == null
+          ? importCsv(
+              path: path,
+              nowMs: nowMs,
+              utcOffsetMs: _offsetMs,
+              allowDuplicate: allowDuplicate ? true : null,
+            )
+          : importCsvMapped(
+              path: path,
+              mapping: mapping,
+              nowMs: nowMs,
+              utcOffsetMs: _offsetMs,
+              allowDuplicate: allowDuplicate ? true : null,
+            );
+    }
+
+    try {
+      return await run();
+    } catch (e) {
+      final msg = errorText(e);
+      if (!msg.contains('重复导入') || !mounted) rethrow;
+      final s = stringsOf(context);
+      final again = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.importDuplicateTitle),
+          content: Text(msg.replaceFirst('非法数据: ', '')),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(s.importDuplicateConfirm),
+            ),
+          ],
+        ),
+      );
+      if (again != true) rethrow;
+      return run(allowDuplicate: true);
+    }
+  }
+
   Future<void> _importCsv() async {
     final s = stringsOf(context);
     setState(() {
@@ -324,11 +378,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
           _importReport = null;
         });
       }
-      final report = await importCsv(
-        path: path,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-        utcOffsetMs: _offsetMs,
-      );
+      final report = await _importFile(path: path);
       await ensureDb();
       if (!mounted) return;
       setState(() => _importReport = report);
@@ -393,12 +443,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
         _importName = name;
         _importReport = null;
       });
-      final report = await importCsvMapped(
-        path: path,
-        mapping: mapping,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-        utcOffsetMs: _offsetMs,
-      );
+      final report = await _importFile(path: path, mapping: mapping);
       await ensureDb();
       if (!mounted) return;
       setState(() => _importReport = report);

@@ -2,7 +2,10 @@
 //
 // 依据 `docs/ui-migration-v5/03-data-contracts.md` §2–§5：
 // - 输入永远是显式窗口 `[startMs, endMs)` 内的完整 `DetailDto` 记录，不读分页前 N 条；
-// - 普通收支只累计 `includeInBudget == true` 且 `detailType` 为 0 支出 / 1 收入的记录；
+// - 普通收支只累计 `countsInRegularStats == true` 且 `detailType` 为 0 支出 / 1 收入的
+//   记录（该标记由 Rust 按余额/月报同一口径给出：排除不计入、待报销/已报销、未结算
+//   预记；前端不再自行推导，避免两套口径漂移）；
+// - 金额按「原额 - 退款」净贡献累计，与后端 `regular_stat_delta` 一致；
 // - 转账 / 借贷 / 系统类不进入收支；
 // - 标签与成员是多归属：一条记录有两个标签则两个标签各计整笔金额，不去重跨行；
 //   同一行重复 id 先按行去重；
@@ -191,11 +194,13 @@ List<DetailDto> flattenMonth(MonthDetailDto month) => <DetailDto>[
   for (final day in month.days) ...day.rows,
 ];
 
-/// 普通支出总额（分）。转账/借贷/系统/不计入收支一律排除。
+/// 普通支出总额（分）。转账/借贷/系统/不计入/待报销/未结算预记一律排除。
 int expenseTotal(Iterable<DetailDto> rows) {
   var total = 0;
   for (final row in rows) {
-    if (row.includeInBudget && row.detailType == 0) total += row.amountCents;
+    if (row.countsInRegularStats && row.detailType == 0) {
+      total += row.amountCents - row.refundCents;
+    }
   }
   return total;
 }
@@ -204,7 +209,9 @@ int expenseTotal(Iterable<DetailDto> rows) {
 int incomeTotal(Iterable<DetailDto> rows) {
   var total = 0;
   for (final row in rows) {
-    if (row.includeInBudget && row.detailType == 1) total += row.amountCents;
+    if (row.countsInRegularStats && row.detailType == 1) {
+      total += row.amountCents - row.refundCents;
+    }
   }
   return total;
 }
@@ -239,9 +246,11 @@ List<ReportBucket> aggregateBreakdown({
   }
 
   for (final row in rows) {
-    if (!row.includeInBudget) continue;
+    if (!row.countsInRegularStats) continue;
     if (row.detailType != detailType) continue;
-    final amount = row.amountCents;
+    // 与后端普通收支同一口径：按「原额 - 退款」的净贡献聚合，
+    // 否则有退款时构成/每日值会与总览差一笔。
+    final amount = row.amountCents - row.refundCents;
     switch (dimension) {
       case ReportDimension.group:
         final id = row.groupId;
@@ -405,12 +414,12 @@ List<DailyExpensePoint> dailyExpenses({
     sums[day] = 0;
   }
   for (final row in rows) {
-    if (!row.includeInBudget || row.detailType != 0) continue;
+    if (!row.countsInRegularStats || row.detailType != 0) continue;
     final local = DateTime.fromMillisecondsSinceEpoch(row.timeMs);
     final key = DateTime(local.year, local.month, local.day);
     final current = sums[key];
     if (current == null) continue;
-    sums[key] = current + row.amountCents;
+    sums[key] = current + row.amountCents - row.refundCents;
   }
   return <DailyExpensePoint>[
     for (final entry in sums.entries)

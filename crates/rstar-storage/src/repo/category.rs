@@ -288,22 +288,32 @@ impl<'a> CategoryRepo<'a> {
     /// （与 [`Self::soft_delete_group`] 的级联软删对称），引用明细的
     /// `group_id` / `category_id` 置 NULL（保留账单记录）。
     pub fn purge_group(&self, id: i64) -> Result<(), StorageError> {
-        self.conn.execute(
+        // 解绑、删二级分类、删一级分类同事务：末步失败不得丢掉二级分类。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        conn.execute(
             "UPDATE details SET category_id = NULL
              WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?1)",
             [id],
         )?;
-        self.conn.execute(
+        conn.execute(
             "UPDATE details SET group_id = NULL WHERE group_id = ?1",
             [id],
         )?;
-        self.conn
-            .execute("DELETE FROM categories WHERE group_id = ?1", [id])?;
-        let n = self
-            .conn
-            .execute("DELETE FROM type_groups WHERE id = ?1", [id])?;
+        conn.execute("DELETE FROM categories WHERE group_id = ?1", [id])?;
+        let n = conn.execute("DELETE FROM type_groups WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "type_groups"));
+        }
+        if let Some(t) = tx {
+            t.commit()?;
         }
         Ok(())
     }
@@ -311,15 +321,26 @@ impl<'a> CategoryRepo<'a> {
     /// 彻底删除二级分类（WP-10a 仅回收站内允许）：
     /// 引用明细的 `category_id` 置 NULL（保留账单记录）后物理 DELETE。
     pub fn purge_category(&self, id: i64) -> Result<(), StorageError> {
-        self.conn.execute(
+        // 解绑与删除同事务：DELETE 失败时明细的分类引用必须保持原样。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        conn.execute(
             "UPDATE details SET category_id = NULL WHERE category_id = ?1",
             [id],
         )?;
-        let n = self
-            .conn
-            .execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        let n = conn.execute("DELETE FROM categories WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "categories"));
+        }
+        if let Some(t) = tx {
+            t.commit()?;
         }
         Ok(())
     }
@@ -565,7 +586,6 @@ mod tests {
     /// 事务；最后一步被注入失败后，二级已删、明细引用已清空而一级仍在。
     /// 修复只针对经确认的孤立事务，属后续卡。
     #[test]
-    #[ignore = "R1b B4a 反例：组 purge 无事务，最后一步失败会留下已删二级与已解绑明细"]
     fn r1b_b4a_group_purge_is_atomic_on_failure() {
         let conn = seeded_conn();
         let (gid, cid) = insert_pair(&conn);
@@ -621,7 +641,6 @@ mod tests {
 
     /// R1b 审 B4a 反例：二级分类彻底删除在最后一步失败时应整体回滚。
     #[test]
-    #[ignore = "R1b B4a 反例：分类 purge 无事务，最后一步失败会留下已解绑明细"]
     fn r1b_b4a_category_purge_is_atomic_on_failure() {
         let conn = seeded_conn();
         let (_gid, cid) = insert_pair(&conn);

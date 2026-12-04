@@ -74,6 +74,19 @@ typedef BatchTagLoader = Future<void> Function(List<int> ids, List<int> tagIds);
 /// 批量设置备注（生产走 bridge `setDetailsRemarkBatch`；测试注入）。
 typedef BatchRemarkLoader = Future<void> Function(List<int> ids, String remark);
 
+/// 批量改分类时读取一级组（生产走 bridge `listGroups`；测试注入）。
+typedef BatchGroupLoader =
+    Future<List<CategoryGroupDto>> Function(int bookId, int detailType);
+
+/// 读取某组下的二级分类（生产走 bridge `listCategoriesByGroup`；测试注入）。
+typedef BatchCategoryLoader = Future<List<CategoryDto>> Function(int groupId);
+
+/// 批量改账户时读取账户（生产走 bridge `listAccounts`；测试注入）。
+typedef BatchAccountLoader = Future<List<AccountDto>> Function(int bookId);
+
+/// 批量提交（生产走 bridge `updateDetailsBatch`；测试注入）。
+typedef BatchUpdateLoader = Future<void> Function(BatchUpdateInput input);
+
 /// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
 ///
 /// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
@@ -278,7 +291,8 @@ String _parseDimension(Object? value) {
 ///
 /// 口径（`03-data-contracts.md` §3 / §4.4 / §5）：
 /// - 过滤顺序：`detailType` → 维度 / 空值桶；
-/// - 汇总只累计 `includeInBudget == true` 的记录（0 支出 / 1 收入；转账单列不算收支）；
+/// - 汇总只累计 `countsInRegularStats == true` 的记录（0 支出 / 1 收入；转账单列不算收支），
+///   金额取「原额 − 退款」净贡献，与后端月合计/报表同一口径；
 /// - 钻取态下不计入收支的记录同时从列表移除，保证「列表里的金额 = 汇总口径」；
 ///   普通按月浏览仍保留这些行（置灰 + 「不计入收支」标记），不丢真实入口。
 MonthDetailDto filterMonthDetails(
@@ -297,12 +311,13 @@ MonthDetailDto filterMonthDetails(
       if (!filter.matches(row)) continue;
       if (filter.isActive && !row.includeInBudget) continue;
       rows.add(row);
-      if (!row.includeInBudget) continue;
+      // 与后端 regular_stat_delta 同口径：待报销/未结算预记不计，退款按净额。
+      if (!row.countsInRegularStats) continue;
       switch (row.detailType) {
         case 0:
-          dayExpense += row.amountCents;
+          dayExpense += row.amountCents - row.refundCents;
         case 1:
-          dayIncome += row.amountCents;
+          dayIncome += row.amountCents - row.refundCents;
         case 2:
           transfer += row.amountCents;
       }
@@ -345,6 +360,10 @@ class ListPage extends StatefulWidget {
     this.deleteDetails,
     this.addTags,
     this.setRemark,
+    this.loadGroups,
+    this.loadCategories,
+    this.loadAccounts,
+    this.updateBatch,
     this.initialInfo,
   });
 
@@ -365,6 +384,18 @@ class ListPage extends StatefulWidget {
 
   /// 批量设置备注（null = 调用 bridge `setDetailsRemarkBatch`）。
   final BatchRemarkLoader? setRemark;
+
+  /// 批量改分类的一级组查询（null = 调用 bridge `listGroups`）。
+  final BatchGroupLoader? loadGroups;
+
+  /// 批量改分类的二级分类查询（null = 调用 bridge `listCategoriesByGroup`）。
+  final BatchCategoryLoader? loadCategories;
+
+  /// 批量改账户的账户查询（null = 调用 bridge `listAccounts`）。
+  final BatchAccountLoader? loadAccounts;
+
+  /// 批量改分类/账户的提交（null = 调用 bridge `updateDetailsBatch`）。
+  final BatchUpdateLoader? updateBatch;
 
   /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
   final AppInfo? initialInfo;
@@ -1070,6 +1101,129 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
+  /// 当前选中的明细行（来自已过滤的月视图数据）。
+  List<DetailDto> _selectedRows() => <DetailDto>[
+    for (final group in _month?.days ?? const <DayGroupDto>[])
+      for (final row in group.rows)
+        if (_selected.contains(row.id)) row,
+  ];
+
+  /// 批量改分类/账户前的本地预检：只支持收支，且一批必须同类型。
+  ///
+  /// 同账本由列表本身（当前账本窗口）与后端 `ensure_detail_refs_in_book` 双重保证；
+  /// 这里挡的是转账/借贷（分类决定方向）和收支混选（分类类型会冲突）。
+  int? _batchSimpleKind(List<DetailDto> rows) {
+    final s = stringsOf(context);
+    final types = <int>{for (final row in rows) row.detailType};
+    if (types.any((t) => t != 0 && t != 1)) {
+      _snack(s.batchSimpleKindsOnly);
+      return null;
+    }
+    if (types.length != 1) {
+      _snack(s.batchSameTypeRequired);
+      return null;
+    }
+    return types.first;
+  }
+
+  void _snack(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<List<CategoryGroupDto>> _queryGroups(int bookId, int detailType) {
+    final loader = widget.loadGroups;
+    if (loader != null) return loader(bookId, detailType);
+    return listGroups(bookId: bookId, detailType: detailType);
+  }
+
+  Future<List<CategoryDto>> _queryCategories(int groupId) {
+    final loader = widget.loadCategories;
+    if (loader != null) return loader(groupId);
+    return listCategoriesByGroup(groupId: groupId);
+  }
+
+  Future<List<AccountDto>> _queryAccounts(int bookId) {
+    final loader = widget.loadAccounts;
+    if (loader != null) return loader(bookId);
+    return listAccounts(bookId: bookId);
+  }
+
+  Future<void> _submitBatchUpdate(BatchUpdateInput input) {
+    final update = widget.updateBatch;
+    if (update != null) return update(input);
+    return updateDetailsBatch(input: input);
+  }
+
+  /// 批量改分类（组 + 二级分类一起改；只能套用与明细同类型的分类）。
+  Future<void> _batchChangeCategory() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    final kind = _batchSimpleKind(_selectedRows());
+    if (kind == null) return;
+    final groups = await _queryGroups(_bookId, kind);
+    if (!mounted) return;
+    if (groups.isEmpty) return; // 账本缺分类：由记账页空态入口补齐
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (_) => _BatchCategoryDialog(
+        groups: groups,
+        loadCategories: _queryCategories,
+        strings: s,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _runBatch(
+      () => _submitBatchUpdate(
+        BatchUpdateInput(
+          ids: Int64List.fromList(ids),
+          groupId: 0,
+          categoryId: picked,
+          accountId: 0,
+          timeMs: 0,
+        ),
+      ),
+    );
+  }
+
+  /// 批量改账户（只支持收支；转账/借贷有两端，需逐笔改）。
+  Future<void> _batchChangeAccount() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    if (_batchSimpleKind(_selectedRows()) == null) return;
+    final accounts = await _queryAccounts(_bookId);
+    if (!mounted) return;
+    if (accounts.isEmpty) return;
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(s.batchChangeAccount),
+        children: <Widget>[
+          for (final account in accounts)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(account.id),
+              child: Text(account.name),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _runBatch(
+      () => _submitBatchUpdate(
+        BatchUpdateInput(
+          ids: Int64List.fromList(ids),
+          groupId: 0,
+          categoryId: 0,
+          accountId: picked,
+          timeMs: 0,
+        ),
+      ),
+    );
+  }
+
   /// 批量追加标签（不覆盖各自已有标签）。
   Future<void> _batchAddTags() async {
     final s = stringsOf(context);
@@ -1707,6 +1861,10 @@ class _ListPageState extends State<ListPage> {
                       _batchSplit();
                     case 'date':
                       _batchChangeDate();
+                    case 'category':
+                      _batchChangeCategory();
+                    case 'account':
+                      _batchChangeAccount();
                     case 'copy-book':
                       _batchTransferToBook(move: false);
                     case 'move-book':
@@ -1731,6 +1889,14 @@ class _ListPageState extends State<ListPage> {
                   PopupMenuItem<String>(
                     value: 'date',
                     child: Text(s.batchChangeDate),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'category',
+                    child: Text(s.batchChangeCategory),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'account',
+                    child: Text(s.batchChangeAccount),
                   ),
                   PopupMenuItem<String>(
                     value: 'copy-book',
@@ -1817,8 +1983,121 @@ class _BatchRemarkDialogState extends State<_BatchRemarkDialog> {
   }
 }
 
-class _SplitDialog extends StatefulWidget {
-  const _SplitDialog({
+/// 批量改分类对话框：先选一级组，再选二级分类。
+class _BatchCategoryDialog extends StatefulWidget {
+  const _BatchCategoryDialog({
+    required this.groups,
+    required this.loadCategories,
+    required this.strings,
+  });
+
+  final List<CategoryGroupDto> groups;
+  final BatchCategoryLoader loadCategories;
+  final RstarStrings strings;
+
+  @override
+  State<_BatchCategoryDialog> createState() => _BatchCategoryDialogState();
+}
+
+class _BatchCategoryDialogState extends State<_BatchCategoryDialog> {
+  int? _groupId;
+  int? _categoryId;
+  List<CategoryDto> _categories = const <CategoryDto>[];
+  bool _loading = false;
+
+  Future<void> _selectGroup(CategoryGroupDto group) async {
+    setState(() {
+      _groupId = group.id;
+      _categoryId = null;
+      _categories = const <CategoryDto>[];
+      _loading = true;
+    });
+    try {
+      final cats = await widget.loadCategories(group.id);
+      if (!mounted || _groupId != group.id) return;
+      setState(() {
+        _categories = cats;
+        _loading = false;
+        // 组内只有一个分类时直接选中，少一次点击。
+        if (cats.length == 1) _categoryId = cats.first.id;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return AlertDialog(
+      title: Text(s.batchChangeCategory),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Wrap(
+                spacing: Tokens.s8,
+                runSpacing: Tokens.s8,
+                children: <Widget>[
+                  for (final group in widget.groups)
+                    FilterChip(
+                      label: Text(group.name),
+                      selected: _groupId == group.id,
+                      onSelected: (_) => _selectGroup(group),
+                    ),
+                ],
+              ),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: Tokens.s12),
+                  child: LinearProgressIndicator(),
+                ),
+              if (!_loading && _groupId != null && _categories.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: Tokens.s12),
+                  child: Text(s.noCategoriesYet),
+                ),
+              if (_categories.isNotEmpty) ...<Widget>[
+                const SizedBox(height: Tokens.s12),
+                Wrap(
+                  spacing: Tokens.s8,
+                  runSpacing: Tokens.s8,
+                  children: <Widget>[
+                    for (final category in _categories)
+                      ChoiceChip(
+                        label: Text(category.name),
+                        selected: _categoryId == category.id,
+                        onSelected: (_) =>
+                            setState(() => _categoryId = category.id),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(
+          onPressed: _categoryId == null
+              ? null
+              : () => Navigator.of(context).pop(_categoryId),
+          child: Text(s.save),
+        ),
+      ],
+    );
+  }
+}
+
+class _SplitDialog extends StatefulWidget {  const _SplitDialog({
     required this.title,
     required this.originalCents,
     required this.partLabel,

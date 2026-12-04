@@ -35,6 +35,8 @@ DetailDto _detail({
   List<int> tagIds = const <int>[],
   List<int> memberIds = const <int>[],
   bool includeInBudget = true,
+  bool? countsInRegularStats,
+  int refundCents = 0,
   String categoryName = 'Food',
   String accountName = 'Card',
 }) => DetailDto(
@@ -67,9 +69,10 @@ DetailDto _detail({
   shopId: shopId,
   shopName: '',
   preferentialCents: 0,
-  refundCents: 0,
+  refundCents: refundCents,
   feeCents: 0,
   includeInBudget: includeInBudget,
+  countsInRegularStats: countsInRegularStats ?? includeInBudget,
   paid: true,
   dueDateMs: 0,
   photoCount: 0,
@@ -125,6 +128,10 @@ Widget _listHost({
   DetailDeleteLoader? deleteDetails,
   BatchTagLoader? addTags,
   BatchRemarkLoader? setRemark,
+  BatchGroupLoader? loadGroups,
+  BatchCategoryLoader? loadCategories,
+  BatchAccountLoader? loadAccounts,
+  BatchUpdateLoader? updateBatch,
 }) => MaterialApp(
   theme: buildLightTheme(),
   onGenerateRoute: (settings) => MaterialPageRoute<void>(
@@ -135,6 +142,10 @@ Widget _listHost({
       deleteDetails: deleteDetails,
       addTags: addTags,
       setRemark: setRemark,
+      loadGroups: loadGroups,
+      loadCategories: loadCategories,
+      loadAccounts: loadAccounts,
+      updateBatch: updateBatch,
       initialInfo: _info,
     ),
   ),
@@ -184,6 +195,21 @@ void main() {
       );
       expect(drilled.days.single.rows.map((row) => row.id), <int>[1]);
       expect(drilled.expenseCents, 1000);
+    });
+
+    test('待报销/未结算预记不进合计，退款按净额', () {
+      final month = _month(<DayGroupDto>[
+        _day(<DetailDto>[
+          _detail(id: 1, amountCents: 1000, refundCents: 300),
+          // 待报销/预记在普通浏览里仍是真实行，但不进合计。
+          _detail(id: 2, amountCents: 5000, countsInRegularStats: false),
+        ]),
+      ]);
+
+      final plain = filterMonthDetails(month, const ListDrillFilter());
+      expect(plain.days.single.rows.length, 2);
+      expect(plain.expenseCents, 700);
+      expect(plain.days.single.expenseCents, 700);
     });
 
     test('标签任一命中；空值桶按 tagIds.isEmpty 判断', () {
@@ -638,5 +664,175 @@ void main() {
     expect(calls, hasLength(1));
     expect(calls.single.$1, <int>[1, 2]);
     expect(calls.single.$2, '统一备注');
+  });
+
+  testWidgets('批量改分类：组+分类一次提交选中明细', (tester) async {
+    final calls = <BatchUpdateInput>[];
+    final groupQueries = <int>[];
+    await tester.pumpWidget(
+      _listHost(
+        loadMonth:
+            ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => MonthDetailDto(
+              year: year,
+              month: month,
+              monthStartMs: startMs,
+              monthEndMs: endMs,
+              expenseCents: 300,
+              incomeCents: 0,
+              transferCents: 0,
+              days: <DayGroupDto>[
+                _day(<DetailDto>[
+                  _detail(id: 1, amountCents: 100),
+                  _detail(id: 2, amountCents: 200),
+                ]),
+              ],
+            ),
+        loadGroups: (bookId, detailType) async {
+          groupQueries.add(detailType);
+          return const <CategoryGroupDto>[
+            CategoryGroupDto(id: 11, name: 'Dining', detailType: 0),
+          ];
+        },
+        loadCategories: (groupId) async => const <CategoryDto>[
+          CategoryDto(id: 101, groupId: 11, name: 'Lunch'),
+        ],
+        updateBatch: (input) async => calls.add(input),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Food').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change category'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dining'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lunch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    // 分类查询按支出档加载；提交只带分类 id（组由后端按分类回填）。
+    expect(groupQueries, <int>[0]);
+    expect(calls, hasLength(1));
+    expect(calls.single.ids.map((id) => id.toInt()).toList(), <int>[1, 2]);
+    expect(calls.single.categoryId, 101);
+    expect(calls.single.groupId, 0);
+    expect(calls.single.accountId, 0);
+    expect(calls.single.timeMs, 0);
+  });
+
+  testWidgets('批量改分类：混合收支或转账在本地拦下，不发命令', (tester) async {
+    final calls = <BatchUpdateInput>[];
+    await tester.pumpWidget(
+      _listHost(
+        loadMonth:
+            ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => MonthDetailDto(
+              year: year,
+              month: month,
+              monthStartMs: startMs,
+              monthEndMs: endMs,
+              expenseCents: 100,
+              incomeCents: 200,
+              transferCents: 300,
+              days: <DayGroupDto>[
+                _day(<DetailDto>[
+                  _detail(id: 1, amountCents: 100),
+                  _detail(id: 2, detailType: 1, amountCents: 200),
+                  _detail(id: 3, detailType: 2, amountCents: 300),
+                ]),
+              ],
+            ),
+        loadGroups: (bookId, detailType) async =>
+            const <CategoryGroupDto>[],
+        loadCategories: (groupId) async => const <CategoryDto>[],
+        updateBatch: (input) async => calls.add(input),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Food').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change category'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transfers and loans must be edited one by one'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('批量改账户：选择账户后提交选中 id', (tester) async {
+    final calls = <BatchUpdateInput>[];
+    await tester.pumpWidget(
+      _listHost(
+        loadMonth:
+            ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => MonthDetailDto(
+              year: year,
+              month: month,
+              monthStartMs: startMs,
+              monthEndMs: endMs,
+              expenseCents: 300,
+              incomeCents: 0,
+              transferCents: 0,
+              days: <DayGroupDto>[
+                _day(<DetailDto>[
+                  _detail(id: 1, amountCents: 100),
+                  _detail(id: 2, amountCents: 200),
+                ]),
+              ],
+            ),
+        loadAccounts: (bookId) async => const <AccountDto>[
+          AccountDto(id: 3, name: 'Cash', kind: 0, balanceCents: 0),
+          AccountDto(id: 4, name: 'Bank', kind: 1, balanceCents: 0),
+        ],
+        updateBatch: (input) async => calls.add(input),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('Food').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bank'));
+    await tester.pumpAndSettle();
+
+    expect(calls, hasLength(1));
+    expect(calls.single.ids.map((id) => id.toInt()).toList(), <int>[1, 2]);
+    expect(calls.single.accountId, 4);
+    expect(calls.single.categoryId, 0);
   });
 }

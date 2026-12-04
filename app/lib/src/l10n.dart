@@ -318,6 +318,36 @@ abstract class RstarStrings {
   /// 批量改日期。
   String get batchChangeDate;
 
+  /// 批量改分类。
+  String get batchChangeCategory;
+
+  /// 批量改账户。
+  String get batchChangeAccount;
+
+  /// 批量改分类/账户只支持支出与收入（转账/借贷语义不同）。
+  String get batchSimpleKindsOnly;
+
+  /// 选中明细类型不一致，需分开批量修改。
+  String get batchSameTypeRequired;
+
+  /// 账本内还没有分类（空态入口）。
+  String get noCategoriesYet;
+
+  /// 去创建分类。
+  String get goCreateCategories;
+
+  /// 从其他账本复制分类。
+  String get copyCategories;
+
+  /// 选择复制来源账本。
+  String get pickSourceBook;
+
+  /// 没有其他账本可复制。
+  String get noOtherBooks;
+
+  /// 复制分类完成（N 个组、M 个分类）。
+  String copyCategoriesDone(int groups, int categories);
+
   /// 复制到其他账本。
   String get copyToBook;
 
@@ -1427,6 +1457,12 @@ abstract class RstarStrings {
   /// 导入报告（N 笔成功 / M 行跳过）。
   String importCsvReport(int inserted, int skipped);
 
+  /// 重复导入提示标题。
+  String get importDuplicateTitle;
+
+  /// 重复导入确认按钮（用户显式选择再导一次）。
+  String get importDuplicateConfirm;
+
   /// 最近导入批次。
   String get importBatches;
 
@@ -2461,6 +2497,27 @@ class RstarStringsZh extends RstarStrings {
   String get batchSplit => '拆分';
   @override
   String get batchChangeDate => '改日期';
+  @override
+  String get batchChangeCategory => '改分类';
+  @override
+  String get batchChangeAccount => '改账户';
+  @override
+  String get batchSimpleKindsOnly => '转账/借贷请逐笔修改';
+  @override
+  String get batchSameTypeRequired => '请选择同一类型的明细（支出或收入）';
+  @override
+  String get noCategoriesYet => '当前账本还没有分类';
+  @override
+  String get goCreateCategories => '创建分类';
+  @override
+  String get copyCategories => '复制分类';
+  @override
+  String get pickSourceBook => '选择来源账本';
+  @override
+  String get noOtherBooks => '没有其他账本可复制';
+  @override
+  String copyCategoriesDone(int groups, int categories) =>
+      '已复制 $groups 个分类组、$categories 个分类';
   @override
   String get copyToBook => '复制到其他账本';
   @override
@@ -3543,6 +3600,10 @@ class RstarStringsZh extends RstarStrings {
   String importCsvReport(int inserted, int skipped) =>
       '导入成功 $inserted 笔，跳过 $skipped 行';
   @override
+  String get importDuplicateTitle => '该文件已导入过';
+  @override
+  String get importDuplicateConfirm => '仍要导入';
+  @override
   String get importBatches => '最近导入';
   @override
   String get undoImport => '撤销导入';
@@ -4449,6 +4510,29 @@ class RstarStringsEn extends RstarStrings {
   String get batchSplit => 'Split';
   @override
   String get batchChangeDate => 'Change date';
+  @override
+  String get batchChangeCategory => 'Change category';
+  @override
+  String get batchChangeAccount => 'Change account';
+  @override
+  String get batchSimpleKindsOnly =>
+      'Transfers and loans must be edited one by one';
+  @override
+  String get batchSameTypeRequired =>
+      'Select entries of the same type (expense or income)';
+  @override
+  String get noCategoriesYet => 'This ledger has no categories yet';
+  @override
+  String get goCreateCategories => 'Create categories';
+  @override
+  String get copyCategories => 'Copy categories';
+  @override
+  String get pickSourceBook => 'Choose source ledger';
+  @override
+  String get noOtherBooks => 'No other ledger to copy from';
+  @override
+  String copyCategoriesDone(int groups, int categories) =>
+      'Copied $groups groups and $categories categories';
   @override
   String get copyToBook => 'Copy to another book';
   @override
@@ -5580,6 +5664,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String importCsvReport(int inserted, int skipped) =>
       'Imported $inserted entries, skipped $skipped rows';
+  @override
+  String get importDuplicateTitle => 'This file was already imported';
+  @override
+  String get importDuplicateConfirm => 'Import anyway';
   @override
   String get importBatches => 'Recent imports';
   @override

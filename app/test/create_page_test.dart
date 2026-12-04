@@ -173,6 +173,7 @@ DetailDto _editDetail({
   refundCents: refundCents,
   feeCents: 0,
   includeInBudget: true,
+  countsInRegularStats: true,
   paid: true,
   dueDateMs: 0,
   photoCount: 0,
@@ -364,6 +365,44 @@ class _FakeCreateDataSource implements CreateDataSource {
 
   @override
   Future<void> deleteCombo(int groupId) async {}
+}
+
+/// 缺分类账本：所有分类查询都为空（首装/第二账本/导入后无分类）。
+class _EmptyCategorySource extends _FakeCreateDataSource {
+  @override
+  Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async =>
+      const <CategoryGroupDto>[];
+
+  @override
+  Future<List<CategoryGroupTreeDto>> loadCategoryTree(
+    int bookId,
+    int storageType,
+  ) async => const <CategoryGroupTreeDto>[];
+}
+
+/// 除当前账本外还有一本可复制来源。
+class _TwoBookSource extends _EmptyCategorySource {
+  @override
+  Future<List<BookDto>> loadBooks() async => const <BookDto>[
+    BookDto(
+      id: 1,
+      name: '测试账本',
+      currencyId: 1,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: true,
+    ),
+    BookDto(
+      id: 2,
+      name: '旧账本',
+      currencyId: 1,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+    ),
+  ];
 }
 
 Widget _host(Widget child) => MaterialApp(
@@ -913,5 +952,60 @@ void main() {
     expect(input!.preferentialCents, 100);
     expect(input.feeCents, 50);
     expect(input.memberShares, isNotNull, reason: '分摊仍按金额提交');
+  });
+
+  testWidgets('缺分类账本显示「创建分类」可达入口', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        locale: const Locale('zh'),
+        supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        routes: <String, WidgetBuilder>{
+          '/categories': (_) =>
+              const Scaffold(body: Text('categories-page')),
+        },
+        home: CreatePage(dataSource: _EmptyCategorySource()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前账本还没有分类'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('create.createCategory')),
+    );
+    expect(find.text('categories-page'), findsOneWidget);
+  });
+
+  testWidgets('缺分类账本可从其他账本复制分类', (tester) async {
+    final copiedFrom = <int>[];
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(
+        CreatePage(
+          dataSource: _TwoBookSource(),
+          categoryCopier: (fromBookId) async {
+            copiedFrom.add(fromBookId);
+            return (groups: 2, categories: 5);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('create.copyCategory')),
+    );
+    expect(find.text('选择来源账本'), findsOneWidget);
+    await tester.tap(find.text('旧账本'));
+    await tester.pumpAndSettle();
+
+    expect(copiedFrom, <int>[2]);
+    expect(find.text('已复制 2 个分类组、5 个分类'), findsOneWidget);
   });
 }

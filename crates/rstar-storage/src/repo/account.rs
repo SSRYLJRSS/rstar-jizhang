@@ -80,8 +80,12 @@ fn recalc_sql() -> String {
     format!(
         "UPDATE accounts SET balance_cents = accounts.opening_balance_cents + (
             SELECT COALESCE(SUM(CASE d.detail_type
-                WHEN 0 THEN -d.amount_cents                       -- 支出
-                WHEN 1 THEN d.amount_cents                        -- 收入
+                -- 普通收支/系统行只有主账户一条腿：即便历史/脏数据带了
+                -- target_account_id，也不能让第二端再扣一次。
+                WHEN 0 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN -d.amount_cents ELSE 0 END  -- 支出
+                WHEN 1 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN d.amount_cents ELSE 0 END   -- 收入
                 WHEN 2 THEN (CASE                                  -- 转账：两条腿独立
                                   WHEN d.account_id = accounts.id
                                        AND d.target_account_id = accounts.id THEN 0
@@ -119,7 +123,8 @@ fn recalc_sql() -> String {
                                               ELSE 0 END)
                                       END
                                   ELSE 0 END)
-                WHEN 4 THEN d.amount_cents                        -- 系统（余额变更等）
+                WHEN 4 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN d.amount_cents ELSE 0 END   -- 系统（余额变更等）
                 ELSE 0 END), 0)
             FROM details d
             LEFT JOIN categories c ON c.id = d.category_id
@@ -302,19 +307,30 @@ impl<'a> AccountRepo<'a> {
     /// 彻底删除账户（WP-10a 仅回收站内允许）：引用明细的 `account_id` /
     /// `target_account_id` 置 NULL（保留账单记录）后物理 DELETE。
     pub fn purge(&self, id: i64) -> Result<(), StorageError> {
-        self.conn.execute(
+        // 解绑与物理删除必须同事务：末步失败时不能留下「明细已解绑、账户还在」。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        conn.execute(
             "UPDATE details SET account_id = NULL WHERE account_id = ?1",
             [id],
         )?;
-        self.conn.execute(
+        conn.execute(
             "UPDATE details SET target_account_id = NULL WHERE target_account_id = ?1",
             [id],
         )?;
-        let n = self
-            .conn
-            .execute("DELETE FROM accounts WHERE id = ?1", [id])?;
+        let n = conn.execute("DELETE FROM accounts WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "accounts"));
+        }
+        if let Some(t) = tx {
+            t.commit()?;
         }
         Ok(())
     }
@@ -477,7 +493,6 @@ mod tests {
     /// 事务；DELETE 被注入失败后，明细的 `account_id` 已被清空而账户仍在。
     /// 修复只针对经确认的孤立事务，不重写账本级删除，属后续卡。
     #[test]
-    #[ignore = "R1b B4a 反例：账户 purge 无事务，最后一步失败会留下已解绑明细"]
     fn r1b_b4a_account_purge_is_atomic_on_failure() {
         let conn = seeded_conn();
         let repo = AccountRepo::new(&conn);
@@ -534,7 +549,6 @@ mod tests {
     /// 分类改名或 `category_id` 置空后，同一笔借贷的贡献从 ±amount 变为 0。
     /// 方向契约属 S0–S2，本用例先固定行为。
     #[test]
-    #[ignore = "R1b B4b 反例：借贷方向依赖分类名，改名/清分类后余额跳变"]
     fn r1b_b4b_loan_direction_follows_category_name() {
         let conn = seeded_conn();
         let repo = AccountRepo::new(&conn);
@@ -581,7 +595,6 @@ mod tests {
 
     /// R1b 审 B4b 反例：双账户借贷两端同号，账户合计凭空增加。
     #[test]
-    #[ignore = "R1b B4b 反例：双账户借贷两端同号，合计凭空增加"]
     fn r1b_b4b_two_sided_loan_is_not_double_counted() {
         let conn = seeded_conn();
         let repo = AccountRepo::new(&conn);

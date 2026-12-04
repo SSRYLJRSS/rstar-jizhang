@@ -1,7 +1,8 @@
 //! 信用卡年费（v6 `credit_fees`）：每个账户至多一条未删记录。
 //!
 //! 只保存规则，不自动生成账单。`fee_type`：0 = 固定年费（`value_cents`），
-//! 1 = 刷 `value_count` 次免年费（`value_cents` 可留 0）。
+//! 1 = 刷 `value_count` 次免年费，2 = 累计 `value_cents` 金额免，
+//! 3 = 交易 `value_count` 个月免。
 
 use rusqlite::Connection;
 
@@ -54,17 +55,18 @@ impl<'a> CreditFeeRepo<'a> {
         if f.account_id <= 0 {
             return Err(StorageError::Invalid("年费缺少账户".into()));
         }
-        if !matches!(f.fee_type, 0 | 1) {
-            return Err(StorageError::Invalid("年费类型只能是 0 或 1".into()));
+        if !(0..=3).contains(&f.fee_type) {
+            return Err(StorageError::Invalid("年费类型只能是 0..3".into()));
         }
         if f.value_count < 0 || f.value_cents < 0 {
             return Err(StorageError::Invalid("年费次数/金额不能为负".into()));
         }
-        if f.fee_type == 0 && f.value_cents == 0 {
-            return Err(StorageError::Invalid("固定年费金额必须大于 0".into()));
+        // 0 固定金额 / 2 累计金额用 value_cents；1 刷次数 / 3 交易月数用 value_count。
+        if matches!(f.fee_type, 0 | 2) && f.value_cents == 0 {
+            return Err(StorageError::Invalid("年费金额必须大于 0".into()));
         }
-        if f.fee_type == 1 && f.value_count == 0 {
-            return Err(StorageError::Invalid("免年费次数必须大于 0".into()));
+        if matches!(f.fee_type, 1 | 3) && f.value_count == 0 {
+            return Err(StorageError::Invalid("免年费次数/月数必须大于 0".into()));
         }
         Ok(())
     }

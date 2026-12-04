@@ -44,6 +44,7 @@ DetailDto _row({
   refundCents: 0,
   feeCents: 0,
   includeInBudget: true,
+  countsInRegularStats: true,
   paid: false,
   dueDateMs: 0,
   photoCount: 0,

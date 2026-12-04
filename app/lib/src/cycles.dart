@@ -5,6 +5,7 @@
 library;
 
 import 'calendar.dart';
+import 'rust/api.dart';
 
 /// 单次补跑上限（与 Rust `MAX_CATCHUP_PER_CYCLE` 一致）。
 const int kCycleMaxOccurrences = 120;
@@ -223,3 +224,49 @@ int nextAfterLastOccurrence(
   holidays: holidays,
   holidaysAvailable: holidaysAvailable,
 ).millisecondsSinceEpoch;
+
+/// 单行周期的到期计划（首页补跑与周期页共用，避免两个入口各写一套规则）。
+///
+/// 返回 null 表示本行本次不补跑：
+/// - 导入历史行 / 暂停 / 无下次时间（`nextCreateMs <= 0`）；
+/// - 法定工作日缺当年日历（调用方决定是否提示；绝不按周一至周五硬算）。
+///
+/// `occurrences` 为 `now` 之前（含）的到期点，`nextAfter` 是最后一条之后的下期。
+({List<int> occurrences, int nextAfter})? planDueCycleRow(
+  CycleRowDto row, {
+  required DateTime now,
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  final nextMs = row.nextCreateMs.toInt();
+  final period = row.period.toInt();
+  if (row.imported || row.isPause || period < 0 || nextMs <= 0) return null;
+  final workday = row.workday.toInt();
+  if (workday == kCycleWorkdayLegal && !holidaysAvailable) return null;
+  final occurrences = planCycleOccurrences(
+    nextMs: nextMs,
+    startMs: row.startMs.toInt(),
+    endMs: row.endMs.toInt(),
+    endMode: row.endMode.toInt(),
+    addCount: row.addCount.toInt(),
+    executeCount: row.executeCount.toInt(),
+    period: period,
+    num: row.num.toInt(),
+    now: now,
+    workday: workday,
+    holidays: holidays,
+    holidaysAvailable: holidaysAvailable,
+  );
+  if (occurrences.isEmpty) return null;
+  return (
+    occurrences: occurrences,
+    nextAfter: nextAfterLastOccurrence(
+      occurrences.last,
+      period,
+      row.num.toInt(),
+      workday: workday,
+      holidays: holidays,
+      holidaysAvailable: holidaysAvailable,
+    ),
+  );
+}

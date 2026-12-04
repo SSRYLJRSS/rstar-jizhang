@@ -10,6 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 
 import 'cycles.dart';
 import 'db.dart';
+import 'holiday_service.dart';
 import 'rust/api.dart';
 
 /// 执行当前账本的到期周期补跑，返回本次新生成的明细数（失败返回 0）。
@@ -20,35 +21,49 @@ Future<int> runDueCyclesForCurrentBook({DateTime? now}) async {
     final info = await ensureDb();
     final before = await listCycles(bookId: info.bookId);
     final localNow = now ?? DateTime.now();
+    // 工作日周期必须与周期页用同一套日历：复用同一展开函数，并带上工作日
+    // 规则与节假日覆盖；否则首页会把「每工作日」当自然日补跑，多记周末。
+    final years = <int>{
+      localNow.year,
+      for (final row in before.rows)
+        if (row.workday.toInt() == kCycleWorkdayLegal && row.nextCreateMs > 0)
+          DateTime.fromMillisecondsSinceEpoch(row.nextCreateMs.toInt()).year,
+    };
+    final holidayByYear = <int, HolidayYearData>{};
+    for (final year in years) {
+      holidayByYear[year] = await HolidayService.loadYearDataCached(year);
+    }
+    final mergedHolidays = <String, bool>{
+      for (final data in holidayByYear.values) ...data.overrides,
+    };
+    bool availableThrough(int nextMs) {
+      if (nextMs <= 0) return true;
+      final startYear = DateTime.fromMillisecondsSinceEpoch(nextMs).year;
+      for (var y = startYear; y <= localNow.year; y++) {
+        if (holidayByYear[y]?.available != true) return false;
+      }
+      return true;
+    }
+
     final plans = <CycleScheduleDto>[];
     for (final row in before.rows) {
-      if (row.imported ||
-          row.period < 0 ||
-          row.isPause ||
-          row.nextCreateMs <= 0) {
-        continue;
-      }
-      final occurrences = planCycleOccurrences(
-        nextMs: row.nextCreateMs.toInt(),
-        startMs: row.startMs.toInt(),
-        endMs: row.endMs.toInt(),
-        endMode: row.endMode.toInt(),
-        addCount: row.addCount.toInt(),
-        executeCount: row.executeCount.toInt(),
-        period: row.period.toInt(),
-        num: row.num.toInt(),
+      final workday = row.workday.toInt();
+      final available =
+          workday != kCycleWorkdayLegal ||
+          availableThrough(row.nextCreateMs.toInt());
+      // 与周期页共用同一到期计划：缺日历的行返回 null（跳过，下次补齐再追赶）。
+      final plan = planDueCycleRow(
+        row,
         now: localNow,
+        holidays: mergedHolidays,
+        holidaysAvailable: available,
       );
-      if (occurrences.isEmpty) continue;
+      if (plan == null) continue;
       plans.add(
         CycleScheduleDto(
           cycleId: row.id,
-          occurrenceMs: Int64List.fromList(occurrences),
-          nextAfterMs: nextAfterLastOccurrence(
-            occurrences.last,
-            row.period.toInt(),
-            row.num.toInt(),
-          ),
+          occurrenceMs: Int64List.fromList(plan.occurrences),
+          nextAfterMs: plan.nextAfter,
         ),
       );
     }

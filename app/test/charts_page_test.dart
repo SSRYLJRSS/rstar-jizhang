@@ -57,6 +57,7 @@ DetailDto _detail({
     refundCents: 0,
     feeCents: 0,
     includeInBudget: includeInBudget,
+    countsInRegularStats: includeInBudget,
     paid: true,
     dueDateMs: 0,
     photoCount: 0,

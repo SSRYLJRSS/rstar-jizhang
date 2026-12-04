@@ -146,53 +146,41 @@ class _CyclesPageState extends State<CyclesPage> {
     final plans = <CycleScheduleDto>[];
     var skippedWorkday = 0;
     for (final row in rows) {
-      if (row.imported ||
-          row.period < 0 ||
-          row.isPause ||
-          row.nextCreateMs <= 0) {
-        continue;
-      }
       final workday = row.workday.toInt();
-      if (workday == kCycleWorkdayLegal &&
-          !availableThrough(row.nextCreateMs.toInt())) {
+      final available =
+          workday != kCycleWorkdayLegal ||
+          availableThrough(row.nextCreateMs.toInt());
+      if (workday == kCycleWorkdayLegal && !available) {
         skippedWorkday++;
-        continue;
       }
-      final occurrences = planCycleOccurrences(
-        nextMs: row.nextCreateMs.toInt(),
-        startMs: row.startMs.toInt(),
-        endMs: row.endMs.toInt(),
-        endMode: row.endMode.toInt(),
-        addCount: row.addCount.toInt(),
-        executeCount: row.executeCount.toInt(),
-        period: row.period.toInt(),
-        num: row.num.toInt(),
+      // 与首页补跑共用同一到期计划（含跳过导入/暂停/缺日历）。
+      final plan = planDueCycleRow(
+        row,
         now: now,
-        workday: workday,
         holidays: mergedHolidays,
-        holidaysAvailable:
-            workday != kCycleWorkdayLegal ||
-            availableThrough(row.nextCreateMs.toInt()),
+        holidaysAvailable: available,
       );
-      if (occurrences.isEmpty) continue;
-      final next = nextAfterLastOccurrence(
-        occurrences.last,
-        row.period.toInt(),
-        row.num.toInt(),
-        workday: workday,
-        holidays: mergedHolidays,
-        holidaysAvailable:
-            workday != kCycleWorkdayLegal ||
-            availableThrough(row.nextCreateMs.toInt()),
-      );
+      if (plan == null) continue;
+      final occurrences = plan.occurrences;
+      final next = plan.nextAfter;
       // 亲情卡：每期只补「目标余额 − 当前余额」的差额，不生成收入/支出。
       if (row.cycleType.toInt() == 3) {
+        // 每期都带紧邻的下期时间：后端以持久化游标做条件推进，
+        // 中途失败重入只会补未完成的期，不会把已完成期再加一次。
         for (var i = 0; i < occurrences.length; i++) {
+          final nextI = nextAfterLastOccurrence(
+            occurrences[i],
+            row.period.toInt(),
+            row.num.toInt(),
+            workday: workday,
+            holidays: mergedHolidays,
+            holidaysAvailable: available,
+          );
           try {
             await runFamilyCycle(
               id: row.id,
               nowMs: occurrences[i],
-              nextAfterMs: i == occurrences.length - 1 ? next : 0,
+              nextAfterMs: nextI,
             );
           } catch (e) {
             debugPrint('[cycles] family run failed: $e');

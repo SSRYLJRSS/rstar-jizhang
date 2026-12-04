@@ -380,6 +380,7 @@ abstract class RustLibApi extends BaseApi {
     required String path,
     required PlatformInt64 nowMs,
     required PlatformInt64 utcOffsetMs,
+    bool? allowDuplicate,
   });
 
   Future<ImportReportDto> crateApiImportCsvMapped({
@@ -387,6 +388,7 @@ abstract class RustLibApi extends BaseApi {
     required CsvColumnMappingDto mapping,
     required PlatformInt64 nowMs,
     required PlatformInt64 utcOffsetMs,
+    bool? allowDuplicate,
   });
 
   Future<PlatformInt64> crateApiInsertAccount({
@@ -3136,6 +3138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String path,
     required PlatformInt64 nowMs,
     required PlatformInt64 utcOffsetMs,
+    bool? allowDuplicate,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3144,6 +3147,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(path, serializer);
           sse_encode_i_64(nowMs, serializer);
           sse_encode_i_64(utcOffsetMs, serializer);
+          sse_encode_opt_box_autoadd_bool(allowDuplicate, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3156,7 +3160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiImportCsvConstMeta,
-        argValues: [path, nowMs, utcOffsetMs],
+        argValues: [path, nowMs, utcOffsetMs, allowDuplicate],
         apiImpl: this,
       ),
     );
@@ -3164,7 +3168,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiImportCsvConstMeta => const TaskConstMeta(
     debugName: "import_csv",
-    argNames: ["path", "nowMs", "utcOffsetMs"],
+    argNames: ["path", "nowMs", "utcOffsetMs", "allowDuplicate"],
   );
 
   @override
@@ -3173,6 +3177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required CsvColumnMappingDto mapping,
     required PlatformInt64 nowMs,
     required PlatformInt64 utcOffsetMs,
+    bool? allowDuplicate,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3182,6 +3187,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_box_autoadd_csv_column_mapping_dto(mapping, serializer);
           sse_encode_i_64(nowMs, serializer);
           sse_encode_i_64(utcOffsetMs, serializer);
+          sse_encode_opt_box_autoadd_bool(allowDuplicate, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3194,7 +3200,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiImportCsvMappedConstMeta,
-        argValues: [path, mapping, nowMs, utcOffsetMs],
+        argValues: [path, mapping, nowMs, utcOffsetMs, allowDuplicate],
         apiImpl: this,
       ),
     );
@@ -3202,7 +3208,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiImportCsvMappedConstMeta => const TaskConstMeta(
     debugName: "import_csv_mapped",
-    argNames: ["path", "mapping", "nowMs", "utcOffsetMs"],
+    argNames: ["path", "mapping", "nowMs", "utcOffsetMs", "allowDuplicate"],
   );
 
   @override
@@ -8596,8 +8602,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DetailDto dco_decode_detail_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 39)
-      throw Exception('unexpected arr length: expect 39 but see ${arr.length}');
+    if (arr.length != 40)
+      throw Exception('unexpected arr length: expect 40 but see ${arr.length}');
     return DetailDto(
       id: dco_decode_i_64(arr[0]),
       detailType: dco_decode_i_64(arr[1]),
@@ -8631,13 +8637,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       importBatchId: dco_decode_i_64(arr[29]),
       feeCents: dco_decode_i_64(arr[30]),
       includeInBudget: dco_decode_bool(arr[31]),
-      paid: dco_decode_bool(arr[32]),
-      dueDateMs: dco_decode_i_64(arr[33]),
-      photoCount: dco_decode_i_64(arr[34]),
-      address: dco_decode_String(arr[35]),
-      linkId: dco_decode_i_64(arr[36]),
-      checked: dco_decode_bool(arr[37]),
-      imgJson: dco_decode_String(arr[38]),
+      countsInRegularStats: dco_decode_bool(arr[32]),
+      paid: dco_decode_bool(arr[33]),
+      dueDateMs: dco_decode_i_64(arr[34]),
+      photoCount: dco_decode_i_64(arr[35]),
+      address: dco_decode_String(arr[36]),
+      linkId: dco_decode_i_64(arr[37]),
+      checked: dco_decode_bool(arr[38]),
+      imgJson: dco_decode_String(arr[39]),
     );
   }
 
@@ -10693,6 +10700,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_importBatchId = sse_decode_i_64(deserializer);
     var var_feeCents = sse_decode_i_64(deserializer);
     var var_includeInBudget = sse_decode_bool(deserializer);
+    var var_countsInRegularStats = sse_decode_bool(deserializer);
     var var_paid = sse_decode_bool(deserializer);
     var var_dueDateMs = sse_decode_i_64(deserializer);
     var var_photoCount = sse_decode_i_64(deserializer);
@@ -10733,6 +10741,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       importBatchId: var_importBatchId,
       feeCents: var_feeCents,
       includeInBudget: var_includeInBudget,
+      countsInRegularStats: var_countsInRegularStats,
       paid: var_paid,
       dueDateMs: var_dueDateMs,
       photoCount: var_photoCount,
@@ -12965,6 +12974,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.importBatchId, serializer);
     sse_encode_i_64(self.feeCents, serializer);
     sse_encode_bool(self.includeInBudget, serializer);
+    sse_encode_bool(self.countsInRegularStats, serializer);
     sse_encode_bool(self.paid, serializer);
     sse_encode_i_64(self.dueDateMs, serializer);
     sse_encode_i_64(self.photoCount, serializer);

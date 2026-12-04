@@ -48,6 +48,7 @@ DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
       refundCents: 0,
       feeCents: 0,
       includeInBudget: true,
+      countsInRegularStats: true,
       paid: true,
       dueDateMs: 0,
       photoCount: 0,

@@ -229,6 +229,7 @@ impl<'a> DetailRepo<'a> {
     /// 例外（F1-02）：系统行允许负金额——退款子单用带符号金额表达方向
     /// （支出退款为正、收入退款为负；原 App 同语义），普通账单仍禁止负数。
     pub fn insert(&self, d: &Detail) -> Result<i64, StorageError> {
+        let loan_role = self.resolved_loan_role(d)?;
         if d.amount_cents < 0 && d.detail_type != detail_type::SYSTEM {
             return Err(StorageError::Invalid(format!(
                 "明细金额为负: {}",
@@ -264,7 +265,7 @@ impl<'a> DetailRepo<'a> {
                 d.account_id,
                 d.target_account_id,
                 d.target_amount_cents,
-                d.loan_role,
+                loan_role,
                 d.shop_id,
                 d.shop_name,
                 d.remark,
@@ -299,8 +300,37 @@ impl<'a> DetailRepo<'a> {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// 借贷方向在写入时固化：显式角色优先，缺省按分类名推断一次。
+    ///
+    /// 余额 SQL 的「按分类名回退」只服务未回填的历史行；新写入若不带角色，
+    /// 之后分类改名/清空会让余额跳变（R1b B4b）。
+    fn resolved_loan_role(&self, d: &Detail) -> Result<Option<String>, StorageError> {
+        if d.loan_role.is_some() || d.detail_type != detail_type::BORROW {
+            return Ok(d.loan_role.clone());
+        }
+        let Some(category_id) = d.category_id else {
+            return Ok(None);
+        };
+        let name: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT name FROM categories WHERE id = ?1",
+                [category_id],
+                |r| r.get(0),
+            )
+            .ok();
+        Ok(match name.as_deref() {
+            Some(crate::seed::BORROW_IN) => Some("borrow_in".to_string()),
+            Some(crate::seed::COLLECT) => Some("collect".to_string()),
+            Some(crate::seed::LEND_OUT) => Some("lend_out".to_string()),
+            Some(crate::seed::REPAY) => Some("repay".to_string()),
+            _ => None,
+        })
+    }
+
     /// 按主键全量更新。
     pub fn update(&self, d: &Detail) -> Result<(), StorageError> {
+        let loan_role = self.resolved_loan_role(d)?;
         let n = self.conn.execute(
             "UPDATE details SET book_id = ?1, detail_type = ?2, from_src = ?3, time_ms = ?4,
              amount_cents = ?5, currency_id = ?6, currency_amount_cents = ?7,
@@ -330,7 +360,7 @@ impl<'a> DetailRepo<'a> {
                 d.account_id,
                 d.target_account_id,
                 d.target_amount_cents,
-                d.loan_role,
+                loan_role,
                 d.shop_id,
                 d.shop_name,
                 d.remark,
@@ -378,6 +408,29 @@ impl<'a> DetailRepo<'a> {
             return Err(not_found(id, "details"));
         }
         Ok(())
+    }
+
+    /// 合并后让原单退出有效账：同一条语句写 `deleted=1` 与结果指向。
+    ///
+    /// 不能用「先软删、再整行 update」：后者会把读取时的 `deleted=false`
+    /// 写回，原单复活成第二笔有效支出（合并重记）。返回受影响行数是否恰为
+    /// 1；false 表示原单已被改动，调用方应整体回滚。
+    pub fn mark_merged_into(&self, id: i64, new_id: i64) -> Result<bool, StorageError> {
+        let n = self.conn.execute(
+            "UPDATE details SET deleted = 1, merged_into_id = ?2
+             WHERE id = ?1 AND deleted = 0 AND merged_into_id IS NULL",
+            rusqlite::params![id, new_id],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// 合并结果的全部来源（含已软删原单），供撤销导入拆回。
+    pub fn list_merge_sources(&self, result_id: i64) -> Result<Vec<Detail>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM details WHERE merged_into_id = ?1 ORDER BY id")?;
+        let rows = stmt.query_map([result_id], Self::map)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// 批量软删（单事务，F1-04）。

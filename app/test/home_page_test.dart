@@ -51,6 +51,7 @@ DetailDto _detail({required int id, String category = '餐饮'}) => DetailDto(
   refundCents: 0,
   feeCents: 0,
   includeInBudget: true,
+  countsInRegularStats: true,
   paid: true,
   dueDateMs: 0,
   photoCount: 0,

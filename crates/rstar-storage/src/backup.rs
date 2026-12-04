@@ -7,7 +7,7 @@
 //! - 任一失败自动回滚到恢复前主库并重开连接（RP-12，ADR-0030）；
 //! - 路径只允许落在显式允许的目录集合内（规范化后 `starts_with` 校验，防目录穿越）。
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -78,6 +78,61 @@ fn stamp(now_ms: i64) -> String {
     )
 }
 
+/// 设备授权/会话键：不进可导出快照，恢复时也不采纳外来值。
+///
+/// 这些键代表「这台设备的一次授权」；跨设备复制既无意义也泄露凭据。
+/// `alipan_auto`/`alipan_keep` 等偏好不在其中，随库迁移。
+const CLOUD_CREDENTIAL_KEYS: &[&str] = &[
+    "alipan_access_token",
+    "alipan_refresh_token",
+    "alipan_auth_state",
+    "alipan_code_verifier",
+    "alipan_expires_ms",
+    "alipan_client_secret",
+];
+
+/// 清掉库内设备授权（只动 `configs`，不影响业务数据）。
+fn strip_cloud_credentials(conn: &Connection) -> Result<(), StorageError> {
+    for key in CLOUD_CREDENTIAL_KEYS {
+        conn.execute("DELETE FROM configs WHERE key = ?1", [key])?;
+    }
+    Ok(())
+}
+
+/// 读出当前会话的设备授权（恢复前调用，用于恢复后回填）。
+pub(crate) fn capture_cloud_credentials(
+    conn: &Connection,
+) -> Result<Vec<(String, String)>, StorageError> {
+    let mut out = Vec::new();
+    for key in CLOUD_CREDENTIAL_KEYS {
+        let value: Option<String> = conn
+            .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .ok();
+        if let Some(v) = value {
+            out.push(((*key).to_string(), v));
+        }
+    }
+    Ok(out)
+}
+
+/// 恢复后把本机会话写回；候选里夹带的外来授权一律丢弃。
+pub(crate) fn restore_local_cloud_credentials(
+    conn: &Connection,
+    saved: &[(String, String)],
+) -> Result<(), StorageError> {
+    strip_cloud_credentials(conn)?;
+    for (key, value) in saved {
+        conn.execute(
+            "INSERT INTO configs(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )?;
+    }
+    Ok(())
+}
+
 /// 生成一次备份（`dir/rstar-<时间戳>.db` + `.json`），返回元信息。
 pub fn create_snapshot(
     conn: &Connection,
@@ -95,6 +150,11 @@ pub fn create_snapshot(
     }
     let dest = dir.join(&name);
     vacuum_into(conn, &dest)?;
+    // 可导出快照（也是云上传候选）不带设备授权：只清副本，源库会话不变。
+    {
+        let snap = Connection::open(&dest)?;
+        strip_cloud_credentials(&snap)?;
+    }
     let info = read_meta(&dest, now_ms)?;
     // 清单（人读元数据；恢复时以库内 PRAGMA/计数为准）
     let manifest = format!(
@@ -334,6 +394,127 @@ where
     .map(|_| ())
 }
 
+/// 普通恢复换库日志的魔数（与包恢复日志分开，互不覆盖）。
+const DB_SWAP_JOURNAL_MAGIC: &str = "rstar-db-swap-v1";
+
+/// 换库日志路径：与主库同目录，隐藏文件（不进入备份列表）。
+fn db_swap_journal_path(db_path: &Path) -> PathBuf {
+    let base = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "ledger.db".to_string());
+    db_path.with_file_name(format!(".{base}.restore-journal"))
+}
+
+/// 写换库阶段日志（先落盘再改文件，保证崩溃后能判定「旧库在哪、候选在哪」）。
+fn write_db_swap_journal(
+    db_path: &Path,
+    phase: &str,
+    rollback: &Path,
+    work: &Path,
+) -> Result<(), StorageError> {
+    let text = format!(
+        "{DB_SWAP_JOURNAL_MAGIC}\nphase={phase}\nrollback={}\nwork={}\n",
+        rollback
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        work.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    );
+    let path = db_swap_journal_path(db_path);
+    let mut file = std::fs::File::create(&path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// 清除换库日志（提交完成或已回滚）。
+fn clear_db_swap_journal(db_path: &Path) {
+    let _ = std::fs::remove_file(db_swap_journal_path(db_path));
+}
+
+/// 启动时收敛中断的普通恢复（两次 rename 之间的窗口）。
+///
+/// 阶段语义：
+/// - `renaming_old`：旧库可能还没移走，也可能已移到 rollback；主库缺席时移回；
+/// - `installing`：旧库已在 rollback。主库已出现 = 候选已就位（视为提交），
+///   否则回落旧库并丢弃候选——未提交不把半成品当真；
+/// - `installed`：候选已就位，主库存在即保留，否则从 rollback/work 兜底。
+///
+/// 没有日志时只做一次 `metadata` 检查，不触碰任何文件。
+pub fn recover_pending_db_swap(db_path: &Path) -> Result<(), StorageError> {
+    let journal = db_swap_journal_path(db_path);
+    let Ok(text) = std::fs::read_to_string(&journal) else {
+        return Ok(());
+    };
+    let mut phase = String::new();
+    let mut rollback = None;
+    let mut work = None;
+    let mut magic_ok = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line == DB_SWAP_JOURNAL_MAGIC {
+            magic_ok = true;
+        } else if let Some(v) = line.strip_prefix("phase=") {
+            phase = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("rollback=") {
+            rollback = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("work=") {
+            work = Some(v.trim().to_string());
+        }
+    }
+    if !magic_ok {
+        // 不是本模块写的日志：不猜，原样留待人工处理。
+        return Ok(());
+    }
+    let dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let rollback = rollback
+        .filter(|n| !n.is_empty())
+        .map(|n| dir.join(n))
+        .filter(|p| p.exists());
+    let work = work
+        .filter(|n| !n.is_empty())
+        .map(|n| dir.join(n))
+        .filter(|p| p.exists());
+    let db_ready = db_path
+        .metadata()
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false);
+
+    let mut keep_new = matches!(phase.as_str(), "installing" | "installed") && db_ready;
+    if keep_new {
+        // 提交后、复验前崩溃：候选可能不完整，复验失败就回落旧库。
+        let usable = Connection::open(db_path)
+            .ok()
+            .map(|conn| validate_open_connection(&conn).is_ok())
+            .unwrap_or(false);
+        if !usable {
+            keep_new = false;
+        }
+    }
+    if !keep_new {
+        // 未提交/主库缺席：优先恢复旧库；没有旧库才用候选（首次安装）。
+        if !db_ready {
+            if let Some(rb) = rollback.as_ref() {
+                let _ = std::fs::rename(rb, db_path);
+            } else if let Some(wk) = work.as_ref() {
+                let _ = std::fs::rename(wk, db_path);
+            }
+        }
+    }
+    remove_sidecars(db_path);
+    if let Some(rb) = rollback {
+        remove_with_sidecars(&rb);
+    }
+    if let Some(wk) = work {
+        remove_with_sidecars(&wk);
+    }
+    clear_db_swap_journal(db_path);
+    Ok(())
+}
+
 /// 同 [`restore_snapshot_with`]，额外返回恢复前安全副本路径（I2 发布需要
 /// 在结果里告知用户副本位置）。
 pub fn restore_snapshot_with_safety<F>(
@@ -354,12 +535,15 @@ where
         return Err(StorageError::Invalid("数据库未打开".into()));
     }
 
-    // 1) 恢复前安全副本（任何后续失败都保留，不删除）
-    let safety = {
+    // 1) 恢复前安全副本（任何后续失败都保留，不删除）+ 本机会话快照
+    let (safety, local_credentials) = {
         let conn = slot
             .as_ref()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?;
-        create_safety_copy(conn, safety_dir, now_ms)?
+        (
+            create_safety_copy(conn, safety_dir, now_ms)?,
+            capture_cloud_credentials(conn)?,
+        )
     };
 
     // 2) 候选复制到主库同目录（同一文件系统，保证 rename 原子）+ 迁移/校验
@@ -375,11 +559,20 @@ where
         return Err(e);
     }
 
-    // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换
+    // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换。
+    //    两次 rename 之间主库会短暂缺席；先写阶段日志，启动时据此收敛。
     *slot = None;
     remove_sidecars(db_path);
     let rollback = unique_sibling(db_path, "rollback");
+    if let Err(e) = write_db_swap_journal(db_path, "renaming_old", &rollback, &work) {
+        remove_with_sidecars(&work);
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("写入恢复日志失败: {e}")));
+    }
     if let Err(e) = std::fs::rename(db_path, &rollback) {
+        clear_db_swap_journal(db_path);
         remove_with_sidecars(&work);
         // 主库未被移动，直接重开恢复服务
         if let Ok(conn) = reopen(db_path) {
@@ -387,9 +580,20 @@ where
         }
         return Err(StorageError::Invalid(format!("准备替换主库失败: {e}")));
     }
+    if let Err(e) = write_db_swap_journal(db_path, "installing", &rollback, &work) {
+        // 旧库已在 rollback：搬回去再报错，不让日志缺失状态下继续换库。
+        let _ = std::fs::rename(&rollback, db_path);
+        clear_db_swap_journal(db_path);
+        remove_with_sidecars(&work);
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("写入恢复日志失败: {e}")));
+    }
     if let Err(e) = std::fs::rename(&work, db_path) {
         // 主库仍完整躺在 rollback 里，搬回去再重开。
         let restored = std::fs::rename(&rollback, db_path).is_ok();
+        clear_db_swap_journal(db_path);
         remove_with_sidecars(&work);
         let reopened = if restored { reopen(db_path).ok() } else { None };
         *slot = reopened;
@@ -402,6 +606,8 @@ where
             }
         )));
     }
+    // 候选已就位：此后崩溃按「已提交」处理（见 recover_pending_db_swap）。
+    let _ = write_db_swap_journal(db_path, "installed", &rollback, &work);
 
     // 4) 重开新主库并做核心读验证；失败回滚旧库
     match reopen(db_path) {
@@ -413,8 +619,17 @@ where
                     "恢复后校验失败，已回滚: {e}"
                 )));
             }
+            // 恢复后只认本机授权：候选里的外来云凭据一律清掉。
+            if let Err(e) = restore_local_cloud_credentials(&conn, &local_credentials) {
+                drop(conn);
+                rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+                return Err(StorageError::Invalid(format!(
+                    "恢复后写回本机会话失败，已回滚: {e}"
+                )));
+            }
             *slot = Some(conn);
             let _ = std::fs::remove_file(&rollback);
+            clear_db_swap_journal(db_path);
             Ok(safety)
         }
         Err(e) => {
@@ -450,6 +665,7 @@ fn rollback_restore<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
+    clear_db_swap_journal(db_path);
     remove_with_sidecars(db_path);
     std::fs::rename(rollback, db_path).map_err(|e| {
         StorageError::Invalid(format!(
@@ -612,6 +828,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// 造一个带 `configs.marker` 的最小可校验库（模拟「旧库 / 新库」两份完整数据）。
+    fn marker_db(path: &Path, marker: &str) {
+        let conn = Connection::open(path).unwrap();
+        crate::apply_pragmas(&conn, false).unwrap();
+        crate::migrate::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT OR REPLACE INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT OR IGNORE INTO books(id, name, currency_id) VALUES (1, '合成账本', 0);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO configs(key, value) VALUES ('marker', ?1)",
+            [marker],
+        )
+        .unwrap();
+    }
+
+    fn read_marker(path: &Path) -> Option<String> {
+        if !path.exists() {
+            return None;
+        }
+        let conn = Connection::open(path).ok()?;
+        conn.query_row("SELECT value FROM configs WHERE key = 'marker'", [], |r| {
+            r.get(0)
+        })
+        .ok()
+    }
+
+    /// T7：每个改名窗口中断后，启动收敛必须得到完整旧库或完整新库，不能建空库。
+    #[test]
+    fn recover_db_swap_converges_to_one_complete_database() {
+        // 窗口一：第一次改名后中断（主库缺席，旧库在 rollback，候选在 work）。
+        let dir = temp_dir("swap_renaming");
+        let db = dir.join("ledger.db");
+        let rollback = dir.join(".ledger.db.rollback-x");
+        let work = dir.join(".ledger.db.work-x");
+        marker_db(&rollback, "old3000");
+        marker_db(&work, "new10000");
+        write_db_swap_journal(&db, "renaming_old", &rollback, &work).unwrap();
+        recover_pending_db_swap(&db).unwrap();
+        assert_eq!(
+            read_marker(&db).as_deref(),
+            Some("old3000"),
+            "未提交应回到旧库"
+        );
+        assert!(!rollback.exists() && !work.exists(), "收敛后不残留临时文件");
+        assert!(!db_swap_journal_path(&db).exists());
+
+        // 窗口二：第二次改名后中断且日志仍停在 installing → 新库已就位，视为提交。
+        marker_db(&rollback, "old3000");
+        marker_db(&db, "new10000");
+        write_db_swap_journal(&db, "installing", &rollback, &work).unwrap();
+        recover_pending_db_swap(&db).unwrap();
+        assert_eq!(read_marker(&db).as_deref(), Some("new10000"));
+
+        // 窗口三：第二次改名完成但还没写 installed（主库缺席、候选在 work）→ 未提交回落旧库。
+        let dir2 = temp_dir("swap_installing_absent");
+        let db2 = dir2.join("ledger.db");
+        let rollback2 = dir2.join(".ledger.db.rollback-y");
+        let work2 = dir2.join(".ledger.db.work-y");
+        marker_db(&rollback2, "old3000");
+        marker_db(&work2, "new10000");
+        write_db_swap_journal(&db2, "installing", &rollback2, &work2).unwrap();
+        recover_pending_db_swap(&db2).unwrap();
+        assert_eq!(read_marker(&db2).as_deref(), Some("old3000"));
+
+        // 无日志：不得触碰任何文件。
+        let dir3 = temp_dir("swap_nojournal");
+        let db3 = dir3.join("ledger.db");
+        marker_db(&db3, "keep");
+        recover_pending_db_swap(&db3).unwrap();
+        assert_eq!(read_marker(&db3).as_deref(), Some("keep"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+        let _ = std::fs::remove_dir_all(&dir3);
+    }
+
+    /// 正常恢复成功后不留下换库日志或回滚文件。
+    #[test]
+    fn restore_clears_db_swap_journal_after_success() {
+        let (dir, db) = file_db("swap_clean", "main");
+        let cand = dir.join("rstar-cand.db");
+        marker_db(&cand, "restored");
+        let mut slot = Some(crate::open(&db).unwrap());
+        restore_snapshot_with_safety(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_000_222,
+            crate::open,
+        )
+        .unwrap();
+        assert_eq!(read_marker(&db).as_deref(), Some("restored"));
+        assert!(!db_swap_journal_path(&db).exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("rollback-"))
+            .collect();
+        assert!(leftovers.is_empty(), "回滚文件应被清理");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1089,7 +1411,6 @@ mod tests {
     /// 现状（锁定反例）：`create_snapshot` 走整库 `VACUUM INTO`，`configs` 中的
     /// `alipan_*` 凭据原样进入便携副本。修复属备份格式卡，本用例先固定行为。
     #[test]
-    #[ignore = "R1b B11 反例：可导出快照整库复制，包含云凭据"]
     fn r1b_b11_snapshot_excludes_cloud_credentials() {
         let conn = seeded_conn();
         ConfigRepo::new(&conn)
@@ -1120,7 +1441,6 @@ mod tests {
 
     /// R1b 审 B11 反例：恢复便携快照不应采纳其中的外来授权。
     #[test]
-    #[ignore = "R1b B11 反例：恢复快照会用外来云凭据覆盖当前会话"]
     fn r1b_b11_restore_does_not_adopt_foreign_credentials() {
         let src_dir = temp_dir("r1b11_src");
         let src_path = src_dir.join("ledger.db");

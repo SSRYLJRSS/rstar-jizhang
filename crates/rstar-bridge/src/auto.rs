@@ -6,7 +6,7 @@
 //!
 //! 判重四件（对应原 App AutoService/e.j 语义，见 docs/research/app-autoparser.md §1）：
 //! ① 自我保护 [`is_own_ui`]；② 忽略页（由引擎 `parse()` 内建拦截，见 [`precheck`] 注）；
-//! ③ 与上次成功事件 `same_page`(指纹) 相似且在窗口内 → 丢弃（进程级 [`AUTO_STATE`]）；
+//! ③ 解析前不按同页相似度丢弃：解析后按完整事件键去重（避免金额相近的真实两笔被吞）；
 //! ④ 近 [`DEDUP_WINDOW_MS`] 内已入库 from=AUTO 且同金额（±slack）明细 → 丢弃（查库）。
 //!
 //! 迁移说明：本文件与旧 `rstar-android/src/auto.rs` 逻辑逐函数一致，仅两处差异——
@@ -17,9 +17,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use rstar_autoparse::{
-    fingerprint, is_own_ui, same_page, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS,
-};
+use rstar_autoparse::{fingerprint, is_own_ui, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS};
 use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
 use rstar_storage::repo::{
@@ -193,26 +191,21 @@ pub enum Verdict {
     Skip,
 }
 
-/// 预检①③（纯函数）：
+/// 预检①（纯函数）：
 /// ① [`is_own_ui`] 自我保护；
-/// ③ 与 `last`（上次成功事件指纹 + 时间）[`same_page`] 相似且在 60s 窗口内 → 丢弃。
+/// ③ 不再在解析前按「同页指纹」丢弃：解析前拿不到金额与交易身份，金额末位
+/// 变化（23.45 → 23.46）会被误判为同页而漏记真实交易（N01）。去重改在解析后
+/// 按完整事件键（包名+页面+金额/身份）进行，见 `store_once` 的 `claim_event`。
 ///
-/// 注（偏差，见工作包报告）：②忽略页拦截在引擎 `parse()` 内建（`common::is_ignored_page`
-/// 未从 rstar-autoparse 导出，本包红线禁改引擎）——未识别页在解析后草稿为 None，效果等价。
+/// 注（偏差，见工作包报告）：②忽略页拦截在引擎 `parse()` 内建——未识别页在
+/// 解析后草稿为 None，效果等价。
 pub fn precheck(
     texts: &[String],
-    now_ms: TimestampMs,
-    last: Option<(&str, TimestampMs)>,
+    _now_ms: TimestampMs,
+    _last: Option<(&str, TimestampMs)>,
 ) -> Verdict {
     if is_own_ui(texts) {
         return Verdict::Skip;
-    }
-    if let Some((last_fp, last_ms)) = last {
-        // 时钟回拨（now < last_ms）视作窗口外放行
-        let in_window = now_ms >= last_ms && now_ms - last_ms < DEDUP_WINDOW_MS;
-        if in_window && same_page(last_fp, &fingerprint(texts)) {
-            return Verdict::Skip;
-        }
     }
     Verdict::Proceed
 }
@@ -589,6 +582,8 @@ fn store_once(
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
     // 短连接：服务事件频率低，用完即关，规避 rusqlite Connection 跨线程（WP-09 §1）
+    // 先收敛可能中断的普通恢复，避免在缺主文件时把它当空库。
+    rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
     // WP-23a 门控：总开关关闭 / 该应用被禁用 → 静默丢弃（不写库、不通知）
     let cfg = auto_config(&conn)?;
@@ -841,6 +836,7 @@ pub fn confirm_draft(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
+    rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
     confirm_draft_on(
         &conn,
@@ -1191,14 +1187,22 @@ mod tests {
         assert!(out.draft.is_none());
     }
 
+    /// N01：解析前不再按同页相似度丢弃——金额末位变化的真实第二笔必须放行，
+    /// 由解析后的完整事件键决定是否重复。
     #[test]
-    fn same_page_within_window_is_skipped() {
+    fn same_page_within_window_is_no_longer_prefiltered() {
         let t = v(&["支付成功", "¥23.45", "完成"]);
         let fp = fingerprint(&t);
         let now = 1_760_000_000_000;
-        assert_eq!(precheck(&t, now + 1_000, Some((&fp, now))), Verdict::Skip);
-        let t2 = v(&["支付成功", "¥23.45", "返回"]);
-        assert_eq!(precheck(&t2, now + 2_000, Some((&fp, now))), Verdict::Skip);
+        assert_eq!(
+            precheck(&t, now + 1_000, Some((&fp, now))),
+            Verdict::Proceed
+        );
+        let t2 = v(&["支付成功", "¥23.46", "返回"]);
+        assert_eq!(
+            precheck(&t2, now + 2_000, Some((&fp, now))),
+            Verdict::Proceed
+        );
     }
 
     #[test]
@@ -1517,6 +1521,51 @@ mod tests {
         assert!(
             matches!(r2, StoreResult::Stored { .. }),
             "真实第二笔不得被吞"
+        );
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// N01 回归：同一成功页 1 秒内金额末位变化（23.45 → 23.46）是两笔真实交易，
+    /// 解析后按完整事件键（含金额）判定，不得被「同页相似」预检吞掉。
+    #[test]
+    fn same_page_different_amount_keeps_both_transactions() {
+        let db = temp_db("n01_amount");
+        let fp = "支付成功# ¥23.45#完成";
+        let mut a = expense_draft("便利店");
+        a.amount = 2345;
+        a.occurred_at = 1_700_000_000_000;
+        let mut b = a.clone();
+        b.amount = 2346;
+        b.occurred_at = a.occurred_at + 1_000; // 1 秒后
+        let r1 = store_draft(
+            &db,
+            "com.tencent.mm",
+            fp,
+            &a,
+            Some("现金"),
+            None,
+            None,
+            a.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft(
+            &db,
+            "com.tencent.mm",
+            fp,
+            &b,
+            Some("现金"),
+            None,
+            None,
+            b.occurred_at,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(
+            matches!(r2, StoreResult::Stored { .. }),
+            "金额不同的真实第二笔不得被吞"
         );
         assert_eq!(auto_rows(&db), 2);
         let _ = std::fs::remove_file(&db);

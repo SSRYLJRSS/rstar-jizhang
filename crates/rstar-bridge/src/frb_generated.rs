@@ -2236,11 +2236,16 @@ fn wire__crate__api__import_csv_impl(
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             let api_utc_offset_ms = <i64>::sse_decode(&mut deserializer);
+            let api_allow_duplicate = <Option<bool>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok =
-                        crate::api::import_csv(api_path, api_now_ms, api_utc_offset_ms)?;
+                    let output_ok = crate::api::import_csv(
+                        api_path,
+                        api_now_ms,
+                        api_utc_offset_ms,
+                        api_allow_duplicate,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2273,6 +2278,7 @@ fn wire__crate__api__import_csv_mapped_impl(
             let api_mapping = <crate::api::CsvColumnMappingDto>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             let api_utc_offset_ms = <i64>::sse_decode(&mut deserializer);
+            let api_allow_duplicate = <Option<bool>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
@@ -2281,6 +2287,7 @@ fn wire__crate__api__import_csv_mapped_impl(
                         api_mapping,
                         api_now_ms,
                         api_utc_offset_ms,
+                        api_allow_duplicate,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -7997,6 +8004,7 @@ impl SseDecode for crate::api::DetailDto {
         let mut var_importBatchId = <i64>::sse_decode(deserializer);
         let mut var_feeCents = <i64>::sse_decode(deserializer);
         let mut var_includeInBudget = <bool>::sse_decode(deserializer);
+        let mut var_countsInRegularStats = <bool>::sse_decode(deserializer);
         let mut var_paid = <bool>::sse_decode(deserializer);
         let mut var_dueDateMs = <i64>::sse_decode(deserializer);
         let mut var_photoCount = <i64>::sse_decode(deserializer);
@@ -8037,6 +8045,7 @@ impl SseDecode for crate::api::DetailDto {
             import_batch_id: var_importBatchId,
             fee_cents: var_feeCents,
             include_in_budget: var_includeInBudget,
+            counts_in_regular_stats: var_countsInRegularStats,
             paid: var_paid,
             due_date_ms: var_dueDateMs,
             photo_count: var_photoCount,
@@ -10659,6 +10668,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailDto {
             self.import_batch_id.into_into_dart().into_dart(),
             self.fee_cents.into_into_dart().into_dart(),
             self.include_in_budget.into_into_dart().into_dart(),
+            self.counts_in_regular_stats.into_into_dart().into_dart(),
             self.paid.into_into_dart().into_dart(),
             self.due_date_ms.into_into_dart().into_dart(),
             self.photo_count.into_into_dart().into_dart(),
@@ -12084,6 +12094,7 @@ impl SseEncode for crate::api::DetailDto {
         <i64>::sse_encode(self.import_batch_id, serializer);
         <i64>::sse_encode(self.fee_cents, serializer);
         <bool>::sse_encode(self.include_in_budget, serializer);
+        <bool>::sse_encode(self.counts_in_regular_stats, serializer);
         <bool>::sse_encode(self.paid, serializer);
         <i64>::sse_encode(self.due_date_ms, serializer);
         <i64>::sse_encode(self.photo_count, serializer);

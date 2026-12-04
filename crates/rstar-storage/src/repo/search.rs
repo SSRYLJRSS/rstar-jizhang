@@ -209,9 +209,9 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
             let pattern = format!("%{}%", escape_like(keyword));
             sql.push_str(
                 " AND (d.remark LIKE ? ESCAPE '\\'
-                    OR c.name LIKE ? ESCAPE '\\'
-                    OR g.name LIKE ? ESCAPE '\\'
-                    OR s.name LIKE ? ESCAPE '\\'
+                    OR (c.name LIKE ? ESCAPE '\\' AND c.deleted = 0)
+                    OR (g.name LIKE ? ESCAPE '\\' AND g.deleted = 0)
+                    OR (s.name LIKE ? ESCAPE '\\' AND s.deleted = 0)
                     OR d.shop_name LIKE ? ESCAPE '\\'
                     OR EXISTS (SELECT 1 FROM detail_tags dt
                                JOIN tags t ON t.id = dt.tag_id
@@ -489,7 +489,6 @@ mod tests {
     /// LEFT JOIN，未限制其 `deleted`，因此已删维度的旧名仍能命中可见明细。
     /// 修复口径属 S2，本用例先固定行为，不在此卡改 SQL。
     #[test]
-    #[ignore = "R1b B10 反例：软删维度名仍命中，待 S2 裁决过滤口径后修"]
     fn r1b_b10_soft_deleted_dimension_names_do_not_match() {
         let conn = seeded_conn();
         let book = crate::seed::DEFAULT_BOOK_ID;

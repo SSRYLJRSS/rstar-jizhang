@@ -33,6 +33,23 @@ abstract final class HolidayService {
   static Future<HolidayOverrides> loadYear(int year) async =>
       (await loadYearData(year)).overrides;
 
+  /// 只读本地缓存（启动/回前台补跑用）：不触发网络，缺失时 `available=false`。
+  ///
+  /// 首页补跑不能因为拉取节假日数据阻塞启动；缺数据时跳过法定工作日周期，
+  /// 等用户进入周期页（会联网补齐缓存）后的下一次补跑再追赶。
+  static Future<HolidayYearData> loadYearDataCached(int year) async {
+    try {
+      final cached = await getConfig(key: 'holiday_$year');
+      if (cached.isNotEmpty) {
+        final parsed = _parse(cached);
+        if (parsed != null) {
+          return HolidayYearData(overrides: parsed, available: true);
+        }
+      }
+    } catch (_) {}
+    return const HolidayYearData(overrides: <String, bool>{}, available: false);
+  }
+
   /// 读取某年覆盖表并返回可用性。
   static Future<HolidayYearData> loadYearData(int year) async {
     final key = 'holiday_$year';

@@ -251,6 +251,7 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   refundCents: 0,
   feeCents: 0,
   includeInBudget: true,
+  countsInRegularStats: true,
   paid: true,
   dueDateMs: 0,
   photoCount: 0,
