@@ -433,7 +433,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
 
   Widget _tagList(RstarStrings s) {
     if (_tags.isEmpty) {
-      return Center(child: Text(s.msgNoTemplates));
+      return Center(child: Text(s.tagsEmpty));
     }
     final groupNames = <int, String>{for (final g in _tagGroups) g.id: g.name};
     return ListView.builder(
@@ -475,7 +475,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
 
   Widget _shopList(RstarStrings s) {
     if (_shops.isEmpty) {
-      return Center(child: Text(s.msgNoTemplates));
+      return Center(child: Text(s.shopsEmpty));
     }
     return ListView.builder(
       itemCount: _shops.length,

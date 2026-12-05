@@ -23,6 +23,7 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
 
@@ -48,12 +49,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
   /// 最近导入批次（可撤销）。
   List<ImportBatchDto> _batches = const <ImportBatchDto>[];
 
-  /// 最近一次导出的建议文件名、笔数与是否已保存。
-  ({String name, int rows, bool saved})? _exportResult;
-
   /// 最近一次失败原因与可重试动作。
   String? _error;
   VoidCallback? _retry;
+
+  /// false = 导入，true = 导出（页面顶部切换，避免导入导出入口混在一起）。
+  bool _showExport = false;
 
   @override
   void initState() {
@@ -158,10 +159,35 @@ class _ImportExportPageState extends State<ImportExportPage> {
             title: s.exportRangeAll,
             onTap: () => Navigator.of(context).pop<int>(2),
           ),
+          GroupedListTile(
+            icon: Icons.date_range_outlined,
+            title: s.exportRangeCustom,
+            onTap: () => Navigator.of(context).pop<int>(3),
+          ),
         ],
       ),
     );
     if (picked == null || !mounted) return;
+    var customStart = 0;
+    var customEnd = 0;
+    if (picked == 3) {
+      final range = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2000),
+        lastDate: DateTime.now().add(const Duration(days: 1)),
+      );
+      if (range == null || !mounted) return;
+      customStart = DateTime(
+        range.start.year,
+        range.start.month,
+        range.start.day,
+      ).millisecondsSinceEpoch;
+      customEnd = DateTime(
+        range.end.year,
+        range.end.month,
+        range.end.day + 1,
+      ).millisecondsSinceEpoch;
+    }
     setState(() {
       _busy = true;
       _running = s.exportCsvTitle;
@@ -177,6 +203,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
         (start, end) = _monthWindow();
       } else if (picked == 1) {
         (start, end) = _yearWindow();
+      } else if (picked == 3) {
+        start = customStart;
+        end = customEnd;
       }
       final result = await exportCsv(
         dir: dir,
@@ -185,20 +214,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
         endMs: end,
         utcOffsetMs: _offsetMs,
       );
-      final rangeLabel = picked == 0
-          ? s.exportRangeMonth
-          : (picked == 1 ? s.exportRangeYear : s.exportRangeAll);
+      final rangeLabel = switch (picked) {
+        0 => s.exportRangeMonth,
+        1 => s.exportRangeYear,
+        3 => s.exportRangeCustom,
+        _ => s.exportRangeAll,
+      };
       final suggested =
           '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
       final saved = await PlatformChannel.saveFileAs(result.path, suggested);
       if (!mounted) return;
-      setState(() {
-        _exportResult = (
-          name: suggested,
-          rows: result.rows.toInt(),
-          saved: saved,
-        );
-      });
       _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
     } catch (e) {
       if (!mounted) return;
@@ -241,10 +266,35 @@ class _ImportExportPageState extends State<ImportExportPage> {
             title: s.exportRangeAll,
             onTap: () => Navigator.of(context).pop<int>(2),
           ),
+          GroupedListTile(
+            icon: Icons.date_range_outlined,
+            title: s.exportRangeCustom,
+            onTap: () => Navigator.of(context).pop<int>(3),
+          ),
         ],
       ),
     );
     if (picked == null || !mounted) return;
+    var customStart = 0;
+    var customEnd = 0;
+    if (picked == 3) {
+      final range = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2000),
+        lastDate: DateTime.now().add(const Duration(days: 1)),
+      );
+      if (range == null || !mounted) return;
+      customStart = DateTime(
+        range.start.year,
+        range.start.month,
+        range.start.day,
+      ).millisecondsSinceEpoch;
+      customEnd = DateTime(
+        range.end.year,
+        range.end.month,
+        range.end.day + 1,
+      ).millisecondsSinceEpoch;
+    }
     setState(() {
       _busy = true;
       _running = s.exportXlsxTitle;
@@ -260,6 +310,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
         (start, end) = _monthWindow();
       } else if (picked == 1) {
         (start, end) = _yearWindow();
+      } else if (picked == 3) {
+        start = customStart;
+        end = customEnd;
       }
       final result = await exportXlsx(
         dir: dir,
@@ -272,13 +325,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
           '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
       final saved = await PlatformChannel.saveFileAs(result.path, suggested);
       if (!mounted) return;
-      setState(() {
-        _exportResult = (
-          name: suggested,
-          rows: result.rows.toInt(),
-          saved: saved,
-        );
-      });
       _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
     } catch (e) {
       if (!mounted) return;
@@ -487,7 +533,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final info = await ensureDb();
       final docs = await getApplicationDocumentsDirectory();
       final bookId = info.bookId.toInt();
-      final bookDir = '${docs.path}/rstar-photos/book_$bookId';
+      final gen = await currentPhotoGeneration();
+      final bookDir = '${gen.path}/photos/book_$bookId';
       final out =
           '${docs.path}/rstar-photos-$bookId-'
           '${DateTime.now().millisecondsSinceEpoch}.zip';
@@ -533,7 +580,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final theme = Theme.of(context);
     final neutral = theme.colorScheme.onSurfaceVariant;
     final report = _importReport;
-    final exported = _exportResult;
     return Scaffold(
       appBar: AppBar(),
       body: ListView(
@@ -561,92 +607,121 @@ class _ImportExportPageState extends State<ImportExportPage> {
             _errorCard(s, _error!),
             const SizedBox(height: Tokens.s8),
           ],
-          SectionHeader(s.importSourceTitle),
-          AppCard(
-            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-            child: Column(
-              children: <Widget>[
-                GroupedListTile(
-                  icon: Icons.description_outlined,
-                  iconColor: neutral,
-                  title: s.importSourceLocalCsv,
-                  subtitle: s.importCsvHint,
-                  showChevron: true,
-                  onTap: _busy ? null : _importCsv,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              0,
+              Tokens.s8,
+              Tokens.s8,
+            ),
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: <ButtonSegment<bool>>[
+                ButtonSegment<bool>(
+                  value: false,
+                  label: Text(s.ioTabImport),
+                  icon: const Icon(Icons.download_outlined),
                 ),
-                _divider(),
-                GroupedListTile(
-                  icon: Icons.view_column_outlined,
-                  iconColor: neutral,
-                  title: s.importMappedTitle,
-                  subtitle: s.importMappedHint,
-                  showChevron: true,
-                  onTap: _busy ? null : _importMapped,
-                ),
-                _divider(),
-                // 未支持的来源只做说明，不提供可点击入口
-                GroupedListTile(
-                  icon: Icons.info_outline,
-                  iconColor: neutral,
-                  title: s.importCsvUnsupported,
-                  onTap: null,
+                ButtonSegment<bool>(
+                  value: true,
+                  label: Text(s.ioTabExport),
+                  icon: const Icon(Icons.upload_outlined),
                 ),
               ],
+              selected: <bool>{_showExport},
+              onSelectionChanged: (v) => setState(() => _showExport = v.first),
             ),
           ),
-          SectionHeader(s.csvFieldMappingTitle),
-          AppCard(
-            child: Text(
-              s.csvFieldMappingBody,
-              style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+          if (!_showExport) ...<Widget>[
+            SectionHeader(s.importSourceTitle),
+            AppCard(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+              child: Column(
+                children: <Widget>[
+                  GroupedListTile(
+                    icon: Icons.description_outlined,
+                    iconColor: neutral,
+                    title: s.importSourceLocalCsv,
+                    subtitle: s.importCsvHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _importCsv,
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.view_column_outlined,
+                    iconColor: neutral,
+                    title: s.importMappedTitle,
+                    subtitle: s.importMappedHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _importMapped,
+                  ),
+                  _divider(),
+                  // 未支持的来源只做说明，不提供可点击入口
+                  GroupedListTile(
+                    icon: Icons.info_outline,
+                    iconColor: neutral,
+                    title: s.importCsvUnsupported,
+                    onTap: null,
+                  ),
+                ],
+              ),
             ),
-          ),
-          SectionHeader(s.exportCsvTitle),
-          AppCard(
-            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-            child: Column(
-              children: <Widget>[
-                GroupedListTile(
-                  icon: Icons.upload_file_outlined,
-                  iconColor: neutral,
-                  title: s.exportCsvTitle,
-                  subtitle: s.exportCsvHint,
-                  showChevron: true,
-                  onTap: _busy ? null : _exportCsv,
-                ),
-                Divider(
-                  height: Tokens.dividerThickness,
-                  thickness: Tokens.dividerThickness,
-                  indent: Tokens.s16,
-                  endIndent: Tokens.s16,
-                  color: neutral.withValues(alpha: 0.2),
-                ),
-                GroupedListTile(
-                  icon: Icons.table_chart_outlined,
-                  iconColor: neutral,
-                  title: s.exportXlsxTitle,
-                  subtitle: s.exportXlsxHint,
-                  showChevron: true,
-                  onTap: _busy ? null : _exportXlsx,
-                ),
-                Divider(
-                  height: Tokens.dividerThickness,
-                  thickness: Tokens.dividerThickness,
-                  indent: Tokens.s16,
-                  endIndent: Tokens.s16,
-                  color: neutral.withValues(alpha: 0.2),
-                ),
-                GroupedListTile(
-                  icon: Icons.photo_library_outlined,
-                  iconColor: neutral,
-                  title: s.exportPhotosZip,
-                  subtitle: s.exportPhotosZipHint,
-                  showChevron: true,
-                  onTap: _busy ? null : _exportPhotos,
-                ),
-              ],
+            SectionHeader(s.csvFieldMappingTitle),
+            AppCard(
+              child: Text(
+                s.csvFieldMappingBody,
+                style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+              ),
             ),
-          ),
+          ],
+          if (_showExport) ...<Widget>[
+            SectionHeader(s.exportCsvTitle),
+            AppCard(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+              child: Column(
+                children: <Widget>[
+                  GroupedListTile(
+                    icon: Icons.upload_file_outlined,
+                    iconColor: neutral,
+                    title: s.exportCsvTitle,
+                    subtitle: s.exportCsvHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _exportCsv,
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: neutral.withValues(alpha: 0.2),
+                  ),
+                  GroupedListTile(
+                    icon: Icons.table_chart_outlined,
+                    iconColor: neutral,
+                    title: s.exportXlsxTitle,
+                    subtitle: s.exportXlsxHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _exportXlsx,
+                  ),
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: neutral.withValues(alpha: 0.2),
+                  ),
+                  GroupedListTile(
+                    icon: Icons.photo_library_outlined,
+                    iconColor: neutral,
+                    title: s.exportPhotosZip,
+                    subtitle: s.exportPhotosZipHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _exportPhotos,
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (report != null) ...<Widget>[
             SectionHeader(s.importResultTitle),
             _importResultCard(s, report),
@@ -688,10 +763,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 ],
               ),
             ),
-          ],
-          if (exported != null) ...<Widget>[
-            SectionHeader(s.exportResultTitle),
-            _exportResultCard(s, exported),
           ],
         ],
       ),
@@ -823,34 +894,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  /// 导出结果：已保存的文件名与笔数，或已取消。
-  Widget _exportResultCard(
-    RstarStrings s,
-    ({String name, int rows, bool saved}) exported,
-  ) {
-    final theme = Theme.of(context);
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: <Widget>[
-          _kvRow(
-            exported.saved
-                ? s.exportSavedFile(exported.name)
-                : s.exportCancelled,
-            '',
-            valueStyle: theme.textTheme.bodyMedium,
-          ),
-          _divider(),
-          _kvRow(
-            s.exportCsvDone(exported.rows),
-            '',
-            valueStyle: theme.textTheme.bodyMedium,
-          ),
         ],
       ),
     );

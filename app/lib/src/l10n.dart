@@ -39,6 +39,22 @@ abstract class RstarStrings {
   String get entryCategories; // 分类
   String get entryBooks; // 账本
   String get entrySettings; // 设置
+  String get quickSearch; // 搜索（快捷入口）
+  String get quickCalendar; // 日历（快捷入口）
+  String get quickBudget; // 预算（快捷入口）
+  String get quickCycle; // 周期（快捷入口）
+  String get quickReimburse; // 报销（快捷入口）
+  String get quickReceivable; // 应收（快捷入口）
+  String get quickTagsShops; // 标签（快捷入口）
+  String get quickMembers; // 成员（快捷入口）
+  String get quickLinks; // 关联（快捷入口）
+  String get quickBackup; // 备份（快捷入口）
+  String get quickImportExport; // 导入导出（快捷入口）
+  String get quickCloud; // 云盘（快捷入口）
+  String get quickRecycle; // 回收站（快捷入口）
+  String get quickAutoBookkeeping; // 自动记账（快捷入口）
+  String get quickHomeSettings; // 首页设置（快捷入口）
+  String get quickCreateSettings; // 记账设置（快捷入口）
   String get fabAdd; // 记一笔
 
   // ---- 应用外壳 / 抽屉（WP-17；规格 docs/ui-spec/03-spec-shell-home.md §1） ----
@@ -78,6 +94,8 @@ abstract class RstarStrings {
   String get homeDisplaySection; // 首页设置：展示
   String get homeShowBudget; // 首页显示预算卡
   String get homeRecentDays; // 最近记录天数
+  String get homeRecentLimit; // 最近记录最大条数
+  String get homeRecentLimitHint; // 条数与天数同时生效
   String get homeCardOrder; // 首页卡片顺序
   String get homeQuickEntries; // 快捷入口
   String get homeQuickEmpty; // 快捷入口全部隐藏
@@ -181,6 +199,8 @@ abstract class RstarStrings {
   String get rename; // 改名
   String get moveUp; // 上移
   String get moveDown; // 下移
+  String get stepDown; // 数值步进：减少
+  String get stepUp; // 数值步进：增加
   String get typeSystem; // 系统
 
   // ---- 账本页 ----
@@ -612,6 +632,9 @@ abstract class RstarStrings {
   String get msgTemplateSaved; // 模板已保存
   String get msgTemplateNameRequired; // 请输入模板名称
   String get msgNoTemplates; // 暂无模板
+  String get tagsEmpty; // 暂无标签
+  String get shopsEmpty; // 暂无商家
+  String get membersEmpty; // 暂无成员
   String get refundTitle; // 退款
   String get addRefund; // 新增退款
   String get refundedTotal; // 已退款
@@ -1009,7 +1032,21 @@ abstract class RstarStrings {
   String get reminderEnabled; // 开启每日提醒
   String get reminderScheduled; // 已设置每天提醒
   String get reminderCancelled; // 已关闭每日提醒
+  String get reminderRepayTime; // 还款提醒时间
+  String get reminderExpiryTime; // 卡到期提醒时间
+  String get reminderCustomTitle; // 自定义提醒
+  String get reminderCustomAdd; // 新增提醒
+  String get reminderCustomEmpty; // 暂无自定义提醒
+  String get reminderCustomName; // 提醒名称
+  String get reminderCustomAlarm; // 响铃（闹钟式提醒）
+  String get reminderCustomDaily; // 每天重复
+  String get reminderExactTitle; // 精确提醒权限
+  String get reminderExactBody; // 系统未允许精确闹钟
+  String get reminderExactAction; // 去允许
   String get settingsNotifySubtitle; // 记账提醒、还款提醒
+  String get settingsTagsShopsSubtitle; // 标签与商家说明
+  String get settingsMembersSubtitle; // 成员管理说明
+  String get settingsLinksSubtitle; // 关联说明
   String get settingsLockTitle; // 应用锁（卡片 6）
   String get settingsLockSubtitle; // 指纹解锁、手势解锁
   String get settingsMoreTitle; // 扩展功能（卡片 7）
@@ -1056,6 +1093,7 @@ abstract class RstarStrings {
   String get themeDetailStyleCard; // 明细列表样式选项：卡片
   String get themeDetailStyleCompact; // 明细列表样式选项：紧凑
   String get themeHideSystem; // 隐藏系统明细（开关）
+  String get themeHideSystemHint; // 系统明细说明
 
   // ---- 自动记账（WP-23a；规格 docs/ui-spec/01-app-map.md §24） ----
   /// 页面大标题。
@@ -1224,6 +1262,36 @@ abstract class RstarStrings {
   /// 加密备份空态。
   String get rstarEmpty;
 
+  /// 立即备份方式选择标题。
+  String get backupModeTitle;
+
+  /// 加密备份方式说明。
+  String get backupModePasswordHint;
+
+  /// 不加密方式说明。
+  String get backupModePlainHint;
+
+  /// 不加密。
+  String get backupPlain;
+
+  /// 不加密二次确认。
+  String get backupPlainWarning;
+
+  /// 加密备份徽标。
+  String get backupEncryptedBadge;
+
+  /// 未加密徽标。
+  String get backupPlainBadge;
+
+  /// 从文件恢复。
+  String get backupFromFile;
+
+  /// 从文件恢复说明。
+  String get backupFromFileHint;
+
+  /// 从文件恢复失败（非备份文件）。
+  String get backupFromFileInvalid;
+
   /// 设置备份口令标题。
   String get rstarPasswordTitle;
 
@@ -1381,6 +1449,12 @@ abstract class RstarStrings {
   /// 云盘未连接。
   String get backupCloudNotConnected;
 
+  /// 安装包未内置云盘应用凭据。
+  String get backupCloudNotConfigured;
+
+  /// 未配置凭据的说明。
+  String get backupCloudNotConfiguredHint;
+
   /// 连接阿里云盘。
   String get backupCloudConnect;
 
@@ -1435,6 +1509,17 @@ abstract class RstarStrings {
   /// 云盘保留份数。
   String get backupCloudKeep;
 
+  /// 自动上传节奏。
+  String get backupCloudUploadMode;
+  String get backupCloudUploadInstant;
+  String get backupCloudUploadDaily;
+
+  /// 自动上传说明（轻量未加密快照）。
+  String get backupCloudAutoHint;
+
+  /// 手动上传备份包。
+  String get backupCloudUploadBundle;
+
   /// 导出 CSV。
   String get exportCsvTitle;
   String get exportCsvHint;
@@ -1447,9 +1532,12 @@ abstract class RstarStrings {
 
   /// 范围：全部。
   String get exportRangeAll;
+  String get exportRangeCustom;
 
   /// 导入 CSV。
   String get importCsvTitle;
+  String get ioTabImport;
+  String get ioTabExport;
 
   /// 导入说明。
   String get importCsvHint;
@@ -1545,6 +1633,12 @@ abstract class RstarStrings {
 
   /// 系统无障碍授权状态标题（独立于应用内总开关）。
   String get autoServiceStateTitle;
+
+  /// 已授权但系统尚未绑定服务。
+  String get autoServiceWaiting;
+
+  /// 打开本应用的无障碍服务详情。
+  String get autoServiceOpenDetail;
 
   /// 自动入账统计分组标题。
   String get autoStatsTitle;
@@ -1769,6 +1863,51 @@ abstract class RstarStrings {
 
   /// 查看账户。
   String get reportOpenAccounts;
+
+  // ---- 报表预设（个人 / 商家） ----
+  /// 报表总标题。
+  String get reportPresetTitle;
+
+  /// 个人视角。
+  String get reportPresetPersonal;
+
+  /// 商家视角。
+  String get reportPresetMerchant;
+
+  /// 商家 KPI：销售额。
+  String get merchantSales;
+
+  /// 商家 KPI：退款额。
+  String get merchantRefunds;
+
+  /// 商家 KPI：净收入。
+  String get merchantNetIncome;
+
+  /// 商家 KPI：笔数。
+  String get merchantOrders;
+
+  /// 商家 KPI：客单价。
+  String get merchantAov;
+
+  /// 商家 KPI：退款率。
+  String get merchantRefundRate;
+
+  /// 商家 KPI：净额。
+  String get merchantNet;
+
+  /// 商家收款分类。
+  String get merchantIncomeRank;
+
+  /// 无收入数据。
+  String get merchantNoIncome;
+
+  // ---- 报表命名视图 ----
+  String get reportViewsTitle;
+  String get reportViewSave;
+  String get reportViewName;
+  String get reportViewEmpty;
+  String get reportViewApplied;
+  String get reportViewApply;
 
   // ==== ANCHOR_ABSTRACT_V5 （迁移卡在下方追加 getter；保留本行） ====
 
@@ -2070,6 +2209,38 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get entrySettings => '设置';
   @override
+  String get quickSearch => '搜索';
+  @override
+  String get quickCalendar => '日历';
+  @override
+  String get quickBudget => '预算';
+  @override
+  String get quickCycle => '周期';
+  @override
+  String get quickReimburse => '报销';
+  @override
+  String get quickReceivable => '应收';
+  @override
+  String get quickTagsShops => '标签';
+  @override
+  String get quickMembers => '成员';
+  @override
+  String get quickLinks => '关联';
+  @override
+  String get quickBackup => '备份';
+  @override
+  String get quickImportExport => '导入导出';
+  @override
+  String get quickCloud => '云盘';
+  @override
+  String get quickRecycle => '回收站';
+  @override
+  String get quickAutoBookkeeping => '自动记账';
+  @override
+  String get quickHomeSettings => '首页设置';
+  @override
+  String get quickCreateSettings => '记账设置';
+  @override
   String get fabAdd => '记一笔';
 
   // ---- 应用外壳 / 抽屉（WP-17） ----
@@ -2145,6 +2316,10 @@ class RstarStringsZh extends RstarStrings {
   String get homeShowBudget => '显示预算卡';
   @override
   String get homeRecentDays => '最近记录天数';
+  @override
+  String get homeRecentLimit => '最近记录最大条数';
+  @override
+  String get homeRecentLimitHint => '与天数同时生效，默认 6 条';
   @override
   String get homeCardOrder => '卡片顺序';
   @override
@@ -2323,6 +2498,10 @@ class RstarStringsZh extends RstarStrings {
   String get moveUp => '上移';
   @override
   String get moveDown => '下移';
+  @override
+  String get stepDown => '减少';
+  @override
+  String get stepUp => '增加';
   @override
   String get typeSystem => '系统';
 
@@ -2821,6 +3000,12 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgNoTemplates => '暂无模板';
   @override
+  String get tagsEmpty => '暂无标签；新建后会出现在记一笔的标签选择器';
+  @override
+  String get shopsEmpty => '暂无商家；新建后可在记一笔中选择';
+  @override
+  String get membersEmpty => '暂无成员；新建后可在记一笔中用于分摊或借贷';
+  @override
   String get refundTitle => '退款';
   @override
   String get addRefund => '新增退款';
@@ -3223,7 +3408,35 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get reminderCancelled => '已关闭每日提醒';
   @override
+  String get reminderRepayTime => '还款提醒时间';
+  @override
+  String get reminderExpiryTime => '卡到期提醒时间';
+  @override
+  String get reminderCustomTitle => '自定义提醒';
+  @override
+  String get reminderCustomAdd => '新增提醒';
+  @override
+  String get reminderCustomEmpty => '暂无自定义提醒';
+  @override
+  String get reminderCustomName => '提醒名称';
+  @override
+  String get reminderCustomAlarm => '响铃（闹钟式提醒）';
+  @override
+  String get reminderCustomDaily => '每天重复';
+  @override
+  String get reminderExactTitle => '精确提醒权限';
+  @override
+  String get reminderExactBody => '系统尚未允许「精确闹钟」，提醒可能延后几分钟；允许后按所选分钟触发。';
+  @override
+  String get reminderExactAction => '去允许';
+  @override
   String get settingsNotifySubtitle => '记账提醒、还款提醒';
+  @override
+  String get settingsTagsShopsSubtitle => '记一笔时可选的标签与商家；新建后才会出现在选择器里';
+  @override
+  String get settingsMembersSubtitle => '记账时用于分摊或借贷对象；没有成员时不会显示分摊入口';
+  @override
+  String get settingsLinksSubtitle => '把多笔明细关联成一组，便于合并查看与批量操作';
   @override
   String get settingsLockTitle => '应用锁';
   @override
@@ -3318,6 +3531,8 @@ class RstarStringsZh extends RstarStrings {
   String get themeDetailStyleCompact => '紧凑';
   @override
   String get themeHideSystem => '隐藏系统明细';
+  @override
+  String get themeHideSystemHint => '自动生成的余额变更、退款冲正等系统行只在明细列表隐藏，不删除、不影响统计';
 
   // ---- 自动记账（WP-23a） ----
   @override
@@ -3427,13 +3642,34 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupRestoreFailed => '恢复失败';
   @override
-  String get rstarBackupTitle => '加密备份（.rstar）';
+  String get rstarBackupTitle => '备份包（.rstar）';
   @override
-  String get rstarBackupHint => '带口令的 WinZip AES-256 备份；换设备后可整库恢复，照片按代切换';
+  String get rstarBackupHint => '默认备份格式；可加密也可不加密，换设备后整库恢复，照片按代切换';
   @override
-  String get rstarCreate => '创建加密备份';
+  String get rstarCreate => '设置密码并备份';
   @override
-  String get rstarEmpty => '暂无加密备份';
+  String get rstarEmpty => '暂无 .rstar 备份';
+  @override
+  String get backupModeTitle => '如何保存这份备份？';
+  @override
+  String get backupModePasswordHint => '生成后需要密码才能打开，恢复或上传云盘时会再问一次';
+  @override
+  String get backupModePlainHint => '不设密码，适合只放在本机的临时备份';
+  @override
+  String get backupPlain => '不加密';
+  @override
+  String get backupPlainWarning =>
+      '不加密的 .rstar 可被任何拿到文件的人直接打开，包内的账单、商家与照片都会暴露。仍要继续？';
+  @override
+  String get backupEncryptedBadge => '已加密';
+  @override
+  String get backupPlainBadge => '未加密';
+  @override
+  String get backupFromFile => '从文件恢复';
+  @override
+  String get backupFromFileHint => '选择手机里的 .rstar 或旧版 .db 备份';
+  @override
+  String get backupFromFileInvalid => '所选文件不是可识别的备份';
   @override
   String get rstarPasswordTitle => '设置备份口令';
   @override
@@ -3542,6 +3778,11 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupCloudNotConnected => '未连接';
   @override
+  String get backupCloudNotConfigured => '未配置应用凭据';
+  @override
+  String get backupCloudNotConfiguredHint =>
+      '此安装包没有内置阿里云盘应用凭据，云备份不可用；请安装正式发布包。';
+  @override
   String get backupCloudConnect => '连接阿里云盘';
   @override
   String get backupCloudUploadNow => '上传到云盘';
@@ -3583,6 +3824,16 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupCloudKeep => '云端保留份数';
   @override
+  String get backupCloudUploadMode => '上传节奏';
+  @override
+  String get backupCloudUploadInstant => '即时（每笔账后）';
+  @override
+  String get backupCloudUploadDaily => '每日一次';
+  @override
+  String get backupCloudUploadBundle => '上传备份包';
+  @override
+  String get backupCloudAutoHint => '自动上传的是未加密数据库快照（不含照片）；需要加密包请手动上传 .rstar';
+  @override
   String get exportCsvTitle => '导出 CSV';
   @override
   String get exportCsvHint => '导出为 CSV 文件，可保存到手机任意位置';
@@ -3593,7 +3844,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get exportRangeAll => '全部';
   @override
+  String get exportRangeCustom => '自定义日期';
+  @override
   String get importCsvTitle => '导入 CSV';
+  @override
+  String get ioTabImport => '导入';
+  @override
+  String get ioTabExport => '导出';
   @override
   String get importCsvHint => '支持本应用导出的 14 列 CSV（可先在电脑上编辑）';
   @override
@@ -3678,6 +3935,10 @@ class RstarStringsZh extends RstarStrings {
   String get autoMasterSwitchSubtitle => '关闭后不再识别和记录支付';
   @override
   String get autoServiceStateTitle => '系统无障碍服务';
+  @override
+  String get autoServiceWaiting => '已授权，等待系统连接服务（返回桌面再进入应用通常即可）';
+  @override
+  String get autoServiceOpenDetail => '打开无障碍服务详情';
   @override
   String get autoStatsTitle => '自动入账统计';
   @override
@@ -3851,6 +4112,42 @@ class RstarStringsZh extends RstarStrings {
   String get reportNoAccounts => '暂无账户';
   @override
   String get reportOpenAccounts => '查看账户';
+  @override
+  String get reportPresetTitle => '报表视角';
+  @override
+  String get reportPresetPersonal => '个人';
+  @override
+  String get reportPresetMerchant => '商家';
+  @override
+  String get merchantSales => '销售额';
+  @override
+  String get merchantRefunds => '退款额';
+  @override
+  String get merchantNetIncome => '净收入';
+  @override
+  String get merchantOrders => '笔数';
+  @override
+  String get merchantAov => '客单价';
+  @override
+  String get merchantRefundRate => '退款率';
+  @override
+  String get merchantNet => '净额';
+  @override
+  String get merchantIncomeRank => '收款分类';
+  @override
+  String get merchantNoIncome => '本期没有收入笔数';
+  @override
+  String get reportViewsTitle => '命名视图';
+  @override
+  String get reportViewSave => '保存当前视图';
+  @override
+  String get reportViewName => '视图名称';
+  @override
+  String get reportViewEmpty => '还没有命名视图；保存后可在设置里一键切换';
+  @override
+  String get reportViewApplied => '已应用视图';
+  @override
+  String get reportViewApply => '应用';
 
   // ==== ANCHOR_ZH_V5 （迁移卡在下方追加中文实现；保留本行） ====
 
@@ -4073,6 +4370,38 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get entrySettings => 'Settings';
   @override
+  String get quickSearch => 'Search';
+  @override
+  String get quickCalendar => 'Calendar';
+  @override
+  String get quickBudget => 'Budget';
+  @override
+  String get quickCycle => 'Cycles';
+  @override
+  String get quickReimburse => 'Reimburse';
+  @override
+  String get quickReceivable => 'Receivables';
+  @override
+  String get quickTagsShops => 'Tags';
+  @override
+  String get quickMembers => 'Members';
+  @override
+  String get quickLinks => 'Links';
+  @override
+  String get quickBackup => 'Backup';
+  @override
+  String get quickImportExport => 'Import/export';
+  @override
+  String get quickCloud => 'Cloud';
+  @override
+  String get quickRecycle => 'Trash';
+  @override
+  String get quickAutoBookkeeping => 'Auto entry';
+  @override
+  String get quickHomeSettings => 'Home layout';
+  @override
+  String get quickCreateSettings => 'Entry defaults';
+  @override
   String get fabAdd => 'New entry';
 
   // ---- 应用外壳 / 抽屉（WP-17） ----
@@ -4152,6 +4481,11 @@ class RstarStringsEn extends RstarStrings {
   String get homeShowBudget => 'Show budget card';
   @override
   String get homeRecentDays => 'Recent entry days';
+  @override
+  String get homeRecentLimit => 'Max recent entries';
+  @override
+  String get homeRecentLimitHint =>
+      'Applies together with days; default 6 entries';
   @override
   String get homeCardOrder => 'Card order';
   @override
@@ -4331,6 +4665,10 @@ class RstarStringsEn extends RstarStrings {
   String get moveUp => 'Up';
   @override
   String get moveDown => 'Down';
+  @override
+  String get stepDown => 'Decrease';
+  @override
+  String get stepUp => 'Increase';
   @override
   String get typeSystem => 'System';
 
@@ -4847,6 +5185,15 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get msgNoTemplates => 'No templates yet';
   @override
+  String get tagsEmpty =>
+      'No tags yet; new tags will appear in the entry tag picker';
+  @override
+  String get shopsEmpty =>
+      'No merchants yet; new merchants can be picked when recording';
+  @override
+  String get membersEmpty =>
+      'No members yet; new members can be used for splits or loans when recording';
+  @override
   String get refundTitle => 'Refund';
   @override
   String get addRefund => 'Add refund';
@@ -5265,7 +5612,39 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get reminderCancelled => 'Daily reminder disabled';
   @override
+  String get reminderRepayTime => 'Repayment reminder time';
+  @override
+  String get reminderExpiryTime => 'Card expiry reminder time';
+  @override
+  String get reminderCustomTitle => 'Custom reminders';
+  @override
+  String get reminderCustomAdd => 'Add reminder';
+  @override
+  String get reminderCustomEmpty => 'No custom reminders yet';
+  @override
+  String get reminderCustomName => 'Reminder name';
+  @override
+  String get reminderCustomAlarm => 'Ring (alarm-style reminder)';
+  @override
+  String get reminderCustomDaily => 'Repeats daily';
+  @override
+  String get reminderExactTitle => 'Exact alarm permission';
+  @override
+  String get reminderExactBody =>
+      'Exact alarms are not allowed, so reminders may arrive a few minutes late. Allow it to fire at the selected minute.';
+  @override
+  String get reminderExactAction => 'Allow';
+  @override
   String get settingsNotifySubtitle => 'Entry and repayment reminders';
+  @override
+  String get settingsTagsShopsSubtitle =>
+      'Tags and merchants available when recording; they appear in pickers after you create them';
+  @override
+  String get settingsMembersSubtitle =>
+      'Used for splits or loan counterparties; split options stay hidden when there are no members';
+  @override
+  String get settingsLinksSubtitle =>
+      'Group related entries together for combined viewing and batch actions';
   @override
   String get settingsLockTitle => 'App lock';
   @override
@@ -5361,6 +5740,9 @@ class RstarStringsEn extends RstarStrings {
   String get themeDetailStyleCompact => 'Compact';
   @override
   String get themeHideSystem => 'Hide system entries';
+  @override
+  String get themeHideSystemHint =>
+      'System rows such as balance changes and refund reversals are hidden from lists only; nothing is deleted or excluded from totals';
 
   // ---- Auto bookkeeping (WP-23a) ----
   @override
@@ -5477,15 +5859,40 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupRestoreFailed => 'Restore failed';
   @override
-  String get rstarBackupTitle => 'Encrypted backup (.rstar)';
+  String get rstarBackupTitle => 'Backup package (.rstar)';
   @override
   String get rstarBackupHint =>
-      'Password-protected WinZip AES-256 backup; restores the whole ledger and photo '
-      'generation on a new device';
+      'Default backup format; optionally password-protected. Restores the whole '
+      'ledger and photo generation on a new device';
   @override
-  String get rstarCreate => 'Create encrypted backup';
+  String get rstarCreate => 'Set a password and back up';
   @override
-  String get rstarEmpty => 'No encrypted backups yet';
+  String get rstarEmpty => 'No .rstar backups yet';
+  @override
+  String get backupModeTitle => 'How should this backup be saved?';
+  @override
+  String get backupModePasswordHint =>
+      'A password is required to open it later, including restore and cloud upload';
+  @override
+  String get backupModePlainHint =>
+      'No password; use it only for a temporary on-device copy';
+  @override
+  String get backupPlain => 'No password';
+  @override
+  String get backupPlainWarning =>
+      'An unencrypted .rstar can be opened by anyone who gets the file, exposing bills, merchants and photos. Continue?';
+  @override
+  String get backupEncryptedBadge => 'Encrypted';
+  @override
+  String get backupPlainBadge => 'Unencrypted';
+  @override
+  String get backupFromFile => 'Restore from file';
+  @override
+  String get backupFromFileHint =>
+      'Pick a .rstar or legacy .db backup on this device';
+  @override
+  String get backupFromFileInvalid =>
+      'The selected file is not a recognized backup';
   @override
   String get rstarPasswordTitle => 'Set backup password';
   @override
@@ -5603,6 +6010,11 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudNotConnected => 'Not connected';
   @override
+  String get backupCloudNotConfigured => 'App credentials missing';
+  @override
+  String get backupCloudNotConfiguredHint =>
+      'This build has no built-in Aliyun Drive app credentials, so cloud backup is unavailable. Install the official release build.';
+  @override
   String get backupCloudConnect => 'Connect Aliyun Drive';
   @override
   String get backupCloudUploadNow => 'Upload to cloud';
@@ -5648,6 +6060,17 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudKeep => 'Cloud copies to keep';
   @override
+  String get backupCloudUploadMode => 'Auto upload cadence';
+  @override
+  String get backupCloudUploadInstant => 'Instant (after each bill)';
+  @override
+  String get backupCloudUploadDaily => 'Once a day';
+  @override
+  String get backupCloudUploadBundle => 'Upload a backup package';
+  @override
+  String get backupCloudAutoHint =>
+      'Auto upload sends an unencrypted database snapshot (no photos); upload a .rstar manually for an encrypted package';
+  @override
   String get exportCsvTitle => 'Export CSV';
   @override
   String get exportCsvHint => 'Export a CSV file to any location on your phone';
@@ -5658,7 +6081,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get exportRangeAll => 'All';
   @override
+  String get exportRangeCustom => 'Custom dates';
+  @override
   String get importCsvTitle => 'Import CSV';
+  @override
+  String get ioTabImport => 'Import';
+  @override
+  String get ioTabExport => 'Export';
   @override
   String get importCsvHint => 'Supports the 14-column CSV exported by this app';
   @override
@@ -5750,6 +6179,11 @@ class RstarStringsEn extends RstarStrings {
       'When off, payments are no longer detected or recorded';
   @override
   String get autoServiceStateTitle => 'System accessibility service';
+  @override
+  String get autoServiceWaiting =>
+      'Authorized, waiting for the system to bind the service (leave and reopen the app if it stays here)';
+  @override
+  String get autoServiceOpenDetail => 'Open accessibility service details';
   @override
   String get autoStatsTitle => 'Auto-bookkeeping stats';
   @override
@@ -5928,6 +6362,43 @@ class RstarStringsEn extends RstarStrings {
   String get reportNoAccounts => 'No accounts';
   @override
   String get reportOpenAccounts => 'View accounts';
+  @override
+  String get reportPresetTitle => 'Report view';
+  @override
+  String get reportPresetPersonal => 'Personal';
+  @override
+  String get reportPresetMerchant => 'Merchant';
+  @override
+  String get merchantSales => 'Sales';
+  @override
+  String get merchantRefunds => 'Refunds';
+  @override
+  String get merchantNetIncome => 'Net revenue';
+  @override
+  String get merchantOrders => 'Orders';
+  @override
+  String get merchantAov => 'Avg. order';
+  @override
+  String get merchantRefundRate => 'Refund rate';
+  @override
+  String get merchantNet => 'Net';
+  @override
+  String get merchantIncomeRank => 'Revenue by category';
+  @override
+  String get merchantNoIncome => 'No income in this period';
+  @override
+  String get reportViewsTitle => 'Named views';
+  @override
+  String get reportViewSave => 'Save current view';
+  @override
+  String get reportViewName => 'View name';
+  @override
+  String get reportViewEmpty =>
+      'No named views yet; save one to switch with a tap';
+  @override
+  String get reportViewApplied => 'View applied';
+  @override
+  String get reportViewApply => 'Apply';
 
   // ==== ANCHOR_EN_V5 （迁移卡在下方追加英文实现；保留本行） ====
 

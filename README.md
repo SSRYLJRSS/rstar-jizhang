@@ -4,11 +4,11 @@ Flutter + Rust + SQLite 的本地记账应用。界面用 Flutter，业务与存
 flutter_rust_bridge 暴露），数据落在本机 SQLite；不依赖云服务即可完成记账、预算、
 周期、账户、报表与备份恢复。
 
-> 首个 release：[v1.0.1](https://github.com/SSRYLJRSS/rstar-jizhang/releases)。APK 为自签名、非应用商店分发；源码与构建脚本都在本仓库。
+> 最新 release：[v1.0.2](https://github.com/SSRYLJRSS/rstar-jizhang/releases)。APK 为自签名、非应用商店分发；源码与构建脚本都在本仓库。
 
 ## 下载与安装
 
-- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `rstar-v1.0.1.apk`。
+- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `rstar-v1.0.2.apk`。
 - 支持 `arm64-v8a` 与 `x86_64`，minSdk 24（Android 7.0+），16 KB 页对齐。
 - 签名证书 SHA-256：`720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e`（自签名，非 CA 证书）。
 - 升级必须使用同一证书；若换了签名，需先卸载旧版（会清除本地账本），请先导出备份。
@@ -57,14 +57,22 @@ cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release
 cd app
 flutter build apk --debug
 
-# 正式包（自签名；versionCode 必须 > 1，且需要 rstar.release.* 签名参数）
-flutter build apk --release --target-platform android-arm64,android-x64 \
-  -Prstar.versionCode=2 -Prstar.versionName=1.0.1
+# 正式包（签名与版本参数见 android/local.properties，缺参数会明确失败）
+flutter build apk --release --target-platform android-arm64,android-x64
 ```
 
-阿里云盘为可选的云备份能力。应用凭据不写入源码，构建时通过
+阿里云盘为可选的云备份能力，应用凭据随 APK 内置，终端用户无需申请。构建前在
+`app/android/local.properties`（不提交）写入：
+
+```properties
+alipan.client.id=<开放平台 client_id>
+alipan.client.secret=<开放平台 client_secret>
+alipan.auth.scheme=ypauth<client_id>
+```
+
+Gradle 会把两项写成 `resValue`，运行时经平台通道读取；CI 也可改用
 `--dart-define=ALIPAN_CLIENT_ID=... --dart-define=ALIPAN_CLIENT_SECRET=...`
-注入；也可在应用内填写自己的开放平台凭据。
+注入（优先级高于 resValue）。两项都为空时，云盘页会明确提示未配置。
 
 ## 数据与隐私
 

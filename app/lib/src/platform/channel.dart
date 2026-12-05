@@ -46,10 +46,85 @@ class PlatformChannel {
     }
   }
 
+  /// Android 12+ 系统动态主色（ARGB）；不可用/低版本返回 null。
+  static Future<int?> dynamicAccentColor() async {
+    try {
+      return await _channel.invokeMethod<int>('dynamicAccentColor');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 构建期内置的阿里云盘应用凭据（未配置时返回空表）。
+  static Future<Map<String, String>> alipanCredentials() async {
+    try {
+      final map = await _channel.invokeMapMethod<String, String>(
+        'alipanCredentials',
+      );
+      return map ?? const <String, String>{};
+    } on PlatformException {
+      return const <String, String>{};
+    } on MissingPluginException {
+      return const <String, String>{};
+    }
+  }
+
+  /// 是否可挂精确闹钟（Android 12+ 需系统授权；低版本恒 true）。
+  static Future<bool> canScheduleExactAlarms() async {
+    try {
+      return await _channel.invokeMethod<bool>('canScheduleExactAlarms') ??
+          true;
+    } on PlatformException {
+      return true;
+    } on MissingPluginException {
+      return true;
+    }
+  }
+
+  /// 打开系统「允许精确闹钟」设置页。
+  static Future<bool> openExactAlarmSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openExactAlarmSettings') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 打开系统「无障碍」设置页（用户手动为本应用开启服务）。
   static Future<bool> openAccessibilitySettings() async {
     try {
       return await _channel.invokeMethod<bool>('openAccessibilitySettings') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 无障碍服务是否已实际连接（启用后系统可能尚未绑定）。
+  static Future<bool> isAccessibilityRunning() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAccessibilityRunning') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 直达本应用的无障碍服务详情页（失败由 Kotlin 退回总列表）。
+  static Future<bool> openAccessibilityServiceDetails() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openAccessibilityServiceDetails',
+          ) ??
           false;
     } on PlatformException {
       return false;
@@ -163,6 +238,7 @@ class PlatformChannel {
                     'title': item.title,
                     'text': item.text,
                     'route': item.route,
+                    'alarm': item.alarm,
                   },
               ],
             },
@@ -398,6 +474,7 @@ class ScheduledReminder {
     required this.title,
     required this.text,
     this.route = '/',
+    this.alarm = false,
   });
 
   /// 稳定 id（同一业务事件重复同步时覆盖旧闹钟）。
@@ -414,6 +491,9 @@ class ScheduledReminder {
 
   /// 点击后打开的命名路由。
   final String route;
+
+  /// 是否按「闹钟」发送（高优先级 + 响铃/振动）。
+  final bool alarm;
 }
 
 /// 应用版本信息（来自 Android PackageManager）。

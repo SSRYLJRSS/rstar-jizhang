@@ -27,6 +27,8 @@ use crate::StorageError;
 
 /// 容器版本（与 DB schema 版本独立）。
 pub const PACKAGE_VERSION: u32 = 1;
+/// 明文容器版本（ADR-0050：v2 显式标记 `encryption=none`）。
+pub const PACKAGE_VERSION_PLAIN: u32 = 2;
 /// manifest 条目名。
 pub const MANIFEST_ENTRY: &str = "manifest.txt";
 /// DB 条目名。
@@ -80,6 +82,8 @@ pub struct PackageManifest {
     pub db_size: u64,
     /// DB SHA-256 小写十六进制
     pub db_sha256: String,
+    /// 是否 AES-256 加密（v1 恒 true；v2 `encryption=none` 为 false）
+    pub encrypted: bool,
     /// 照片清单
     pub photos: Vec<PhotoEntry>,
 }
@@ -120,10 +124,12 @@ pub fn write_package(
     source_db: &Path,
     photos: &[PhotoInput<'_>],
     out: &Path,
-    password: &str,
+    password: Option<&str>,
     created_ms: i64,
 ) -> Result<WrittenPackage, StorageError> {
-    validate_password(password)?;
+    if let Some(password) = password {
+        validate_password(password)?;
+    }
     validate_photos(photos)?;
     ensure_sqlite_file(source_db)?;
 
@@ -187,35 +193,49 @@ pub fn write_package(
             sha256: sha,
         });
     }
+    let encrypted = password.is_some();
     let manifest = PackageManifest {
-        version: PACKAGE_VERSION,
+        version: if encrypted {
+            PACKAGE_VERSION
+        } else {
+            PACKAGE_VERSION_PLAIN
+        },
         created_ms,
         db_entry: DB_ENTRY.to_string(),
         db_size,
         db_sha256,
+        encrypted,
         photos: photo_entries,
     };
     let manifest_text = manifest_to_text(&manifest);
 
-    // 5) 写加密 ZIP（同目录临时文件 → rename）
+    // 5) 写 ZIP（同目录临时文件 → rename）；加密与明文条目互斥。
     let tmp_out = scratch.0.join("package.rstar");
     {
         let f = File::create(&tmp_out)?;
         let mut writer = ZipWriter::new(BufWriter::new(f));
-        write_encrypted(
-            &mut writer,
-            MANIFEST_ENTRY,
-            manifest_text.as_bytes(),
-            password,
-        )?;
-        write_file_encrypted(&mut writer, DB_ENTRY, &clean_copy, password)?;
-        for (i, p) in photos.iter().enumerate() {
+        if let Some(password) = password {
             write_encrypted(
                 &mut writer,
-                &format!("photos/{i:08}.bin"),
-                p.bytes,
+                MANIFEST_ENTRY,
+                manifest_text.as_bytes(),
                 password,
             )?;
+            write_file_encrypted(&mut writer, DB_ENTRY, &clean_copy, password)?;
+            for (i, p) in photos.iter().enumerate() {
+                write_encrypted(
+                    &mut writer,
+                    &format!("photos/{i:08}.bin"),
+                    p.bytes,
+                    password,
+                )?;
+            }
+        } else {
+            write_plain(&mut writer, MANIFEST_ENTRY, manifest_text.as_bytes())?;
+            write_file_plain(&mut writer, DB_ENTRY, &clean_copy)?;
+            for (i, p) in photos.iter().enumerate() {
+                write_plain(&mut writer, &format!("photos/{i:08}.bin"), p.bytes)?;
+            }
         }
         let mut buf = writer
             .finish()
@@ -234,11 +254,15 @@ pub fn write_package(
     })
 }
 
-/// 验证包：逐条目检查 AES-256、加密标志、受控名、大小与 SHA-256。
+/// 验证包：逐条目检查加密模式、受控名、大小与 SHA-256。
 ///
-/// 不落盘、不返回明文；只返回清单。用于预检/云下载后自检。
-pub fn verify_package(path: &Path, password: &str) -> Result<PackageManifest, StorageError> {
-    validate_password(password)?;
+/// v1（`encryption` 缺省）= 全部 AES-256，必须提供口令；
+/// v2（`encryption=none`）= 全部明文，不要求口令。
+/// 混合条目、旧格式被改写、未知键一律拒绝。
+pub fn verify_package(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<PackageManifest, StorageError> {
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
         .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
@@ -246,11 +270,23 @@ pub fn verify_package(path: &Path, password: &str) -> Result<PackageManifest, St
         return Err(StorageError::Invalid("条目数量超限".into()));
     }
 
-    // 第一遍：只读 manifest（它自身也加密）
+    // 第一遍：先探测 manifest 条目的加密模式，再决定是否要求口令。
     let manifest_idx = find_entry(&zip, MANIFEST_ENTRY)?;
-    ensure_aes256(&mut zip, manifest_idx)?;
-    let manifest_text = read_entry_to_string(&mut zip, manifest_idx, password, MAX_MANIFEST_BYTES)?;
+    let manifest_mode = entry_mode(&mut zip, manifest_idx)?;
+    if manifest_mode == EntryMode::Aes256 && password.is_none() {
+        return Err(StorageError::Invalid("该备份已加密，需要输入密码".into()));
+    }
+    if manifest_mode == EntryMode::Aes256 {
+        validate_password(password.unwrap_or_default())?;
+    }
+    let pw = password.unwrap_or_default().as_bytes();
+    let manifest_text = read_entry_to_string(&mut zip, manifest_idx, pw, MAX_MANIFEST_BYTES)?;
     let manifest = parse_manifest(&manifest_text)?;
+    if manifest.encrypted != (manifest_mode == EntryMode::Aes256) {
+        return Err(StorageError::Invalid(
+            "manifest 与条目加密状态不一致".into(),
+        ));
+    }
 
     // 期望条目集合
     let mut expected: HashMap<String, (u64, &str)> = HashMap::new();
@@ -267,7 +303,7 @@ pub fn verify_package(path: &Path, password: &str) -> Result<PackageManifest, St
         }
     }
 
-    // 第二遍：所有条目必须在期望集合内且全部为 AES-256 加密
+    // 第二遍：所有条目必须在期望集合内且与 manifest 同一加密模式。
     let mut seen = HashSet::new();
     for i in 0..zip.len() {
         let name = zip
@@ -283,9 +319,10 @@ pub fn verify_package(path: &Path, password: &str) -> Result<PackageManifest, St
         let Some(&(size, sha)) = expected.get(&name) else {
             return Err(StorageError::Invalid(format!("未知条目：{name}")));
         };
-        ensure_aes256(&mut zip, i)?;
-        let got = hash_zip_entry(&mut zip, i, password, size)?;
-        let (got_size, got_sha) = got;
+        if entry_mode(&mut zip, i)? != manifest_mode {
+            return Err(StorageError::Invalid("同一包内加密状态不一致".into()));
+        }
+        let (got_size, got_sha) = hash_zip_entry(&mut zip, i, pw, size)?;
         if got_size != size || got_sha != sha {
             return Err(StorageError::Invalid(format!(
                 "条目校验失败（大小或 SHA-256 不符）：{name}"
@@ -298,16 +335,26 @@ pub fn verify_package(path: &Path, password: &str) -> Result<PackageManifest, St
     Ok(manifest)
 }
 
+/// 只读探测包是否需要口令（不验证内容，供 UI 决定是否弹密码框）。
+pub fn package_is_encrypted(path: &Path) -> Result<bool, StorageError> {
+    let file = File::open(path)?;
+    let mut zip = ZipArchive::new(BufReader::new(file))
+        .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
+    let idx = find_entry(&zip, MANIFEST_ENTRY)?;
+    Ok(entry_mode(&mut zip, idx)? == EntryMode::Aes256)
+}
+
 /// 提取全部照片到全新目录（B2 恢复用）。
 ///
 /// 先完整验证包，再按 manifest 顺序逐张解密、限长、校验 SHA-256；任一失败
 /// 返回错误并保留已写文件供调用方整体清理（目录必须是本次新建的私有暂存）。
 pub fn extract_photos(
     path: &Path,
-    password: &str,
+    password: Option<&str>,
     out_dir: &Path,
 ) -> Result<Vec<PhotoEntry>, StorageError> {
     let manifest = verify_package(path, password)?;
+    let pw = password.unwrap_or_default().as_bytes();
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
         .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
@@ -315,9 +362,8 @@ pub fn extract_photos(
     let mut photos = manifest.photos.clone();
     photos.sort_by(|a, b| a.entry.cmp(&b.entry));
     for p in &photos {
-        let rel = safe_photo_rel(&p.entry)?;
+        let rel = safe_photo_key(&p.key)?;
         let idx = find_entry(&zip, &p.entry)?;
-        ensure_aes256(&mut zip, idx)?;
         let dest = out_dir.join(rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
@@ -327,7 +373,7 @@ pub fn extract_photos(
         let mut written = 0u64;
         {
             let mut entry = zip
-                .by_index_decrypt(idx, password.as_bytes())
+                .by_index_decrypt(idx, pw)
                 .map_err(|e| StorageError::Invalid(format!("解密照片失败: {e}")))?;
             let mut buf = [0u8; 64 * 1024];
             loop {
@@ -357,33 +403,36 @@ pub fn extract_photos(
     Ok(photos)
 }
 
-/// manifest 照片条目名 → 受控相对路径（`photos/NNNNNNNN.bin`，两段）。
-fn safe_photo_rel(entry: &str) -> Result<PathBuf, StorageError> {
-    let mut parts = entry.split('/');
-    let (Some(dir), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
-        return Err(StorageError::Invalid("照片条目名非法".into()));
-    };
-    let digits = name
-        .strip_suffix(".bin")
-        .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()));
-    if dir != "photos" || digits.is_none() {
-        return Err(StorageError::Invalid("照片条目名非法".into()));
+/// manifest 逻辑照片键 → 受控相对路径（`book_1/x.jpg`）。
+///
+/// 只允许 `/` 分隔的非空普通段；拒绝绝对路径、`..`、反斜杠与控制字符，
+/// 保证解包不会逃出照片代目录（ADR-0050 D3）。
+fn safe_photo_key(key: &str) -> Result<PathBuf, StorageError> {
+    if key.is_empty() || key.len() > 256 || key.contains('\\') || key.starts_with('/') {
+        return Err(StorageError::Invalid("照片键非法".into()));
     }
-    Ok(PathBuf::from(dir).join(name))
+    let mut out = PathBuf::new();
+    for part in key.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.chars().any(|c| c.is_control()) {
+            return Err(StorageError::Invalid("照片键非法".into()));
+        }
+        out.push(part);
+    }
+    Ok(out)
 }
 
 /// 提取 DB 到 `out_db`（先完整验证，再原子落盘）。照片不在此步解出。
 pub fn extract_database(
     path: &Path,
-    password: &str,
+    password: Option<&str>,
     out_db: &Path,
 ) -> Result<PackageManifest, StorageError> {
     let manifest = verify_package(path, password)?;
+    let pw = password.unwrap_or_default().as_bytes();
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
         .map_err(|e| StorageError::Invalid(format!("不是有效 ZIP: {e}")))?;
     let idx = find_entry(&zip, &manifest.db_entry)?;
-    ensure_aes256(&mut zip, idx)?;
 
     let parent = out_db.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
@@ -397,7 +446,7 @@ pub fn extract_database(
     let mut written = 0u64;
     {
         let mut entry = zip
-            .by_index_decrypt(idx, password.as_bytes())
+            .by_index_decrypt(idx, pw)
             .map_err(|e| StorageError::Invalid(format!("解密 DB 失败: {e}")))?;
         let mut buf = [0u8; 64 * 1024];
         loop {
@@ -513,6 +562,9 @@ fn manifest_to_text(m: &PackageManifest) -> String {
     let mut s = String::new();
     s.push_str("rstar-backup\n");
     let _ = writeln!(s, "version={}", m.version);
+    if m.version >= PACKAGE_VERSION_PLAIN {
+        let _ = writeln!(s, "encryption=none");
+    }
     let _ = writeln!(s, "created_ms={}", m.created_ms);
     let _ = writeln!(s, "db_entry={}", m.db_entry);
     let _ = writeln!(s, "db_size={}", m.db_size);
@@ -530,6 +582,7 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
         return Err(StorageError::Invalid("manifest 头无效".into()));
     }
     let mut version: Option<u32> = None;
+    let mut encryption: Option<String> = None;
     let mut created_ms: Option<i64> = None;
     let mut db_entry: Option<String> = None;
     let mut db_size: Option<u64> = None;
@@ -554,6 +607,7 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
                         .map_err(|_| StorageError::Invalid("manifest version 非法".into()))?,
                 )
             }
+            "encryption" => encryption = Some(v.to_string()),
             "created_ms" => {
                 created_ms = Some(
                     v.parse()
@@ -613,11 +667,29 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
         }
     }
     let version = version.ok_or_else(|| StorageError::Invalid("manifest 缺 version".into()))?;
-    if version != PACKAGE_VERSION {
-        return Err(StorageError::Invalid(format!(
-            "不支持的备份格式版本：{version}"
-        )));
-    }
+    let encrypted = match version {
+        PACKAGE_VERSION => {
+            if encryption.is_some() {
+                return Err(StorageError::Invalid(
+                    "v1 manifest 不接受 encryption 键".into(),
+                ));
+            }
+            true
+        }
+        PACKAGE_VERSION_PLAIN => {
+            if encryption.as_deref() != Some("none") {
+                return Err(StorageError::Invalid(
+                    "v2 manifest 必须声明 encryption=none".into(),
+                ));
+            }
+            false
+        }
+        _ => {
+            return Err(StorageError::Invalid(format!(
+                "不支持的备份格式版本：{version}"
+            )));
+        }
+    };
     let db_entry = db_entry.ok_or_else(|| StorageError::Invalid("manifest 缺 db_entry".into()))?;
     if db_entry != DB_ENTRY {
         return Err(StorageError::Invalid("db_entry 非法".into()));
@@ -647,6 +719,7 @@ fn parse_manifest(text: &str) -> Result<PackageManifest, StorageError> {
         db_entry,
         db_size,
         db_sha256,
+        encrypted,
         photos,
     })
 }
@@ -700,6 +773,33 @@ fn write_file_encrypted<W: Write + std::io::Seek>(
     writer
         .start_file(name, opts)
         .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
+    let mut src = File::open(path)?;
+    std::io::copy(&mut src, writer)?;
+    Ok(())
+}
+
+fn write_plain<W: Write + std::io::Seek>(
+    writer: &mut ZipWriter<W>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), StorageError> {
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    writer
+        .start_file(name, opts)
+        .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
+    writer.write_all(bytes)?;
+    Ok(())
+}
+
+fn write_file_plain<W: Write + std::io::Seek>(
+    writer: &mut ZipWriter<W>,
+    name: &str,
+    path: &Path,
+) -> Result<(), StorageError> {
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    writer
+        .start_file(name, opts)
+        .map_err(|e| StorageError::Invalid(format!("写条目 {name} 失败: {e}")))?;
     let mut f = File::open(path)?;
     std::io::copy(&mut f, writer)?;
     Ok(())
@@ -714,28 +814,44 @@ fn find_entry<R: Read + std::io::Seek>(
         .ok_or_else(|| StorageError::Invalid(format!("缺少条目：{name}")))
 }
 
-fn ensure_aes256<R: Read + std::io::Seek>(
+/// 条目加密模式；非 AES 的加密（ZipCrypto）拒绝。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryMode {
+    Plain,
+    Aes256,
+}
+
+fn entry_mode<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
-) -> Result<(), StorageError> {
+) -> Result<EntryMode, StorageError> {
+    let encrypted = {
+        let entry = zip
+            .by_index_raw(idx)
+            .map_err(|e| StorageError::Invalid(format!("读取条目失败: {e}")))?;
+        entry.encrypted()
+    };
+    if !encrypted {
+        return Ok(EntryMode::Plain);
+    }
     let info = zip
         .get_aes_verification_key_and_salt(idx)
         .map_err(|e| StorageError::Invalid(format!("读取加密信息失败: {e}")))?;
     match info {
-        Some(i) if i.aes_mode == AesMode::Aes256 => Ok(()),
+        Some(i) if i.aes_mode == AesMode::Aes256 => Ok(EntryMode::Aes256),
         Some(_) => Err(StorageError::Invalid("条目不是 AES-256".into())),
-        None => Err(StorageError::Invalid("条目未加密".into())),
+        None => Err(StorageError::Invalid("条目加密方式不受支持".into())),
     }
 }
 
 fn read_entry_to_string<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
-    password: &str,
+    password: &[u8],
     limit: u64,
 ) -> Result<String, StorageError> {
     let mut entry = zip
-        .by_index_decrypt(idx, password.as_bytes())
+        .by_index_decrypt(idx, password)
         .map_err(|e| StorageError::Invalid(format!("解密失败（口令错误或包损坏）: {e}")))?;
     let mut out = Vec::new();
     let n = entry
@@ -752,11 +868,11 @@ fn read_entry_to_string<R: Read + std::io::Seek>(
 fn hash_zip_entry<R: Read + std::io::Seek>(
     zip: &mut ZipArchive<R>,
     idx: usize,
-    password: &str,
+    password: &[u8],
     expected_size: u64,
 ) -> Result<(u64, String), StorageError> {
     let mut entry = zip
-        .by_index_decrypt(idx, password.as_bytes())
+        .by_index_decrypt(idx, password)
         .map_err(|e| StorageError::Invalid(format!("解密失败（口令错误或包损坏）: {e}")))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -859,7 +975,7 @@ mod tests {
             &db,
             &photos,
             &out,
-            "correct horse battery",
+            Some("correct horse battery"),
             1_700_000_000_000,
         )
         .unwrap();
@@ -881,17 +997,17 @@ mod tests {
             &db,
             &photos,
             &out2,
-            "correct horse battery",
+            Some("correct horse battery"),
             1_700_000_000_000,
         )
         .unwrap();
         assert_ne!(fs::read(&out).unwrap(), fs::read(&out2).unwrap());
 
         // 验证 + 提取 DB；凭据被剔除，普通配置保留
-        let manifest = verify_package(&out, "correct horse battery").unwrap();
+        let manifest = verify_package(&out, Some("correct horse battery")).unwrap();
         assert_eq!(manifest, written.manifest);
         let extracted = dir.join("extracted.db");
-        extract_database(&out, "correct horse battery", &extracted).unwrap();
+        extract_database(&out, Some("correct horse battery"), &extracted).unwrap();
         let conn = Connection::open(&extracted).unwrap();
         let alipan: i64 = conn
             .query_row(
@@ -959,7 +1075,7 @@ mod tests {
             inputs.push(PhotoInput { key, bytes });
         }
         let out = dir.join("many.rstar");
-        let written = write_package(&db, &inputs, &out, "correct horse battery", 42).unwrap();
+        let written = write_package(&db, &inputs, &out, Some("correct horse battery"), 42).unwrap();
         assert_eq!(written.manifest.photos.len(), 100);
         assert_eq!(
             written.manifest.photos[50].sha256,
@@ -971,7 +1087,7 @@ mod tests {
         );
         assert_eq!(fs::read(&db).unwrap(), before, "源库字节不得改变");
 
-        let manifest = verify_package(&out, "correct horse battery").unwrap();
+        let manifest = verify_package(&out, Some("correct horse battery")).unwrap();
         assert_eq!(manifest.photos.len(), 100);
         // 条目名受控，不含原标识
         assert!(manifest.photos.iter().all(|p| valid_photo_entry(&p.entry)));
@@ -992,6 +1108,7 @@ mod tests {
             db_entry: DB_ENTRY.to_string(),
             db_size: size,
             db_sha256: sha,
+            encrypted: true,
             photos: Vec::new(),
         };
         let out = dir.join("evil.rstar");
@@ -1010,7 +1127,7 @@ mod tests {
             w.write_all(b"escape").unwrap();
             w.finish().unwrap();
         }
-        let err = verify_package(&out, "correct horse battery").unwrap_err();
+        let err = verify_package(&out, Some("correct horse battery")).unwrap_err();
         assert!(format!("{err}").contains("未知条目"), "{err}");
         let _ = fs::remove_dir_all(dir);
     }
@@ -1021,16 +1138,18 @@ mod tests {
         let db = dir.join("source.db");
         synthetic_db(&db);
         let out = dir.join("backup.rstar");
-        write_package(&db, &[], &out, "correct horse battery", 1).unwrap();
-        assert!(verify_package(&out, "wrong password!").is_err());
+        write_package(&db, &[], &out, Some("correct horse battery"), 1).unwrap();
+        assert!(verify_package(&out, Some("wrong password!")).is_err());
 
         // 截断：必须失败且不产出 DB
         let mut bytes = fs::read(&out).unwrap();
         bytes.truncate(bytes.len() / 2);
         let broken = dir.join("broken.rstar");
         fs::write(&broken, &bytes).unwrap();
-        assert!(verify_package(&broken, "correct horse battery").is_err());
-        assert!(extract_database(&broken, "correct horse battery", &dir.join("x.db")).is_err());
+        assert!(verify_package(&broken, Some("correct horse battery")).is_err());
+        assert!(
+            extract_database(&broken, Some("correct horse battery"), &dir.join("x.db")).is_err()
+        );
         assert!(!dir.join("x.db").exists());
 
         // 换掉 DB 内容（manifest 不变）：哈希不符
@@ -1046,8 +1165,13 @@ mod tests {
                 let z = File::open(&out).unwrap();
                 let mut a = ZipArchive::new(BufReader::new(z)).unwrap();
                 let idx = find_entry(&a, MANIFEST_ENTRY).unwrap();
-                read_entry_to_string(&mut a, idx, "correct horse battery", MAX_MANIFEST_BYTES)
-                    .unwrap()
+                read_entry_to_string(
+                    &mut a,
+                    idx,
+                    "correct horse battery".as_bytes(),
+                    MAX_MANIFEST_BYTES,
+                )
+                .unwrap()
             })
             .unwrap();
             w.write_all(manifest_to_text(&m).as_bytes()).unwrap();
@@ -1055,7 +1179,55 @@ mod tests {
             w.write_all(b"not the original database").unwrap();
             w.finish().unwrap();
         }
-        assert!(verify_package(&alt, "correct horse battery").is_err());
+        assert!(verify_package(&alt, Some("correct horse battery")).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plaintext_v2_roundtrip_keeps_photo_keys_and_needs_no_password() {
+        let dir = temp_dir("plain");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let photos = [PhotoInput {
+            key: "book_1/receipt.png",
+            bytes: b"plain-photo",
+        }];
+        let out = dir.join("plain.rstar");
+        let written = write_package(&db, &photos, &out, None, 1_700_000_000_000).unwrap();
+        assert_eq!(written.manifest.version, PACKAGE_VERSION_PLAIN);
+        assert!(!written.manifest.encrypted);
+        assert!(!package_is_encrypted(&out).unwrap());
+
+        // v2 条目均为明文；manifest 显式写 encryption=none
+        let raw = fs::read(&out).unwrap();
+        let mut zip = ZipArchive::new(std::io::Cursor::new(raw)).unwrap();
+        for i in 0..zip.len() {
+            assert!(!zip.by_index_raw(i).unwrap().encrypted());
+        }
+        drop(zip);
+
+        let manifest = verify_package(&out, None).unwrap();
+        assert_eq!(manifest, written.manifest);
+        let photo_dir = dir.join("photos");
+        let extracted = extract_photos(&out, None, &photo_dir).unwrap();
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(
+            fs::read(photo_dir.join("book_1/receipt.png")).unwrap(),
+            b"plain-photo"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn encrypted_v1_requires_password_and_reports_encrypted() {
+        let dir = temp_dir("encmeta");
+        let db = dir.join("source.db");
+        synthetic_db(&db);
+        let out = dir.join("enc.rstar");
+        let written = write_package(&db, &[], &out, Some("correct horse battery"), 1).unwrap();
+        assert!(written.manifest.encrypted);
+        assert!(package_is_encrypted(&out).unwrap());
+        assert!(verify_package(&out, None).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1066,23 +1238,23 @@ mod tests {
         synthetic_db(&db);
         let out = dir.join("backup.rstar");
         // 弱口令
-        assert!(write_package(&db, &[], &out, "short", 1).is_err());
+        assert!(write_package(&db, &[], &out, Some("short"), 1).is_err());
         // 重复照片标识
         let a = PhotoInput {
             key: "same",
             bytes: b"a",
         };
-        assert!(write_package(&db, &[a, a], &out, "correct horse battery", 1).is_err());
+        assert!(write_package(&db, &[a, a], &out, Some("correct horse battery"), 1).is_err());
         // 控制字符
         let ctrl = PhotoInput {
             key: "bad\nkey",
             bytes: b"a",
         };
-        assert!(write_package(&db, &[ctrl], &out, "correct horse battery", 1).is_err());
+        assert!(write_package(&db, &[ctrl], &out, Some("correct horse battery"), 1).is_err());
         // 非 SQLite
         let fake = dir.join("fake.db");
         fs::write(&fake, b"not sqlite").unwrap();
-        assert!(write_package(&fake, &[], &out, "correct horse battery", 1).is_err());
+        assert!(write_package(&fake, &[], &out, Some("correct horse battery"), 1).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 }

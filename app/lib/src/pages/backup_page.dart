@@ -7,6 +7,8 @@
 // 「从未备份」（避免用假空态冒充真实结果）；最近一次自动备份失败会保留原因并提供重试。
 library;
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
@@ -176,46 +178,79 @@ class _BackupPageState extends State<BackupPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 立即备份：先选是否加密，再生成 `.rstar`（默认扩展名）。
   Future<void> _backupNow() async {
     if (_busy) return;
     final s = stringsOf(context);
+    String? password;
+    final mode = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.backupModeTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.lock_outline),
+              title: Text(s.rstarCreate),
+              subtitle: Text(s.backupModePasswordHint),
+              onTap: () => Navigator.of(ctx).pop('password'),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.lock_open_outlined),
+              title: Text(s.backupPlain),
+              subtitle: Text(s.backupModePlainHint),
+              onTap: () => Navigator.of(ctx).pop('plain'),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+        ],
+      ),
+    );
+    if (mode == null || !mounted) return;
+    if (mode == 'password') {
+      password = await _askRstarPassword(s, confirm: true);
+      if (password == null || !mounted) return;
+    } else {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.backupPlain),
+          content: Text(s.backupPlainWarning),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(s.backupNow),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     setState(() => _busy = true);
     try {
       final create = widget.createBackup;
       if (create != null) {
         await create();
       } else {
-        await BackupService.createNow();
+        await BackupService.createRstarNow(password: password);
       }
-      await _reload();
-      _toast(s.backupDone);
-    } catch (e) {
-      _toast('${s.backupFailed}：${errorText(e)}');
-      await _reload();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// 创建 `.rstar` 加密备份（口令两次输入，至少 8 位）。
-  Future<void> _createRstar() async {
-    if (_busy) return;
-    final snap = _snap;
-    if (snap == null) return;
-    final s = stringsOf(context);
-    final password = await _askRstarPassword(s, confirm: true);
-    if (password == null || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await createRstarBackup(
-        dir: snap.dir,
-        password: password,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
       await _reload();
       _toast(s.rstarBackupDone);
     } catch (e) {
-      _toast('${s.rstarCreateFailed}：${errorText(e)}');
+      _toast('${s.backupFailed}：${errorText(e)}');
+      await _reload();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -290,12 +325,22 @@ class _BackupPageState extends State<BackupPage> {
     return result;
   }
 
-  /// 预检 → 确认 → 提交 `.rstar` 整库恢复。
+  /// 预检 → 确认 → 提交 `.rstar` 整库恢复；按包实际加密态决定是否弹口令。
   Future<void> _restoreRstar(RstarFileInfo f) async {
     if (_busy) return;
     final s = stringsOf(context);
-    final password = await _askRstarPassword(s, confirm: false);
-    if (password == null || !mounted) return;
+    bool encrypted;
+    try {
+      encrypted = f.encrypted ?? await rstarPackageEncrypted(path: f.path);
+    } catch (e) {
+      _toast('${s.backupFromFileInvalid}：${errorText(e)}');
+      return;
+    }
+    String? password;
+    if (encrypted) {
+      password = await _askRstarPassword(s, confirm: false);
+      if (password == null || !mounted) return;
+    }
     setState(() => _busy = true);
     var ticket = '';
     try {
@@ -378,6 +423,84 @@ class _BackupPageState extends State<BackupPage> {
     final s = stringsOf(context);
     final ok = await PlatformChannel.saveFileAs(f.path, f.name);
     if (!ok && mounted) _toast(s.backupFailed);
+  }
+
+  Future<void> _deleteRstar(RstarFileInfo f) async {
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.delete),
+        content: Text(s.purgeConfirmBody(f.name)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await BackupService.deleteRstarFile(f.path);
+      await _reload();
+    } catch (e) {
+      _toast('${s.deleteFailed}：${errorText(e)}');
+    }
+  }
+
+  /// 从手机文件选择器恢复 `.rstar` 或旧版 `.db`。
+  Future<void> _restoreFromFile() async {
+    final snap = _snap;
+    if (snap == null || _busy) return;
+    final s = stringsOf(context);
+    final picked = await PlatformChannel.pickFile();
+    if (!mounted) return;
+    if (picked.cancelled) return;
+    if (picked.path == null) {
+      _toast(s.backupFromFileInvalid);
+      return;
+    }
+    final path = picked.path!;
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.rstar')) {
+      await _restoreRstar(
+        RstarFileInfo(
+          path: path,
+          name: picked.name.isEmpty ? path.split('/').last : picked.name,
+          sizeBytes: 0,
+          createdMs: 0,
+        ),
+      );
+      return;
+    }
+    if (!lower.endsWith('.db')) {
+      _toast(s.backupFromFileInvalid);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      // restore_backup 只接受备份根目录内的文件：先复制进私有备份目录
+      final name = 'rstar-import-${DateTime.now().millisecondsSinceEpoch}.db';
+      final dest = '${snap.dir}${Platform.pathSeparator}$name';
+      await File(path).copy(dest);
+      await restoreBackup(
+        dirs: <String>[snap.dir],
+        path: dest,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await ensureDb();
+      await _reload();
+      _toast(s.backupRestoreDone);
+    } catch (e) {
+      _toast('${s.backupRestoreFailed}：${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _restore(BackupFileDto f) async {
@@ -604,24 +727,31 @@ class _BackupPageState extends State<BackupPage> {
                   style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                 ),
                 const SizedBox(height: Tokens.s12),
-                Row(
+                Wrap(
+                  spacing: Tokens.s12,
+                  runSpacing: Tokens.s8,
                   children: <Widget>[
                     FilledButton.tonal(
                       onPressed: _busy ? null : _backupNow,
                       child: Text(s.backupNow),
                     ),
-                    const SizedBox(width: Tokens.s12),
-                    Expanded(
-                      child: Text(
-                        snap.lastMs > 0
-                            ? '${s.backupLastAt}：${localMmddHhmm(snap.lastMs)}'
-                            : s.backupNever,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: neutral,
-                        ),
-                      ),
+                    OutlinedButton(
+                      onPressed: _busy ? null : _restoreFromFile,
+                      child: Text(s.backupFromFile),
                     ),
                   ],
+                ),
+                const SizedBox(height: Tokens.s8),
+                Text(
+                  snap.lastMs > 0
+                      ? '${s.backupLastAt}：${localMmddHhmm(snap.lastMs)}'
+                      : s.backupNever,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                ),
+                const SizedBox(height: Tokens.s4),
+                Text(
+                  s.backupFromFileHint,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                 ),
                 if (snap.lastError.isNotEmpty &&
                     !isTransientBackupError(snap.lastError)) ...<Widget>[
@@ -638,11 +768,6 @@ class _BackupPageState extends State<BackupPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(s.rstarBackupHint, style: theme.textTheme.bodySmall),
-                const SizedBox(height: Tokens.s8),
-                FilledButton.tonal(
-                  onPressed: _busy ? null : _createRstar,
-                  child: Text(s.rstarCreate),
-                ),
                 if (snap.bundles.isEmpty) ...<Widget>[
                   const SizedBox(height: Tokens.s12),
                   Text(
@@ -654,15 +779,22 @@ class _BackupPageState extends State<BackupPage> {
                   for (final b in snap.bundles)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.lock_outline, color: neutral),
+                      leading: Icon(
+                        b.encrypted == false
+                            ? Icons.lock_open_outlined
+                            : Icons.lock_outline,
+                        color: neutral,
+                      ),
                       title: Text(b.name),
                       subtitle: Text(
-                        '${localMmddHhmm(b.createdMs)} · ${_sizeText(b.sizeBytes)}',
+                        '${localMmddHhmm(b.createdMs)} · ${_sizeText(b.sizeBytes)}'
+                        ' · ${b.encrypted == false ? s.backupPlainBadge : s.backupEncryptedBadge}',
                       ),
                       trailing: PopupMenuButton<String>(
                         onSelected: (v) {
                           if (v == 'restore') _restoreRstar(b);
                           if (v == 'save') _saveRstar(b);
+                          if (v == 'delete') _deleteRstar(b);
                         },
                         itemBuilder: (ctx) => <PopupMenuEntry<String>>[
                           PopupMenuItem<String>(
@@ -672,6 +804,10 @@ class _BackupPageState extends State<BackupPage> {
                           PopupMenuItem<String>(
                             value: 'save',
                             child: Text(s.backupSaveAs),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'delete',
+                            child: Text(s.delete),
                           ),
                         ],
                       ),

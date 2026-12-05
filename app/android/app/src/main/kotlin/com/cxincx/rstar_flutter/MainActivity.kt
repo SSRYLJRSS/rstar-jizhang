@@ -1,6 +1,7 @@
 package com.cxincx.rstar_flutter
 
 import android.app.Activity
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -48,6 +49,60 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isAccessibilityEnabled" -> result.success(isAccessibilityEnabled())
+                    "isAccessibilityRunning" ->
+                        result.success(RstarAccessibilityService.isRunning())
+                    // 直达本应用的无障碍服务详情页；不支持时退回无障碍总列表。
+                    "openAccessibilityServiceDetails" -> {
+                        val component = android.content.ComponentName(
+                            packageName,
+                            RstarAccessibilityService::class.java.name
+                        )
+                        val direct = Intent(
+                            "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+                        ).putExtra(
+                            "android.provider.extra.COMPONENT_NAME",
+                            component
+                        )
+                        try {
+                            startActivity(direct)
+                        } catch (_: Exception) {
+                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                        result.success(true)
+                    }
+                    // Android 12+ 动态取色：读取系统 accent1 的 500 档（ADR-0054）。
+                    "dynamicAccentColor" -> result.success(dynamicAccentColor())
+                    // 内置阿里云盘应用凭据（构建期从 local.properties / CI 注入 resValue）。
+                    "alipanCredentials" -> {
+                        try {
+                            result.success(
+                                mapOf(
+                                    "id" to getString(R.string.alipan_client_id),
+                                    "secret" to getString(R.string.alipan_client_secret)
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.success(emptyMap<String, String>())
+                        }
+                    }
+                    "canScheduleExactAlarms" -> result.success(canScheduleExactAlarms())
+                    "openExactAlarmSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                )
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(false)
+                        }
+                    }
                     "openAccessibilitySettings" -> {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         result.success(true)
@@ -201,6 +256,28 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 本应用的无障碍服务是否已启用（读系统安全设置，不依赖服务自身）。 */
+    /// 精确闹钟权限（Android 12+ 需用户在系统设置允许）。
+    private fun canScheduleExactAlarms(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.canScheduleExactAlarms()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /// 系统动态主色（仅 Android 12+）；不可用时返回 null，Dart 侧回落品牌色。
+    private fun dynamicAccentColor(): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return try {
+            val id = resources.getIdentifier("system_accent1_500", "color", "android")
+            if (id == 0) null else resources.getColor(id, theme)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun isAccessibilityEnabled(): Boolean {
         val expected = "$packageName/${SERVICE_CLASS}"
         val enabled = Settings.Secure.getString(

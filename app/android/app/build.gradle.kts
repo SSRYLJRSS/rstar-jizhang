@@ -35,6 +35,11 @@ val controlledVersionName: String? =
 val alipanAuthScheme: String =
     localProps.getProperty("alipan.auth.scheme") ?: "ypauthrstar"
 
+// 阿里云盘开放平台凭据：随 APK 内置，终端用户无需填写。
+// 只从 local.properties / CI 环境读取，不写入仓库；为空时云盘页提示未配置。
+val alipanClientId: String = prop("alipan.client.id") ?: ""
+val alipanClientSecret: String = prop("alipan.client.secret") ?: ""
+
 android {
     namespace = "com.cxincx.rstar_flutter"
     compileSdk = flutter.compileSdkVersion
@@ -56,6 +61,9 @@ android {
         manifestPlaceholders["alipanAuthScheme"] = alipanAuthScheme
         // RP-42：运行时校验 deep link scheme 必须与本过滤器一致。
         resValue("string", "alipan_auth_scheme", alipanAuthScheme)
+        // 内置 OAuth 凭据（见 ADR-0019）；值来自 local.properties / CI，不进仓库。
+        resValue("string", "alipan_client_id", alipanClientId)
+        resValue("string", "alipan_client_secret", alipanClientSecret)
         applicationId = "com.cxincx.rstar_flutter"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
@@ -67,7 +75,16 @@ android {
         // jniLibs 只有 arm64-v8a / x86_64；不带 v7a，否则 APK 会带 v7a 的
         // libflutter.so 却没有 librstar_bridge.so，启动即崩。
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters.clear()
+            abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+        }
+    }
+
+    packaging {
+        // 依赖（jni/dartjni）会带入 v7a 的单个 .so；整目录排除，避免设备
+        // 误判支持 v7a 后缺少 libflutter/librstar_bridge 启动即崩。
+        jniLibs {
+            excludes += setOf("lib/armeabi-v7a/**")
         }
     }
 

@@ -46,6 +46,8 @@ pub struct RestorePreview {
     pub amount_sum_cents: i64,
     /// 照片张数
     pub photo_count: usize,
+    /// 包是否 AES-256 加密（v2 明文包 false）
+    pub encrypted: bool,
     /// 账本数
     pub book_count: i64,
     /// 当前账本 id（配置缺失/失效时回落 1）
@@ -94,7 +96,7 @@ fn tickets() -> std::sync::MutexGuard<'static, Option<HashMap<String, TicketEntr
 /// 只读校验并签发票据。失败删除暂存，不触碰活库。
 pub fn inspect_bundle(
     bundle: &Path,
-    password: &str,
+    password: Option<&str>,
     staging_root: &Path,
     target: Option<&Connection>,
     now_ms: i64,
@@ -113,7 +115,7 @@ pub fn inspect_bundle(
 
 fn inspect_inner(
     bundle: &Path,
-    password: &str,
+    password: Option<&str>,
     staging: &Path,
     source_digest: String,
     target: Option<&Connection>,
@@ -205,6 +207,7 @@ fn inspect_inner(
         detail_count,
         amount_sum_cents,
         photo_count: photos.len(),
+        encrypted: manifest.encrypted,
         book_count,
         current_book_id,
         target_exists,
@@ -358,7 +361,10 @@ where
     // 2) 照片先进新代（不可见），写持久日志（PREPARED）。
     let staged_photos = entry.staging.join("photos");
     if let Err(e) = if staged_photos.is_dir() {
-        fs::rename(&staged_photos, &new_gen)
+        // staging/photos 里是按逻辑键排好的内容；代目录下再套一层 photos/，
+        // 与 `current_photos`/Flutter 的 `<gen>/photos/<key>` 口径一致。
+        fs::create_dir_all(&new_gen)?;
+        fs::rename(&staged_photos, new_gen.join("photos"))
     } else {
         fs::create_dir_all(&new_gen)
     } {
@@ -1088,7 +1094,7 @@ mod tests {
             .iter()
             .map(|(k, b)| PhotoInput { key: k, bytes: b })
             .collect();
-        write_package(b_db, &inputs, &out, PW, 1_700_000_500_000).unwrap();
+        write_package(b_db, &inputs, &out, Some(PW), 1_700_000_500_000).unwrap();
         out
     }
 
@@ -1125,7 +1131,7 @@ mod tests {
         let pkg = build_package(dir.path(), &b_db, &[]);
         let preview = inspect_bundle(
             &pkg,
-            PW,
+            Some(PW),
             &dir.path().join("stage"),
             slot.as_ref(),
             1_700_000_600_000,
@@ -1167,8 +1173,14 @@ mod tests {
                 .unwrap();
         }
         let pkg = build_package(dir.path(), &b_db, &[]);
-        let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), None, 1_700_000_600_000).unwrap();
+        let preview = inspect_bundle(
+            &pkg,
+            Some(PW),
+            &dir.path().join("stage"),
+            None,
+            1_700_000_600_000,
+        )
+        .unwrap();
         assert_eq!(preview.current_book_id, 9);
         assert_eq!(preview.book_count, 1);
         assert_eq!(preview.detail_count, 1);
@@ -1186,7 +1198,7 @@ mod tests {
 
         let preview = inspect_bundle(
             &pkg,
-            PW,
+            Some(PW),
             &dir.path().join("stage"),
             slot.as_ref(),
             1_700_000_600_000,
@@ -1222,11 +1234,11 @@ mod tests {
         let gen = out.photos_generation.unwrap();
         assert_eq!(read_current(&photos).unwrap(), Some(gen.clone()));
         assert_eq!(
-            fs::read(photos.join(&gen).join("photos/00000000.bin")).unwrap(),
+            fs::read(photos.join(&gen).join("photos/a.png")).unwrap(),
             b"AAA"
         );
         assert_eq!(
-            fs::read(photos.join(&gen).join("photos/00000001.bin")).unwrap(),
+            fs::read(photos.join(&gen).join("photos/b.png")).unwrap(),
             b"BBB"
         );
         assert!(!photos.join("gen-old").exists());
@@ -1272,7 +1284,7 @@ mod tests {
         let pkg = build_package(dir.path(), &b_db, &[]);
         assert!(inspect_bundle(
             &pkg,
-            "wrong-pass-123",
+            Some("wrong-pass-123"),
             &dir.path().join("stage"),
             slot.as_ref(),
             1,
@@ -1280,7 +1292,7 @@ mod tests {
         .is_err());
 
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 2).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 2).unwrap();
         cancel_restore(&preview.ticket).unwrap();
         assert!(commit_restore(
             &mut slot,
@@ -1308,7 +1320,7 @@ mod tests {
         let pkg = build_package(dir.path(), &b_db, &[("a.png", b"AAA")]);
         let preview = inspect_bundle(
             &pkg,
-            PW,
+            Some(PW),
             &dir.path().join("stage"),
             slot.as_ref(),
             1_700_000_600_000,
@@ -1350,7 +1362,7 @@ mod tests {
         make_db(&b_db, 9, 2500, 0);
         let pkg = build_package(dir.path(), &b_db, &[]);
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 10).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 10).unwrap();
         let err = commit_restore_inner(
             &mut slot,
             &db,
@@ -1391,7 +1403,7 @@ mod tests {
         make_db(&b_db, 9, 2500, 0);
         let pkg = build_package(dir.path(), &b_db, &[]);
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 40).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 40).unwrap();
         let err = commit_restore(
             &mut slot,
             &db,
@@ -1430,7 +1442,7 @@ mod tests {
             .collect();
         let pkg = build_package(dir.path(), &b_db, &inputs);
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 50).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 50).unwrap();
         assert_eq!(preview.photo_count, 100);
         let out = commit_restore(
             &mut slot,
@@ -1449,7 +1461,7 @@ mod tests {
             .collect();
         assert_eq!(restored.len(), 100);
         assert_eq!(
-            fs::read(photos.join(&gen).join("photos/00000099.bin")).unwrap(),
+            fs::read(photos.join(&gen).join("photos/img-99.bin")).unwrap(),
             vec![99u8; 16]
         );
         assert!(out.safety_photos.unwrap().join("old.bin").is_file());
@@ -1464,7 +1476,7 @@ mod tests {
         make_db(&b_db, 9, 2500, 0);
         let pkg = build_package(dir.path(), &b_db, &[("a.png", b"AAA")]);
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 30).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 30).unwrap();
         let fail = std::cell::Cell::new(true);
         let reopen_fail = |p: &Path| -> Result<Connection, StorageError> {
             if fail.get() {
@@ -1503,7 +1515,7 @@ mod tests {
         make_db(&b_db, 9, 2500, 0);
         let pkg = build_package(dir.path(), &b_db, &[]);
         let preview =
-            inspect_bundle(&pkg, PW, &dir.path().join("stage"), slot.as_ref(), 20).unwrap();
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 20).unwrap();
         commit_restore(
             &mut slot,
             &db,

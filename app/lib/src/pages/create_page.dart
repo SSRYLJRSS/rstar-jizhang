@@ -9,6 +9,7 @@
 // - 时间/换算等业务口径在 Rust 侧，Dart 只渲染与传参。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
+import '../backup_service.dart';
 import '../category_style.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
@@ -1141,6 +1143,7 @@ class _CreatePageState extends State<CreatePage> {
             groupId: _selectedGroup ?? 0,
             categoryId: _selectedCategory ?? 0,
             targetAccountId: _selectedTarget ?? 0,
+            shopId: _selectedShopId,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
@@ -1245,6 +1248,7 @@ class _CreatePageState extends State<CreatePage> {
                 (_kind == EntryKind.transfer || _kind == EntryKind.loan)
                 ? (_selectedTarget ?? 0)
                 : 0,
+            shopId: _selectedShopId,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
@@ -1282,6 +1286,8 @@ class _CreatePageState extends State<CreatePage> {
           ),
         );
       }
+      // 即时上传模式：每笔记账后节流上传轻量快照；失败静默。
+      unawaited(BackupService.maybeCloudUpload(instant: true));
       if (!mounted) return;
       if (again && editId == null) {
         setState(() {

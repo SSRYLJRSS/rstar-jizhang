@@ -75,8 +75,10 @@ typedef BatchTagLoader = Future<void> Function(List<int> ids, List<int> tagIds);
 typedef BatchRemarkLoader = Future<void> Function(List<int> ids, String remark);
 
 /// 批量改分类时读取一级组（生产走 bridge `listGroups`；测试注入）。
-typedef BatchGroupLoader =
-    Future<List<CategoryGroupDto>> Function(int bookId, int detailType);
+typedef BatchGroupLoader = Future<List<CategoryGroupDto>> Function(
+  int bookId,
+  int detailType,
+);
 
 /// 读取某组下的二级分类（生产走 bridge `listCategoriesByGroup`；测试注入）。
 typedef BatchCategoryLoader = Future<List<CategoryDto>> Function(int groupId);
@@ -1249,6 +1251,7 @@ class _ListPageState extends State<ListPage> {
                 for (final tag in _tags)
                   FilterChip(
                     label: Text(tag.name),
+                    showCheckmark: false,
                     selected: picked.contains(tag.id.toInt()),
                     onSelected: (value) => setDialogState(() {
                       if (value) {
@@ -2046,6 +2049,7 @@ class _BatchCategoryDialogState extends State<_BatchCategoryDialog> {
                   for (final group in widget.groups)
                     FilterChip(
                       label: Text(group.name),
+                      showCheckmark: false,
                       selected: _groupId == group.id,
                       onSelected: (_) => _selectGroup(group),
                     ),
@@ -2070,6 +2074,7 @@ class _BatchCategoryDialogState extends State<_BatchCategoryDialog> {
                     for (final category in _categories)
                       ChoiceChip(
                         label: Text(category.name),
+                        showCheckmark: false,
                         selected: _categoryId == category.id,
                         onSelected: (_) =>
                             setState(() => _categoryId = category.id),
@@ -2097,7 +2102,8 @@ class _BatchCategoryDialogState extends State<_BatchCategoryDialog> {
   }
 }
 
-class _SplitDialog extends StatefulWidget {  const _SplitDialog({
+class _SplitDialog extends StatefulWidget {
+  const _SplitDialog({
     required this.title,
     required this.originalCents,
     required this.partLabel,

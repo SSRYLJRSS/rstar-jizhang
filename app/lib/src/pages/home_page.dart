@@ -4,8 +4,7 @@
 // - 数据全部来自 bridge；日历窗口由 Dart `calendar.dart` 按设备本地时区算好，
 //   Rust 只按显式 [start, end) 聚合；
 // - 金额一律 int 分；结余 = 本月收入 − 本月支出（允许在 Dart 侧计算）；
-// - 最近记录保持 `dayGroupsWindow` + 固定 3 个日分组（[_maxDayGroups]），
-//   不新增 `home_recent_n` / `home_show_budget` 等配置；
+// - 最近记录同时受「日分组数」和「明细条数」限制（首页设置可调，默认 3 天 / 6 条）；
 // - 视觉只用 design/ 的令牌与组件（页面内无颜色/圆角/字号字面量）。
 //
 // 账本切换：外壳把当前账本 id 经 [HomePage.bookId] 传入；id 变化时本页重新加载
@@ -28,6 +27,7 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../home_prefs.dart';
+import '../home_quick.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -531,8 +531,41 @@ class HomePageState extends State<HomePage> {
         const SizedBox(height: Tokens.s12),
       ];
     }
-    // 最新 N 个日分组（N 来自首页设置，默认 3；不是无限加载）。
-    final shown = days.take(_prefs.recentDays).toList();
+    // 两个上限同时生效：最多 N 个日分组 + 最多 M 条明细（默认 6）。
+    // 最后一天放不下时截断，并按实际包含的行重算当日合计。
+    final shown = <DayGroupDto>[];
+    var remaining = _prefs.recentLimit;
+    for (final group in days.take(_prefs.recentDays)) {
+      if (remaining <= 0) break;
+      if (group.rows.length <= remaining) {
+        shown.add(group);
+        remaining -= group.rows.length;
+        continue;
+      }
+      final rows = group.rows.take(remaining).toList(growable: false);
+      var income = 0;
+      var expense = 0;
+      for (final row in rows) {
+        final amount = row.amountCents.toInt();
+        if (row.detailType.toInt() == 1) {
+          income += amount;
+        } else if (row.detailType.toInt() == 0) {
+          expense += amount;
+        }
+      }
+      shown.add(
+        DayGroupDto(
+          year: group.year,
+          month: group.month,
+          day: group.day,
+          weekdayIndex: group.weekdayIndex,
+          expenseCents: expense,
+          incomeCents: income,
+          rows: rows,
+        ),
+      );
+      remaining = 0;
+    }
     return <Widget>[
       for (final group in shown) ...<Widget>[
         _dayCard(group, s),
@@ -792,18 +825,10 @@ class HomePageState extends State<HomePage> {
   // ==========================================================================
 
   Widget _quickEntryBar(RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final all = <String, (IconData, String)>{
-      '/list': (Icons.receipt_long_outlined, s.entryDetails),
-      '/charts': (Icons.pie_chart_outline, s.entryCharts),
-      '/accounts': (Icons.account_balance_wallet_outlined, s.entryAccounts),
-      '/categories': (Icons.category_outlined, s.entryCategories),
-      '/books': (Icons.menu_book_outlined, s.entryBooks),
-    };
+    final scheme = Theme.of(context).colorScheme;
     final entries = <(IconData, String, String)>[
       for (final route in _prefs.quickEntries)
-        if (all.containsKey(route)) (all[route]!.$1, all[route]!.$2, route),
+        (homeQuickIcon(route), homeQuickLabel(s, route), route),
     ];
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s8),

@@ -15,5 +15,5 @@
 # rstar.release.keyPassword=CHANGE_ME
 
 # release 版本（必须递增；也可用 -Prstar.versionCode=N / -Prstar.versionName=X 注入）
-# rstar.versionCode=2
-# rstar.versionName=1.0.1
+# rstar.versionCode=3
+# rstar.versionName=1.0.2

@@ -41,6 +41,7 @@ import 'src/pages/reimburse_page.dart';
 import 'src/pages/report_custom_page.dart';
 import 'src/pages/search_page.dart';
 import 'src/pages/settings_page.dart';
+import 'src/platform/channel.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/shell/app_shell.dart';
 import 'src/theme_controller.dart';
@@ -53,8 +54,38 @@ Future<void> main() async {
 }
 
 /// 应用根：Material 3 + 深浅色跟随系统（对照 FlClash 观感，ADR-0016）。
-class RstarApp extends StatelessWidget {
+class RstarApp extends StatefulWidget {
   const RstarApp({super.key});
+
+  @override
+  State<RstarApp> createState() => _RstarAppState();
+}
+
+class _RstarAppState extends State<RstarApp> {
+  /// Android 12+ 系统主色（ARGB）；null = 未取到/低版本。
+  int? _systemAccent;
+
+  @override
+  void initState() {
+    super.initState();
+    ThemeController.instance.settings.addListener(_syncDynamicAccent);
+    _syncDynamicAccent();
+  }
+
+  @override
+  void dispose() {
+    ThemeController.instance.settings.removeListener(_syncDynamicAccent);
+    super.dispose();
+  }
+
+  void _syncDynamicAccent() {
+    if (!ThemeController.instance.settings.value.dynamicTheme) return;
+    if (_systemAccent != null) return;
+    PlatformChannel.dynamicAccentColor().then((color) {
+      if (!mounted || color == null || color == 0) return;
+      setState(() => _systemAccent = color);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +94,11 @@ class RstarApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeSettings>(
       valueListenable: ThemeController.instance.settings,
       builder: (BuildContext context, ThemeSettings settings, Widget? child) {
+        final seed = settings.dynamicTheme && _systemAccent != null
+            ? Color(_systemAccent!)
+            : settings.seedColor == 0
+            ? null
+            : Color(settings.seedColor);
         return MaterialApp(
           title: 'R星记账',
           // 设计系统主题（WP-16 / ADR-0017）：深浅两套由 design/theme.dart 统一产出，
@@ -70,15 +106,11 @@ class RstarApp extends StatelessWidget {
           // 收支配色（WP-21c）：swap 写进主题扩展 AmountPalette，全应用金额色一起切换。
           theme: buildLightTheme(
             swapAmountColors: settings.amountColorSwap,
-            seedColor: settings.seedColor == 0
-                ? null
-                : Color(settings.seedColor),
+            seedColor: seed,
           ),
           darkTheme: buildDarkTheme(
             swapAmountColors: settings.amountColorSwap,
-            seedColor: settings.seedColor == 0
-                ? null
-                : Color(settings.seedColor),
+            seedColor: seed,
           ),
           // 深浅色：来自设置页（跟随系统 / 浅色 / 深色），默认跟随系统
           themeMode: settings.themeMode,

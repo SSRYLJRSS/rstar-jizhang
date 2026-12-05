@@ -35,7 +35,7 @@ class ThemeSettings {
   const ThemeSettings({
     this.themeMode = ThemeMode.system,
     this.dynamicTheme = false,
-    this.amountColorSwap = false,
+    this.amountColorSwap = true,
     this.amountFont = ThemeController.amountFontBuiltin,
     this.fontSize = ThemeController.fontSizeStandard,
     this.navOrder = ThemeController.defaultNavOrder,

@@ -5,8 +5,8 @@
 //   Drawer(320dp) / AppBar(64dp) / body=IndexedStack(首页·账户·报表) / FAB(56dp) / NavigationBar(56dp)
 //
 // WP-21c：IndexedStack 与 NavigationBar 的排列顺序来自 `ThemeSettings.navOrder`
-// （逻辑 Tab 固定 0 首页 / 1 账户 / 2 报表，展示位置由设置决定）；`bottomNavVisible`
-// 为 false 时不渲染 NavigationBar，FAB 相应上移。
+// （逻辑 Tab 固定 0 首页 / 1 账户 / 2 报表，展示位置由设置决定）；底部导航
+// 始终渲染、只显示图标，不再提供隐藏开关。
 //
 // 纪律（AGENTS §5 / ADR-0017 D4）：
 // - 颜色 / 圆角 / 字号一律取 design/tokens.dart；本文件只保留**布局尺寸**私有常量
@@ -29,7 +29,6 @@ import '../l10n.dart';
 import '../reminder_planner.dart';
 import '../pages/accounts_page.dart';
 import '../pages/books/book_form_sheet.dart';
-import '../pages/charts/report_period_bar.dart';
 import '../platform/channel.dart';
 import '../pages/charts_page.dart';
 import '../pages/home_page.dart';
@@ -243,12 +242,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// 报表顶栏标题（`2026-11` / `2026`，由图表页回调）。
   String _reportTitle = '';
+  String _reportPresetLabel = '';
 
   @override
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, 2);
     _reportTitle = '';
+    _reportPresetLabel = '';
     WidgetsBinding.instance.addObserver(this);
     // 日期/时间/时区改变（应用存活期间）→ 同一补跑处理器。
     PlatformChannel.onSystemDateChanged = () => unawaited(_runDueCycles());
@@ -276,6 +277,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_runDueCycles().then((_) => _autoBackupTick()));
+      // 自定义每日提醒只在每次同步时排下一次；回前台重排，避免只响一天。
+      if (mounted) unawaited(ReminderPlanner.sync(stringsOf(context)));
     }
   }
 
@@ -455,28 +458,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           // 不带文字（带两行文字会变高、压住流水，实测不符）。
           floatingActionButton: _index == _tabReport
               ? null
-              : Padding(
-                  // 底部导航隐藏时 FAB 上移 16dp：避免贴住系统手势区、压住内容末行。
-                  padding: settings.bottomNavVisible
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.only(bottom: Tokens.s16),
-                  child: FloatingActionButton(
-                    onPressed: () => _push('/create'),
-                    tooltip: s.fabAdd,
-                    child: const Icon(Icons.add, size: Tokens.iconLg),
-                  ),
+              : FloatingActionButton(
+                  onPressed: () => _push('/create'),
+                  tooltip: s.fabAdd,
+                  child: const Icon(Icons.add, size: Tokens.iconLg),
                 ),
-          // 底部导航显隐（WP-21c）：关闭时不渲染 NavigationBar（内容自动铺到底部）。
-          bottomNavigationBar: settings.bottomNavVisible
-              ? NavigationBar(
-                  selectedIndex: position < 0 ? 0 : position,
-                  onDestinationSelected: (int selected) =>
-                      _selectTab(_tabIndexOf(navKeys[selected])),
-                  destinations: <NavigationDestination>[
-                    for (final key in navKeys) _destinationOf(key, s),
-                  ],
-                )
-              : null,
+          // 底部导航固定常显、只显示图标（需求：中文文案隐藏，绝不自动收起）。
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: position < 0 ? 0 : position,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+            onDestinationSelected: (int selected) =>
+                _selectTab(_tabIndexOf(navKeys[selected])),
+            destinations: <NavigationDestination>[
+              for (final key in navKeys) _destinationOf(key, s),
+            ],
+          ),
         );
       },
     );
@@ -506,6 +502,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onTitleChanged: (title) {
         if (!mounted || title == _reportTitle) return;
         setState(() => _reportTitle = title);
+      },
+      onPresetChanged: (preset) {
+        if (!mounted) return;
+        final s = stringsOf(context);
+        setState(() {
+          _reportPresetLabel = preset == ReportPreset.merchant
+              ? s.reportPresetMerchant
+              : s.reportPresetPersonal;
+        });
       },
     ),
     _ => HomePage(key: _homeKey, bookId: _currentBookId),
@@ -627,12 +632,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// 报表顶栏：☰ + 上一期 / 居中日期 / 下一期（无齿轮、无额外不对称按钮）。
+  /// 报表顶栏：☰ + 「报表 · 个人/商家 ▾」（点击切换预设）；日期条在页面内容顶部，
+  /// 不再被左侧菜单挤压而偏移（ADR-0052）。
   PreferredSizeWidget _reportAppBar(RstarStrings s) {
-    final now = DateTime.now();
-    final title = _reportTitle.isEmpty
-        ? s.reportPeriodMonthTitle(now.year, now.month)
-        : _reportTitle;
+    final label = _reportPresetLabel.isEmpty
+        ? s.reportPresetPersonal
+        : _reportPresetLabel;
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.menu),
@@ -640,13 +645,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       titleSpacing: 0,
-      title: ReportPeriodBar(
-        title: title,
-        prevTooltip: s.prevPeriod,
-        nextTooltip: s.nextPeriod,
-        onPrev: () => _chartsKey.currentState?.shift(-1),
-        onNext: () => _chartsKey.currentState?.shift(1),
-        onTapTitle: () => _chartsKey.currentState?.openPeriodPicker(),
+      title: InkWell(
+        onTap: () => _chartsKey.currentState?.openPresetPicker(),
+        borderRadius: Tokens.br8,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Tokens.s8,
+            vertical: Tokens.s4,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(s.tabReport, style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                ' · $label',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -741,23 +761,6 @@ class AppDrawer extends StatelessWidget {
                   label: s.drawerRecycle,
                   route: '/recycle',
                 ),
-                if (showUnfinished) ...<Widget>[
-                  SectionHeader(
-                    s.sectionProduct,
-                    padding: const EdgeInsets.fromLTRB(
-                      Tokens.s20,
-                      Tokens.s12,
-                      Tokens.s20,
-                      Tokens.s4,
-                    ),
-                  ),
-                  _item(
-                    context,
-                    icon: Icons.help_outline,
-                    label: s.drawerHelp,
-                    route: '/help',
-                  ),
-                ],
               ],
             ),
           ),

@@ -34,9 +34,9 @@ void main() {
     expect(find.text('Theme & display'), findsOneWidget);
     // v6 新增真实入口：标签与商家、每日提醒。
     expect(find.text('Tags & merchants'), findsOneWidget);
-    // 入口变多后每日提醒可能不在首屏，滚动到可见再断言。
-    await tester.scrollUntilVisible(find.text('Daily reminder'), 120);
-    expect(find.text('Daily reminder'), findsOneWidget);
+    // 入口变多后通知与提醒可能不在首屏，滚动到可见再断言（每日提醒已合并进来）。
+    await tester.scrollUntilVisible(find.text('Notifications'), 120);
+    expect(find.text('Notifications'), findsOneWidget);
     // 关于入口在列表末尾：先滚到底再断言/点击。
     await tester.scrollUntilVisible(find.text('About'), 120);
     expect(find.text('About'), findsOneWidget);

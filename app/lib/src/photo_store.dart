@@ -1,7 +1,8 @@
 // 账单照片存储（v6）：把相册/相机选中的图片复制到应用私有目录。
 //
-// 数据库 `details.img_json` 只存**相对路径**（`rstar-photos/book_<id>/<name>`），
-// 避免应用重装/恢复备份后绝对路径失效；备份包已按 `rstar-photos/` 根目录打包。
+// 目录口径（ADR-0050）：`<app support>/rstar-photos/<CURRENT>/photos/book_<id>/<name>`。
+// 数据库 `details.img_json` 只存**相对键**（`book_<id>/<name>`），代目录由
+// `CURRENT` 决定；备份/恢复整代切换时相对键不变。
 library;
 
 import 'dart:io';
@@ -13,10 +14,65 @@ import 'package:path_provider/path_provider.dart';
 /// 照片根目录名（与 Rust 备份/恢复的 photo_root 一致）。
 const String photoRootName = 'rstar-photos';
 
-/// 选择并复制一张照片，返回数据库相对路径（取消/失败返回 null）。
-///
-/// [camera] 为 true 时调相机，否则相册。文件按账本分目录，使用时间戳命名，
-/// 不覆盖已有文件；复制失败时清理临时源文件（仅当它在本应用缓存内）。
+bool _migratedLegacy = false;
+
+Future<Directory> _photoRoot() async {
+  final support = await getApplicationSupportDirectory();
+  final root = Directory('${support.path}/$photoRootName');
+  await root.create(recursive: true);
+  return root;
+}
+
+/// 当前照片代目录（确保 `CURRENT` 存在；首次启动迁移旧 documents 目录）。
+Future<Directory> currentPhotoGeneration() async {
+  final root = await _photoRoot();
+  final current = File('${root.path}/CURRENT');
+  var gen = '';
+  if (await current.exists()) {
+    gen = (await current.readAsString()).trim();
+  }
+  if (gen.isEmpty || !_validGenerationName(gen)) {
+    gen = 'gen-${DateTime.now().millisecondsSinceEpoch}';
+    await Directory('${root.path}/$gen/photos').create(recursive: true);
+    await current.writeAsString(gen, flush: true);
+  }
+  final dir = Directory('${root.path}/$gen');
+  await Directory('${dir.path}/photos').create(recursive: true);
+  if (!_migratedLegacy) {
+    _migratedLegacy = true;
+    await _migrateLegacyPhotos(root, dir);
+  }
+  return dir;
+}
+
+bool _validGenerationName(String gen) =>
+    RegExp(r'^(gen-[A-Za-z0-9._-]+|book_[0-9]+)$').hasMatch(gen);
+
+/// 旧版本照片在 `<documents>/rstar-photos/book_*`；复制进当前代（不改原图）。
+Future<void> _migrateLegacyPhotos(Directory root, Directory generation) async {
+  try {
+    final docs = await getApplicationDocumentsDirectory();
+    final legacy = Directory('${docs.path}/$photoRootName');
+    if (!await legacy.exists()) return;
+    await for (final e in legacy.list(followLinks: false)) {
+      if (e is! Directory) continue;
+      final book = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      if (!book.startsWith('book_')) continue;
+      final target = Directory('${generation.path}/photos/$book');
+      await target.create(recursive: true);
+      await for (final f in Directory(e.path).list(followLinks: false)) {
+        if (f is! File) continue;
+        final name = f.uri.pathSegments.last;
+        final dest = File('${target.path}/$name');
+        if (!await dest.exists()) await f.copy(dest.path);
+      }
+    }
+  } catch (_) {
+    // 迁移失败不阻塞新照片；旧图仍可按老绝对路径尝试显示
+  }
+}
+
+/// 选择并复制一张照片，返回数据库相对键（取消/失败返回 null）。
 Future<String?> pickAndStorePhoto({
   required int bookId,
   required bool camera,
@@ -28,21 +84,25 @@ Future<String?> pickAndStorePhoto({
     maxWidth: 2048,
   );
   if (picked == null) return null;
-  final dir = await getApplicationDocumentsDirectory();
-  final targetDir = Directory('${dir.path}/$photoRootName/book_$bookId');
+  final gen = await currentPhotoGeneration();
+  final targetDir = Directory('${gen.path}/photos/book_$bookId');
   await targetDir.create(recursive: true);
   final ext = _extensionOf(picked.path);
   final name = '${DateTime.now().microsecondsSinceEpoch}$ext';
   final target = File('${targetDir.path}/$name');
   await File(picked.path).copy(target.path);
-  return '$photoRootName/book_$bookId/$name';
+  return 'book_$bookId/$name';
 }
 
-/// 相对路径 → 设备绝对路径（显示用）。
+/// 相对键 → 设备绝对路径（显示用）。
 Future<String> absolutePhotoPath(String relative) async {
   if (relative.startsWith('/')) return relative;
-  final dir = await getApplicationDocumentsDirectory();
-  return '${dir.path}/$relative';
+  var key = relative;
+  if (key.startsWith('$photoRootName/')) {
+    key = key.substring(photoRootName.length + 1);
+  }
+  final gen = await currentPhotoGeneration();
+  return '${gen.path}/photos/$key';
 }
 
 /// 计算居中裁剪矩形（纯函数；`aspect` = 宽/高，非法值按 1:1）。
@@ -92,8 +152,12 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
     final png = data?.buffer.asUint8List();
     out.dispose();
     if (png == null) return null;
-    final slash = relative.lastIndexOf('/');
-    final dir = slash > 0 ? relative.substring(0, slash) : photoRootName;
+    var key = relative;
+    if (key.startsWith('$photoRootName/')) {
+      key = key.substring(photoRootName.length + 1);
+    }
+    final slash = key.lastIndexOf('/');
+    final dir = slash > 0 ? key.substring(0, slash) : 'book_0';
     final absoluteDir = await absolutePhotoPath(dir);
     await Directory(absoluteDir).create(recursive: true);
     final name = '${DateTime.now().microsecondsSinceEpoch}_crop.png';

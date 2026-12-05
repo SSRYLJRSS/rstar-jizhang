@@ -22,6 +22,7 @@ object ReminderScheduler {
     private const val PREFS = "scheduled_reminders"
     private const val KEY_ITEMS = "items"
     private const val CHANNEL_ID = "scheduled_reminders"
+    private const val CHANNEL_ALARM_ID = "scheduled_alarms"
     private const val REQ_BASE = 5200
 
     /** 同步全部提醒：先取消旧闹钟，再按新列表挂起并持久化。 */
@@ -40,6 +41,7 @@ object ReminderScheduler {
             val title = item["title"]?.toString() ?: "R星记账"
             val text = item["text"]?.toString() ?: ""
             val route = item["route"]?.toString() ?: "/"
+            val isAlarm = item["alarm"] == true
             kept.put(
                 JSONObject()
                     .put("id", id)
@@ -47,13 +49,34 @@ object ReminderScheduler {
                     .put("title", title)
                     .put("text", text)
                     .put("route", route)
+                    .put("alarm", isAlarm)
             )
             try {
-                alarm.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    time,
-                    alarmIntent(context, id)
-                )
+                val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    alarm.canScheduleExactAlarms()
+                if (canExact) {
+                    alarm.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        time,
+                        alarmIntent(context, id)
+                    )
+                } else {
+                    alarm.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        time,
+                        alarmIntent(context, id)
+                    )
+                }
+            } catch (e: SecurityException) {
+                // 精确闹钟权限被撤销：降级为不精确，提醒仍会到达。
+                try {
+                    alarm.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        time,
+                        alarmIntent(context, id)
+                    )
+                } catch (_: Exception) {
+                }
             } catch (e: Exception) {
                 android.util.Log.w("RSTAR", "reminder $id schedule failed: ${e.message}")
             }
@@ -79,15 +102,24 @@ object ReminderScheduler {
                     "timeMs" to it.time,
                     "title" to it.title,
                     "text" to it.text,
-                    "route" to it.route
+                    "route" to it.route,
+                    "alarm" to it.alarm
                 )
             }
         )
     }
 
-    fun notifyNow(context: Context, id: Int, title: String, text: String, route: String) {
+    fun notifyNow(
+        context: Context,
+        id: Int,
+        title: String,
+        text: String,
+        route: String,
+        isAlarm: Boolean = false
+    ) {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = if (isAlarm) CHANNEL_ALARM_ID else CHANNEL_ID
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
@@ -96,6 +128,23 @@ object ReminderScheduler {
                     NotificationManager.IMPORTANCE_DEFAULT
                 )
             )
+            if (isAlarm) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ALARM_ID,
+                        "账单闹钟",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                        setSound(
+                            android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                                .build()
+                        )
+                    }
+                )
+            }
         }
         val open = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -108,10 +157,13 @@ object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, CHANNEL_ID)
+            Notification.Builder(context, channelId)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
+        }
+        if (isAlarm) {
+            builder.setDefaults(Notification.DEFAULT_ALL)
         }
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -144,7 +196,8 @@ object ReminderScheduler {
         val time: Long,
         val title: String,
         val text: String,
-        val route: String
+        val route: String,
+        val alarm: Boolean
     )
 
     private fun readItems(raw: String?): List<Item> {
@@ -158,7 +211,8 @@ object ReminderScheduler {
                     o.optLong("time"),
                     o.optString("title", "R星记账"),
                     o.optString("text", ""),
-                    o.optString("route", "/")
+                    o.optString("route", "/"),
+                    o.optBoolean("alarm", false)
                 )
             }
         } catch (_: Exception) {
@@ -188,7 +242,8 @@ class ScheduledReminderReceiver : BroadcastReceiver() {
                             id,
                             o.optString("title", "R星记账"),
                             o.optString("text", ""),
-                            o.optString("route", "/")
+                            o.optString("route", "/"),
+                            o.optBoolean("alarm", false)
                         )
                         break
                     }

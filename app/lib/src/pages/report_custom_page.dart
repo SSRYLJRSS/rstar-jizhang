@@ -15,6 +15,7 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
 import 'charts/report_preferences.dart';
+import 'charts/report_views.dart';
 
 /// 自定义报表页。
 class ReportCustomPage extends StatefulWidget {
@@ -33,6 +34,7 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
       widget.source ?? ReportPreferencesStore();
 
   ReportPreferences? _prefs;
+  List<ReportView> _views = const <ReportView>[];
   bool _loading = true;
   bool _failed = false;
   bool _saveFailed = false;
@@ -42,6 +44,61 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
   void initState() {
     super.initState();
     _load();
+    _loadViews();
+  }
+
+  Future<void> _loadViews() async {
+    try {
+      final views = await loadReportViews();
+      if (mounted) setState(() => _views = views);
+    } catch (_) {}
+  }
+
+  Future<void> _saveCurrentView() async {
+    final s = stringsOf(context);
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.reportViewSave),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 24,
+          decoration: InputDecoration(labelText: s.reportViewName),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              final text = ctrl.text.trim();
+              if (text.isEmpty) return;
+              Navigator.of(ctx).pop(text);
+            },
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (name == null || !mounted) return;
+    final next = <ReportView>[
+      ..._views.where((v) => v.name != name),
+      ReportView(name: name, values: prefs.toValues()),
+    ];
+    await saveReportViews(next);
+    if (mounted) setState(() => _views = next);
+  }
+
+  Future<void> _deleteView(ReportView view) async {
+    final next = _views.where((v) => v.name != view.name).toList(growable: false);
+    await saveReportViews(next);
+    if (mounted) setState(() => _views = next);
   }
 
   Future<void> _load() async {
@@ -230,6 +287,49 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
             onSelected: (v) => _apply(prefs.copyWith(breakdownView: v)),
           ),
         ]),
+
+        SectionHeader(s.reportViewsTitle),
+        _card(<Widget>[
+          GroupedListTile(
+            icon: Icons.bookmark_add_outlined,
+            title: s.reportViewSave,
+            showChevron: true,
+            onTap: _saveCurrentView,
+          ),
+          if (_views.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Text(s.reportViewEmpty),
+            )
+          else
+            for (final view in _views)
+              GroupedListTile(
+                icon: Icons.bookmark_outline,
+                title: view.name,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    TextButton(
+                      onPressed: () async {
+                        await _apply(view.toPreferences());
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(content: Text(s.reportViewApplied)),
+                          );
+                      },
+                      child: Text(s.reportViewApply),
+                    ),
+                    IconButton(
+                      tooltip: s.delete,
+                      onPressed: () => _deleteView(view),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ],
+                ),
+              ),
+        ]),
       ],
     );
   }
@@ -275,7 +375,7 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
                 label: Text(label(value)),
                 selected: value == selected,
                 onSelected: (_) => onSelected(value),
-                showCheckmark: true,
+                showCheckmark: false,
               ),
             ),
         ],

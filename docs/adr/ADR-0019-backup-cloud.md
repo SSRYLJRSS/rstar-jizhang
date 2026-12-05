@@ -43,6 +43,8 @@
 - 已知限制：明文存 SQLite；与「全本地、无账号体系」一致，且原版同样存 SharedPreferences。
   设置页明示「仅保存在本机」。后续若要加固，可换 Android Keystore（需 ADR 增补）。
 - 不内置任何 client_secret；用户在设置里填自己的开放平台应用 client_id（PKCE 无需 secret）。
+  > 2026-12-04 由 [ADR-0055](ADR-0055-builtin-alipan-credentials.md) 修订：发布包内置
+  > 开发者应用凭据（构建期 `local.properties` → resValue），终端用户无需填写。
 
 ### D6 自动备份时机 = App 启动 / 回前台检查
 

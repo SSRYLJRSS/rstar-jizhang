@@ -165,6 +165,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                 AppCard(
                   padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
                   child: SegmentedButton<int>(
+                    showSelectedIcon: false,
                     segments: <ButtonSegment<int>>[
                       ButtonSegment<int>(value: 0, label: Text(s.kindExpense)),
                       ButtonSegment<int>(value: 1, label: Text(s.kindIncome)),

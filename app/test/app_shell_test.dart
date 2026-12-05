@@ -189,7 +189,6 @@ void main() {
         '账单导入与导出',
         '回收站',
         '应收应付',
-        '帮助与反馈',
       ];
       for (final label in labels) {
         expect(find.text(label), findsOneWidget, reason: '缺少抽屉入口: $label');

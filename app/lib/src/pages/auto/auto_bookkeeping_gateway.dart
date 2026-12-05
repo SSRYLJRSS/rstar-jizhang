@@ -74,6 +74,13 @@ abstract class AutoBookkeepingGateway {
   /// 打开系统无障碍设置页。
   Future<bool> openAccessibilitySettings();
 
+  /// 直达本应用的无障碍服务详情页（默认退回总列表，测试桩无需实现）。
+  Future<bool> openAccessibilityServiceDetails() =>
+      openAccessibilitySettings();
+
+  /// 服务是否已实际连接（默认 true，避免旧测试桩误报未运行）。
+  Future<bool> isAccessibilityRunning() async => true;
+
   /// 确保通知权限（Android 13+）；拒绝不影响记账，只影响「已记账」通知。
   Future<bool> ensureNotificationPermission();
 
@@ -172,6 +179,14 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
   @override
   Future<bool> openAccessibilitySettings() =>
       PlatformChannel.openAccessibilitySettings();
+
+  @override
+  Future<bool> openAccessibilityServiceDetails() =>
+      PlatformChannel.openAccessibilityServiceDetails();
+
+  @override
+  Future<bool> isAccessibilityRunning() =>
+      PlatformChannel.isAccessibilityRunning();
 
   @override
   Future<bool> ensureNotificationPermission() =>

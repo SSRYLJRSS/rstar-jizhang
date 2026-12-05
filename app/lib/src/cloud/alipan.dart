@@ -19,6 +19,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
+import '../platform/channel.dart';
 import '../rust/api.dart';
 
 /// 配置键。
@@ -45,13 +46,12 @@ const String kAlipanFolderName = 'R星记账备份';
 
 /// 旧品牌云端目录：只读并入列表，改名前的云端备份仍可下载恢复。
 
-/// 内置应用凭据（开放平台应用，构建时经 `--dart-define` 注入）。
+/// 内置应用凭据（开放平台应用，构建时注入）。
 ///
-/// 终端用户不需要申请自己的 client_id/secret；configs 里的同名键仅作开发期
-/// 覆盖用，空时回落到构建参数。源码/仓库不保存真实 secret。
-///
-/// 构建示例：
-/// `flutter build apk --dart-define=ALIPAN_CLIENT_ID=... --dart-define=ALIPAN_CLIENT_SECRET=...`
+/// 终端用户不需要申请自己的 client_id/secret；取值优先级：
+/// configs 同名键（开发期覆盖） → `--dart-define` → Android resValue
+/// （Gradle 从 `android/local.properties` 的 `alipan.client.id/secret` 生成）。
+/// 源码/仓库不保存真实 secret。
 const String kAlipanBuiltinClientId = String.fromEnvironment(
   'ALIPAN_CLIENT_ID',
 );
@@ -187,13 +187,21 @@ class AlipanClient {
   /// 应用内置的 client_id（configs 仅开发期覆盖，通常为空 → 内置值）。
   static Future<String> clientId() async {
     final saved = await getConfig(key: kAlipanClientId);
-    return saved.isNotEmpty ? saved : kAlipanBuiltinClientId;
+    if (saved.isNotEmpty) return saved;
+    if (kAlipanBuiltinClientId.isNotEmpty) return kAlipanBuiltinClientId;
+    final builtin = await PlatformChannel.alipanCredentials();
+    return builtin['id'] ?? '';
   }
 
   /// 应用内置的 client_secret（同 [clientId]，终端用户无需感知）。
   static Future<String> clientSecret() async {
     final saved = await getConfig(key: kAlipanClientSecret);
-    return saved.isNotEmpty ? saved : kAlipanBuiltinClientSecret;
+    if (saved.isNotEmpty) return saved;
+    if (kAlipanBuiltinClientSecret.isNotEmpty) {
+      return kAlipanBuiltinClientSecret;
+    }
+    final builtin = await PlatformChannel.alipanCredentials();
+    return builtin['secret'] ?? '';
   }
 
   /// 是否已有可用凭据（内置值恒为 true；保留给诊断/测试）。

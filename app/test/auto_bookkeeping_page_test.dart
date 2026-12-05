@@ -210,6 +210,12 @@ class _FakeGateway implements AutoBookkeepingGateway {
   Future<bool> openAccessibilitySettings() async => true;
 
   @override
+  Future<bool> openAccessibilityServiceDetails() async => true;
+
+  @override
+  Future<bool> isAccessibilityRunning() async => data.accessibilityEnabled;
+
+  @override
   Future<bool> ensureNotificationPermission() async {
     notifyPermissionCalls++;
     return false; // 模拟用户拒绝：记账开关仍应保持开启

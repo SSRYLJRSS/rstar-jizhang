@@ -39,6 +39,9 @@ class CloudSnapshot {
     required this.keep,
     required this.localFiles,
     required this.localLastMs,
+    this.configured = true,
+    this.uploadMode = kAlipanUploadInstant,
+    this.bundles = const <RstarFileInfo>[],
     this.cloudListError = '',
     this.localError = '',
   });
@@ -61,6 +64,15 @@ class CloudSnapshot {
   /// 本地上次备份时间（毫秒 UTC；0 = 从未备份）。
   final int localLastMs;
 
+  /// 安装包是否内置了可用的阿里云盘应用凭据。
+  final bool configured;
+
+  /// 自动上传节奏（`instant` / `daily`）。
+  final String uploadMode;
+
+  /// 本地 `.rstar` 备份包（手动上传候选）。
+  final List<RstarFileInfo> bundles;
+
   /// 云端列表读取失败原因（空 = 成功）。
   final String cloudListError;
 
@@ -68,16 +80,20 @@ class CloudSnapshot {
   final String localError;
 
   /// 复制并覆盖本地偏好（乐观更新用）。
-  CloudSnapshot copyWith({bool? auto, int? keep}) => CloudSnapshot(
-    connected: connected,
-    files: files,
-    auto: auto ?? this.auto,
-    keep: keep ?? this.keep,
-    localFiles: localFiles,
-    localLastMs: localLastMs,
-    cloudListError: cloudListError,
-    localError: localError,
-  );
+  CloudSnapshot copyWith({bool? auto, int? keep, String? uploadMode}) =>
+      CloudSnapshot(
+        connected: connected,
+        files: files,
+        auto: auto ?? this.auto,
+        keep: keep ?? this.keep,
+        localFiles: localFiles,
+        localLastMs: localLastMs,
+        configured: configured,
+        uploadMode: uploadMode ?? this.uploadMode,
+        bundles: bundles,
+        cloudListError: cloudListError,
+        localError: localError,
+      );
 }
 
 /// 云盘快照读取（null = 生产实现；测试注入）。
@@ -121,6 +137,10 @@ class _CloudPageState extends State<CloudPage> {
     final connected = await AlipanClient.connected();
     final auto = await getConfig(key: kAlipanAuto);
     final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
+    final uploadMode =
+        await getConfig(key: kAlipanUploadModeKey) == kAlipanUploadDaily
+        ? kAlipanUploadDaily
+        : kAlipanUploadInstant;
     var files = <AlipanFile>[];
     var cloudListError = '';
     if (connected) {
@@ -143,13 +163,22 @@ class _CloudPageState extends State<CloudPage> {
     if (localLast == 0 && localFiles.isNotEmpty) {
       localLast = localFiles.first.createdMs;
     }
+    var bundles = <RstarFileInfo>[];
+    try {
+      bundles = await BackupService.listRstarFiles(
+        await BackupService.backupDir(),
+      );
+    } catch (_) {}
     return CloudSnapshot(
       connected: connected,
+      configured: await AlipanClient.configured(),
       files: files,
       auto: auto == '1',
       keep: keep,
+      uploadMode: uploadMode,
       localFiles: localFiles,
       localLastMs: localLast,
+      bundles: bundles,
       cloudListError: cloudListError,
       localError: localError,
     );
@@ -175,6 +204,11 @@ class _CloudPageState extends State<CloudPage> {
 
   Future<void> _connect() async {
     final s = stringsOf(context);
+    if (!await AlipanClient.configured()) {
+      _toast(s.backupCloudNotConfiguredHint);
+      return;
+    }
+    if (!mounted) return;
     setState(() => _busy = true);
     try {
       // 先注册回调，再打开授权页；凭据为应用内置，用户只看登录/授权页
@@ -201,17 +235,39 @@ class _CloudPageState extends State<CloudPage> {
     }
   }
 
+  /// 手动上传：优先上传本地最新 `.rstar`，没有则让用户选文件。
   Future<void> _uploadNow() async {
+    final snap = _snap;
+    final bundle = snap?.bundles.isNotEmpty == true
+        ? snap!.bundles.first
+        : null;
+    if (bundle == null) {
+      await _pickBundleAndUpload();
+      return;
+    }
+    await _uploadPath(bundle.path, bundle.name);
+  }
+
+  /// 选一个本地备份包上传（可跨目录）。
+  Future<void> _pickBundleAndUpload() async {
+    final s = stringsOf(context);
+    final picked = await PlatformChannel.pickFile();
+    if (!mounted || picked.cancelled) return;
+    if (picked.path == null || !picked.path!.toLowerCase().endsWith('.rstar')) {
+      _toast(s.backupFromFileInvalid);
+      return;
+    }
+    final name = picked.name.isEmpty
+        ? picked.path!.split('/').last
+        : picked.name;
+    await _uploadPath(picked.path!, name);
+  }
+
+  Future<void> _uploadPath(String path, String name) async {
     final s = stringsOf(context);
     setState(() => _busy = true);
     try {
-      var list = await listBackups(dir: await BackupService.backupDir());
-      if (list.isEmpty) {
-        await BackupService.createNow();
-        list = await listBackups(dir: await BackupService.backupDir());
-      }
-      if (list.isEmpty) throw AlipanException(s.cloudNoLocalBackup);
-      await AlipanClient.upload(list.first.path, name: list.first.name);
+      await AlipanClient.upload(path, name: name);
       final snap = _snap;
       await AlipanClient.prune(snap?.keep ?? 5);
       await _reload();
@@ -226,6 +282,7 @@ class _CloudPageState extends State<CloudPage> {
 
   Future<void> _restore(AlipanFile f) async {
     final s = stringsOf(context);
+    final isBundle = f.name.toLowerCase().endsWith('.rstar');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -245,20 +302,74 @@ class _CloudPageState extends State<CloudPage> {
     );
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
+    var ticket = '';
     try {
       final dir = await BackupService.backupDir();
-      final name = 'rstar-cloud-${DateTime.now().millisecondsSinceEpoch}.db';
+      final ext = isBundle ? 'rstar' : 'db';
+      final name = 'rstar-cloud-${DateTime.now().millisecondsSinceEpoch}.$ext';
       final dest = File('$dir${Platform.pathSeparator}$name').path;
       await AlipanClient.download(
         f.fileId,
         dest,
         expectedSize: f.size > 0 ? f.size : null,
       );
-      await restoreBackup(
-        dirs: <String>[dir],
-        path: dest,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
+      if (isBundle) {
+        final encrypted = await rstarPackageEncrypted(path: dest);
+        String? password;
+        if (encrypted) {
+          password = await _askPassword();
+          if (password == null || !mounted) return;
+        }
+        final preview = await inspectRstarBackup(
+          path: dest,
+          password: password,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        ticket = preview.ticket;
+        if (!mounted) {
+          await cancelRstarRestore(ticket: ticket);
+          ticket = '';
+          return;
+        }
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.rstarPreviewTitle),
+            content: Text(
+              '${s.rstarPreviewDetails}: ${preview.detailCount}\n'
+              '${s.rstarPreviewPhotos}: ${preview.photoCount}\n'
+              '${s.rstarPreviewTarget}: ${preview.targetBookCount} / '
+              '${preview.targetDetailCount}',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(s.backupRestore),
+              ),
+            ],
+          ),
+        );
+        if (confirm != true || !mounted) {
+          await cancelRstarRestore(ticket: ticket);
+          ticket = '';
+          return;
+        }
+        await commitRstarRestore(
+          ticket: ticket,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        ticket = '';
+      } else {
+        await restoreBackup(
+          dirs: <String>[dir],
+          path: dest,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+      }
       await ensureDb();
       await _reload();
       // 云端快照只用于本次恢复：落盘副本用完即删（恢复前安全副本由 Rust 侧保留）
@@ -269,10 +380,48 @@ class _CloudPageState extends State<CloudPage> {
       }
       _toast(s.backupRestoreDone);
     } catch (e) {
+      if (ticket.isNotEmpty) {
+        try {
+          await cancelRstarRestore(ticket: ticket);
+        } catch (_) {}
+      }
       _toast('${s.backupRestoreFailed}：${errorText(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 加密包口令输入（恢复用，不二次确认）。
+  Future<String?> _askPassword() async {
+    final s = stringsOf(context);
+    final ctrl = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.rstarPasswordPrompt),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: s.rstarPasswordPrompt,
+            helperText: s.rstarPasswordHint,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: Text(s.backupRestore),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return result;
   }
 
   Future<void> _delete(AlipanFile f) async {
@@ -340,6 +489,44 @@ class _CloudPageState extends State<CloudPage> {
     if (picked == null) return;
     try {
       await setConfig(key: kAlipanKeep, value: '$picked');
+      await _reload();
+    } catch (e) {
+      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+    }
+  }
+
+  Future<void> _pickUploadMode() async {
+    final s = stringsOf(context);
+    final snap = _snap;
+    if (snap == null) return;
+    final picked = await PickerSheet.show<String>(
+      context: context,
+      title: s.backupCloudUploadMode,
+      child: ListView(
+        shrinkWrap: true,
+        children: <Widget>[
+          GroupedListTile(
+            icon: Icons.bolt_outlined,
+            title: s.backupCloudUploadInstant,
+            trailing: snap.uploadMode == kAlipanUploadInstant
+                ? const Icon(Icons.check, size: Tokens.iconSm)
+                : null,
+            onTap: () => Navigator.of(context).pop(kAlipanUploadInstant),
+          ),
+          GroupedListTile(
+            icon: Icons.schedule_outlined,
+            title: s.backupCloudUploadDaily,
+            trailing: snap.uploadMode == kAlipanUploadDaily
+                ? const Icon(Icons.check, size: Tokens.iconSm)
+                : null,
+            onTap: () => Navigator.of(context).pop(kAlipanUploadDaily),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    try {
+      await setConfig(key: kAlipanUploadModeKey, value: picked);
       await _reload();
     } catch (e) {
       _toast('${s.settingsSaveFailed}：${errorText(e)}');
@@ -431,7 +618,11 @@ class _CloudPageState extends State<CloudPage> {
                     iconColor: neutral,
                     title: s.backupListTitle,
                     trailing: Text(
-                      s.cloudLocalCount(snap.localFiles.length),
+                      s.cloudLocalCount(
+                        snap.bundles.isNotEmpty
+                            ? snap.bundles.length
+                            : snap.localFiles.length,
+                      ),
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: neutral,
                       ),
@@ -467,19 +658,25 @@ class _CloudPageState extends State<CloudPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Text(
-                    s.backupCloudNotConnected,
+                    snap.configured
+                        ? s.backupCloudNotConnected
+                        : s.backupCloudNotConfigured,
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: Tokens.s8),
                   Text(
-                    s.backupCloudBuiltinHint,
+                    snap.configured
+                        ? s.backupCloudBuiltinHint
+                        : s.backupCloudNotConfiguredHint,
                     style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                   ),
-                  const SizedBox(height: Tokens.s16),
-                  FilledButton(
-                    onPressed: _busy ? null : _connect,
-                    child: Text(s.backupCloudConnect),
-                  ),
+                  if (snap.configured) ...<Widget>[
+                    const SizedBox(height: Tokens.s16),
+                    FilledButton(
+                      onPressed: _busy ? null : _connect,
+                      child: Text(s.backupCloudConnect),
+                    ),
+                  ],
                 ],
               ),
             )
@@ -514,9 +711,18 @@ class _CloudPageState extends State<CloudPage> {
                   ),
                   _divider(),
                   GroupedListTile(
+                    icon: Icons.folder_open_outlined,
+                    iconColor: neutral,
+                    title: s.backupCloudUploadBundle,
+                    showChevron: true,
+                    onTap: _busy ? null : _pickBundleAndUpload,
+                  ),
+                  _divider(),
+                  GroupedListTile(
                     icon: Icons.sync_outlined,
                     iconColor: neutral,
                     title: s.backupCloudAuto,
+                    subtitle: s.backupCloudAutoHint,
                     trailing: Switch(
                       value: snap.auto,
                       onChanged: (v) async {
@@ -534,6 +740,20 @@ class _CloudPageState extends State<CloudPage> {
                         }
                       },
                     ),
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.bolt_outlined,
+                    iconColor: neutral,
+                    title: s.backupCloudUploadMode,
+                    subtitle: snap.uploadMode == kAlipanUploadDaily
+                        ? s.backupCloudUploadDaily
+                        : s.backupCloudUploadInstant,
+                    trailing: const Icon(
+                      Icons.chevron_right,
+                      size: Tokens.iconSm,
+                    ),
+                    onTap: _pickUploadMode,
                   ),
                   _divider(),
                   GroupedListTile(

@@ -3,6 +3,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
+import 'package:rstar_flutter/src/home_quick.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/home_settings_page.dart';
 
 Widget _app(Widget home) => MaterialApp(
@@ -31,6 +33,15 @@ void main() {
     expect(prefs.quickEntries, isEmpty);
   });
 
+  test('默认快捷入口以设置收尾；候选池每个路由都有短标签和专属图标', () {
+    expect(kHomeDefaultQuickEntries.last, '/settings');
+    const s = RstarStringsZh();
+    for (final route in kHomeQuickRoutes) {
+      expect(homeQuickLabel(s, route), isNot(route), reason: route);
+      expect(homeQuickIcon(route), isNot(Icons.apps), reason: route);
+    }
+  });
+
   testWidgets('设置页开关与天数即时写回', (tester) async {
     HomePrefs? saved;
     await tester.pumpWidget(
@@ -48,8 +59,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved?.showBudget, isFalse);
 
-    // 第一个「上移」按钮属于最近记录天数（+1）。
-    await tester.tap(find.byTooltip('上移').first);
+    // 第一个「增加」按钮属于最近记录天数（+1）。
+    await tester.tap(find.byTooltip('增加').first);
     await tester.pumpAndSettle();
     expect(saved?.recentDays, 4);
   });

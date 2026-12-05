@@ -24,7 +24,7 @@
 | [0024](ADR-0024-overlay-category-picker.md) | 悬浮窗分类「更多 + 常用替换」 | 生效 |
 | [0038](ADR-0038-auto-bookkeeping-threading.md) | 自动记账主线程只采集，解析/入库串行后台 | 生效 |
 | [0039](ADR-0039-s0-field-and-legacy-contract.md) | S0 字段与存量兼容决策（借贷角色/双边金额/统计口径） | 已批准（D1/D4 仅隔离副本先行） |
-| [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器） |
+| [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器）；明文包条款由 0050 部分取代 |
 | [0041](ADR-0041-import-preflight-candidate-publish.md) | 小星导入：冻结预检 / 同盘候选 / 硬对账 / 原子发布 | 已实施（I2 宿主组件） |
 | [0042](ADR-0042-bundle-restore-generations.md) | `.rstar` 整组恢复：照片代 + 持久日志 + 启动收敛 | 已实施（B2 storage 组件） |
 | [0043](ADR-0043-xxjz-lch-device-import.md) | 小星 `.lch` 设备内导入：用户口令 + LMDB 构建补丁 | 已实施（I3）；口令决策被 0044 取代 |
@@ -34,6 +34,12 @@
 | [0047](ADR-0047-v6-additive-fields.md) | v6 只加不删：关联/对账/预算转移/年费/颜色地址/照片/农历/提醒 | 已实施 |
 | [0048](ADR-0048-v7-budget-cycle-detail-completion.md) | v7 只加不删：预算范围/拆分合并/导入批次/共享额度 | 已批准，实施中 |
 | [0049](ADR-0049-import-duplicate-detection.md) | CSV 重复导入识别：账本 + 文件摘要 + 列映射 | 已实施 |
+| [0050](ADR-0050-rstar-optional-encryption.md) | `.rstar` 可选加密：v1 加密兼容 + v2 明文；照片代与云上传格式 | 已批准 |
+| [0051](ADR-0051-detail-shop-persistence.md) | 记一笔商家字段接入保存事务（additive `shop_id`） | 已批准 |
+| [0052](ADR-0052-report-title-and-presets.md) | 报表顶栏、个人/商家预设与命名视图 | 已批准 |
+| [0053](ADR-0053-reminder-exact-alarm.md) | 通知与提醒合并、自定义提醒与精确闹钟 | 已批准 |
+| [0054](ADR-0054-dynamic-theme-native-accent.md) | 动态主题用原生系统取色，不引入 `dynamic_color` | 已批准 |
+| [0055](ADR-0055-builtin-alipan-credentials.md) | 内置阿里云盘应用凭据：构建期 resValue 注入 | 已批准 |
 
 ## 新增 ADR 的最小格式
 

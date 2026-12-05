@@ -207,6 +207,7 @@ class _ReportPeriodSheetState extends State<ReportPeriodSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SegmentedButton<ReportPeriodMode>(
+            showSelectedIcon: false,
             segments: <ButtonSegment<ReportPeriodMode>>[
               ButtonSegment<ReportPeriodMode>(
                 value: ReportPeriodMode.month,

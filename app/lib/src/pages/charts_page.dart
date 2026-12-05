@@ -58,6 +58,44 @@ Key reportTrendPointKey(int index) =>
 /// 「去设置」按钮 Key。
 const Key reportGoSettingsKey = ValueKey<String>('report-go-settings');
 
+/// 报表预设（个人视角 / 商家视角）。
+enum ReportPreset {
+  /// 个人：支出结构、预算、结余。
+  personal,
+
+  /// 商家：销售额、退款、客单价、收款分类。
+  merchant,
+}
+
+/// 商家 KPI 聚合（收入口径：销售额 − 退款）。
+class _MerchantMetrics {
+  const _MerchantMetrics({
+    required this.sales,
+    required this.refunds,
+    required this.expenses,
+    required this.orders,
+    required this.netIncome,
+    required this.aov,
+    required this.net,
+  });
+
+  final int sales;
+  final int refunds;
+  final int expenses;
+  final int orders;
+  final int netIncome;
+  final int aov;
+  final int net;
+}
+
+/// 收款分类排行的一行。
+class _MerchantRankRow {
+  const _MerchantRankRow(this.name, this.value);
+
+  final String name;
+  final int value;
+}
+
 /// 报表页。
 class ChartsPage extends StatefulWidget {
   /// 创建报表页。
@@ -65,6 +103,7 @@ class ChartsPage extends StatefulWidget {
     super.key,
     this.embedded = false,
     this.onTitleChanged,
+    this.onPresetChanged,
     this.loader,
     this.prefsSource,
     this.onOpenDetails,
@@ -79,6 +118,9 @@ class ChartsPage extends StatefulWidget {
 
   /// 期间标题变化回调（外壳顶栏据此显示）。
   final ValueChanged<String>? onTitleChanged;
+
+  /// 预设切换回调（外壳顶栏据此显示「报表 · 个人/商家」）。
+  final ValueChanged<ReportPreset>? onPresetChanged;
 
   /// 数据读取口（null = bridge；测试注入假实现）。
   final ReportDataLoader? loader;
@@ -122,6 +164,8 @@ class ChartsPageState extends State<ChartsPage> {
   int _dictionaryBookId = 0;
 
   ReportPreferences _prefs = const ReportPreferences();
+  ReportPreset _preset = ReportPreset.personal;
+  static const String _presetKey = 'ui_report_preset';
   ReportPeriodMode _mode = ReportPeriodMode.month;
   int _anchorMs = DateTime.now().millisecondsSinceEpoch;
   int _year = DateTime.now().year;
@@ -259,6 +303,75 @@ class ChartsPageState extends State<ChartsPage> {
     await reload();
   }
 
+  /// 顶栏标题点击：切换个人 / 商家预设。
+  Future<void> openPresetPicker() async {
+    if (!mounted) return;
+    final s = stringsOf(context);
+    final picked = await showModalBottomSheet<ReportPreset>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s16,
+                vertical: Tokens.s8,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  s.reportPresetTitle,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              ),
+            ),
+            for (final p in ReportPreset.values)
+              ListTile(
+                leading: Icon(
+                  p == ReportPreset.merchant
+                      ? Icons.storefront_outlined
+                      : Icons.person_outline,
+                ),
+                title: Text(
+                  p == ReportPreset.merchant
+                      ? s.reportPresetMerchant
+                      : s.reportPresetPersonal,
+                ),
+                trailing: p == _preset
+                    ? Icon(Icons.check, color: Theme.of(ctx).colorScheme.primary)
+                    : null,
+                selected: p == _preset,
+                onTap: () => Navigator.of(ctx).pop(p),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked == _preset || !mounted) return;
+    try {
+      await setConfig(
+        key: _presetKey,
+        value: picked == ReportPreset.merchant ? 'merchant' : 'personal',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${s.settingsSaveFailed}：${errorText(e)}')),
+        );
+      }
+      return;
+    }
+    setState(() => _preset = picked);
+    widget.onPresetChanged?.call(picked);
+  }
+
+  /// 预设标签（外壳顶栏复用）。
+  String presetLabel(RstarStrings s) => _preset == ReportPreset.merchant
+      ? s.reportPresetMerchant
+      : s.reportPresetPersonal;
+
   // ==========================================================================
   // 数据
   // ==========================================================================
@@ -318,6 +431,12 @@ class ChartsPageState extends State<ChartsPage> {
       } catch (_) {
         // 读取失败沿用当前内存值，不阻断报表。
       }
+      try {
+        final rawPreset = await getConfig(key: _presetKey);
+        _preset = rawPreset == 'merchant'
+            ? ReportPreset.merchant
+            : ReportPreset.personal;
+      } catch (_) {}
       if (!mounted || !_generation.isCurrent(generation)) return;
 
       final info = await _loader.ensureInfo();
@@ -404,6 +523,7 @@ class ChartsPageState extends State<ChartsPage> {
         _loading = false;
       });
       widget.onTitleChanged?.call(_titleOf(window, stringsOf(context)));
+      widget.onPresetChanged?.call(_preset);
       unawaited(_loadMonthNote());
     } catch (e) {
       if (!mounted || !_generation.isCurrent(generation)) return;
@@ -713,20 +833,31 @@ class ChartsPageState extends State<ChartsPage> {
     final s = stringsOf(context);
     final body = _buildBody(s);
     if (widget.embedded) return body;
-    final window = _window;
-    final title = window == null
-        ? s.reportPeriodMonthTitle(DateTime.now().year, DateTime.now().month)
-        : _titleOf(window, s);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: ReportPeriodBar(
-          title: title,
-          prevTooltip: s.prevPeriod,
-          nextTooltip: s.nextPeriod,
-          onPrev: () => shift(-1),
-          onNext: () => shift(1),
-          onTapTitle: openPeriodPicker,
+        title: InkWell(
+          onTap: openPresetPicker,
+          borderRadius: Tokens.br8,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s8,
+              vertical: Tokens.s4,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(s.tabReport, style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  ' · ${presetLabel(s)}',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+              ],
+            ),
+          ),
         ),
       ),
       body: body,
@@ -752,12 +883,30 @@ class ChartsPageState extends State<ChartsPage> {
     if (_window == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final periodBar = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s8,
+        Tokens.s4,
+        Tokens.s8,
+        0,
+      ),
+      child: ReportPeriodBar(
+        title: _titleOf(_window!, s),
+        prevTooltip: s.prevPeriod,
+        nextTooltip: s.nextPeriod,
+        onPrev: () => shift(-1),
+        onNext: () => shift(1),
+        onTapTitle: openPeriodPicker,
+      ),
+    );
     final Widget content;
     if (_prefs.cardsHiddenIn(_mode)) {
       content = ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(Tokens.s16),
         children: <Widget>[
+          periodBar,
+          const SizedBox(height: Tokens.s8),
           EmptyState(
             message: s.reportAllHidden,
             action: FilledButton(
@@ -782,8 +931,16 @@ class ChartsPageState extends State<ChartsPage> {
             Tokens.s32,
           ),
           children: <Widget>[
+            periodBar,
+            const SizedBox(height: Tokens.s8),
             if (_prefs.summaryVisible) ...<Widget>[
-              _summaryCard(s),
+              _preset == ReportPreset.merchant
+                  ? _merchantSummaryCard(s)
+                  : _summaryCard(s),
+              const SizedBox(height: Tokens.s12),
+            ],
+            if (_preset == ReportPreset.merchant) ...<Widget>[
+              _merchantIncomeRankCard(s),
               const SizedBox(height: Tokens.s12),
             ],
             if (monthMode && _prefs.budgetVisible) ...<Widget>[
@@ -839,6 +996,214 @@ class ChartsPageState extends State<ChartsPage> {
   // ==========================================================================
   // 摘要
   // ==========================================================================
+
+  Widget _merchantSummaryCard(RstarStrings s) {
+    final m = _merchantMetrics();
+    final scheme = Theme.of(context).colorScheme;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            s.merchantNetIncome,
+            style: TextStyle(
+              fontSize: Tokens.fontCaption,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: Tokens.s4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: MoneyText(
+              m.netIncome,
+              kind: MoneyKind.income,
+              size: MoneySize.display,
+            ),
+          ),
+          const SizedBox(height: Tokens.s12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _merchantMetric(s.merchantSales, m.sales, MoneyKind.income),
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: _merchantMetric(
+                  s.merchantRefunds,
+                  m.refunds,
+                  MoneyKind.expense,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s12),
+          Row(
+            children: <Widget>[
+              Expanded(child: _merchantText(s.merchantOrders, '${m.orders}')),
+              Expanded(
+                child: _merchantText(
+                  s.merchantAov,
+                  m.orders == 0 ? '—' : formatCents(m.aov),
+                ),
+              ),
+              Expanded(
+                child: _merchantText(
+                  s.merchantRefundRate,
+                  m.sales == 0
+                      ? '—'
+                      : '${(m.refunds * 1000 ~/ m.sales) / 10}%',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Text(
+            '${s.merchantNet}：${formatCents(m.net)}',
+            style: TextStyle(fontSize: Tokens.fontCaption, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _merchantMetric(String label, int cents, MoneyKind kind) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: Tokens.s4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: MoneyText(cents, kind: kind, size: MoneySize.title),
+        ),
+      ],
+    );
+  }
+
+  Widget _merchantText(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: Tokens.s4),
+        Text(value, style: Theme.of(context).textTheme.titleMedium),
+      ],
+    );
+  }
+
+  Widget _merchantIncomeRankCard(RstarStrings s) {
+    final rows = _merchantIncomeRank();
+    final max = rows.isEmpty ? 0 : rows.first.value;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(s.merchantIncomeRank, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: Tokens.s12),
+          if (rows.isEmpty)
+            Text(
+              s.merchantNoIncome,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final row in rows) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      row.name.isEmpty ? s.uncategorized : row.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: Tokens.s8),
+                  Text(formatCents(row.value)),
+                ],
+              ),
+              const SizedBox(height: Tokens.s4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(Tokens.r8),
+                child: LinearProgressIndicator(
+                  value: max == 0 ? 0 : row.value / max,
+                  minHeight: 6,
+                ),
+              ),
+              const SizedBox(height: Tokens.s8),
+            ],
+        ],
+      ),
+    );
+  }
+
+  _MerchantMetrics _merchantMetrics() {
+    var sales = 0;
+    var refunds = 0;
+    var expenses = 0;
+    var orders = 0;
+    final month = _month;
+    if (month != null) {
+      for (final day in month.days) {
+        for (final row in day.rows) {
+          final amount = row.amountCents.toInt();
+          if (row.detailType.toInt() == 1) {
+            sales += amount;
+            refunds += row.refundCents.toInt();
+            orders++;
+          } else if (row.detailType.toInt() == 0) {
+            expenses += amount;
+          }
+        }
+      }
+    }
+    final netIncome = sales - refunds;
+    return _MerchantMetrics(
+      sales: sales,
+      refunds: refunds,
+      expenses: expenses,
+      orders: orders,
+      netIncome: netIncome,
+      aov: orders == 0 ? 0 : netIncome ~/ orders,
+      net: netIncome - expenses,
+    );
+  }
+
+  List<_MerchantRankRow> _merchantIncomeRank() {
+    final sums = <String, int>{};
+    final month = _month;
+    if (month != null) {
+      for (final day in month.days) {
+        for (final row in day.rows) {
+          if (row.detailType.toInt() != 1) continue;
+          final amount = row.amountCents.toInt() - row.refundCents.toInt();
+          sums[row.categoryName] = (sums[row.categoryName] ?? 0) + amount;
+        }
+      }
+    }
+    final rows = <_MerchantRankRow>[
+      for (final e in sums.entries)
+        if (e.value > 0) _MerchantRankRow(e.key, e.value),
+    ]..sort((a, b) => b.value.compareTo(a.value));
+    return rows.take(5).toList(growable: false);
+  }
 
   Widget _summaryCard(RstarStrings s) {
     final expense = _chart!.expenseCents.toInt();

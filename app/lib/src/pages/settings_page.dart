@@ -71,21 +71,21 @@ class SettingsPage extends StatelessWidget {
             icon: Icons.sell_outlined,
             iconColor: iconColor,
             title: s.manageTagsShops,
-            subtitle: s.tagColor,
+            subtitle: s.settingsTagsShopsSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/tags-shops'),
           ),
           _entry(
             icon: Icons.people_outline,
             iconColor: iconColor,
             title: s.manageMembers,
-            subtitle: s.memberPickerTitle,
+            subtitle: s.settingsMembersSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/members'),
           ),
           _entry(
             icon: Icons.link,
             iconColor: iconColor,
             title: s.linkTitle,
-            subtitle: s.newLink,
+            subtitle: s.settingsLinksSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/links'),
           ),
           _entry(
@@ -124,18 +124,11 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           _entry(
-            icon: Icons.notifications_none,
-            iconColor: iconColor,
-            title: s.dailyReminderTitle,
-            subtitle: s.dailyReminderSubtitle,
-            onTap: () => Navigator.of(context).pushNamed('/reminder'),
-          ),
-          _entry(
             icon: Icons.notifications_active_outlined,
             iconColor: iconColor,
             title: s.settingsNotifyTitle,
             subtitle: s.settingsNotifySubtitle,
-            onTap: () => Navigator.of(context).pushNamed('/notifications'),
+            onTap: () => Navigator.of(context).pushNamed('/reminder'),
           ),
           if (showUnfinished) ...<Widget>[
             _entry(
@@ -153,13 +146,6 @@ class SettingsPage extends StatelessWidget {
               onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
             ),
           ],
-          _entry(
-            icon: Icons.help_outline,
-            iconColor: iconColor,
-            title: s.helpTitle,
-            subtitle: s.helpIntro,
-            onTap: () => Navigator.of(context).pushNamed('/help'),
-          ),
           _entry(
             icon: Icons.info_outline,
             iconColor: iconColor,

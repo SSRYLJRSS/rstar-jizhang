@@ -2,6 +2,8 @@
 
 - 状态：**已批准并实施 B1 容器**（2026-12-02；用户已批准 WinZip AES-256 +
   `zip` `aes-crypto` + 流式 `sha2` 依赖）
+  - 2026-12-04：明文 `.rstar` 的禁令由 [ADR-0050](ADR-0050-rstar-optional-encryption.md)
+    部分取代；v1 加密包格式与校验规则继续有效。
 - 相关：`02-backup-restore.md` B0/B1、B11；ADR-0019、ADR-0030、ADR-0039
 - 实施：`crates/rstar-storage/src/backup_package.rs`；B1 只做写/读/验证，
   **不接恢复按钮、不替换主库**（B2 再接）

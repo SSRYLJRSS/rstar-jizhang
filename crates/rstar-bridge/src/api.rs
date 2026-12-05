@@ -1819,6 +1819,8 @@ pub struct DetailSaveInput {
     pub account_id: i64,
     /// 转账对方账户 id（0 = 无）
     pub target_account_id: i64,
+    /// 商家 id；`None` = 不修改，`Some(0)` = 清除，`Some(id)` = 写入（ADR-0051）
+    pub shop_id: Option<i64>,
     /// 发生时间（毫秒 UTC）
     pub occurred_at_ms: i64,
     /// 本次保存时间（毫秒 UTC；编辑写 last_update_ms）
@@ -2083,10 +2085,58 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
             rusqlite::params![stored, id],
         )?;
     }
+    // 商家（ADR-0051）：补丁语义，校验同账本、未删除，名称写快照。
+    apply_detail_shop_on(&tx, id, guard_book, input.shop_id)?;
     // 余额重算必须冒泡：失败即回滚明细与关系写入
     recalc_accounts_checked(&tx, &affected)?;
     tx.commit()?;
     Ok(id)
+}
+
+/// 写入/清除明细商家（ADR-0051）。
+///
+/// `None` 不修改；`Some(0)` 清除 id 与名称快照；`Some(id)` 要求商家属于同一
+/// 账本且未删除，写入 id + 当前名称快照。调用方必须已在事务内。
+fn apply_detail_shop_on(
+    conn: &Connection,
+    detail_id: i64,
+    book_id: i64,
+    shop_id: Option<i64>,
+) -> Result<(), StorageError> {
+    let Some(shop_id) = shop_id else {
+        return Ok(());
+    };
+    if shop_id == 0 {
+        conn.execute(
+            "UPDATE details SET shop_id = NULL, shop_name = NULL WHERE id = ?1",
+            [detail_id],
+        )?;
+        return Ok(());
+    }
+    let (shop_book, shop_name, deleted) = conn
+        .query_row(
+            "SELECT book_id, name, deleted FROM shops WHERE id = ?1",
+            [shop_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .map_err(|_| StorageError::Invalid("商家不存在".into()))?;
+    if shop_book != book_id {
+        return Err(StorageError::Invalid("商家不属于当前账本".into()));
+    }
+    if deleted != 0 {
+        return Err(StorageError::Invalid("商家已删除，不能新选".into()));
+    }
+    conn.execute(
+        "UPDATE details SET shop_id = ?1, shop_name = ?2 WHERE id = ?3",
+        rusqlite::params![shop_id, shop_name, detail_id],
+    )?;
+    Ok(())
 }
 
 /// 严格版余额重算：任一账户失败即返回错误（供事务命令回滚）。
@@ -2136,6 +2186,8 @@ pub struct ComboSaveInput {
     pub category_id: i64,
     /// 转账对方账户 id（转账动作必填）
     pub target_account_id: i64,
+    /// 商家 id；`None` = 不修改，`Some(0)` = 清除，`Some(id)` = 写全部分片（ADR-0051）
+    pub shop_id: Option<i64>,
     /// 发生时间（毫秒 UTC）
     pub occurred_at_ms: i64,
     /// 本次保存时间（毫秒 UTC）
@@ -2308,6 +2360,7 @@ fn save_detail_combo_on(
                     (kind == detail_type::TRANSFER || target > 0).then_some(target);
                 d.last_update_ms = input.now_ms;
                 DetailRepo::new(&tx).update(&d)?;
+                apply_detail_shop_on(&tx, d.id, d.book_id, input.shop_id)?;
                 apply_detail_options_on(
                     &tx,
                     d.id,
@@ -2382,6 +2435,7 @@ fn save_detail_combo_on(
                 (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
         }
         repo.update(&d)?;
+        apply_detail_shop_on(&tx, *id, book_id, input.shop_id)?;
     }
     for id in &ids {
         apply_detail_options_on(
@@ -8796,6 +8850,8 @@ pub struct RstarBackupDto {
     pub created_ms: i64,
     /// 包内照片数
     pub photo_count: i64,
+    /// 是否 WinZip AES-256 加密（v1 加密包 true，v2 明文包 false）
+    pub encrypted: bool,
 }
 
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
@@ -8827,6 +8883,8 @@ pub struct RstarRestorePreviewDto {
     pub target_book_count: i64,
     /// 提示（旧 schema、无照片等）
     pub warnings: Vec<String>,
+    /// 包是否 AES-256 加密（v2 明文包 false）
+    pub encrypted: bool,
 }
 
 fn rstar_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError>
@@ -8875,7 +8933,18 @@ fn current_photos(photo_root: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    let read = std::fs::read_dir(&dir).map_err(|e| BridgeError {
+    collect_photo_files(&dir, &dir, &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// 递归收集当前照片代下的文件；key 为相对 `photos/` 的路径（`book_1/x.jpg`）。
+fn collect_photo_files(
+    base: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), BridgeError> {
+    let read = std::fs::read_dir(dir).map_err(|e| BridgeError {
         message: format!("读取照片目录失败: {e}"),
     })?;
     for entry in read {
@@ -8885,26 +8954,38 @@ fn current_photos(photo_root: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>
         let ty = entry.file_type().map_err(|e| BridgeError {
             message: e.to_string(),
         })?;
+        if ty.is_dir() {
+            collect_photo_files(base, &entry.path(), out)?;
+            continue;
+        }
         if !ty.is_file() {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".bin") {
-            continue;
+        let key = entry
+            .path()
+            .strip_prefix(base)
+            .map_err(|_| BridgeError {
+                message: "照片路径越界".into(),
+            })?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if key.is_empty() || key.len() > 256 || key.chars().any(|c| c.is_control()) {
+            return Err(BridgeError {
+                message: "照片标识非法".into(),
+            });
         }
         let bytes = std::fs::read(entry.path()).map_err(|e| BridgeError {
             message: format!("读取照片失败: {e}"),
         })?;
-        out.push((name, bytes));
+        out.push((key, bytes));
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+    Ok(())
 }
 
-/// 创建 `.rstar` 加密备份（WinZip AES-256；包内自动剔除 `alipan_` 凭据）。
+/// 创建 `.rstar` 备份；`password=None` 生成 v2 明文包，`Some` 生成 v1 AES-256。
 pub fn create_rstar_backup(
     dir: String,
-    password: String,
+    password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
     let (db_path, _staging, photo_root) = rstar_paths()?;
@@ -8926,8 +9007,13 @@ pub fn create_rstar_backup(
             bytes: bytes.as_slice(),
         })
         .collect();
-    let written =
-        rstar_storage::backup_package::write_package(&db_path, &inputs, &dest, &password, now_ms)?;
+    let written = rstar_storage::backup_package::write_package(
+        &db_path,
+        &inputs,
+        &dest,
+        password.as_deref(),
+        now_ms,
+    )?;
     let size = std::fs::metadata(&written.path)
         .map(|m| i64::try_from(m.len()).unwrap_or(0))
         .unwrap_or(0);
@@ -8937,20 +9023,22 @@ pub fn create_rstar_backup(
         size_bytes: size,
         created_ms: now_ms,
         photo_count: i64::try_from(written.manifest.photos.len()).unwrap_or(0),
+        encrypted: written.manifest.encrypted,
     })
 }
 
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
+/// `password=None` 只适用于 v2 明文包；加密包缺口令会报错。
 pub fn inspect_rstar_backup(
     path: String,
-    password: String,
+    password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarRestorePreviewDto, BridgeError> {
     let (_db_path, staging, _photo_root) = rstar_paths()?;
     let preview = with_conn(|conn| {
         rstar_storage::restore_bundle::inspect_bundle(
             std::path::Path::new(&path),
-            &password,
+            password.as_deref(),
             &staging,
             Some(conn),
             now_ms,
@@ -8970,7 +9058,14 @@ pub fn inspect_rstar_backup(
         target_detail_count: preview.target_detail_count,
         target_book_count: preview.target_book_count,
         warnings: preview.warnings,
+        encrypted: preview.encrypted,
     })
+}
+
+/// 判断 `.rstar` 包是否加密（只读中央目录/条目头，不解密）。
+pub fn rstar_package_encrypted(path: String) -> Result<bool, BridgeError> {
+    rstar_storage::backup_package::package_is_encrypted(std::path::Path::new(&path))
+        .map_err(BridgeError::from)
 }
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
@@ -10883,6 +10978,7 @@ mod tests {
             amount_cents: 10_000,
             account_id: a,
             target_account_id: b,
+            shop_id: None,
             occurred_at_ms: now,
             now_ms: now,
             currency_id: RMB_ID,
@@ -11169,6 +11265,7 @@ mod tests {
                 amount_cents: 100,
                 account_id: acc,
                 target_account_id: target,
+                shop_id: None,
                 occurred_at_ms: t + 2,
                 now_ms: t + 2,
                 currency_id: RMB_ID,
@@ -12244,6 +12341,7 @@ mod tests {
             category_id: 0,
             account_id: 0,
             target_account_id: 0,
+            shop_id: None,
             occurred_at_ms: 1_700_000_000_000,
             now_ms: 1_700_000_000_000,
             remark: String::new(),
@@ -16319,6 +16417,7 @@ mod tests {
                 detail_type: 2,
                 total_cents: 500,
                 target_account_id: target,
+                shop_id: None,
                 parts: vec![
                     ComboPartInput {
                         account_id: a,

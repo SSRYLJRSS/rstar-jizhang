@@ -72,8 +72,7 @@ class ThemeSettingsPage extends StatelessWidget {
                   icon: Icons.auto_awesome_outlined,
                   iconColor: iconColor,
                   title: s.themeDynamic,
-                  // 未接线（WP-21c）：动态取色需要接入系统调色板能力，本次只落库不伪造效果。
-                  subtitle: '${s.themeDynamicHint} · ${s.settingsNotWired}',
+                  subtitle: s.themeDynamicHint,
                   trailing: Switch(
                     value: settings.dynamicTheme,
                     onChanged: (bool value) =>
@@ -114,16 +113,6 @@ class ThemeSettingsPage extends StatelessWidget {
                       _pickAmountColor(context, s, settings.amountColorSwap),
                 ),
                 _valueRow(
-                  icon: Icons.text_fields,
-                  iconColor: iconColor,
-                  title: s.themeAmountFont,
-                  value: s.themeAmountFontBuiltin,
-                  valueStyle: valueStyle,
-                  // 未接线（WP-21c）：当前只有「内置」一种字体，无可切换的实际效果。
-                  subtitle: s.settingsNotWired,
-                  onTap: () => _pickAmountFont(context, s),
-                ),
-                _valueRow(
                   icon: Icons.format_size,
                   iconColor: iconColor,
                   title: s.themeFontSize,
@@ -145,27 +134,45 @@ class ThemeSettingsPage extends StatelessWidget {
                   onTap: () =>
                       Navigator.of(context).pushNamed('/home-settings'),
                 ),
-                _valueRow(
-                  icon: Icons.reorder,
-                  iconColor: iconColor,
-                  title: s.themeNavOrder,
-                  value: _navOrderLabel(s, settings.navOrder),
-                  valueStyle: valueStyle,
-                  onTap: () => _pickNavOrder(context, s, settings.navOrder),
-                ),
-                GroupedListTile(
-                  icon: Icons.view_agenda_outlined,
-                  iconColor: iconColor,
-                  title: s.themeBottomNav,
-                  trailing: Switch(
-                    value: settings.bottomNavVisible,
-                    onChanged: (bool value) =>
-                        _save(context, () => _ctrl.setBottomNavVisible(value)),
-                  ),
-                  onTap: () => _save(
-                    context,
-                    () => _ctrl.setBottomNavVisible(!settings.bottomNavVisible),
-                  ),
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: 3,
+                  onReorderItem: (oldIndex, newIndex) {
+                    final order = ThemeController.parseNavOrder(
+                      settings.navOrder,
+                    );
+                    final item = order.removeAt(oldIndex);
+                    order.insert(newIndex, item);
+                    _save(context, () => _ctrl.setNavOrder(order.join(',')));
+                  },
+                  itemBuilder: (ctx, i) {
+                    final order = ThemeController.parseNavOrder(
+                      settings.navOrder,
+                    );
+                    final key = order[i];
+                    final label = switch (key) {
+                      'home' => s.tabHome,
+                      'account' => s.tabAccount,
+                      _ => s.tabReport,
+                    };
+                    return KeyedSubtree(
+                      key: ValueKey<String>('nav-$key'),
+                      child: GroupedListTile(
+                        icon: Icons.reorder,
+                        iconColor: iconColor,
+                        title: label,
+                        trailing: ReorderableDelayedDragStartListener(
+                          index: i,
+                          child: const Padding(
+                            padding: EdgeInsets.all(Tokens.s12),
+                            child: Icon(Icons.drag_handle),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ]),
 
@@ -186,8 +193,7 @@ class ThemeSettingsPage extends StatelessWidget {
                   icon: Icons.visibility_off_outlined,
                   iconColor: iconColor,
                   title: s.themeHideSystem,
-                  // 未接线（WP-21c）：明细查询尚无「系统明细」字段过滤，本次只落库不伪造效果。
-                  subtitle: s.settingsNotWired,
+                  subtitle: s.themeHideSystemHint,
                   trailing: Switch(
                     value: settings.hideSystemBill,
                     onChanged: (bool value) =>
@@ -384,20 +390,6 @@ class ThemeSettingsPage extends StatelessWidget {
     await _save(context, () => _ctrl.setAmountColorSwap(picked));
   }
 
-  /// 金额字体：当前仅「内置」（原版同值，无第二档可选）。
-  Future<void> _pickAmountFont(BuildContext context, RstarStrings s) async {
-    final String? picked = await _pick<String>(
-      context,
-      title: s.themeAmountFont,
-      current: ThemeController.amountFontBuiltin,
-      options: <(String, String)>[
-        (ThemeController.amountFontBuiltin, s.themeAmountFontBuiltin),
-      ],
-    );
-    if (picked == null || !context.mounted) return;
-    await _save(context, () => _ctrl.setAmountFont(picked));
-  }
-
   /// 字体大小：小 / 标准 / 大。
   Future<void> _pickFontSize(
     BuildContext context,
@@ -416,25 +408,6 @@ class ThemeSettingsPage extends StatelessWidget {
     );
     if (picked == null || !context.mounted) return;
     await _save(context, () => _ctrl.setFontSize(picked));
-  }
-
-  /// 主页导航顺序：三个 Tab 的全排列（标签用既有 Tab 文案拼接，不自造词）。
-  Future<void> _pickNavOrder(
-    BuildContext context,
-    RstarStrings s,
-    String current,
-  ) async {
-    final String? picked = await _pick<String>(
-      context,
-      title: s.themeNavOrder,
-      current: current,
-      options: <(String, String)>[
-        for (final String order in ThemeController.navOrderOptions)
-          (order, _navOrderLabel(s, order)),
-      ],
-    );
-    if (picked == null || !context.mounted) return;
-    await _save(context, () => _ctrl.setNavOrder(picked));
   }
 
   /// 明细列表样式：卡片 / 紧凑。
@@ -477,20 +450,6 @@ class ThemeSettingsPage extends StatelessWidget {
     ThemeController.detailStyleCompact => s.themeDetailStyleCompact,
     _ => s.themeDetailStyleCard,
   };
-
-  /// 导航顺序 → `首页-账户-报表`（与原版 30-set-display 的值文案同形）。
-  String _navOrderLabel(RstarStrings s, String order) {
-    return order
-        .split(',')
-        .map(
-          (String key) => switch (key) {
-            'home' => s.tabHome,
-            'account' => s.tabAccount,
-            _ => s.tabReport,
-          },
-        )
-        .join('-');
-  }
 
   // ---- 落库 ----
 

@@ -330,9 +330,16 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
   }
 
   Future<void> _openAccessibility() async {
-    await _gateway.openAccessibilitySettings();
+    final s = stringsOf(context);
+    await _gateway.openAccessibilityServiceDetails();
     if (!mounted) return;
     await _refreshAccessibility();
+    if (!mounted) return;
+    final enabled = _accessibilityOverride == true;
+    final running = enabled && await _gateway.isAccessibilityRunning();
+    if (enabled && !running) {
+      _toast(s.autoServiceWaiting);
+    }
   }
 
   Future<void> _openSaved(DetailDto detail) async {

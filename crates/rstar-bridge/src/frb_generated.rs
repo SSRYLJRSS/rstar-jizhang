@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1526930448;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 171424048;
 
 // Section: executor
 
@@ -1173,7 +1173,7 @@ fn wire__crate__api__create_rstar_backup_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_dir = <String>::sse_decode(&mut deserializer);
-            let api_password = <String>::sse_decode(&mut deserializer);
+            let api_password = <Option<String>>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -2759,7 +2759,7 @@ fn wire__crate__api__inspect_rstar_backup_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_path = <String>::sse_decode(&mut deserializer);
-            let api_password = <String>::sse_decode(&mut deserializer);
+            let api_password = <Option<String>>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -4701,6 +4701,39 @@ fn wire__crate__api__retry_cycle_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::retry_cycle(api_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__rstar_package_encrypted_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "rstar_package_encrypted",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::rstar_package_encrypted(api_path)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -7584,6 +7617,7 @@ impl SseDecode for crate::api::ComboSaveInput {
         let mut var_groupId = <i64>::sse_decode(deserializer);
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
+        let mut var_shopId = <Option<i64>>::sse_decode(deserializer);
         let mut var_occurredAtMs = <i64>::sse_decode(deserializer);
         let mut var_nowMs = <i64>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
@@ -7611,6 +7645,7 @@ impl SseDecode for crate::api::ComboSaveInput {
             group_id: var_groupId,
             category_id: var_categoryId,
             target_account_id: var_targetAccountId,
+            shop_id: var_shopId,
             occurred_at_ms: var_occurredAtMs,
             now_ms: var_nowMs,
             remark: var_remark,
@@ -8088,6 +8123,7 @@ impl SseDecode for crate::api::DetailSaveInput {
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
+        let mut var_shopId = <Option<i64>>::sse_decode(deserializer);
         let mut var_occurredAtMs = <i64>::sse_decode(deserializer);
         let mut var_nowMs = <i64>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
@@ -8114,6 +8150,7 @@ impl SseDecode for crate::api::DetailSaveInput {
             category_id: var_categoryId,
             account_id: var_accountId,
             target_account_id: var_targetAccountId,
+            shop_id: var_shopId,
             occurred_at_ms: var_occurredAtMs,
             now_ms: var_nowMs,
             remark: var_remark,
@@ -9022,12 +9059,14 @@ impl SseDecode for crate::api::RstarBackupDto {
         let mut var_sizeBytes = <i64>::sse_decode(deserializer);
         let mut var_createdMs = <i64>::sse_decode(deserializer);
         let mut var_photoCount = <i64>::sse_decode(deserializer);
+        let mut var_encrypted = <bool>::sse_decode(deserializer);
         return crate::api::RstarBackupDto {
             path: var_path,
             name: var_name,
             size_bytes: var_sizeBytes,
             created_ms: var_createdMs,
             photo_count: var_photoCount,
+            encrypted: var_encrypted,
         };
     }
 }
@@ -9048,6 +9087,7 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
         let mut var_targetDetailCount = <i64>::sse_decode(deserializer);
         let mut var_targetBookCount = <i64>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
+        let mut var_encrypted = <bool>::sse_decode(deserializer);
         return crate::api::RstarRestorePreviewDto {
             ticket: var_ticket,
             source_digest: var_sourceDigest,
@@ -9062,6 +9102,7 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
             target_detail_count: var_targetDetailCount,
             target_book_count: var_targetBookCount,
             warnings: var_warnings,
+            encrypted: var_encrypted,
         };
     }
 }
@@ -9580,72 +9621,73 @@ fn pde_ffi_dispatcher_primary_impl(
         128 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
         129 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
         130 => wire__crate__api__retry_cycle_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__run_cycles_with_schedule_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__run_family_cycle_impl(port, ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__save_account_full_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__save_budget_group_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__save_budget_item_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__save_credit_fee_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__save_currency_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__save_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__save_detail_combo_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__save_detail_refund_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__save_family_cycle_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__save_installment_plan_impl(port, ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__save_shop_group_impl(port, ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__save_tag_group_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__save_template_impl(port, ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__search_details_page_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__set_account_checked_impl(port, ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__set_category_style_impl(port, ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__set_details_checked_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__set_details_remark_batch_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__set_member_avatar_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__set_tag_group_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__soft_delete_combo_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__soft_delete_details_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__soft_delete_template_impl(port, ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__split_detail_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
-        180 => {
+        131 => wire__crate__api__rstar_package_encrypted_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__run_cycles_with_schedule_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__run_family_cycle_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__save_account_full_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__save_budget_group_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__save_budget_item_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__save_credit_fee_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__save_currency_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__save_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__save_detail_combo_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__save_detail_refund_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__save_family_cycle_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__save_installment_plan_impl(port, ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__save_shop_group_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__save_tag_group_impl(port, ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__save_template_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__search_details_page_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__set_account_checked_impl(port, ptr, rust_vec_len, data_len),
+        153 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
+        154 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__set_category_style_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
+        160 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__set_details_checked_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__set_details_remark_batch_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__set_member_avatar_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__set_tag_group_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__soft_delete_combo_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__soft_delete_details_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__soft_delete_template_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__split_detail_impl(port, ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
+        181 => {
             wire__crate__api__template_save_input_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        181 => wire__crate__api__transfer_budget_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__undo_import_batch_impl(port, ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__undo_reconcile_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__update_book_icon_impl(port, ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__update_details_batch_impl(port, ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
-        194 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__transfer_budget_impl(port, ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__undo_import_batch_impl(port, ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__undo_reconcile_impl(port, ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__update_book_icon_impl(port, ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__update_details_batch_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -10268,6 +10310,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ComboSaveInput {
             self.group_id.into_into_dart().into_dart(),
             self.category_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
+            self.shop_id.into_into_dart().into_dart(),
             self.occurred_at_ms.into_into_dart().into_dart(),
             self.now_ms.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
@@ -10718,6 +10761,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailSaveInput {
             self.category_id.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
+            self.shop_id.into_into_dart().into_dart(),
             self.occurred_at_ms.into_into_dart().into_dart(),
             self.now_ms.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
@@ -11101,6 +11145,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::RstarBackupDto {
             self.size_bytes.into_into_dart().into_dart(),
             self.created_ms.into_into_dart().into_dart(),
             self.photo_count.into_into_dart().into_dart(),
+            self.encrypted.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11128,6 +11173,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::RstarRestorePreviewDto {
             self.target_detail_count.into_into_dart().into_dart(),
             self.target_book_count.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
+            self.encrypted.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11840,6 +11886,7 @@ impl SseEncode for crate::api::ComboSaveInput {
         <i64>::sse_encode(self.group_id, serializer);
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
+        <Option<i64>>::sse_encode(self.shop_id, serializer);
         <i64>::sse_encode(self.occurred_at_ms, serializer);
         <i64>::sse_encode(self.now_ms, serializer);
         <String>::sse_encode(self.remark, serializer);
@@ -12128,6 +12175,7 @@ impl SseEncode for crate::api::DetailSaveInput {
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.account_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
+        <Option<i64>>::sse_encode(self.shop_id, serializer);
         <i64>::sse_encode(self.occurred_at_ms, serializer);
         <i64>::sse_encode(self.now_ms, serializer);
         <String>::sse_encode(self.remark, serializer);
@@ -12813,6 +12861,7 @@ impl SseEncode for crate::api::RstarBackupDto {
         <i64>::sse_encode(self.size_bytes, serializer);
         <i64>::sse_encode(self.created_ms, serializer);
         <i64>::sse_encode(self.photo_count, serializer);
+        <bool>::sse_encode(self.encrypted, serializer);
     }
 }
 
@@ -12832,6 +12881,7 @@ impl SseEncode for crate::api::RstarRestorePreviewDto {
         <i64>::sse_encode(self.target_detail_count, serializer);
         <i64>::sse_encode(self.target_book_count, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
+        <bool>::sse_encode(self.encrypted, serializer);
     }
 }
 

@@ -11,6 +11,8 @@
 // 分期没有真实数据能力：按 ADR-0036 只在 debug 构建显示页签，release 不展示空入口。
 library;
 
+import 'dart:async';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
@@ -80,7 +82,9 @@ class _CyclesPageState extends State<CyclesPage> {
   @override
   void initState() {
     super.initState();
-    _reload(runDue: true);
+    // 先出列表（一次读取），再在后台补跑到期序列；避免首帧被补跑/节假日请求卡住。
+    _reload();
+    unawaited(_reload(runDue: true));
   }
 
   /// 拉周期列表；`runDue` = 进页/保存后先补跑到期周期（幂等）。
@@ -122,7 +126,6 @@ class _CyclesPageState extends State<CyclesPage> {
     // 法定工作日必须先拿到对应年度数据；无缓存/断网时整行跳过，绝不按
     // 周一至周五硬算（会把春节/调休补班写错）。
     final years = <int>{
-      now.year,
       for (final row in rows)
         if (row.workday.toInt() == kCycleWorkdayLegal && row.nextCreateMs > 0)
           DateTime.fromMillisecondsSinceEpoch(row.nextCreateMs.toInt()).year,

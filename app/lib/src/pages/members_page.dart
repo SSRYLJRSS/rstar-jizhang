@@ -191,7 +191,7 @@ class _MembersPageState extends State<MembersPage> {
           : _error != null
           ? Center(child: Text(_error!))
           : _members.isEmpty
-          ? Center(child: Text(s.msgNoTemplates))
+          ? Center(child: Text(s.membersEmpty))
           : ListView.builder(
               itemCount: _members.length,
               itemBuilder: (context, index) {

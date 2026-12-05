@@ -11,6 +11,7 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../home_prefs.dart';
+import '../home_quick.dart';
 import '../l10n.dart';
 
 /// 首页设置页。
@@ -72,28 +73,12 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
     }
   }
 
-  void _moveCard(int index, int delta) {
-    final order = <String>[..._prefs.cardOrder];
-    final target = index + delta;
-    if (target < 0 || target >= order.length) return;
-    final item = order.removeAt(index);
-    order.insert(target, item);
-    _apply(_prefs.copyWith(cardOrder: order));
-  }
-
-  void _moveQuick(int index, int delta) {
-    final entries = <String>[..._prefs.quickEntries];
-    final target = index + delta;
-    if (target < 0 || target >= entries.length) return;
-    final item = entries.removeAt(index);
-    entries.insert(target, item);
-    _apply(_prefs.copyWith(quickEntries: entries));
-  }
-
   void _toggleQuick(String route, bool visible) {
     final entries = <String>[..._prefs.quickEntries];
     if (visible) {
-      if (!entries.contains(route)) entries.add(route);
+      if (!entries.contains(route) && entries.length < kHomeQuickMax) {
+        entries.add(route);
+      }
     } else {
       entries.remove(route);
     }
@@ -105,15 +90,6 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
     kHomeBlockBudget => s.budgetsTitle,
     kHomeBlockQuick => s.homeQuickEntries,
     _ => key,
-  };
-
-  String _routeLabel(RstarStrings s, String route) => switch (route) {
-    '/list' => s.entryDetails,
-    '/charts' => s.entryCharts,
-    '/accounts' => s.entryAccounts,
-    '/categories' => s.entryCategories,
-    '/books' => s.entryBooks,
-    _ => route,
   };
 
   @override
@@ -183,7 +159,7 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             IconButton(
-                              tooltip: s.moveDown,
+                              tooltip: s.stepDown,
                               onPressed: _prefs.recentDays > 1
                                   ? () => _apply(
                                       _prefs.copyWith(
@@ -198,11 +174,48 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             IconButton(
-                              tooltip: s.moveUp,
+                              tooltip: s.stepUp,
                               onPressed: _prefs.recentDays < 5
                                   ? () => _apply(
                                       _prefs.copyWith(
                                         recentDays: _prefs.recentDays + 1,
+                                      ),
+                                    )
+                                  : null,
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _divider(context),
+                      GroupedListTile(
+                        icon: Icons.format_list_numbered,
+                        title: s.homeRecentLimit,
+                        subtitle: s.homeRecentLimitHint,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              tooltip: s.stepDown,
+                              onPressed: _prefs.recentLimit > 1
+                                  ? () => _apply(
+                                      _prefs.copyWith(
+                                        recentLimit: _prefs.recentLimit - 1,
+                                      ),
+                                    )
+                                  : null,
+                              icon: const Icon(Icons.remove),
+                            ),
+                            Text(
+                              '${_prefs.recentLimit}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            IconButton(
+                              tooltip: s.stepUp,
+                              onPressed: _prefs.recentLimit < 50
+                                  ? () => _apply(
+                                      _prefs.copyWith(
+                                        recentLimit: _prefs.recentLimit + 1,
                                       ),
                                     )
                                   : null,
@@ -217,26 +230,36 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                 SectionHeader(s.homeCardOrder),
                 AppCard(
                   padding: EdgeInsets.zero,
-                  child: Column(
-                    children: <Widget>[
-                      for (
-                        var i = 0;
-                        i < _prefs.cardOrder.length;
-                        i++
-                      ) ...<Widget>[
-                        if (i > 0) _divider(context),
-                        GroupedListTile(
-                          icon: _blockIcon(_prefs.cardOrder[i]),
-                          title: _blockLabel(s, _prefs.cardOrder[i]),
-                          trailing: _orderButtons(
-                            s,
-                            i,
-                            _prefs.cardOrder.length,
-                            (delta) => _moveCard(i, delta),
+                  child: ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: _prefs.cardOrder.length,
+                    onReorderItem: (oldIndex, newIndex) {
+                      final order = <String>[..._prefs.cardOrder];
+                      final item = order.removeAt(oldIndex);
+                      order.insert(newIndex, item);
+                      _apply(_prefs.copyWith(cardOrder: order));
+                    },
+                    itemBuilder: (ctx, i) => KeyedSubtree(
+                      key: ValueKey<String>('card-${_prefs.cardOrder[i]}'),
+                      child: Column(
+                        children: <Widget>[
+                          if (i > 0) _divider(context),
+                          GroupedListTile(
+                            icon: _blockIcon(_prefs.cardOrder[i]),
+                            title: _blockLabel(s, _prefs.cardOrder[i]),
+                            trailing: ReorderableDelayedDragStartListener(
+                              index: i,
+                              child: const Padding(
+                                padding: EdgeInsets.all(Tokens.s12),
+                                child: Icon(Icons.drag_handle),
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 SectionHeader(s.homeQuickEntries),
@@ -244,34 +267,57 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: <Widget>[
-                      for (
-                        var i = 0;
-                        i < _prefs.quickEntries.length;
-                        i++
-                      ) ...<Widget>[
-                        if (i > 0) _divider(context),
-                        GroupedListTile(
-                          icon: Icons.apps,
-                          title: _routeLabel(s, _prefs.quickEntries[i]),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                      ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        itemCount: _prefs.quickEntries.length,
+                        onReorderItem: (oldIndex, newIndex) {
+                          final entries = <String>[..._prefs.quickEntries];
+                          final item = entries.removeAt(oldIndex);
+                          entries.insert(newIndex, item);
+                          _apply(_prefs.copyWith(quickEntries: entries));
+                        },
+                        itemBuilder: (ctx, i) => KeyedSubtree(
+                          key: ValueKey<String>(
+                            'quick-${_prefs.quickEntries[i]}',
+                          ),
+                          child: Column(
                             children: <Widget>[
-                              _orderButtons(
-                                s,
-                                i,
-                                _prefs.quickEntries.length,
-                                (delta) => _moveQuick(i, delta),
-                              ),
-                              IconButton(
-                                tooltip: s.delete,
-                                onPressed: () =>
-                                    _toggleQuick(_prefs.quickEntries[i], false),
-                                icon: const Icon(Icons.visibility_off_outlined),
+                              if (i > 0) _divider(context),
+                              GroupedListTile(
+                                icon: homeQuickIcon(_prefs.quickEntries[i]),
+                                title: homeQuickLabel(
+                                  s,
+                                  _prefs.quickEntries[i],
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    IconButton(
+                                      tooltip: s.delete,
+                                      onPressed: () => _toggleQuick(
+                                        _prefs.quickEntries[i],
+                                        false,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.visibility_off_outlined,
+                                      ),
+                                    ),
+                                    ReorderableDelayedDragStartListener(
+                                      index: i,
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(Tokens.s12),
+                                        child: Icon(Icons.drag_handle),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
                         ),
-                      ],
+                      ),
                       if (_prefs.quickEntries.isEmpty)
                         Padding(
                           padding: const EdgeInsets.all(Tokens.s16),
@@ -315,8 +361,8 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
           children: <Widget>[
             for (final route in hidden)
               ActionChip(
-                label: Text(_routeLabel(s, route)),
-                avatar: const Icon(Icons.add, size: Tokens.iconSm),
+                label: Text(homeQuickLabel(s, route)),
+                avatar: Icon(homeQuickIcon(route), size: Tokens.iconSm),
                 onPressed: () => _toggleQuick(route, true),
               ),
           ],
@@ -324,27 +370,6 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
       ),
     ];
   }
-
-  Widget _orderButtons(
-    RstarStrings s,
-    int index,
-    int length,
-    void Function(int delta) onMove,
-  ) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      IconButton(
-        tooltip: s.moveUp,
-        onPressed: index > 0 ? () => onMove(-1) : null,
-        icon: const Icon(Icons.keyboard_arrow_up),
-      ),
-      IconButton(
-        tooltip: s.moveDown,
-        onPressed: index < length - 1 ? () => onMove(1) : null,
-        icon: const Icon(Icons.keyboard_arrow_down),
-      ),
-    ],
-  );
 
   IconData _blockIcon(String key) => switch (key) {
     kHomeBlockRecent => Icons.history,

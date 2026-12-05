@@ -1928,6 +1928,7 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SegmentedButton<int>(
+                    showSelectedIcon: false,
                     segments: <ButtonSegment<int>>[
                       ButtonSegment<int>(
                         value: 0,
