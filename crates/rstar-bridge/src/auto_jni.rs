@@ -14,7 +14,8 @@
 //! - 平台信息查询（system_lang/utc_offset_ms/night_mode/bar_insets/files_dir）属旧
 //!   egui NativeActivity 专用，本包不迁（Flutter 侧走 path_provider + Dart 平台通道）。
 
-// no_mangle/extern 导出与 JavaVM 操作是 unsafe 边界（AGENTS.md §3 允许的例外，ADR-0012）
+// no_mangle/extern 导出与 JavaVM 操作是 unsafe 边界：workspace lints 为
+// `unsafe_code = "deny"`（根 Cargo.toml），本模块以 `#![allow(unsafe_code)]` 豁免。
 #![allow(unsafe_code)]
 
 use std::path::PathBuf;
