@@ -1,0 +1,58 @@
+name: gate
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  # 用 base 分支的脚本跑门禁：PR 里把 gate.sh 改成 exit 0 也不生效。
+  # base 还没有 gate.sh 时（引导期）退回本分支脚本，并在日志里说明。
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - name: Run gate from base branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:scripts/gate.sh" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/gate.sh" > /tmp/gate.sh
+          else
+            echo "base 分支还没有 scripts/gate.sh（引导期），先跑本分支脚本"
+            cp scripts/gate.sh /tmp/gate.sh
+          fi
+          CHECK_BASE="$BASE_SHA" bash /tmp/gate.sh
+
+  # 生成物必须与源一致：手改 api.dart / frb_generated.* 或改源忘再生成都会红。
+  generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - name: Install flutter_rust_bridge_codegen 2.13.0
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - name: Regenerate bindings
+        run: flutter_rust_bridge_codegen generate
+      - name: Reject stale or hand-edited generated code
+        run: |
+          git diff --exit-code -- app/lib/src/rust crates/rstar-bridge/src
+          test -z "$(git status --porcelain -- app/lib/src/rust crates/rstar-bridge/src)"

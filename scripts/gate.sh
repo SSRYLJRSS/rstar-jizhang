@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# 门禁总入口：逐项独立执行，失败只计一次红、不中断后续检查。
+#
+# 为什么不用 `flutter` 包装：这台机器的 PowerShell 拒绝访问 PATH 里的
+# git.exe，包装脚本报 StandardOutputEncoding 并退出。这里直接调用
+# flutter_tools.snapshot，并把 SDK 自带的 mingit 放到 PATH 前面。
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "FAIL → 重跑：cd <repo-root> && bash scripts/gate.sh（当前目录不在 git 仓库）"
+  exit 2
+}
+ROOT=$(pwd)
+
+export PUB_HOSTED_URL=${PUB_HOSTED_URL:-https://pub.flutter-io.cn}
+export FLUTTER_STORAGE_BASE_URL=${FLUTTER_STORAGE_BASE_URL:-https://storage.flutter-io.cn}
+
+FLUTTER_ROOT=${FLUTTER_ROOT:-}
+if [ -z "$FLUTTER_ROOT" ]; then
+  if command -v flutter >/dev/null 2>&1; then
+    FLUTTER_ROOT=$(cd "$(dirname "$(readlink -f "$(command -v flutter)")")/.." && pwd)
+  else
+    FLUTTER_ROOT=/f/tools/flutter
+  fi
+fi
+
+if [ -x "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart.exe" ]; then
+  DART_BIN="$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart.exe"
+else
+  DART_BIN="$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart"
+fi
+FLUTTER_SNAPSHOT="$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot"
+FLUTTER_PKGS="$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json"
+FLUTTER_PATH="$FLUTTER_ROOT/bin/cache/dart-sdk/bin:$FLUTTER_ROOT/bin:$PATH"
+[ -d "$FLUTTER_ROOT/bin/mingit/cmd" ] && FLUTTER_PATH="$FLUTTER_ROOT/bin/mingit/cmd:$FLUTTER_PATH"
+export PATH="$FLUTTER_ROOT/bin/cache/dart-sdk/bin:$PATH"
+
+# 传给 dart.exe 的参数不做 MSYS 路径转换，必须显式转成 Windows 形式，
+# 否则 snapshot 路径被当成相对路径、flutter 子命令静默退出 0。
+to_native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+DART_RUN=$(to_native "$DART_BIN")
+SNAPSHOT_RUN=$(to_native "$FLUTTER_SNAPSHOT")
+PKGS_RUN=$(to_native "$FLUTTER_PKGS")
+
+FLUTTER_CMD="PATH=\"$FLUTTER_PATH\" \"$DART_RUN\" --disable-dart-dev --packages=\"$PKGS_RUN\" \"$SNAPSHOT_RUN\""
+
+fail=0
+step() { # <名称> <可复制执行的重跑命令> <实际命令...>
+  local name=$1 rerun=$2
+  shift 2
+  echo "== $name"
+  local t0=$SECONDS
+  if "$@"; then
+    echo "-- PASS $name ($((SECONDS - t0))s)"
+  else
+    echo "-- FAIL $name ($((SECONDS - t0))s)"
+    echo "FAIL → 重跑：$rerun"
+    fail=1
+  fi
+}
+
+flutter_cmd() { ( cd app && PATH="$FLUTTER_PATH" "$DART_RUN" --disable-dart-dev --packages="$PKGS_RUN" "$SNAPSHOT_RUN" "$@" ); }
+dart_format_check() { ( cd app && "$DART_RUN" format --output=none --set-exit-if-changed lib test ); }
+
+run_cargo_test() {
+  mkdir -p target/gate
+  cargo test --workspace 2>&1 | tee target/gate/cargo-test.log
+  return "${PIPESTATUS[0]}"
+}
+
+# pubspec.lock 固定为 pub.dev；镜像变量会让 pub get 把 hosted url 改写成镜像。
+# 门禁只需要 .dart_tool，结束时恢复 lock，避免本地门禁把工作树弄脏。
+LOCK_BACKUP=""
+run_pub_get() {
+  LOCK_BACKUP=$(mktemp)
+  cp app/pubspec.lock "$LOCK_BACKUP"
+  flutter_cmd pub get
+}
+
+restore_lock() {
+  [ -n "$LOCK_BACKUP" ] || return 0
+  if ! cmp -s app/pubspec.lock "$LOCK_BACKUP"; then
+    echo "NOTE: pub get 按镜像重写了 app/pubspec.lock（仓库固定 pub.dev），已恢复"
+    cp "$LOCK_BACKUP" app/pubspec.lock
+  fi
+  rm -f "$LOCK_BACKUP"
+  LOCK_BACKUP=""
+}
+
+check_test_floor() {
+  local total floor
+  total=$(grep -oE '[0-9]+ (passed|ignored)' target/gate/cargo-test.log | awk '{s += $1} END {print s + 0}')
+  floor=$(tr -dc '0-9' < scripts/test-floor.txt)
+  echo "cargo 用例数 $total（floor $floor）"
+  [ -n "$floor" ] || { echo "scripts/test-floor.txt 为空"; return 1; }
+  [ "$total" -ge "$floor" ] || { echo "用例数低于 floor：$total < $floor"; return 1; }
+}
+
+step "cargo fmt --all -- --check" \
+  "cargo fmt --all -- --check" \
+  cargo fmt --all -- --check
+
+step "cargo clippy --workspace --all-targets -- -D warnings" \
+  "cargo clippy --workspace --all-targets -- -D warnings" \
+  cargo clippy --workspace --all-targets -- -D warnings
+
+step "cargo test --workspace" \
+  "cargo test --workspace" \
+  run_cargo_test
+
+step "test floor" \
+  "cargo test --workspace && grep -oE '[0-9]+ (passed|ignored)' target/gate/cargo-test.log" \
+  check_test_floor
+
+step "check-source" \
+  "bash scripts/check-source.sh" \
+  bash scripts/check-source.sh
+
+step "flutter pub get" \
+  "cd app && $FLUTTER_CMD pub get（会按镜像改写 pubspec.lock，门禁脚本随即恢复）" \
+  run_pub_get
+
+step "dart format --check" \
+  "cd app && \"$DART_RUN\" format --output=none --set-exit-if-changed lib test" \
+  dart_format_check
+
+step "flutter analyze" \
+  "cd app && $FLUTTER_CMD analyze" \
+  flutter_cmd analyze
+
+step "flutter test" \
+  "cd app && $FLUTTER_CMD test" \
+  flutter_cmd test
+
+if [ "${GATE_SKIP_ANDROID:-0}" = "1" ]; then
+  echo "== check-native"
+  echo "-- SKIP (GATE_SKIP_ANDROID=1)"
+else
+  step "check-native" \
+    "bash scripts/check-native.sh" \
+    bash scripts/check-native.sh
+fi
+
+step "check-docs" \
+  "bash scripts/check-docs.sh" \
+  bash scripts/check-docs.sh
+
+restore_lock
+
+if [ "$fail" -eq 0 ]; then
+  echo "GATE PASS"
+else
+  echo "GATE FAIL"
+fi
+exit "$fail"
