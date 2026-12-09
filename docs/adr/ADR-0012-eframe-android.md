@@ -1,7 +1,7 @@
 # ADR-0012 eframe 0.37 Android 集成与 JNI 选型
 
 - 日期：2026-11-28
-- 状态：已采纳（WP-04 实测交叉编译通过）
+- 状态：被 ADR-0064 取代（代码已删除）
 
 ## 决策
 1. UI 框架 `eframe = "0.37"`，features：`glow` + `default_fonts` + `android-native-activity`。

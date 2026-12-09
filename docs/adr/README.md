@@ -9,9 +9,9 @@
 | [0009](ADR-0009-rusqlite.md) | 存储层用 rusqlite 0.37（bundled），单文件 `ledger.db` | 生效 |
 | [0010](ADR-0010-importer-deps.md) | ObjectBox 导入器依赖 heed / flatbuffers / clap（host-only） | 生效 |
 | [0011](ADR-0011-objectbox-lmdb.md) | ObjectBox LMDB 磁盘格式实测结论（解码依据） | 生效 |
-| [0012](ADR-0012-eframe-android.md) | eframe/egui + NativeActivity 集成与 JNI 选型 | 被 0016 取代（代码为 legacy） |
+| [0012](ADR-0012-eframe-android.md) | eframe/egui + NativeActivity 集成与 JNI 选型 | 被 ADR-0064 取代（代码已删除） |
 | [0013](ADR-0013-ime-result.md) | IME/中文输入验证结果 | 生效 |
-| [0014](ADR-0014-wp05-ui-host-preview.md) | 旧 UI 宿主预览与平台门控 | 随旧 UI legacy |
+| [0014](ADR-0014-wp05-ui-host-preview.md) | 旧 UI 宿主预览与平台门控 | 被 ADR-0064 取代（代码已删除） |
 | [0015](ADR-0015-csvio-storage-log.md) | storage 引入 log 依赖 | 生效 |
 | [0016](ADR-0016-flutter-ui.md) | UI 迁移 Flutter + flutter_rust_bridge，Rust 后端零重写 | 生效（现行） |
 | [0017](ADR-0017-ui-language.md) | UI 语言与设计系统（M8 重做基线） | 生效 |
@@ -61,6 +61,7 @@
 | [0061](ADR-0061-v9-balance-reconciliation.md) | schema v9：余额口径统一与 `paid NULL` 语义修正 | 已批准 |
 | [0062](ADR-0062-category-purge-budget-cascade.md) | 分类彻底删除级联删除绑定预算 | 已批准 |
 | [0063](ADR-0063-cross-app-payment-dedupe.md) | 跨 App 付款去重边界：同额提示优先，不自动删账 | 部分实施 |
+| [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
 
 ## 新增 ADR 的最小格式
 
