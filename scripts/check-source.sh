@@ -46,10 +46,15 @@ added_lines() {
 
 fail=0
 
-# 门禁脚本自身包含判据字面量（如 amount_cents=），不参与自检；其余路径照查。
-red=$(added_lines | awk -F'\t' '$1 !~ /^(scripts|\.github)\//' | grep -E '#\[ignore\]|xit\(|@Ignore|assert!\(true\)|C:\\+Users|eyJ[A-Za-z0-9]{20,}|amount_cents=' || true)
+# 判据按文件类型分流：忽略标记与明文金额只对源码（.rs/.dart/.kt/.java）判红——
+# 文档引述规范句（如「不加 #[ignore]」）不构成降门槛；PII（真实路径、令牌）对全部
+# 文件生效，文档泄漏同样要拦。门禁脚本自身含判据字面量，仍跳过 scripts/ 与 .github/。
+src_added=$(added_lines | awk -F'\t' '$1 ~ /\.(rs|dart|kt|java)$/')
+red_src=$(printf '%s\n' "$src_added" | grep -E '#\[ignore\]|xit\(|@Ignore|assert!\(true\)|amount_cents=' || true)
+red_pii=$(added_lines | awk -F'\t' '$1 !~ /^(scripts|\.github)\//' | grep -E 'C:\\+Users|eyJ[A-Za-z0-9]{20,}' || true)
+red=$(printf '%s\n%s\n' "$red_src" "$red_pii" | grep -v '^$' || true)
 if [ -n "$red" ]; then
-  echo "FAIL: 新增行违反源码门禁（#[ignore]/xit/@Ignore/assert!(true)/真实路径或令牌/amount_cents= 明文）："
+  echo "FAIL: 新增行违反源码门禁（源码中的 #[ignore]/xit/@Ignore/assert!(true)/amount_cents=，或任何文件里的真实路径/令牌）："
   printf '%s\n' "$red" | sed 's/\t/:/g'
   fail=1
 fi
