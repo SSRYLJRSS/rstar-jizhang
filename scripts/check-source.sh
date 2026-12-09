@@ -46,7 +46,8 @@ added_lines() {
 
 fail=0
 
-red=$(added_lines | grep -E '#\[ignore\]|xit\(|@Ignore|assert!\(true\)|C:\\+Users|eyJ[A-Za-z0-9]{20,}|amount_cents=' || true)
+# 门禁脚本自身包含判据字面量（如 amount_cents=），不参与自检；其余路径照查。
+red=$(added_lines | awk -F'\t' '$1 !~ /^(scripts|\.github)\//' | grep -E '#\[ignore\]|xit\(|@Ignore|assert!\(true\)|C:\\+Users|eyJ[A-Za-z0-9]{20,}|amount_cents=' || true)
 if [ -n "$red" ]; then
   echo "FAIL: 新增行违反源码门禁（#[ignore]/xit/@Ignore/assert!(true)/真实路径或令牌/amount_cents= 明文）："
   printf '%s\n' "$red" | sed 's/\t/:/g'
