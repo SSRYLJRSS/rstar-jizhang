@@ -73,4 +73,4 @@ components/      AppCard, MoneyText, CategoryAvatar, DayGroupCard, DetailRow,
 
 - **继续在现有自造结构上美化**：解决不了信息架构与功能缺失。
 - **纯 iOS 风格（Cupertino）全套**：与 Android 生态割裂，且原版是 Material 系；改为「苹果式交互 + M3 表达」。
-- **上第三方 UI 套件**：AGENTS §5 禁新增依赖，且会失去一致性控制。
+- **上第三方 UI 套件**：AGENTS.md『架构边界』禁新增依赖，且会失去一致性控制。

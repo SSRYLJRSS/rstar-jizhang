@@ -1,4 +1,4 @@
-// 用户可见文案集中表（WP-12；AGENTS.md §2「文案禁止散落在 UI 代码」的 Dart 侧对位）。
+// 用户可见文案集中表（WP-12；AGENTS.md『数据与账务』「文案集中」的 Dart 侧对位）。
 //
 // 结构模仿 crates/rstar-core/src/i18n.rs：抽象常量类 + 中英两个 const 实现，
 // 运行时按语言代码分派（"zh*" → 中文，其它 → 英文，与 Rust `Lang::from_tag` 同法）。

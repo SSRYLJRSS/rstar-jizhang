@@ -2,7 +2,7 @@
 // 账户行 + 备注弹层 + 两行属性 chips + 自绘键盘。
 //
 // 规格：`docs/ui-spec/04-spec-create.md`（结构 §1 / 四档差异 §2 / 交互 §3 / 校验 §4）。
-// 纪律（AGENTS §5 + ADR-0017）：
+// 纪律（ADR-0017）：
 // - 结构与顺序以 04 规格为准；颜色/圆角/字号只取 `design/tokens.dart`；
 // - 金额只用 `amount.dart` 的 AmountInput（i64 分，禁 double）；
 // - 备注只能走弹层 + 系统 IME（页面内不嵌 TextField，避免与自绘键盘抢屏）；

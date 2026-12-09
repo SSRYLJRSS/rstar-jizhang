@@ -39,7 +39,7 @@
 
 - 升级用户需重新开启无障碍服务（服务组件名变化），旧服务条目失效。
 - JNI 符号、Kotlin/Java 包路径、`.so` 名、FRB codegen 必须成对更新，否则启动即崩；
-  已按 AGENTS §2 重建双 ABI `librstar_bridge.so` 并校验 `p_align=0x4000`。
+  已按 AGENTS.md『生成物与注释』重建双 ABI `librstar_bridge.so` 并校验 `p_align=0x4000`。
 - `xtask dist` 仍构建旧 egui 壳（`xxjz-android` → 现 `rstar-android`），Flutter APK
   仍走 `flutter build apk`，构建口径不变。
 - 文档/ADR 的历史记录保留原文，仅当前约束与命令更新为新名称。

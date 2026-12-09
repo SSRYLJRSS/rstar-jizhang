@@ -5,7 +5,7 @@
 //    `CONFIG_KEY_*`；Dart 侧未导出常量，故此处写字面量并在每个键上注明来源）；
 // 2. 设置页每次改动「先落库（set_config）→ 再广播」，UI 由 ValueListenableBuilder
 //    监听后立即重建（深色/浅色切换在 `main.dart` 里直接驱动 `MaterialApp.themeMode`）；
-// 3. 不引入任何本地存储依赖（AGENTS §5 红线：禁 shared_preferences）。
+// 3. 不引入任何本地存储依赖（红线：禁 shared_preferences）。
 //
 // 说明：`settings` 是 `ValueNotifier` 子类，首个监听者挂载（`main.dart` 的
 // ValueListenableBuilder）时触发一次 [load]——这样 `main.dart` 只需把 `themeMode`

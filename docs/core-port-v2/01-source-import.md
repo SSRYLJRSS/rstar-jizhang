@@ -9,7 +9,7 @@
 |I2 事务导入|只写候选库、全部账本预检、幂等、故障回滚；提交前硬对账|临时库可演练；在用库替换还依赖 B2 的已验证安全副本、照片及重开/回滚流程|
 |I3 入口验收|备份页真实入口、选择/确认/取消、结果、刷新、重启及性能证据|I2 未通过不开放正式入口；无设备授权只交宿主/组件证据，设备项标“未验”|
 
-路径约定：下文 `crates/`、`docs/`、`app/` 相对 `rust-rewrite/`；`源/` 指 `../apk/app-dex-jadx/sources/`，`实体/` 指其下 `com/cxincx/xxjz/entity/`。先读 [AGENTS.md](../../AGENTS.md) §1–6。原大计划 `../小星记账核心功能移植R星_移植报告与AI执行指导计划书.md` §2、§5、§11 是待核对的规格；`../移植评审/01_小星侧数据事实评审.md` 与 `02_导入链路与语义对齐评审.md` 是二手核验。历史修复引用 [修复总表](../maintenance/repair-plan-2026-11-30/00-master.md)，不使用原计划自编缺陷号。每包只派一人，涉及 bridge 与生成物单车道。
+路径约定：下文 `crates/`、`docs/`、`app/` 相对 `rust-rewrite/`；`源/` 指 `../apk/app-dex-jadx/sources/`，`实体/` 指其下 `com/cxincx/xxjz/entity/`。先读 [AGENTS.md](../../AGENTS.md)。原大计划 `../小星记账核心功能移植R星_移植报告与AI执行指导计划书.md` §2、§5、§11 是待核对的规格；`../移植评审/01_小星侧数据事实评审.md` 与 `02_导入链路与语义对齐评审.md` 是二手核验。历史修复引用 [修复总表](../maintenance/repair-plan-2026-11-30/00-master.md)，不使用原计划自编缺陷号。每包只派一人，涉及 bridge 与生成物单车道。
 
 ## I0 · 建立可复查的输入事实
 
@@ -130,6 +130,6 @@
 |Rust 定向|仓库根 `cargo test -p rstar-storage --features host-import importer::`；复跑上述矩阵及 `cargo test -p rstar-bridge` 的借贷、预算、周期、切本、恢复回归。旧断言如 `borrow_row_sign_follows_category_name`、`budget_spent_scopes_and_not_include`、`cycle_imported_rows_are_read_only_and_skipped` 要区分旧数据/已转换数据，不删历史用例换绿。|
 |Flutter 组件|在 `app/` 运行 `flutter test`，用合成预检模拟两本同名、活动本失效、取消、重复点击、预检失败、B2 不可用、执行失败/重试、成功刷新；验证结果不能从旧活动本缓存读。`app/test/app_shell_test.dart` 是外壳回归入口之一。|
 |设备/端到端（独立授权后）|两 ABI 真实调用 reader/bridge，合法导出或合成输入，10k 明细中端设备 <60 秒、峰值内存 <300 MB；另测 50k <5 分钟、峰值 <500 MB。记录机型/ABI/构建版本/冷热启动/峰值测法/样本规模；含 ≥100 张合成图片、缺图、断电重启、改选活动本；重开后金额/关系/相对图片可用。宿主单测或仅有 APK 不代替此项。|
-|仓库全门|有 Rust 改动：`cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；有 Dart 改动：`flutter analyze`、`flutter test`。桥接还须按 `AGENTS.md` §3 和 `docs/maintenance/pitfalls.md` §3 重生成绑定、重编双 ABI、刷新 jniLibs 并验符号与 `p_align=0x4000`，安卓专属代码追加目标构建。发布前才在获准环境做 release 启动检查。|
+|仓库全门|有 Rust 改动：`cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；有 Dart 改动：`flutter analyze`、`flutter test`。桥接还须按 `AGENTS.md`『公共边界』和 `docs/maintenance/pitfalls.md` §3 重生成绑定、重编双 ABI、刷新 jniLibs 并验符号与 `p_align=0x4000`，安卓专属代码追加目标构建。发布前才在获准环境做 release 启动检查。|
 
 **每包交回四项：** 实施路径及符号；合成输入与期望/实际；通过的命令、账本/关系/账户/预算门结果；未验证项和阻断下一包的理由。只有可复查的实际结果才标“通过”。本附件本身不表示授权读取用户账单、对在用库发布或已完成任何真机验收。

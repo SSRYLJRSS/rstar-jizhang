@@ -1,6 +1,6 @@
 // 备注弹层（WP-18）：常用备注 chips + 多行输入 + 保存/取消。
 //
-// 红线（AGENTS §5 / §04 §3.5）：
+// 红线（docs/ui-spec/04-spec-create.md）：
 // - 备注**只能走弹层 + 系统 IME**，页面内禁止嵌 TextField（会与自绘键盘抢屏）；
 // - 弹层含 TextField，必须 `ConstrainedBox(maxHeight: 屏高 × 0.9)` + `SingleChildScrollView`。
 library;

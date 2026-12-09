@@ -11,7 +11,7 @@
 Flutter 生态常用 `dynamic_color`，但本项目 UI 使用 `material_ui` 包，
 它自带独立的 `ColorScheme` 类型；`dynamic_color` 返回的是
 `package:flutter/material.dart` 的 `ColorScheme`，二者类型不兼容。新增依赖
-还会触发 AGENTS §6 的依赖决策与额外维护面。
+还会触发 AGENTS.md『公共边界』的依赖决策与额外维护面。
 
 ## 决策
 

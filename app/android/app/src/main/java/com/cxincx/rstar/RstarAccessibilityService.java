@@ -6,7 +6,7 @@ import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * 自动记账无障碍桩（系统胶水；改动需走 ADR，见 AGENTS.md §6）。
+ * 自动记账无障碍桩（系统胶水；改动需走 ADR，见 AGENTS.md『公共边界』）。
  *
  * <p>只做系统接口胶水：包名/事件过滤、服务配置、面板/通知回调。新增逻辑应优先
  * 下沉到 {@link AutoEventPipeline} 或专门 helper，保持本类只被系统回调驱动。

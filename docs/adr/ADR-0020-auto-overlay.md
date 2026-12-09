@@ -8,7 +8,7 @@
 ## 决策
 
 1. **面板由无障碍服务用 `WindowManager` + `TYPE_ACCESSIBILITY_OVERLAY` 绘制**，原生 View（Kotlin），
-   不引入任何 Flutter 悬浮窗插件（AGENTS §5 禁新增 pub 依赖）。
+   不引入任何 Flutter 悬浮窗插件（AGENTS.md『架构边界』禁新增 pub 依赖）。
 2. **数据与账务语义全部在 Rust**：面板只调用
    `nativePanelData`（JSON：账本/金额/分类/账户/文案）、`nativeConfirmDraft`（入库）、
    `nativeDiscardDraft`；Java/Kotlin 不查库、不拼分类/账户映射。

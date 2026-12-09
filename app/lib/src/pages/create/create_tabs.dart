@@ -1,6 +1,6 @@
 // 四档页签（WP-18）：支出 / 收入 / 转账 / 借贷。
 //
-// 形态（§04 §1「Tabs 48dp」+ §B2「保留下划线（表单类）」）：
+// 形态（docs/ui-spec/04-spec-create.md「Tabs 48dp」+ §B2「保留下划线（表单类）」）：
 // - 文字页签，**不是胶囊**；选中项 primary 文字 + 2dp 下划线；
 // - 四等分整宽（各约 98dp），切换 160ms 过渡（chipDuration）。
 library;

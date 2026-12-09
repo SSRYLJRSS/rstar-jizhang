@@ -1,6 +1,6 @@
 // 设计令牌（WP-16 / ADR-0017 D4）：颜色 / 间距 / 圆角 / 字号 / 动效 / 阴影的唯一来源。
 //
-// 纪律（AGENTS.md §5「UI 重做纪律」②）：
+// 纪律：
 // - 页面与组件**禁止**出现颜色、圆角、字号字面量，一律引用本文件；
 // - 需要新增数值时先在此登记，再在组件里使用（本文件是数值事实来源）；
 // - 取值依据 `docs/ui-spec/02-design-language.md` §A2（原版实测）与 §B3（新语言令牌）。
@@ -354,7 +354,7 @@ abstract final class Tokens {
   /// sheet 拖拽把手高 4dp。
   static const double sheetHandleHeight = 4;
 
-  /// sheet 最大高度 = 屏高 × 0.9（IME 避让红线，AGENTS §5）。
+  /// sheet 最大高度 = 屏高 × 0.9（IME 避让红线）。
   static const double sheetMaxHeightRatio = 0.9;
 
   /// sheet 最小高度 = 屏高 × 0.5（选择器「半屏」起点）。

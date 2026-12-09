@@ -83,4 +83,4 @@
 
 ## 每卡交接
 
-回报只需：卡号、实际改动/权限边界、命令与结果、合成夹具规模、失败注入和重试证据、阻塞点及退回卡号；不得带口令、凭据、授权 URL、真实账单或照片。后续实现按 `AGENTS.md` §3：Rust 跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；Dart 跑 `flutter analyze`、`flutter test`；改 bridge 还须重生成 FRB、双 ABI 构建/刷新 jniLibs、符号与 `p_align=0x4000` 检查，安卓专属逻辑追加目标编译。发布设备验证另行授权；无法执行的门保持未验。本文编制只核对源码、锁文件和决策，不代表上述测试已经运行。
+回报只需：卡号、实际改动/权限边界、命令与结果、合成夹具规模、失败注入和重试证据、阻塞点及退回卡号；不得带口令、凭据、授权 URL、真实账单或照片。后续实现按 `AGENTS.md`『完成』：Rust 跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；Dart 跑 `flutter analyze`、`flutter test`；改 bridge 还须重生成 FRB、双 ABI 构建/刷新 jniLibs、符号与 `p_align=0x4000` 检查，安卓专属逻辑追加目标编译。发布设备验证另行授权；无法执行的门保持未验。本文编制只核对源码、锁文件和决策，不代表上述测试已经运行。

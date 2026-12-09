@@ -78,7 +78,7 @@
 
 ## 命令 · 只在将来获准的隔离基线上执行
 
-命令按 [AGENTS §3](../../AGENTS.md) 和 [构建手册](../maintenance/pitfalls.md)。当前附件仅文档，无须执行下列命令。Git Bash 中先进入确认过的 Git 根（仓库根目录），逐条执行并保留退出码，不用最后一条成功覆盖前面失败。
+命令按 [AGENTS.md『完成』](../../AGENTS.md) 和 [构建手册](../maintenance/pitfalls.md)。当前附件仅文档，无须执行下列命令。Git Bash 中先进入确认过的 Git 根（仓库根目录），逐条执行并保留退出码，不用最后一条成功覆盖前面失败。
 
 ```bash
 # 宿主全量；fmt check 不改工作树

@@ -232,7 +232,7 @@ pub fn read_staged_dump(dir: &Path) -> Result<RawDump, StorageError> {
     if !dir.join(STAGED_DB_NAME).is_file() {
         return Err(StorageError::Invalid("来源暂存数据库不存在".into()));
     }
-    // 不把私有暂存绝对路径带进用户可见错误（AGENTS §2）。
+    // 不把私有暂存绝对路径带进用户可见错误（AGENTS.md『红线』）。
     let env = lmdb_reader::open_env(dir).map_err(|_| {
         StorageError::Invalid("无法读取来源数据库（格式不受支持或文件损坏）".into())
     })?;

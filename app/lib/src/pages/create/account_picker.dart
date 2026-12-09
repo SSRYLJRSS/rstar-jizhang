@@ -1,7 +1,7 @@
 // 账户选择器 Sheet（WP-18 / F1-03）：顶部「单选 / 组合」段控 + 按账户类型分组
 // （组头可折叠 + 组内合计）。
 //
-// 形态（§04 §3.9 / §A3「选择器 Sheet」）：
+// 形态（docs/ui-spec/04-spec-create.md / §A3「选择器 Sheet」）：
 // - 顶栏 `← 账户`（[PickerSheet]：返回 + 标题；搜索/新建/更多未提供）；
 // - 段控：组合账户由调用方传入 `allowCombo` 开放；选择后返回
 //   [AccountPick.combo]，总额与分片金额在 [ComboAccountSheet] 里录入；
