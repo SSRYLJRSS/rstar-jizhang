@@ -8,6 +8,7 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 2
 }
 ROOT=$(pwd)
+ROOT_REAL=$(realpath -m "$ROOT" 2>/dev/null || printf '%s' "$ROOT")
 fail=0
 violations=$(mktemp)
 trap 'rm -f "$violations"' EXIT
@@ -24,6 +25,12 @@ while IFS= read -r file; do
     [ -n "$path" ] || continue
     case "$path" in
       /*) continue ;;
+    esac
+    # `../../../x.md` 之类会绕出仓库根：目标是父工作区/本机参考文件，仓库里本就没有，不判断链。
+    resolved=$(cd "$dir" 2>/dev/null && realpath -m "$path" 2>/dev/null || true)
+    case "$resolved" in
+      "$ROOT_REAL"/*) ;;   # 仓库内，继续查存在性
+      *) continue ;;       # 仓库外，视为外部引用，跳过
     esac
     if [ ! -e "$dir/$path" ]; then
       echo "$file -> $target" >>"$violations"
@@ -48,7 +55,7 @@ if [ -f AGENTS.md ]; then
       first=${tok%%/*}
       # 只有首段是仓库根下真实条目时才当路径；否则是散文里的箭头/名称串。
       [ -e "$ROOT/$first" ] || continue
-      if printf '%s' "$tok" | grep -q '[?*[]'; then
+      if grep -q '[?*[]' <<<"$tok"; then
         found=0
         for hit in $ROOT/$tok; do
           [ -e "$hit" ] && found=1

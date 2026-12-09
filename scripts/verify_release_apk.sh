@@ -40,10 +40,10 @@ for abi in $ABIS; do
   esac
 done
 for abi in arm64-v8a x86_64; do
-  echo "$ABIS" | grep -qx "$abi" || fail "缺少受支持 ABI: $abi"
-  echo "$ENTRIES" | grep -q "^lib/$abi/libflutter.so$" \
+  grep -qx "$abi" <<<"$ABIS" || fail "缺少受支持 ABI: $abi"
+  grep -q "^lib/$abi/libflutter.so$" <<<"$ENTRIES" \
     || fail "lib/$abi/libflutter.so 缺失"
-  echo "$ENTRIES" | grep -q "^lib/$abi/librstar_bridge.so$" \
+  grep -q "^lib/$abi/librstar_bridge.so$" <<<"$ENTRIES" \
     || fail "lib/$abi/librstar_bridge.so 缺失（Flutter 与 Rust 库不成对）"
 done
 echo "OK: ABI 与原生库成对"
@@ -63,7 +63,7 @@ else
   fi
   CN="$(grep -m1 'Signer #1 certificate DN:' /tmp/rstar_apk_certs.txt || true)"
   echo "$CN"
-  if echo "$CN" | grep -qi 'Android Debug'; then
+  if grep -qi 'Android Debug' <<<"$CN"; then
     fail "release APK 使用了 debug 证书（Android Debug）"
   fi
   echo "OK: release 签名"

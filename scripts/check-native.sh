@@ -53,10 +53,17 @@ else
       echo "FAIL: $so 的 LOAD 段缺失或未按 0x4000 对齐"
       fail=1
     fi
-    if ! "$nm" -D "$so" | grep -q 'Java_com_cxincx_'; then
+    # 不能直接 `nm | grep -q`：grep 命中即退出令 nm 收到 SIGPIPE(141)，
+    # pipefail 会把整条管道判失败，明明有符号也报缺符号。先落临时文件再判。
+    nm_out=$(mktemp)
+    if ! "$nm" -D "$so" >"$nm_out" 2>/dev/null; then
+      echo "FAIL: $so 无法读取 JNI 符号（llvm-nm 失败）"
+      fail=1
+    elif ! grep -q 'Java_com_cxincx_' "$nm_out"; then
       echo "FAIL: $so 缺少 Java_com_cxincx_* JNI 符号"
       fail=1
     fi
+    rm -f "$nm_out"
   done
 fi
 
