@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `add_detail_tags_batch_on`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `apply_detail_shop_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `convert_currency`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_tag_ids`, `ensure_current_book_writable`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_no_target_for_single_leg`, `ensure_rmb_ledger`, `execute_cycle_early_on`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `insert_template_from_detail_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_members_on`, `list_detail_refunds_on`, `list_detail_tags_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_shop_groups_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `merge_details_on`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `next_window_start`, `normalize_address`, `normalize_color`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_shop_group_on`, `save_tag_group_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `set_tag_group_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `split_detail_on`, `switch_book_on`, `tag_dto_of`, `template_dto_of`, `to_base_cents_inner`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `undo_reconcile_on`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `add_detail_tags_batch_on`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `apply_detail_shop_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `convert_currency`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_tag_ids`, `ensure_current_book_writable`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_no_target_for_single_leg`, `ensure_rmb_ledger`, `execute_cycle_early_on`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `insert_template_from_detail_on`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_members_on`, `list_detail_refunds_on`, `list_detail_tags_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_shop_groups_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `merge_details_on`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `next_window_start`, `normalize_address`, `normalize_color`, `now_filename`, `photo_count_of`, `purge_recycle_on`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_shop_group_on`, `save_tag_group_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_tags_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `set_tag_group_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `split_detail_on`, `switch_book_on`, `tag_dto_of`, `template_dto_of`, `to_base_cents_inner`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `undo_reconcile_on`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `weekday_index_from_days`, `with_conn`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `XxjzTicketState`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
@@ -634,7 +634,7 @@ Future<(PlatformInt64, PlatformInt64)> billingMonthWindow({
   anchorMs: anchorMs,
 );
 
-/// 元文本 → i64 分（至多两位小数；空/非法/负数 → None）。
+/// 元文本 → i64 分（至多两位小数；空/非法/负数 → Err）。
 ///
 /// 逐字对齐旧 `ui/cycles.rs::parse_yuan_cents`（Dart 侧金额一律走 `AmountInput`
 /// 状态机，本函数用于周期/预算表单的文本兜底路径与单测）。
@@ -1225,7 +1225,7 @@ Future<void> setAutoSettings({
   draftMode: draftMode,
 );
 
-/// 自动记账应用开关列表（10 个内置应用；`enabled` 为开关当前值）。
+/// 自动记账应用开关列表（内置应用；`enabled` 为开关当前值）。
 Future<List<AutoAppDto>> autoApps() => RustLib.instance.api.crateApiAutoApps();
 
 /// 单应用开关（写 `configs.auto_disabled_apps` 的反向集合）。
@@ -1454,6 +1454,25 @@ Future<ImportReportDto> importCsvMapped({
 }) => RustLib.instance.api.crateApiImportCsvMapped(
   path: path,
   mapping: mapping,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
+  allowDuplicate: allowDuplicate,
+);
+
+/// 导入支付宝账单 CSV（写当前账本）。
+///
+/// 预设支付宝导出表头（App 版「交易时间/金额/收/付款方式」与网页版
+/// 「交易创建时间/金额（元）/付款方式」）；`不计收支` 与非 `交易成功` 行跳过，
+/// 账户名对不上（如未建「余额宝」）时记到 `fallback_account_id`。
+Future<ImportReportDto> importAlipayCsv({
+  required String path,
+  required PlatformInt64 fallbackAccountId,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+  bool? allowDuplicate,
+}) => RustLib.instance.api.crateApiImportAlipayCsv(
+  path: path,
+  fallbackAccountId: fallbackAccountId,
   nowMs: nowMs,
   utcOffsetMs: utcOffsetMs,
   allowDuplicate: allowDuplicate,
@@ -4261,7 +4280,7 @@ class DetailDto {
   /// 原币小字（如 `($1.80)`；基准币行 = 空串）——旧 DB 外币明细兼容展示（WP-10c 同款）
   final String currencyNote;
 
-  /// 来源（0手动/1语音/2自动/3周期/4导入；编辑流保持原样回传，Dart 不改）
+  /// 来源（0手动/1语音/2自动/3周期/4导入/5退款/7对账差额；编辑流保持原样回传，Dart 不改）
   final PlatformInt64 fromSrc;
 
   /// 报销状态（0无/1待报销/2已报销；WP-14 明细行状态切换按钮用）
@@ -4279,7 +4298,7 @@ class DetailDto {
   /// 商家名（快照优先，缺失按 shop_id 回查；无 = 空串）
   final String shopName;
 
-  /// 优惠金额（分；v1 schema 无此列，恒 0）
+  /// 优惠金额（分；v5 起有 `details.preferential_cents`，真实读写）
   final PlatformInt64 preferentialCents;
 
   /// 退款金额（分；0 = 无退款）
@@ -4300,7 +4319,7 @@ class DetailDto {
   /// 导入批次 id（v7；0 = 非导入/无批次）
   final PlatformInt64 importBatchId;
 
-  /// 手续费金额（分；v1 schema 无此列，恒 0）
+  /// 手续费金额（分；v5 起有 `details.fee_cents`，真实读写）
   final PlatformInt64 feeCents;
 
   /// 是否计入收支（`details.not_include` 取反）
@@ -5763,7 +5782,7 @@ class SearchFilterDto {
   /// 有退款
   final bool hasRefund;
 
-  /// 有优惠（v1 schema 无优惠列，条件暂不生效）
+  /// 有优惠（按 `details.preferential_cents > 0` 过滤）
   final bool hasPreferential;
 
   /// 仅不计入收支
@@ -5918,7 +5937,7 @@ class SharedLimitDto {
           accountCount == other.accountCount;
 }
 
-/// 商家（含分组；v1 schema 无 address 列，`address` 恒空串）。
+/// 商家（含分组；`address` 为 v6 起可用字段，空串 = 未设置）。
 class ShopDto {
   /// 商家 id
   final PlatformInt64 id;
@@ -5935,7 +5954,7 @@ class ShopDto {
   /// 商家名
   final String name;
 
-  /// 地址（v1 schema 无此列，恒空串）
+  /// 地址（v6 起可用；空串 = 未设置）
   final String address;
 
   /// 排序
@@ -6066,7 +6085,7 @@ class SplitPartInput {
           remark == other.remark;
 }
 
-/// 标签（含所属分组；v1 schema 无 color 列，`color` 恒空串）。
+/// 标签（含所属分组；`color` 为 v6 起可用字段，空串 = 未设置）。
 class TagDto {
   /// 标签 id
   final PlatformInt64 id;
@@ -6080,7 +6099,7 @@ class TagDto {
   /// 标签名
   final String name;
 
-  /// 颜色（v1 schema 无此列，恒空串）
+  /// 颜色（v6 起可用；空串 = 未设置）
   final String color;
 
   const TagDto({
