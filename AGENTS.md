@@ -21,7 +21,7 @@
 ## 数据与账务
 
 - 金额 `i64` 分，时间 `i64` UTC 毫秒；日/月边界用账本规则与本地日历，Flutter 算好区间传入，Rust 只按显式区间聚合（ADR-0027）。
-- 禁浮点存钱；仅渲染换算可带原因局部放宽 lint。不吞关键错误；`unwrap/expect` 由 workspace lint 拒绝（测试模块内可局部 allow）。
+- 禁浮点存钱；仅渲染换算可带原因局部放宽 lint。不吞关键错误；`unwrap/expect` 由 workspace lint 拒绝（测试模块内可局部 allow）；库内错误用 `thiserror`，`anyhow` 仅入口层。
 - 软删优先；多步写入同事务；迁移幂等；替换可回滚。金额、规则、迁移要有合成回归。
 - 文案集中：Rust 侧 `crates/rstar-core/src/i18n.rs`，Flutter 侧 `app/lib/src/l10n.dart`，Android 侧 `res/values{,-en}/strings.xml`。
 
