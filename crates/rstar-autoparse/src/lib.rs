@@ -13,8 +13,9 @@ mod others;
 mod wechat;
 
 pub use common::{
-    fingerprint, is_amount_text, is_noise_token, is_own_ui, page_kind_name, parse_amount,
-    same_page, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS,
+    dedup_identity, find_order_id, find_strong_order_id, fingerprint, is_amount_text,
+    is_noise_token, is_own_ui, is_refund_marker, page_kind_name, parse_amount, same_page,
+    DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS,
 };
 pub use mapping::{
     category_for, clean_account_name, expense_category, income_category, is_meal_category,
@@ -51,6 +52,29 @@ pub struct PageInput<'a> {
     pub hour: u32,
     /// 支付宝扩展 activity 名单（用户配置，AutoParserConfig.ali）
     pub extra_ali_activities: &'a [String],
+}
+
+/// 规则增量覆盖层（ADR-0058）：纯数据、零 IO。
+///
+/// 只承载“高变更、纯数据”的部分；页面谓词仍留在 Rust，避免规则文件写错后
+/// 静默关闭某类页面。空 `Ruleset` 必须与 [`parse`] 行为逐字段一致。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ruleset {
+    /// 额外的支付宝可记录 activity（与内置名单并集）。
+    pub extra_ali_activities: Vec<String>,
+    /// 分类覆盖：`(分类名, 关键词列表)`；按文件顺序先匹配先得。
+    pub category_overrides: Vec<(String, Vec<String>)>,
+}
+
+impl Ruleset {
+    /// 内置空覆盖（不改变现有行为）。
+    pub fn builtin() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.extra_ali_activities.is_empty() && self.category_overrides.is_empty()
+    }
 }
 
 /// 解析结果：页面类型 + 账单草稿 + 映射提示（账户/分类名，由存储层按名解析成 id）。
@@ -101,6 +125,44 @@ fn unknown() -> ParseOutcome {
     }
 }
 
+/// 带规则覆盖层的解析（C3）。
+///
+/// 空覆盖直接走 [`parse`]，保证与旧行为逐字段一致；非空时只做两件事：
+/// 1. 把 `extra_ali_activities` 并入 `PageInput`；
+/// 2. 按草稿 `note` 命中分类关键词时覆盖 `category_name`（`Vec` 保序）。
+///
+/// 不做页面谓词数据化——那类规则写错会静默关闭页面，校验器无法给语义保证。
+pub fn parse_with_rules(input: PageInput<'_>, rules: &Ruleset) -> ParseOutcome {
+    if rules.is_empty() {
+        return parse(input);
+    }
+    let mut extra: Vec<String> = input.extra_ali_activities.to_vec();
+    for a in &rules.extra_ali_activities {
+        if !extra.iter().any(|x| x == a) {
+            extra.push(a.clone());
+        }
+    }
+    let input2 = PageInput {
+        package: input.package,
+        activity: input.activity,
+        texts: input.texts,
+        now_ms: input.now_ms,
+        hour: input.hour,
+        extra_ali_activities: &extra,
+    };
+    let mut out = parse(input2);
+    if let Some(draft) = out.draft.as_ref() {
+        if let Some((name, _)) = rules
+            .category_overrides
+            .iter()
+            .find(|(_, kws)| kws.iter().any(|k| draft.note.contains(k)))
+        {
+            out.category_name = Some(name.clone());
+        }
+    }
+    out
+}
+
 fn parse_alipay(input: PageInput<'_>) -> ParseOutcome {
     let (page, recordable) =
         alipay::classify(input.activity, input.texts, input.extra_ali_activities);
@@ -144,11 +206,12 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
         .unwrap_or_default();
     let category_name =
         mapping::category_for(&note_text, kind_as_u8(parsed.kind), false, input.hour);
-    // 金额缺失或为 0（如淘宝有账户无金额）→ 不产出草稿，仅透出账户提示
-    let draft = parsed.amount_cents.filter(|a| *a > 0).and_then(|amount| {
+    // 金额缺失或为 0（如淘宝有账户无金额）→ 不产出草稿，仅透出账户提示；
+    // 负号/正号只是显示方向，入库金额取绝对值。
+    let draft = parsed.amount_cents.filter(|a| *a != 0).and_then(|amount| {
         DraftBill {
             kind: parsed.kind,
-            amount,
+            amount: amount.abs(),
             category_id: None,       // 由存储层按 category_name 解析
             account_id: None,        // 由存储层按 account_name 解析
             target_account_id: None, // 由存储层按 target_account_name 解析
@@ -176,6 +239,22 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
 /// 由识别结果构建草稿（金额/方向 + 分类关键词映射）。
 /// 账单详情页的收支方向推断。
 ///
+/// 账单详情方向：金额带显式符号时以符号为准。
+///
+/// 微信账单详情会把支出显示成「-12.34」、收入显示成「+1.00」；而页面字段名
+/// 「收款方」也含“收款”，只看关键词会把支出误判成收入（2026-12-07 真机 S4）。
+/// 无符号（如部分支付宝页面只显示「¥23.45」）才回退 [`detail_kind`]。
+fn detail_kind_from_amount(amount_text: &str, texts: &[String]) -> BillKind {
+    let t = amount_text.trim();
+    if t.starts_with(['-', '−', '－']) {
+        return BillKind::Expense;
+    }
+    if t.starts_with(['+', '＋']) {
+        return BillKind::Income;
+    }
+    detail_kind(texts)
+}
+
 /// 原版账单详情默认 detailType=0（支出），只有类型/备注文本命中转账或收入关键词才换向
 /// （docs/research/app-autoparser.md §5/§6 的匹配顺序：转账/借贷 → 收入 → 支出）。
 /// 旧实现把 BillDetail 一律当转账，导致「点开账单看一眼」就弹转账草稿/跳过通知。
@@ -184,10 +263,22 @@ fn detail_kind(texts: &[String]) -> BillKind {
     const INCOME: &[&str] = &[
         "退款", "收款", "收入", "入账", "返款", "退回", "收益", "利息",
     ];
-    if texts.iter().any(|t| TRANSFER.iter().any(|k| t.contains(k))) {
+    // 「收款方/付款方/收款人…」是字段名，不是方向证据：支付宝支出详情普遍带
+    // 「收款方 汉堡王」，不过滤会把支出记成收入（2026-12-09 审查 S0）。
+    let evidence: Vec<&String> = texts
+        .iter()
+        .filter(|t| !common::is_party_label(t))
+        .collect();
+    if evidence
+        .iter()
+        .any(|t| TRANSFER.iter().any(|k| t.contains(k)))
+    {
         return BillKind::Transfer;
     }
-    if texts.iter().any(|t| INCOME.iter().any(|k| t.contains(k))) {
+    if evidence
+        .iter()
+        .any(|t| INCOME.iter().any(|k| t.contains(k)))
+    {
         return BillKind::Income;
     }
     BillKind::Expense
@@ -208,7 +299,7 @@ fn build_outcome(
             merchant: None,
         };
     };
-    let Some(amount) = common::parse_amount(&amount_text) else {
+    let Some(signed) = common::parse_amount(&amount_text) else {
         return ParseOutcome {
             page,
             draft: None,
@@ -218,17 +309,54 @@ fn build_outcome(
             merchant: None,
         };
     };
+    // 0 元不是一笔有效账单（如「¥0.00」占位）；与 parse_other 的金额过滤对齐。
+    // 微信账单详情把支出显示成「-12.34」，符号只表示方向；金额统一取绝对值入库。
+    if signed == 0 {
+        return ParseOutcome {
+            page,
+            draft: None,
+            account_name,
+            target_account_name: None,
+            category_name: None,
+            merchant: None,
+        };
+    }
+    let amount = signed.abs();
+    // 退款默认忽略（2026-12-09 产品决定）：不自动建收入，也不关联原单。
+    if page == PageKind::BillDetail && common::is_refund_marker(input.texts) {
+        return ParseOutcome {
+            page,
+            draft: None,
+            account_name,
+            target_account_name: None,
+            category_name: None,
+            merchant: None,
+        };
+    }
     let kind = match page {
         PageKind::PaySuccess => BillKind::Expense,
         PageKind::ReceiveSuccess => BillKind::Income,
         PageKind::TransferSuccess => BillKind::Transfer,
-        PageKind::BillDetail => detail_kind(input.texts),
+        PageKind::BillDetail => detail_kind_from_amount(&amount_text, input.texts),
         PageKind::Unknown => return unknown(),
     };
-    // 商户/对方：取金额前的首个非关键词节点（简化实现；深度解析 WP-03b 补）
-    let merchant = merchant_guess(input.texts, account_name.as_deref());
+    // 商户/对方：账单详情优先“收款方/付款方/商户全称”字段；其它页面维持原猜测，
+    // 避免转账页把“付款方（自己）”误当成收款人。
+    let merchant = if page == PageKind::BillDetail {
+        labeled_party(input.texts).or_else(|| merchant_guess(input.texts, account_name.as_deref()))
+    } else {
+        merchant_guess(input.texts, account_name.as_deref())
+    };
     let mut note = merchant.clone().unwrap_or_default();
-    let category_name = mapping::category_for(&note, kind_as_u8(kind), false, input.hour);
+    // 分类依据：账单详情优先“商品”字段（如“滴滴出行”），比收款方公司名更能命中
+    // 内置关键词；其它页面沿用备注。
+    let category_text = if page == PageKind::BillDetail {
+        labeled_value(input.texts, &["商品", "商品名称", "交易说明"])
+            .unwrap_or_else(|| note.clone())
+    } else {
+        note.clone()
+    };
+    let category_name = mapping::category_for(&category_text, kind_as_u8(kind), false, input.hour);
     if kind == BillKind::Transfer && !note.is_empty() {
         note = format!("转账给{note}");
     }
@@ -268,6 +396,290 @@ fn kind_as_u8(k: BillKind) -> u8 {
 
 fn short_pkg(pkg: &str) -> String {
     pkg.rsplit('.').next().unwrap_or(pkg).to_string()
+}
+
+/// 通知文本解析（C4 / ADR-0059）。
+///
+/// 只做“支付成功/收款到账”这类高置信通知；识别不出就返回 Unknown，不产出草稿。
+/// `texts[0]` 是通知标题，其余是正文（Java 侧可能合并 text/bigText/subText）。
+/// 退款、待支付、失败、营销、聊天一律忽略（2026-12-09 产品决定）。
+pub fn parse_notification(
+    package: &str,
+    texts: &[String],
+    now_ms: TimestampMs,
+    hour: u32,
+) -> ParseOutcome {
+    if texts.is_empty() {
+        return unknown();
+    }
+    let title = texts[0].trim();
+    let body = texts[1..].join(" ");
+    if !notification_allowed(package, title, &body) {
+        return unknown();
+    }
+    let joined = format!("{title} {body}");
+    let expense = NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
+    let income = NOTIF_INCOME.iter().any(|k| joined.contains(k));
+    let kind = if expense {
+        BillKind::Expense
+    } else if income {
+        BillKind::Income
+    } else {
+        return unknown();
+    };
+    let Some((_, amount_text)) = alipay::find_amount(texts).or_else(|| {
+        texts
+            .iter()
+            .enumerate()
+            .find_map(|(i, t)| amount_substring(t).map(|a| (i, a)))
+    }) else {
+        return unknown();
+    };
+    let Some(amount) = common::parse_amount(&amount_text) else {
+        return unknown();
+    };
+    let amount = amount.abs();
+    if amount == 0 {
+        return unknown();
+    }
+    let merchant = notification_merchant(texts);
+    let note = merchant.clone().unwrap_or_else(|| title.to_string());
+    let category_name = mapping::category_for(&note, kind_as_u8(kind), false, hour);
+    let page = if kind == BillKind::Income {
+        PageKind::ReceiveSuccess
+    } else {
+        PageKind::PaySuccess
+    };
+    let draft = DraftBill {
+        kind,
+        amount,
+        category_id: None,
+        account_id: None,
+        target_account_id: None,
+        occurred_at: now_ms,
+        note: note.clone(),
+        source: format!("auto:{}:notification", short_pkg(package)),
+    }
+    .validated()
+    .ok();
+    ParseOutcome {
+        page,
+        draft,
+        account_name: notification_account(package, &body),
+        target_account_name: None,
+        category_name: category_name.map(|s| s.to_string()),
+        merchant,
+    }
+}
+
+/// 通知方向关键词。
+const NOTIF_EXPENSE: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "成功付款",
+    "已成功付款",
+    "扣款成功",
+    "交易成功",
+    "已支付",
+    "购买成功",
+    // 支付宝「交易提醒」模板（碰一碰/免密支付）：你有一笔 0.01 元的支出。
+    "支出",
+];
+const NOTIF_INCOME: &[&str] = &["收款到账", "收款成功", "入账", "到账", "收入"];
+
+/// 状态类否定词：命中即不是一笔成功交易（退款/未完成/关闭/账户外流）。
+const NOTIF_DENY_STATUS: &[&str] = &[
+    "退款",
+    "退回",
+    "待支付",
+    "待付款",
+    "未支付",
+    "支付失败",
+    "付款失败",
+    "交易失败",
+    "交易关闭",
+    "订单已关闭",
+    "已取消",
+    "验证码",
+    "物流",
+    "派送",
+    "签收",
+    "发货",
+    "账单提醒",
+    "还款",
+    // 账户自身划转：提现/转出不是收入（收款/入账才算）。
+    "提现",
+    "转出",
+    "取出",
+];
+
+/// 营销类词：纯营销通知要丢；但支付成功通知常带「积分/优惠券」尾巴
+/// （支付宝「你有一笔 2.00 元的支出，点击领取 4 个积分」），不能因此丢账单。
+const NOTIF_DENY_MARKETING: &[&str] = &["优惠券", "消费券", "红包", "立减", "满减", "抽奖", "积分"];
+
+/// 通知来源闸门：微信只认官方支付号，其它 App 只认官方标题。
+fn notification_allowed(package: &str, title: &str, body: &str) -> bool {
+    let joined = format!("{title} {body}");
+    if NOTIF_DENY_STATUS.iter().any(|k| joined.contains(k)) {
+        return false;
+    }
+    // 支付方向词是「钱真的动了」的证据：有它时营销尾巴（积分/优惠券）不否决整条
+    // 通知；纯营销通知（红包到账/优惠券到账）没有支出词，仍按营销丢弃。
+    let paid = NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
+    if !paid && NOTIF_DENY_MARKETING.iter().any(|k| joined.contains(k)) {
+        return false;
+    }
+    match package {
+        // 微信聊天/群/服务号的标题是联系人或群名；只接受微信支付官方通知。
+        "com.tencent.mm" => {
+            title.contains("微信支付")
+                || title.contains("微信收款助手")
+                || title.contains("微信支付凭证")
+        }
+        "com.eg.android.AlipayGphone" => {
+            // 「交易提醒」是支付宝对碰一碰/免密支付的推送标题，正文是
+            // 「你有一笔 X 元的支出/收入」；只认这个模板，避免把账单报告类推送
+            // 也放进来（正文含「支出报告」但不会有「的支出」）。
+            title.contains("支付宝")
+                || title.contains("支付成功")
+                || title.contains("付款成功")
+                || (title.contains("交易提醒")
+                    && (joined.contains("的支出") || joined.contains("的收入")))
+        }
+        p if p == "com.jingdong.app.mall" || p == "com.jd.jrapp" || p == "com.jd.waimai" => {
+            title.contains("京东")
+        }
+        p if p == "com.sankuai.meituan"
+            || p == "com.sankuai.meituan.takeoutnew"
+            || p == "com.dianping.v1" =>
+        {
+            title.contains("美团") || title.contains("大众点评")
+        }
+        p if p.starts_with("com.ss.android.ugc") => title.contains("抖音"),
+        // 拼多多支付全部跳微信/支付宝，自身没有可识别的支付成功通知；出现也不认。
+        "com.xunmeng.pinduoduo" => false,
+        _ => false,
+    }
+}
+
+/// 通知里的支付方式 → 账户名（未命中返回 None，由默认账户兜底）。
+fn notification_account(package: &str, body: &str) -> Option<String> {
+    // 长词在前，避免「零钱通」被「零钱」抢先。
+    const METHODS: &[(&str, &str)] = &[
+        ("零钱通", "微信零钱通"),
+        ("美团月付", "美团月付"),
+        ("抖音月付", "抖音月付"),
+        ("京东白条", "京东白条"),
+        ("京东小金库", "京东小金库"),
+        ("数字人民币", "数字人民币"),
+        ("云闪付", "云闪付"),
+        ("余额宝", "余额宝"),
+        ("花呗", "花呗"),
+        ("分付", "分付"),
+        ("零钱", "微信零钱"),
+        ("白条", "京东白条"),
+        ("储蓄卡", "储蓄卡"),
+        ("信用卡", "信用卡"),
+        ("银行卡", "银行卡"),
+    ];
+    if let Some((_, name)) = METHODS.iter().find(|(k, _)| body.contains(k)) {
+        return Some((*name).to_string());
+    }
+    match package {
+        "com.eg.android.AlipayGphone" => Some("支付宝".to_string()),
+        "com.jingdong.app.mall" | "com.jd.jrapp" | "com.jd.waimai" => Some("京东支付".to_string()),
+        _ => None,
+    }
+}
+
+/// 从通知句子里抠出带小数点的金额（如“支付成功 ¥23.45”“到账 8.80元”）。
+fn amount_substring(s: &str) -> Option<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '.' || chars[j] == ',') {
+            j += 1;
+        }
+        let cand: String = chars[start..j].iter().filter(|c| **c != ',').collect();
+        if cand.contains('.') && common::is_amount_text(&cand) {
+            return Some(cand);
+        }
+        i = j.max(i + 1);
+    }
+    None
+}
+
+/// 通知里的商户/收款方：`商户：xxx`、`收款方 xxx` 等，限 30 字。
+fn notification_merchant(texts: &[String]) -> Option<String> {
+    const KEYS: &[&str] = &["商户", "收款方", "付款给", "对方", "收款人"];
+    for t in texts {
+        for k in KEYS {
+            if let Some(pos) = t.find(k) {
+                let rest = t[pos + k.len()..].trim_start_matches([':', '：', ' ', '-']);
+                if !rest.is_empty() && rest.chars().count() <= 30 {
+                    return Some(rest.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 账单详情里的对方名称：优先取「收款方/付款方/商户全称…」标签的值。
+///
+/// 兼容两种无障碍结构：标签与值分离（`"收款方", "某某商户"`）或合并成一条
+/// （`"收款方 某某商户"` / `"收款方：某某商户"`）。找不到再回退 [`merchant_guess`]。
+/// 这样备注/分类不会被金额上方的商品名（如商品标题）带偏。
+fn labeled_party(texts: &[String]) -> Option<String> {
+    const LABELS: &[&str] = &[
+        "收款方",
+        "付款方",
+        "商户全称",
+        "商户名称",
+        "收款人",
+        "付款人",
+        "转账方",
+    ];
+    labeled_value(texts, LABELS)
+}
+
+/// 通用“标签 → 值”提取，兼容分离节点与合并节点。
+fn labeled_value(texts: &[String], labels: &[&str]) -> Option<String> {
+    for t in texts {
+        let tt = t.trim();
+        for label in labels {
+            let Some(after) = tt.strip_prefix(label) else {
+                continue;
+            };
+            if after.is_empty() || !after.starts_with([' ', ':', '：', '，', '\n', '\t']) {
+                continue;
+            }
+            let v = after
+                .trim_start_matches([' ', ':', '：', '，', '\n', '\t'])
+                .trim();
+            if !v.is_empty() && !common::is_amount_text(v) {
+                return Some(v.to_string());
+            }
+        }
+    }
+    for (i, t) in texts.iter().enumerate() {
+        if labels.contains(&t.trim()) {
+            if let Some(v) = texts
+                .get(i + 1)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && !common::is_amount_text(s))
+            {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// 商户/对方猜测：金额节点之前、不含"支付/金额/方式"等关键词的首个短节点。
@@ -324,7 +736,7 @@ fn merchant_guess(texts: &[String], account_name: Option<&str>) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)] // 测试断言允许 unwrap
+    #![allow(clippy::unwrap_used, clippy::expect_used)] // 测试断言允许 unwrap/expect
     use super::*;
 
     fn v(items: &[&str]) -> Vec<String> {
@@ -358,6 +770,197 @@ mod tests {
         assert_eq!(d.amount, 2345);
         assert_eq!(out.account_name.unwrap(), "支付宝");
         assert!(d.note.contains("汉堡王") || d.note.is_empty() || true); // 商户猜测尽力而为
+    }
+
+    #[test]
+    fn zero_amount_produces_no_draft() {
+        let t = v(&["支付成功", "¥0.00", "完成"]);
+        let out = parse(input(
+            alipay::PKG_ALIPAY,
+            "com.alipay.android.msp.ui.views.MspContainerActivity",
+            &t,
+            1,
+            12,
+        ));
+        assert_eq!(out.page, PageKind::PaySuccess);
+        assert!(out.draft.is_none(), "0 元不是有效账单");
+    }
+
+    #[test]
+    fn rules_empty_matches_parse() {
+        let t = v(&["支付成功", "¥23.45", "交易方式", "余额", "完成", "汉堡王"]);
+        let pi = input(alipay::PKG_ALIPAY, "x", &t, 1, 12);
+        let a = parse(pi.clone());
+        let b = parse_with_rules(pi, &Ruleset::builtin());
+        assert_eq!(a.page, b.page);
+        assert_eq!(a.draft, b.draft);
+        assert_eq!(a.category_name, b.category_name);
+    }
+
+    #[test]
+    fn rules_extra_ali_activity() {
+        let t = v(&["支付成功", "¥5.00", "订单信息", "完成"]);
+        let pi = input(alipay::PKG_ALIPAY, "com.example.PayActivity", &t, 1, 12);
+        assert!(parse(pi.clone()).draft.is_none());
+        let rules = Ruleset {
+            extra_ali_activities: vec!["com.example.PayActivity".to_string()],
+            ..Ruleset::builtin()
+        };
+        let out = parse_with_rules(pi, &rules);
+        assert_eq!(out.page, PageKind::PaySuccess);
+        assert!(out.draft.is_some());
+    }
+
+    #[test]
+    fn rules_category_override() {
+        let t = v(&["支付成功", "¥23.45", "支付方式", "零钱", "完成", "星巴克"]);
+        let pi = input("com.tencent.mm", "x", &t, 1, 12);
+        let rules = Ruleset {
+            category_overrides: vec![("咖啡".to_string(), vec!["星巴克".to_string()])],
+            ..Ruleset::builtin()
+        };
+        let out = parse_with_rules(pi, &rules);
+        assert_eq!(out.category_name.as_deref(), Some("咖啡"));
+    }
+
+    #[test]
+    fn notification_expense() {
+        let t = v(&["微信支付", "支付成功 ¥23.45"]);
+        let out = parse_notification("com.tencent.mm", &t, 1, 12);
+        assert_eq!(out.page, PageKind::PaySuccess);
+        let d = out.draft.expect("draft");
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 2345);
+    }
+
+    #[test]
+    fn notification_income() {
+        let t = v(&["支付宝", "收款到账 8.80元"]);
+        let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+        assert_eq!(out.page, PageKind::ReceiveSuccess);
+        let d = out.draft.expect("draft");
+        assert_eq!(d.kind, BillKind::Income);
+        assert_eq!(d.amount, 880);
+    }
+
+    #[test]
+    fn notification_ignores_chat() {
+        let t = v(&["微信", "晚上吃饭吗"]);
+        let out = parse_notification("com.tencent.mm", &t, 1, 12);
+        assert!(out.draft.is_none());
+    }
+
+    #[test]
+    fn notification_chat_with_payment_words_is_ignored() {
+        // 好友/群消息里出现「支付成功 50.00元」不能记成支出。
+        let one = v(&["张三", "支付成功 50.00元"]);
+        assert!(parse_notification("com.tencent.mm", &one, 1, 12)
+            .draft
+            .is_none());
+        let group = v(&["家人群(3)", "李四: 支付成功 88.00元"]);
+        assert!(parse_notification("com.tencent.mm", &group, 1, 12)
+            .draft
+            .is_none());
+    }
+
+    #[test]
+    fn notification_refund_and_marketing_are_ignored() {
+        for (pkg, title, body) in [
+            ("com.eg.android.AlipayGphone", "支付宝", "退款成功 ￥50.00"),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "消费红包已到账 5.00元",
+            ),
+            ("com.sankuai.meituan", "美团", "退款成功 ￥23.45"),
+            ("com.jingdong.app.mall", "京东", "优惠券已到账 10.00元"),
+        ] {
+            let t = v(&[title, body]);
+            assert!(
+                parse_notification(pkg, &t, 1, 12).draft.is_none(),
+                "{pkg}/{body} 不应记账"
+            );
+        }
+    }
+
+    /// 回归：退款行的标签不一定带「成功」字样，也必须被退款闸门挡住；
+    /// 同时支付页上的「申请退款」按钮不能把整页当退款丢弃。
+    #[test]
+    fn refund_row_labels_are_detected() {
+        for (pkg, line) in [
+            ("com.tencent.mm", "退款单号 4200001234"),
+            ("com.jingdong.app.mall", "退款至 微信-零钱"),
+            ("com.ss.android.ugc.aweme", "退款方式 抖音零钱"),
+            ("com.sankuai.meituan", "退款时间 2026-12-09"),
+        ] {
+            let t = v(&[line]);
+            assert!(is_refund_marker(&t), "{pkg} {line}");
+        }
+        assert!(!is_refund_marker(&v(&["支付成功", "申请退款"])));
+    }
+
+    /// 碰一碰/免密支付：支付宝推送标题是「交易提醒」，正文「你有一笔 0.01 元的支出」。
+    /// 无障碍读不到 MspContainerActivity，这条通知是碰一碰唯一可用的记账信号。
+    #[test]
+    fn notification_alipay_transaction_reminder_records_expense() {
+        // 碰一碰实际文案：尾部带「积分/话费券」营销词，不能因此丢账单。
+        for (body, cents) in [
+            ("你有一笔0.01元的支出，点击领1元话费券。", 1),
+            ("你有一笔2.00元的支出，点击领取4个支付宝积分。", 200),
+        ] {
+            let t = v(&["交易提醒", body]);
+            let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+            let d = out.draft.expect("应识别为支出");
+            assert_eq!(d.kind, BillKind::Expense, "{body}");
+            assert_eq!(d.amount, cents, "{body}");
+        }
+
+        let t = v(&["交易提醒", "你有一笔5.00元的收入"]);
+        let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+        assert_eq!(out.draft.expect("收入模板").kind, BillKind::Income);
+
+        // 账单报告类推送不含「的支出/的收入」模板，不能记账。
+        let t = v(&["交易提醒", "本周支出报告：共支出 100.00元"]);
+        assert!(parse_notification("com.eg.android.AlipayGphone", &t, 1, 12)
+            .draft
+            .is_none());
+        // 纯营销通知（没有支出方向词）仍被丢弃。
+        let t = v(&["支付宝", "积分到账 100积分"]);
+        assert!(parse_notification("com.eg.android.AlipayGphone", &t, 1, 12)
+            .draft
+            .is_none());
+    }
+
+    #[test]
+    fn notification_alipay_success_payment_wording() {
+        // 支付宝常见文案「你已成功付款」旧实现会漏记。
+        let t = v(&["支付宝", "你已成功付款 12.00元"]);
+        let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+        let d = out.draft.expect("draft");
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 1200);
+        assert_eq!(out.account_name.as_deref(), Some("支付宝"));
+    }
+
+    #[test]
+    fn notification_pay_later_and_repayment_are_ignored() {
+        for body in [
+            "花呗还款成功 100.00元",
+            "白条还款成功 100.00元",
+            "抖音月付还款成功 100.00元",
+        ] {
+            let t = v(&["支付宝", body]);
+            assert!(parse_notification("com.eg.android.AlipayGphone", &t, 1, 12)
+                .draft
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn notification_account_comes_from_payment_method() {
+        let t = v(&["微信支付", "支付成功 ￥23.45，付款方式：零钱"]);
+        let out = parse_notification("com.tencent.mm", &t, 1, 12);
+        assert_eq!(out.account_name.as_deref(), Some("微信零钱"));
     }
 
     /// 回归：空文本是生产常态（无障碍 `ev.getSource()` 为 null、节点被回收），
@@ -453,16 +1056,107 @@ mod tests {
         assert_eq!(d.amount, 2345);
     }
 
-    /// 账单详情里的转账/收入关键词仍按原版顺序换向。
+    /// 微信账单详情把支出显示成负数（`-12.34` / `−12.34`）；方向由页面判定，
+    /// 金额必须取绝对值入库，不能被 `amount <= 0` 丢掉（2026-12-07 真机 S4）。
+    #[test]
+    fn wechat_detail_negative_amount_is_expense() {
+        let base = v(&[
+            "测试商品",
+            "AMOUNT",
+            "当前状态",
+            "支付成功",
+            "支付时间",
+            "2026年12月7日 13:11:18",
+            "商品",
+            "滴滴出行",
+            "收单机构",
+            "财付通支付科技有限公司",
+            "收款方",
+            "测试商户",
+            "支付方式",
+            "零钱",
+            "交易单号",
+            "4200000000000000000000000000",
+            "查看商家订单",
+            "账单服务",
+        ]);
+        for amount_text in ["-12.34", "−12.34"] {
+            let mut t = base.clone();
+            t[1] = amount_text.to_string();
+            let out = parse(input(
+                wechat::PKG_WECHAT,
+                "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI",
+                &t,
+                0,
+                13,
+            ));
+            assert_eq!(out.page, PageKind::BillDetail, "amount={amount_text}");
+            let d = out.draft.unwrap();
+            assert_eq!(d.kind, BillKind::Expense, "amount={amount_text}");
+            assert_eq!(d.amount, 1234, "amount={amount_text}");
+            assert_eq!(out.account_name.as_deref(), Some("零钱"));
+            assert_eq!(d.note, "测试商户", "不应取商品标题");
+            assert_eq!(
+                out.category_name.as_deref(),
+                Some("打车"),
+                "分类应看商品字段"
+            );
+        }
+    }
+
+    /// 收入详情同理：`+1.00` 优先于“收款/付款”字段名，避免方向被字段名带偏。
+    #[test]
+    fn wechat_detail_positive_amount_is_income() {
+        let t = v(&[
+            "测试商品",
+            "+1.00",
+            "当前状态",
+            "已收款",
+            "付款方 张三",
+            "支付方式",
+            "零钱",
+            "交易单号",
+            "4200000000000000000000000000",
+            "账单服务",
+        ]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI",
+            &t,
+            0,
+            13,
+        ));
+        assert_eq!(out.page, PageKind::BillDetail);
+        let d = out.draft.unwrap();
+        assert_eq!(d.kind, BillKind::Income);
+        assert_eq!(d.amount, 100);
+        assert_eq!(d.note, "张三", "合并节点「付款方 张三」应提取值");
+        assert_eq!(out.account_name.as_deref(), Some("零钱"));
+    }
+
+    /// 账单详情里的转账/收入关键词仍按原版顺序换向；退款默认忽略。
     #[test]
     fn bill_detail_keyword_direction() {
         let transfer = v(&["账单详情", "评论", "账单备注", "转账给张三", "¥88.00"]);
         let out = parse(input(alipay::PKG_ALIPAY, "x", &transfer, 0, 12));
         assert_eq!(out.draft.unwrap().kind, BillKind::Transfer);
 
-        let income = v(&["账单详情", "评论", "账单备注", "退款成功", "¥12.00"]);
+        let income = v(&["账单详情", "评论", "账单备注", "收款到账", "¥12.00"]);
         let out = parse(input(alipay::PKG_ALIPAY, "x", &income, 0, 12));
         assert_eq!(out.draft.unwrap().kind, BillKind::Income);
+
+        // 退款：不建收入，也不关联原单（2026-12-09 产品决定）。
+        let refund = v(&["账单详情", "评论", "账单备注", "退款成功", "¥12.00"]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &refund, 0, 12));
+        assert!(out.draft.is_none());
+    }
+
+    /// 「收款方」是字段名，不是收入方向证据。
+    #[test]
+    fn bill_detail_party_label_is_not_income() {
+        let t = v(&["账单详情", "评论", "账单备注", "收款方", "汉堡王", "¥23.45"]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &t, 0, 12));
+        assert_eq!(out.draft.unwrap().kind, BillKind::Expense);
     }
 
     #[test]

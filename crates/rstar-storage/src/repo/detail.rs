@@ -70,6 +70,8 @@ pub struct Detail {
     pub merged_into_id: Option<i64>,
     /// 导入批次（v7）
     pub import_batch_id: Option<i64>,
+    /// 导入行唯一键（v8；支付宝订单号等，跨账单重叠期去重）
+    pub import_row_key: Option<String>,
     /// 关联分组（v6；`None` = 未关联）
     pub link_id: Option<i64>,
     /// 已核对（v6；仅标记，不改金额）
@@ -206,6 +208,7 @@ impl<'a> DetailRepo<'a> {
             split_parent_id: row.get("split_parent_id")?,
             merged_into_id: row.get("merged_into_id")?,
             import_batch_id: row.get("import_batch_id")?,
+            import_row_key: row.get("import_row_key")?,
             link_id: row.get("link_id")?,
             checked: row.get("checked")?,
             address: row.get("address")?,
@@ -247,10 +250,10 @@ impl<'a> DetailRepo<'a> {
                  bx_state, is_reimburse, not_include, paid, due_date_ms, is_pre, installment,
                  cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
                  fee_included, combo_group_id, combo_name, split_parent_id, merged_into_id,
-                 import_batch_id, link_id, checked, address, deleted)
+                 import_batch_id, link_id, checked, address, deleted, import_row_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
-                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)",
+                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -294,7 +297,8 @@ impl<'a> DetailRepo<'a> {
                 d.link_id,
                 d.checked,
                 d.address,
-                d.deleted
+                d.deleted,
+                d.import_row_key
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -687,7 +691,7 @@ impl<'a> DetailRepo<'a> {
                     COALESCE(SUM(CASE WHEN detail_type = 2 THEN amount_cents END), 0)
                  FROM details
                  WHERE book_id = ?1 AND deleted = 0 AND not_include = 0 AND bx_state = 0
-                   AND NOT (is_pre = 1 AND paid = 0)
+                   AND NOT (is_pre = 1 AND COALESCE(paid, 1) = 0)
                    AND time_ms >= ?2 AND time_ms < ?3",
                 [book_id, start_ms, end_ms],
                 |row| {

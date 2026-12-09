@@ -4,9 +4,9 @@
 // SAF 选文件/另存与结果呈现。
 //
 // 事实边界（不在本页扩展格式支持）：
-// - 唯一受支持的导入来源是本应用导出的 14 列 CSV；微信/支付宝账单仍未支持，
-//   只作为说明出现，不提供可点击的假入口；
-// - 导入报告只有总行数/成功笔数/跳过行数，不提供逐行错误清单，页面如实注明。
+// - 本应用 14 列 CSV 可导入；支付宝导出账单有预设适配（表头识别/收支过滤/
+//   账户兜底）；微信账单仍未支持，只作为说明出现，不提供可点击的假入口；
+// - 导入报告含总行数/成功笔数/跳过行数与逐行原因（最多 200 条），页面如实展示。
 library;
 
 import 'dart:io';
@@ -350,9 +350,19 @@ class _ImportExportPageState extends State<ImportExportPage> {
   Future<ImportReportDto> _importFile({
     required String path,
     CsvColumnMappingDto? mapping,
+    int? alipayFallbackAccountId,
   }) async {
     Future<ImportReportDto> run({bool allowDuplicate = false}) {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (alipayFallbackAccountId != null) {
+        return importAlipayCsv(
+          path: path,
+          fallbackAccountId: alipayFallbackAccountId,
+          nowMs: nowMs,
+          utcOffsetMs: _offsetMs,
+          allowDuplicate: allowDuplicate ? true : null,
+        );
+      }
       return mapping == null
           ? importCsv(
               path: path,
@@ -519,6 +529,89 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
+  /// 支付宝账单导入：选文件 → 选兜底账户 → 预设适配入库。
+  ///
+  /// 账户列（收/付款方式）能对上账本账户时用该账户；对不上（余额宝/花呗等
+  /// 未建账）时记到用户选定的兜底账户，避免这些行被整行丢弃。
+  Future<void> _importAlipay() async {
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _running = s.importAlipayTitle;
+      _error = null;
+      _retry = null;
+    });
+    String? pickedPath;
+    try {
+      final picked = await PlatformChannel.pickFile();
+      if (!mounted || picked.cancelled) return;
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        _toast('${s.pickFileFailed}（${picked.errorCode}）');
+        return;
+      }
+      pickedPath = path;
+      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
+      final info = await ensureDb();
+      final accounts = await listAccounts(bookId: info.bookId);
+      if (!mounted) return;
+      if (accounts.isEmpty) {
+        _toast(s.importAlipayNoAccount);
+        return;
+      }
+      final fallbackId = await PickerSheet.show<int>(
+        context: context,
+        title: s.importAlipayAccountTitle,
+        child: ListView(
+          shrinkWrap: true,
+          children: <Widget>[
+            for (final a in accounts)
+              GroupedListTile(
+                icon: Icons.account_balance_wallet_outlined,
+                title: a.name,
+                onTap: () => Navigator.of(context).pop<int>(a.id.toInt()),
+              ),
+          ],
+        ),
+      );
+      if (fallbackId == null || !mounted) return;
+      setState(() {
+        _importName = name;
+        _importReport = null;
+      });
+      final report = await _importFile(
+        path: path,
+        alipayFallbackAccountId: fallbackId,
+      );
+      await ensureDb();
+      if (!mounted) return;
+      setState(() => _importReport = report);
+      await _loadBatches();
+      _toast(s.importCsvReport(report.imported, report.skipped));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorText(e);
+        _retry = _importAlipay;
+      });
+      _toast('${s.importExportFailed}：${errorText(e)}');
+    } finally {
+      final tmp = pickedPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
   /// 导出当前账本照片 ZIP（含 manifest.csv）。
   Future<void> _exportPhotos() async {
     final s = stringsOf(context);
@@ -654,6 +747,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     subtitle: s.importMappedHint,
                     showChevron: true,
                     onTap: _busy ? null : _importMapped,
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.account_balance_wallet_outlined,
+                    iconColor: neutral,
+                    title: s.importAlipayTitle,
+                    subtitle: s.importAlipayHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _importAlipay,
                   ),
                   _divider(),
                   // 未支持的来源只做说明，不提供可点击入口
@@ -822,7 +924,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
-  /// 导入结果：文件、总行数、成功笔数、跳过行数（无逐行清单）。
+  /// 导入结果：文件、总行数、成功笔数、跳过行数，以及逐行问题清单（行号 + 原因）。
   Widget _importResultCard(RstarStrings s, ImportReportDto report) {
     final theme = Theme.of(context);
     final name = _importName;

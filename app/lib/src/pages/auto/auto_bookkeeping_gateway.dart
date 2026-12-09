@@ -20,12 +20,14 @@ class AutoPageData {
     required this.books,
     required this.accounts,
     required this.accessibilityEnabled,
+    this.notificationListenerEnabled = false,
+    this.notificationListenerConnected = false,
   });
 
   /// 设置（含今日/本月/累计计数）。
   final AutoSettingsDto settings;
 
-  /// 10 个内置应用的逐项开关状态。
+  /// 内置应用（与 Rust `AUTO_APPS` 同源）的逐项开关状态。
   final List<AutoAppDto> apps;
 
   /// 已保存的自动记账明细（新→旧）。
@@ -42,6 +44,12 @@ class AutoPageData {
 
   /// 系统无障碍服务当前是否已启用（独立于应用内总开关）。
   final bool accessibilityEnabled;
+
+  /// 系统「通知使用权限」是否已授予（通知监听兜底通道，独立于无障碍）。
+  final bool notificationListenerEnabled;
+
+  /// 已授权的通知监听服务是否已实际连接（系统勾选 ≠ 已绑定）。
+  final bool notificationListenerConnected;
 }
 
 /// 自动记账设置页的数据源与写入接口。
@@ -75,14 +83,22 @@ abstract class AutoBookkeepingGateway {
   Future<bool> openAccessibilitySettings();
 
   /// 直达本应用的无障碍服务详情页（默认退回总列表，测试桩无需实现）。
-  Future<bool> openAccessibilityServiceDetails() =>
-      openAccessibilitySettings();
+  Future<bool> openAccessibilityServiceDetails() => openAccessibilitySettings();
 
   /// 服务是否已实际连接（默认 true，避免旧测试桩误报未运行）。
   Future<bool> isAccessibilityRunning() async => true;
 
   /// 确保通知权限（Android 13+）；拒绝不影响记账，只影响「已记账」通知。
   Future<bool> ensureNotificationPermission();
+
+  /// 系统「通知使用权限」是否已授予（通知监听兜底；测试桩默认 false）。
+  Future<bool> isNotificationListenerEnabled() async => false;
+
+  /// 已授权的通知监听服务是否已实际连接（测试桩默认 false）。
+  Future<bool> isNotificationListenerConnected() async => false;
+
+  /// 打开系统「通知使用权限」列表（测试桩默认 false）。
+  Future<bool> openNotificationListenerSettings() async => false;
 
   /// 让无障碍服务弹出预览面板；返回是否真的展示。
   Future<bool> previewPanel();
@@ -122,7 +138,12 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
     final saved = await listAutoDetails(bookId: settings.bookId, limit: 50);
     final drafts = await autoDrafts();
     final accounts = await listAccounts(bookId: settings.bookId);
-    final accessibility = await PlatformChannel.isAccessibilityEnabled();
+    // 三个系统事实并行读取：无障碍授权、通知使用权、监听器是否已实际绑定。
+    final auth = await Future.wait<bool>(<Future<bool>>[
+      PlatformChannel.isAccessibilityEnabled(),
+      PlatformChannel.isNotificationListenerEnabled(),
+      PlatformChannel.isNotificationListenerConnected(),
+    ]);
     return AutoPageData(
       settings: settings,
       apps: apps,
@@ -130,7 +151,9 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
       drafts: drafts,
       books: books,
       accounts: accounts,
-      accessibilityEnabled: accessibility,
+      accessibilityEnabled: auth[0],
+      notificationListenerEnabled: auth[1],
+      notificationListenerConnected: auth[2],
     );
   }
 
@@ -191,6 +214,18 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
   @override
   Future<bool> ensureNotificationPermission() =>
       PlatformChannel.ensureNotificationPermission();
+
+  @override
+  Future<bool> isNotificationListenerEnabled() =>
+      PlatformChannel.isNotificationListenerEnabled();
+
+  @override
+  Future<bool> isNotificationListenerConnected() =>
+      PlatformChannel.isNotificationListenerConnected();
+
+  @override
+  Future<bool> openNotificationListenerSettings() =>
+      PlatformChannel.openNotificationListenerSettings();
 
   @override
   Future<bool> previewPanel() async {

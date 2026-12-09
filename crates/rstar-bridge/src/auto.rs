@@ -1,27 +1,29 @@
-//! 自动记账服务接线（WP-14 自 `rstar-android/src/auto.rs` 迁入，逐函数对齐）。
+//! 自动记账服务接线（WP-14 自 `rstar-android/src/auto.rs` 迁入）。
 //!
 //! 本模块是纯逻辑层：不依赖 JNI，可在宿主端编译并单测。
 //! JNI 侧（[`crate::auto_jni`]，仅安卓目标编译）在无障碍服务回调线程调用本模块，
-//! 完成端到端链路：页面文本 → 解析 → 去重 → 入库 → 通知。
+//! 完成端到端链路：页面文本 → 解析 → 去重（页面指纹 + 订单号 `import_row_key`）→ 入库 → 通知。
 //!
 //! 判重四件（对应原 App AutoService/e.j 语义，见 docs/research/app-autoparser.md §1）：
 //! ① 自我保护 [`is_own_ui`]；② 忽略页（由引擎 `parse()` 内建拦截，见 [`precheck`] 注）；
 //! ③ 解析前不按同页相似度丢弃：解析后按完整事件键去重（避免金额相近的真实两笔被吞）；
-//! ④ 近 [`DEDUP_WINDOW_MS`] 内已入库 from=AUTO 且同金额（±slack）明细 → 丢弃（查库）。
+//! ④ 金额窗口去重 [`dup_in_window`]：语义保留在单测里；与 ③/订单号去重叠加会吞掉
+//!    同额的真实第二笔，生产链路只用 ③ 与订单号/导入行键。
 //!
-//! 迁移说明：本文件与旧 `rstar-android/src/auto.rs` 逻辑逐函数一致，仅两处差异——
-//! ① 金额格式化改用本 crate 内的 [`format_cents`]（旧为 `crate::amount::format_cents`，
-//! 输出逐字相同）；② 模块路径自 `crate::auto` 变为 `crate::auto`（crate 根变化）。
-//! 旧文件按工作包红线保持原样不动。
+//! 本模块与旧 egui 线不再逐函数对应：旧 `rstar-android/src/auto.rs` 属遗留线，
+//! 按工作包红线保持原样不动。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
 use rstar_autoparse::{fingerprint, is_own_ui, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS};
 use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
+use rstar_storage::repo::automap::kind as automap_kind;
 use rstar_storage::repo::{
-    Account, AccountRepo, BookRepo, CategoryMatch, CategoryRepo, ConfigRepo, Detail, DetailRepo,
+    Account, AccountRepo, AutoMapRepo, BookRepo, CategoryMatch, CategoryRepo, ConfigRepo, Detail,
+    DetailRepo,
 };
 use rstar_storage::{seed, StorageError};
 use rusqlite::Connection;
@@ -47,7 +49,7 @@ pub const CONFIG_AUTO_ENABLED: &str = "auto_bookkeeping";
 pub const CONFIG_AUTO_NOTIFY: &str = "auto_notify";
 /// 配置键：自动记账写入的目标账本 id（空 = 当前账本）。
 pub const CONFIG_AUTO_BOOK: &str = "auto_book_id";
-/// 配置键：未识别到账户时的默认账户 id（空 = 按名称匹配，再兜底首个账户）。
+/// 配置键：未识别到账户时的默认账户 id（空 = 留空，由用户在草稿里选）。
 pub const CONFIG_AUTO_ACCOUNT: &str = "auto_default_account";
 /// 配置键：落库策略（`"save"` = 识别即入库；空/其它 = 先进草稿待确认；WP-23a2）。
 pub const CONFIG_AUTO_MODE: &str = "auto_mode";
@@ -57,14 +59,20 @@ pub const CONFIG_AUTO_DISABLED_APPS: &str = "auto_disabled_apps";
 /// 当前账本配置键（与 `api::CONFIG_CURRENT_BOOK` 同键；此处独立常量避免跨模块耦合）。
 const CONFIG_CURRENT_BOOK: &str = "current_book_id";
 
+/// 收支配色互换键（与 `api::CONFIG_KEY_AMOUNT_COLOR_SWAP` 同键；`"1"` = 红涨绿跌）。
+const CONFIG_AMOUNT_COLOR_SWAP: &str = "amount_color_swap";
+
 /// 内置支持应用：`(应用 key, 包名列表)`。
 ///
 /// 包名以 `.` 结尾表示前缀族（如抖音 `com.ss.android.ugc.*`、美团 `com.sankuai.*`）；
 /// key 是稳定的持久化标识，显示名由 Dart 经 l10n 解析（禁止在 Rust 侧写用户文案）。
+///
+/// 拼多多、云闪付、数字人民币、网商银行已下线（2026-12-09 产品决定）：拼多多支付
+/// 走微信/支付宝；云闪付/数币/网商银行当前没有可验证的真机链路，先不监听。
+/// 引擎里的包名规则保留，重开时只需加回本表。
 pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("alipay", &["com.eg.android.AlipayGphone"]),
     ("wechat", &["com.tencent.mm"]),
-    ("unionpay", &["com.unionpay"]),
     (
         "jd",
         &["com.jingdong.app.mall", "com.jd.jrapp", "com.jd.waimai"],
@@ -72,10 +80,10 @@ pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("taobao", &["com.taobao.taobao", "com.tmall.wireless"]),
     ("meituan", &["com.sankuai.", "com.dianping.v1"]),
     ("douyin", &["com.ss.android.ugc."]),
-    ("pdd", &["com.xunmeng.pinduoduo"]),
-    ("dcep", &["cn.gov.pbc.dcep"]),
-    ("mybank", &["com.mybank.android.phone"]),
 ];
+
+/// 已下线但仍接受的历史应用 key：只用于兼容旧配置里的禁用列表，不再监听。
+pub const LEGACY_APP_KEYS: &[&str] = &["pdd", "unionpay", "dcep", "mybank"];
 
 /// 包名 → 内置应用 key（未收录 → None；前缀族按起点匹配）。
 pub fn app_key_for_pkg(pkg: &str) -> Option<&'static str> {
@@ -219,8 +227,8 @@ pub fn snapshot_state() -> (String, TimestampMs) {
     }
 }
 
-/// 事件已处理（入库成功 / 已发跳过通知 / 判重复）后更新状态，
-/// 拦住同一页面后续无障碍事件的重复解析与通知。
+/// 记录最近一次已处理事件的指纹与时间，供 [`snapshot_state`] 诊断/对照使用；
+/// 解析前预检不再据此丢弃事件（同页也可能藏着一笔新交易）。
 pub fn mark_handled(texts: &[String], now_ms: TimestampMs) {
     if let Ok(mut g) = AUTO_STATE.lock() {
         g.last_fp = fingerprint(texts);
@@ -231,6 +239,9 @@ pub fn mark_handled(texts: &[String], now_ms: TimestampMs) {
 /// ④ 金额窗口去重：近 [`DEDUP_WINDOW_MS`] 内是否已存在同金额（±slack）的
 /// 自动记账（from=AUTO）未删明细（原 e.j 语义，对称 ±2 元按 WP-09 精化版）。
 /// 查询失败按「无重复」放行——宁可重复，不漏记。
+///
+/// 与页面指纹 / `import_row_key` 判重叠加会吞掉同额的真实第二笔，所以链路不调用它；
+/// 保留函数是为了窗口语义仍有单测覆盖，重新接入前必须先确认不与现有判重冲突。
 pub fn dup_in_window(
     conn: &Connection,
     book_id: i64,
@@ -280,6 +291,7 @@ pub fn map_draft(
 ) -> Result<MappedDraft, StorageError> {
     map_draft_with(
         conn,
+        "",
         draft,
         account_name,
         target_name,
@@ -292,14 +304,15 @@ pub fn map_draft(
 
 /// 草稿 + 引擎映射提示 + 目标配置 → [`Detail`]（from=AUTO）。
 ///
-/// - 分类：`category_name` → [`CategoryRepo::find_category_by_name`]，找不到 → 无分类；
-/// - 账户：`account_name` 按名精确匹配；匹配不到时优先 `target.default_account_id`
-///   （须存在于目标账本），否则取目标账本首个账户并在备注追加「请确认账户」；
-/// - 转账：目标账户按名匹配不到 → [`MappedDraft::SkipTransfer`]；
+/// - 分类：`category_name` → [`CategoryRepo::resolve_category`]，找不到 → 无分类；
+/// - 账户：[`resolve_account`]（学习映射/归一/精确/默认账户）；匹配不到留空并在备注
+///   追加「请确认账户」，不再静默落到账本首个账户；
+/// - 转账：目标账户映射不到 → [`MappedDraft::SkipTransfer`]；
 /// - 金额/时间/来源：草稿原值（from=AUTO），币种取默认人民币，汇率 ×1000。
 #[allow(clippy::too_many_arguments)]
 pub fn map_draft_with(
     conn: &Connection,
+    package: &str,
     draft: &DraftBill,
     account_name: Option<&str>,
     target_name: Option<&str>,
@@ -314,9 +327,10 @@ pub fn map_draft_with(
         BillKind::Transfer => detail_type::TRANSFER,
     };
     let accounts = AccountRepo::new(conn).list_by_book(target.book_id)?;
-    // 转账：目标账户映射不到 → 跳过（不入库）
+    // 转账：目标账户映射不到 → 跳过（不入库）。
+    // 目标账户不套「默认账户」兜底：默认账户是付款来源，套用会变成自己转自己。
     let target_account_id = if draft.kind == BillKind::Transfer {
-        match target_name.and_then(|n| find_account_by_name(&accounts, n)) {
+        match target_name.and_then(|n| resolve_account(conn, &accounts, package, n, 0)) {
             Some(id) => Some(id),
             None => return Ok(MappedDraft::SkipTransfer),
         }
@@ -336,21 +350,27 @@ pub fn map_draft_with(
         },
         None => (None, None),
     };
-    // 账户按名；兜底顺序：配置的默认账户 → 目标账本首个账户（并提示确认，提示文案随 lang）
+    // 账户：学习映射/归一/精确匹配 → 配置默认账户；都没有就留空（提示确认）。
     let confirm_hint = strings(lang).auto_remark_confirm_account;
-    let mut need_confirm = false;
-    let configured_default = (target.default_account_id > 0)
-        .then(|| accounts.iter().find(|a| a.id == target.default_account_id))
-        .flatten()
-        .map(|a| a.id);
     let account_id = account_name
-        .and_then(|n| find_account_by_name(&accounts, n))
+        .filter(|n| !n.trim().is_empty())
+        .and_then(|n| resolve_account(conn, &accounts, package, n, 0))
         .or_else(|| {
-            configured_default.or_else(|| {
-                need_confirm = true;
-                accounts.first().map(|a| a.id)
-            })
+            (target.default_account_id > 0)
+                .then(|| {
+                    accounts
+                        .iter()
+                        .find(|a| a.id == target.default_account_id)
+                        .map(|a| a.id)
+                })
+                .flatten()
         });
+    let need_confirm = account_id.is_none();
+    // 转账必须同时有转出与转入账户：只写转入方会让目标账户余额凭空增加。
+    if draft.kind == BillKind::Transfer && (account_id.is_none() || account_id == target_account_id)
+    {
+        return Ok(MappedDraft::SkipTransfer);
+    }
     let remark = if need_confirm && draft.note.is_empty() {
         confirm_hint.to_string()
     } else if need_confirm {
@@ -378,13 +398,39 @@ pub fn map_draft_with(
     Ok(MappedDraft::Detail(Box::new(detail)))
 }
 
+/// 识别来源通道：无障碍 / 通知监听。
+///
+/// 跨通道互斥只覆盖「同一应用 + 同类型 + 同金额 + 约 12 秒内」：支付宝等应用
+/// 在付款瞬间会同时产生页面事件与系统通知，两路文本集合不同、页面指纹必然
+/// 不同，必须靠通道级短窗口挡住第二笔；窗口刻意取短，避免把 12 秒内真实发生
+/// 的第二笔同额消费误吞。同通道去重仍由 [`event_key`] 的页面指纹负责。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// 无障碍事件（`nativeOnEvent`）。
+    A11y,
+    /// 通知监听（`nativeOnNotification`）。
+    Notification,
+}
+
+impl Channel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Channel::A11y => "a11y",
+            Channel::Notification => "notify",
+        }
+    }
+}
+
 /// 入库结果。
 #[derive(Debug)]
 pub enum StoreResult {
     /// 已入库：新明细 id + 通知正文（「该账单已添加：分类 金额」）。
     Stored { detail_id: i64, notice: String },
-    /// 窗口内重复（④），静默丢弃（原 e.j 语义：无通知）。
+    /// 重复事件（事件键或订单号已存在），静默丢弃（原 e.j 语义：无通知）。
     Duplicate,
+    /// 另一通道已在短窗口内记录了同应用/同类型/同金额的一笔：
+    /// 静默丢弃本次，不写库、不弹窗、不发通知。
+    CrossChannelDuplicate,
     /// 转账目标账户映射不到，跳过未入库；`reason` 为通知正文。
     SkippedTransfer { reason: String },
     /// 自动记账总开关关闭 / 该应用被禁用（WP-23a）：静默丢弃，不写库不通知。
@@ -430,7 +476,7 @@ fn is_lock_conflict(e: &StorageError) -> bool {
     }
 }
 
-/// 端到端入库：短连接打开 `db_path`（用完即关）→ 配置门控（WP-23a）→ ④窗口去重 →
+/// 端到端入库：短连接打开 `db_path`（用完即关）→ 配置门控（WP-23a）→ 事件键/订单号去重 →
 /// 草稿映射 → 插入明细 → 相关账户余额重算。锁冲突重试 1 次（WP-09 §1）。
 /// 通知/备注文案语言随 `lang`（服务线程经 JNI 探测，见 `auto_jni::service_lang`）。
 ///
@@ -451,14 +497,81 @@ pub fn store_draft(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
-    match store_once(
+    store_draft_from(
         db_path,
         package,
         page_fp,
+        Channel::A11y,
         draft,
         account_name,
         target_name,
         category_name,
+        now_ms,
+        lang,
+    )
+}
+
+/// 带来源通道的入库入口（通知监听必须显式传 [`Channel::Notification`]）。
+///
+/// 无障碍路径继续用 [`store_draft`]（等价于 `Channel::A11y`），保持历史测试与
+/// 调用方式不变；只有通知 JNI 入口走本函数，避免“默认通道”被静默复用。
+#[allow(clippy::too_many_arguments)]
+pub fn store_draft_from(
+    db_path: &Path,
+    package: &str,
+    page_fp: &str,
+    channel: Channel,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    now_ms: TimestampMs,
+    lang: Lang,
+) -> Result<StoreResult, StorageError> {
+    store_draft_with_order(
+        db_path,
+        package,
+        page_fp,
+        channel,
+        draft,
+        account_name,
+        target_name,
+        category_name,
+        None,
+        now_ms,
+        lang,
+    )
+}
+
+/// 与 [`store_draft_from`] 相同，但带「订单号」强身份（P2）。
+///
+/// `order_id` 同时写入 `details.import_row_key`，与 CSV 账单导入共用同一唯一索引：
+/// 通知/页面已记的订单，之后导入同月账单会被跳过；反之亦然。空串/None = 无单号，
+/// 仍走页面指纹 + 事件键去重。
+#[allow(clippy::too_many_arguments)]
+pub fn store_draft_with_order(
+    db_path: &Path,
+    package: &str,
+    page_fp: &str,
+    channel: Channel,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    order_id: Option<&str>,
+    now_ms: TimestampMs,
+    lang: Lang,
+) -> Result<StoreResult, StorageError> {
+    match store_once(
+        db_path,
+        package,
+        page_fp,
+        channel,
+        draft,
+        account_name,
+        target_name,
+        category_name,
+        order_id,
         now_ms,
         lang,
     ) {
@@ -469,10 +582,12 @@ pub fn store_draft(
                 db_path,
                 package,
                 page_fp,
+                channel,
                 draft,
                 account_name,
                 target_name,
                 category_name,
+                order_id,
                 now_ms,
                 lang,
             )
@@ -482,38 +597,116 @@ pub fn store_draft(
 }
 
 /// 持久事件去重 key 前缀（RP-21；configs KV，带 TTL 清理）。
-const EVENT_PREFIX: &str = "auto_event:";
+///
+/// v2：身份从有损 `fingerprint` 改为 `dedup_identity`（含交易单号）。旧 `auto_event:`
+/// 键在 `prune_auto_events` 中一次性清掉，避免升级后旧键永久堆积。
+const EVENT_PREFIX: &str = "auto_event:v2:";
 /// 已确认草稿 → 明细 id 的持久映射（RP-21：并发/重复确认幂等）。
 const CONFIRMED_PREFIX: &str = "auto_confirmed:";
 /// 草稿确认占位 key（唯一约束用于抢占，失败回滚后可重试）。
 const CLAIM_PREFIX: &str = "auto_claim:";
 /// 事件记录保留期（7 天；大于支付页重复出现的最长时间）。
 const EVENT_TTL_MS: i64 = 7 * 24 * 3_600_000;
+/// 跨通道互斥键前缀。键 = `auto_xchan:{app_key}|{kind}|{amount_cents}`。
+const XCHAN_PREFIX: &str = "auto_xchan:";
+/// 跨通道短窗口（12 秒）：同一笔支付的无障碍事件与系统通知通常相差 < 2 秒，
+/// 12 秒覆盖通知延迟，又不会把随后真实发生的第二笔同额消费误判为重复。
+const XCHAN_TTL_MS: i64 = 12_000;
+/// 过期键清理的最小间隔；清理失败只记日志，绝不阻断入账。
+const PRUNE_INTERVAL_MS: i64 = 60_000;
+/// 上次清理时间（进程级；0 = 尚未清理）。
+static LAST_PRUNE_MS: AtomicI64 = AtomicI64::new(0);
 
-/// 完整事件键：包名 + 类型 + 页面身份 + 金额 + 备注。
+/// 跨通道互斥检查（必须在入账事务内调用）。
+///
+/// - 首次写入标记 → 放行；
+/// - 标记未过期且来自**另一通道** → 返回标记键，调用方删除并丢弃本次；
+/// - 同通道或已过期 → 刷新时间后放行（同通道的真实第二笔由 `event_key` 判定）。
+fn cross_channel_check(
+    tx: &Connection,
+    app_key: &str,
+    draft: &DraftBill,
+    channel: Channel,
+    now_ms: TimestampMs,
+) -> Result<Option<String>, StorageError> {
+    let key = format!(
+        "{XCHAN_PREFIX}{app_key}|{}|{}",
+        bill_kind_code(draft.kind),
+        draft.amount
+    );
+    let inserted = tx.execute(
+        "INSERT OR IGNORE INTO configs(key, value) VALUES (?1, ?2)",
+        rusqlite::params![key, format!("{now_ms}:{}", channel.as_str())],
+    )?;
+    if inserted > 0 {
+        return Ok(None);
+    }
+    let value: String =
+        tx.query_row("SELECT value FROM configs WHERE key = ?1", [&key], |row| {
+            row.get(0)
+        })?;
+    let (ts, ch) = value
+        .split_once(':')
+        .map(|(ts, ch)| (ts.parse::<i64>().unwrap_or(0), ch))
+        .unwrap_or((0, ""));
+    if now_ms.saturating_sub(ts) <= XCHAN_TTL_MS && ch != channel.as_str() {
+        return Ok(Some(key));
+    }
+    tx.execute(
+        "UPDATE configs SET value = ?1 WHERE key = ?2",
+        rusqlite::params![format!("{now_ms}:{}", channel.as_str()), key],
+    )?;
+    Ok(None)
+}
+
+/// best-effort 清理过期键：限频 + 失败只记日志（清理失败不能导致账单丢失）。
+fn maybe_prune(conn: &Connection, now_ms: TimestampMs) {
+    let last = LAST_PRUNE_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(last) < PRUNE_INTERVAL_MS {
+        return;
+    }
+    if LAST_PRUNE_MS
+        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    if let Err(e) = prune_auto_events(conn, now_ms) {
+        log::warn!("自动记账清理过期键失败（忽略本次）: {e}");
+    }
+}
+
+/// 完整事件键：包名 + 类型 + 页面身份 + 金额（无障碍再加备注）。
 ///
 /// 没有可靠交易号时，「同一事件」由**页面文本指纹**证明：同一支付页的重复事件
 /// （内容变化、App 重启后重放）指纹一致 → 去重；两笔真实交易即使金额/备注相同，
 /// 单号、时间等文本不同 → 指纹不同，都会保留（RP-21）。
 ///
+/// 通知通道不带备注：备注由正文提炼，同一条通知更新正文时备注会变，
+/// 带进来就会把「同一条通知的更新」当成新事件重复入账。
+///
 /// 生产路径的 `draft.occurred_at` 是「事件到达时刻」，每次事件都不同，不能入键
 /// （否则持久去重永远失效）；只有调用方拿不到文本（`page_fp` 为空）时才退回旧口径。
-fn event_key(package: &str, page_fp: &str, draft: &DraftBill) -> String {
-    let note = draft
-        .note
-        .chars()
-        .map(|c| {
-            if c == '\n' || c == '\r' || c == '|' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect::<String>();
+fn event_key(package: &str, page_fp: &str, draft: &DraftBill, include_note: bool) -> String {
+    let note = if include_note {
+        draft
+            .note
+            .chars()
+            .map(|c| {
+                if c == '\n' || c == '\r' || c == '|' {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+    } else {
+        String::new()
+    };
     let identity = if page_fp.is_empty() {
         draft.occurred_at.to_string()
     } else {
-        // 指数字节可能很长（最多 80 个节点），入 configs 键前压成 64 位
+        // 页面指纹可能很长，入 configs 键前压成 64 位
         format!("{:016x}", fnv1a64(page_fp))
     };
     format!(
@@ -553,7 +746,23 @@ fn claim_event(conn: &Connection, key: &str, value: &str) -> Result<bool, Storag
 /// 清理过期事件/确认记录（避免 configs 无限增长）。
 fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError> {
     let repo = ConfigRepo::new(conn);
-    for prefix in [EVENT_PREFIX, CONFIRMED_PREFIX, CLAIM_PREFIX] {
+    // v2 迁移：旧 `auto_event:` 键的身份算法有损，升级后不再命中；直接删除。
+    // `list_prefix("auto_event:")` 会同时返回 v2 键，先跳过它们。
+    for (key, value) in repo.list_prefix("auto_event:")? {
+        if !key.starts_with(EVENT_PREFIX) {
+            repo.delete(&key)?;
+            continue;
+        }
+        let ts = value
+            .split(':')
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if now_ms.saturating_sub(ts) > EVENT_TTL_MS {
+            repo.delete(&key)?;
+        }
+    }
+    for prefix in [CONFIRMED_PREFIX, CLAIM_PREFIX] {
         for (key, value) in repo.list_prefix(prefix)? {
             let ts = value
                 .split(':')
@@ -565,7 +774,102 @@ fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError>
             }
         }
     }
+    // 跨通道标记只有 12 秒语义，留 5 倍余量即可；避免 configs 里长期堆积。
+    for (key, value) in repo.list_prefix(XCHAN_PREFIX)? {
+        let ts = value
+            .split(':')
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if now_ms.saturating_sub(ts) > XCHAN_TTL_MS * 5 {
+            repo.delete(&key)?;
+        }
+    }
+    prune_drafts(&repo)?;
     Ok(())
+}
+
+/// 草稿数量上限：只防无限堆积，不按时间静默删除——草稿对应尚未确认的真实账单，
+/// 删掉用户就看不到了；清理由用户在草稿箱里主动做。
+const DRAFT_MAX: usize = 1000;
+
+/// 清理超量草稿（保留最新 `DRAFT_MAX` 条）与无法解析的历史残留。
+fn prune_drafts(repo: &ConfigRepo<'_>) -> Result<(), StorageError> {
+    let mut drafts: Vec<(i64, i64)> = Vec::new(); // (id, created_ms)
+    for (key, value) in repo.list_prefix(DRAFT_PREFIX)? {
+        match AutoDraft::decode(&value) {
+            Some(d) => drafts.push((d.id, d.created_ms)),
+            // 段数/数字异常（旧版本升级残留）：删掉，避免列表永远无法渲染。
+            None => {
+                repo.delete(&key)?;
+                if let Some(id) = key
+                    .strip_prefix(DRAFT_PREFIX)
+                    .and_then(|s| s.parse::<i64>().ok())
+                {
+                    repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?;
+                }
+            }
+        }
+    }
+    if drafts.len() > DRAFT_MAX {
+        drafts.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        for (id, _) in drafts.into_iter().skip(DRAFT_MAX) {
+            repo.delete(&format!("{DRAFT_PREFIX}{id}"))?;
+            repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 同额提示窗口：跨 App 付款可能被商户页与支付页各记一次，短时间内出现同额自动
+/// 明细时提醒用户核对。窗口取短值，避免把半小时后的第二笔同额消费也标上。
+const SAME_AMOUNT_HINT_MS: i64 = 60_000;
+
+/// 近 [`SAME_AMOUNT_HINT_MS`] 内已有同账本、同方向、同金额的自动明细或草稿 → 返回提示文案。
+///
+/// 只提示、不拦截：两笔真实的同额消费同样可能落在窗口内，自动删除用户账单不可逆。
+fn same_amount_hint(
+    conn: &Connection,
+    book_id: i64,
+    draft: &DraftBill,
+    now_ms: TimestampMs,
+    lang: Lang,
+) -> Result<Option<String>, StorageError> {
+    let hint = || strings(lang).auto_remark_same_amount.to_string();
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM details
+          WHERE book_id = ?1 AND deleted = 0 AND from_src = ?2
+            AND detail_type = ?3 AND amount_cents = ?4
+            AND time_ms > ?5 AND time_ms <= ?6",
+        rusqlite::params![
+            book_id,
+            source::AUTO,
+            bill_kind_code(draft.kind),
+            draft.amount,
+            now_ms - SAME_AMOUNT_HINT_MS,
+            now_ms
+        ],
+        |r| r.get(0),
+    )?;
+    if count > 0 {
+        return Ok(Some(hint()));
+    }
+    // 默认是草稿模式：第一笔还没进 details，同额冲突必须在草稿之间也能提示。
+    // 草稿不带 book_id；自动记账的目标账本是全局配置，草稿同属该账本。
+    let kind = bill_kind_code(draft.kind);
+    for (_, value) in ConfigRepo::new(conn).list_prefix(DRAFT_PREFIX)? {
+        let Some(d) = AutoDraft::decode(&value) else {
+            continue;
+        };
+        if d.kind == kind
+            && d.amount_cents == draft.amount
+            && d.created_ms > now_ms - SAME_AMOUNT_HINT_MS
+            && d.created_ms <= now_ms
+        {
+            return Ok(Some(hint()));
+        }
+    }
+    Ok(None)
 }
 
 /// 单次尝试：打开连接 → 门控 → 持久事件去重 → 映射 → 插入 → 余额重算（连接随作用域关闭）。
@@ -574,10 +878,12 @@ fn store_once(
     db_path: &Path,
     package: &str,
     page_fp: &str,
+    channel: Channel,
     draft: &DraftBill,
     account_name: Option<&str>,
     target_name: Option<&str>,
     category_name: Option<&str>,
+    order_id: Option<&str>,
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
@@ -590,21 +896,82 @@ fn store_once(
     if !cfg.enabled || (!package.is_empty() && cfg.app_disabled(package)) {
         return Ok(StoreResult::Disabled);
     }
-    prune_auto_events(&conn, now_ms)?;
+    // 非人民币账本只读（与 confirm_draft_on 同一闸门）：自动记账不能绕过写保护。
+    // 账本被删除时同样按「不可写入」处理，否则每笔事件都报错且永远不消费。
+    let currency: i64 = match conn.query_row(
+        "SELECT currency_id FROM books WHERE id = ?1",
+        [cfg.book_id],
+        |r| r.get(0),
+    ) {
+        Ok(c) => c,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            log::warn!("自动记账目标账本不存在（可能已删除），按只读丢弃");
+            return Ok(StoreResult::Disabled);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if currency != seed::RMB_ID {
+        log::warn!("自动记账目标账本不是人民币，按只读丢弃");
+        return Ok(StoreResult::Disabled);
+    }
     let target = AutoTarget {
         book_id: cfg.book_id,
         default_account_id: cfg.default_account_id,
     };
+    // 跨通道标记必须与入账同事务：入账失败/判重回滚时标记一起回滚，不能把
+    // 健康通道压掉 12 秒。IMMEDIATE 直接拿写锁，避免两通道并发时 DEFERRED
+    // 升级写锁直接 SQLITE_BUSY（现有重试只有 1 次）。
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    // 清理是 best-effort：失败只记日志，不影响本次入账（进程内限频 60 秒）。
+    maybe_prune(&tx, now_ms);
+    // 内置应用按稳定 key 归并包名前缀族（如小程序宿主包名），避免两通道键不一致。
+    let app_key = app_key_for_pkg(package).unwrap_or(package);
+    // 订单号强身份：`{app}:{order}` 与 CSV 导入的行键同格式（支付宝即
+    // `alipay:{交易号}`），使「自动已记」与「之后导入账单」共用唯一索引。
+    let row_key = order_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|o| format!("{app_key}:{o}"));
+    // 账户文本归一：草稿箱与入库都看到稳定名称（余额→支付宝、零钱→微信零钱…）。
+    let account_owned = account_name.map(|n| canonical_account_name(app_key, n));
+    let target_owned = target_name.map(|n| canonical_account_name(app_key, n));
+    let account_name = account_owned.as_deref();
+    let target_name = target_owned.as_deref();
     // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
-    let tx = conn.unchecked_transaction()?;
-    let key = event_key(package, page_fp, draft);
+    let key = event_key(package, page_fp, draft, channel == Channel::A11y);
+    if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms)? {
+        // 一次性消费：删除标记后提交，让紧随其后的真实同额交易不被继续压制。
+        // 同时记下本通道的事件键：通知连接重放/进程重启后同一通知不会再绕过
+        // 12 秒窗口重新入账。
+        ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:xchan"))?;
+        tx.execute("DELETE FROM configs WHERE key = ?1", [&xkey])?;
+        tx.commit()?;
+        return Ok(StoreResult::CrossChannelDuplicate);
+    }
     if !claim_event(&tx, &key, &format!("{now_ms}:pending"))? {
         return Ok(StoreResult::Duplicate);
     }
+    // 同额短窗口提示：不拦截（可能是两笔真实同额消费），只把「可能重复」写进备注。
+    let hinted;
+    let draft = match same_amount_hint(&tx, cfg.book_id, draft, now_ms, lang)? {
+        Some(hint) if !draft.note.contains(&hint) => {
+            let note = if draft.note.is_empty() {
+                hint
+            } else {
+                format!("{}（{hint}）", draft.note)
+            };
+            hinted = DraftBill {
+                note,
+                ..draft.clone()
+            };
+            &hinted
+        }
+        _ => draft,
+    };
     // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认
     let mode = ConfigRepo::new(&tx).get(CONFIG_AUTO_MODE)?;
     if mode.as_deref() != Some("save") {
-        let draft_id = save_draft(
+        let draft_id = save_draft_with_row(
             &tx,
             &AutoDraft {
                 id: 0,
@@ -618,6 +985,7 @@ fn store_once(
                 note: draft.note.clone(),
                 created_ms: now_ms,
             },
+            row_key.as_deref(),
         )?;
         ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:draft:{draft_id}"))?;
         tx.commit()?;
@@ -625,6 +993,7 @@ fn store_once(
     }
     let mapped = map_draft_with(
         &tx,
+        package,
         draft,
         account_name,
         target_name,
@@ -645,8 +1014,39 @@ fn store_once(
                 },
             }
         }
-        MappedDraft::Detail(detail) => {
-            let detail_id = DetailRepo::new(&tx).insert(&detail)?;
+        MappedDraft::Detail(mut detail) => {
+            detail.import_row_key = row_key;
+            let inserted = DetailRepo::new(&tx).insert(&detail);
+            let detail_id = match inserted {
+                Ok(id) => id,
+                Err(e) => {
+                    // 只把「同 book_id + 同 import_row_key」的冲突当重复：外键/
+                    // NOT NULL 等其它约束错误若也吞成重复，会静默丢账。
+                    let unique = matches!(
+                        &e,
+                        StorageError::Db(rusqlite::Error::SqliteFailure(f, _))
+                            if f.code == rusqlite::ErrorCode::ConstraintViolation
+                    );
+                    let duplicate = unique
+                        && detail.import_row_key.as_deref().is_some_and(|k| {
+                            tx.query_row(
+                                "SELECT 1 FROM details
+                                   WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0",
+                                rusqlite::params![detail.book_id, k],
+                                |_| Ok(()),
+                            )
+                            .is_ok()
+                        });
+                    if !duplicate {
+                        return Err(e);
+                    }
+                    log::info!("订单号已入账，跳过重复插入");
+                    // 记下事件键并提交：否则同一页面/通知重放时会反复走到唯一索引。
+                    ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:dup-order"))?;
+                    tx.commit()?;
+                    return Ok(StoreResult::Duplicate);
+                }
+            };
             let a_repo = AccountRepo::new(&tx);
             if let Some(a) = detail.account_id {
                 a_repo.recalc_balance(a)?;
@@ -674,6 +1074,8 @@ fn store_once(
 
 /// 草稿在 `configs` 表中的 key 前缀（草稿少，走 KV 不建表；见 WP-23a2 报告）。
 const DRAFT_PREFIX: &str = "auto_draft:";
+/// 草稿对应的订单号（`details.import_row_key`，与 `auto_draft:{id}` 同生命周期）。
+const DRAFT_ROW_PREFIX: &str = "auto_draft_row:";
 /// 草稿字段分隔符（U+001F，用户文本不可能出现；写入前再兜底净化）。
 const DRAFT_SEP: char = '\u{1f}';
 
@@ -725,7 +1127,7 @@ fn clean_field(s: &str) -> String {
 }
 
 impl AutoDraft {
-    /// 编码为 `configs` 的 value（10 段，`\u{1f}` 分隔）。
+    /// 编码为 `configs` 的 value（`\u{1f}` 分隔，段序与 [`Self::decode`] 一一对应）。
     pub fn encode(&self) -> String {
         [
             self.id.to_string(),
@@ -765,6 +1167,15 @@ impl AutoDraft {
 
 /// 保存草稿（`id <= 0` 时按 `created_ms` 生成，冲突 +1），返回草稿 id。
 pub fn save_draft(conn: &Connection, draft: &AutoDraft) -> Result<i64, StorageError> {
+    save_draft_with_row(conn, draft, None)
+}
+
+/// 保存草稿并记录订单号强身份（确认时写入 `details.import_row_key`）。
+pub fn save_draft_with_row(
+    conn: &Connection,
+    draft: &AutoDraft,
+    row_key: Option<&str>,
+) -> Result<i64, StorageError> {
     let repo = ConfigRepo::new(conn);
     let mut id = if draft.id > 0 {
         draft.id
@@ -777,6 +1188,10 @@ pub fn save_draft(conn: &Connection, draft: &AutoDraft) -> Result<i64, StorageEr
     let mut d = draft.clone();
     d.id = id;
     repo.set(&format!("{DRAFT_PREFIX}{id}"), &d.encode())?;
+    match row_key.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => repo.set(&format!("{DRAFT_ROW_PREFIX}{id}"), k)?,
+        None => repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?,
+    }
     Ok(id)
 }
 
@@ -799,15 +1214,114 @@ pub fn get_draft(conn: &Connection, id: i64) -> Result<Option<AutoDraft>, Storag
 }
 
 /// 删除草稿（取消/已确认后调用）。
+///
+/// 事件键刻意保留到 7 天 TTL：用户取消后，同一页面（同一文本指纹）不应立刻重新
+/// 弹草稿；真正的新交易页面指纹不同，不受影响。
 pub fn delete_draft(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    ConfigRepo::new(conn).delete(&format!("{DRAFT_PREFIX}{id}"))
+    let repo = ConfigRepo::new(conn);
+    repo.delete(&format!("{DRAFT_PREFIX}{id}"))?;
+    repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))
 }
 
-/// 账户解析：名称精确匹配 → 配置默认账户（须存在）→ 账本首个账户。
-fn resolve_account(accounts: &[Account], name: &str, default_account_id: i64) -> Option<i64> {
+/// 读取草稿的订单号强身份（无则 None）。
+fn draft_row_key(conn: &Connection, id: i64) -> Result<Option<String>, StorageError> {
+    Ok(ConfigRepo::new(conn)
+        .get(&format!("{DRAFT_ROW_PREFIX}{id}"))?
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty()))
+}
+
+/// 把各 App 的支付方式文本归一成稳定的账户名。
+///
+/// 只做“同一钱包的多种叫法”收敛（余额/零钱/花呗/白条…），不改用户自建的账户名。
+/// 真正的「这段文本对应该选哪个账户」优先由 `auto_maps` 学习结果决定；归一只是
+/// 在没有学习记录时提高精确匹配命中率。
+fn canonical_account_name(app_key: &str, raw: &str) -> String {
+    let name = raw.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    // 已带明确前缀的完整名直接保留（美团月付/京东小金库/某银行卡…）。
+    if name == "余额" || name == "账户余额" || name == "余额支付" {
+        return match app_key {
+            "alipay" => "支付宝".to_string(),
+            "wechat" => "微信零钱".to_string(),
+            _ => "余额".to_string(),
+        };
+    }
+    if name == "零钱" || name == "微信支付" || name == "微信" {
+        return "微信零钱".to_string();
+    }
+    if name == "零钱通" {
+        return "微信零钱通".to_string();
+    }
+    if name == "分付" {
+        return "微信分付".to_string();
+    }
+    if name == "花呗" {
+        return "花呗".to_string();
+    }
+    if name == "白条" {
+        return "京东白条".to_string();
+    }
+    if name == "月付" {
+        return match app_key {
+            "douyin" => "抖音月付".to_string(),
+            "meituan" => "美团月付".to_string(),
+            _ => "月付".to_string(),
+        };
+    }
+    name.to_string()
+}
+
+/// 账户解析：学习映射 → 归一/原名精确匹配 → 唯一包含匹配 → 配置默认账户。
+///
+/// 刻意**不**回落到「账本第一个账户」：识别不到时先用设置页配置的默认账户，
+/// 连默认账户也没配置才留空，由草稿让用户选，避免把账单静默记到错误钱包上。
+fn resolve_account(
+    conn: &Connection,
+    accounts: &[Account],
+    package: &str,
+    name: &str,
+    default_account_id: i64,
+) -> Option<i64> {
+    let in_book = |id: i64| accounts.iter().any(|a| a.id == id).then_some(id);
+    let maps = AutoMapRepo::new(conn);
     if !name.is_empty() {
-        if let Some(id) = find_account_by_name(accounts, name) {
-            return Some(id);
+        // 学习映射（应用级优先，其次全局）：先按原始文本，再按归一文本。
+        let app_key = app_key_for_pkg(package).unwrap_or(package);
+        let candidates = [name.to_string(), canonical_account_name(app_key, name)];
+        for text in &candidates {
+            for app in [package, app_key, ""] {
+                if let Ok(Some(id)) = maps.find(automap_kind::ACCOUNT, app, text) {
+                    if let Some(hit) = in_book(id) {
+                        return Some(hit);
+                    }
+                }
+            }
+        }
+        for text in &candidates {
+            if let Some(id) = find_account_by_name(accounts, text) {
+                return Some(id);
+            }
+        }
+        // 唯一包含匹配：「微信零钱」↔「微信零钱（日常）」；多个命中则放弃。
+        for text in &candidates {
+            if text.is_empty() {
+                continue;
+            }
+            let hits: Vec<i64> = accounts
+                .iter()
+                .filter(|a| a.name.contains(text.as_str()) || text.contains(a.name.as_str()))
+                .map(|a| a.id)
+                .collect();
+            if hits.len() == 1 {
+                return Some(hits[0]);
+            }
+            if hits.len() > 1 {
+                // 歧义：宁可不选，交给默认账户/用户。
+                break;
+            }
         }
     }
     if default_account_id > 0 {
@@ -815,7 +1329,7 @@ fn resolve_account(accounts: &[Account], name: &str, default_account_id: i64) ->
             return Some(a.id);
         }
     }
-    accounts.first().map(|a| a.id)
+    None
 }
 
 /// 确认草稿入库（悬浮窗「保存」/ 草稿箱「保存」）。
@@ -874,11 +1388,19 @@ pub fn confirm_draft_on(
     }
     let cfg = auto_config(conn)?;
     // RP-04 止血：非人民币账本只读，自动记账确认同样禁止写入。
-    let currency: i64 = conn.query_row(
+    let currency: i64 = match conn.query_row(
         "SELECT currency_id FROM books WHERE id = ?1",
         [cfg.book_id],
         |r| r.get(0),
-    )?;
+    ) {
+        Ok(c) => c,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(StorageError::Invalid(
+                "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
     if currency != seed::RMB_ID {
         return Err(StorageError::Invalid(
             "该账本使用非人民币币种：当前版本仅支持人民币账本，已禁止写入（只读保护）".into(),
@@ -892,7 +1414,9 @@ pub fn confirm_draft_on(
             notice: String::new(),
         });
     }
-    let tx = conn.unchecked_transaction()?;
+    // 与 store_once 一致用 IMMEDIATE：并发确认（悬浮窗短连接 + Flutter 连接）
+    // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     if let Some(id) = confirmed_detail(&tx, &confirmed_key)? {
         return Ok(StoreResult::Stored {
             detail_id: id,
@@ -927,20 +1451,35 @@ pub fn confirm_draft_on(
         return Err(StorageError::Invalid(format!("草稿不存在: {draft_id}")));
     };
     let accounts = AccountRepo::new(&tx).list_by_book(cfg.book_id)?;
+    // 账户必须属于当前账本：面板回传的 id 可能已过期/来自其它账本（2026-12-09 审查）。
     let acc = if account_id > 0 {
-        account_id
+        if !accounts.iter().any(|a| a.id == account_id) {
+            return Err(StorageError::Invalid("所选账户不属于当前账本".into()));
+        }
+        Some(account_id)
     } else {
-        resolve_account(&accounts, &draft.account_name, cfg.default_account_id)
-            .ok_or_else(|| StorageError::Invalid("请选择账户".into()))?
+        // 识别不到就留空（用户之后可补），不再静默落到「账本第一个账户」。
+        resolve_account(
+            &tx,
+            &accounts,
+            &draft.pkg,
+            &draft.account_name,
+            cfg.default_account_id,
+        )
     };
     let target = if kind == 2 {
+        // 转账必须两端都有账户：只有目标账户时余额会单边增加（与 map_draft_with 同约束）。
+        let source = acc.ok_or_else(|| StorageError::Invalid("请选择转出账户".into()))?;
         let t = if target_account_id > 0 {
+            if !accounts.iter().any(|a| a.id == target_account_id) {
+                return Err(StorageError::Invalid("所选转入账户不属于当前账本".into()));
+            }
             target_account_id
         } else {
-            find_account_by_name(&accounts, &draft.target_name)
+            resolve_account(&tx, &accounts, &draft.pkg, &draft.target_name, 0)
                 .ok_or_else(|| StorageError::Invalid("请选择转入账户".into()))?
         };
-        if t == acc {
+        if t == source {
             return Err(StorageError::Invalid("转出与转入账户相同".into()));
         }
         Some(t)
@@ -950,6 +1489,12 @@ pub fn confirm_draft_on(
     // 分类：面板显式选择优先；否则按引擎识别的分类名回查（草稿箱「保存」路径）
     let (group_id, category_id, category_name) = if category_id > 0 {
         let c = CategoryRepo::new(&tx).get_category(category_id)?;
+        // 分类也必须属于本账本且与账单类型一致，避免面板回传脏 id 写坏统计。
+        if c.book_id != cfg.book_id || c.detail_type != kind {
+            return Err(StorageError::Invalid(
+                "所选分类不属于当前账本或账单类型".into(),
+            ));
+        }
         (Some(c.group_id), Some(category_id), c.name)
     } else if !draft.category_name.is_empty() {
         match CategoryRepo::new(&tx).resolve_category(
@@ -974,21 +1519,89 @@ pub fn confirm_draft_on(
         currency_rate_x1000: 1000,
         group_id,
         category_id,
-        account_id: Some(acc),
+        account_id: acc,
         target_account_id: target,
         remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
         last_update_ms: now_ms,
+        // 订单号与 CSV 导入共用唯一索引：同订单已存在时下面按幂等处理。
+        import_row_key: draft_row_key(&tx, draft_id)?,
         ..Default::default()
     };
-    let detail_id = DetailRepo::new(&tx).insert(&detail)?;
+    let inserted = DetailRepo::new(&tx).insert(&detail);
+    let detail_id = match inserted {
+        Ok(id) => id,
+        Err(e) => {
+            // 与 store_once 同口径：只有「同 book_id + 同 import_row_key」的冲突
+            // 才是「这笔已入账」，其余约束错误必须冒泡，不能伪装成重复。
+            let unique = matches!(
+                &e,
+                StorageError::Db(rusqlite::Error::SqliteFailure(f, _))
+                    if f.code == rusqlite::ErrorCode::ConstraintViolation
+            );
+            let existing = if unique {
+                detail.import_row_key.as_deref().and_then(|k| {
+                    tx.query_row(
+                        "SELECT id FROM details
+                           WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0",
+                        rusqlite::params![cfg.book_id, k],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .ok()
+                })
+            } else {
+                None
+            };
+            match existing {
+                // 该订单号已入账（页面/通知/CSV 已先记）：删掉草稿，返回已存在的明细，
+                // 用户看到的是「已保存」，账本不会出现第二笔。
+                Some(id) => {
+                    delete_draft(&tx, draft_id)?;
+                    ConfigRepo::new(&tx).set(&confirmed_key, &format!("{now_ms}:{id}"))?;
+                    tx.commit()?;
+                    return Ok(StoreResult::Stored {
+                        detail_id: id,
+                        notice: String::new(),
+                    });
+                }
+                None => return Err(e),
+            }
+        }
+    };
+    // 用户显式选了账户 → 记住「来源 App + 识别文本 → 账户」，下次识别直接命中。
+    if let (Some(a), true) = (acc, account_id > 0) {
+        if !draft.account_name.trim().is_empty() {
+            let repo = AutoMapRepo::new(&tx);
+            repo.upsert(
+                automap_kind::ACCOUNT,
+                &draft.pkg,
+                draft.account_name.trim(),
+                a,
+                now_ms,
+            )?;
+            // 前缀族应用（美团/抖音等）的不同包名共享同一条学习结果：
+            // 只按原始包名写会让 resolve_account 的 app_key 分支永远查不到。
+            let app_key = app_key_for_pkg(&draft.pkg);
+            if let Some(key) = app_key.filter(|k| *k != draft.pkg) {
+                repo.upsert(
+                    automap_kind::ACCOUNT,
+                    key,
+                    draft.account_name.trim(),
+                    a,
+                    now_ms,
+                )?;
+            }
+        }
+    }
     // 余额重算必须冒泡：失败则明细/草稿状态一起回滚，草稿仍可再次确认。
     let a_repo = AccountRepo::new(&tx);
-    a_repo.recalc_balance(acc)?;
+    if let Some(a) = acc {
+        a_repo.recalc_balance(a)?;
+    }
     if let Some(t) = target {
         a_repo.recalc_balance(t)?;
     }
     delete_draft(&tx, draft_id)?;
-    ConfigRepo::new(&tx).set(&confirmed_key, &detail_id.to_string())?;
+    ConfigRepo::new(&tx).set(&confirmed_key, &format!("{now_ms}:{detail_id}"))?;
     tx.commit()?;
     Ok(StoreResult::Stored {
         detail_id,
@@ -1007,10 +1620,13 @@ pub fn confirm_draft_on(
 }
 
 /// 读取已确认草稿对应的明细 id（无则 None）。
+///
+/// 值形如 `{确认时刻}:{detail_id}`：带时间戳才能被 `prune_auto_events` 按 TTL 清理，
+/// 否则纯数字会被当成毫秒时间戳立刻删掉、幂等确认失效。
 fn confirmed_detail(conn: &Connection, key: &str) -> Result<Option<i64>, StorageError> {
     Ok(ConfigRepo::new(conn)
         .get(key)?
-        .and_then(|v| v.parse::<i64>().ok()))
+        .and_then(|v| v.rsplit(':').next().and_then(|s| s.parse::<i64>().ok())))
 }
 
 /// JSON 字符串转义（仅用于悬浮窗数据；不追求通用 JSON 库）。
@@ -1032,16 +1648,30 @@ fn json_escape(s: &str) -> String {
 
 /// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + 文案。
 ///
-/// Java 侧只负责渲染与回传选择（不查库、不拼账务语义）。
-pub fn panel_json(conn: &Connection, draft_id: i64) -> Result<String, StorageError> {
+/// Java 侧只负责渲染与回传选择（不查库、不拼账务语义）。`lang` 与通知文案同源：
+/// 系统语言为英文时面板不应还是中文。
+pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String, StorageError> {
     let cfg = auto_config(conn)?;
+    // 与 Flutter `ThemeSettings.amountColorSwap` 同键同默认：未配置 = 红涨绿跌，
+    // 否则悬浮窗会与应用里「收入红、支出绿」的默认配色相反。
+    let swap_amount_colors = ConfigRepo::new(conn)
+        .get(CONFIG_AMOUNT_COLOR_SWAP)?
+        .map(|v| v.trim() == "1")
+        .unwrap_or(true);
     let draft = get_draft(conn, draft_id)?
         .ok_or_else(|| StorageError::Invalid(format!("草稿不存在: {draft_id}")))?;
     let book = BookRepo::new(conn).get(cfg.book_id)?;
     let accounts = AccountRepo::new(conn).list_by_book(cfg.book_id)?;
-    let acc = resolve_account(&accounts, &draft.account_name, cfg.default_account_id).unwrap_or(0);
+    let acc = resolve_account(
+        conn,
+        &accounts,
+        &draft.pkg,
+        &draft.account_name,
+        cfg.default_account_id,
+    )
+    .unwrap_or(0);
     let target = if draft.kind == 2 {
-        resolve_account(&accounts, &draft.target_name, 0).unwrap_or(0)
+        resolve_account(conn, &accounts, &draft.pkg, &draft.target_name, 0).unwrap_or(0)
     } else {
         0
     };
@@ -1083,10 +1713,11 @@ pub fn panel_json(conn: &Connection, draft_id: i64) -> Result<String, StorageErr
         .iter()
         .map(|a| format!("{{\"id\":{},\"name\":\"{}\"}}", a.id, json_escape(&a.name)))
         .collect();
-    let s = strings(Lang::Zh);
+    let s = strings(lang);
     Ok(format!(
         "{{\"draftId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
-          \"accountId\":{},\"targetAccountId\":{},\"categoryName\":\"{}\",\"remark\":\"{}\",\
+          \"accountId\":{},\"targetAccountId\":{},\"swapAmountColors\":{},\
+          \"categoryName\":\"{}\",\"remark\":\"{}\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
           \"labels\":{{\"title\":\"{}\",\"expense\":\"{}\",\"income\":\"{}\",\"transfer\":\"{}\",\
           \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
@@ -1100,6 +1731,7 @@ pub fn panel_json(conn: &Connection, draft_id: i64) -> Result<String, StorageErr
         draft.time_ms,
         acc,
         target,
+        swap_amount_colors,
         json_escape(&draft.category_name),
         json_escape(&draft.note),
         accounts_json.join(","),
@@ -1332,7 +1964,7 @@ mod tests {
     }
 
     #[test]
-    fn map_draft_unknown_account_falls_back_with_remark() {
+    fn map_draft_unknown_account_is_left_empty_with_remark() {
         let conn = seeded();
         let draft = expense_draft("测试超市");
         let hint = strings(Lang::Zh).auto_remark_confirm_account;
@@ -1340,14 +1972,15 @@ mod tests {
         let MappedDraft::Detail(d) = mapped else {
             panic!("支出草稿不应跳过");
         };
-        assert_eq!(d.account_id, Some(seed::DEFAULT_ACCOUNT_ID));
+        // 识别不到账户且未配置默认账户：留空并提示确认，不落到账本第一个账户。
+        assert_eq!(d.account_id, None);
         let expect_remark = format!("测试超市；{hint}");
         assert_eq!(d.remark.as_deref(), Some(expect_remark.as_str()));
         let mapped = map_draft(&conn, &draft, None, None, None, 0, Lang::Zh).unwrap();
         let MappedDraft::Detail(d) = mapped else {
             panic!("支出草稿不应跳过");
         };
-        assert_eq!(d.account_id, Some(seed::DEFAULT_ACCOUNT_ID));
+        assert_eq!(d.account_id, None);
         assert_eq!(d.remark.as_deref(), Some(expect_remark.as_str()));
     }
 
@@ -1366,7 +1999,7 @@ mod tests {
     }
 
     #[test]
-    fn map_draft_transfer_without_target_skips() {
+    fn map_draft_transfer_requires_distinct_accounts() {
         let conn = seeded();
         let draft = DraftBill {
             kind: BillKind::Transfer,
@@ -1389,13 +2022,68 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(mapped, MappedDraft::SkipTransfer));
+        // 转出=转入是无效转账：只写一条会凭空产生余额
         let mapped =
             map_draft(&conn, &draft, Some("现金"), Some("现金"), None, 0, Lang::Zh).unwrap();
+        assert!(matches!(mapped, MappedDraft::SkipTransfer));
+        // 两个不同账户才是有效转账
+        let target = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: seed::DEFAULT_BOOK_ID,
+                kind: 1,
+                name: "招行卡".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        let mapped = map_draft(
+            &conn,
+            &draft,
+            Some("现金"),
+            Some("招行卡"),
+            None,
+            0,
+            Lang::Zh,
+        )
+        .unwrap();
         let MappedDraft::Detail(d) = mapped else {
-            panic!("目标账户存在时不应跳过");
+            panic!("两个不同账户时不应跳过");
         };
         assert_eq!(d.detail_type, detail_type::TRANSFER);
-        assert_eq!(d.target_account_id, Some(seed::DEFAULT_ACCOUNT_ID));
+        assert_eq!(d.account_id, Some(seed::DEFAULT_ACCOUNT_ID));
+        assert_eq!(d.target_account_id, Some(target));
+    }
+
+    #[test]
+    fn transfer_target_does_not_fall_back_to_default_account() {
+        let conn = seeded();
+        let draft = DraftBill {
+            kind: BillKind::Transfer,
+            amount: 10_000,
+            category_id: None,
+            account_id: None,
+            target_account_id: None,
+            occurred_at: 0,
+            note: "转账给老王".into(),
+            source: "auto:test".into(),
+        };
+        // 默认账户是付款来源，不能拿来当转入账户（否则会成自己转自己）
+        let mapped = map_draft_with(
+            &conn,
+            "",
+            &draft,
+            Some("现金"),
+            Some("不存在银行"),
+            None,
+            0,
+            Lang::Zh,
+            AutoTarget {
+                book_id: seed::DEFAULT_BOOK_ID,
+                default_account_id: seed::DEFAULT_ACCOUNT_ID,
+            },
+        )
+        .unwrap();
+        assert!(matches!(mapped, MappedDraft::SkipTransfer));
     }
 
     fn temp_db(tag: &str) -> std::path::PathBuf {
@@ -2017,6 +2705,230 @@ mod tests {
     }
 
     #[test]
+    fn order_key_is_reused_for_row_dedupe() {
+        let db = temp_db_draft("order_key");
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_MODE, "save")
+                .unwrap();
+        }
+        let draft = expense_draft("测试商店");
+        let now = draft.occurred_at;
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            Some("4200001234567890"),
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        let StoreResult::Stored { detail_id, .. } = r else {
+            panic!("首次应入库");
+        };
+        let conn = rstar_storage::open(&db).unwrap();
+        let key: Option<String> = conn
+            .query_row(
+                "SELECT import_row_key FROM details WHERE id = ?1",
+                [detail_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(key.as_deref(), Some("wechat:4200001234567890"));
+        drop(conn);
+        // 页面指纹不同但订单号相同（另一通道 / 重放 / 之后导入的 CSV）→ 唯一索引兜底
+        let r2 = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-b",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            Some("4200001234567890"),
+            now + 20_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r2, StoreResult::Duplicate), "{r2:?}");
+        assert_eq!(auto_rows(&db), 1);
+    }
+
+    #[test]
+    fn draft_order_key_lands_on_confirmed_detail() {
+        let db = temp_db_draft("draft_order");
+        let draft = expense_draft("奶茶店");
+        let now = draft.occurred_at;
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-1",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            Some("4200009999999999"),
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        let StoreResult::Drafted { draft_id } = r else {
+            panic!("草稿模式应返回 Drafted");
+        };
+        let conn = rstar_storage::open(&db).unwrap();
+        assert_eq!(
+            draft_row_key(&conn, draft_id).unwrap().as_deref(),
+            Some("wechat:4200009999999999")
+        );
+        drop(conn);
+        let r = confirm_draft(&db, draft_id, 0, 2345, 0, 0, 0, "", now + 1_000, Lang::Zh).unwrap();
+        let StoreResult::Stored { detail_id, .. } = r else {
+            panic!("确认后应入库");
+        };
+        let conn = rstar_storage::open(&db).unwrap();
+        let key: Option<String> = conn
+            .query_row(
+                "SELECT import_row_key FROM details WHERE id = ?1",
+                [detail_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(key.as_deref(), Some("wechat:4200009999999999"));
+        drop(conn);
+        // 同订单号的第二个草稿：确认时命中唯一索引，按幂等返回已存在的明细
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-2",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            Some("4200009999999999"),
+            now + 60_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        let StoreResult::Drafted { draft_id: second } = r else {
+            panic!("第二笔应仍是草稿");
+        };
+        let r = confirm_draft(&db, second, 0, 2345, 0, 0, 0, "", now + 61_000, Lang::Zh).unwrap();
+        let StoreResult::Stored {
+            detail_id: same, ..
+        } = r
+        else {
+            panic!("重复订单应幂等返回");
+        };
+        assert_eq!(same, detail_id);
+        assert_eq!(auto_rows(&db), 1, "同一订单号只能有一笔");
+    }
+
+    #[test]
+    fn same_amount_within_minute_gets_review_hint() {
+        let db = temp_db_draft("same_amount_hint");
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_MODE, "save")
+                .unwrap();
+        }
+        let now = 1_760_000_000_000;
+        store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-1",
+            Channel::A11y,
+            &expense_draft("奶茶店"),
+            Some("现金"),
+            None,
+            None,
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        // 另一 App、10 秒后、同金额：可能是同一笔跨 App 双记，只提示不拦截
+        let r = store_draft_with_order(
+            &db,
+            "com.sankuai.meituan",
+            "fp-2",
+            Channel::A11y,
+            &expense_draft("咖啡店"),
+            Some("现金"),
+            None,
+            None,
+            None,
+            now + 10_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        let StoreResult::Stored { detail_id, .. } = r else {
+            panic!("第二笔应入库");
+        };
+        let conn = rstar_storage::open(&db).unwrap();
+        let remark: Option<String> = conn
+            .query_row(
+                "SELECT remark FROM details WHERE id = ?1",
+                [detail_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let hint = strings(Lang::Zh).auto_remark_same_amount;
+        assert!(
+            remark.as_deref().is_some_and(|s| s.contains(hint)),
+            "{remark:?}"
+        );
+    }
+
+    #[test]
+    fn same_amount_hint_works_between_pending_drafts() {
+        let db = temp_db_draft("same_amount_hint_drafts");
+        let now = 1_760_000_000_000;
+        store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "fp-1",
+            Channel::A11y,
+            &expense_draft("奶茶店"),
+            Some("现金"),
+            None,
+            None,
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        store_draft_with_order(
+            &db,
+            "com.sankuai.meituan",
+            "fp-2",
+            Channel::A11y,
+            &expense_draft("咖啡店"),
+            Some("现金"),
+            None,
+            None,
+            None,
+            now + 10_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        let conn = rstar_storage::open(&db).unwrap();
+        let drafts = list_drafts(&conn).unwrap();
+        let hint = strings(Lang::Zh).auto_remark_same_amount;
+        let newest = drafts.first().unwrap();
+        assert!(newest.note.contains(hint), "{}", newest.note);
+    }
+
+    #[test]
     fn draft_mode_then_confirm_creates_detail() {
         let db = temp_db_draft("draft_flow");
         let draft = expense_draft("奶茶店");
@@ -2044,10 +2956,17 @@ mod tests {
         assert_eq!(drafts[0].pkg, "com.tencent.mm");
         assert_eq!(drafts[0].amount_cents, 2345);
         // 面板数据：账本名 + 金额 + 账户 + 分类
-        let json = panel_json(&conn, draft_id).unwrap();
+        let json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
         assert!(json.contains("\"amountCents\":2345"), "{json}");
         assert!(json.contains("日常账本"), "{json}");
         assert!(json.contains("\"accounts\":"), "{json}");
+        // 红涨绿跌是应用默认（未配置 = 开），悬浮窗必须同源，否则两处颜色相反。
+        assert!(json.contains("\"swapAmountColors\":true"), "{json}");
+        ConfigRepo::new(&conn)
+            .set(CONFIG_AMOUNT_COLOR_SWAP, "0")
+            .unwrap();
+        let json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
+        assert!(json.contains("\"swapAmountColors\":false"), "{json}");
         let cat = rstar_storage::repo::CategoryRepo::new(&conn)
             .find_category_by_name(seed::DEFAULT_BOOK_ID, "早餐")
             .unwrap()
@@ -2129,6 +3048,7 @@ mod tests {
         // 引擎未识别账户 → 使用配置的默认账户，且不再追加「请确认账户」
         let mapped = map_draft_with(
             &conn,
+            "",
             &draft,
             None,
             None,
@@ -2146,6 +3066,286 @@ mod tests {
         };
         assert_eq!(d.account_id, Some(account_id));
         assert_eq!(d.remark.as_deref(), Some("默认账户"));
+    }
+
+    #[test]
+    fn canonical_account_names_follow_app_wallet() {
+        assert_eq!(canonical_account_name("alipay", "余额"), "支付宝");
+        assert_eq!(canonical_account_name("wechat", "余额"), "微信零钱");
+        assert_eq!(canonical_account_name("wechat", "零钱"), "微信零钱");
+        assert_eq!(canonical_account_name("wechat", "零钱通"), "微信零钱通");
+        assert_eq!(canonical_account_name("wechat", "分付"), "微信分付");
+        assert_eq!(canonical_account_name("douyin", "月付"), "抖音月付");
+        assert_eq!(canonical_account_name("meituan", "月付"), "美团月付");
+        assert_eq!(canonical_account_name("jd", "白条"), "京东白条");
+        assert_eq!(canonical_account_name("alipay", "花呗"), "花呗");
+        // 用户自建名/银行卡原样保留
+        assert_eq!(
+            canonical_account_name("alipay", "招行储蓄卡(1234)"),
+            "招行储蓄卡(1234)"
+        );
+    }
+
+    #[test]
+    fn resolve_account_learns_alias_and_never_uses_first_account() {
+        let conn = seeded();
+        let wechat_pay = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: seed::DEFAULT_BOOK_ID,
+                kind: 1,
+                name: "微信零钱".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        let accounts = AccountRepo::new(&conn)
+            .list_by_book(seed::DEFAULT_BOOK_ID)
+            .unwrap();
+        // 未识别且无默认账户 → 留空，而不是账本第一个账户（旧行为）
+        assert_eq!(
+            resolve_account(&conn, &accounts, "com.tencent.mm", "不存在的卡", 0),
+            None
+        );
+        // 归一后精确命中
+        assert_eq!(
+            resolve_account(&conn, &accounts, "com.tencent.mm", "零钱", 0),
+            Some(wechat_pay)
+        );
+        // 学习映射（应用级）优先
+        AutoMapRepo::new(&conn)
+            .upsert(
+                automap_kind::ACCOUNT,
+                "com.tencent.mm",
+                "工行卡",
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_account(&conn, &accounts, "com.tencent.mm", "工行卡", 0),
+            Some(seed::DEFAULT_ACCOUNT_ID)
+        );
+        // 映射指向已不存在的账户 → 不生效
+        AutoMapRepo::new(&conn)
+            .upsert(
+                automap_kind::ACCOUNT,
+                "com.tencent.mm",
+                "已删卡",
+                999_999,
+                0,
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_account(&conn, &accounts, "com.tencent.mm", "已删卡", 0),
+            None
+        );
+    }
+
+    #[test]
+    fn confirm_rejects_foreign_account_and_learns_alias() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id) VALUES (7, 'b2', ?1)",
+            [seed::RMB_ID],
+        )
+        .unwrap();
+        let foreign = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: 7,
+                kind: 1,
+                name: "外账本卡".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: 1_760_000_000_000,
+                account_name: "工行卡".into(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: 1_760_000_000_000,
+            },
+        )
+        .unwrap();
+        // 面板回传的账户必须属于当前账本
+        assert!(confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            foreign,
+            0,
+            "",
+            1_760_000_001_000,
+            Lang::Zh
+        )
+        .is_err());
+        // 选本账本账户确认 → 学到「微信 + 工行卡 → 该账户」
+        confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            1_760_000_002_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        let accounts = AccountRepo::new(&conn)
+            .list_by_book(seed::DEFAULT_BOOK_ID)
+            .unwrap();
+        assert_eq!(
+            resolve_account(&conn, &accounts, "com.tencent.mm", "工行卡", 0),
+            Some(seed::DEFAULT_ACCOUNT_ID)
+        );
+    }
+
+    #[test]
+    fn prune_drafts_never_drops_by_age() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "p".into(),
+                kind: 0,
+                amount_cents: 1,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "old".into(),
+                created_ms: now - EVENT_TTL_MS * 10,
+            },
+        )
+        .unwrap();
+        // 草稿可能对应未确认的真实账单：不按时间静默删除
+        prune_drafts(&ConfigRepo::new(&conn)).unwrap();
+        assert_eq!(list_drafts(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn prune_drafts_caps_count_keeping_newest() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        for i in 0..(DRAFT_MAX + 5) {
+            save_draft(
+                &conn,
+                &AutoDraft {
+                    id: 0,
+                    pkg: "p".into(),
+                    kind: 0,
+                    amount_cents: 1,
+                    time_ms: now,
+                    account_name: String::new(),
+                    target_name: String::new(),
+                    category_name: String::new(),
+                    note: format!("n{i}"),
+                    created_ms: now + i as i64,
+                },
+            )
+            .unwrap();
+        }
+        prune_drafts(&ConfigRepo::new(&conn)).unwrap();
+        let drafts = list_drafts(&conn).unwrap();
+        assert_eq!(drafts.len(), DRAFT_MAX);
+        // 保留的是最新的一批
+        assert_eq!(drafts.first().unwrap().note, format!("n{}", DRAFT_MAX + 4));
+    }
+
+    /// 回归：confirmed 值必须带时间戳，否则 prune 会把纯数字 id 当成毫秒时间戳、
+    /// 在下一次清理时立刻删掉，幂等确认失效。
+    #[test]
+    fn confirmed_record_survives_prune_until_ttl() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            now + 10,
+            Lang::Zh,
+        )
+        .unwrap();
+        let key = format!("{CONFIRMED_PREFIX}{id}");
+        prune_auto_events(&conn, now + 60_000).unwrap();
+        assert!(confirmed_detail(&conn, &key).unwrap().is_some());
+        prune_auto_events(&conn, now + EVENT_TTL_MS + 60_000).unwrap();
+        assert!(confirmed_detail(&conn, &key).unwrap().is_none());
+    }
+
+    /// 回归：目标账户能解析、来源账户为空时拒绝确认——否则会出现只有转入方的
+    /// 转账，目标账户余额凭空增加。
+    #[test]
+    fn confirm_transfer_requires_source_account() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 2,
+                amount_cents: 10_000,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: "现金".into(),
+                category_name: String::new(),
+                note: "转账".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let err =
+            confirm_draft_on(&conn, id, 2, 10_000, 0, 0, 0, "", now + 10, Lang::Zh).unwrap_err();
+        assert!(
+            matches!(err, StorageError::Invalid(ref m) if m.contains("转出账户")),
+            "应要求选择转出账户: {err:?}"
+        );
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .count_by_source_range(
+                    seed::DEFAULT_BOOK_ID,
+                    source::AUTO as i64,
+                    i64::MIN / 2,
+                    i64::MAX / 2,
+                )
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -2200,5 +3400,241 @@ mod tests {
         assert_eq!(notice_text(&d, None, Lang::Zh), "该账单已添加：23.45");
         assert_eq!(notice_text(&d, Some(""), Lang::Zh), "该账单已添加：23.45");
         assert_eq!(notice_text(&d, None, Lang::En), "Entry added: 23.45");
+    }
+
+    // ---- 跨通道互斥（P0）----
+
+    /// 同一笔支付：无障碍先到、通知 3 秒后到 → 只入一笔。
+    #[test]
+    fn cross_channel_a11y_then_notify_keeps_one_row() {
+        let db = temp_db("xchan_an");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + 3_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r2, StoreResult::CrossChannelDuplicate));
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 反向顺序同样只入一笔（通知先到、无障碍后到）。
+    #[test]
+    fn cross_channel_notify_then_a11y_keeps_one_row() {
+        let db = temp_db("xchan_na");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + 3_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r2, StoreResult::CrossChannelDuplicate));
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 同通道、同金额、不同页面指纹（两笔真实交易）必须都保留。
+    #[test]
+    fn same_channel_same_amount_two_pages_both_kept() {
+        let db = temp_db("xchan_same");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-b",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + 1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(matches!(r2, StoreResult::Stored { .. }));
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 超过 12 秒短窗口后，另一通道的真实同额交易必须放行。
+    #[test]
+    fn cross_channel_expires_after_window() {
+        let db = temp_db("xchan_ttl");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:2:def",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + XCHAN_TTL_MS + 1,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }));
+        assert!(matches!(r2, StoreResult::Stored { .. }));
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 默认草稿模式：两通道同额只产生一个待确认草稿。
+    #[test]
+    fn cross_channel_draft_mode_keeps_one_draft() {
+        let db = temp_db_draft("xchan_draft");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + 2_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Drafted { .. }));
+        assert!(matches!(r2, StoreResult::CrossChannelDuplicate));
+        let conn = rstar_storage::open(&db).unwrap();
+        assert_eq!(list_drafts(&conn).unwrap().len(), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 总开关关闭时不得写跨通道标记（否则重开后的第一笔会被误拦）。
+    #[test]
+    fn disabled_does_not_write_channel_marker() {
+        let db = temp_db("xchan_disabled");
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_ENABLED, "0")
+                .unwrap();
+        }
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_from(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            t + 1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Disabled));
+        assert!(matches!(r2, StoreResult::Disabled));
+        let _ = std::fs::remove_file(&db);
     }
 }

@@ -995,7 +995,7 @@ class _CreatePageState extends State<CreatePage> {
     });
   }
 
-  /// 还款日（借贷；本地占位，TODO 待 bridge 提供字段）。
+  /// 还款日（借贷；`dueDateMs` 已全链路保存，0/null 表示未设置）。
   Future<void> _pickDueDate() async {
     final initial = DateTime.fromMillisecondsSinceEpoch(
       _dueDateMs ?? _occurredMs,
@@ -2842,7 +2842,7 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 属性 chips 第二行：付款态（支出/收入/借贷）+ 报销态/计入收支（支出/收入）。
   ///
-  /// 退款/优惠/手续费尚未有金额编辑器与统计口径（RP-31 第二步），release UI 不展示。
+  /// 退款/优惠/手续费都有编辑器：退款走 [RefundManageSheet]，优惠/手续费走金额对话框。
   Widget _attrChipRow2(RstarStrings s) {
     if (_kind == EntryKind.transfer) return const SizedBox.shrink();
     final paidLabel = switch (_kind) {

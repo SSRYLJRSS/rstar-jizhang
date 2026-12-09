@@ -18,11 +18,63 @@
 #![allow(unsafe_code)]
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use rstar_core::i18n::Lang;
+
+/// 规则文件缓存：路径 + mtime+len 不变就不重读（ADR-0058）。
+struct RulesCache {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    len: u64,
+    rules: rstar_autoparse::Ruleset,
+}
+
+static RULES: Mutex<Option<RulesCache>> = Mutex::new(None);
+
+/// 读取规则文件：优先外部私有目录（PC 可 adb push），否则内部 filesDir。
+/// 缺失/解析失败回退内置（空覆盖）。
+fn load_rules(
+    internal: &std::path::Path,
+    external: Option<&std::path::Path>,
+) -> rstar_autoparse::Ruleset {
+    let mut path = internal.join("rules").join("auto_rules.ini");
+    if let Some(ext) = external {
+        let candidate = ext.join("rules").join("auto_rules.ini");
+        if candidate.exists() {
+            path = candidate;
+        }
+    }
+    let meta = std::fs::metadata(&path).ok();
+    let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let Ok(mut guard) = RULES.lock() else {
+        return rstar_autoparse::Ruleset::builtin();
+    };
+    if let Some(c) = guard.as_ref() {
+        if c.path == path && c.mtime == mtime && c.len == len {
+            return c.rules.clone();
+        }
+    }
+    let rules = match std::fs::read_to_string(&path) {
+        Ok(text) => crate::rules::parse_rules(&text).unwrap_or_else(|e| {
+            log::warn!("自动记账规则解析失败，回退内置: {e}");
+            rstar_autoparse::Ruleset::builtin()
+        }),
+        Err(_) => rstar_autoparse::Ruleset::builtin(),
+    };
+    *guard = Some(RulesCache {
+        path,
+        mtime,
+        len,
+        rules: rules.clone(),
+    });
+    rules
+}
 
 /// JNI 导出：包名是否属于自动记账监听范围（Java 侧先过滤，避免遍历无关应用的
 /// 无障碍树；与 Rust 解析引擎共用同一份 `AUTO_APPS` 映射）。
@@ -81,7 +133,9 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     // 通知/备注文案语言：服务回调线程经 JNI 查系统 locale（WP-10a i18n 迁移）
     let lang = service_lang(&mut env, &thiz);
 
-    // 预检①③：own UI / 与上次成功事件同页相似（进程级状态）；②忽略页由引擎 parse() 拦截
+    // 预检只拦自身 UI；同页相似度不再在解析前判断（会把金额末位
+    // 变化的真实第二笔误杀），去重统一由解析后的完整事件键负责；忽略页在
+    // parse() 内建拦截，draft 为 None。
     let (last_fp, last_ms) = crate::auto::snapshot_state();
     let last = if last_fp.is_empty() {
         None
@@ -92,6 +146,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         return 0;
     }
 
+    // 入库目录先取：规则文件也放在 filesDir/rules/ 下（ADR-0058）
+    let Some(dir) = service_files_dir(&mut env, &thiz) else {
+        log::error!("自动记账取 filesDir 失败，跳过入库 pkg={pkg}");
+        return 0;
+    };
+    let ext = service_external_files_dir(&mut env, &thiz);
+    let rules = load_rules(&dir, ext.as_deref());
     // 规则引擎解析（引擎内部对 own UI / 忽略页再兜一次）
     let input = rstar_autoparse::PageInput {
         package: &pkg,
@@ -101,71 +162,192 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         hour,
         extra_ali_activities: &[],
     };
-    let outcome = rstar_autoparse::parse(input);
+    let outcome = rstar_autoparse::parse_with_rules(input, &rules);
     let Some(draft) = outcome.draft else {
         return 0; // 未识别 / 无草稿：不消费
     };
 
     // 入库（服务线程短连接，用完即关；锁冲突重试 1 次）。失败兜底：记日志、不 panic。
-    let Some(dir) = service_files_dir(&mut env, &thiz) else {
-        log::error!("自动记账取 filesDir 失败，跳过入库 pkg={pkg}");
-        return 0;
-    };
     let db_path = dir.join("ledger.db");
     // 页面指纹进持久去重键：同一支付页的重复事件（含重启后重放）只入库一次，
     // 两笔内容不同（单号/时间不同）的真实交易仍各自保留（RP-21）。
-    let page_fp = rstar_autoparse::fingerprint(&list);
-    let result = crate::auto::store_draft(
+    // 用 dedup_identity（含交易单号、不丢末尾节点），避免 fingerprint 的有损截断
+    // 把「金额相同、单号不同」的两笔交易误判为同一笔。
+    let page_fp = rstar_autoparse::dedup_identity(&list);
+    // 订单号强身份：写入 details.import_row_key，与 CSV 导入共用唯一索引。
+    let order_id = rstar_autoparse::find_strong_order_id(&list);
+    let result = crate::auto::store_draft_with_order(
         &db_path,
         &pkg,
         &page_fp,
+        crate::auto::Channel::A11y,
         &draft,
         outcome.account_name.as_deref(),
         outcome.target_account_name.as_deref(),
         outcome.category_name.as_deref(),
+        order_id.as_deref(),
         now,
         lang,
     );
+    finish_store(&mut env, &thiz, &list, now, result, lang)
+}
+
+/// JNI 导出：当前加载到的规则条数（诊断用，不返回规则内容）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeRulesInfo<'local>(
+    mut env: JNIEnv<'local>,
+    thiz: JObject<'local>,
+) -> jstring {
+    let info = match service_files_dir(&mut env, &thiz) {
+        Some(dir) => {
+            let ext = service_external_files_dir(&mut env, &thiz);
+            let r = load_rules(&dir, ext.as_deref());
+            format!(
+                "extra={} categories={}",
+                r.extra_ali_activities.len(),
+                r.category_overrides.len()
+            )
+        }
+        None => "no-files-dir".to_string(),
+    };
+    match env.new_string(info) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JNI 导出：通知监听回调（C4 / ADR-0059）。
+///
+/// `key` 为 `StatusBarNotification.getKey()`（同一通知多次更新稳定）；`title`/`body`
+/// 来自 `Notification.extras`，`body` 已由 Java 侧合并 text/bigText/subText/textLines
+/// 并按行用 `\n` 连接。只做高置信支付/收款关键词，与无障碍共用
+/// `store_draft`/`event_key`，同一笔不会重复入库。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnNotification<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    thiz: JObject<'local>,
+    package: JString<'local>,
+    key: JString<'local>,
+    title: JString<'local>,
+    body: JString<'local>,
+    now_ms: jlong,
+    hour: jint,
+) -> jboolean {
+    let pkg = jstring_to_string(&mut env, &package);
+    let key = jstring_to_string(&mut env, &key);
+    let title = jstring_to_string(&mut env, &title);
+    let body = jstring_to_string(&mut env, &body);
+    // 固定把标题放在第 0 段（Rust 侧约定 `texts[0]` 为标题，空标题也不能错位）。
+    let mut texts = vec![title];
+    // 正文按行拆成独立文本段：金额/账户识别依赖「单个节点」语义，整段拼接会漏判。
+    for line in body.split('\n') {
+        let line = line.trim();
+        if !line.is_empty() {
+            texts.push(line.to_string());
+        }
+    }
+    if texts.iter().all(|t| t.is_empty()) {
+        return 0;
+    }
+    let now = now_ms;
+    let hour = hour.clamp(0, 23) as u32;
+    let lang = service_lang(&mut env, &thiz);
+    if crate::auto::precheck(&texts, now, None) == crate::auto::Verdict::Skip {
+        return 0;
+    }
+    let outcome = rstar_autoparse::parse_notification(&pkg, &texts, now, hour);
+    let Some(draft) = outcome.draft else {
+        return 0;
+    };
+    let Some(dir) = service_files_dir(&mut env, &thiz) else {
+        log::error!("通知解析取 filesDir 失败，跳过 pkg={pkg}");
+        return 0;
+    };
+    // 通知身份用 `sbn.getKey()`（同一条通知的多次更新稳定）+ 金额：
+    // - 正文更新（追加余额/状态行）不会改变身份，避免同一笔被记两次；
+    // - 不同支付是不同 key；同一 key 同额重投才视为同一笔。
+    // 不能用 postTime——部分 ROM 每次更新都会刷新 postTime。
+    // key 为空时退到「标题 + 金额」：正文会随更新变化，dedup_identity 会漂移。
+    let page_fp = if key.is_empty() {
+        format!("notify:t:{}:{}", texts[0], draft.amount)
+    } else {
+        format!("notify:{}:{}", key, draft.amount)
+    };
+    let order_id = rstar_autoparse::find_strong_order_id(&texts);
+    // 通知的 postTime 只作为「交易发生时间」；跨通道窗口/TTL/草稿时间必须用处理时刻，
+    // 否则重放旧通知会把任意间隔都算成 12 秒内，草稿也会落在过去。
+    let store_ms = wall_clock_ms();
+    let result = crate::auto::store_draft_with_order(
+        &dir.join("ledger.db"),
+        &pkg,
+        &page_fp,
+        crate::auto::Channel::Notification,
+        &draft,
+        outcome.account_name.as_deref(),
+        outcome.target_account_name.as_deref(),
+        outcome.category_name.as_deref(),
+        order_id.as_deref(),
+        store_ms,
+        lang,
+    );
+    finish_store(&mut env, &thiz, &texts, store_ms, result, lang)
+}
+
+/// 统一处理入库结果：通知/悬浮窗/消费标记（无障碍与通知监听共用）。
+fn finish_store(
+    env: &mut JNIEnv<'_>,
+    thiz: &JObject<'_>,
+    texts: &[String],
+    now: i64,
+    result: Result<crate::auto::StoreResult, rstar_storage::StorageError>,
+    lang: Lang,
+) -> jboolean {
     let title = rstar_core::i18n::strings(lang).auto_notice_title;
     match result {
         Ok(crate::auto::StoreResult::Stored { notice, .. }) => {
-            crate::auto::mark_handled(&list, now);
+            crate::auto::mark_handled(texts, now);
             // WP-23a：通知关闭时 notice 为空串 → 只入库不打扰
             if !notice.is_empty() {
-                notify_added(&mut env, &thiz, title, &notice);
+                notify_added(env, thiz, title, &notice);
             }
             1
         }
         Ok(crate::auto::StoreResult::SkippedTransfer { reason }) => {
             // 转账目标账户映射不到：跳过并在通知里说明（WP-09 §3）
-            crate::auto::mark_handled(&list, now);
+            crate::auto::mark_handled(texts, now);
             if !reason.is_empty() {
-                notify_added(&mut env, &thiz, title, &reason);
+                notify_added(env, thiz, title, &reason);
             }
             1
         }
         Ok(crate::auto::StoreResult::Duplicate) => {
             // 窗口内重复（原 e.j 语义静默丢弃），拦住同页后续事件
-            crate::auto::mark_handled(&list, now);
+            crate::auto::mark_handled(texts, now);
+            1
+        }
+        Ok(crate::auto::StoreResult::CrossChannelDuplicate) => {
+            // 另一通道已在 12 秒内记录了同应用/同类型/同金额的一笔。
+            // 不写库、不弹窗、不发通知；也不更新 AUTO_STATE（两通道文本集合不同）。
+            log::info!("跨通道重复已抑制（另一通道先记录）");
             1
         }
         Ok(crate::auto::StoreResult::Disabled) => {
             // WP-23a：总开关关闭 / 应用被禁用 —— 不通知，但消费本页事件。
-            // ADR-0038：否则关闭状态下每个内容变化事件都会重新开库读配置；
-            // 用户重新开启后从新页面重新识别，不会漏记。
-            crate::auto::mark_handled(&list, now);
+            crate::auto::mark_handled(texts, now);
             0
         }
         Ok(crate::auto::StoreResult::Drafted { draft_id }) => {
             // WP-23a2：草稿模式 —— 已存草稿，弹悬浮窗让用户确认（不写明细、不发通知）
-            crate::auto::mark_handled(&list, now);
-            if let Err(e) = env.call_method(&thiz, "showPanel", "(J)V", &[JValue::Long(draft_id)]) {
+            crate::auto::mark_handled(texts, now);
+            if let Err(e) = env.call_method(thiz, "showPanel", "(J)V", &[JValue::Long(draft_id)]) {
                 log::error!("自动记账悬浮窗唤起失败 draft={draft_id}: {e}");
             }
             1
         }
         Err(e) => {
-            log::error!("自动记账入库失败 pkg={pkg} page={act}: {e}");
+            log::error!("自动记账入库失败: {e}");
             0
         }
     }
@@ -178,6 +360,39 @@ fn service_files_dir(env: &mut JNIEnv<'_>, thiz: &JObject<'_>) -> Option<std::pa
         .ok()?
         .l()
         .ok()?;
+    let path = env
+        .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let s = jstring_to_string(env, &JString::from(path));
+    if s.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(s))
+    }
+}
+
+/// 服务外部私有目录（/sdcard/Android/data/<pkg>/files）；PC 可 adb push 规则。
+/// 不可用（未挂载/权限）时返回 None，规则回退内部 filesDir。
+fn service_external_files_dir(
+    env: &mut JNIEnv<'_>,
+    thiz: &JObject<'_>,
+) -> Option<std::path::PathBuf> {
+    let null = JObject::null();
+    let file = env
+        .call_method(
+            thiz,
+            "getExternalFilesDir",
+            "(Ljava/lang/String;)Ljava/io/File;",
+            &[JValue::Object(&null)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if file.is_null() {
+        return None;
+    }
     let path = env
         .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])
         .ok()?
@@ -274,12 +489,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativePan
     thiz: JObject<'local>,
     draft_id: jlong,
 ) -> jstring {
+    let lang = service_lang(&mut env, &thiz);
     let Some(path) = service_db_path(&mut env, &thiz) else {
         return std::ptr::null_mut();
     };
     let json = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
-        .and_then(|conn| crate::auto::panel_json(&conn, draft_id).map_err(|e| e.to_string()));
+        .and_then(|conn| crate::auto::panel_json(&conn, draft_id, lang).map_err(|e| e.to_string()));
     match json {
         Ok(json) => match env.new_string(json) {
             Ok(s) => s.into_raw(),
@@ -316,7 +532,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     };
     let remark = jstring_to_string(&mut env, &remark);
     let lang = service_lang(&mut env, &thiz);
-    let now = now_ms();
+    let now = wall_clock_ms();
     let result = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
         .and_then(|conn| {
@@ -375,8 +591,8 @@ fn service_db_path(env: &mut JNIEnv<'_>, thiz: &JObject<'_>) -> Option<PathBuf> 
     service_files_dir(env, thiz).map(|d| d.join("ledger.db"))
 }
 
-/// 当前时间（毫秒）。
-fn now_ms() -> i64 {
+/// 当前时间（毫秒）：与 JNI 参数 `now_ms`（通知 postTime）区分，命名带 wall_clock。
+fn wall_clock_ms() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

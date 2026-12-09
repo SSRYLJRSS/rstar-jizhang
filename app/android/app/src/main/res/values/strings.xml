@@ -4,5 +4,11 @@
      auto_service_desc 供无障碍服务配置页展示。 -->
 <resources>
     <string name="app_name">R星记账</string>
-    <string name="auto_service_desc">R星记账自动记账（读取支付页面文本生成账单）</string>
+    <string name="auto_service_desc">R星记账自动记账（读取支付页面文字和支付通知标题/正文生成账单）</string>
+    <string name="auto_notifier_draft_channel">待确认账单</string>
+    <string name="auto_notifier_channel">自动记账</string>
+    <string name="auto_draft_pending_title">有一笔待确认账单</string>
+    <string name="auto_draft_pending_text">打开 R星记账确认或忽略（不显示金额）</string>
+    <string name="auto_keepalive_title">自动记账运行中</string>
+    <string name="auto_keepalive_text">仅读取支付页面文本生成账单</string>
 </resources>

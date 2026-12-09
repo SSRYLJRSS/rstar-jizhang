@@ -1,7 +1,8 @@
 //! CSV 导出/导入（WP-10a）：列格式对齐原 App 导入模板
 //! （`reference/decoded/import.csv` 表头，见 docs/research/app-data-model.md 数据模型调研）。
 //!
-//! 14 列：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家`。
+//! 列格式：v1 14 列 `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家`；
+//! v2（当前导出）在其后追加 `基准金额,原币金额,汇率x1000`，共 17 列（导入兼容两版）。
 //! - 导出：账本全部未删明细 → UTF-8 BOM + 表头 + 数据行（Excel 友好，`\r\n` 行尾）；
 //! - 导入：找到表头行后逐行解析 → `from=IMPORT(4)` 入库 → 涉及账户余额重算；
 //!   异常行（类型/日期/金额/账户不合法）整行跳过并计数，不中断导入；
@@ -568,6 +569,8 @@ pub fn import_book_from_str(
         "",
         None,
         None,
+        None,
+        None,
         true,
     )
 }
@@ -587,6 +590,10 @@ fn import_book_from_str_meta(
     file_name: &str,
     // 记录序号 → 源文件起始物理行（0-based）；映射导入时用于把报错换算回源文件。
     line_map: Option<&[usize]>,
+    // 记录序号 → 跳过原因；适配器已判定该行「业务上不该入库」时，报告里给具体原因。
+    row_reasons: Option<&[String]>,
+    // 记录序号 → 行级唯一键（订单号）；非空时与库内未删除行去重。
+    row_keys: Option<&[String]>,
     fingerprint: Option<&str>,
     allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
@@ -664,6 +671,33 @@ fn import_book_from_str_meta(
     }
     for (record_idx, (line_idx, record)) in data_records.iter().enumerate() {
         let fields = split_csv_line(record);
+        // 行级去重：同一订单号已在本账本（未删除）时跳过；撤销导入后允许再导。
+        let row_key = row_keys
+            .and_then(|k| k.get(record_idx))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(key) = row_key.as_deref() {
+            let dup: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM details
+                   WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0)",
+                rusqlite::params![book_id, key],
+                |r| r.get(0),
+            )?;
+            if dup {
+                report.skipped += 1;
+                if report.issues.len() < 200 {
+                    let source_line = line_map
+                        .and_then(|m| m.get(record_idx).copied())
+                        .unwrap_or(*line_idx);
+                    report.issues.push(RowIssue {
+                        line: source_line + 1,
+                        reason: format!("订单号已导入：{key}"),
+                    });
+                }
+                continue;
+            }
+        }
         let Some(parsed) = parse_row(
             &fields,
             utc_offset_ms,
@@ -681,7 +715,12 @@ fn import_book_from_str_meta(
                     .unwrap_or(*line_idx);
                 report.issues.push(RowIssue {
                     line: source_line + 1,
-                    reason: "无法解析类型/日期/金额，或账户/分类/币种不一致".into(),
+                    reason: row_reasons
+                        .and_then(|r| r.get(record_idx))
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| "无法解析类型/日期/金额，或账户/分类/币种不一致".into()),
                 });
             }
             continue;
@@ -706,6 +745,7 @@ fn import_book_from_str_meta(
             is_pre: parsed.is_pre,
             last_update_ms: now_ms,
             import_batch_id: Some(batch_id),
+            import_row_key: row_key,
             ..Default::default()
         };
         DetailRepo::new(&tx).insert(&detail)?;
@@ -772,6 +812,8 @@ pub fn import_book_from_path_with(
         now_ms,
         "csv",
         &file_name,
+        None,
+        None,
         None,
         Some(&import_fingerprint(&content, None)),
         allow_duplicate,
@@ -948,10 +990,236 @@ pub fn import_book_from_mapped_str_with(
         source,
         file_name,
         Some(&source_lines),
+        None,
+        None,
         Some(&import_fingerprint(content, Some(mapping))),
         allow_duplicate,
     )?;
     Ok(report)
+}
+
+/// 支付宝账单表头别名（App 内导出与网页版导出列名不同，按别名逐个尝试）。
+const ALIPAY_HEADER_DATE: &[&str] = &["交易时间", "交易创建时间", "付款时间"];
+const ALIPAY_HEADER_TYPE: &[&str] = &["收/支", "收支"];
+const ALIPAY_HEADER_AMOUNT: &[&str] = &["金额（元）", "金额(元)", "金额"];
+const ALIPAY_HEADER_ACCOUNT: &[&str] = &["收/付款方式", "付款方式", "收付款方式"];
+const ALIPAY_HEADER_STATUS: &[&str] = &["交易状态"];
+const ALIPAY_HEADER_REMARK: &[&str] = &["商品说明", "商品名称"];
+const ALIPAY_HEADER_SHOP: &[&str] = &["交易对方"];
+const ALIPAY_HEADER_ORDER: &[&str] = &["交易订单号", "交易号"];
+
+/// 在表头里按别名找列（先精确、再忽略大小写）。
+fn alipay_col(headers: &[String], aliases: &[&str]) -> Option<usize> {
+    aliases.iter().find_map(|a| header_pos(headers, a))
+}
+
+/// 金额文本清洗：去掉币种符号、千分位与方向符号，方向由「收/支」列决定。
+fn alipay_amount(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '¥' | '￥' | ',' | '，' | '+' | '-' | ' ' | '\u{00a0}'))
+        .collect()
+}
+
+/// 支付宝账单 CSV 导入（from=IMPORT）。
+///
+/// 支付宝导出文件前几行是「账号/起止日期」等说明，表头按「交易时间+收/支+金额」
+/// 自动定位；`不计收支`、非 `交易成功` 的行按业务规则跳过并在报告里给出原因。
+/// 收/付款方式能对上账户名就用该账户，对不上（如「余额宝」「花呗」未建账）回落到
+/// 调用方指定的兜底账户，避免整行丢失。
+pub fn import_alipay_csv_from_str(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    content: &str,
+    fallback_account_id: i64,
+    now_ms: i64,
+    file_name: &str,
+) -> Result<ImportReport, StorageError> {
+    import_alipay_csv_from_str_with(
+        conn,
+        book_id,
+        utc_offset_ms,
+        content,
+        fallback_account_id,
+        now_ms,
+        file_name,
+        false,
+    )
+}
+
+/// 带「允许重复」开关的支付宝账单导入（桥接层用）。
+#[allow(clippy::too_many_arguments)]
+pub fn import_alipay_csv_from_str_with(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    content: &str,
+    fallback_account_id: i64,
+    now_ms: i64,
+    file_name: &str,
+    allow_duplicate: bool,
+) -> Result<ImportReport, StorageError> {
+    let book = BookRepo::new(conn).get(book_id)?;
+    if book.currency_id != seed::RMB_ID {
+        return Err(StorageError::Invalid(
+            "支付宝账单以人民币记账，当前账本主币种不是人民币；请切换账本或改用「CSV 列映射」导入"
+                .into(),
+        ));
+    }
+    let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
+    let fallback = accounts
+        .iter()
+        .find(|a| a.id == fallback_account_id)
+        .ok_or_else(|| StorageError::Invalid("兜底账户不属于当前账本".into()))?;
+    // 表头可能在第 3~6 行（前面是账号/日期说明），只认同时含三列必需字段的行。
+    let mut header: Option<(usize, Vec<String>)> = None;
+    for (idx, line) in content.lines().enumerate() {
+        let text = line.trim().trim_start_matches(BOM);
+        if text.is_empty() {
+            continue;
+        }
+        let cols: Vec<String> = split_csv_line(text)
+            .into_iter()
+            .map(|c| c.trim().trim_start_matches(BOM).to_string())
+            .collect();
+        if cols.len() >= 4
+            && alipay_col(&cols, ALIPAY_HEADER_DATE).is_some()
+            && alipay_col(&cols, ALIPAY_HEADER_TYPE).is_some()
+            && alipay_col(&cols, ALIPAY_HEADER_AMOUNT).is_some()
+        {
+            header = Some((idx, cols));
+            break;
+        }
+    }
+    let Some((header_idx, headers)) = header else {
+        return Err(StorageError::Invalid(
+            "未识别到支付宝账单表头（需要「交易时间」「收/支」「金额」列）".into(),
+        ));
+    };
+    let date_col = alipay_col(&headers, ALIPAY_HEADER_DATE).unwrap_or(0);
+    let type_col = alipay_col(&headers, ALIPAY_HEADER_TYPE).unwrap_or(0);
+    let amount_col = alipay_col(&headers, ALIPAY_HEADER_AMOUNT).unwrap_or(0);
+    let account_col = alipay_col(&headers, ALIPAY_HEADER_ACCOUNT);
+    let status_col = alipay_col(&headers, ALIPAY_HEADER_STATUS);
+    let remark_col = alipay_col(&headers, ALIPAY_HEADER_REMARK);
+    let shop_col = alipay_col(&headers, ALIPAY_HEADER_SHOP);
+    let order_col = alipay_col(&headers, ALIPAY_HEADER_ORDER);
+    let records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
+    let mut generated = String::from(HEADER_V2);
+    generated.push_str(LINE_END);
+    let mut source_lines: Vec<usize> = Vec::with_capacity(records.len());
+    let mut reasons: Vec<String> = Vec::with_capacity(records.len());
+    let mut row_keys: Vec<String> = Vec::with_capacity(records.len());
+    for (line_idx, record) in &records {
+        source_lines.push(*line_idx);
+        let fields = split_csv_line(record);
+        let at = |i: usize| -> String {
+            fields
+                .get(i)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let raw_type = at(type_col);
+        let raw_status = status_col.map(at).unwrap_or_default();
+        let raw_date = at(date_col);
+        let raw_amount = at(amount_col);
+        let raw_account = account_col.map(at).unwrap_or_default();
+        let raw_remark = remark_col.map(at).unwrap_or_default();
+        let raw_shop = shop_col.map(at).unwrap_or_default();
+        // 业务过滤优先于解析：支付宝流水里「不计收支」（转账/理财/还款）与
+        // 退款/关闭交易不是本账本的收支，直接跳过并说明原因。
+        // 退款既可能体现在交易状态，也可能只出现在商品名称/交易对方（导出模板差异）。
+        let refund_text = [raw_status.as_str(), raw_remark.as_str(), raw_shop.as_str()]
+            .iter()
+            .any(|s| s.contains("退款") || s.contains("退回"));
+        let reason = if raw_type.is_empty() {
+            Some("缺少收/支".to_string())
+        } else if raw_type == "不计收支" {
+            Some("不计收支".to_string())
+        } else if refund_text {
+            Some("退款".to_string())
+        } else if raw_type != "支出" && raw_type != "收入" {
+            Some(format!("未知收/支类型：{raw_type}"))
+        } else if !raw_status.is_empty() && raw_status != "交易成功" {
+            Some(format!("交易状态：{raw_status}"))
+        } else if raw_date.is_empty() || parse_datetime(&raw_date, utc_offset_ms).is_none() {
+            Some("日期无法解析".to_string())
+        } else if alipay_amount(&raw_amount).is_empty()
+            || parse_amount_cents(&alipay_amount(&raw_amount)).is_none()
+        {
+            Some("金额无法解析".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            reasons.push(reason);
+            row_keys.push(String::new());
+            // 占位行必须非空，否则会被 collect_csv_records 跳过、导致行号错位。
+            let mut skip = vec![String::new(); 17];
+            skip[0] = "__skip__".into();
+            let escaped: Vec<String> = skip.iter().map(|f| csv_escape(f)).collect();
+            generated.push_str(&escaped.join(","));
+            generated.push_str(LINE_END);
+            continue;
+        }
+        reasons.push(String::new());
+        // 订单号做行级去重键；账单导出总带交易号/交易订单号，缺失时不猜测。
+        let raw_order = order_col.map(at).unwrap_or_default();
+        row_keys.push(if raw_order.is_empty() {
+            String::new()
+        } else {
+            format!("alipay:{raw_order}")
+        });
+        // 账户：精确名 → 包含匹配 → 兜底账户（收/付款方式常带卡号后缀）。
+        let matched = if raw_account.is_empty() {
+            None
+        } else {
+            accounts.iter().find(|a| a.name == raw_account).or_else(|| {
+                accounts.iter().find(|a| {
+                    !a.name.is_empty()
+                        && (raw_account.contains(a.name.as_str())
+                            || a.name.contains(raw_account.as_str()))
+                })
+            })
+        };
+        let account_name = matched.unwrap_or(fallback).name.clone();
+        let row = [
+            raw_type,
+            raw_date,
+            String::new(),
+            String::new(),
+            alipay_amount(&raw_amount),
+            account_name,
+            String::new(),
+            String::new(),
+            remark_col.map(at).unwrap_or_default(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            shop_col.map(at).unwrap_or_default(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ];
+        let escaped: Vec<String> = row.iter().map(|f| csv_escape(f)).collect();
+        generated.push_str(&escaped.join(","));
+        generated.push_str(LINE_END);
+    }
+    import_book_from_str_meta(
+        conn,
+        book_id,
+        utc_offset_ms,
+        &generated,
+        now_ms,
+        "alipay",
+        file_name,
+        Some(&source_lines),
+        Some(&reasons),
+        Some(&row_keys),
+        Some(&import_fingerprint(content, None)),
+        allow_duplicate,
+    )
 }
 
 /// 一次撤销需要处理的派生关系。
@@ -1732,6 +2000,190 @@ mod tests {
             0,
         );
         assert!(matches!(r, Err(StorageError::Invalid(_))));
+    }
+
+    #[test]
+    fn alipay_import_filters_and_cleans() {
+        let conn = seeded_conn();
+        let csv = r#"支付宝交易记录明细查询
+账号:[test@example.com]
+起始日期:[2026-11-01 00:00:00]    终止日期:[2026-11-30 23:59:59]
+---------------------------------交易记录明细列表------------------------------------
+交易号,商家订单号,交易创建时间,付款时间,最近修改时间,交易来源地,类型,交易对方,商品名称,金额（元）,收/支,交易状态,服务费（元）,成功退款（元）,备注,资金状态
+2026110122001,T1,2026-11-01 08:00:00,2026-11-01 08:00:05,2026-11-01 08:00:05,支付宝网站,即时到账交易,早餐店,包子,12.50,支出,交易成功,0.00,0.00,,已支出
+2026110122002,T2,2026-11-02 09:00:00,2026-11-02 09:00:01,2026-11-02 09:00:01,支付宝网站,即时到账交易,退款,红包,"1,000.00",收入,交易成功,0.00,0.00,,已收入
+2026110122003,T3,2026-11-03 10:00:00,2026-11-03 10:00:01,2026-11-03 10:00:01,支付宝网站,转账,余额宝,转入,500.00,不计收支,交易成功,0.00,0.00,,已支出
+2026110122004,T4,2026-11-04 11:00:00,2026-11-04 11:00:01,2026-11-04 11:00:01,支付宝网站,即时到账交易,超市,零食,20.00,支出,交易关闭,0.00,0.00,,已关闭
+"#;
+        let report = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            csv,
+            seed::DEFAULT_ACCOUNT_ID,
+            utc_ms(2026, 11, 30, 0, 0, 0),
+            "alipay.csv",
+        )
+        .unwrap();
+        assert_eq!(report.total, 4);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 3);
+        assert!(report.issues.iter().any(|i| i.reason == "不计收支"));
+        assert!(report.issues.iter().any(|i| i.reason == "退款"));
+        assert!(report
+            .issues
+            .iter()
+            .any(|i| i.reason == "交易状态：交易关闭"));
+        let details = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(details.len(), 1);
+        // 兜底账户 + 金额清洗（去掉千分位）+ 方向由收/支决定
+        assert!(details
+            .iter()
+            .all(|d| d.account_id == Some(seed::DEFAULT_ACCOUNT_ID)));
+        assert!(details.iter().any(|d| d.amount_cents == 1250));
+        // 退款行（交易对方=退款/商品=红包）不得作为收入导入
+        assert!(!details.iter().any(|d| d.amount_cents == 100_000));
+    }
+
+    #[test]
+    fn alipay_import_matches_account_name_with_suffix() {
+        let conn = seeded_conn();
+        let bank_id = AccountRepo::new(&conn)
+            .insert(&crate::repo::Account {
+                book_id: seed::DEFAULT_BOOK_ID,
+                name: "招商银行".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let csv = "交易时间,交易分类,交易对方,商品说明,收/支,金额,收/付款方式,交易状态\n\
+2026-11-05 12:00:00,餐饮,餐厅,午饭,支出,¥30.00,招商银行储蓄卡(1234),交易成功\n\
+2026-11-05 13:00:00,购物,便利店,水,支出,2.50,现金,交易成功\n";
+        let report = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            csv,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+        )
+        .unwrap();
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.skipped, 0);
+        let details = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert!(details.iter().any(|d| d.account_id == Some(bank_id)
+            && d.amount_cents == 3000
+            && d.shop_name.as_deref() == Some("餐厅")
+            && d.remark.as_deref() == Some("午饭")));
+        assert!(details
+            .iter()
+            .any(|d| d.account_id == Some(seed::DEFAULT_ACCOUNT_ID) && d.amount_cents == 250));
+    }
+
+    #[test]
+    fn alipay_import_needs_header_and_valid_fallback() {
+        let conn = seeded_conn();
+        let bad_header = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            "账号:[x]\n只有一列\n",
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+        );
+        assert!(matches!(bad_header, Err(StorageError::Invalid(_))));
+        let bad_account = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            "交易时间,收/支,金额\n2026-11-01 00:00:00,支出,1.00\n",
+            999,
+            0,
+            "",
+        );
+        assert!(matches!(bad_account, Err(StorageError::Invalid(_))));
+    }
+
+    #[test]
+    fn alipay_import_rejects_same_file_twice() {
+        let conn = seeded_conn();
+        let csv = "交易时间,收/支,金额,收/付款方式\n2026-11-01 00:00:00,支出,1.00,现金\n";
+        import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            csv,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "a.csv",
+        )
+        .unwrap();
+        let again = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            csv,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "a.csv",
+        );
+        assert!(matches!(again, Err(StorageError::Invalid(ref m)) if m.contains("重复导入")));
+    }
+
+    #[test]
+    fn alipay_import_dedupes_same_order_across_files() {
+        let conn = seeded_conn();
+        let head = "交易号,交易时间,收/支,金额（元）,交易状态\n";
+        let first = format!("{head}20261101001,2026-11-01 08:00:00,支出,10.00,交易成功\n");
+        let report1 = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &first,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "1.csv",
+        )
+        .unwrap();
+        assert_eq!(report1.imported, 1);
+        // 第二份账单与第一份重叠一行（同交易号），另有一行新交易。
+        let second = format!(
+            "{head}20261101001,2026-11-01 08:00:00,支出,10.00,交易成功\n\
+20261102002,2026-11-02 09:00:00,支出,20.00,交易成功\n"
+        );
+        let report2 = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &second,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "2.csv",
+        )
+        .unwrap();
+        assert_eq!(report2.imported, 1);
+        assert_eq!(report2.skipped, 1);
+        assert!(report2
+            .issues
+            .iter()
+            .any(|i| i.reason.contains("订单号已导入")));
+        // 撤销第一批后订单号释放，同一文件可重新导入。
+        undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, report1.batch_id.unwrap()).unwrap();
+        let again = import_alipay_csv_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &first,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "1.csv",
+        );
+        assert_eq!(again.unwrap().imported, 1);
     }
 
     #[test]

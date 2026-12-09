@@ -1,0 +1,14 @@
+# 抖音账单详情·消费
+name: douyin_bill_detail_expense
+channel: page
+package: com.ss.android.ugc.aweme
+activity: com.ss.android.ugc.aweme.other
+expect: expense
+amount: 1234
+note: 测试零食店
+text: 账单详情
+text: 测试零食店
+text: 12.34
+text: 订单编号
+text: DY123
+text: 申请电子交易凭证

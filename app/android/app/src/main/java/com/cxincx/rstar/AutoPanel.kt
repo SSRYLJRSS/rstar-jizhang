@@ -22,7 +22,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * 自动记账确认悬浮窗（WP-23a2 / ADR-0020；v5.2 视觉与分类交互见 UI-12）。
+ * 自动记账确认悬浮窗（WP-23a2 / ADR-0020；视觉与分类交互见 UI-12）。
  *
  * 由无障碍服务以 `TYPE_ACCESSIBILITY_OVERLAY` 盖在支付页上；数据与入库全部在 Rust：
  * - 数据：`nativePanelData(draftId)` → panel_json；
@@ -38,7 +38,8 @@ class AutoPanel private constructor(
     private val data: JSONObject,
 ) {
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val theme = AutoPanelTheme(service)
+    private val theme =
+        AutoPanelTheme(service, data.optBoolean("swapAmountColors", true))
 
     private lateinit var root: FrameLayout
     private lateinit var panel: LinearLayout
@@ -69,6 +70,16 @@ class AutoPanel private constructor(
     private var accountId: Long = data.optLong("accountId", 0)
     private var targetId: Long = data.optLong("targetAccountId", 0)
     private var saving = false
+
+    /**
+     * 保存/取消要走 JNI 读 SQLite，不能占主线程（通知监听持锁时最长 5 秒 busy_timeout）。
+     * 面板自己的单线程就够：同一时刻只有一个保存动作。
+     */
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** dismiss 后不再回写 UI；保存线程就绪时可能面板已被关闭/替换。 */
+    @Volatile
+    private var dismissed = false
 
     private val labels = data.optJSONObject("labels") ?: JSONObject()
     private val accounts = data.optJSONArray("accounts") ?: org.json.JSONArray()
@@ -101,6 +112,8 @@ class AutoPanel private constructor(
 
     /** 关闭面板：先撤完整选择层与输入法，再移除窗口（服务销毁/保存/取消/关闭共用）。 */
     fun dismiss() {
+        dismissed = true
+        io.shutdown()
         closePicker()
         hideIme()
         try {
@@ -140,7 +153,7 @@ class AutoPanel private constructor(
         selectKind(kind)
     }
 
-    /** 标题行：“自动记账”、账本名、关闭（关闭不删草稿，取消才是删除）。 */
+    /** 标题行：“自动记账”、账本名、关闭（标题 ✕ = 取消并删除草稿；遮罩/返回只关窗保留草稿）。 */
     private fun buildHeader() {
         val header = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -605,31 +618,59 @@ class AutoPanel private constructor(
             return
         }
         setSaving(true)
-        val ok = try {
-            service.nativeConfirmDraft(
-                draftId,
-                kind,
-                cents,
-                categoryId,
-                accountId,
-                if (kind == 2) targetId else 0L,
-                remarkInput.text.toString(),
-            )
-        } catch (_: Throwable) {
-            false
-        }
-        if (ok) {
-            dismiss()
-        } else {
+        val kindNow = kind
+        val categoryNow = categoryId
+        val accountNow = accountId
+        val targetNow = if (kind == 2) targetId else 0L
+        val remarkNow = remarkInput.text.toString()
+        try {
+            io.execute {
+                val ok = try {
+                    service.nativeConfirmDraft(
+                        draftId,
+                        kindNow,
+                        cents,
+                        categoryNow,
+                        accountNow,
+                        targetNow,
+                        remarkNow,
+                    )
+                } catch (_: Throwable) {
+                    false
+                }
+                root.post {
+                    if (dismissed) return@post
+                    if (ok) {
+                        dismiss()
+                    } else {
+                        setSaving(false)
+                        toast(labels.optString("saveFailed"))
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // 面板已关闭（io 已 shutdown）：用户意图已不成立
             setSaving(false)
-            toast(labels.optString("saveFailed"))
         }
     }
 
     /** 取消：删除草稿后关闭（唯一会丢弃草稿的入口）。 */
     private fun discard() {
-        service.nativeDiscardDraft(draftId)
-        dismiss()
+        if (saving) return
+        saving = true
+        val id = draftId
+        try {
+            io.execute {
+                try {
+                    service.nativeDiscardDraft(id)
+                } catch (_: Throwable) {
+                    // 草稿可能已被确认/删除：关闭面板即可
+                }
+                root.post { dismiss() }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            dismiss()
+        }
     }
 
     private fun setSaving(on: Boolean) {
@@ -769,10 +810,13 @@ class AutoPanel private constructor(
     }
 
     companion object {
-        /** 由服务调用：拉取数据并显示面板；数据为空则不弹。 */
+        /**
+         * 由服务调用：用后台线程预先取好的 panel_json 显示面板；数据为空则不弹。
+         *
+         * <p>数据经 JNI 读 SQLite，不能在主线程调用——服务在读完后才 post 到这里。
+         */
         @JvmStatic
-        fun show(service: RstarAccessibilityService, draftId: Long): AutoPanel? {
-            val json = service.nativePanelData(draftId)
+        fun show(service: RstarAccessibilityService, draftId: Long, json: String?): AutoPanel? {
             android.util.Log.d("RSTAR", "panel data len=" + (json?.length ?: -1))
             if (json.isNullOrEmpty()) return null
             return try {

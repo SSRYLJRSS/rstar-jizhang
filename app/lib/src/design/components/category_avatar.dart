@@ -41,7 +41,7 @@ class CategoryAvatar extends StatelessWidget {
   /// 图标。
   final IconData icon;
 
-  /// 分类色（底色渐变与图标色）。
+  /// 分类色（单色浅底与图标色）。
   final Color color;
 
   /// 直径（dp）。

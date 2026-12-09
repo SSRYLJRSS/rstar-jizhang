@@ -149,6 +149,51 @@ class PlatformChannel {
     }
   }
 
+  /// 系统「通知使用权限」（NotificationListenerService 绑定）是否已授予本应用。
+  ///
+  /// 与 [ensureNotificationPermission]（POST_NOTIFICATIONS，发通知用）是两件事：
+  /// 前者决定能否读取支付宝等应用的支付通知，必须由用户在系统设置里勾选。
+  static Future<bool> isNotificationListenerEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isNotificationListenerEnabled',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 通知监听服务当前是否已实际连接（系统已授权但未绑定为 false）。
+  static Future<bool> isNotificationListenerConnected() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isNotificationListenerConnected',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 打开系统「通知使用权限」列表（`ACTION_NOTIFICATION_LISTENER_SETTINGS`）。
+  static Future<bool> openNotificationListenerSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openNotificationListenerSettings',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 挂起每日提醒（本地时间 [hour]:[minute]）；成功只代表已交给系统闹钟。
   static Future<bool> scheduleDailyReminder({
     required int hour,

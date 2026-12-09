@@ -125,6 +125,9 @@ android {
 
     buildTypes {
         release {
+            // R8 会改名/裁掉 Java 方法；Rust 通过 JNI 按名字回调 showPanel/notifyAdded，
+            // 必须显式 keep，否则 release 下 NoSuchMethodError 直接杀进程（2026-12-07 真机）。
+            proguardFile("proguard-rules.pro")
             if (buildingRelease) {
                 // RP-41（A5）：正式签名 + 递增版本门禁。
                 if (controlledVersionCode == null || controlledVersionCode <= 1) {

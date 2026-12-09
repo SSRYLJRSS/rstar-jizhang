@@ -589,14 +589,28 @@ fn automap_upsert_and_find() {
             t,
         )
         .unwrap();
-    repo.upsert(
-        rstar_storage::repo::automap::kind::ACCOUNT,
-        "com.tencent.mm",
-        "零钱通",
-        9,
-        t,
-    )
-    .unwrap();
+    // 先插一条不同 kind 的行，把 last_insert_rowid 刷成新行；旧实现（用
+    // last_insert_rowid 返回）在下面的 UPDATE 分支会误报这一行的 id。
+    let other = repo
+        .upsert(
+            rstar_storage::repo::automap::kind::CATEGORY,
+            "com.tencent.mm",
+            "餐饮",
+            5,
+            t,
+        )
+        .unwrap();
+    assert_ne!(other, id);
+    let id2 = repo
+        .upsert(
+            rstar_storage::repo::automap::kind::ACCOUNT,
+            "com.tencent.mm",
+            "零钱通",
+            9,
+            t,
+        )
+        .unwrap();
+    assert_eq!(id2, id, "更新分支应返回原映射 id，不是上一条 INSERT 的 id");
     let found = repo
         .find(
             rstar_storage::repo::automap::kind::ACCOUNT,

@@ -24,8 +24,11 @@ const List<AutoAppDto> _apps = <AutoAppDto>[
     enabled: true,
   ),
   AutoAppDto(key: 'wechat', pkgs: <String>['com.tencent.mm'], enabled: true),
-  AutoAppDto(key: 'unionpay', pkgs: <String>['com.unionpay'], enabled: true),
-  AutoAppDto(key: 'jd', pkgs: <String>['com.jingdong.app.mall'], enabled: true),
+  AutoAppDto(
+    key: 'jd',
+    pkgs: <String>['com.jingdong.app.mall'],
+    enabled: false,
+  ),
   AutoAppDto(key: 'taobao', pkgs: <String>['com.taobao.taobao'], enabled: true),
   AutoAppDto(
     key: 'meituan',
@@ -37,22 +40,13 @@ const List<AutoAppDto> _apps = <AutoAppDto>[
     pkgs: <String>['com.ss.android.ugc.aweme'],
     enabled: true,
   ),
-  AutoAppDto(
-    key: 'pdd',
-    pkgs: <String>['com.xunmeng.pinduoduo'],
-    enabled: false,
-  ),
-  AutoAppDto(key: 'dcep', pkgs: <String>['cn.gov.pbc.dcep'], enabled: true),
-  AutoAppDto(
-    key: 'mybank',
-    pkgs: <String>['com.mybank.android.phone'],
-    enabled: true,
-  ),
 ];
 
 AutoPageData _data({
   bool enabled = false,
   bool accessibility = false,
+  bool notifEnabled = false,
+  bool notifConnected = false,
   int defaultAccountId = 0,
   int today = 13,
   int month = 27,
@@ -64,7 +58,7 @@ AutoPageData _data({
     notify: true,
     bookId: 1,
     defaultAccountId: defaultAccountId,
-    disabledApps: const <String>['pdd'],
+    disabledApps: const <String>['jd'],
     todayCount: today,
     monthCount: month,
     totalCount: total,
@@ -88,6 +82,8 @@ AutoPageData _data({
     AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
   ],
   accessibilityEnabled: accessibility,
+  notificationListenerEnabled: notifEnabled,
+  notificationListenerConnected: notifConnected,
 );
 
 AutoDraftDto _draft({
@@ -119,6 +115,21 @@ class _FakeGateway implements AutoBookkeepingGateway {
   Completer<void>? saveGate;
   int saveCalls = 0;
   bool previewShown = true;
+  int openListenerCalls = 0;
+
+  @override
+  Future<bool> isNotificationListenerEnabled() async =>
+      data.notificationListenerEnabled;
+
+  @override
+  Future<bool> isNotificationListenerConnected() async =>
+      data.notificationListenerConnected;
+
+  @override
+  Future<bool> openNotificationListenerSettings() async {
+    openListenerCalls++;
+    return true;
+  }
 
   @override
   Future<AutoPageData> load() async => data;
@@ -155,6 +166,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
       books: data.books,
       accounts: data.accounts,
       accessibilityEnabled: data.accessibilityEnabled,
+      notificationListenerEnabled: data.notificationListenerEnabled,
+      notificationListenerConnected: data.notificationListenerConnected,
     );
   }
 
@@ -179,6 +192,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
       books: data.books,
       accounts: data.accounts,
       accessibilityEnabled: data.accessibilityEnabled,
+      notificationListenerEnabled: data.notificationListenerEnabled,
+      notificationListenerConnected: data.notificationListenerConnected,
     );
   }
 
@@ -195,6 +210,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
       books: data.books,
       accounts: data.accounts,
       accessibilityEnabled: data.accessibilityEnabled,
+      notificationListenerEnabled: data.notificationListenerEnabled,
+      notificationListenerConnected: data.notificationListenerConnected,
     );
   }
 
@@ -305,6 +322,29 @@ void main() {
     expect(find.text('去开启'), findsOneWidget);
     // 服务未开启时不给预览入口，避免谎称系统已展示。
     expect(find.text('预览悬浮窗'), findsNothing);
+  });
+
+  testWidgets('通知监听兜底：未授权可跳设置，已连接显示状态', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data());
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('通知监听兜底'), findsOneWidget);
+    expect(find.textContaining('未授权'), findsOneWidget);
+    expect(find.text('去授权'), findsOneWidget);
+    // 与无障碍的「去开启」是两个独立事实，文案不能复用。
+    expect(find.text('去开启'), findsOneWidget);
+
+    await tester.tap(find.text('去授权'));
+    await tester.pumpAndSettle();
+    expect(gateway.openListenerCalls, 1);
+
+    gateway.data = _data(notifEnabled: true, notifConnected: true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已连接'), findsOneWidget);
+    expect(find.text('去授权'), findsNothing);
   });
 
   // 回归（RP-35）：API 33+ 的通知权限在开启自动记账时申请；
@@ -442,13 +482,13 @@ void main() {
     expect(
       tester
           .widget<Switch>(
-            find.byKey(const ValueKey<String>('auto_app_switch_pdd')),
+            find.byKey(const ValueKey<String>('auto_app_switch_jd')),
           )
           .value,
       isFalse,
     );
-    // 真实页面渲染出的 10 个应用开关（含 2 个设置开关与 1 个总开关）。
-    expect(find.byType(Switch), findsNWidgets(13));
+    // 6 个内置应用开关 + 2 个设置开关 + 1 个总开关。
+    expect(find.byType(Switch), findsNWidgets(9));
 
     // 已保存明细空态（注入空列表，不伪造行）。
     expect(find.text('当前暂无自动识别的数据'), findsOneWidget);

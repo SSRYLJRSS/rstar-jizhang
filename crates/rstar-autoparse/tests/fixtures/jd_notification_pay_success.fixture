@@ -1,0 +1,9 @@
+# 京东支付通知
+name: jd_notification_pay_success
+channel: notification
+package: com.jingdong.app.mall
+expect: expense
+amount: 8800
+account: 京东支付
+text: 京东
+text: 您的订单支付成功，实付 88.00元

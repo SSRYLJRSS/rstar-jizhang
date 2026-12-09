@@ -63,6 +63,9 @@ impl<'a> AutoMapRepo<'a> {
     }
 
     /// 写入或更新映射（同 kind+app+text 覆盖目标），返回映射 id。
+    ///
+    /// 用 `RETURNING id` 取回真实主键：冲突走的 UPDATE 分支不会刷新
+    /// `last_insert_rowid()`，那种写法会返回上一次 INSERT 的 id（错行）。
     pub fn upsert(
         &self,
         map_kind: &str,
@@ -71,14 +74,16 @@ impl<'a> AutoMapRepo<'a> {
         target_id: i64,
         updated_ms: i64,
     ) -> Result<i64, StorageError> {
-        self.conn.execute(
+        let id = self.conn.query_row(
             "INSERT INTO auto_maps(map_kind, app_package, text, target_id, updated_ms)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(map_kind, app_package, text)
-             DO UPDATE SET target_id = excluded.target_id, updated_ms = excluded.updated_ms",
+             DO UPDATE SET target_id = excluded.target_id, updated_ms = excluded.updated_ms
+             RETURNING id",
             rusqlite::params![map_kind, app_package, text, target_id, updated_ms],
+            |r| r.get(0),
         )?;
-        Ok(self.conn.last_insert_rowid())
+        Ok(id)
     }
 
     /// 精确查找一条映射的目标 id。

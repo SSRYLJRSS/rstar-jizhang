@@ -9,19 +9,25 @@ pub const PKG_MYBANK: &str = "com.mybank.android.phone";
 
 /// 支付宝可记录页判定（原 A()）。activity 名单可由配置扩展（AutoParserConfig.ali）。
 pub fn is_bill_page(activity: &str, texts: &[String], extra_ali_activities: &[String]) -> bool {
+    // 失败/待支付/退款页不得产出草稿（退款按产品决定直接忽略）。
+    if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
+        return false;
+    }
+    let success = super::common::has_payment_success(texts);
     if activity == "com.alipay.android.msp.ui.views.MspContainerActivity"
         && has_any(texts, &["计算中"])
     {
         return false; // 结算中，等待下一条事件
     }
+    // 收银台容器本身也可能是「确认付款/支付失败」页；必须同时看到成功终态。
+    // 旧实现只看 activity，优惠券详情/失败页都会被记成支付成功（2026-12-09 审查 S0）。
     if activity == "com.alipay.android.msp.ui.views.MspContainerActivity"
         || activity == "com.alipay.android.msp.ui.views.MspUniRenderActivity"
-        || activity == "com.alipay.android.phone.discovery.envelope.get.SnsCouponDetailActivity"
     {
-        return true;
+        return success;
     }
     if extra_ali_activities.iter().any(|a| a == activity) {
-        return true;
+        return success;
     }
     // a3 支付成功页
     if has_all(texts, &["支付成功"])
@@ -30,41 +36,28 @@ pub fn is_bill_page(activity: &str, texts: &[String], extra_ali_activities: &[St
     {
         return true;
     }
-    // a4 提现
-    if has_all(texts, &["完成"])
-        && has_any(texts, &["提现成功", "转出中，提现申请已提交"])
-        && has_contains(texts, "提现金额")
-    {
-        return true;
-    }
-    // a5 商家码/付款码页
-    if has_any(texts, &["向商家付钱", "向商家付款"])
-        && has_any(texts, &["点击可查看付款码数字", "二维码收款"])
-    {
-        return true;
-    }
-    // a6 信用卡还款
-    if has_all(texts, &["还款信用卡", "还款金额"]) && has_contains(texts, "银行处理中")
-    {
-        return true;
-    }
+    // a4 提现（账户间划转：记成支出会与消费重复，不产出草稿）
+    // a5 商家码/付款码页（支付前页面：不产出草稿）
+    // a6 信用卡还款（内部划转：不产出草稿）
     false
 }
 
 /// NFC 碰一碰（原 z()）。
 pub fn is_nfc_page(activity: &str, texts: &[String]) -> bool {
+    if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
+        return false;
+    }
+    let success = super::common::has_payment_success(texts);
     if activity == "com.alipay.android.phone.businesscommon.ucdp.nfc.activity.NResPageActivity"
         || activity == "com.alipay.android.phone.nfcpay.ui.NfcPayActivity"
     {
-        return true;
+        return success;
     }
-    if has_any(texts, &["碰一下"]) && has_contains(texts, "安全支付中") {
-        return true;
-    }
+    // 「安全支付中」是过程态；旧实现把「支付成功+计算中」判成功，会提前记账。
     if has_all(texts, &["支付成功"]) && has_any(texts, &["计算中"]) {
-        return true;
+        return false;
     }
-    false
+    has_any(texts, &["碰一下"]) && has_contains(texts, "安全支付中") && success
 }
 
 /// 账单详情页族（原 B/C/D/w）。仅 mybank/alipay 包调用。
@@ -158,27 +151,102 @@ pub fn eleme_arrow(texts: &[String], i: usize) -> bool {
     i + 4 < texts.len() && texts[i + 1] == "右箭头"
 }
 
-/// 查找金额文本：优先 ¥/￥ 前缀节点，其次含小数点的节点（通用兜底，深度解析 WP-03b 补）。
+/// 金额标签（裸整数只有紧跟这些标签才可信）。
+const AMOUNT_LABELS: &[&str] = &[
+    "金额",
+    "实付",
+    "应付",
+    "合计",
+    "需付款",
+    "付款金额",
+    "订单金额",
+    "支付金额",
+    "收款金额",
+];
+/// 单号/时间类提示词：相邻节点出现时，整数不当金额。
+const ORDER_HINTS: &[&str] = &["单号", "流水", "尾号", "时间", "日期"];
+/// 支付结果页上下文：允许无标签的裸整数金额（仍排除年份）。
+const PAY_CONTEXT: &[&str] = &["支付成功", "付款成功", "收款成功", "转账成功"];
+
+fn is_year_like(s: &str) -> bool {
+    s.len() == 4
+        && s.parse::<i32>()
+            .map(|v| (1900..=2100).contains(&v))
+            .unwrap_or(false)
+}
+
+/// 查找金额文本（分层，避免「2026」「100」被当金额）：
+/// 1) 带 ¥/￥ 的节点，跳过 0 元；
+/// 2) 带小数点的节点（可带「元」后缀）；
+/// 3) 裸整数仅在有金额标签、带「元」、或支付成功页上下文时接受；
+///    排除年份、单号/时间相邻节点。
 pub fn find_amount(texts: &[String]) -> Option<(usize, String)> {
+    // 1) 货币符号
+    let mut zero: Option<(usize, String)> = None;
     for (i, t) in texts.iter().enumerate() {
-        let mut chars = t.chars();
-        if matches!(chars.next(), Some('¥') | Some('￥')) {
-            let body: String = chars.collect();
-            let body = body.trim().replace(',', "");
-            if super::common::is_amount_text(&body) {
-                return Some((i, body));
-            }
+        let Some(rest) = t.strip_prefix('¥').or_else(|| t.strip_prefix('￥')) else {
+            continue;
+        };
+        let body = rest.trim().replace(',', "");
+        let body = body.strip_suffix('元').unwrap_or(&body).to_string();
+        if !super::common::is_amount_text(&body) {
+            continue;
+        }
+        let v = super::common::parse_amount(&body).unwrap_or(0);
+        if v > 0 {
+            return Some((i, body));
+        }
+        if zero.is_none() {
+            zero = Some((i, body));
         }
     }
+
+    // 只有 0 元（如「¥0.00」价格划线/优惠行）时不立即返回：页面别处可能还有
+    // 不带 ¥ 的真实金额，早退会让 2)/3) 永远走不到、整笔被上游当 0 丢弃。
+    // 因此把 0 元留作最后兜底，先尝试 2) 小数与 3) 裸整数。
+
+    // 2) 小数（可带「元」后缀）
     for (i, t) in texts.iter().enumerate() {
-        let plain = t.replace(',', "");
-        if super::common::is_amount_text(&plain)
-            && (plain.contains('.') || (plain.parse::<i64>().is_ok() && plain.len() <= 9))
-        {
-            return Some((i, plain));
+        let plain = t.trim().replace(',', "");
+        let body = plain.strip_suffix('元').unwrap_or(&plain);
+        if body.contains('.') && super::common::is_amount_text(body) {
+            return Some((i, body.to_string()));
         }
     }
-    None
+
+    // 3) 裸整数：必须有上下文
+    let pay_context = texts
+        .iter()
+        .any(|t| PAY_CONTEXT.iter().any(|k| t.contains(k)));
+    for (i, t) in texts.iter().enumerate() {
+        let plain = t.trim().replace(',', "");
+        let with_yuan = plain.ends_with('元');
+        let body = plain.strip_suffix('元').unwrap_or(&plain);
+        if body.contains('.') || !super::common::is_amount_text(body) {
+            continue;
+        }
+        if is_year_like(body) || body.len() > 7 {
+            continue;
+        }
+        let prev = i
+            .checked_sub(1)
+            .and_then(|j| texts.get(j))
+            .map(String::as_str)
+            .unwrap_or("");
+        let next = texts.get(i + 1).map(String::as_str).unwrap_or("");
+        let near_order = [prev, t.as_str(), next]
+            .iter()
+            .any(|s| ORDER_HINTS.iter().any(|k| s.contains(k)));
+        if near_order {
+            continue;
+        }
+        let labeled = with_yuan || AMOUNT_LABELS.iter().any(|k| prev.contains(k));
+        if labeled || pay_context {
+            return Some((i, body.to_string()));
+        }
+    }
+    // 兜底：2)/3) 都没找到才返回 0 元（上游会把 0 元草稿过滤掉）。
+    zero
 }
 
 /// 支付宝支付方式抽取：优先「交易方式/付款方式」的下一节点。
@@ -236,11 +304,21 @@ mod tests {
     }
 
     #[test]
-    fn msp_activity_recordable() {
+    fn msp_activity_requires_success() {
+        // 只有 activity + 金额、没有成功终态：收银台/优惠券页不能记账。
         let t = v(&["¥5.00", "订单信息"]);
         let (page, ok) = classify(
             "com.alipay.android.msp.ui.views.MspContainerActivity",
             &t,
+            &[],
+        );
+        assert_eq!(page, PageKind::Unknown);
+        assert!(!ok);
+
+        let ok_texts = v(&["支付成功", "¥5.00", "交易方式", "余额", "完成"]);
+        let (page, ok) = classify(
+            "com.alipay.android.msp.ui.views.MspContainerActivity",
+            &ok_texts,
             &[],
         );
         assert_eq!(page, PageKind::PaySuccess);
@@ -248,20 +326,82 @@ mod tests {
     }
 
     #[test]
-    fn withdraw_page() {
+    fn msp_failed_page_is_not_recorded() {
+        let t = v(&["支付失败", "¥5.00", "订单信息"]);
+        let (_, ok) = classify(
+            "com.alipay.android.msp.ui.views.MspContainerActivity",
+            &t,
+            &[],
+        );
+        assert!(!ok);
+    }
+
+    #[test]
+    fn amount_layers_reject_year_and_bare_integer() {
+        assert_eq!(find_amount(&v(&["2026"])), None);
+        assert_eq!(find_amount(&v(&["100"])), None);
+        assert_eq!(find_amount(&v(&["订单号", "4200001234", "100"])), None);
+        assert_eq!(
+            find_amount(&v(&["2026", "23.45"])),
+            Some((1, "23.45".to_string()))
+        );
+        assert_eq!(
+            find_amount(&v(&["0", "23.45"])),
+            Some((1, "23.45".to_string()))
+        );
+    }
+
+    #[test]
+    fn amount_layers_accept_context() {
+        assert_eq!(find_amount(&v(&["¥100"])), Some((0, "100".to_string())));
+        assert_eq!(
+            find_amount(&v(&["100.00"])),
+            Some((0, "100.00".to_string()))
+        );
+        assert_eq!(find_amount(&v(&["8.88元"])), Some((0, "8.88".to_string())));
+        assert_eq!(
+            find_amount(&v(&["金额", "100"])),
+            Some((1, "100".to_string()))
+        );
+        assert_eq!(
+            find_amount(&v(&["支付成功", "100", "完成"])),
+            Some((1, "100".to_string()))
+        );
+        assert_eq!(
+            find_amount(&v(&["¥0.00", "¥23.45"])),
+            Some((1, "23.45".to_string()))
+        );
+        // B5 回归：页面同时有「¥0.00」与不带符号的小数时，0 元不得早退挡住
+        // 2) 小数层，否则整笔会被上游当 0 丢弃。
+        assert_eq!(
+            find_amount(&v(&["¥0.00", "23.45"])),
+            Some((1, "23.45".to_string()))
+        );
+        // 只有 0 元时仍回退到 0.00（上游会把 0 元草稿过滤掉）。
+        assert_eq!(find_amount(&v(&["¥0.00"])), Some((0, "0.00".to_string())));
+    }
+
+    #[test]
+    fn withdraw_page_is_ignored() {
+        // 提现是账户间划转，不是消费；记成支出会与消费重复，由用户自行处理。
         let t = v(&["提现金额", "¥100.00", "提现成功", "完成"]);
         let (_, ok) = classify("com.some.Other", &t, &[]);
-        assert!(ok);
+        assert!(!ok);
     }
 
     #[test]
     fn nfc_page() {
+        let t = v(&["碰一下", "支付成功", "¥5.00", "完成"]);
+        let (_, ok) = classify("com.alipay.android.phone.nfcpay.ui.NfcPayActivity", &t, &[]);
+        assert!(ok);
+        // 仍在支付中：不记
+        let pending = v(&["碰一下", "安全支付中", "¥5.00"]);
         let (_, ok) = classify(
             "com.alipay.android.phone.nfcpay.ui.NfcPayActivity",
-            &[],
+            &pending,
             &[],
         );
-        assert!(ok);
+        assert!(!ok);
     }
 
     #[test]

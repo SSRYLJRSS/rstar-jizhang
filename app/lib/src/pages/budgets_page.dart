@@ -10,8 +10,8 @@
 // - 总预算金额取 `totalLimitCents`；分类预算行只展示一/二级预算，总预算行不重复出现在列表；
 // - 超支判定沿用 Rust `overspent`（spent > limit），UI 只用风险色 + 文字提示，不拦截。
 //
-// 已知能力边界（ADR-0036）：预算转移 / 结转没有真实接口，release 与 debug 都不展示假入口
-// （不写「待接入」toast）；编辑 / 删除 / 报表 / 本月设置均调用真实能力。
+// 能力现状：预算转移（`transferBudget`）与结转（`isCarryOver`/`carryOverCents`）都有真实接口，
+// release 与 debug 都不展示假入口（不写「待接入」toast）；编辑 / 删除 / 报表 / 本月设置均调用真实能力。
 //
 // 展示层与加载层分离（[BudgetsView] / [BudgetsSnapshot]）：测试注入合成 DTO，
 // 不触达 bridge 与真实账单。

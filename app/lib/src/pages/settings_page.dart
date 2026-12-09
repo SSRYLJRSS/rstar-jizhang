@@ -1,4 +1,4 @@
-// 设置首屏（WP-21a 重写）：大标题「设置」+ 8 个入口卡片。
+// 设置首屏（WP-21a）：大标题「设置」+ 入口卡片（release 9 项，debug 另加 3 项）。
 //
 // 对照 `build-cache/orig-ui/28-settings.png` / `.txt`（bounds 以 .txt 为准）：
 // 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
@@ -6,7 +6,7 @@
 // 路由：
 // - 账本管理 → `/books`；主题与显示 → `ThemeSettingsPage`；关于 → `AboutPage`
 //   （版本来自原生 PackageManager，RP-34）；
-// - 其余 5 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
+// - 其余 3 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
 library;
 
 import 'package:material_ui/material_ui.dart';

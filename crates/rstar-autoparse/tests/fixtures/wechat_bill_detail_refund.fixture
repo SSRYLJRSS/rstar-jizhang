@@ -1,0 +1,15 @@
+# 微信支付账单详情·退款：不记收入
+name: wechat_bill_detail_refund
+channel: page
+package: com.tencent.mm
+activity: com.other.X
+expect: none
+text: 微信支付账单
+text: 当前状态
+text: 已退款
+text: 支付方式
+text: 零钱
+text: 交易单号
+text: 4200xxx
+text: ¥23.45
+text: 本服务由财付通提供

@@ -13,12 +13,17 @@ import android.widget.TextView
  *
  * 原生窗口不引入 Material/AndroidX 组件，因此浅色/深色两套取值集中登记在这里，
  * 数值与 Flutter 侧 `app/lib/src/design/tokens.dart` 对齐（surface / fill / text 三级 /
- * hairline / accent / 支出红 / 收入绿），避免 AutoPanel 与选择器散落色值。
+ * hairline / accent / 收支配色），避免 AutoPanel 与选择器散落色值。
  *
- * 深浅只跟随创建窗口时的系统 uiMode 取一次（与原实现一致）；运行中切换深浅
- * 需要重建窗口，不在本次范围。
+ * 收支配色跟随应用的「红涨绿跌」开关（默认开）：`swapAmountColors=true` 时
+ * 支出绿、收入红，与应用页面一致；关掉才回到支出红/收入绿。深浅只跟随创建窗口
+ * 时的系统 uiMode 取一次，运行中切换需要重建窗口。
  */
-internal class AutoPanelTheme(private val context: Context) {
+internal class AutoPanelTheme(
+    private val context: Context,
+    /** 红涨绿跌：true = 支出绿、收入红（默认，与中国股市/应用默认一致）。 */
+    swapAmountColors: Boolean = true,
+) {
 
     private val dark: Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -46,8 +51,14 @@ internal class AutoPanelTheme(private val context: Context) {
     val accentSoft: Int =
         Color.argb(41, Color.red(accent), Color.green(accent), Color.blue(accent))
 
-    val expense: Int = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
-    val income: Int = if (dark) 0xFF6FD3B4.toInt() else 0xFF0D7A5F.toInt()
+    private val expenseColor: Int = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
+    private val incomeColor: Int = if (dark) 0xFF6FD3B4.toInt() else 0xFF0D7A5F.toInt()
+
+    /** 支出色：红涨绿跌时用绿色（与应用 `AmountPalette` 一致）。 */
+    val expense: Int = if (swapAmountColors) incomeColor else expenseColor
+
+    /** 收入色：红涨绿跌时用红色。 */
+    val income: Int = if (swapAmountColors) expenseColor else incomeColor
 
     /** 模态遮罩：32% 黑（与 Flutter `Tokens.scrim` 一致）。 */
     val scrim: Int = 0x52000000

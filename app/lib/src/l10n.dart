@@ -842,7 +842,7 @@ abstract class RstarStrings {
   /// 账本卡第三行：共 N 笔明细（N 为精确值）。
   String bookDetailCount(int count);
 
-  /// 账本卡第三行：共 N+ 笔明细（bridge 无计数函数，超过探测上限时按 N+ 显示）。
+  /// 账本卡第三行：共 N+ 笔明细（计数以 `totalCount` 的精确值为准）。
   String bookDetailCountMore(int count);
 
   /// 账本编辑 Sheet 标题（新建走已有 [newBook]）。
@@ -851,7 +851,7 @@ abstract class RstarStrings {
   /// 账本编辑 Sheet 的封面字段标签。
   String get bookCover;
 
-  /// 封面字段说明：暂用令牌色块（图片封面待 bridge 暴露 `books.icon`）。
+  /// 封面字段说明：令牌色块 + 可选 emoji 图标（`books.icon`）。
   String get bookCoverHint;
 
   /// 账本图标（emoji/短文本；空 = 默认）。
@@ -972,7 +972,7 @@ abstract class RstarStrings {
   /// 双卡副行：日均。
   String get budgetDailyAvg;
 
-  /// 预算转移未接入提示（bridge 无转移函数，WP-22b 补）。
+  /// 预算转移历史提示文案。
   String get msgBudgetTransferSoon;
 
   // ---- 周期页视觉重排（WP-21b；规格 07-spec §5） ----
@@ -996,7 +996,7 @@ abstract class RstarStrings {
   /// 周期页空态：暂无任务。
   String get cycleEmpty;
 
-  /// 分期页签说明（bridge 未提供分期字段，WP-22b 补）。
+  /// 分期历史提示文案。
   String get msgInstallmentSoon;
 
   // ---- 报销页视觉重排（WP-21b；规格 07-spec §6） ----
@@ -1141,6 +1141,24 @@ abstract class RstarStrings {
   /// 通知开关副标题。
   String get autoNotifySubtitle;
 
+  /// 通知监听兜底：标题。
+  String get autoNotifListenerTitle;
+
+  /// 通知监听兜底：未授权。
+  String get autoNotifListenerOff;
+
+  /// 通知监听兜底：已授权但服务未连接。
+  String get autoNotifListenerPending;
+
+  /// 通知监听兜底：已连接。
+  String get autoNotifListenerOn;
+
+  /// 通知监听兜底：去授权按钮。
+  String get autoNotifGoEnable;
+
+  /// 通知监听兜底：已跳转系统设置提示。
+  String get autoNotifOpened;
+
   /// 已保存明细标题。
   String get autoSavedTitle;
 
@@ -1159,9 +1177,6 @@ abstract class RstarStrings {
   /// 应用名：微信。
   String get autoAppWechat;
 
-  /// 应用名：云闪付。
-  String get autoAppUnionpay;
-
   /// 应用名：京东。
   String get autoAppJd;
 
@@ -1173,15 +1188,6 @@ abstract class RstarStrings {
 
   /// 应用名：抖音。
   String get autoAppDouyin;
-
-  /// 应用名：拼多多。
-  String get autoAppPdd;
-
-  /// 应用名：数字人民币。
-  String get autoAppDcep;
-
-  /// 应用名：网商银行。
-  String get autoAppMybank;
 
   /// 落库策略开关：先存草稿确认后入账。
   String get autoDraftMode;
@@ -1563,8 +1569,20 @@ abstract class RstarStrings {
   /// 批次已撤销。
   String get batchUndone;
 
-  /// 微信/支付宝账单暂不支持。
+  /// CSV 预设导入的不可用提示（预设适配仅覆盖支付宝导出格式，见 [importAlipayTitle]）。
   String get importCsvUnsupported;
+
+  /// 支付宝账单导入入口。
+  String get importAlipayTitle;
+
+  /// 支付宝账单导入说明。
+  String get importAlipayHint;
+
+  /// 支付宝导入：账户对不上时使用的兜底账户选择标题。
+  String get importAlipayAccountTitle;
+
+  /// 当前账本没有账户，无法选择兜底账户。
+  String get importAlipayNoAccount;
 
   /// 自定义列映射导入入口。
   String get importMappedTitle;
@@ -1954,7 +1972,7 @@ abstract class RstarStrings {
   /// 周期任务：没有下次执行时间。
   String get cycleNotScheduled;
 
-  /// 分期计划无真实能力时的说明（仅 debug 页签展示）。
+  /// 分期页签的历史说明文案。
   String get cycleNoInstallment;
 
   /// 报销空态：去记一笔。
@@ -2012,7 +2030,7 @@ abstract class RstarStrings {
   /// 导入导出：导入来源分组标题。
   String get importSourceTitle;
 
-  /// 导入导出：本应用导出的 CSV 文件（唯一受支持的来源）。
+  /// 导入导出：本应用导出的 CSV 文件（另支持支付宝账单导入）。
   String get importSourceLocalCsv;
 
   /// 导入导出：字段对应标题。
@@ -3568,19 +3586,30 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoNotifySubtitle => '自动记账成功后发送系统通知';
   @override
+  String get autoNotifListenerTitle => '通知监听兜底';
+  @override
+  String get autoNotifListenerOff => '未授权：无法从支付宝等支付通知识别账单';
+  @override
+  String get autoNotifListenerPending => '已授权，等待系统连接';
+  @override
+  String get autoNotifListenerOn => '已连接：可从支付通知识别账单';
+  @override
+  String get autoNotifGoEnable => '去授权';
+  @override
+  String get autoNotifOpened => '请在系统设置中勾选「R星记账」，返回后自动刷新';
+  @override
   String get autoSavedTitle => '已保存的明细';
   @override
   String get autoSavedEmpty => '当前暂无自动识别的数据';
   @override
   String get autoPrivacyTitle => '隐私说明';
   @override
-  String get autoPrivacyBody => '自动记账只在本机读取支付页面的文字并写入本机账本，不上传任何数据。';
+  String get autoPrivacyBody =>
+      '自动记账只在本机读取支付页面的文字和支付通知的标题/正文，写入本机账本；不上传任何数据，锁屏通知不显示金额。';
   @override
   String get autoAppAlipay => '支付宝';
   @override
   String get autoAppWechat => '微信';
-  @override
-  String get autoAppUnionpay => '云闪付';
   @override
   String get autoAppJd => '京东';
   @override
@@ -3589,12 +3618,6 @@ class RstarStringsZh extends RstarStrings {
   String get autoAppMeituan => '美团';
   @override
   String get autoAppDouyin => '抖音';
-  @override
-  String get autoAppPdd => '拼多多';
-  @override
-  String get autoAppDcep => '数字人民币';
-  @override
-  String get autoAppMybank => '网商银行';
   @override
   String get autoDraftMode => '先存草稿，确认后入账';
   @override
@@ -3869,7 +3892,15 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get batchUndone => '已撤销';
   @override
-  String get importCsvUnsupported => '微信/支付宝账单暂不支持，请先转换为 CSV';
+  String get importCsvUnsupported => '微信账单暂不支持，请先转换为 CSV';
+  @override
+  String get importAlipayTitle => '导入支付宝账单';
+  @override
+  String get importAlipayHint => '自动识别支付宝导出的 CSV；跳过不计收支与未成功的交易';
+  @override
+  String get importAlipayAccountTitle => '账户对不上时记到';
+  @override
+  String get importAlipayNoAccount => '当前账本没有账户，请先创建账户';
   @override
   String get importMappedTitle => '自定义列映射导入';
   @override
@@ -5779,6 +5810,22 @@ class RstarStringsEn extends RstarStrings {
   String get autoNotifySubtitle =>
       'Send a system notification when a bill is saved';
   @override
+  String get autoNotifListenerTitle => 'Notification fallback';
+  @override
+  String get autoNotifListenerOff =>
+      'Not allowed: cannot read payment notifications from Alipay and others';
+  @override
+  String get autoNotifListenerPending =>
+      'Allowed, waiting for the system to connect';
+  @override
+  String get autoNotifListenerOn =>
+      'Connected: bills can be captured from payment notifications';
+  @override
+  String get autoNotifGoEnable => 'Allow';
+  @override
+  String get autoNotifOpened =>
+      'Enable "Rstar" in system settings; this page refreshes when you return';
+  @override
   String get autoSavedTitle => 'Saved entries';
   @override
   String get autoSavedEmpty => 'No auto-detected entries yet';
@@ -5786,14 +5833,13 @@ class RstarStringsEn extends RstarStrings {
   String get autoPrivacyTitle => 'Privacy';
   @override
   String get autoPrivacyBody =>
-      'Auto bookkeeping reads payment page text on this device and writes to the local '
-      'ledger only. Nothing is uploaded.';
+      'Auto bookkeeping reads payment page text and payment notification titles/bodies on '
+      'this device and writes to the local ledger only. Nothing is uploaded, and lock-screen '
+      'notifications hide amounts.';
   @override
   String get autoAppAlipay => 'Alipay';
   @override
   String get autoAppWechat => 'WeChat';
-  @override
-  String get autoAppUnionpay => 'UnionPay';
   @override
   String get autoAppJd => 'JD';
   @override
@@ -5802,12 +5848,6 @@ class RstarStringsEn extends RstarStrings {
   String get autoAppMeituan => 'Meituan';
   @override
   String get autoAppDouyin => 'Douyin';
-  @override
-  String get autoAppPdd => 'Pinduoduo';
-  @override
-  String get autoAppDcep => 'e-CNY';
-  @override
-  String get autoAppMybank => 'MYbank';
   @override
   String get autoDraftMode => 'Save as draft first';
   @override
@@ -6108,7 +6148,17 @@ class RstarStringsEn extends RstarStrings {
   String get batchUndone => 'Undone';
   @override
   String get importCsvUnsupported =>
-      'WeChat/Alipay statements are not supported yet; please convert to CSV first';
+      'WeChat statements are not supported yet; please convert to CSV first';
+  @override
+  String get importAlipayTitle => 'Import Alipay bill';
+  @override
+  String get importAlipayHint =>
+      'Detects Alipay CSV exports; skips transfers and unsuccessful transactions';
+  @override
+  String get importAlipayAccountTitle => 'Fallback account';
+  @override
+  String get importAlipayNoAccount =>
+      'This book has no accounts yet. Create one first.';
   @override
   String get importMappedTitle => 'Import with column mapping';
   @override

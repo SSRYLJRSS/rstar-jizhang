@@ -31,6 +31,8 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.books,
     required this.accounts,
     required this.accessibilityEnabled,
+    required this.notificationListenerEnabled,
+    required this.notificationListenerConnected,
     required this.enabled,
     required this.draftMode,
     required this.notify,
@@ -42,6 +44,7 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onToggleNotify,
     required this.onToggleApp,
     required this.onOpenAccessibility,
+    required this.onOpenNotificationListener,
     required this.onRefresh,
     required this.onPreview,
     required this.onPickBook,
@@ -75,6 +78,12 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 系统无障碍服务是否已开启（独立于 [enabled]）。
   final bool accessibilityEnabled;
 
+  /// 系统「通知使用权限」是否已授予（通知监听兜底）。
+  final bool notificationListenerEnabled;
+
+  /// 已授权的通知监听服务是否已实际连接。
+  final bool notificationListenerConnected;
+
   /// 应用内总开关的当前显示值（含写入中的临时值）。
   final bool enabled;
 
@@ -107,6 +116,9 @@ class AutoBookkeepingView extends StatelessWidget {
 
   /// 去系统设置开启无障碍。
   final VoidCallback onOpenAccessibility;
+
+  /// 去系统设置授予「通知使用权限」。
+  final VoidCallback onOpenNotificationListener;
 
   /// 重新读取（含从系统设置返回后重读）。
   final VoidCallback onRefresh;
@@ -298,6 +310,75 @@ class AutoBookkeepingView extends StatelessWidget {
                   tooltip: s.refresh,
                   icon: const Icon(Icons.refresh),
                 ),
+              ],
+            ),
+          ),
+          Divider(
+            height: Tokens.borderWidth,
+            thickness: Tokens.borderWidth,
+            color: Tokens.hairlineOf(context),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s12,
+              Tokens.s8,
+              Tokens.s12,
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.notifications_active_outlined,
+                  size: Tokens.iconLg,
+                  color: notificationListenerConnected
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: Tokens.s12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        s.autoNotifListenerTitle,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        notificationListenerConnected
+                            ? s.autoNotifListenerOn
+                            : notificationListenerEnabled
+                            ? s.autoNotifListenerPending
+                            : s.autoNotifListenerOff,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: notificationListenerConnected
+                              ? scheme.primary
+                              : notificationListenerEnabled
+                              ? scheme.onSurfaceVariant
+                              : scheme.error,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!notificationListenerEnabled)
+                  TextButton(
+                    onPressed: busy ? null : onOpenNotificationListener,
+                    child: Text(s.autoNotifGoEnable),
+                  )
+                else if (!notificationListenerConnected)
+                  IconButton(
+                    onPressed: busy ? null : onRefresh,
+                    tooltip: s.refresh,
+                    icon: const Icon(Icons.refresh),
+                  )
+                else
+                  Icon(
+                    Icons.check_circle,
+                    size: Tokens.iconMd,
+                    color: scheme.primary,
+                  ),
               ],
             ),
           ),
@@ -623,28 +704,20 @@ class AutoBookkeepingView extends StatelessWidget {
   String _appName(String key, RstarStrings s) => switch (key) {
     'alipay' => s.autoAppAlipay,
     'wechat' => s.autoAppWechat,
-    'unionpay' => s.autoAppUnionpay,
     'jd' => s.autoAppJd,
     'taobao' => s.autoAppTaobao,
     'meituan' => s.autoAppMeituan,
     'douyin' => s.autoAppDouyin,
-    'pdd' => s.autoAppPdd,
-    'dcep' => s.autoAppDcep,
-    'mybank' => s.autoAppMybank,
     _ => key,
   };
 
   IconData _appIcon(String key) => switch (key) {
     'alipay' => Icons.account_balance_wallet_outlined,
     'wechat' => Icons.chat_bubble_outline,
-    'unionpay' => Icons.credit_card,
     'jd' => Icons.shopping_bag_outlined,
     'taobao' => Icons.storefront_outlined,
     'meituan' => Icons.restaurant_outlined,
     'douyin' => Icons.music_note_outlined,
-    'pdd' => Icons.local_mall_outlined,
-    'dcep' => Icons.payments_outlined,
-    'mybank' => Icons.account_balance_outlined,
     _ => Icons.apps,
   };
 }

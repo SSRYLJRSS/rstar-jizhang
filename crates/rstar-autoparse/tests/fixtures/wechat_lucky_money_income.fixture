@@ -1,0 +1,9 @@
+# 微信红包收入
+name: wechat_lucky_money_income
+channel: page
+package: com.tencent.mm
+activity: com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI
+expect: income
+amount: 888
+text: ¥8.88
+text: 已存入零钱

@@ -4,8 +4,8 @@
 // - 新建走 `insertBook`（新建后自动切为当前账本），编辑走 `updateBook`（币种保持原值）；
 // - 删除仅编辑态且非当前账本：确认后 `softDeleteBook`；
 // - 表单字段顺序：名称 → 币种 → 月起算日 → 封面；
-// - 封面图 `books.icon` 尚未在 bridge 暴露，封面先用 8 档令牌色块，
-//   选择结果存 configs 键 [bookCoverKey]；
+// - 封面 = 8 档令牌底色（存 configs 键 [bookCoverKey]）+ 可选 `books.icon` 图标
+//   （`updateBookIcon` 写入）；
 // - 保存失败保留输入并显示错误。
 //
 // 首页账名下拉与账本管理页共用本表单，避免两套创建/编辑逻辑。
@@ -23,8 +23,8 @@ import '../../rust/api.dart';
 
 /// 账本封面配色（令牌调色板下标）的存放键：`id:colorIndex,id:colorIndex`。
 ///
-/// 原版封面是图片（`books.icon`）；bridge 尚未暴露该字段，因此封面先按
-/// 「令牌色块」可选，选择结果存 configs（与分类样式同一过渡口径）。
+/// 原版封面可用图片；当前 `books.icon` 存 emoji/短文本图标（已由 bridge 暴露），
+/// 底色按「令牌色块」存 configs（与分类样式同一过渡口径）。
 const String bookCoverKey = 'book_covers';
 
 /// 账本图标候选（emoji/短文本，落 `books.icon`；空串 = 默认书本图标）。

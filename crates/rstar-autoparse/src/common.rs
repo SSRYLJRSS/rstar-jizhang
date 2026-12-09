@@ -2,10 +2,122 @@
 
 use crate::PageKind;
 
+/// 拆出金额符号：ASCII `-`/`+`、Unicode `−`(U+2212)、全角 `－`/`＋`。
+/// 返回 `(是否负号, 去掉符号后的主体)`。
+fn split_sign(s: &str) -> (bool, &str) {
+    let t = s.trim();
+    for neg in ['-', '−', '－'] {
+        if let Some(rest) = t.strip_prefix(neg) {
+            return (true, rest);
+        }
+    }
+    for plus in ['+', '＋'] {
+        if let Some(rest) = t.strip_prefix(plus) {
+            return (false, rest);
+        }
+    }
+    (false, t)
+}
+
+/// 支付完成/成功的终态词（用于页面与通知的“可记账”闸门）。
+const PAY_SUCCESS_WORDS: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "交易成功",
+    "交易完成",
+    "扣款成功",
+    "已支付",
+    "购买成功",
+    "下单成功",
+    "拼单成功",
+];
+
+/// 支付失败/未完成/待处理的词：命中即不允许产出草稿（“宁可不记”）。
+const PAY_FAILED_WORDS: &[&str] = &[
+    "支付失败",
+    "付款失败",
+    "交易失败",
+    "支付关闭",
+    "交易关闭",
+    "订单已关闭",
+    "已取消",
+    "待支付",
+    "待付款",
+    "未支付",
+    "等待付款",
+    "处理中",
+    "计算中",
+];
+
+/// 退款强标记：退款默认忽略，不自动建收入，也不关联原单。
+///
+/// 除“退款成功”这类终态词外，还要收各 App 的退款行标签（退款单号/退款方式/
+/// 退款至/退款时间）：这些页面本身可能不含“成功”字样，但内容是一条退款流水，
+/// 漏掉就会被 `detail_kind` 判成收入或支出。刻意不收裸“退款”——支付详情页的
+/// “申请退款”按钮同样含这两个字，会把正常消费整页丢弃。
+const REFUND_WORDS: &[&str] = &[
+    "退款成功",
+    "已退款",
+    "退款到账",
+    "退款完成",
+    "退款详情",
+    "退款金额",
+    "已全额退款",
+    "退款单号",
+    "退款方式",
+    "退款至",
+    "退款时间",
+];
+
+/// 是否包含支付成功终态词。
+pub fn has_payment_success(texts: &[String]) -> bool {
+    texts
+        .iter()
+        .any(|t| PAY_SUCCESS_WORDS.iter().any(|k| t.contains(k)))
+}
+
+/// 是否包含失败/待处理终态词。
+pub fn has_payment_failed(texts: &[String]) -> bool {
+    texts
+        .iter()
+        .any(|t| PAY_FAILED_WORDS.iter().any(|k| t.contains(k)))
+}
+
+/// 是否包含退款强标记（退款默认忽略）。
+pub fn is_refund_marker(texts: &[String]) -> bool {
+    texts
+        .iter()
+        .any(|t| REFUND_WORDS.iter().any(|k| t.contains(k)))
+}
+
+/// 对方名称标签节点（`收款方` 含“收款”，不能拿来判收入方向）。
+///
+/// 兼容分离节点（`"收款方"`）与合并节点（`"收款方：汉堡王"` / `"收款方 汉堡王"`）。
+pub fn is_party_label(text: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "收款方",
+        "付款方",
+        "收款人",
+        "付款人",
+        "商户全称",
+        "商户名称",
+        "对方账号",
+        "对方",
+        "转账方",
+        "收款账户",
+        "付款账户",
+    ];
+    let t = text.trim();
+    LABELS.iter().any(|l| {
+        t == *l
+            || t.strip_prefix(l)
+                .is_some_and(|rest| rest.starts_with([':', '：', ' ', '\u{3000}', '\n']))
+    })
+}
+
 /// 金额文本有效性（原 e.t）：`^-?([1-9]\d*\.\d*|0\.\d*[1-9]\d*|0?\.0+|0)$` 或 `^(-?[1-9]\d*)|0$` + 上限。
 pub fn is_amount_text(s: &str) -> bool {
-    let neg = s.starts_with('-');
-    let body = s.strip_prefix('-').unwrap_or(s);
+    let (neg, body) = split_sign(s);
     let digits = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit());
     // 整数分支 ^(-?[1-9]\d*)|0$
     let int_re = if neg {
@@ -32,10 +144,9 @@ pub fn is_amount_text(s: &str) -> bool {
 }
 
 /// 金额文本 → 分（i64）。四舍五入到分（原 q2.d.A 的行为按分值化实现）。
+/// 符号只影响返回值正负；入库前由上层取绝对值（支出/收入方向由页面语义决定）。
 pub fn parse_amount(s: &str) -> Option<i64> {
-    let t = s.trim();
-    let neg = t.starts_with('-');
-    let body = t.strip_prefix('-').unwrap_or(t);
+    let (neg, body) = split_sign(s);
     let (yuan, fen) = match body.split_once('.') {
         Some((y, f)) => {
             let mut f2 = f.to_string();
@@ -173,6 +284,112 @@ pub fn fingerprint(texts: &[String]) -> String {
     sb
 }
 
+/// 交易单号/订单号：同节点内 ≥6 位数字，或关键词下一节点为纯数字 ≥6 位。
+///
+/// 排除日期/时间形态（含 `-` `/` `:`），避免把 `2026-12-07` 当单号。
+pub fn find_order_id(texts: &[String]) -> Option<String> {
+    const KEYS: &[&str] = &[
+        "交易单号",
+        "商户单号",
+        "订单编号",
+        "订单号",
+        "流水号",
+        "单号",
+    ];
+    find_order_id_with(texts, KEYS)
+}
+
+/// 强单号：只认明确指向订单的标签且 ≥8 位，用于跨来源唯一键。
+///
+/// 泛化标签（“流水号/单号”）和过短的号码可能是账户尾号、活动编号等，误当订单键
+/// 会让真实交易被唯一索引静默吞掉；这里宁可少去重。
+///
+/// 先扫「交易单号/交易订单号/交易号」，再退到「商户单号/订单编号」：同一页
+/// 同时出现两类标签时，CSV 导入写的是交易号，若按文本出现顺序先取到商户单号，
+/// 两边唯一键对不上会重复入账。
+pub fn find_strong_order_id(texts: &[String]) -> Option<String> {
+    const TRANSACTION: &[&str] = &["交易单号", "交易订单号", "交易号"];
+    const MERCHANT: &[&str] = &["商户单号", "订单编号"];
+    find_order_id_with(texts, TRANSACTION)
+        .or_else(|| find_order_id_with(texts, MERCHANT))
+        .filter(|id| id.len() >= 8)
+}
+
+fn find_order_id_with(texts: &[String], keys: &[&str]) -> Option<String> {
+    for (i, t) in texts.iter().enumerate() {
+        for key in keys {
+            let Some(pos) = t.find(key) else { continue };
+            let rest = &t[pos + key.len()..];
+            if let Some(id) = digits_id(rest) {
+                return Some(id);
+            }
+            if let Some(next) = texts.get(i + 1) {
+                if next.trim().chars().all(|c| c.is_ascii_digit()) {
+                    if let Some(id) = digits_id(next) {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 取标签后**第一段连续数字**（≥6 位），而不是把整段里的数字全拼起来：
+/// 「订单号 123456789 共 2 件」若拼接会得到 `1234567892`，跨通道对不上同一订单。
+fn digits_id(s: &str) -> Option<String> {
+    if s.contains('-') || s.contains('/') || s.contains(':') {
+        return None;
+    }
+    let mut run = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            run.push(c);
+            continue;
+        }
+        if !run.is_empty() {
+            if run.len() >= 6 {
+                return Some(run);
+            }
+            run.clear();
+        }
+    }
+    (run.len() >= 6).then_some(run)
+}
+
+/// 去重身份最大节点数：采集上限/深度变化只影响尾部，不会让前缀身份漂移。
+const DEDUP_MAX_NODES: usize = 40;
+/// 去重身份单节点最大字符数：过滤滚动公告/长说明，它们每帧都变。
+const DEDUP_MAX_NODE_CHARS: usize = 20;
+
+/// 持久去重身份：前 [`DEDUP_MAX_NODES`] 个非空、≤[`DEDUP_MAX_NODE_CHARS`] 字符
+/// 节点（保持采集顺序）+ 交易单号。
+///
+/// 与 [`fingerprint`] 不同：不丢末尾节点、不跳过超长节点（超长的直接排除在身份外），
+/// 且单号单独入身份，因此「单号不同」的两笔真实交易不会算出同一个事件键。
+pub fn dedup_identity(texts: &[String]) -> String {
+    let mut sb = String::new();
+    let mut n = 0usize;
+    for t in texts {
+        if t.is_empty() || t.chars().count() > DEDUP_MAX_NODE_CHARS {
+            continue;
+        }
+        if n > 0 {
+            sb.push('#');
+        }
+        sb.push_str(t);
+        n += 1;
+        if n >= DEDUP_MAX_NODES {
+            break;
+        }
+    }
+    if let Some(id) = find_order_id(texts) {
+        sb.push_str("#id:");
+        sb.push_str(&id);
+    }
+    sb
+}
+
 /// 前缀相似度（原 AutoService.f）：公共前缀比例 ≥0.5 视为同页。
 pub fn same_page(a: &str, b: &str) -> bool {
     let ac: Vec<char> = a.chars().collect();
@@ -239,6 +456,8 @@ mod tests {
         assert!(is_amount_text("23.45"));
         assert!(is_amount_text("-1"));
         assert!(is_amount_text("0.05"));
+        assert!(is_amount_text("−12.34"), "Unicode 负号 U+2212");
+        assert!(is_amount_text("＋1.00"), "全角正号");
         assert!(!is_amount_text("12."));
         assert!(!is_amount_text("12,345"));
         assert!(!is_amount_text("hello"));
@@ -247,6 +466,8 @@ mod tests {
         assert_eq!(parse_amount("23.4"), Some(2340));
         assert_eq!(parse_amount("23.456"), Some(2346)); // 四舍五入
         assert_eq!(parse_amount("-2"), Some(-200));
+        assert_eq!(parse_amount("−12.34"), Some(-1234));
+        assert_eq!(parse_amount("＋12.34"), Some(1234));
         assert_eq!(parse_amount("100"), Some(10000));
     }
 
@@ -277,6 +498,48 @@ mod tests {
     }
 
     #[test]
+    fn order_id_is_part_of_identity() {
+        let a = vec![
+            "支付成功".to_string(),
+            "¥23.45".to_string(),
+            "完成".to_string(),
+            "交易单号".to_string(),
+            "4200001234567890".to_string(),
+        ];
+        let b = vec![
+            "支付成功".to_string(),
+            "¥23.45".to_string(),
+            "完成".to_string(),
+            "交易单号".to_string(),
+            "4200009999999999".to_string(),
+        ];
+        assert_eq!(find_order_id(&a).as_deref(), Some("4200001234567890"));
+        assert_ne!(dedup_identity(&a), dedup_identity(&b), "单号不同必须区分");
+    }
+
+    #[test]
+    fn order_id_ignores_date() {
+        let t = vec![
+            "交易时间".to_string(),
+            "2026-12-07 12:30:00".to_string(),
+            "订单金额".to_string(),
+            "100".to_string(),
+        ];
+        assert_eq!(find_order_id(&t), None);
+    }
+
+    #[test]
+    fn dedup_identity_stable_across_collection_tail() {
+        let mut a: Vec<String> = (0..40).map(|i| format!("n{i}")).collect();
+        let mut b = a.clone();
+        b.push("尾部新增节点".to_string());
+        b.push("另一个尾部节点".to_string());
+        assert_eq!(dedup_identity(&a), dedup_identity(&b));
+        a.push("超过上限也不影响".to_string());
+        assert_eq!(dedup_identity(&a), dedup_identity(&b));
+    }
+
+    #[test]
     fn helpers() {
         let t = vec![
             "支付成功".to_string(),
@@ -287,5 +550,30 @@ mod tests {
         assert!(has_any(&t, &["交易方式", "付款方式"]));
         assert_eq!(index_of(&t, "交易方式"), Some(1));
         assert!(has_prefix(&t, "交易"));
+    }
+
+    #[test]
+    fn strong_order_id_requires_explicit_label_and_length() {
+        let t = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // 明确标签 + 足够长度
+        assert_eq!(
+            find_strong_order_id(&t(&["订单编号：12345678"])).as_deref(),
+            Some("12345678")
+        );
+        assert_eq!(
+            find_strong_order_id(&t(&["交易订单号 20261209123456789012"])).as_deref(),
+            Some("20261209123456789012")
+        );
+        // 泛化标签/过短号码：整页去重仍用弱口径，但不得作为跨来源唯一键
+        assert!(find_order_id(&t(&["单号 123456"])).is_some());
+        assert_eq!(find_strong_order_id(&t(&["单号 123456"])), None);
+        assert_eq!(find_strong_order_id(&t(&["订单编号 1234567"])), None);
+        // 只取第一段连续数字，不把后面的“件数”拼进订单号
+        assert_eq!(
+            find_strong_order_id(&t(&["订单编号 123456789 共 2 件"])).as_deref(),
+            Some("123456789")
+        );
+        // 日期形态不当单号
+        assert_eq!(find_strong_order_id(&t(&["订单号 2026-12-09"])), None);
     }
 }

@@ -55,7 +55,7 @@ class MainActivity : FlutterActivity() {
                     "openAccessibilityServiceDetails" -> {
                         val component = android.content.ComponentName(
                             packageName,
-                            RstarAccessibilityService::class.java.name
+                            SERVICE_CLASS
                         )
                         val direct = Intent(
                             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
@@ -69,6 +69,44 @@ class MainActivity : FlutterActivity() {
                             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
                         result.success(true)
+                    }
+                    // ADR-0059：通知监听授权状态/入口
+                    "isNotificationListenerEnabled" ->
+                        result.success(isNotificationListenerEnabled())
+                    "isNotificationListenerConnected" ->
+                        result.success(
+                            com.cxincx.rstar.RstarNotificationListener.isConnected()
+                        )
+                    "openNotificationListenerSettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val component = android.content.ComponentName(
+                                    packageName,
+                                    com.cxincx.rstar.RstarNotificationListener::class.java.name
+                                )
+                                startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                                        .putExtra(
+                                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                            component.flattenToString()
+                                        )
+                                )
+                            } else {
+                                startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                )
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            // 个别 ROM 没有详情页/总列表：退回系统设置首页，仍返回 false 之外
+                            // 的可操作路径；彻底失败才返回 false（由页面提示）。
+                            try {
+                                startActivity(Intent(Settings.ACTION_SETTINGS))
+                                result.success(true)
+                            } catch (e2: Exception) {
+                                result.success(false)
+                            }
+                        }
                     }
                     // Android 12+ 动态取色：读取系统 accent1 的 500 档（ADR-0054）。
                     "dynamicAccentColor" -> result.success(dynamicAccentColor())
@@ -151,8 +189,8 @@ class MainActivity : FlutterActivity() {
                     "showPreviewPanel" -> {
                         val id = (call.argument<Number>("draftId") ?: 0).toLong()
                         android.util.Log.d("RSTAR", "showPreviewPanel draft=$id")
-                        RstarAccessibilityService.showPanelForDraft(id)
-                        result.success(true)
+                        // 服务未连接时面板根本弹不出来，不能回 success 让 UI 谎报成功。
+                        result.success(RstarAccessibilityService.showPanelForDraft(id))
                     }
                     "deviceLabel" -> result.success(
                         (Build.MANUFACTURER + " " + Build.MODEL).trim()
@@ -255,8 +293,7 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /** 本应用的无障碍服务是否已启用（读系统安全设置，不依赖服务自身）。 */
-    /// 精确闹钟权限（Android 12+ 需用户在系统设置允许）。
+    /** 精确闹钟权限（Android 12+ 需用户在系统设置允许）。 */
     private fun canScheduleExactAlarms(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return try {
@@ -267,7 +304,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /// 系统动态主色（仅 Android 12+）；不可用时返回 null，Dart 侧回落品牌色。
+    /** 系统动态主色（仅 Android 12+）；不可用时返回 null，Dart 侧回落品牌色。 */
     private fun dynamicAccentColor(): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return try {
@@ -278,6 +315,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** 本应用的无障碍服务是否已启用（读系统安全设置，不依赖服务自身）。 */
     private fun isAccessibilityEnabled(): Boolean {
         val expected = "$packageName/${SERVICE_CLASS}"
         val enabled = Settings.Secure.getString(
@@ -292,6 +330,19 @@ class MainActivity : FlutterActivity() {
             }
         }
         return false
+    }
+
+    /** ADR-0059：通知监听是否已授权（系统“通知使用权限”）。 */
+    private fun isNotificationListenerEnabled(): Boolean {
+        val expected = android.content.ComponentName(
+            packageName,
+            com.cxincx.rstar.RstarNotificationListener::class.java.name
+        ).flattenToString()
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
     private fun ensureNotificationPermission(result: MethodChannel.Result) {
@@ -573,7 +624,8 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val CHANNEL = "com.cxincx.rstar_flutter/platform"
-        const val SERVICE_CLASS = "com.cxincx.rstar.RstarAccessibilityService"
+        const val SERVICE_CLASS =
+            "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
         const val REQ_PICK = 1001
         const val REQ_SAVE = 1002
         const val REQ_NOTIF = 1003

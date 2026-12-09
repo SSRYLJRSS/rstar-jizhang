@@ -129,7 +129,7 @@ fn recalc_sql() -> String {
             FROM details d
             LEFT JOIN categories c ON c.id = d.category_id
             WHERE d.deleted = 0
-              AND NOT (d.is_pre = 1 AND d.paid = 0)
+              AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         ) WHERE accounts.id = ?1 RETURNING balance_cents",
         borrow_in = seed::BORROW_IN,
@@ -305,9 +305,11 @@ impl<'a> AccountRepo<'a> {
     }
 
     /// 彻底删除账户（WP-10a 仅回收站内允许）：引用明细的 `account_id` /
-    /// `target_account_id` 置 NULL（保留账单记录）后物理 DELETE。
+    /// `target_account_id` 与周期的 `account_id` 置 NULL（保留账单记录），
+    /// 账户名下的年费（credit_fees）硬删，最后物理 DELETE 账户行。
     pub fn purge(&self, id: i64) -> Result<(), StorageError> {
-        // 解绑与物理删除必须同事务：末步失败时不能留下「明细已解绑、账户还在」。
+        // 解绑、删子表与物理删除必须同事务：末步失败时不能留下
+        // 「明细已解绑、账户还在」或「年费已删、账户还在」。
         let tx = if self.conn.is_autocommit() {
             Some(self.conn.unchecked_transaction()?)
         } else {
@@ -325,6 +327,13 @@ impl<'a> AccountRepo<'a> {
             "UPDATE details SET target_account_id = NULL WHERE target_account_id = ?1",
             [id],
         )?;
+        // cycles.account_id 是可空硬外键（NO ACTION），不置空会让下面的 DELETE 失败。
+        conn.execute(
+            "UPDATE cycles SET account_id = NULL WHERE account_id = ?1",
+            [id],
+        )?;
+        // credit_fees.account_id 是不可空硬外键，只能硬删；年费随账户消失是产品语义。
+        conn.execute("DELETE FROM credit_fees WHERE account_id = ?1", [id])?;
         let n = conn.execute("DELETE FROM accounts WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "accounts"));
@@ -363,15 +372,13 @@ impl<'a> AccountRepo<'a> {
         Ok(())
     }
 
-    /// 从期初基线 + 全部未删、未标记「不计收支」的明细重算账户余额并写回
-    /// `balance_cents`，返回新余额。
+    /// 从期初基线 + 当前口径明细净额重算账户余额并写回 `balance_cents`，返回新余额。
     ///
-    /// 规则（对齐原 App 语义，见调研报告 §4）：
+    /// 规则（ADR-0039 D2/D3 + S2）：
     /// - 余额 = `opening_balance_cents` + 明细净额；
-    /// - 支出 `-`、收入 `+`、系统 `+`（余额变更可正可负）；
-    /// - 转账双向：转出账户减、转入账户加；
-    /// - 借贷按二级分类名：借入/收款 `+`，借出/还款 `-`；
-    /// - `not_include`（不计收支）明细不参与。
+    /// - 只排软删与显式未结算预记（`is_pre=1 AND paid=0`；`paid=NULL` 按已付计入）；
+    /// - `not_include`/`bx`/`is_reimburse` 不影响余额，仍入账；
+    /// - 支出 `-`、收入 `+`、系统 `+`、转账双向、借贷按 `loan_role`（缺失时回退分类名）。
     pub fn recalc_balance(&self, account_id: i64) -> Result<i64, StorageError> {
         let sql = recalc_sql();
         let balance: i64 = self
@@ -487,11 +494,11 @@ mod tests {
         assert_eq!(repo.recalc_balance(id).unwrap(), 98_000);
     }
 
-    /// R1b 审 B4a 反例：账户彻底删除在最后一步失败时应整体回滚。
+    /// R1b 审 B4a：账户彻底删除在最后一步失败时应整体回滚。
     ///
-    /// 现状（锁定反例）：`AccountRepo::purge` 先解绑明细再 DELETE 账户，无外围
-    /// 事务；DELETE 被注入失败后，明细的 `account_id` 已被清空而账户仍在。
-    /// 修复只针对经确认的孤立事务，不重写账本级删除，属后续卡。
+    /// 回归：`AccountRepo::purge` 现已用外围事务包住解绑、删子表与物理删除；
+    /// 注入 DELETE 失败后，明细仍绑定账户、账户仍在、外键检查为空，
+    /// 证明中途失败可全量回滚。
     #[test]
     fn r1b_b4a_account_purge_is_atomic_on_failure() {
         let conn = seeded_conn();
@@ -541,6 +548,66 @@ mod tests {
         conn.execute_batch("DROP TRIGGER r1b_b4a_block_account_delete")
             .unwrap();
         assert!(leaked.is_empty(), "B4a 账户 purge 反例：{leaked:#?}");
+    }
+
+    /// B3 回归：账户彻底删除必须处理 v6/v7 的两条硬外键引用。
+    ///
+    /// `cycles.account_id` 是可空硬外键（NO ACTION），须置 NULL；
+    /// `credit_fees.account_id` 是不可空硬外键，须硬删。漏处理时
+    /// `DELETE FROM accounts` 会因外键失败，purge 整事务回滚。
+    #[test]
+    fn purge_account_clears_cycles_and_credit_fees() {
+        let conn = seeded_conn();
+        // seeded_conn 未开外键，这里显式打开以复现生产约束。
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let repo = AccountRepo::new(&conn);
+        let aid = repo
+            .insert(&Account {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                name: "待删账户".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        conn.execute(
+            "INSERT INTO cycles(book_id, account_id) VALUES (?1, ?2)",
+            [crate::seed::DEFAULT_BOOK_ID, aid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO credit_fees(account_id, type, value_count, value_cents, start_ms, deleted)
+             VALUES (?1, 0, 1, 100, 1, 0)",
+            [aid],
+        )
+        .unwrap();
+
+        repo.purge(aid).unwrap();
+
+        assert!(matches!(
+            repo.get(aid),
+            Err(StorageError::NotFound(_, "accounts"))
+        ));
+        let cycles_left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM cycles WHERE account_id = ?1",
+                [aid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cycles_left, 0, "周期应解绑为 NULL 而非残留引用");
+        let fees_left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM credit_fees WHERE account_id = ?1",
+                [aid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fees_left, 0, "年费应随账户硬删");
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(
+            fk.query_map([], |_| Ok(())).unwrap().count(),
+            0,
+            "账户 purge 后不得残留悬挂外键"
+        );
     }
 
     /// R1b 审 B4b 反例：借贷方向按分类名判定，改名/清空分类会让余额跳变。

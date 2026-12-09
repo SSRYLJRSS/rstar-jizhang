@@ -1,0 +1,9 @@
+# 支付宝支付通知（无障碍读不到支付宝页面时的主通道）
+name: alipay_notification_pay_success
+channel: notification
+package: com.eg.android.AlipayGphone
+expect: expense
+amount: 1200
+account: 支付宝
+text: 支付宝
+text: 你已成功付款 12.00元

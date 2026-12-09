@@ -285,10 +285,10 @@ impl<'a> CategoryRepo<'a> {
     }
 
     /// 彻底删除一级分类（WP-10a 仅回收站内允许）：级联物理删除其下全部二级分类
-    /// （与 [`Self::soft_delete_group`] 的级联软删对称），引用明细的
-    /// `group_id` / `category_id` 置 NULL（保留账单记录）。
+    /// 与所有绑定该组/子分类的预算（ADR-0062），引用明细的 `group_id` /
+    /// `category_id` 置 NULL（保留账单记录）。
     pub fn purge_group(&self, id: i64) -> Result<(), StorageError> {
-        // 解绑、删二级分类、删一级分类同事务：末步失败不得丢掉二级分类。
+        // 解绑、删预算、删二级分类、删一级分类同事务：末步失败不得丢掉二级分类。
         let tx = if self.conn.is_autocommit() {
             Some(self.conn.unchecked_transaction()?)
         } else {
@@ -298,6 +298,15 @@ impl<'a> CategoryRepo<'a> {
             Some(t) => t,
             None => self.conn,
         };
+        // budgets 的 class_* 是硬外键且无 ON DELETE；必须先删，否则 DELETE 分类会 FK 失败。
+        // 预算属于配置而非历史账目，目标分类永久删除后已无法再命名/统计，故级联删除
+        // （ADR-0062）；明细则保留并解绑。
+        conn.execute(
+            "DELETE FROM budgets
+             WHERE class_group_id = ?1
+                OR class_category_id IN (SELECT id FROM categories WHERE group_id = ?1)",
+            [id],
+        )?;
         conn.execute(
             "UPDATE details SET category_id = NULL
              WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?1)",
@@ -319,9 +328,10 @@ impl<'a> CategoryRepo<'a> {
     }
 
     /// 彻底删除二级分类（WP-10a 仅回收站内允许）：
-    /// 引用明细的 `category_id` 置 NULL（保留账单记录）后物理 DELETE。
+    /// 删除所有绑定该分类的预算（ADR-0062），引用明细的 `category_id` 置 NULL
+    /// （保留账单记录）后物理 DELETE。
     pub fn purge_category(&self, id: i64) -> Result<(), StorageError> {
-        // 解绑与删除同事务：DELETE 失败时明细的分类引用必须保持原样。
+        // 解绑、删预算与删除同事务：DELETE 失败时明细/预算引用必须保持原样。
         let tx = if self.conn.is_autocommit() {
             Some(self.conn.unchecked_transaction()?)
         } else {
@@ -331,6 +341,8 @@ impl<'a> CategoryRepo<'a> {
             Some(t) => t,
             None => self.conn,
         };
+        // budgets.class_category_id 是硬外键且无 ON DELETE，必须先删（ADR-0062）。
+        conn.execute("DELETE FROM budgets WHERE class_category_id = ?1", [id])?;
         conn.execute(
             "UPDATE details SET category_id = NULL WHERE category_id = ?1",
             [id],
@@ -580,11 +592,118 @@ mod tests {
         assert_eq!(d[0].group_id, Some(gid));
     }
 
-    /// R1b 审 B4a 反例：一级分类彻底删除在最后一步失败时应整体回滚。
+    /// ADR-0062：彻底删除一级分类时，绑定该组/其子分类的预算全部删除；
+    /// kind=0 与兄弟分类的预算保留。
+    #[test]
+    fn purge_group_deletes_bound_budgets() {
+        use crate::repo::budget::{Budget, BudgetRepo};
+        let conn = seeded_conn();
+        // 必须在事务开始前开 FK，否则漏删预算不会失败，测试失去意义。
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let (gid, cid) = insert_pair(&conn);
+        let (_sib_gid, sib_cid) = insert_pair(&conn);
+        let repo = BudgetRepo::new(&conn);
+        let mk = |kind: i32, g: Option<i64>, c: Option<i64>, month: &str, deleted: bool| Budget {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            month: month.into(),
+            kind,
+            limit_cents: 1_000,
+            class_group_id: g,
+            class_category_id: c,
+            deleted,
+            ..Default::default()
+        };
+        let group_budget = repo
+            .insert_budget(&mk(1, Some(gid), None, "2026-01", false))
+            .unwrap();
+        let child_budget = repo
+            .insert_budget(&mk(2, None, Some(cid), "2026-02", false))
+            .unwrap();
+        let recycled = repo
+            .insert_budget(&mk(2, None, Some(cid), "2026-03", true))
+            .unwrap();
+        let total_budget = repo
+            .insert_budget(&mk(0, None, None, "2026-01", false))
+            .unwrap();
+        let sibling_budget = repo
+            .insert_budget(&mk(2, None, Some(sib_cid), "2026-01", false))
+            .unwrap();
+
+        CategoryRepo::new(&conn).purge_group(gid).unwrap();
+
+        let exists = |id: i64| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM budgets WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        for id in [group_budget, child_budget, recycled] {
+            assert_eq!(exists(id), 0, "绑定该组/子分类的预算应删除（含回收站）");
+        }
+        for id in [total_budget, sibling_budget] {
+            assert_eq!(exists(id), 1, "kind=0 与兄弟分类预算必须保留");
+        }
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    /// ADR-0062：彻底删除二级分类时只删绑定该分类的预算，组预算/其他分类保留。
+    #[test]
+    fn purge_category_deletes_bound_budgets() {
+        use crate::repo::budget::{Budget, BudgetRepo};
+        let conn = seeded_conn();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let (gid, cid) = insert_pair(&conn);
+        let (_sib_gid, sib_cid) = insert_pair(&conn);
+        let repo = BudgetRepo::new(&conn);
+        let mk = |kind: i32, g: Option<i64>, c: Option<i64>| Budget {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            month: "2026-01".into(),
+            kind,
+            limit_cents: 1_000,
+            class_group_id: g,
+            class_category_id: c,
+            ..Default::default()
+        };
+        let cat_budget = repo.insert_budget(&mk(2, None, Some(cid))).unwrap();
+        let other_month = repo
+            .insert_budget(&Budget {
+                month: "2026-02".into(),
+                ..mk(2, None, Some(cid))
+            })
+            .unwrap();
+        let recycled = repo
+            .insert_budget(&Budget {
+                deleted: true,
+                ..mk(2, None, Some(cid))
+            })
+            .unwrap();
+        let group_budget = repo.insert_budget(&mk(1, Some(gid), None)).unwrap();
+        let total_budget = repo.insert_budget(&mk(0, None, None)).unwrap();
+        let sibling_budget = repo.insert_budget(&mk(2, None, Some(sib_cid))).unwrap();
+
+        CategoryRepo::new(&conn).purge_category(cid).unwrap();
+
+        let exists = |id: i64| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM budgets WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        for id in [cat_budget, other_month, recycled] {
+            assert_eq!(exists(id), 0, "绑定该二级分类的预算应删除（含跨月/回收站）");
+        }
+        for id in [group_budget, total_budget, sibling_budget] {
+            assert_eq!(exists(id), 1, "其他预算必须保留");
+        }
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    /// R1b 审 B4a：一级分类彻底删除在最后一步失败时应整体回滚。
     ///
-    /// 现状（锁定反例）：`purge_group` 先解绑明细、再删二级、最后删一级，无外围
-    /// 事务；最后一步被注入失败后，二级已删、明细引用已清空而一级仍在。
-    /// 修复只针对经确认的孤立事务，属后续卡。
+    /// 回归：`purge_group` 现用外围事务包住删预算/解绑明细/删二级/删一级；
+    /// 注入失败后分类与明细引用保持原样，`foreign_key_check` 为空。
     #[test]
     fn r1b_b4a_group_purge_is_atomic_on_failure() {
         let conn = seeded_conn();

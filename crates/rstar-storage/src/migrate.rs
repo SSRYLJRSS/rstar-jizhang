@@ -10,7 +10,7 @@ use crate::seed;
 use crate::StorageError;
 
 /// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 9;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -35,6 +35,68 @@ fn migrations() -> Vec<String> {
             FROM details d
             LEFT JOIN categories c ON c.id = d.category_id
             WHERE d.deleted = 0 AND d.not_include = 0
+              AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
+        );",
+        borrow_in = seed::BORROW_IN,
+        collect = seed::COLLECT,
+        lend_out = seed::LEND_OUT,
+        repay = seed::REPAY,
+    );
+    // v9（ADR-0061）：统一余额口径。用与 recalc_sql 完全相同的净额表达式重设
+    // `opening = balance - 净额`，让下一次重算成为恒等操作；当前余额不变，已发生
+    // 的跳变被固化为新基线（不回溯）。谓词只排软删与显式未结算预记（paid=0）；
+    // paid IS NULL 按 ADR-0033/0046 的「已付」计入。不要在这里改 v2 的历史公式。
+    let v9 = format!(
+        "UPDATE accounts SET opening_balance_cents = balance_cents - (
+            SELECT COALESCE(SUM(CASE d.detail_type
+                WHEN 0 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN -d.amount_cents ELSE 0 END
+                WHEN 1 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN d.amount_cents ELSE 0 END
+                WHEN 2 THEN (CASE
+                                  WHEN d.account_id = accounts.id
+                                       AND d.target_account_id = accounts.id THEN 0
+                                  WHEN d.account_id = accounts.id THEN -d.amount_cents
+                                  WHEN d.target_account_id = accounts.id
+                                       THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                  ELSE 0 END)
+                WHEN 3 THEN (CASE
+                                  WHEN d.account_id = accounts.id
+                                       AND d.target_account_id = accounts.id THEN 0
+                                  WHEN d.account_id = accounts.id THEN
+                                      CASE d.loan_role
+                                          WHEN 'borrow_in' THEN d.amount_cents
+                                          WHEN 'collect'   THEN d.amount_cents
+                                          WHEN 'lend_out'  THEN -d.amount_cents
+                                          WHEN 'repay'     THEN -d.amount_cents
+                                          ELSE (CASE c.name
+                                              WHEN '{borrow_in}' THEN d.amount_cents
+                                              WHEN '{collect}'  THEN d.amount_cents
+                                              WHEN '{lend_out}' THEN -d.amount_cents
+                                              WHEN '{repay}'    THEN -d.amount_cents
+                                              ELSE 0 END)
+                                      END
+                                  WHEN d.target_account_id = accounts.id THEN
+                                      CASE d.loan_role
+                                          WHEN 'borrow_in' THEN -COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'collect'   THEN -COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'lend_out'  THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                          WHEN 'repay'     THEN COALESCE(d.target_amount_cents, d.amount_cents)
+                                          ELSE (CASE c.name
+                                              WHEN '{borrow_in}' THEN d.amount_cents
+                                              WHEN '{collect}'  THEN d.amount_cents
+                                              WHEN '{lend_out}' THEN -d.amount_cents
+                                              WHEN '{repay}'    THEN -d.amount_cents
+                                              ELSE 0 END)
+                                      END
+                                  ELSE 0 END)
+                WHEN 4 THEN CASE WHEN d.account_id = accounts.id
+                                 THEN d.amount_cents ELSE 0 END
+                ELSE 0 END), 0)
+            FROM details d
+            LEFT JOIN categories c ON c.id = d.category_id
+            WHERE d.deleted = 0
+              AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         );",
         borrow_in = seed::BORROW_IN,
@@ -135,6 +197,14 @@ fn migrations() -> Vec<String> {
              deleted     INTEGER NOT NULL DEFAULT 0\n\
          );"
             .to_string(),
+        // v8（ADR-0060）：只加不删。导入行唯一键（支付宝订单号等）。
+        // 部分唯一索引只约束未删除行：撤销导入后同一订单号可重新导入。
+        "ALTER TABLE details ADD COLUMN import_row_key TEXT;\n\
+         CREATE UNIQUE INDEX idx_details_import_row_key\n\
+             ON details(book_id, import_row_key)\n\
+             WHERE import_row_key IS NOT NULL AND deleted = 0;"
+            .to_string(),
+        v9,
     ]
 }
 
@@ -268,9 +338,10 @@ mod tests {
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         // 历史断言：本用例写于 SCHEMA_VERSION == 3 时代，用于锁定 v1→v2 的期初
-        // 回填；现在链尾是 v7（只加可空列/默认列/新表）。这里用 v3 列仍存在保留
-        // “至少升到 v3”的含义，再用当前版本断言锁定链尾。
-        assert_eq!(SCHEMA_VERSION, 7);
+        // 回填；现在链尾是 v9（v9 会按当前口径重设期初，本用例无 not_include/pre，
+        // 结果仍为 50000）。这里用 v3 列仍存在保留“至少升到 v3”的含义，再用当前
+        // 版本断言锁定链尾。
+        assert_eq!(SCHEMA_VERSION, 9);
         let v3_cols: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('details')
@@ -468,7 +539,11 @@ mod tests {
             assert_eq!(before, (5, 11_100, 1), "v{from} 前置数据");
 
             migrate(&conn).unwrap();
-            assert_eq!(current_version(&conn).unwrap(), 7, "v{from} → v7");
+            assert_eq!(
+                current_version(&conn).unwrap(),
+                SCHEMA_VERSION,
+                "v{from} → v{SCHEMA_VERSION}"
+            );
 
             let cols = detail_columns(&conn);
             for c in [
@@ -504,7 +579,9 @@ mod tests {
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .unwrap();
-            assert_eq!((o1, b1), (51_000, 45_000), "v{from} 账户 1 期初/余额");
+            // v9 按当前口径把 not_include 的 400 元计入净额：
+            // opening = 45000 - (-5000 + 2000 - 3000 - 400) = 51400，余额保持 45000。
+            assert_eq!((o1, b1), (51_400, 45_000), "v{from} 账户 1 期初/余额");
             assert_eq!((o2, b2), (7_000, 10_000), "v{from} 账户 2 期初/余额");
 
             let (tags, members): (i64, i64) = conn
@@ -577,7 +654,7 @@ mod tests {
         assert_eq!(current_version(&conn).unwrap(), 5, "前置 v5");
 
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 7);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
 
         let (checked, link_id, address): (i64, Option<i64>, Option<String>) = conn
             .query_row(
@@ -696,7 +773,7 @@ mod tests {
         assert_eq!(before, (1, 500));
 
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 7);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
 
         let (balance, opening): (i64, i64) = conn
             .query_row(
@@ -705,7 +782,11 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!((balance, opening), (1234, 1000), "账户余额/期初保留");
+        assert_eq!(
+            (balance, opening),
+            (1234, 1734),
+            "余额保持，期初按 v9 口径重设"
+        );
 
         let (split, merged, combo, batch): (Option<i64>, Option<i64>, Option<String>, Option<i64>) =
             conn.query_row(
@@ -814,18 +895,49 @@ mod tests {
     }
 
     #[test]
+    fn v8_import_row_key_unique_only_among_live_rows() {
+        let conn = make_real(7);
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
+        let has_col: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('details')
+                 WHERE name = 'import_row_key'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_col, 1);
+        let insert = |key: &str, deleted: i64| {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents,
+                     import_row_key, deleted)
+                 VALUES (1, 0, 1000, 100, ?1, ?2)",
+                rusqlite::params![key, deleted],
+            )
+        };
+        insert("alipay:1", 0).unwrap();
+        // 未删除行同键 → 唯一索引拒绝（同一账单重复导入的兜底）
+        assert!(insert("alipay:1", 0).is_err());
+        // 已删除行不占用键：撤销导入后可重新导入同一订单
+        insert("alipay:1", 1).unwrap();
+        insert("alipay:2", 0).unwrap();
+    }
+
+    #[test]
     fn migrate_is_idempotent_and_rejects_future_version() {
         let conn = make_db(1);
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 7);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 7);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 5);
 
-        conn.pragma_update(None, "user_version", 8).unwrap();
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
         assert!(migrate(&conn).is_err(), "未来版本必须拒绝");
     }
 
@@ -860,5 +972,215 @@ mod tests {
             )
             .unwrap();
         assert_eq!(after, before, "失败注入不得改数据");
+    }
+
+    /// 建一个停在 v8 的空库，供 v9 用例自行插数据后直接跑最后一条迁移。
+    fn make_v8(conn: &Connection) {
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        let ms = migrations();
+        for sql in &ms[1..8] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 8).unwrap();
+    }
+
+    /// 用真实迁移链建一个停在指定版本的合成库（含 seed_v1 数据）。
+    /// 旧 `make_db` 只手工补到 v3 列却标更高版本，不适合作为 v4+ 迁移的起点。
+    fn make_real(version: i32) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        seed_v1(&conn);
+        let ms = migrations();
+        for sql in &ms[1..version as usize] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version).unwrap();
+        conn
+    }
+
+    /// ADR-0061：v9 让 `opening + 当前口径净额 = 当前余额`，之后 recalc 恒等。
+    /// 覆盖 not_include、paid=NULL/paid=0 预记、同账户转账、软删行。
+    #[test]
+    fn v9_keeps_balance_and_recalc_is_identity() {
+        let conn = Connection::open_in_memory().unwrap();
+        make_v8(&conn);
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name, balance_cents) VALUES
+                 (1, 1, 'a', 10000), (2, 1, 'b', 0);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1000, 1000, 1);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, not_include)
+                 VALUES (1, 0, 1000, 500, 1, 1);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, is_pre, paid)
+                 VALUES (1, 0, 1000, 300, 1, 1, NULL);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, is_pre, paid)
+                 VALUES (1, 0, 1000, 200, 1, 1, 0);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, target_account_id)
+                 VALUES (1, 2, 1000, 400, 1, 1);
+             -- 借贷：首端 loan_role=lend_out 记 -700；第二端按 target_amount_cents 记 +650
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id,
+                                 target_account_id, loan_role, target_amount_cents)
+                 VALUES (1, 3, 1000, 700, 1, 2, 'lend_out', 650);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, deleted)
+                 VALUES (1, 0, 1000, 999, 1, 1);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let (opening, balance): (i64, i64) = conn
+            .query_row(
+                "SELECT opening_balance_cents, balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        // 账户 1 净额 = -1000 -500 -300 -700 = -2500；opening = 10000 - (-2500) = 12500。
+        assert_eq!(
+            (opening, balance),
+            (12_500, 10_000),
+            "余额不变，期初按 v9 重设"
+        );
+        let repo = crate::repo::AccountRepo::new(&conn);
+        assert_eq!(repo.recalc_balance(1).unwrap(), 10_000, "重算恒等");
+        assert_eq!(repo.recalc_balance(1).unwrap(), 10_000, "重复重算幂等");
+        // 借贷第二端：+650 进账户 2。
+        assert_eq!(repo.recalc_balance(2).unwrap(), 0, "第二端净额与期初自洽");
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(
+            fk.query_map([], |_| Ok(())).unwrap().count(),
+            0,
+            "v9 后不得残留悬挂外键"
+        );
+    }
+
+    /// ADR-0061：真正的 v1→v9 路径——v1 的 is_pre 行在 v3 变 `paid=NULL`，
+    /// v9 必须把它计入净额并保持余额。
+    #[test]
+    fn v1_to_v9_with_pre_and_not_include_keeps_balance() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_SQL).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name, balance_cents) VALUES (1, 1, 'a', 10000);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1000, 1000, 1);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, not_include)
+                 VALUES (1, 0, 1000, 500, 1, 1);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id, is_pre)
+                 VALUES (1, 0, 1000, 300, 1, 1);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let (opening, balance): (i64, i64) = conn
+            .query_row(
+                "SELECT opening_balance_cents, balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        // v1 的 pre 行没有 paid，v3 落 NULL（按已付），v9 计入：净额 -1800。
+        assert_eq!((opening, balance), (11_800, 10_000));
+        let repo = crate::repo::AccountRepo::new(&conn);
+        assert_eq!(repo.recalc_balance(1).unwrap(), 10_000);
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    /// ADR-0061：已跳变的余额被固化为新基线，v9 后不再继续跳。
+    #[test]
+    fn v9_freezes_already_jumped_balance() {
+        let conn = Connection::open_in_memory().unwrap();
+        make_v8(&conn);
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name, balance_cents) VALUES (1, 1, 'a', 7777);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id)
+                 VALUES (1, 0, 1000, 1000, 1);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let (opening, balance): (i64, i64) = conn
+            .query_row(
+                "SELECT opening_balance_cents, balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((opening, balance), (8_777, 7_777));
+        let repo = crate::repo::AccountRepo::new(&conn);
+        assert_eq!(repo.recalc_balance(1).unwrap(), 7_777);
+        assert_eq!(repo.recalc_balance(1).unwrap(), 7_777);
+    }
+
+    /// ADR-0061：`paid=NULL` 的预记按已付计入余额与月报；`paid=0` 才是未结算。
+    #[test]
+    fn paid_null_pre_counts_in_balance_and_month_summary() {
+        let conn = crate::open_memory().unwrap();
+        crate::seed::seed_default_data(&conn).unwrap();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        let acc = crate::seed::DEFAULT_ACCOUNT_ID;
+        let accounts = crate::repo::AccountRepo::new(&conn);
+        let details = crate::repo::DetailRepo::new(&conn);
+        let before_balance = accounts.recalc_balance(acc).unwrap();
+        let before_sum = details.month_summary(book, 0, 10_000).unwrap();
+
+        details
+            .insert(&crate::repo::Detail {
+                book_id: book,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 500,
+                account_id: Some(acc),
+                is_pre: true,
+                paid: None,
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        let after_null = accounts.recalc_balance(acc).unwrap();
+        assert_eq!(after_null, before_balance - 500, "paid=NULL 应计入余额");
+        let sum_null = details.month_summary(book, 0, 10_000).unwrap();
+        assert_eq!(
+            sum_null.expense_cents,
+            before_sum.expense_cents + 500,
+            "paid=NULL 应计入月报"
+        );
+
+        details
+            .insert(&crate::repo::Detail {
+                book_id: book,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 300,
+                account_id: Some(acc),
+                is_pre: true,
+                paid: Some(false),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            accounts.recalc_balance(acc).unwrap(),
+            after_null,
+            "paid=0 未结算不计入余额"
+        );
+        assert_eq!(
+            details
+                .month_summary(book, 0, 10_000)
+                .unwrap()
+                .expense_cents,
+            sum_null.expense_cents,
+            "paid=0 未结算不计入月报"
+        );
     }
 }

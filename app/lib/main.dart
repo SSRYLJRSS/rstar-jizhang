@@ -161,7 +161,7 @@ class _RstarAppState extends State<RstarApp> {
             '/budgets': (ctx) => const BudgetsPage(),
             '/cycles': (ctx) => const CyclesPage(),
             '/reimburse': (ctx) => const ReimbursePage(),
-            // 设置（WP-21a 重写）：大标题 + 8 入口卡片；主题与显示为真实二级页。
+            // 设置（WP-21a）：大标题 + 入口卡片（release 9 项）；主题与显示为真实二级页。
             '/settings': (ctx) => const SettingsPage(),
             // 自定义报表（UI-07）：只存展示偏好，入口仅在设置页。
             '/report-custom': (ctx) => const ReportCustomPage(),

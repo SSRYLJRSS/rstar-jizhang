@@ -1,0 +1,422 @@
+package com.cxincx.rstar;
+
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+/**
+ * 无障碍事件流水线：节流、取树、采集、支付宝延迟、JNI 调用。
+ *
+ * <p>主线程只做 {@code getSource()} 与投递；遍历/兜底/重试全在 worker 线程，
+ * 避免整棵子树的遍历阻塞无障碍主线程。支付宝首次事件先缓冲 600ms，页面稳定后
+ * 只调用一次 {@code nativeOnEvent}——不能「先解析再重试」，否则首条错误草稿会被
+ * {@code precheck} 落指纹，重试永远被吞掉。
+ */
+final class AutoEventPipeline {
+
+    private static final String TAG = "RstarAutoDiag";
+    private static final long THROTTLE_MS = 300;
+    private static final long ALI_FIRST_DELAY_MS = 600;
+    private static final long ALI_RETRY_DELAY_MS = 400;
+    private static final long ALI_MAX_WAIT_MS = 1800;
+    private static final Pattern AMOUNT = Pattern.compile("\\d+\\.\\d{2}");
+    private static final String[] KEYWORDS = {
+        "支付成功", "付款成功", "收款成功", "账单详情", "交易方式",
+        "付款方式", "单号", "完成", "转账", "提现",
+    };
+
+    private HandlerThread thread;
+    private Handler worker;
+    // 主线程（事件回调）与 worker（延迟 flush）都会读写；用并发容器避免损坏。
+    private final Map<String, Long> lastEventAt = new ConcurrentHashMap<>();
+    private final Map<String, String> activityByPkg = new ConcurrentHashMap<>();
+    private final Map<String, Integer> genByPkg = new ConcurrentHashMap<>();
+    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+
+    void start() {
+        if (worker != null) {
+            return; // onServiceConnected 可能被系统重复回调，复用线程
+        }
+        thread = new HandlerThread("rstar-auto");
+        thread.start();
+        worker = new Handler(thread.getLooper());
+    }
+
+    void shutdown() {
+        Handler w = worker;
+        worker = null; // 先拒绝新任务，再清回调，避免运行中的 flush 继续 post
+        if (w != null) {
+            w.removeCallbacksAndMessages(null);
+        }
+        pending.clear();
+        if (thread != null) {
+            thread.quitSafely();
+            thread = null;
+        }
+    }
+
+    void clearPending() {
+        Handler w = worker;
+        if (w != null) {
+            w.removeCallbacksAndMessages(null);
+        }
+        pending.clear();
+    }
+
+    void onEvent(RstarAccessibilityService svc, AccessibilityEvent ev, String pkg, int type) {
+        long now = SystemClock.uptimeMillis();
+        String cls = safeClassName(ev);
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // 弹窗/嵌套窗口也会发 WINDOW_STATE_CHANGED，类名是 View（RelativeLayout/
+            // RecyclerView 等）。只有像 Activity 的类名才更新缓存，否则会把上一页的
+            // Activity 覆盖掉，导致 MMWebViewUI/RemittanceUI 等规则永远不命中。
+            if (looksLikeActivity(cls)) {
+                String prev = activityByPkg.put(pkg, cls);
+                if (!cls.equals(prev)) {
+                    genByPkg.put(pkg, genByPkg.getOrDefault(pkg, 0) + 1);
+                }
+                pending.remove(pkg);
+            }
+        } else {
+            // 内容事件的 getClassName() 是发生变化的 View，不是 Activity；
+            // 沿用最近一次 WINDOW_STATE_CHANGED 的 Activity，否则 activity 规则永远不命中。
+            cls = activityByPkg.getOrDefault(pkg, "");
+            Long last = lastEventAt.get(pkg);
+            if (last != null && now - last < THROTTLE_MS) {
+                return;
+            }
+            lastEventAt.put(pkg, now);
+        }
+
+        AccessibilityNodeInfo src = null;
+        try {
+            src = ev.getSource(); // 只能在回调内同步取；事件对象不能跨线程/跨时间持有
+        } catch (RuntimeException e) {
+            src = null;
+        }
+        // 事件对象不能跨线程；支付宝专项诊断只同步取计数，文本绝不落盘
+        int evTexts = 0;
+        boolean evCd = false;
+        if (isAli(pkg)) {
+            try {
+                List<CharSequence> t = ev.getText();
+                evTexts = t == null ? 0 : t.size();
+            } catch (RuntimeException e) {
+                evTexts = 0;
+            }
+            try {
+                evCd = ev.getContentDescription() != null;
+            } catch (RuntimeException e) {
+                evCd = false;
+            }
+        }
+        Handler w = worker;
+        if (w == null) {
+            if (src != null) {
+                src.recycle();
+            }
+            return;
+        }
+        final String act = cls;
+        final int gen = genByPkg.getOrDefault(pkg, 0);
+        final AccessibilityNodeInfo node = src;
+        final int fType = type;
+        final int fEvTexts = evTexts;
+        final boolean fEvCd = evCd;
+        final boolean fSrcNull = src == null;
+        w.post(
+                () ->
+                        handle(
+                                svc,
+                                pkg,
+                                act,
+                                gen,
+                                node,
+                                fType,
+                                fEvTexts,
+                                fEvCd,
+                                fSrcNull));
+    }
+
+    private void handle(
+            RstarAccessibilityService svc,
+            String pkg,
+            String act,
+            int gen,
+            AccessibilityNodeInfo src,
+            int evType,
+            int evTexts,
+            boolean evCd,
+            boolean srcNull) {
+        long start = SystemClock.uptimeMillis();
+        ArrayList<String> texts = new ArrayList<>();
+        AccessibilityNodeInfo root = null;
+        String rootKind = "none";
+        boolean truncated = false;
+        try {
+            boolean[] usedSource = new boolean[] {false};
+            root = AccessibilityTree.resolve(svc, src, pkg, usedSource);
+            src = null; // 所有权已交给 resolve
+            if (root != null) {
+                rootKind = "ok";
+                truncated = AccessibilityTexts.collect(root, texts, 0);
+            }
+            // 事件源是叶子/局部容器时只采到一两条文本（金额、商户常在兄弟节点），
+            // 再补采活动窗口根并去重合并；源为 null 时 resolve 已用过窗口根，不重复。
+            if (usedSource[0] && texts.size() < 3) {
+                recycle(root);
+                root = AccessibilityTree.activeRoot(svc, pkg);
+                if (root != null) {
+                    rootKind = "ok+root";
+                    ArrayList<String> more = new ArrayList<>();
+                    truncated |= AccessibilityTexts.collect(root, more, 0);
+                    for (String s : more) {
+                        if (!texts.contains(s)) {
+                            texts.add(s);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // 保留已采到的部分
+        } finally {
+            recycle(root);
+            recycle(src);
+        }
+        if (truncated) {
+            // 只进 logcat：采集上限是否截断了支付页关键文本，靠真机日志判断。
+            android.util.Log.d("RstarAutoDiag", "texts truncated pkg=" + pkg + " n=" + texts.size());
+        }
+        if (isAli(pkg)) {
+            DiagProbe.aliEvent(svc, pkg, act, evType, evTexts, evCd, srcNull, rootKind, texts.size());
+            onAliEvent(svc, pkg, act, gen, texts, rootKind, start);
+        } else {
+            dispatch(svc, pkg, act, texts, rootKind, 0, start);
+        }
+    }
+
+    private void onAliEvent(
+            RstarAccessibilityService svc,
+            String pkg,
+            String act,
+            int gen,
+            ArrayList<String> texts,
+            String rootKind,
+            long start) {
+        Pending p = pending.get(pkg);
+        if (p == null || p.gen != gen) {
+            Pending fresh = new Pending(act, gen, start);
+            pending.put(pkg, fresh);
+            Handler w = worker;
+            if (w != null) {
+                w.postDelayed(() -> flushAli(svc, pkg, fresh), ALI_FIRST_DELAY_MS);
+            }
+            p = fresh;
+        }
+        p.lastCount = texts.size();
+        p.lastTexts = new ArrayList<>(texts);
+        p.rootKind = rootKind;
+    }
+
+    private void flushAli(RstarAccessibilityService svc, String pkg, Pending expected) {
+        // 定时器绑定具体 Pending：页面已切换/被替换时旧定时器直接失效，
+        // 不能按“当前 gen”判断（那会把新页面的缓冲提前 flush）。
+        if (pending.get(pkg) != expected) {
+            return;
+        }
+        Pending p = expected;
+        Handler w = worker;
+        if (w == null) {
+            return;
+        }
+        ArrayList<String> texts = new ArrayList<>();
+        AccessibilityNodeInfo root = null;
+        try {
+            root = svc.getRootInActiveWindow();
+            if (root != null) {
+                CharSequence pk = root.getPackageName();
+                if (pk == null || pkg.contentEquals(pk)) {
+                    AccessibilityTexts.collect(root, texts, 0);
+                }
+            }
+        } catch (RuntimeException e) {
+            // 用缓冲文本兜底
+        } finally {
+            recycle(root);
+        }
+        if (texts.isEmpty()) {
+            texts = p.lastTexts;
+        }
+        long elapsed = SystemClock.uptimeMillis() - p.firstMs;
+        boolean stable = texts.size() == p.lastCount;
+        if (!stable && elapsed < ALI_MAX_WAIT_MS && p.attempts < 3) {
+            p.lastCount = texts.size();
+            p.lastTexts = new ArrayList<>(texts);
+            p.attempts++;
+            w.postDelayed(() -> flushAli(svc, pkg, p), ALI_RETRY_DELAY_MS);
+            return;
+        }
+        pending.remove(pkg);
+        boolean consumed = dispatch(svc, pkg, p.activity, texts, p.rootKind, p.attempts, p.firstMs);
+        if (!consumed && elapsed < ALI_MAX_WAIT_MS && p.attempts < 3) {
+            p.attempts++;
+            // 期间可能已有新页面事件创建了新的 Pending：不要覆盖、也不重复排定时器。
+            if (pending.putIfAbsent(pkg, p) == null) {
+                w.postDelayed(() -> flushAli(svc, pkg, p), 500);
+            }
+        }
+    }
+
+    private boolean dispatch(
+            RstarAccessibilityService svc,
+            String pkg,
+            String act,
+            List<String> texts,
+            String rootKind,
+            int retry,
+            long startMs) {
+        long ms = SystemClock.uptimeMillis() - startMs;
+        if (texts.isEmpty()) {
+            logDiag(svc, pkg, act, 0, rootKind, retry, false, ms, texts);
+            return false;
+        }
+        long nowMs = System.currentTimeMillis();
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String[] payload = texts.toArray(new String[0]);
+        boolean consumed = false;
+        try {
+            consumed = svc.nativeOnEvent(pkg, act, nowMs, hour, payload);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "nativeOnEvent failed pkg=" + pkg, e);
+        }
+        logDiag(svc, pkg, act, texts.size(), rootKind, retry, consumed, ms, texts);
+        return consumed;
+    }
+
+    private static boolean isAli(String pkg) {
+        return "com.eg.android.AlipayGphone".equals(pkg)
+                || "com.mybank.android.phone".equals(pkg);
+    }
+
+    private static String safeClassName(AccessibilityEvent ev) {
+        try {
+            CharSequence c = ev.getClassName();
+            return c == null ? "" : c.toString();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * 是否是真正的 Activity 类名（而不是事件里的 View/弹窗类名）。
+     *
+     * <p>不能只看“有包名”：WeChat 的 RecyclerView 也是 com.tencent.mm.*。
+     * 这里排除框架包与常见 View 后缀；误判最多是少缓存一次，下一页状态变化会补上。
+     */
+    private static boolean looksLikeActivity(String cls) {
+        if (cls == null || cls.isEmpty() || cls.indexOf('.') <= 0) {
+            return false;
+        }
+        if (cls.startsWith("android.")
+                || cls.startsWith("androidx.")
+                || cls.startsWith("android.support.")
+                || cls.startsWith("com.android.")
+                || cls.startsWith("com.miui.")) {
+            return false;
+        }
+        if (cls.contains(".widget.")) {
+            return false;
+        }
+        String simple = cls.substring(cls.lastIndexOf('.') + 1);
+        return !(simple.endsWith("Layout")
+                || simple.endsWith("View")
+                || simple.endsWith("ViewGroup")
+                || simple.endsWith("Dialog")
+                || simple.endsWith("PopupWindow")
+                || simple.endsWith("Adapter"));
+    }
+
+    private static String keywordHits(List<String> texts) {
+        StringBuilder sb = new StringBuilder();
+        for (String k : KEYWORDS) {
+            for (String t : texts) {
+                if (t.contains(k)) {
+                    if (sb.length() > 0) {
+                        sb.append(',');
+                    }
+                    sb.append(k);
+                    break;
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 只打印计数/命中，绝不打印原始文本。 */
+    private static void logDiag(
+            RstarAccessibilityService svc,
+            String pkg,
+            String act,
+            int n,
+            String root,
+            int retry,
+            boolean consumed,
+            long ms,
+            List<String> texts) {
+        String msg =
+                "v=1|pkg="
+                        + pkg
+                        + "|act="
+                        + act
+                        + "|n="
+                        + n
+                        + "|root="
+                        + root
+                        + "|retry="
+                        + retry
+                        + "|consumed="
+                        + (consumed ? 1 : 0)
+                        + "|ms="
+                        + ms
+                        + "|kw="
+                        + keywordHits(texts);
+        Log.i(TAG, msg);
+        DiagLog.line(svc, msg);
+    }
+
+    private static void recycle(AccessibilityNodeInfo n) {
+        if (n == null) {
+            return;
+        }
+        try {
+            n.recycle();
+        } catch (RuntimeException e) {
+            // 已回收/失效：忽略
+        }
+    }
+
+    private static final class Pending {
+        final String activity;
+        final int gen;
+        final long firstMs;
+        int attempts;
+        int lastCount;
+        ArrayList<String> lastTexts = new ArrayList<>();
+        String rootKind = "none";
+
+        Pending(String activity, int gen, long firstMs) {
+            this.activity = activity;
+            this.gen = gen;
+            this.firstMs = firstMs;
+        }
+    }
+}

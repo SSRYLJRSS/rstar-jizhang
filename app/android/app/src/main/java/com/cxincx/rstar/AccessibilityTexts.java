@@ -1,5 +1,6 @@
 package com.cxincx.rstar;
 
+import android.os.Build;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 
@@ -8,6 +9,9 @@ import java.util.ArrayList;
  *
  * <p>只做「整棵子树 → 文本/描述列表」的抽取，不含任何解析或业务判断（解析在 Rust）。
  * 独立成类是为了守住「无障碍服务 ≤200 行、只做系统接口胶水」的约束。
+ *
+ * <p>上限用于限制单次事件在主线程之外的遍历成本；改动上限会改变页面指纹，
+ * 进而影响自动记账的事件身份，调整前需要用真机快照证明取舍是必要的。
  */
 final class AccessibilityTexts {
 
@@ -18,26 +22,68 @@ final class AccessibilityTexts {
 
     private AccessibilityTexts() {}
 
-    static void collect(AccessibilityNodeInfo node, ArrayList<String> out, int depth) {
-        if (node == null || depth > MAX_DEPTH || out.size() >= MAX_TEXTS) {
-            return;
+    /**
+     * 采集整棵子树的文本。
+     *
+     * @return true = 因条数/深度上限丢弃了仍有内容的子树（调用方据此打截断信号）
+     */
+    static boolean collect(AccessibilityNodeInfo node, ArrayList<String> out, int depth) {
+        if (node == null) {
+            return false;
         }
+        if (out.size() >= MAX_TEXTS) {
+            return true;
+        }
+        boolean truncated = false;
+        try {
+            append(node, out);
+            final int count = node.getChildCount();
+            if (depth >= MAX_DEPTH) {
+                // 有子节点但已到深度上限：确实有内容没采
+                return count > 0;
+            }
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = null;
+                try {
+                    child = node.getChild(i);
+                } catch (RuntimeException e) {
+                    break; // 节点在遍历中被回收：保留已采到的部分
+                }
+                if (child == null) {
+                    continue;
+                }
+                try {
+                    truncated |= collect(child, out, depth + 1);
+                } finally {
+                    child.recycle();
+                }
+            }
+        } catch (RuntimeException e) {
+            // 节点失效（getText/getChildCount/getHintText 均可能抛）：不拖垮整棵树
+        }
+        return truncated;
+    }
+
+    /** text → contentDescription → hintText（互斥回退，避免每节点多次 IPC）。 */
+    private static void append(AccessibilityNodeInfo node, ArrayList<String> out) {
         CharSequence t = node.getText();
         if (t == null) {
             t = node.getContentDescription();
         }
-        if (t != null && t.length() > 0) {
-            String s = t.toString().trim();
-            if (!s.isEmpty()) {
-                out.add(s);
-            }
+        if (t == null && Build.VERSION.SDK_INT >= 26) {
+            t = node.getHintText();
         }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) {
-                collect(child, out, depth + 1);
-                child.recycle();
-            }
+        if (t == null) {
+            return;
         }
+        String s = t.toString().trim();
+        if (s.isEmpty()) {
+            return;
+        }
+        // 连续重复文本只留一条（WebView 常见），降低指纹噪声
+        if (!out.isEmpty() && s.equals(out.get(out.size() - 1))) {
+            return;
+        }
+        out.add(s);
     }
 }

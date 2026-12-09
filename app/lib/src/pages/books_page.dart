@@ -17,11 +17,10 @@
 // - 编辑/新建表单改为 `PickerSheet`（28dp 顶圆角 + IME 避让 + 单子滚动），
 //   字段顺序同原版：名称 → 币种 → 月起算日 → 封面。
 //
-// 已知 bridge 缺口（TODO WP-22b）：
-// - 账本明细数：`BookDto` 不带计数，用 `search_details` 探测上限 [_countProbeLimit] 条
-//   （未达上限即精确值，达到上限显示「N+」）；
-// - 封面图：`books.icon` 未在 `BookDto`/`insert_book`/`update_book` 暴露 → 封面先用
-//   8 档令牌色块，选择结果存 configs 键 [bookCoverKey]（WP-22b 迁移到 books.icon）；
+// 已知实现边界：
+// - 账本明细数：`BookDto` 不带计数，用 `searchDetailsPage(limit: 1).totalCount` 取精确值；
+// - 封面：`books.icon` 已由 bridge 暴露并渲染（`updateBookIcon` 写入），另存 8 档令牌底色
+//   于 configs 键 [bookCoverKey]；
 // - 编辑态币种不可改（`update_book` 无 currency 参数）→ 表单里以禁用态展示当前币种。
 library;
 
@@ -551,7 +550,7 @@ class _BooksPageState extends State<BooksPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // 封面：令牌色块渐变（图片封面待 bridge，见文件头）
+          // 封面：令牌色块渐变；`books.icon` 有值时叠加图标（见文件头）
           Stack(
             children: <Widget>[
               Container(

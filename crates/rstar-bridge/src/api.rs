@@ -1,11 +1,13 @@
 //! WP-11：FRB API 面 —— Flutter(Dart) ↔ Rust 的最小闭环接口。
 //!
 //! 本模块是给 Dart 的**唯一**数据入口（WP-11 红线：Dart 侧禁直接写 SQL）：
-//! 全部为 storage/core 现有能力的薄封装，不新增 SQL、不改存储口径。
+//! 以 storage/core 现有能力为主；少数跨仓储查询在本模块用内联 SQL 完成，
+//! 但 SQL 只允许出现在 Rust 侧，Dart 一律走本 API。
 //!
 //! 约定（ADR-8）：
 //! - 金额一律 `i64` 分；时间一律 `i64` 毫秒 UTC；
-//! - DTO 字段全 `i64`/`String`（可空语义由「空串 / 0」承载并注明）；
+//! - 输出 DTO 以 `i64`/`String` 为主，另有少量 `bool`/`Vec<i64>`；可空输入用
+//!   `Option<...>`，空语义在字段上注明；
 //! - 时间本地化换算沿用 `rstar_storage::timeutil`——Dart 只传 `now_ms` 与 `utc_offset_ms`。
 //!
 //! 连接模型：[`open_db`] 建立进程内单连接（FRB 线程池经互斥锁串行访问）。
@@ -142,7 +144,7 @@ pub struct DetailDto {
     pub currency_rate_x1000: i64,
     /// 原币小字（如 `($1.80)`；基准币行 = 空串）——旧 DB 外币明细兼容展示（WP-10c 同款）
     pub currency_note: String,
-    /// 来源（0手动/1语音/2自动/3周期/4导入；编辑流保持原样回传，Dart 不改）
+    /// 来源（0手动/1语音/2自动/3周期/4导入/5退款/7对账差额；编辑流保持原样回传，Dart 不改）
     pub from_src: i64,
     /// 报销状态（0无/1待报销/2已报销；WP-14 明细行状态切换按钮用）
     pub bx_state: i64,
@@ -154,7 +156,7 @@ pub struct DetailDto {
     pub shop_id: i64,
     /// 商家名（快照优先，缺失按 shop_id 回查；无 = 空串）
     pub shop_name: String,
-    /// 优惠金额（分；v1 schema 无此列，恒 0）
+    /// 优惠金额（分；v5 起有 `details.preferential_cents`，真实读写）
     pub preferential_cents: i64,
     /// 退款金额（分；0 = 无退款）
     pub refund_cents: i64,
@@ -168,7 +170,7 @@ pub struct DetailDto {
     pub merged_into_id: i64,
     /// 导入批次 id（v7；0 = 非导入/无批次）
     pub import_batch_id: i64,
-    /// 手续费金额（分；v1 schema 无此列，恒 0）
+    /// 手续费金额（分；v5 起有 `details.fee_cents`，真实读写）
     pub fee_cents: i64,
     /// 是否计入收支（`details.not_include` 取反）
     pub include_in_budget: bool,
@@ -1648,16 +1650,7 @@ fn create_expense_on(
     )
 }
 
-/// 手动记一笔的公共入库路径（支出/收入/借贷/转账四个 create_* 共用）。
-///
-/// 与旧 UI `save_draft` 新增分支同口径：`from=MANUAL`、入库后相关账户余额实时重算
-/// （失败仅记日志，不影响入库结果）。转账必须有对方账户且与转出账户不同
-/// （存储层 insert 再兜一道）。
-///
-/// 币种（WP-14）：`amount_cents` 是所选币种的原币金额，经 [`currency_amount_fields`]
-/// 换算成基准币入库并记录原币/汇率——换算口径（i128 中间量、除法截断）全在 Rust 侧，
-/// Dart 不重复实现。
-/// 明细引用的账户/分类必须属于同一账本（外键只保证「存在」）。
+/// 校验明细引用的账户/分类属于同一账本（外键只保证「存在」）。
 ///
 /// 跨账本引用会让账户腿串到另一本的余额与报表；批量改账户/分类尤其容易
 /// 把 A 本明细挂到 B 本账户上。`ids <= 0` 视为未设置，跳过。
@@ -1711,6 +1704,15 @@ fn ensure_no_target_for_single_leg(kind: i32, target_account_id: i64) -> Result<
     Ok(())
 }
 
+/// 手动记一笔的公共入库路径（支出/收入/借贷/转账四个 create_* 共用）。
+///
+/// 与旧 UI `save_draft` 新增分支同口径：`from=MANUAL`、入库后相关账户余额实时重算；
+/// 入库与余额重算在同一事务内，任一步失败整体回滚（不会出现「界面报成功但账对不上」）。
+/// 转账必须有对方账户且与转出账户不同（存储层 insert 再兜一道）。
+///
+/// 币种（WP-14）：`amount_cents` 是所选币种的原币金额，经 [`currency_amount_fields`]
+/// 换算成基准币入库并记录原币/汇率——换算口径（i128 中间量、除法截断）全在 Rust 侧，
+/// Dart 不重复实现。
 #[allow(clippy::too_many_arguments)]
 fn insert_manual_on(
     conn: &Connection,
@@ -5039,7 +5041,7 @@ fn next_window_start(start_ms: i64) -> i64 {
     days_from_civil(ny, nm, nd) * DAY_MS
 }
 
-/// 元文本 → i64 分（至多两位小数；空/非法/负数 → None）。
+/// 元文本 → i64 分（至多两位小数；空/非法/负数 → Err）。
 ///
 /// 逐字对齐旧 `ui/cycles.rs::parse_yuan_cents`（Dart 侧金额一律走 `AmountInput`
 /// 状态机，本函数用于周期/预算表单的文本兜底路径与单测）。
@@ -7176,7 +7178,7 @@ pub struct TagGroupDto {
     pub name: String,
 }
 
-/// 标签（含所属分组；v1 schema 无 color 列，`color` 恒空串）。
+/// 标签（含所属分组；`color` 为 v6 起可用字段，空串 = 未设置）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagDto {
     /// 标签 id
@@ -7187,7 +7189,7 @@ pub struct TagDto {
     pub group_id: i64,
     /// 标签名
     pub name: String,
-    /// 颜色（v1 schema 无此列，恒空串）
+    /// 颜色（v6 起可用；空串 = 未设置）
     pub color: String,
 }
 
@@ -7228,7 +7230,7 @@ pub struct ShopGroupDto {
     pub name: String,
 }
 
-/// 商家（含分组；v1 schema 无 address 列，`address` 恒空串）。
+/// 商家（含分组；`address` 为 v6 起可用字段，空串 = 未设置）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShopDto {
     /// 商家 id
@@ -7241,7 +7243,7 @@ pub struct ShopDto {
     pub group_name: String,
     /// 商家名
     pub name: String,
-    /// 地址（v1 schema 无此列，恒空串）
+    /// 地址（v6 起可用；空串 = 未设置）
     pub address: String,
     /// 排序
     pub sort: i64,
@@ -7284,7 +7286,7 @@ pub struct SearchFilterDto {
     pub has_photo: bool,
     /// 有退款
     pub has_refund: bool,
-    /// 有优惠（v1 schema 无优惠列，条件暂不生效）
+    /// 有优惠（按 `details.preferential_cents > 0` 过滤）
     pub has_preferential: bool,
     /// 仅不计入收支
     pub not_include_only: bool,
@@ -7346,7 +7348,7 @@ fn list_tags_on(conn: &Connection, book_id: i64) -> Result<Vec<TagDto>, StorageE
         .collect())
 }
 
-/// storage 标签行 → DTO（v1 无 color 列，恒空串）。
+/// storage 标签行 → DTO（`color` 取库值，空串 = 未设置）。
 fn tag_dto_of(t: Tag) -> TagDto {
     TagDto {
         id: t.id,
@@ -8415,7 +8417,9 @@ fn set_auto_settings_on(
         if k.is_empty() || keys.iter().any(|x| x == k) {
             continue;
         }
-        if !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k) {
+        if !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k)
+            && !crate::auto::LEGACY_APP_KEYS.contains(&k)
+        {
             return Err(StorageError::Invalid(format!("未知自动记账应用: {k}")));
         }
         keys.push(k.to_string());
@@ -8429,7 +8433,7 @@ fn set_auto_settings_on(
     Ok(())
 }
 
-/// 自动记账应用开关列表（10 个内置应用；`enabled` 为开关当前值）。
+/// 自动记账应用开关列表（内置应用；`enabled` 为开关当前值）。
 pub fn auto_apps() -> Result<Vec<AutoAppDto>, BridgeError> {
     with_conn(auto_apps_on)
 }
@@ -8576,8 +8580,11 @@ pub fn auto_discard_draft(draft_id: i64) -> Result<(), BridgeError> {
 }
 
 /// 悬浮窗数据（JSON 字符串；JNI 层转 jstring，Java 只渲染）。
+///
+/// 预览接口固定中文：真实面板由 JNI 调 `panel_json(..., lang)` 跟随系统语言，
+/// 这里只用于开发预览，不参与线上文案。
 pub fn auto_panel_json(draft_id: i64) -> Result<String, BridgeError> {
-    with_conn(|conn| crate::auto::panel_json(conn, draft_id))
+    with_conn(|conn| crate::auto::panel_json(conn, draft_id, rstar_core::i18n::Lang::Zh))
 }
 
 /// 预览悬浮窗（WP-23a2 验收用）：造一条合成草稿，返回草稿 id。
@@ -9548,6 +9555,24 @@ pub fn export_xlsx(
     })
 }
 
+/// 导入结果（storage → bridge DTO）。
+fn import_report_dto(report: rstar_storage::csvio::ImportReport) -> ImportReportDto {
+    ImportReportDto {
+        total: i64::try_from(report.total).unwrap_or(0),
+        imported: i64::try_from(report.imported).unwrap_or(0),
+        skipped: i64::try_from(report.skipped).unwrap_or(0),
+        batch_id: report.batch_id.unwrap_or(0),
+        issues: report
+            .issues
+            .into_iter()
+            .map(|i| CsvRowIssueDto {
+                line: i64::try_from(i.line).unwrap_or(0),
+                reason: i.reason,
+            })
+            .collect(),
+    }
+}
+
 /// 导入 CSV（写当前账本；异常行跳过）。
 ///
 /// 同一账本下同文件内容已导入过时返回「重复导入」错误并给出既有批次；
@@ -9569,20 +9594,7 @@ pub fn import_csv(
             now_ms,
             allow_duplicate.unwrap_or(false),
         )?;
-        Ok(ImportReportDto {
-            total: i64::try_from(report.total).unwrap_or(0),
-            imported: i64::try_from(report.imported).unwrap_or(0),
-            skipped: i64::try_from(report.skipped).unwrap_or(0),
-            batch_id: report.batch_id.unwrap_or(0),
-            issues: report
-                .issues
-                .into_iter()
-                .map(|i| CsvRowIssueDto {
-                    line: i64::try_from(i.line).unwrap_or(0),
-                    reason: i.reason,
-                })
-                .collect(),
-        })
+        Ok(import_report_dto(report))
     })
 }
 
@@ -9641,20 +9653,41 @@ pub fn import_csv_mapped(
             &file_name,
             allow_duplicate.unwrap_or(false),
         )?;
-        Ok(ImportReportDto {
-            total: i64::try_from(report.total).unwrap_or(0),
-            imported: i64::try_from(report.imported).unwrap_or(0),
-            skipped: i64::try_from(report.skipped).unwrap_or(0),
-            batch_id: report.batch_id.unwrap_or(0),
-            issues: report
-                .issues
-                .into_iter()
-                .map(|i| CsvRowIssueDto {
-                    line: i64::try_from(i.line).unwrap_or(0),
-                    reason: i.reason,
-                })
-                .collect(),
-        })
+        Ok(import_report_dto(report))
+    })
+}
+
+/// 导入支付宝账单 CSV（写当前账本）。
+///
+/// 预设支付宝导出表头（App 版「交易时间/金额/收/付款方式」与网页版
+/// 「交易创建时间/金额（元）/付款方式」）；`不计收支` 与非 `交易成功` 行跳过，
+/// 账户名对不上（如未建「余额宝」）时记到 `fallback_account_id`。
+pub fn import_alipay_csv(
+    path: String,
+    fallback_account_id: i64,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: Option<bool>,
+) -> Result<ImportReportDto, BridgeError> {
+    let content = std::fs::read_to_string(&path).map_err(StorageError::from)?;
+    let file_name = std::path::Path::new(&path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    with_conn(|conn| {
+        let book_id = current_book_id(conn);
+        ensure_rmb_ledger(conn, book_id)?;
+        let report = rstar_storage::csvio::import_alipay_csv_from_str_with(
+            conn,
+            book_id,
+            utc_offset_ms,
+            &content,
+            fallback_account_id,
+            now_ms,
+            &file_name,
+            allow_duplicate.unwrap_or(false),
+        )?;
+        Ok(import_report_dto(report))
     })
 }
 
@@ -13978,7 +14011,17 @@ mod tests {
         assert_eq!(s.book_id, DEFAULT_BOOK_ID);
         assert_eq!(s.default_account_id, 0);
         assert_eq!(s.total_count, 0);
-        assert_eq!(auto_apps_on(&conn).unwrap().len(), 10);
+        assert_eq!(auto_apps_on(&conn).unwrap().len(), 6);
+        assert!(
+            auto_apps_on(&conn).unwrap().iter().all(|a| a.enabled),
+            "P3：支持的应用默认全部打开"
+        );
+        for legacy in ["pdd", "unionpay", "dcep", "mybank"] {
+            assert!(
+                !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == legacy),
+                "{legacy} 已下线，不能再出现在支持列表"
+            );
+        }
 
         set_auto_settings_on(
             &conn,
@@ -14740,6 +14783,18 @@ mod tests {
             get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
             "0"
         );
+        // 已下线应用 key（pdd）仍兼容旧配置：保存不报错，但不会再出现在支持列表
+        set_auto_settings_on(
+            &conn,
+            true,
+            true,
+            DEFAULT_BOOK_ID,
+            0,
+            &["pdd".to_string()],
+            false,
+        )
+        .unwrap();
+        assert!(!auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"));
     }
 
     // ---- RP-02：显式本地窗口 ----

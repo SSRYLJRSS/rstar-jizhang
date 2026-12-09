@@ -2,5 +2,11 @@
 <!-- 英文系统语言下的应用名（中文默认见 values/strings.xml）。 -->
 <resources>
     <string name="app_name">Rstar</string>
-    <string name="auto_service_desc">Rstar auto bookkeeping (creates entries from payment page text)</string>
+    <string name="auto_service_desc">Rstar auto bookkeeping (creates entries from payment page text and payment notification titles/bodies)</string>
+    <string name="auto_notifier_draft_channel">Bills to review</string>
+    <string name="auto_notifier_channel">Auto bookkeeping</string>
+    <string name="auto_draft_pending_title">A bill needs review</string>
+    <string name="auto_draft_pending_text">Open Rstar to confirm or dismiss (amount hidden)</string>
+    <string name="auto_keepalive_title">Auto bookkeeping is running</string>
+    <string name="auto_keepalive_text">Only reads payment page text to create entries</string>
 </resources>

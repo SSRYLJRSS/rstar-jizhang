@@ -1,0 +1,11 @@
+# 抖音月付还款：内部划转，不记支出
+name: douyin_yuefu_repay
+channel: page
+package: com.ss.android.ugc.aweme
+activity: com.ss.android.ugc.aweme.other
+expect: none
+text: 还款详情
+text: 抖音月付
+text: 108.00
+text: 付款方式
+text: 支付宝

@@ -52,6 +52,8 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
   bool? _notifyOverride;
   final Map<String, bool> _appOverrides = <String, bool>{};
   bool? _accessibilityOverride;
+  bool? _notificationListenerOverride;
+  bool? _notificationConnectedOverride;
 
   @override
   void initState() {
@@ -68,8 +70,8 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 从系统无障碍设置返回时重读真实授权状态（应用内总开关不受影响）。
-    if (state == AppLifecycleState.resumed) _refreshAccessibility();
+    // 从系统无障碍/通知使用权设置返回时重读真实授权状态（应用内总开关不受影响）。
+    if (state == AppLifecycleState.resumed) _refreshSystemAuth();
   }
 
   Future<void> _load({bool clearOverrides = false}) async {
@@ -80,6 +82,8 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         _data = data;
         _loadError = null;
         _accessibilityOverride = null;
+        _notificationListenerOverride = null;
+        _notificationConnectedOverride = null;
         if (clearOverrides) _clearOverrides();
       });
     } catch (e) {
@@ -96,13 +100,24 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     _draftModeOverride = null;
     _notifyOverride = null;
     _appOverrides.clear();
+    _accessibilityOverride = null;
+    _notificationListenerOverride = null;
+    _notificationConnectedOverride = null;
   }
 
-  Future<void> _refreshAccessibility() async {
+  Future<void> _refreshSystemAuth() async {
     try {
-      final value = await _gateway.isAccessibilityEnabled();
+      final values = await Future.wait<bool>(<Future<bool>>[
+        _gateway.isAccessibilityEnabled(),
+        _gateway.isNotificationListenerEnabled(),
+        _gateway.isNotificationListenerConnected(),
+      ]);
       if (!mounted) return;
-      setState(() => _accessibilityOverride = value);
+      setState(() {
+        _accessibilityOverride = values[0];
+        _notificationListenerOverride = values[1];
+        _notificationConnectedOverride = values[2];
+      });
     } catch (e) {
       // 读取失败保持原状态，用户可手动刷新。
       return;
@@ -114,7 +129,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     setState(() => _busy = true);
     try {
       await _load(clearOverrides: true);
-      await _refreshAccessibility();
+      await _refreshSystemAuth();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -333,13 +348,25 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     final s = stringsOf(context);
     await _gateway.openAccessibilityServiceDetails();
     if (!mounted) return;
-    await _refreshAccessibility();
+    await _refreshSystemAuth();
     if (!mounted) return;
     final enabled = _accessibilityOverride == true;
     final running = enabled && await _gateway.isAccessibilityRunning();
     if (enabled && !running) {
       _toast(s.autoServiceWaiting);
     }
+  }
+
+  /// 跳系统「通知使用权限」；返回后由生命周期回调重读授权/连接状态。
+  Future<void> _openNotificationListener() async {
+    final s = stringsOf(context);
+    final opened = await _gateway.openNotificationListenerSettings();
+    if (!mounted) return;
+    if (!opened) {
+      setState(() => _actionError = s.autoActionFailed);
+      return;
+    }
+    _toast(s.autoNotifOpened);
   }
 
   Future<void> _openSaved(DetailDto detail) async {
@@ -396,6 +423,10 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         accounts: data.accounts,
         accessibilityEnabled:
             _accessibilityOverride ?? data.accessibilityEnabled,
+        notificationListenerEnabled:
+            _notificationListenerOverride ?? data.notificationListenerEnabled,
+        notificationListenerConnected:
+            _notificationConnectedOverride ?? data.notificationListenerConnected,
         enabled: _enabledOverride ?? settings.enabled,
         draftMode: _draftModeOverride ?? settings.draftMode,
         notify: _notifyOverride ?? settings.notify,
@@ -407,6 +438,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         onToggleNotify: _toggleNotify,
         onToggleApp: _toggleApp,
         onOpenAccessibility: _openAccessibility,
+        onOpenNotificationListener: _openNotificationListener,
         onRefresh: _refresh,
         onPreview: _preview,
         onPickBook: _pickBook,

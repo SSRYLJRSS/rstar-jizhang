@@ -113,6 +113,10 @@ pub fn is_other_package(pkg: &str) -> bool {
 
 /// 页面分类（b4/c.java 状态机的无状态投影，包内先后顺序与原判一致）。
 pub fn classify(pkg: &str, activity: &str, texts: &[String]) -> Option<(PageKind, Target)> {
+    // 失败/待支付/退款：一律不产出草稿（退款交给用户自行处理）。
+    if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
+        return None;
+    }
     if pkg == PKG_UNIONPAY {
         // 原 b4/c：云闪付支付界面(4) 先于 云闪付账单详情(5)
         if is_unionpay_pay(activity, texts) {
@@ -540,7 +544,7 @@ fn douyin_noise(s: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// 拼多多「支付方式/充值方式/退款至」下一节点：整段名称或「名称：¥金额」多账户格式。
-/// 返回 (账户名, 是否多账户分摊)。多账户分摊引擎暂不支持，调用方应放弃账户。
+/// 返回 (账户名, 是否多账户分摊)。一笔草稿只能挂一个账户，多账户时调用方应放弃账户。
 fn pdd_split_pay(texts: &[String], i: usize) -> (Option<String>, bool) {
     let Some(s) = texts.get(i + 1) else {
         return (None, false);
@@ -1291,6 +1295,12 @@ fn meituan_tail(texts: &[String], i: usize, p: &mut OtherParsed, found: &mut boo
 
 /// 美团解析体（f.P；支付成功页分支在首段，其后恒走账单详情分支，smali 核对）。
 pub fn parse_meituan(texts: &[String]) -> Option<OtherParsed> {
+    // 退款/月付还款/先用后付自动扣款：不记（避免与原消费重复或把退款记成收入）。
+    if super::common::is_refund_marker(texts)
+        || has_any(texts, &["还款成功", "先用后付自动扣款成功"])
+    {
+        return None;
+    }
     let mut p = OtherParsed::new(BillKind::Expense);
     let mut found = false;
     // —— 支付成功页分支（无整节点「账单详情/单号/交易详情」时）——
@@ -1520,8 +1530,9 @@ pub fn parse_meituan(texts: &[String]) -> Option<OtherParsed> {
 // ---------------------------------------------------------------------------
 
 /// 京东支付收银台解析体（f.O typ=1）。
-/// 注意（smali 核对）：金额抽取以节点含「，共优惠¥」为门控——裸「¥23.45」节点
-/// 不产生金额，此为原实现行为。
+///
+/// 金额优先取「，共优惠¥」前的实付；部分版本/活动页不渲染优惠后缀，因此也接受
+/// 裸 `¥23.45` 或「实付 23.45 元」，但排除优惠/立减/抵扣节点，避免把优惠额当实付。
 pub fn parse_jd_pay(texts: &[String]) -> Option<OtherParsed> {
     let mut p = OtherParsed::new(BillKind::Expense);
     let mut found = false;
@@ -1576,6 +1587,21 @@ pub fn parse_jd_pay(texts: &[String]) -> Option<OtherParsed> {
                             found = true;
                         }
                     }
+                } else if !raw.contains("优惠")
+                    && !raw.contains("立减")
+                    && !raw.contains("减免")
+                    && !raw.contains("抵扣")
+                {
+                    // 成功页也可能只给「¥23.45」/「实付 23.45 元」，不再强依赖
+                    // 「，共优惠¥」这一种排版（2026-12-09 真机缺口）。
+                    if let Some(n) = extract_number(raw) {
+                        if let Some(c) = to_cents(&n) {
+                            if c > 0 {
+                                p.amount_cents = Some(c);
+                                found = true;
+                            }
+                        }
+                    }
                 }
             }
         } else if raw.contains("白条付款") || raw.contains("白条支付") {
@@ -1617,6 +1643,28 @@ pub fn parse_jd_detail(texts: &[String]) -> Option<OtherParsed> {
     if !gate {
         return None;
     }
+    // 物流/预授权/退款/还款/理财/充值都不是“本笔消费支付成功”：
+    // 旧实现把它们全当成功，物流页、退款页都会多记一笔（2026-12-09 审查 S0）。
+    const IGNORE_STATUS: &[&str] = &[
+        "运输中",
+        "派送中",
+        "已签收",
+        "待收货",
+        "预授权支付成功",
+        "预授权冻结成功",
+        "预授权解冻成功",
+        "退款成功",
+        "已退款",
+        "已全额退款",
+        "还款成功",
+        "买入成功",
+        "赎回成功",
+        "转出到账",
+        "充值成功",
+    ];
+    if texts.iter().any(|s| IGNORE_STATUS.contains(&s.trim())) {
+        return None;
+    }
     // 「服务详情/退款说明」以合并节点出现时按空格拆分（原 fix jd data）
     let mut work: Vec<String> = texts.to_vec();
     let merged = (!has_all(texts, &["服务详情"]) && has_contains(texts, "服务详情"))
@@ -1640,31 +1688,7 @@ pub fn parse_jd_detail(texts: &[String]) -> Option<OtherParsed> {
     let t = &work;
     let mut p = OtherParsed::new(BillKind::Expense);
     let mut found = false;
-    let is_success = |s: &str| {
-        matches!(
-            s,
-            "交易成功"
-                | "支付成功"
-                | "支付成功，处理中"
-                | "自动扣款成功"
-                | "买入成功"
-                | "银行处理中"
-                | "赎回成功"
-                | "充值成功"
-                | "退款成功"
-                | "还款成功"
-                | "交易完成"
-                | "投保成功"
-                | "查看订单状态"
-                | "运输中"
-                | "派送中"
-                | "预授权支付成功"
-                | "预授权冻结成功"
-                | "预授权解冻成功"
-                | "转出到账"
-        ) || s.starts_with("已退款")
-            || s.starts_with("已全额退款")
-    };
+    let is_success = |s: &str| matches!(s, "交易成功" | "支付成功" | "交易完成");
     for i in 0..t.len() {
         let node = t[i].trim().to_string();
         let has_next = i + 1 < t.len();
@@ -1918,6 +1942,10 @@ fn douyin_is_method_family(node: &str) -> bool {
 
 /// 抖音账单详情解析体（f.N typ=0；节点按空格拆分后扫描）。
 pub fn parse_douyin_detail(texts: &[String]) -> Option<OtherParsed> {
+    // 退款/月付还款：不记（退款由用户自行处理；还款是内部划转）。
+    if super::common::is_refund_marker(texts) || has_any(texts, &["还款详情", "还款成功"]) {
+        return None;
+    }
     let mut split: Vec<String> = Vec::new();
     for t in texts {
         if t.contains(' ') {
@@ -2565,12 +2593,9 @@ mod tests {
 
     #[test]
     fn meituan_repay() {
+        // 月付还款是账户间划转：记成支出会与消费重复。
         let t = v(&["还款成功", "¥120.00", "美团月付"]);
-        let p = parse_meituan(&t).unwrap();
-        assert_eq!(p.kind, BillKind::Transfer);
-        assert_eq!(p.amount_cents, Some(12000));
-        assert_eq!(p.account2.unwrap(), "美团月付");
-        assert_eq!(p.remark.unwrap(), "美团月付还款");
+        assert!(parse_meituan(&t).is_none());
     }
 
     #[test]
@@ -2674,10 +2699,8 @@ mod tests {
             "订单编号：JD3",
         ]);
         assert!(is_jd_detail("com.jingdong.app.mall", &t));
-        let p = parse_jd_detail(&t).unwrap();
-        assert_eq!(p.kind, BillKind::Transfer);
-        assert_eq!(p.amount_cents, Some(10000));
-        assert_eq!(p.account2.unwrap(), "京东白条");
+        // 白条还款是内部划转：记成支出会与消费重复。
+        assert!(parse_jd_detail(&t).is_none());
     }
 
     #[test]
@@ -2693,10 +2716,10 @@ mod tests {
             "com.jingdong.app.mall",
             &v(&["首页", "京东", "搜索"])
         ));
-        // 支付页无「，共优惠¥」形态金额 → 解析失败（原实现行为，smali 核对）
+        // 支付页金额不再强依赖「，共优惠¥」；只有 ¥23.45 也能解析。
         let t = v(&["支付成功", "¥23.45", "订单编号：X", "查看订单"]);
         assert!(is_jd_pay("com.jingdong.app.mall", "other", &t));
-        assert!(parse_jd_pay(&t).is_none());
+        assert_eq!(parse_jd_pay(&t).unwrap().amount_cents, Some(2345));
     }
 
     // —— 抖音 ——
@@ -2763,14 +2786,11 @@ mod tests {
 
     #[test]
     fn douyin_yuefu_repay() {
+        // 月付还款是内部划转：不再产出草稿。
         let t = v(&["还款详情", "抖音月付", "108.00", "付款方式", "支付宝"]);
         assert!(is_douyin_yuefu(&t));
         assert!(is_douyin_detail("com.ss.android.ugc.aweme", &t));
-        let p = parse_douyin_detail(&t).unwrap();
-        assert_eq!(p.kind, BillKind::Transfer);
-        assert_eq!(p.amount_cents, Some(10800));
-        assert_eq!(p.account2.unwrap(), "抖音月付");
-        assert_eq!(p.shop.unwrap(), "信用还款");
+        assert!(parse_douyin_detail(&t).is_none());
     }
 
     #[test]

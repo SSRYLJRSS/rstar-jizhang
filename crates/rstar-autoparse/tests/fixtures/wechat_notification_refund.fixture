@@ -1,0 +1,7 @@
+# 微信退款通知：不记收入、不记支出（退款默认忽略）
+name: wechat_notification_refund
+channel: notification
+package: com.tencent.mm
+expect: none
+text: 微信支付
+text: 退款成功 ￥23.45

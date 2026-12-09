@@ -278,6 +278,8 @@ pub struct Strings {
     pub auto_notice_skip_transfer: &'static str,
     /// 自动记账：请确认账户（账户按名匹配失败时追加到明细备注）
     pub auto_remark_confirm_account: &'static str,
+    /// 自动记账：同额短窗口提示（可能被商户页与支付页各记一次）
+    pub auto_remark_same_amount: &'static str,
     /// 存入草稿（悬浮窗按钮 / 草稿箱）
     pub save_draft: &'static str,
     /// 已存入草稿（悬浮窗提示/通知）
@@ -479,6 +481,7 @@ pub const ZH: Strings = Strings {
     auto_notice_added: "该账单已添加",
     auto_notice_skip_transfer: "转账目标账户未识别，已跳过",
     auto_remark_confirm_account: "自动记账：请确认账户",
+    auto_remark_same_amount: "同额账单，请核对是否重复",
     save_draft: "存入草稿",
     auto_draft_saved: "已存入草稿",
     auto_draft_box: "草稿箱",
@@ -633,6 +636,7 @@ pub const EN: Strings = Strings {
     auto_notice_added: "Entry added",
     auto_notice_skip_transfer: "Transfer target not recognized, skipped",
     auto_remark_confirm_account: "Auto entry: please confirm the account",
+    auto_remark_same_amount: "Same amount as a recent entry; check for duplicates",
     save_draft: "Save as draft",
     auto_draft_saved: "Saved as draft",
     auto_draft_box: "Draft box",
@@ -804,6 +808,7 @@ mod tests {
                 s.auto_notice_added,
                 s.auto_notice_skip_transfer,
                 s.auto_remark_confirm_account,
+                s.auto_remark_same_amount,
                 // 回收站（WP-10a）
                 s.recycle,
                 s.restore,

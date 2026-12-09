@@ -40,7 +40,13 @@ pub fn is_lqt_save_input(activity: &str, texts: &[String]) -> bool {
 
 /// 收款页（原 B()）：收款详情 且非群收款。
 pub fn is_receive_page(texts: &[String]) -> bool {
-    has_all(texts, &["收款详情"]) && !has_prefix(texts, "群收款")
+    if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
+        return false;
+    }
+    has_all(texts, &["收款详情"])
+        && !has_prefix(texts, "群收款")
+        && (has_any(texts, &["已收钱", "已存入经营账户", "收款成功"])
+            || has_contains(texts, "到账"))
 }
 
 /// 零钱提现（原 v()）。
@@ -89,27 +95,13 @@ pub fn is_bill_detail(texts: &[String]) -> bool {
 }
 
 /// 微信记账页总判定（原 z()）。
-pub fn is_bill_page(activity: &str, texts: &[String]) -> bool {
-    if WECHAT_ACTIVITIES.contains(&activity) {
-        return true;
-    }
-    // w2 支付方式选择页
-    if (has_any(texts, &["支付方式", "付款方式", "支付工具", "资金渠道"])
-        || texts.iter().any(|t| {
-            [
-                "付款方式，",
-                "支付方式，",
-                "支付工具，",
-                "资金渠道，",
-                "支付方式,",
-                "付款方式,",
-            ]
-            .iter()
-            .any(|k| t.starts_with(k))
-        }))
-        && has_any(texts, &["使用密码", "使用指纹", "更改", "请输入支付密码"])
-    {
-        return true;
+///
+/// 注意：activity 的语义（转账/红包/零钱通）由 [`activity_kind`] 先判定，
+/// 这里不再「activity 命中即 true」——否则零钱页余额、转账详情都会被记成支出。
+pub fn is_bill_page(_activity: &str, texts: &[String]) -> bool {
+    // 失败/待支付/退款页一律不记（退款由用户自行处理）。
+    if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
+        return false;
     }
     // w3 红包
     if has_all(texts, &["返回"]) && texts.iter().any(|t| t.contains("的红包")) {
@@ -122,12 +114,8 @@ pub fn is_bill_page(activity: &str, texts: &[String]) -> bool {
             return true;
         }
     }
-    // w4 收付款/付款码
-    if has_any(texts, &["收付款", "付款码"]) && has_any(texts, &["向商家付款", "二维码收款"])
-    {
-        return true;
-    }
-    // w5 支付成功
+    // w5 支付成功：必须有钱包结果页 activity 或订单号证据。
+    // 旧实现只看文本，聊天里出现「支付成功/完成」也会被当成付款（2026-12-09 审查 S0）。
     if has_all(texts, &["支付成功"])
         && has_any(texts, &["完成", "返回商家"])
         && !has_contains(texts, "状态")
@@ -136,7 +124,7 @@ pub fn is_bill_page(activity: &str, texts: &[String]) -> bool {
         && !texts.iter().any(|t| t == "查看账单详情")
         && !texts.iter().any(|t| t == "订单支付成功通知")
     {
-        return true;
+        return has_any(texts, &["交易单号", "商户单号"]) || !looks_like_chat_activity(_activity);
     }
     // w6 群收款
     if texts.len() > 3
@@ -148,11 +136,63 @@ pub fn is_bill_page(activity: &str, texts: &[String]) -> bool {
     false
 }
 
+/// 聊天/会话与内嵌网页（`LauncherUI` / `ChattingUI` / `MMWebViewUI`）：
+/// 这些页面里的「支付成功 + 完成」可能只是聊天或文章内容，必须拿到订单号才算支付结果。
+fn looks_like_chat_activity(activity: &str) -> bool {
+    activity.contains("ChattingUI")
+        || activity.contains("LauncherUI")
+        || activity.contains("WebView")
+}
+
+/// activity → 页面语义。返回 None 表示「需要文本证据」（零钱页/品牌收银台/订单页）。
+///
+/// 原版把 `WECHAT_ACTIVITIES` 一律当支付成功，导致零钱页余额被记支出、
+/// 转账被记支出、收红包被记支出；这里按 activity 家族拆开。
+fn activity_kind(activity: &str, texts: &[String]) -> Option<PageKind> {
+    if !WECHAT_ACTIVITIES.contains(&activity) {
+        return None;
+    }
+    if activity.contains("Remittance") {
+        return Some(PageKind::TransferSuccess);
+    }
+    if activity.contains("LuckyMoney") {
+        // 红包详情：自己发出的红包仍按支出；收款/存入零钱按收入
+        if has_any(texts, &["已发出", "发出红包", "红包金额"]) {
+            return Some(PageKind::PaySuccess);
+        }
+        return Some(PageKind::ReceiveSuccess);
+    }
+    if activity.contains("PaylistAAUI") {
+        return Some(PageKind::ReceiveSuccess);
+    }
+    if activity.contains("WalletBalanceResultUI") {
+        // 零钱结果页也可能是余额展示；必须有转账/提现终态证据才记账。
+        if has_any(
+            texts,
+            &["转账成功", "已到账", "已转入", "已转出", "提现成功"],
+        ) {
+            return Some(PageKind::TransferSuccess);
+        }
+        return None;
+    }
+    if activity.contains("WalletLqtSaveFetchFinishUI") {
+        return Some(PageKind::TransferSuccess);
+    }
+    // 零钱页/品牌收银台/订单页：必须靠 w2–w6 文本证据
+    None
+}
+
 /// 页面分类汇总。
 pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
     // 无任何文本节点（无障碍 getSource() 为 null / 节点被回收）时无法判定页面：
     // 白名单 activity 也不能无条件命中，否则下游按下标取文本会越界。
     if texts.is_empty() {
+        return (PageKind::Unknown, false);
+    }
+    // 失败/待支付 → 不记；退款（且不是成功页）→ 不记。
+    if super::common::has_payment_failed(texts)
+        || (super::common::is_refund_marker(texts) && !super::common::has_payment_success(texts))
+    {
         return (PageKind::Unknown, false);
     }
     if is_lqt_save_input(activity, texts) || is_lqt_save_finish(activity) {
@@ -163,6 +203,9 @@ pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
     }
     if is_receive_page(texts) {
         return (PageKind::ReceiveSuccess, true);
+    }
+    if let Some(kind) = activity_kind(activity, texts) {
+        return (kind, true);
     }
     if is_bill_page(activity, texts) {
         if texts.iter().any(|t| t.contains("的红包")) {
@@ -199,6 +242,19 @@ pub fn find_account(texts: &[String]) -> Option<String> {
         // 2) index("支付方式")+1
         if let Some(i) = texts.iter().position(|t| t == "支付方式") {
             return texts.get(i + 1).map(|n| n.replace(' ', ""));
+        }
+        // 2b) WebView 合并节点："支付方式 零钱" / "支付方式：零钱" / "支付方式，零钱"
+        for t in texts {
+            for key in ["支付方式", "付款方式", "支付工具", "资金渠道"] {
+                if let Some(rest) = t.strip_prefix(key) {
+                    let v = rest
+                        .trim_start_matches([':', '：', ' ', '，'])
+                        .replace(' ', "");
+                    if !v.is_empty() && v != "更改" {
+                        return Some(v);
+                    }
+                }
+            }
         }
         // 3) "优先使用此支付方式付款"-1
         if let Some(i) = texts.iter().position(|t| t == "优先使用此支付方式付款") {
@@ -316,6 +372,62 @@ mod tests {
     }
 
     #[test]
+    fn wallet_page_is_not_expense() {
+        let t = v(&["零钱", "¥1,234.56", "充值", "提现", "账单", "常见问题"]);
+        let (page, ok) = classify(
+            "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
+            &t,
+        );
+        assert_eq!(page, PageKind::Unknown);
+        assert!(!ok);
+    }
+
+    #[test]
+    fn remittance_is_transfer() {
+        let t = v(&[
+            "转账详情",
+            "¥100.00",
+            "当前状态",
+            "交易成功",
+            "交易单号",
+            "4200001234567890",
+        ]);
+        let (page, ok) = classify("com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI", &t);
+        assert_eq!(page, PageKind::TransferSuccess);
+        assert!(ok);
+        assert_eq!(find_amount(&t), Some((1, "100.00".to_string())));
+    }
+
+    #[test]
+    fn lucky_money_receive_is_income() {
+        let t = v(&["¥8.88", "已存入零钱"]);
+        let (page, ok) = classify(
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
+            &t,
+        );
+        assert_eq!(page, PageKind::ReceiveSuccess);
+        assert!(ok);
+    }
+
+    #[test]
+    fn webview_bill_list_is_not_pay_success() {
+        let t = v(&[
+            "账单",
+            "全部账单",
+            "交易单号",
+            "4200001234567890",
+            "支付方式",
+            "零钱",
+            "商户",
+            "某某商店",
+            "-23.45",
+        ]);
+        let (page, ok) = classify("com.tencent.mm.ui.MMWebViewUI", &t);
+        assert_ne!(page, PageKind::PaySuccess);
+        assert!(!ok, "账单列表不能在未识别交易前被当成支付成功");
+    }
+
+    #[test]
     fn cash_out() {
         let t = v(&["零钱提现", "到账成功", "¥100.00"]);
         let (page, _) = classify("x", &t);
@@ -326,6 +438,8 @@ mod tests {
     fn pay_method_extraction() {
         assert_eq!(find_account(&v(&["付款方式，零钱已选择"])).unwrap(), "零钱");
         assert_eq!(find_account(&v(&["支付方式", "银行卡"])).unwrap(), "银行卡");
+        assert_eq!(find_account(&v(&["支付方式 零钱"])).unwrap(), "零钱");
+        assert_eq!(find_account(&v(&["支付方式：零钱"])).unwrap(), "零钱");
         // 原实现取关键词上方节点（indexOf-1），关键词须不在首节点
         assert_eq!(
             find_account(&v(&["零钱+", "优先使用此支付方式付款"])).unwrap(),

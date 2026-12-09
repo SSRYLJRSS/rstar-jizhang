@@ -1,0 +1,13 @@
+# 抖音支付成功（月付）
+name: douyin_pay_yuefu
+channel: page
+package: com.ss.android.ugc.aweme
+activity: com.ss.android.ugc.aweme.other
+expect: expense
+amount: 6600
+account: 抖音月付
+text: 支付成功
+text: 抖音月付，确认收货后付款¥66.00
+text: 支付方式
+text: 抖音月付
+text: 完成

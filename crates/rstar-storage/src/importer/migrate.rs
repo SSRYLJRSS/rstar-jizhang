@@ -1471,6 +1471,9 @@ fn import_templates(
             Ok(t.get_f64_bits(slot)?
                 .map(|b| double_to_cents(f64::from_bits(b))))
         };
+        // TemplateEntity 只有一个金额字段 currencyAmount（pid8 → 槽7）；
+        // 它没有 DetailEntity 的 pid33 currencyAmount。旧实现照抄了明细的
+        // opt_i(32)，读的是不存在的 pid33，导致 currencyAmountCents 恒 null。
         let detail_json = format!(
             "{{\"detailType\":{},\"amountCents\":{},\"currencyAmountCents\":{},\"currencyId\":{},\
              \"remark\":\"{}\",\"itemTypeId\":{},\"accountId\":{},\"account2Id\":{},\"shopId\":{},\
@@ -1478,7 +1481,7 @@ fn import_templates(
              \"interestCents\":{},\"handlingFeeCents\":{},\"outIncludeHandlingFee\":{},\"preferentialCents\":{}}}",
             t.get_i32(4)?.unwrap_or(0),
             opt_i(7)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
-            opt_i(32)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
+            opt_i(7)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
             t.get_i32(6)?.unwrap_or(0),
             json_escape(&t.get_string(10)?.unwrap_or_default()),
             t.get_i64(13)?.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
@@ -2413,6 +2416,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!((ra2, cycle2, inst2), (Some(2), Some(123), Some(3)));
+    }
+
+    #[test]
+    fn import_templates_reads_currency_amount_from_pid8() {
+        let conn = fresh_db();
+        let mut dump = base_dump();
+        // TemplateEntity 只有 pid8 currencyAmount（槽7），没有 DetailEntity 的 pid33。
+        dump.records.push(raw(
+            ent::TEMPLATE,
+            50,
+            ValueBuilder::new()
+                .string(3, "早午餐")
+                .i32(5, 0) // pid5 detailType
+                .i32(7, 0) // pid7 currency
+                .f64(8, 12.34) // pid8 currencyAmount
+                .i64(21, 1) // pid21 bookId
+                .build(),
+        ));
+        run(&conn, &dump).unwrap();
+        let json: String = conn
+            .query_row("SELECT detail_json FROM templates WHERE id = 50", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(json.contains("\"amountCents\":1234"), "{json}");
+        assert!(
+            json.contains("\"currencyAmountCents\":1234"),
+            "pid8 currencyAmount 应写入 currencyAmountCents：{json}"
+        );
     }
 
     #[test]
