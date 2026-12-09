@@ -7,6 +7,7 @@
 | [`../AGENTS.md`](../AGENTS.md) | 维护约定、红线、必跑检查、编码规范、架构地图 | **每次开工前** |
 | [`../GOALS.md`](../GOALS.md) | 产品目标、当前状态、已知限制、路线图 | 判断"该不该做/做到哪" |
 | [`maintenance/pitfalls.md`](maintenance/pitfalls.md) | 环境、构建、jniLibs 同步、装机 adb、故障速查 | 构建/装机/排障时 |
+| [`maintenance/agent-workflow.md`](maintenance/agent-workflow.md) | 代理分工、派活与交接格式 | 派活或评审时 |
 | [`core-port-v2/README.md`](core-port-v2/README.md) | 小星 v4.0.8 → R星核心移植最终版：范围、依赖、决策门和分卡 | **派移植任务从这里进；每次只读一张卡** |
 | [`maintenance/repair-plan-2026-11-30/00-master.md`](maintenance/repair-plan-2026-11-30/00-master.md) | RP 缺陷血缘与验收；先核当前代码 | 修复或复验既有缺陷时 |
 | [`ui-migration-v5/README.md`](ui-migration-v5/README.md) | v5.2 视觉与页面验收 | 改 Flutter 页面时按卡取用 |
@@ -18,6 +19,8 @@
 | [`archive/workpackages/`](archive/workpackages/) | 已完成工作包原文 | 考古/查实现依据 |
 | [`history/CHANGELOG.md`](history/CHANGELOG.md) | 开发期完整记录（只追加） | 查"当时为什么这么改" |
 | [`evidence/`](evidence/) | 装机截图证据（历史） | 对照视觉回归时 |
+
+历史文档里的「AGENTS §N」指当时版本的章节号；现行约束以根目录 [`AGENTS.md`](../AGENTS.md) 为准。
 
 ## 本目录的维护规则
 

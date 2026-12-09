@@ -1,32 +1,9 @@
 # Contributing
 
-感谢关注 R星记账。当前仓库以单人/小团队内部开发为主，提交前请先确认改动范围。
+感谢关注 R星记账。仓库以内部维护为主；规则本体在 [AGENTS.md](AGENTS.md)，这里只给外部贡献者三条。
 
-## 基本约定
+- 一次只解决一个功能或缺陷，不顺手重构无关文件。
+- 金额一律 `i64` 分、时间一律 `i64` UTC 毫秒；不提交真实账单、原始截图、原库、附件、个人路径或令牌，测试只用合成数据。
+- 改公共边界（bridge 签名/DTO、schema、CSV 列、备份格式、包名）或要加依赖：先开 ADR，等维护者确认。
 
-- 一次只解决一个功能或缺陷，避免顺手重构无关文件。
-- 保持现有 schema、表名、DTO、bridge 公共函数与备份格式兼容；需要变更时先写 ADR。
-- 金额一律使用 `i64` 分，时间一律使用 `i64` UTC 毫秒。
-- 新页面优先复用 `app/lib/src/design` 的组件与 token，不硬编码颜色/间距。
-- 测试只使用合成数据，不提交真实账单、截图、原库、附件、个人路径或令牌。
-
-## 提交前门禁
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-
-cd app
-dart format --output=none --set-exit-if-changed lib test
-flutter analyze
-flutter test
-```
-
-修改 bridge 后还需重新生成 FRB 绑定、构建双 ABI 并更新 `jniLibs`。
-
-## 提交
-
-- 提交信息使用 `type(scope): summary`，例如 `fix(RP-34): ...`。
-- 不提交 APK/AAB、数据库、签名文件、本机路径或任何真实凭据。
-- 对外分发与 release 需要维护者明确同意。
+提交前跑 `bash scripts/gate.sh`（没有就用 [AGENTS.md](AGENTS.md) §5 的命令）。提交信息用 `type(scope): summary`。对外分发与 release 需要维护者明确同意。
