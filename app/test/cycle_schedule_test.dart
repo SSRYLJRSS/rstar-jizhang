@@ -171,27 +171,28 @@ void main() {
     // 2026-11-06 是周五；周日晚补跑（首页/周期页共用同一展开函数）。
     final friday = DateTime(2026, 11, 6, 8);
     final sunday = DateTime(2026, 11, 8, 20);
-    List<int> plan(int nextMs, {int added = 0, Map<String, bool> holidays = const {}}) =>
-        planCycleOccurrences(
-          nextMs: nextMs,
-          startMs: friday.millisecondsSinceEpoch,
-          endMs: 0,
-          endMode: 2,
-          addCount: added,
-          executeCount: 3,
-          period: kCyclePeriodDay,
-          num: 0,
-          now: sunday,
-          workday: kCycleWorkdayLegal,
-          holidays: holidays,
-        );
+    List<int> plan(
+      int nextMs, {
+      int added = 0,
+      Map<String, bool> holidays = const {},
+    }) => planCycleOccurrences(
+      nextMs: nextMs,
+      startMs: friday.millisecondsSinceEpoch,
+      endMs: 0,
+      endMode: 2,
+      addCount: added,
+      executeCount: 3,
+      period: kCyclePeriodDay,
+      num: 0,
+      now: sunday,
+      workday: kCycleWorkdayLegal,
+      holidays: holidays,
+    );
 
     final first = plan(friday.millisecondsSinceEpoch);
-    expect(
-      first,
-      <int>[friday.millisecondsSinceEpoch],
-      reason: '周六/周日不是法定工作日，只补周五那一笔',
-    );
+    expect(first, <int>[
+      friday.millisecondsSinceEpoch,
+    ], reason: '周六/周日不是法定工作日，只补周五那一笔');
     final next = nextAfterLastOccurrence(
       first.last,
       kCyclePeriodDay,

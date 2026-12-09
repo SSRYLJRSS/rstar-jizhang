@@ -964,8 +964,7 @@ void main() {
         supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         routes: <String, WidgetBuilder>{
-          '/categories': (_) =>
-              const Scaffold(body: Text('categories-page')),
+          '/categories': (_) => const Scaffold(body: Text('categories-page')),
         },
         home: CreatePage(dataSource: _EmptyCategorySource()),
       ),

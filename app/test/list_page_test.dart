@@ -761,8 +761,7 @@ void main() {
                 ]),
               ],
             ),
-        loadGroups: (bookId, detailType) async =>
-            const <CategoryGroupDto>[],
+        loadGroups: (bookId, detailType) async => const <CategoryGroupDto>[],
         loadCategories: (groupId) async => const <CategoryDto>[],
         updateBatch: (input) async => calls.add(input),
       ),
@@ -778,7 +777,10 @@ void main() {
     await tester.tap(find.text('Change category'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Transfers and loans must be edited one by one'), findsOneWidget);
+    expect(
+      find.text('Transfers and loans must be edited one by one'),
+      findsOneWidget,
+    );
     expect(find.byType(AlertDialog), findsNothing);
     expect(calls, isEmpty);
   });

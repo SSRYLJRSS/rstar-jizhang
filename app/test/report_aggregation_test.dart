@@ -336,12 +336,7 @@ void main() {
           countsInRegularStats: false,
         ),
         // 不计入收支
-        detail(
-          id: 4,
-          amountCents: 600,
-          groupId: 1,
-          includeInBudget: false,
-        ),
+        detail(id: 4, amountCents: 600, groupId: 1, includeInBudget: false),
       ];
       expect(expenseTotal(rows), 7000);
       final group = aggregateBreakdown(

@@ -426,7 +426,8 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         notificationListenerEnabled:
             _notificationListenerOverride ?? data.notificationListenerEnabled,
         notificationListenerConnected:
-            _notificationConnectedOverride ?? data.notificationListenerConnected,
+            _notificationConnectedOverride ??
+            data.notificationListenerConnected,
         enabled: _enabledOverride ?? settings.enabled,
         draftMode: _draftModeOverride ?? settings.draftMode,
         notify: _notifyOverride ?? settings.notify,

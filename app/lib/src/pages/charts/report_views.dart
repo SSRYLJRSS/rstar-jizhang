@@ -54,9 +54,7 @@ Future<List<ReportView>> loadReportViews() async {
   try {
     final decoded = jsonDecode(raw);
     if (decoded is! List) return const <ReportView>[];
-    return <ReportView>[
-      for (final item in decoded) ?ReportView.fromJson(item),
-    ];
+    return <ReportView>[for (final item in decoded) ?ReportView.fromJson(item)];
   } catch (_) {
     return const <ReportView>[];
   }

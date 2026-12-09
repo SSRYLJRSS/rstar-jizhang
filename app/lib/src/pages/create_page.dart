@@ -1809,18 +1809,16 @@ class _CreatePageState extends State<CreatePage> {
       detailTypes: const <int>[0, 1, 3],
       loadTree: (bookId, type) =>
           listCategoryTree(bookId: bookId, storageType: type),
-      addGroup: (bookId, type, name) async =>
-          (await insertGroup(
-            bookId: bookId,
-            detailType: type,
-            name: name,
-          )).toInt(),
-      addCategory: (bookId, groupId, name) async =>
-          (await insertCategory(
-            bookId: bookId,
-            groupId: groupId,
-            name: name,
-          )).toInt(),
+      addGroup: (bookId, type, name) async => (await insertGroup(
+        bookId: bookId,
+        detailType: type,
+        name: name,
+      )).toInt(),
+      addCategory: (bookId, groupId, name) async => (await insertCategory(
+        bookId: bookId,
+        groupId: groupId,
+        name: name,
+      )).toInt(),
     );
   }
 

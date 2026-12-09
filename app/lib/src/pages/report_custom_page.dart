@@ -96,7 +96,9 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
   }
 
   Future<void> _deleteView(ReportView view) async {
-    final next = _views.where((v) => v.name != view.name).toList(growable: false);
+    final next = _views
+        .where((v) => v.name != view.name)
+        .toList(growable: false);
     await saveReportViews(next);
     if (mounted) setState(() => _views = next);
   }

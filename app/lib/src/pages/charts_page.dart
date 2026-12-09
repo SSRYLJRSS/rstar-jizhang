@@ -340,7 +340,10 @@ class ChartsPageState extends State<ChartsPage> {
                       : s.reportPresetPersonal,
                 ),
                 trailing: p == _preset
-                    ? Icon(Icons.check, color: Theme.of(ctx).colorScheme.primary)
+                    ? Icon(
+                        Icons.check,
+                        color: Theme.of(ctx).colorScheme.primary,
+                      )
                     : null,
                 selected: p == _preset,
                 onTap: () => Navigator.of(ctx).pop(p),
@@ -847,7 +850,10 @@ class ChartsPageState extends State<ChartsPage> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(s.tabReport, style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  s.tabReport,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
                 Text(
                   ' · ${presetLabel(s)}',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -884,12 +890,7 @@ class ChartsPageState extends State<ChartsPage> {
       return const Center(child: CircularProgressIndicator());
     }
     final periodBar = Padding(
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s8,
-        Tokens.s4,
-        Tokens.s8,
-        0,
-      ),
+      padding: const EdgeInsets.fromLTRB(Tokens.s8, Tokens.s4, Tokens.s8, 0),
       child: ReportPeriodBar(
         title: _titleOf(_window!, s),
         prevTooltip: s.prevPeriod,
@@ -1025,7 +1026,11 @@ class ChartsPageState extends State<ChartsPage> {
           Row(
             children: <Widget>[
               Expanded(
-                child: _merchantMetric(s.merchantSales, m.sales, MoneyKind.income),
+                child: _merchantMetric(
+                  s.merchantSales,
+                  m.sales,
+                  MoneyKind.income,
+                ),
               ),
               const SizedBox(width: Tokens.s12),
               Expanded(
@@ -1050,9 +1055,7 @@ class ChartsPageState extends State<ChartsPage> {
               Expanded(
                 child: _merchantText(
                   s.merchantRefundRate,
-                  m.sales == 0
-                      ? '—'
-                      : '${(m.refunds * 1000 ~/ m.sales) / 10}%',
+                  m.sales == 0 ? '—' : '${(m.refunds * 1000 ~/ m.sales) / 10}%',
                 ),
               ),
             ],
@@ -1060,7 +1063,10 @@ class ChartsPageState extends State<ChartsPage> {
           const SizedBox(height: Tokens.s8),
           Text(
             '${s.merchantNet}：${formatCents(m.net)}',
-            style: TextStyle(fontSize: Tokens.fontCaption, color: scheme.onSurfaceVariant),
+            style: TextStyle(
+              fontSize: Tokens.fontCaption,
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -1115,7 +1121,10 @@ class ChartsPageState extends State<ChartsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text(s.merchantIncomeRank, style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            s.merchantIncomeRank,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: Tokens.s12),
           if (rows.isEmpty)
             Text(

@@ -52,9 +52,7 @@ class _ReminderPageState extends State<ReminderPage> {
       final enabled = await PlatformChannel.dailyReminderEnabled();
       final repay = await getConfig(key: kRemindRepayKey) == '1';
       final expiry = await getConfig(key: kRemindExpiryKey) == '1';
-      final repayHour = int.tryParse(
-        await getConfig(key: kRemindRepayHourKey),
-      );
+      final repayHour = int.tryParse(await getConfig(key: kRemindRepayHourKey));
       final repayMinute = int.tryParse(
         await getConfig(key: kRemindRepayMinuteKey),
       );
@@ -326,8 +324,8 @@ class _ReminderPageState extends State<ReminderPage> {
                               child: TextButton(
                                 onPressed: () async {
                                   await PlatformChannel.openExactAlarmSettings();
-                                  final ok = await PlatformChannel
-                                      .canScheduleExactAlarms();
+                                  final ok =
+                                      await PlatformChannel.canScheduleExactAlarms();
                                   if (mounted) setState(() => _exactOk = ok);
                                 },
                                 child: Text(s.reminderExactAction),
