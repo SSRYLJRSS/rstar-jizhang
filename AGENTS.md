@@ -39,7 +39,8 @@ bridge 签名/DTO、schema、CSV 列、备份格式、包名、JNI 符号。改�
 
 ## 生成物与注释
 
-- 禁手改：`app/lib/src/rust/api.dart`、`frb_generated.*`、`jniLibs/*/librstar_bridge.so`、merged manifest。改 bridge 或其依赖后必须重生成并刷新 jniLibs，步骤与 R8 的 `NoSuchMethodError` 坑见 `docs/maintenance/pitfalls.md`。
+- 禁手改：`app/lib/src/rust/api.dart`、`frb_generated.*`、`jniLibs/*/librstar_bridge.so`、merged manifest。改 bridge 或其依赖后必须重生成并刷新 jniLibs，步骤见 `docs/maintenance/pitfalls.md`。
+- release 当前**未开启** R8：`app/android/app/build.gradle.kts` 的 release 块没有 `isMinifyEnabled`，`proguard-rules.pro` 只是保留的待启用配置，不参与构建。开启前必须先在真机验证 JNI 按名回调（`showPanel`/`notifyAdded`），否则会 `NoSuchMethodError` 杀进程。
 - 注释只写「为什么」：不写易失的当前状态、数字、进度，不引用章节号（用主题名代指）；不断言字段不存在、功能未接入、计数行数列数或某条件不生效（当轮已核对除外）。注释与代码矛盾即违规；改行为时同步修正同文件注释与相关 ADR。公开 Rust 项写 doc comment。
 
 ## 完成

@@ -38,5 +38,6 @@ app/android/local.properties
 /app/build/
 /app/android/build/
 /app/android/.gradle/
+/app/android/.kotlin/
 /app/.dart_tool/
 /app/*.iml
