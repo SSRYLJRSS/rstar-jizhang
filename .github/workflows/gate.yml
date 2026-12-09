@@ -13,6 +13,10 @@ jobs:
   # base 还没有 gate.sh 时（引导期）退回本分支脚本，并在日志里说明。
   gate:
     runs-on: ubuntu-latest
+    env:
+      # runner 在境外：覆盖 gate.sh 里的国内镜像默认值，否则 pub/flutter 下载会超时。
+      PUB_HOSTED_URL: https://pub.dev
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +44,9 @@ jobs:
   # 生成物必须与源一致：手改 api.dart / frb_generated.* 或改源忘再生成都会红。
   generated:
     runs-on: ubuntu-latest
+    env:
+      PUB_HOSTED_URL: https://pub.dev
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,6 +57,10 @@ jobs:
           cache: true
       - name: Install flutter_rust_bridge_codegen 2.13.0
         run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      # 干净 checkout 里没有 app/.dart_tool；codegen 要读 Dart 依赖。
+      - name: Flutter pub get
+        working-directory: app
+        run: flutter pub get
       - name: Regenerate bindings
         run: flutter_rust_bridge_codegen generate
       - name: Reject stale or hand-edited generated code
