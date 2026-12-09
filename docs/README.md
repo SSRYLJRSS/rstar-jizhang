@@ -20,7 +20,7 @@
 | [`history/CHANGELOG.md`](history/CHANGELOG.md) | 开发期完整记录（只追加） | 查"当时为什么这么改" |
 | [`evidence/`](evidence/) | 装机截图证据（历史） | 对照视觉回归时 |
 
-历史文档里的「AGENTS §N」指当时版本的章节号；现行约束以根目录 [`AGENTS.md`](../AGENTS.md) 为准。
+历史文档与归档工作包里的 `AGENTS §N` 是各历史版本残留，不保证对应现行章节，按主题名理解；现行约束以根目录 [`AGENTS.md`](../AGENTS.md) 为准。
 
 ## 本目录的维护规则
 
