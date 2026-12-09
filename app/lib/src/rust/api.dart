@@ -1271,6 +1271,9 @@ Future<void> autoDiscardDraft({required PlatformInt64 draftId}) =>
     RustLib.instance.api.crateApiAutoDiscardDraft(draftId: draftId);
 
 /// 悬浮窗数据（JSON 字符串；JNI 层转 jstring，Java 只渲染）。
+///
+/// 预览接口固定中文：真实面板由 JNI 调 `panel_json(..., lang)` 跟随系统语言，
+/// 这里只用于开发预览，不参与线上文案。
 Future<String> autoPanelJson({required PlatformInt64 draftId}) =>
     RustLib.instance.api.crateApiAutoPanelJson(draftId: draftId);
 
