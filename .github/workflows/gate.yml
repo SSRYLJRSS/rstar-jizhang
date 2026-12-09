@@ -21,9 +21,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # rust-toolchain.toml 钉住 1.98.1；rustup show 会按文件自动安装并选用。
+      - name: Install pinned toolchain
+        run: |
+          rustup show
+          rustc --version
+          cargo clippy --version
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.1
@@ -49,7 +52,12 @@ jobs:
       FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml 钉住 1.98.1；rustup show 会按文件自动安装并选用。
+      - name: Install pinned toolchain
+        run: |
+          rustup show
+          rustc --version
+          cargo clippy --version
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.1
