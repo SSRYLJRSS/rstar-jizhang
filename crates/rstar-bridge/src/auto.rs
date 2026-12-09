@@ -1,4 +1,4 @@
-//! 自动记账服务接线（WP-14 自 `rstar-android/src/auto.rs` 迁入）。
+//! 自动记账服务接线（WP-14 迁入）。
 //!
 //! 本模块是纯逻辑层：不依赖 JNI，可在宿主端编译并单测。
 //! JNI 侧（[`crate::auto_jni`]，仅安卓目标编译）在无障碍服务回调线程调用本模块，
@@ -10,8 +10,7 @@
 //! ④ 金额窗口去重 [`dup_in_window`]：语义保留在单测里；与 ③/订单号去重叠加会吞掉
 //!    同额的真实第二笔，生产链路只用 ③ 与订单号/导入行键。
 //!
-//! 本模块与旧 egui 线不再逐函数对应：旧 `rstar-android/src/auto.rs` 属遗留线，
-//! 按工作包红线保持原样不动。
+//! 本模块与旧 egui 线的同名实现不再逐函数对应；旧实现已随 ADR-0064 移除。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -439,7 +438,7 @@ pub enum StoreResult {
     Drafted { draft_id: i64 },
 }
 
-/// 分金额文本（与旧 `rstar-android/src/amount.rs::format_cents` 输出逐字一致）。
+/// 分金额文本（与旧 UI 的 format_cents 输出逐字一致）。
 fn format_cents(cents: i64) -> String {
     let neg = cents < 0;
     let abs = cents.unsigned_abs();

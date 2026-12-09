@@ -17,4 +17,4 @@
 | 界面语言跟随系统 | `MaterialApp.locale` 写死 `zh`，英文表闲置 | P2 |
 | 自动记账真机验收 | 真实支付链路 + API 33+ 通知权限 | P1（需用户配合） |
 | P2 生态 | 桌面小组件、URL Scheme、应用锁、日历视图、账单图片、分期 | P2 |
-| 旧 egui 线清理 | 删除 `crates/rstar-android`、`java/`、`assets-android/`、`xtask dist`，统一发布链路 | P3（需用户确认） |
+| 旧 egui 线清理 | 删除 `crates/rstar-android`、`java/`、`assets-android/`、`xtask dist`，统一发布链路 | ✅ 已完成（ADR-0064） |

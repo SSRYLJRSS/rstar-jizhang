@@ -1,16 +1,16 @@
-//! xtask — 构建流水线：ndk 交叉编译 → aapt2 → javac/d8 → 打包 → zipalign → apksigner。
+//! xtask — 维护工具：ObjectBox 导入、LMDB 探针、设备日志。
 //!
 //! 用法：
-//!   cargo run -p xtask -- dist      # 构建出 APK（dist/rstar-rs.apk）
-//!   cargo run -p xtask -- install   # dist + adb install 到当前连接的设备
 //!   cargo run -p xtask -- logcat    # 过滤查看设备日志
 //!   cargo run -p xtask -- import --src <data.mdb 副本目录> --out <sqlite 路径>
 //!                                   # ObjectBox → WP-01 schema 全量导入（WP-02），
 //!                                   # 输出脱敏汇总（仅计数/合计，不含账单内容）
+//!   cargo run -p xtask -- probe-db <data.mdb 副本目录>
+//!                                   # 遍历默认 DBI，按实体计数（输出不含账单内容）
 //! 环境变量（有默认值，一般不用手动设置）：
-//!   ANDROID_HOME / NDK_HOME / JAVA_HOME
+//!   ANDROID_HOME（定位 adb）
 //!
-//! 安全红线（AGENTS.md §1）：本命令对 `--src` 只做**文件级读取复制**，绝不以
+//! 安全红线（AGENTS.md §7）：本命令对 `--src` 只做**文件级读取复制**，绝不以
 //! LMDB 方式打开原库（只读打开也可能写 lock.mdb 读槽）；先复制到 build/ 下
 //! 的临时目录并校验字节数一致，再对副本做全部操作。输出报告脱敏。
 
@@ -23,14 +23,6 @@ fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let result: Result<()> = match cmd {
-        "dist" => {
-            dist()?;
-            Ok(())
-        }
-        "install" => {
-            let apk = dist()?;
-            adb(&["install", "-r", apk.to_string_lossy().as_ref()])
-        }
         "logcat" => adb(&["logcat", "-v", "brief", "-T", "1"]),
         "import" => {
             use clap::Parser as _;
@@ -66,7 +58,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => {
-            println!("rstar-rs xtask\n\n命令: dist | install | logcat | import --src <副本目录> --out <sqlite 路径>");
+            println!("rstar-rs xtask\n\n命令: import --src <副本目录> --out <sqlite 路径> | probe-db <副本目录> | logcat");
             Ok(())
         }
     };
@@ -365,67 +357,6 @@ fn sdk() -> PathBuf {
     PathBuf::from(home).join("AppData/Local/Android/Sdk")
 }
 
-fn ndk() -> Result<PathBuf> {
-    if let Ok(p) = env::var("NDK_HOME") {
-        return Ok(PathBuf::from(p));
-    }
-    let base = sdk().join("ndk");
-    // 取版本号最高的 NDK
-    let mut best: Option<(String, PathBuf)> = None;
-    if let Ok(rd) = std::fs::read_dir(&base) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            best = match &best {
-                Some((bn, _)) if *bn >= name => best,
-                _ => Some((name, e.path())),
-            };
-        }
-    }
-    best.map(|(_, p)| p)
-        .with_context(|| format!("未找到 NDK：{base:?}"))
-}
-
-fn java() -> PathBuf {
-    if let Ok(p) = env::var("JAVA_HOME") {
-        return PathBuf::from(p);
-    }
-    let home = env::var("USERPROFILE")
-        .or_else(|_| env::var("HOME"))
-        .unwrap_or_default();
-    PathBuf::from(home).join("Tools/jdk-21")
-}
-
-fn build_tools() -> Result<PathBuf> {
-    let base = sdk().join("build-tools");
-    let mut best: Option<(u32, PathBuf)> = None;
-    for e in std::fs::read_dir(&base)?.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let v: u32 = name
-            .split('.')
-            .next()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        if e.path().join("aapt2.exe").exists()
-            && best.as_ref().map(|(bv, _)| v > *bv).unwrap_or(true)
-        {
-            best = Some((v, e.path()));
-        }
-    }
-    best.map(|(_, p)| p)
-        .with_context(|| format!("未找到含 aapt2 的 build-tools：{base:?}"))
-}
-
-fn android_jar() -> Result<PathBuf> {
-    let p = sdk().join("platforms");
-    for cand in ["android-34", "android-37.0"] {
-        let j = p.join(cand).join("android.jar");
-        if j.exists() {
-            return Ok(j);
-        }
-    }
-    bail!("未找到 android.jar（android-34/android-37.0）")
-}
-
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -442,197 +373,6 @@ fn run(desc: &str, mut cmd: Command) -> Result<()> {
         bail!("{desc} 失败：exit={status}");
     }
     Ok(())
-}
-
-fn windows_bat(bat: &Path) -> Command {
-    let mut c = Command::new("cmd");
-    c.arg("/C").arg(bat);
-    c
-}
-
-// ---------- 构建流水线 ----------
-
-fn dist() -> Result<PathBuf> {
-    let root = root();
-    let bt = build_tools()?;
-    let jar = android_jar()?;
-    let build = root.join("build");
-    std::fs::create_dir_all(&build)?;
-
-    // 1) cargo-ndk 交叉编译两个 ABI（release）
-    let mut cargo = Command::new("cargo");
-    cargo
-        .current_dir(&root)
-        .args([
-            "ndk",
-            "-t",
-            "arm64-v8a",
-            "-t",
-            "x86_64",
-            "build",
-            "-p",
-            "rstar-android",
-            "--release",
-        ])
-        .env("NDK_HOME", ndk()?)
-        .env("ANDROID_HOME", sdk());
-    run("cargo ndk build (arm64-v8a + x86_64, release)", cargo)?;
-
-    let so_arm = root.join("target/aarch64-linux-android/release/librstar_android.so");
-    let so_x86 = root.join("target/x86_64-linux-android/release/librstar_android.so");
-    anyhow::ensure!(so_arm.exists() && so_x86.exists(), "交叉编译产物缺失");
-
-    // 2) aapt2 compile 资源
-    let mut aapt2 = Command::new(bt.join("aapt2.exe"));
-    aapt2
-        .current_dir(&root)
-        .args(["compile", "--dir", "assets-android/res", "-o"])
-        .arg(build.join("res.zip"));
-    run("aapt2 compile (res/xml/auto_service_config.xml)", aapt2)?;
-
-    // 3) javac 编译 Java 桩
-    let classes = build.join("classes");
-    std::fs::create_dir_all(&classes)?;
-    let mut javac = Command::new(java().join("bin/javac.exe"));
-    javac
-        .current_dir(&root)
-        .arg("-encoding")
-        .arg("UTF-8")
-        .arg("-source")
-        .arg("11")
-        .arg("-target")
-        .arg("11")
-        .arg("-classpath")
-        .arg(&jar)
-        .arg("-d")
-        .arg(&classes);
-    for f in collect_files(&root.join("java"), "java") {
-        javac.arg(f);
-    }
-    run("javac (RstarAccessibilityService)", javac)?;
-
-    // 4) d8 生成 classes.dex
-    let dex_dir = build.join("dex");
-    std::fs::create_dir_all(&dex_dir)?;
-    let mut d8 = windows_bat(&bt.join("d8.bat"));
-    d8.current_dir(&root)
-        .arg("--release")
-        .arg("--min-api")
-        .arg("24")
-        .arg("--lib")
-        .arg(&jar)
-        .arg("--output")
-        .arg(&dex_dir);
-    for f in collect_files(&classes, "class") {
-        d8.arg(f);
-    }
-    d8.env("PATH", java().join("bin").to_string_lossy().as_ref());
-    run("d8 → classes.dex", d8)?;
-    let classes_dex = dex_dir.join("classes.dex");
-    anyhow::ensure!(classes_dex.exists(), "d8 未产出 classes.dex");
-
-    // 5) aapt2 link 生成 base APK
-    let unsigned = build.join("rstar-unsigned.apk");
-    let mut link = Command::new(bt.join("aapt2.exe"));
-    link.current_dir(&root)
-        .arg("link")
-        .arg("-o")
-        .arg(&unsigned)
-        .arg("-I")
-        .arg(&jar)
-        .arg("--manifest")
-        .arg(root.join("java/AndroidManifest.xml"))
-        .arg("--min-sdk-version")
-        .arg("24")
-        .arg("--target-sdk-version")
-        .arg("34")
-        .arg("-A")
-        .arg(root.join("assets-android/assets"))
-        .arg(build.join("res.zip"));
-    run("aapt2 link → base.apk", link)?;
-
-    // 6) 追加 classes.dex 与 .so（STORED，不压缩；extractNativeLibs=false 的前提）
-    let unaligned = build.join("rstar-unaligned.apk");
-    pack(
-        &unsigned,
-        &unaligned,
-        &[
-            ("classes.dex", &classes_dex),
-            ("lib/arm64-v8a/librstar_android.so", &so_arm),
-            ("lib/x86_64/librstar_android.so", &so_x86),
-        ],
-    )?;
-
-    // 7) zipalign
-    let aligned = build.join("rstar-aligned.apk");
-    let mut za = Command::new(bt.join("zipalign.exe"));
-    za.current_dir(&root)
-        .arg("-f")
-        .arg("4")
-        .arg(&unaligned)
-        .arg(&aligned);
-    run("zipalign 4", za)?;
-
-    // 8) apksigner 签名（复用 dsh 的测试 keystore，只读）
-    let ks = root.parent().unwrap().join("apk/test.keystore");
-    anyhow::ensure!(ks.exists(), "测试 keystore 不存在：{ks:?}");
-    let dist_dir = root.join("dist");
-    std::fs::create_dir_all(&dist_dir)?;
-    let out = dist_dir.join("rstar-rs.apk");
-    let mut sign = windows_bat(&bt.join("apksigner.bat"));
-    sign.current_dir(&root)
-        .arg("sign")
-        .arg("--ks")
-        .arg(&ks)
-        .arg("--ks-pass")
-        .arg("pass:android")
-        .arg("--key-pass")
-        .arg("pass:android")
-        .arg("--out")
-        .arg(&out)
-        .arg(&aligned)
-        .env("PATH", java().join("bin").to_string_lossy().as_ref());
-    run("apksigner sign", sign)?;
-
-    println!("[OK] APK: {}", out.display());
-    Ok(out)
-}
-
-fn pack(src: &Path, dst: &Path, extra: &[(&str, &Path)]) -> Result<()> {
-    let f = std::fs::File::open(src)?;
-    let mut ar = zip::ZipArchive::new(f)?;
-    let out = std::fs::File::create(dst)?;
-    let mut w = zip::ZipWriter::new(out);
-    for i in 0..ar.len() {
-        let file = ar.by_index(i)?;
-        w.raw_copy_file(file)?;
-    }
-    let opts =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, path) in extra {
-        w.start_file(*name, opts)?; // SimpleFileOptions 实现 Copy，无需 clone
-        std::io::copy(&mut std::fs::File::open(path)?, &mut w)?;
-    }
-    w.finish()?;
-    Ok(())
-}
-
-fn collect_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        if let Ok(rd) = std::fs::read_dir(&d) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().map(|x| x == ext).unwrap_or(false) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
 }
 
 // ---------- adb ----------

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">小星记账RS</string>
-    <string name="auto_service_desc">小星记账RS自动记账（读取支付页面文本生成账单）</string>
-</resources>

@@ -622,7 +622,7 @@ fn photo_count_of(img_json: Option<&str>) -> i64 {
 
 /// 分 → 元文案（固定两位小数）：`12345` → `"123.45"`。
 ///
-/// 与 `rstar-android/src/amount.rs::format_cents` 同款整数字符串拼接（ADR-8：展示层无浮点）。
+/// 整数字符串拼接（ADR-8：展示层无浮点）。
 fn format_cents(cents: i64) -> String {
     let neg = cents < 0;
     let abs = cents.unsigned_abs();

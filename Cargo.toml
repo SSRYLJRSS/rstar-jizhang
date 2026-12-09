@@ -4,7 +4,6 @@ members = [
     "crates/rstar-core",
     "crates/rstar-storage",
     "crates/rstar-autoparse",
-    "crates/rstar-android",
     "crates/rstar-bridge",
     "crates/xtask",
 ]
@@ -38,7 +37,7 @@ zip = { version = "=7.4.0", default-features = false, features = ["aes-crypto", 
 sha2 = "0.10"
 
 [workspace.lints.rust]
-unsafe_code = "deny"                 # 例外：rstar-android 的 JNI 入口按模块 #[] 允许
+unsafe_code = "deny"                 # JNI 入口按模块 #[] 允许例外
 unused_must_use = "deny"
 
 [workspace.lints.clippy]

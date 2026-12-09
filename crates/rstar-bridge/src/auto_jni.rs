@@ -1,4 +1,4 @@
-//! Java 无障碍桩 → Rust 的 JNI 桥（WP-14 自 `rstar-android/src/jni_bridge.rs` 迁入）。
+//! Java 无障碍桩 → Rust 的 JNI 桥（WP-14 迁入）。
 //!
 //! Java 侧（`app/android/app/src/main/java/com/cxincx/rstar/RstarAccessibilityService.java`，
 //! 实例方法）调用 `nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts)`。
@@ -6,7 +6,7 @@
 //! （服务线程短连接，用完即关）→ 经 Java 桩 `notifyAdded` 发系统通知。
 //! JNI 失败一律兜底返回 false，不 panic。
 //!
-//! 迁移说明（逐函数对齐旧 `rstar-android/src/jni_bridge.rs`，业务逻辑零改动）：
+//! 迁移说明（逐函数对齐旧 JNI 桥实现，业务逻辑零改动）：
 //! - 符号名不变（`Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnEvent`），
 //!   仍由同一 Java 类调用；
 //! - 仅 `crate::auto::*` 指向本 crate 的 [`crate::auto`]；`rstar_core::i18n` 与

@@ -22,7 +22,6 @@ crates/
   rstar-storage/    SQLite schema/迁移、仓储、CSV/XLSX/图片导出、备份包
   rstar-bridge/     FRB 桥接 API（Dart 自动生成绑定）
   rstar-autoparse/  支付账单解析规则（可选）
-  rstar-android/    原生/Android 侧辅助代码
 app/                Flutter 应用（页面、设计系统、平台通道）
 docs/               ADR、页面规格、迁移记录与验收报告
 vendor/             本仓库锁定的 vendored crate 源码

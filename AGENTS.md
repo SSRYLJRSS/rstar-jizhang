@@ -21,7 +21,6 @@
 
 - `app/` 是 Flutter 发布入口；`app/android/app/src/main/` 是实际原生壳，只做系统胶水。原生 Java 服务保持精简（`RstarAccessibilityService.java` ≤200 行）。
 - 依赖方向：`rstar-bridge → rstar-storage / rstar-core / rstar-autoparse`；storage 与 autoparse 依赖 core；core 不做 IO。
-- `crates/rstar-android/`、`java/`、`assets-android/`、`xtask dist` 属旧 egui 线，不加产品功能。
 - 不换框架、不升级大版本、不引入 tokio、网络框架或第二套日志生态。
 
 ## 3. 公共边界与分级
@@ -35,7 +34,7 @@
 - 改 `crates/rstar-bridge`（或它依赖的 core/storage/autoparse）后三步缺一不可：codegen（严格 2.13.0）→ `cargo ndk` 双 ABI → 覆盖 `jniLibs`，再核符号与 16KB 页对齐。
 - release 跑 R8：JNI 按字符串回调的 Java 方法必须 keep（`proguard-rules.pro`），否则 `NoSuchMethodError` 杀掉无障碍进程。Manifest 相对名按 AGP namespace 展开，不是源码包名。
 - 中文注释解释原因，公开 Rust 项写 doc comment。注释不写易失的「当前状态/数字/进度」，不断言字段不存在、功能未接入、计数/行数/列数；改行为时同步修正同文件注释与相关 ADR。
-- 文案：Flutter 用户可见文案在 `app/lib/src/l10n.dart`；Android 侧在 `res/values{,-en}/strings.xml`；旧 egui 壳不再新增文案。
+- 文案：Flutter 用户可见文案在 `app/lib/src/l10n.dart`；Android 侧在 `res/values{,-en}/strings.xml`。
 
 ## 5. 完成 = gate 通过 + 证据
 
@@ -51,7 +50,7 @@ bash scripts/gate.sh        # 一条命令跑完 §5 全部门；失败会打印
 | Android / 发布 | 追加 Android 目标编译；release APK 装机，关键路径截图 + `adb shell sqlite3` 库内对账；签名与版本策略是分发门 |
 | 仅文档 | 相对链接与相互引用有效；事实、提案、已验收结果区分；不为文档重编 APK |
 
-- 不拿跳过项、debug 页面、旧数字、截图或 `xtask dist` 冒充通过。既有失败注明来自基线还是本卡，未跑写原因；不降门槛、不加 `#[ignore]`。
+- 不拿跳过项、debug 页面、旧数字或截图冒充通过。既有失败注明来自基线还是本卡，未跑写原因；不降门槛、不加 `#[ignore]`。
 - 截图与日志贴进 Orca item 或 PR 评论，不进仓库（`docs/evidence/` 是历史存档，不再新增）。
 
 ## 6. 并发与 git

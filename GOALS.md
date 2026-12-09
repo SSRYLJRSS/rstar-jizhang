@@ -54,9 +54,6 @@
 - 桌面小组件、通知提醒、URL Scheme、应用锁、日历视图、账单图片、分期。
 - 英文界面真正跟随系统语言。
 
-**P3（清理，需用户确认）**
-- 移除旧 egui 线（`crates/rstar-android`、`java/`、`assets-android/`、`xtask dist`），统一到 Flutter 发布链路。
-
 ## 6. 维护约定
 
 - 进度不再写进本文；用 `git log` 与 `docs/history/CHANGELOG.md`。
