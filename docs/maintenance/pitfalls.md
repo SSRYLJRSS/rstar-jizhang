@@ -63,13 +63,16 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 > 验证可看文件诊断 `rstar_diag.log` 的 `rules extra=N categories=M`，或
 > `llvm-nm -D ... | grep nativeRulesInfo`。
 
-> **2026-12-07 R8 坑**：release 会跑 R8 混淆/裁剪。Rust 通过 JNI 按**字符串**回调
-> Java 方法（`showPanel`、`notifyAdded`），这些方法必须用
-> `app/android/app/proguard-rules.pro` keep 住，否则 release 下报
-> `NoSuchMethodError: ...showPanel(J)V`，未捕获 `Error` 会直接杀掉无障碍服务进程。
-> 文件已在 `build.gradle.kts` 的 release 里通过 `proguardFile(...)` 挂上；
-> 新增任何“native 按名字找”的 Java 方法，都要同步加 keep 规则。
-> 校验：`build/app/outputs/mapping/release/seeds.txt` 中能看到该方法。
+> **2026-12-07 R8 坑（开启 minify 后才成立）**：当前 release 块**没有**
+> `isMinifyEnabled`，`git log -S'isMinifyEnabled'` 查不到任何历史，所以 R8 实际未跑；
+> `app/android/app/proguard-rules.pro` 只是通过 `proguardFile(...)` 备好的配置，
+> 当前不生效。**开启 `isMinifyEnabled` 之后** R8 才会混淆/裁剪：Rust 通过 JNI 按
+> **字符串**回调 Java 方法（`showPanel`、`notifyAdded`），这些方法必须用该文件 keep 住，
+> 否则 release 下报 `NoSuchMethodError: ...showPanel(J)V`，未捕获 `Error` 会直接杀掉
+> 无障碍服务进程。新增任何“native 按名字找”的 Java 方法，都要同步加 keep 规则。
+> 校验：`build/app/outputs/mapping/release/seeds.txt` 中能看到该方法，`usage.txt` 反查被裁项。
+> **开启 minify 是本仓库的一次行为变更，要有单独的 ADR 与真机验证（JNI 回调仍可用、
+> 无障碍服务不崩），不要顺手带上。**
 
 > **2026-12-08 manifest 相对名坑**：`<service android:name=".Foo">` 里的 `.` 按
 > **AGP namespace**（这里是 `com.cxincx.rstar_flutter`）展开，不是 Java 源码目录
