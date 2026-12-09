@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 文档门禁：相对 Markdown 链接必须能解析；AGENTS.md 里的仓库内路径必须存在。
+# 文档门禁：相对 Markdown 链接必须能解析；AGENTS.md 里的仓库内路径必须存在；
+# 指向 AGENTS.md 的章节主题名必须是它真实存在的 `##` 标题。
 # 裸文件名不查（它们在正文里通常是泛称），`../` 与 reference/ 属于只读外部区，跳过。
 set -uo pipefail
 
@@ -66,6 +67,22 @@ if [ -f AGENTS.md ]; then
       fi
     done
   done < <(grep -oP '`[^`]+`|\]\([^)]+\)' AGENTS.md 2>/dev/null || true)
+fi
+
+# 3) `AGENTS.md『章节名』`：章节名必须逐字命中 AGENTS.md 的 `## ` 标题。
+# 自测负例：把任一处有效主题名（如『数据与账务』）临时改成不存在的名字（如『账务』），
+# 本脚本必须 FAIL 并指出文件:行；改回后复绿。
+if [ -f AGENTS.md ]; then
+  sections=$(grep -oP '^## \K.*' AGENTS.md)
+  while IFS= read -r hit; do
+    loc=${hit%:*}
+    name=${hit##*『}
+    name=${name%』*}
+    if ! grep -Fxq "$name" <<<"$sections"; then
+      echo "${loc%:*}:${loc##*:} -> AGENTS.md『$name』（无此章节）" >>"$violations"
+    fi
+  # 扫描自身含判据字面量（注释与报错文本），不参与自检。
+  done < <(git grep -n -o -E 'AGENTS\.md(`|\)|\])?『[^』]+』' -- . ':(exclude)scripts/check-docs.sh' 2>/dev/null || true)
 fi
 
 if [ -s "$violations" ]; then

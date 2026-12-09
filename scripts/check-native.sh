@@ -67,6 +67,22 @@ else
   done
 fi
 
+# 无障碍服务是原生壳里保留的 Java 服务，行数只减不增。这是整文件不变量、
+# 与本次 diff 无关，故放在原生门而非只查新增行的 check-source。
+# 注意：GATE_SKIP_ANDROID=1 会连同本项一起跳过，只在写明理由时使用。
+java_service=app/android/app/src/main/java/com/cxincx/rstar/RstarAccessibilityService.java
+java_limit=209
+if [ -f "$java_service" ]; then
+  java_lines=$(wc -l <"$java_service")
+  if [ "$java_lines" -gt "$java_limit" ]; then
+    echo "FAIL: $java_service 有 $java_lines 行，超过上限 $java_limit（只减不增）"
+    fail=1
+  fi
+else
+  echo "FAIL: 缺少 $java_service"
+  fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-native: 通过"
 fi
