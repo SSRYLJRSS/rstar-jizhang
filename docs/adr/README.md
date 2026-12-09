@@ -15,13 +15,26 @@
 | [0015](ADR-0015-csvio-storage-log.md) | storage 引入 log 依赖 | 生效 |
 | [0016](ADR-0016-flutter-ui.md) | UI 迁移 Flutter + flutter_rust_bridge，Rust 后端零重写 | 生效（现行） |
 | [0017](ADR-0017-ui-language.md) | UI 语言与设计系统（M8 重做基线） | 生效 |
-| [0018](ADR-0018-schema-v2.md) | schema v2：标签颜色/商家地址/明细优惠·手续费·地址 | 提议（待实施） |
+| [0018](ADR-0018-schema-v2.md) | schema v2：标签颜色/商家地址/明细优惠·手续费·地址 | 已实施（由 ADR-0045/0047 的 v5/v6 落地） |
 | [0019](ADR-0019-backup-cloud.md) | 备份/恢复/阿里云盘同步架构 | 生效 |
 | [0020](ADR-0020-auto-overlay.md) | 自动记账确认悬浮窗用原生 View | 生效 |
 | [0021](ADR-0021-accessibility-filter.md) | 无障碍事件白名单 + 包级节流（修 ANR） | 生效 |
 | [0022](ADR-0022-rename-rstar.md) | 品牌改名 R星记账 / Rstar，保留旧数据只读兼容 | 生效 |
 | [0023](ADR-0023-alipan-builtin-client.md) | 阿里云盘凭据内置（终端用户零配置） | 生效 |
 | [0024](ADR-0024-overlay-category-picker.md) | 悬浮窗分类「更多 + 常用替换」 | 生效 |
+| [0025](ADR-0025-oauth-callback-binding.md) | 阿里云盘 OAuth 回调绑定与日志脱敏 | 接受 |
+| [0026](ADR-0026-opening-balance-baseline.md) | 账户期初余额持久基线 | 接受 |
+| [0027](ADR-0027-local-calendar-windows.md) | 本地日历窗口由 Flutter 计算，Rust 只按显式区间聚合 | 接受 |
+| [0028](ADR-0028-unified-detail-save.md) | 账目写入统一事务命令 | 接受 |
+| [0029](ADR-0029-auto-event-identity.md) | 自动记账事件身份与草稿确认幂等 | 接受 |
+| [0030](ADR-0030-validated-backup-restore.md) | 可校验、可回滚的备份恢复 | 接受 |
+| [0031](ADR-0031-non-rmb-ledger-gate.md) | 非人民币账本设计门与只读止血 | 提议（长期方案待定；短期止血已实施） |
+| [0032](ADR-0032-cycle-host-calendar.md) | 周期账单由宿主展开本地日历序列 | 接受 |
+| [0033](ADR-0033-detail-options-persistence.md) | 记一笔选项真实持久化（paid / 还款日 / 不计入） | 接受 |
+| [0034](ADR-0034-budget-total-and-chart-drilldown.md) | 预算总额口径与图表明细下钻 | 接受 |
+| [0035](ADR-0035-pagination-and-member-shares.md) | 分页全量合计与成员分摊一致性 | 接受 |
+| [0036](ADR-0036-release-entry-gating.md) | release 隐藏未完成入口与版本信息单一来源 | 接受 |
+| [0037](ADR-0037-ui-v5-visual-migration.md) | v5.2 全项目 UI 视觉与选择器迁移 | 已接受 |
 | [0038](ADR-0038-auto-bookkeeping-threading.md) | 自动记账主线程只采集，解析/入库串行后台 | 生效 |
 | [0039](ADR-0039-s0-field-and-legacy-contract.md) | S0 字段与存量兼容决策（借贷角色/双边金额/统计口径） | 已批准（D1/D4 仅隔离副本先行） |
 | [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器）；明文包条款由 0050 部分取代 |
@@ -40,6 +53,14 @@
 | [0053](ADR-0053-reminder-exact-alarm.md) | 通知与提醒合并、自定义提醒与精确闹钟 | 已批准 |
 | [0054](ADR-0054-dynamic-theme-native-accent.md) | 动态主题用原生系统取色，不引入 `dynamic_color` | 已批准 |
 | [0055](ADR-0055-builtin-alipan-credentials.md) | 内置阿里云盘应用凭据：构建期 resValue 注入 | 已批准 |
+| [0056](ADR-0056-accessibility-service-disguise.md) | 无障碍服务同名类伪装（C1） | 已批准 |
+| [0057](ADR-0057-accessibility-keepalive.md) | 无障碍服务保活：自身前台服务（C2） | 已批准 |
+| [0058](ADR-0058-auto-rules-overlay.md) | 自动记账规则增量覆盖层（C3） | 已批准 |
+| [0059](ADR-0059-notification-listener-fallback.md) | 通知监听兜底（C4） | 已批准 |
+| [0060](ADR-0060-alipay-bill-import.md) | 支付宝账单 CSV 预设导入与行级订单号去重（schema v8） | 已批准 |
+| [0061](ADR-0061-v9-balance-reconciliation.md) | schema v9：余额口径统一与 `paid NULL` 语义修正 | 已批准 |
+| [0062](ADR-0062-category-purge-budget-cascade.md) | 分类彻底删除级联删除绑定预算 | 已批准 |
+| [0063](ADR-0063-cross-app-payment-dedupe.md) | 跨 App 付款去重边界：同额提示优先，不自动删账 | 部分实施 |
 
 ## 新增 ADR 的最小格式
 

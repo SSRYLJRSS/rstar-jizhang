@@ -1,5 +1,9 @@
 # WP-22b schema v2 迁移（标签颜色 / 商家地址 / 明细优惠·手续费·地址）
 
+> ⚠️ 已过时（2026-12-09）：本文描述的是改名/迁移前的 `xxjz-*` 路径与 schema v1→v2 计划。
+> 现状：schema 版本为 **9**（`crates/rstar-storage/src/migrate.rs`），上述列已在 v5/v6 落地，
+> 目录统一为 `crates/rstar-*`。本文仅作历史背景，勿据此实施。
+
 ## 前置
 
 ADR-0018 已定方案；WP-22 已把字段接到 bridge（当前未落库）。

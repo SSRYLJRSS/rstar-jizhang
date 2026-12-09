@@ -1,13 +1,14 @@
 # ADR-0018：schema v2 —— 补齐标签颜色 / 商家地址 / 明细优惠·手续费·地址
 
-- 状态：提议（待实施，WP-22b）
+- 状态：已实施（字段在 v5/v6 落地，见 ADR-0045/0047；本 ADR 保留为设计记录）
 - 背景：WP-22 把标签、商家、优惠等能力暴露到 bridge 后，发现 v1 schema 缺列：
   `tags` 无 `color`、`shops` 无 `address`、`details` 无 `preferential_cents` / `fee_cents` / `address`。
-  目前这些入参「只接收不落库」，UI 无法持久化，`has_preferential` 筛选也不生效。
+  当时这些入参「只接收不落库」，UI 无法持久化，`has_preferential` 筛选也不生效。
+  （现状：上述列已在 schema v5/v6 补齐并真实读写，`has_preferential` 已生效。）
 
 ## 决策
 
-1. **schema 版本从 1 升到 2**，用现有迁移机制（`crates/xxjz-storage/src/migrate.rs`）新增 `v2` 步骤：
+1. **schema 版本从 1 升到 2**，用现有迁移机制（`crates/rstar-storage/src/migrate.rs`）新增 `v2` 步骤：
    ```sql
    ALTER TABLE tags    ADD COLUMN color   TEXT NOT NULL DEFAULT '';
    ALTER TABLE shops   ADD COLUMN address TEXT NOT NULL DEFAULT '';

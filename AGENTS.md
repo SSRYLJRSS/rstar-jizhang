@@ -32,7 +32,7 @@
 
 ## 4. 编码约束
 
-金额 `i64` 分、时间 `i64` UTC 毫秒；日/月边界用账本规则与本地日历。禁止浮点存钱；仅渲染换算可带原因局部放宽 lint。crate 错误用 `thiserror`，`anyhow` 仅入口；生产代码不 `unwrap/expect`，不吞关键错误。领域名沿用 Bill/Account/Category/Book。金额、规则、迁移要有合成回归。中英文文案集中在 `crates/rstar-core/src/i18n.rs` 和 `app/lib/src/l10n.dart`。中文注释解释原因，公开 Rust 项写 doc comment。原生壳只负责系统胶水；无障碍仅处理批准的包，拒绝自家/输入法/系统 UI，Java 服务保持精简（≤200 行）。不引入 tokio、网络框架或第二套日志生态。
+金额 `i64` 分、时间 `i64` UTC 毫秒；日/月边界用账本规则与本地日历。禁止浮点存钱；仅渲染换算可带原因局部放宽 lint。crate 错误用 `thiserror`，`anyhow` 仅入口；生产代码不 `unwrap/expect`，不吞关键错误。领域名沿用 Bill/Account/Category/Book。金额、规则、迁移要有合成回归。中英文文案集中在 `crates/rstar-core/src/i18n.rs` 和 `app/lib/src/l10n.dart`。中文注释解释原因，公开 Rust 项写 doc comment。原生壳只负责系统胶水；无障碍仅处理批准的包，拒绝自家/输入法/系统 UI，Java 服务保持精简（≤200 行）。不引入 tokio、网络框架或第二套日志生态。注释只写「为什么」，不写易失的「当前状态/数字/实现进度」；禁止断言字段不存在、功能未接入、计数/行数/列数或某条件不生效（除非当轮已核对代码）。改行为时同步修正同文件注释与相关 ADR；生成物（`api.dart`、`frb_generated.*`）不手改，只跑 codegen。
 
 ## 5. 架构边界
 

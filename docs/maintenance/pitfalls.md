@@ -1,7 +1,7 @@
 # 维护手册：环境、构建、装机排错
 
 > 本文件是 `AGENTS.md` 的**按需展开**，不常驻上下文。只有动手构建/装机/排障时才读对应小节。
-> 最后校准：2026-11-30（Rstar / R星记账）。
+> 最后校准：2026-12-09（Rstar / R星记账）。
 
 ## 1. 环境
 
@@ -23,7 +23,8 @@ cd <repo-root>
 # Rust 检查（宿主侧）
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 基线 279 tests
+cargo test --workspace                 # 以全绿为准；有既有 ignored 用例属正常
+cargo test -p rstar-storage --features host-import  # 含导入器用例，需单独带 feature 跑
 
 # Flutter 检查
 cd app && flutter analyze && flutter test
@@ -55,6 +56,31 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
    app/android/app/src/main/jniLibs/x86_64/
 ```
 
+> **2026-12-07 实测**：`flutter build apk` / Gradle 不会调用 `cargo ndk`，也不会把
+> `target/**` 自动同步到 `jniLibs`。只改 Java/Manifest 时 2 分钟就能出包；只改 Rust
+> 却跳过上面 ②③ 时，APK 里仍是旧 `.so`，表现为“Java 行为变了、解析规则没变”。
+> 改完 Rust 必须显式执行 ②③，再 `flutter build apk --release`。
+> 验证可看文件诊断 `rstar_diag.log` 的 `rules extra=N categories=M`，或
+> `llvm-nm -D ... | grep nativeRulesInfo`。
+
+> **2026-12-07 R8 坑**：release 会跑 R8 混淆/裁剪。Rust 通过 JNI 按**字符串**回调
+> Java 方法（`showPanel`、`notifyAdded`），这些方法必须用
+> `app/android/app/proguard-rules.pro` keep 住，否则 release 下报
+> `NoSuchMethodError: ...showPanel(J)V`，未捕获 `Error` 会直接杀掉无障碍服务进程。
+> 文件已在 `build.gradle.kts` 的 release 里通过 `proguardFile(...)` 挂上；
+> 新增任何“native 按名字找”的 Java 方法，都要同步加 keep 规则。
+> 校验：`build/app/outputs/mapping/release/seeds.txt` 中能看到该方法。
+
+> **2026-12-08 manifest 相对名坑**：`<service android:name=".Foo">` 里的 `.` 按
+> **AGP namespace**（这里是 `com.cxincx.rstar_flutter`）展开，不是 Java 源码目录
+> 的包名。通知监听器实际在 `com.cxincx.rstar`，写成 `.RstarNotificationListener`
+> 会指向不存在的类：系统永远绑定不上，R8 也会整类裁掉（`usage.txt` 可见）。
+> 必须写完全限定名 `com.cxincx.rstar.RstarNotificationListener`。
+> 该类有两个包级可见回调（`showPanel`/`notifyAdded`），keep 规则里**不能写
+> `public`**（成员规则带访问修饰符时精确匹配）；用
+> `void showPanel(long);` + `native <methods>;` 并显式 keep 类名与 `<init>()`。
+> 校验：`merged_manifest` 的服务名、`usage.txt` 无该类、`seeds.txt` 有上述方法。
+
 校验（两条都要过）：
 
 ```bash
@@ -71,7 +97,7 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 
 - **包名**：`com.cxincx.rstar_flutter`（applicationId 与 namespace 同名）。
   启动：`adb shell monkey -p com.cxincx.rstar_flutter -c android.intent.category.LAUNCHER 1`。
-  `am start -n <pkg>/.MainActivity` 会报 Activity 不存在，不要用。
+  `am start -n com.cxincx.rstar_flutter/.MainActivity` 同样可用（Manifest 已声明 `.MainActivity`）。
 - **首帧**：release 在模拟器约 10s。先轮询 `dumpsys window | grep mCurrentFocus` 命中包名，
   再 `sleep 6~8` 截图；否则截到闪屏。
 - **点击坐标**：不要目测截图缩放后的坐标。先 `adb shell wm size` 取真实像素（1080×2340 @440dpi → 2.75 px/dp），
@@ -86,7 +112,7 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 
 | 现象 | 先查 |
 |---|---|
-| 启动闪屏后桌面 / 卡 logo | jniLibs 没刷或 FRB 版本不一致（§3）；`adb logcat | grep -i flutt` |
+| 启动闪屏后桌面 / 卡 logo | jniLibs 没刷或 FRB 版本不一致（§3）；`adb logcat \| grep -i flutt` |
 | 数字与操作对不上 | 先怀疑口径：软删过滤、账单月起算日、转账/借贷是否计入。查 `month_summary`/`recalc_balance`/页面聚合是否同一 SQL |
 | 无障碍服务被杀（ANR） | 服务只应遍历 `AUTO_APPS` 白名单包；自家包/输入法/systemui 必须直接忽略（ADR-0021）。看 `/data/anr` |
 | 备份/恢复报锁 | `VACUUM INTO` 先写库目录临时文件再 `fs::copy`；恢复前必须释放全局连接（ADR-0019） |

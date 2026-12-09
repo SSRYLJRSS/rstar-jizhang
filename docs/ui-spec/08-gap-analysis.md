@@ -1,5 +1,10 @@
 # 08 功能差距表（原版 ↔ Rust 后端 ↔ 当前 Flutter）
 
+> ⚠️ 已过时（2026-12-09）：本文基线与现状差距很大——bridge 现约 **188 个 pub fn**，
+> `app/lib/src/pages/` 约 **31 个页面文件**；schema 已到 **v8**，`preferential_cents` /
+> `fee_cents` / `address` 等列早已存在（v5/v6），路径也已统一为 `crates/rstar-*`。
+> 本文仅作历史对照，勿据此判断当前缺口。
+
 用于回答「到底缺了哪一块」。分三档：
 **A = 后端有、UI 没有**（最容易补，只是页面工作）
 **B = 后端没有、需要新写 Rust**（bridge + storage）
