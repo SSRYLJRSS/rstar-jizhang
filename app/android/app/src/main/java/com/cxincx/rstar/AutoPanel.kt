@@ -1,5 +1,6 @@
 package com.cxincx.rstar
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
@@ -814,17 +815,33 @@ class AutoPanel private constructor(
          * 由服务调用：用后台线程预先取好的 panel_json 显示面板；数据为空则不弹。
          *
          * <p>数据经 JNI 读 SQLite，不能在主线程调用——服务在读完后才 post 到这里。
+         *
+         * <p>锁屏时不弹：面板盖在锁屏上既看不见也容易误触；草稿在召唤本方法前已落库，
+         * 返回 null 后服务会改发「待确认」通知（正文不含金额）。分屏/多窗口不拦截，
+         * 悬浮窗用 `TYPE_ACCESSIBILITY_OVERLAY` 在分屏下仍可添加；添加失败由下面的
+         * try/catch 兜底，不会因窗口类型异常崩溃。
          */
         @JvmStatic
         fun show(service: RstarAccessibilityService, draftId: Long, json: String?): AutoPanel? {
             android.util.Log.d("RSTAR", "panel data len=" + (json?.length ?: -1))
             if (json.isNullOrEmpty()) return null
+            if (isKeyguardLocked(service)) {
+                // 锁屏：不弹面板，草稿照常保留，由服务退回通知提醒。
+                android.util.Log.d("RstarAutoDiag", "panel skipped: keyguard locked")
+                return null
+            }
             return try {
                 AutoPanel(service, draftId, JSONObject(json)).show()
             } catch (e: Exception) {
                 android.util.Log.e("RstarAuto", "panel build failed", e)
                 null
             }
+        }
+
+        /** 读系统锁屏状态；取不到服务时按未锁屏处理（宁可弹面板，不让草稿静默）。 */
+        private fun isKeyguardLocked(service: RstarAccessibilityService): Boolean {
+            val km = service.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            return km?.isKeyguardLocked == true
         }
     }
 }
