@@ -8410,17 +8410,17 @@ fn set_auto_settings_on(
     )?;
     repo.set_i64(crate::auto::CONFIG_AUTO_BOOK, book_id.max(0))?;
     repo.set_i64(crate::auto::CONFIG_AUTO_ACCOUNT, default_account_id.max(0))?;
-    // 去空白、去重、校验必须是内置应用 key（RP-22：拒绝永远无效的启用配置）
+    // 去空白、去重；不在当前支持列表里的 key 静默丢弃（不落库、不报错）。
+    // 旧版本残留或后来下线的应用 key 不应让整次设置保存失败——用户改其它开关时
+    // 会莫名收到错误，且无从得知是历史配置在作怪。
     let mut keys: Vec<String> = Vec::new();
     for k in disabled_apps {
         let k = k.trim();
-        if k.is_empty() || keys.iter().any(|x| x == k) {
-            continue;
-        }
-        if !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k)
-            && !crate::auto::LEGACY_APP_KEYS.contains(&k)
+        if k.is_empty()
+            || keys.iter().any(|x| x == k)
+            || !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k)
         {
-            return Err(StorageError::Invalid(format!("未知自动记账应用: {k}")));
+            continue;
         }
         keys.push(k.to_string());
     }
@@ -14750,10 +14750,10 @@ mod tests {
         assert_eq!(bad, 0, "purge 后不得有悬空外键");
     }
 
-    // ---- RP-22：自动配置原子写入与校验 ----
+    // ---- 自动配置原子写入；未知/已下线应用 key 静默丢弃 ----
 
     #[test]
-    fn set_auto_settings_is_atomic_and_rejects_unknown_app() {
+    fn set_auto_settings_is_atomic_and_drops_unknown_app() {
         let conn = seeded();
         // 先成功写入一次，让 auto_mode 等键存在
         set_auto_settings_on(&conn, false, true, DEFAULT_BOOK_ID, 0, &[], true).unwrap();
@@ -14774,9 +14774,9 @@ mod tests {
             get_config_on(&conn, crate::auto::CONFIG_AUTO_MODE.to_string()).unwrap(),
             "draft"
         );
-        // 未知应用 key 直接拒绝
+        // 未知 key 不再让保存失败：过滤后照常提交
         conn.execute_batch("DROP TRIGGER fail_mode;").unwrap();
-        let bad = set_auto_settings_on(
+        set_auto_settings_on(
             &conn,
             true,
             true,
@@ -14784,26 +14784,31 @@ mod tests {
             0,
             &["not_an_app".to_string()],
             false,
-        );
-        assert!(bad.is_err());
+        )
+        .unwrap();
         assert_eq!(
             get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
-            "0"
+            "1"
         );
-        // 拼多多已取消支持：旧配置里残留的 pdd 不再被当作可启用应用，保存直接拒绝
-        let pdd = set_auto_settings_on(
+        // 拼多多已取消支持：旧配置残留的 pdd 静默丢弃；同批合法 key 照常落库
+        set_auto_settings_on(
             &conn,
             true,
             true,
             DEFAULT_BOOK_ID,
             0,
-            &["pdd".to_string()],
+            &["pdd".to_string(), "wechat".to_string()],
             false,
-        );
-        assert!(pdd.is_err(), "pdd 已取消支持，不应再能写进禁用列表");
+        )
+        .unwrap();
         assert_eq!(
-            get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
-            "0"
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
+            "wechat",
+            "pdd 应被过滤，合法 key 应保留"
+        );
+        assert!(
+            !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"),
+            "拼多多取消支持后不能再出现在支持列表"
         );
     }
 

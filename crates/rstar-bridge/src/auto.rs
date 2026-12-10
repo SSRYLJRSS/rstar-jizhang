@@ -84,10 +84,6 @@ pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("mybank", &["com.mybank.android.phone"]),
 ];
 
-/// 历史应用 key：只用于兼容旧配置里的禁用列表（保存时不报错）。
-/// 拼多多已被取消支持，旧配置里残留的 `pdd` 视为未知 key 拒绝，不再当作可启用应用。
-pub const LEGACY_APP_KEYS: &[&str] = &["unionpay", "dcep", "mybank"];
-
 /// 包名 → 内置应用 key（未收录 → None；前缀族按起点匹配）。
 pub fn app_key_for_pkg(pkg: &str) -> Option<&'static str> {
     AUTO_APPS.iter().find_map(|(key, pkgs)| {
