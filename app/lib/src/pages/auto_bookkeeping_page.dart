@@ -21,6 +21,7 @@ import '../l10n.dart';
 import '../rust/api.dart';
 import 'auto/auto_bookkeeping_gateway.dart';
 import 'auto/auto_bookkeeping_view.dart';
+import 'auto/auto_diagnostics_page.dart';
 
 /// 自动记账设置页。
 class AutoBookkeepingPage extends StatefulWidget {
@@ -357,6 +358,17 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     }
   }
 
+  /// 打开诊断页；返回后重读本页状态（诊断期间可能改过系统授权）。
+  Future<void> _openDiagnostics() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => const AutoDiagnosticsPage(),
+      ),
+    );
+    if (!mounted) return;
+    await _refreshSystemAuth();
+  }
+
   /// 跳系统「通知使用权限」；返回后由生命周期回调重读授权/连接状态。
   Future<void> _openNotificationListener() async {
     final s = stringsOf(context);
@@ -439,6 +451,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         onToggleNotify: _toggleNotify,
         onToggleApp: _toggleApp,
         onOpenAccessibility: _openAccessibility,
+        onOpenDiagnostics: _openDiagnostics,
         onOpenNotificationListener: _openNotificationListener,
         onRefresh: _refresh,
         onPreview: _preview,

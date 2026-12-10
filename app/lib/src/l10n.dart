@@ -1682,6 +1682,120 @@ abstract class RstarStrings {
   /// 无障碍服务未开启时不能预览悬浮窗。
   String get autoPreviewNeedService;
 
+  /// 自动记账页的诊断入口标题。
+  String get autoDiagEntry;
+
+  /// 诊断入口副标题。
+  String get autoDiagEntryHint;
+
+  /// 诊断页标题。
+  String get autoDiagTitle;
+
+  /// 分组：系统状态。
+  String get autoDiagSystemTitle;
+
+  /// 系统状态：无障碍已启用。
+  String get autoDiagAccessibilityEnabled;
+
+  /// 系统状态：无障碍运行中。
+  String get autoDiagAccessibilityRunning;
+
+  /// 系统状态：系统工具位。
+  String get autoDiagAccessibilityTool;
+
+  /// 通用值：是。
+  String get autoDiagYes;
+
+  /// 通用值：否。
+  String get autoDiagNo;
+
+  /// 通用值：未知。
+  String get autoDiagUnknown;
+
+  /// 去系统设置。
+  String get autoDiagGoSettings;
+
+  /// 系统状态：通知使用权。
+  String get autoDiagNotificationEnabled;
+
+  /// 系统状态：通知监听连接。
+  String get autoDiagNotificationConnected;
+
+  /// 系统状态：前台保活。
+  String get autoDiagKeepalive;
+
+  /// 系统状态：重连次数。
+  String get autoDiagReconnects;
+
+  /// 保活状态：未尝试。
+  String get autoDiagNotAttempted;
+
+  /// 保活状态：成功。
+  String get autoDiagSuccess;
+
+  /// 保活状态：失败。
+  String get autoDiagFailure;
+
+  /// 分组：最近自动账单与草稿。
+  String get autoDiagRecentTitle;
+
+  /// 最近自动账单与草稿空态。
+  String get autoDiagRecentEmpty;
+
+  /// 来源：自动入账。
+  String get autoDiagSourceSaved;
+
+  /// 来源：草稿。
+  String get autoDiagSourceDraft;
+
+  /// 分组：按应用统计。
+  String get autoDiagAppsTitle;
+
+  /// 应用没有事件时的占位。
+  String get autoDiagNoEvent;
+
+  /// 应用行统计：事件数、最后时间、最后结果。
+  String autoDiagAppStats(int events, String time, String result);
+
+  /// 结果码：未识别。
+  String get autoResultNotRecognized;
+
+  /// 结果码：已入账。
+  String get autoResultStored;
+
+  /// 结果码：已建草稿。
+  String get autoResultDrafted;
+
+  /// 结果码：判重。
+  String get autoResultDuplicate;
+
+  /// 结果码：禁用。
+  String get autoResultDisabled;
+
+  /// 结果码：转账跳过。
+  String get autoResultSkippedTransfer;
+
+  /// 结果码：未知值（带原值）。
+  String autoResultUnknown(int code);
+
+  /// 导出诊断日志按钮。
+  String get autoDiagExport;
+
+  /// 导出隐私说明。
+  String get autoDiagExportPrivacy;
+
+  /// 导出成功。
+  String get autoDiagExportDone;
+
+  /// 导出失败。
+  String get autoDiagExportFailed;
+
+  /// 暂无日志。
+  String get autoDiagExportNoLog;
+
+  /// 另存未完成（取消或写入失败）。
+  String get autoDiagExportSaveFailed;
+
   // ---- 明细 / 搜索 / 筛选（UI-05） ----
   /// 明细汇总：收入。
   String get summaryIncome;
@@ -4057,6 +4171,83 @@ class RstarStringsZh extends RstarStrings {
   String get autoActionFailed => '操作未完成，请重试';
   @override
   String get autoPreviewNeedService => '开启无障碍服务后才能预览';
+  @override
+  String get autoDiagEntry => '诊断';
+  @override
+  String get autoDiagEntryHint => '查看系统状态、每个应用的最后结果与导出日志';
+  @override
+  String get autoDiagTitle => '自动记账诊断';
+  @override
+  String get autoDiagSystemTitle => '系统状态';
+  @override
+  String get autoDiagAccessibilityEnabled => '无障碍：已启用';
+  @override
+  String get autoDiagAccessibilityRunning => '无障碍：运行中';
+  @override
+  String get autoDiagAccessibilityTool => '无障碍：系统工具位';
+  @override
+  String get autoDiagYes => '是';
+  @override
+  String get autoDiagNo => '否';
+  @override
+  String get autoDiagUnknown => '未知';
+  @override
+  String get autoDiagGoSettings => '去设置';
+  @override
+  String get autoDiagNotificationEnabled => '通知使用权';
+  @override
+  String get autoDiagNotificationConnected => '监听连接';
+  @override
+  String get autoDiagKeepalive => '前台保活';
+  @override
+  String get autoDiagReconnects => '重连次数';
+  @override
+  String get autoDiagNotAttempted => '未尝试';
+  @override
+  String get autoDiagSuccess => '成功';
+  @override
+  String get autoDiagFailure => '失败';
+  @override
+  String get autoDiagRecentTitle => '最近自动账单与草稿';
+  @override
+  String get autoDiagRecentEmpty => '暂无自动账单或草稿';
+  @override
+  String get autoDiagSourceSaved => '自动';
+  @override
+  String get autoDiagSourceDraft => '草稿';
+  @override
+  String get autoDiagAppsTitle => '按应用统计';
+  @override
+  String get autoDiagNoEvent => '—';
+  @override
+  String autoDiagAppStats(int events, String time, String result) =>
+      '事件 $events · 最近 $time · 结果 $result';
+  @override
+  String get autoResultNotRecognized => '未识别';
+  @override
+  String get autoResultStored => '已入账';
+  @override
+  String get autoResultDrafted => '已建草稿';
+  @override
+  String get autoResultDuplicate => '判重';
+  @override
+  String get autoResultDisabled => '禁用';
+  @override
+  String get autoResultSkippedTransfer => '转账跳过';
+  @override
+  String autoResultUnknown(int code) => '未知结果码（$code）';
+  @override
+  String get autoDiagExport => '导出诊断日志';
+  @override
+  String get autoDiagExportPrivacy => '日志只含包名、计数、结果码与关键词命中，不含页面文本';
+  @override
+  String get autoDiagExportDone => '诊断日志已导出';
+  @override
+  String get autoDiagExportFailed => '导出失败，请重试';
+  @override
+  String get autoDiagExportNoLog => '暂无日志';
+  @override
+  String get autoDiagExportSaveFailed => '保存未完成';
 
   @override
   String get summaryIncome => '收入';
@@ -6374,6 +6565,85 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoPreviewNeedService =>
       'Turn on the accessibility service to preview';
+  @override
+  String get autoDiagEntry => 'Diagnostics';
+  @override
+  String get autoDiagEntryHint =>
+      'Check system status, the last result for each app, and export the log';
+  @override
+  String get autoDiagTitle => 'Auto bookkeeping diagnostics';
+  @override
+  String get autoDiagSystemTitle => 'System status';
+  @override
+  String get autoDiagAccessibilityEnabled => 'Accessibility: enabled';
+  @override
+  String get autoDiagAccessibilityRunning => 'Accessibility: running';
+  @override
+  String get autoDiagAccessibilityTool => 'Accessibility: system tool';
+  @override
+  String get autoDiagYes => 'Yes';
+  @override
+  String get autoDiagNo => 'No';
+  @override
+  String get autoDiagUnknown => 'Unknown';
+  @override
+  String get autoDiagGoSettings => 'Open settings';
+  @override
+  String get autoDiagNotificationEnabled => 'Notification access';
+  @override
+  String get autoDiagNotificationConnected => 'Listener connected';
+  @override
+  String get autoDiagKeepalive => 'Foreground keep-alive';
+  @override
+  String get autoDiagReconnects => 'Reconnects';
+  @override
+  String get autoDiagNotAttempted => 'Not attempted';
+  @override
+  String get autoDiagSuccess => 'Succeeded';
+  @override
+  String get autoDiagFailure => 'Failed';
+  @override
+  String get autoDiagRecentTitle => 'Recent auto entries and drafts';
+  @override
+  String get autoDiagRecentEmpty => 'No auto entries or drafts yet';
+  @override
+  String get autoDiagSourceSaved => 'Auto';
+  @override
+  String get autoDiagSourceDraft => 'Draft';
+  @override
+  String get autoDiagAppsTitle => 'Per-app stats';
+  @override
+  String get autoDiagNoEvent => '—';
+  @override
+  String autoDiagAppStats(int events, String time, String result) =>
+      'Events $events · Last $time · Result $result';
+  @override
+  String get autoResultNotRecognized => 'Not recognized';
+  @override
+  String get autoResultStored => 'Saved';
+  @override
+  String get autoResultDrafted => 'Drafted';
+  @override
+  String get autoResultDuplicate => 'Duplicate';
+  @override
+  String get autoResultDisabled => 'Disabled';
+  @override
+  String get autoResultSkippedTransfer => 'Transfer skipped';
+  @override
+  String autoResultUnknown(int code) => 'Unknown result code ($code)';
+  @override
+  String get autoDiagExport => 'Export diagnostic log';
+  @override
+  String get autoDiagExportPrivacy =>
+      'The log contains only package names, counts, result codes and keyword hits; no page text';
+  @override
+  String get autoDiagExportDone => 'Diagnostic log exported';
+  @override
+  String get autoDiagExportFailed => "Couldn't export the log. Try again.";
+  @override
+  String get autoDiagExportNoLog => 'No log yet';
+  @override
+  String get autoDiagExportSaveFailed => 'Save not completed';
 
   @override
   String get summaryIncome => 'Income';

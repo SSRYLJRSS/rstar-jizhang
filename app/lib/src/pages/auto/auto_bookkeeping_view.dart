@@ -18,6 +18,7 @@ import '../../design/tokens.dart';
 import '../../format.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
+import 'auto_app_names.dart';
 
 /// 自动记账设置页展示体。
 class AutoBookkeepingView extends StatelessWidget {
@@ -44,6 +45,7 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onToggleNotify,
     required this.onToggleApp,
     required this.onOpenAccessibility,
+    required this.onOpenDiagnostics,
     required this.onOpenNotificationListener,
     required this.onRefresh,
     required this.onPreview,
@@ -117,6 +119,9 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 去系统设置开启无障碍。
   final VoidCallback onOpenAccessibility;
 
+  /// 打开自动记账诊断页。
+  final VoidCallback onOpenDiagnostics;
+
   /// 去系统设置授予「通知使用权限」。
   final VoidCallback onOpenNotificationListener;
 
@@ -171,6 +176,8 @@ class AutoBookkeepingView extends StatelessWidget {
           const SizedBox(height: Tokens.s12),
         ],
         _statusCard(context, s),
+        const SizedBox(height: Tokens.s12),
+        _diagnosticsCard(context, s),
         if (!accessibilityEnabled) ...<Widget>[
           const SizedBox(height: Tokens.s12),
           _serviceHintCard(context, s),
@@ -403,6 +410,20 @@ class AutoBookkeepingView extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// 诊断入口：状态卡之后、说明卡之前，点开后看系统状态与按应用结果。
+  Widget _diagnosticsCard(BuildContext context, RstarStrings s) {
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+      child: GroupedListTile(
+        icon: Icons.monitor_heart_outlined,
+        title: s.autoDiagEntry,
+        subtitle: s.autoDiagEntryHint,
+        showChevron: true,
+        onTap: busy ? null : onOpenDiagnostics,
       ),
     );
   }
@@ -644,8 +665,8 @@ class AutoBookkeepingView extends StatelessWidget {
         children: <Widget>[
           for (final app in apps)
             GroupedListTile(
-              icon: _appIcon(app.key),
-              title: _appName(app.key, s),
+              icon: autoAppIcon(app.key),
+              title: autoAppName(app.key, s),
               trailing: Switch(
                 key: ValueKey<String>('auto_app_switch_${app.key}'),
                 value: app.enabled,
@@ -700,30 +721,4 @@ class AutoBookkeepingView extends StatelessWidget {
     }
     return '';
   }
-
-  String _appName(String key, RstarStrings s) => switch (key) {
-    'alipay' => s.autoAppAlipay,
-    'wechat' => s.autoAppWechat,
-    'jd' => s.autoAppJd,
-    'taobao' => s.autoAppTaobao,
-    'meituan' => s.autoAppMeituan,
-    'douyin' => s.autoAppDouyin,
-    'unionpay' => s.autoAppUnionpay,
-    'dcep' => s.autoAppDcep,
-    'mybank' => s.autoAppMybank,
-    _ => key,
-  };
-
-  IconData _appIcon(String key) => switch (key) {
-    'alipay' => Icons.account_balance_wallet_outlined,
-    'wechat' => Icons.chat_bubble_outline,
-    'jd' => Icons.shopping_bag_outlined,
-    'taobao' => Icons.storefront_outlined,
-    'meituan' => Icons.restaurant_outlined,
-    'douyin' => Icons.music_note_outlined,
-    'unionpay' => Icons.credit_card_outlined,
-    'dcep' => Icons.payments_outlined,
-    'mybank' => Icons.account_balance_outlined,
-    _ => Icons.apps,
-  };
 }
