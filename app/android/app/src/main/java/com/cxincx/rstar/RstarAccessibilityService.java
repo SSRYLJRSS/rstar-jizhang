@@ -134,7 +134,7 @@ public class RstarAccessibilityService extends AccessibilityService {
     /** 当前规则条数（诊断用：`extra=N categories=M`）。 */
     private native String nativeRulesInfo();
 
-    /** 悬浮窗数据（JSON）：草稿 + 账本/账户/分类 + 文案（由 Rust 组装）。 */
+    /** 悬浮窗数据（JSON）：草稿面板；draftId=0 为快速记账面板（均由 Rust 组装）。 */
     native String nativePanelData(long draftId);
 
     /** 悬浮窗「保存」：确认草稿入库（Rust 负责映射/余额/通知）。 */
@@ -171,8 +171,8 @@ public class RstarAccessibilityService extends AccessibilityService {
                                     }
                                     dismissPanel();
                                     mPanel = AutoPanel.show(this, draftId, payload);
-                                    if (mPanel == null) {
-                                        // 悬浮窗权限缺失/渲染失败：退化为系统通知，草稿不能静默消失。
+                                    if (mPanel == null && draftId != 0) {
+                                        // 权限缺失/渲染失败：草稿退化为通知；quick（draftId=0）无草稿可提醒。
                                         RstarNotifier.notifyDraftPending(this);
                                     }
                                     android.util.Log.d("RstarAutoDiag", "showPanel posted");

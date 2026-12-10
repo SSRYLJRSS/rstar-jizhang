@@ -9,4 +9,14 @@
     <string name="auto_draft_pending_text">Open Rstar to confirm or dismiss (amount hidden)</string>
     <string name="auto_keepalive_title">Auto bookkeeping is running</string>
     <string name="auto_keepalive_text">Only reads payment page text to create entries</string>
+    <!-- ADR-0066: quick entry from the persistent notification -->
+    <string name="quick_entry_add">Quick entry</string>
+    <string name="quick_entry_hint">Tap + to add an entry</string>
+    <string name="quick_err_amount">Enter a valid amount</string>
+    <string name="quick_err_book">The current book changed; reopen quick entry</string>
+    <string name="quick_err_refs">Account or category does not belong to the current book</string>
+    <string name="quick_err_category">Category does not match the entry type</string>
+    <string name="quick_err_transfer">Pick two different accounts for the transfer</string>
+    <string name="quick_err_param">Invalid entry parameters</string>
+    <string name="quick_err_storage">Save failed; try again</string>
 </resources>

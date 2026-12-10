@@ -125,6 +125,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- ADR-0066：常驻通知右侧「+」快速记账入口。只接受本应用 PendingIntent
+             的显式广播（无 intent-filter、exported=false），外部应用无法触发；
+             必须写完全限定名（在 com.cxincx.rstar，AGP namespace 是 ..._flutter）。 -->
+        <receiver
+            android:name="com.cxincx.rstar.QuickEntryReceiver"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

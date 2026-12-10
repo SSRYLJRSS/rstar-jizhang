@@ -30,6 +30,9 @@ import java.math.RoundingMode
  * - 保存：`nativeConfirmDraft(...)`（改金额/分类/账户/备注后入库）；
  * - 取消：`nativeDiscardDraft(draftId)`；存草稿 = 直接关闭（草稿本来就在库里）。
  *
+ * 通知常驻栏「+」复用同一面板（ADR-0066）：`"quick": true` 时无草稿，
+ * 保存走 `QuickEntry.nativeQuickConfirm(...)`，关闭（遮罩/返回/✕/取消）只关窗。
+ *
  * 这里只做原生 View 渲染与输入收集，不查库、不算余额、不实现判重/幂等。
  * 全部交互（含完整分类选择器）都在同一个悬浮窗实例内，避免多窗口残留。
  */
@@ -81,6 +84,12 @@ class AutoPanel private constructor(
     /** dismiss 后不再回写 UI；保存线程就绪时可能面板已被关闭/替换。 */
     @Volatile
     private var dismissed = false
+
+    /** 通知常驻栏「+」面板：无草稿，关闭不删库、保存走 QuickEntry。 */
+    private val quick = data.optBoolean("quick", false)
+
+    /** 快速面板打开时的账本 id（保存时随请求回传，Rust 再核对仍是当前账本）。 */
+    private val bookId: Long = data.optLong("bookId", 0)
 
     private val labels = data.optJSONObject("labels") ?: JSONObject()
     private val accounts = data.optJSONArray("accounts") ?: org.json.JSONArray()
@@ -154,7 +163,7 @@ class AutoPanel private constructor(
         selectKind(kind)
     }
 
-    /** 标题行：“自动记账”、账本名、关闭（标题 ✕ = 取消并删除草稿；遮罩/返回只关窗保留草稿）。 */
+    /** 标题行：“自动记账”/“快速记账”、账本名、关闭（✕：草稿面板=取消并删草稿，快速面板=只关窗）。 */
     private fun buildHeader() {
         val header = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -171,9 +180,12 @@ class AutoPanel private constructor(
         header.addView(
             tv("✕", 18f, theme.textTertiary).apply {
                 gravity = Gravity.CENTER
-                // 与基线语义一致：标题关闭按钮 = 取消（nativeDiscardDraft 后关闭）。
-                // 遮罩/返回键只关窗、保留草稿（02 §9.4 要求可关闭且不残留窗口）。
-                setOnClickListener { if (!saving) discard() }
+                // 草稿面板：标题 ✕ = 取消（nativeDiscardDraft 后关闭）；快速面板无草稿可删，只关窗。
+                setOnClickListener {
+                    if (!saving) {
+                        if (quick) dismiss() else discard()
+                    }
+                }
             },
             LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)),
         )
@@ -348,7 +360,9 @@ class AutoPanel private constructor(
             setPadding(0, theme.dp(10), 0, 0)
         }
         val cancel = actionButton(labels.optString("cancel"), primary = false) {
-            if (!saving) discard()
+            if (!saving) {
+                if (quick) dismiss() else discard()
+            }
         }
         val draft = actionButton(labels.optString("draft"), primary = false) {
             // 存草稿：草稿本来就在库里，提示后直接关闭；唯一不删草稿的“关闭”语义。
@@ -358,7 +372,9 @@ class AutoPanel private constructor(
             }
         }
         val save = actionButton(labels.optString("save"), primary = true) { save() }
-        for (b in listOf(cancel, draft, save)) {
+        // 快速面板没有草稿，隐藏「存草稿」，只留取消/保存两键。
+        val buttons = if (quick) listOf(cancel, save) else listOf(cancel, draft, save)
+        for (b in buttons) {
             actions.addView(
                 b,
                 LinearLayout.LayoutParams(0, -2, 1f).apply {
@@ -618,6 +634,10 @@ class AutoPanel private constructor(
             toast(labels.optString("transfer"))
             return
         }
+        if (quick) {
+            saveQuick(cents)
+            return
+        }
         setSaving(true)
         val kindNow = kind
         val categoryNow = categoryId
@@ -646,6 +666,52 @@ class AutoPanel private constructor(
                     } else {
                         setSaving(false)
                         toast(labels.optString("saveFailed"))
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // 面板已关闭（io 已 shutdown）：用户意图已不成立
+            setSaving(false)
+        }
+    }
+
+    /**
+     * 快速面板保存：当前账本手工入库（MANUAL，无草稿/通知/幂等键，ADR-0066）。
+     *
+     * 与自动草稿共用同一把「保存中禁用按钮」的锁；成功直接关窗，失败保留输入并显示原因。
+     * 入库走 JNI 读 SQLite，必须在面板自己的 io 线程执行，不能占主线程。
+     */
+    private fun saveQuick(cents: Long) {
+        setSaving(true)
+        val kindNow = kind
+        val categoryNow = categoryId
+        val accountNow = accountId
+        val targetNow = if (kind == 2) targetId else 0L
+        val remarkNow = remarkInput.text.toString()
+        val dbPath = java.io.File(service.filesDir, "ledger.db").absolutePath
+        try {
+            io.execute {
+                val code = try {
+                    QuickEntry.nativeQuickConfirm(
+                        dbPath,
+                        bookId,
+                        kindNow,
+                        cents,
+                        categoryNow,
+                        accountNow,
+                        targetNow,
+                        remarkNow,
+                    )
+                } catch (_: Throwable) {
+                    QuickEntry.ERR_STORAGE
+                }
+                root.post {
+                    if (dismissed) return@post
+                    if (code == QuickEntry.OK) {
+                        dismiss()
+                    } else {
+                        setSaving(false)
+                        toast(QuickEntry.reason(service, code))
                     }
                 }
             }

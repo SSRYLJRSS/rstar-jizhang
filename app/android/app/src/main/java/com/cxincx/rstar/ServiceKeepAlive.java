@@ -3,9 +3,14 @@ package com.cxincx.rstar;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.widget.RemoteViews;
+
+import androidx.core.app.NotificationCompat;
 
 import com.cxincx.rstar_flutter.R;
 
@@ -50,22 +55,30 @@ final class ServiceKeepAlive {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
-            Notification.Builder b;
-            if (Build.VERSION.SDK_INT >= 26) {
-                b = new Notification.Builder(svc, CHANNEL_ID);
-            } else {
-                b = new Notification.Builder(svc);
-            }
+            // ADR-0066：自定义布局在通知右侧放「+」，点它打开快速记账面板。
+            // 渠道/通知 id/常驻语义都不变；小图标沿用现有系统图标（批次 2 未换 ic_stat_rstar）。
+            NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
             b.setContentTitle(svc.getString(R.string.auto_keepalive_title))
                     .setContentText(svc.getString(R.string.auto_keepalive_text))
                     .setSmallIcon(R.drawable.ic_stat_rstar)
                     .setOngoing(true)
-                    .setShowWhen(false);
+                    .setShowWhen(false)
+                    .setPriority(NotificationCompat.PRIORITY_MIN)
+                    .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(
+                            quickViews(svc, R.layout.notification_quick_collapsed, true))
+                    .setCustomBigContentView(
+                            quickViews(svc, R.layout.notification_quick_expanded, false));
+            PendingIntent open = openApp(svc);
+            if (open != null) {
+                b.setContentIntent(open);
+            }
+            Notification notification = b.build();
             if (Build.VERSION.SDK_INT >= 34) {
                 svc.startForeground(
-                        NOTIFY_ID, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                        NOTIFY_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             } else {
-                svc.startForeground(NOTIFY_ID, b.build());
+                svc.startForeground(NOTIFY_ID, notification);
             }
             sForegroundStarted = true;
             DiagLog.line(svc, "foreground started");
@@ -87,5 +100,51 @@ final class ServiceKeepAlive {
     /** 服务被系统重新连接的次数（首次连接不计）。 */
     static int reconnectCount() {
         return Math.max(0, sStartCalls - 1);
+    }
+
+    /**
+     * 构建折叠/展开自定义布局的 RemoteViews。
+     *
+     * <p>布局文字色与背景用系统主题属性，深浅色随系统；尺寸用 sp/dp，字体缩放与 RTL
+     * 交给系统。加号按钮的 contentDescription 在布局里写死（无障碍朗读）。
+     */
+    private static RemoteViews quickViews(Service svc, int layout, boolean collapsed) {
+        RemoteViews views = new RemoteViews(svc.getPackageName(), layout);
+        views.setTextViewText(
+                R.id.quick_notify_title, svc.getString(R.string.auto_keepalive_title));
+        views.setTextViewText(R.id.quick_notify_hint, svc.getString(R.string.quick_entry_hint));
+        views.setTextViewText(
+                R.id.quick_notify_desc, svc.getString(R.string.auto_keepalive_text));
+        views.setViewVisibility(
+                R.id.quick_notify_desc,
+                collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        views.setOnClickPendingIntent(R.id.quick_notify_add, quickAdd(svc));
+        return views;
+    }
+
+    /** 「+」：显式广播到本应用 receiver（exported=false，不启动 Activity）。 */
+    private static PendingIntent quickAdd(Service svc) {
+        Intent intent =
+                new Intent(svc, QuickEntryReceiver.class)
+                        .setAction(QuickEntryReceiver.ACTION_QUICK_ENTRY);
+        return PendingIntent.getBroadcast(
+                svc,
+                2,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** 通知主体点击：打开应用（不改变常驻语义）。 */
+    private static PendingIntent openApp(Service svc) {
+        Intent launch = svc.getPackageManager().getLaunchIntentForPackage(svc.getPackageName());
+        if (launch == null) {
+            return null;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(
+                svc,
+                3,
+                launch,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 }

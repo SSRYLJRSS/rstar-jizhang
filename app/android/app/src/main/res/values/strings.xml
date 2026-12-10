@@ -11,4 +11,14 @@
     <string name="auto_draft_pending_text">打开 R星记账确认或忽略（不显示金额）</string>
     <string name="auto_keepalive_title">自动记账运行中</string>
     <string name="auto_keepalive_text">仅读取支付页面文本生成账单</string>
+    <!-- ADR-0066：常驻通知右侧「+」快速记账 -->
+    <string name="quick_entry_add">快速记账</string>
+    <string name="quick_entry_hint">点 + 快速记一笔</string>
+    <string name="quick_err_amount">请输入有效金额</string>
+    <string name="quick_err_book">当前账本已切换，请重新打开快速记账</string>
+    <string name="quick_err_refs">账户或分类不属于当前账本</string>
+    <string name="quick_err_category">分类与收支类型不一致</string>
+    <string name="quick_err_transfer">请选择不同的转出/转入账户</string>
+    <string name="quick_err_param">记账参数无效</string>
+    <string name="quick_err_storage">保存失败，请重试</string>
 </resources>
