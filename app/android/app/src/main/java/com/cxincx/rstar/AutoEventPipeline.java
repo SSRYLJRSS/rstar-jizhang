@@ -10,7 +10,10 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 /**
@@ -41,6 +44,13 @@ final class AutoEventPipeline {
     private final Map<String, String> activityByPkg = new ConcurrentHashMap<>();
     private final Map<String, Integer> genByPkg = new ConcurrentHashMap<>();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+
+    /**
+     * 每包累计统计（进程内，不落库）。诊断页回答「刚才那笔为什么没记」：
+     * 事件数、最后事件时刻、最后一次处置结果码。用静态表是为了服务重建后
+     * 仍能看到上一次连接期间的数据；进程重启即清空，符合诊断的临时性。
+     */
+    private static final Map<String, Stat> STATS = new ConcurrentHashMap<>();
 
     void start() {
         if (worker != null) {
@@ -97,6 +107,7 @@ final class AutoEventPipeline {
             lastEventAt.put(pkg, now);
         }
 
+        noteEvent(pkg);
         AccessibilityNodeInfo src = null;
         try {
             src = ev.getSource(); // 只能在回调内同步取；事件对象不能跨线程/跨时间持有
@@ -287,6 +298,7 @@ final class AutoEventPipeline {
             long startMs) {
         long ms = SystemClock.uptimeMillis() - startMs;
         if (texts.isEmpty()) {
+            noteResult(pkg, AutoResult.NOT_RECOGNIZED);
             logDiag(svc, pkg, act, 0, rootKind, retry, AutoResult.NOT_RECOGNIZED, ms, texts);
             return AutoResult.NOT_RECOGNIZED;
         }
@@ -300,6 +312,7 @@ final class AutoEventPipeline {
             Log.w(TAG, "nativeOnEvent failed pkg=" + pkg, e);
         }
         logDiag(svc, pkg, act, texts.size(), rootKind, retry, code, ms, texts);
+        noteResult(pkg, code);
         return code;
     }
 
@@ -407,6 +420,49 @@ final class AutoEventPipeline {
         } catch (RuntimeException e) {
             // 已回收/失效：忽略
         }
+    }
+
+    /** 包内只读快照：包名 → 累计统计（按包名排序，便于稳定展示）。 */
+    static Map<String, Stats> snapshot() {
+        Map<String, Stats> out = new TreeMap<>();
+        for (Map.Entry<String, Stat> e : STATS.entrySet()) {
+            Stat s = e.getValue();
+            out.put(
+                    e.getKey(),
+                    new Stats(s.events.get(), s.lastEventMs.get(), s.lastResult.get()));
+        }
+        return out;
+    }
+
+    /** 一次事件的观测结果（不可变快照）。 */
+    static final class Stats {
+        final long events;
+        final long lastEventMs;
+        final int lastResult;
+
+        Stats(long events, long lastEventMs, int lastResult) {
+            this.events = events;
+            this.lastEventMs = lastEventMs;
+            this.lastResult = lastResult;
+        }
+    }
+
+    private static void noteEvent(String pkg) {
+        Stat s = STATS.computeIfAbsent(pkg, k -> new Stat());
+        s.events.incrementAndGet();
+        // 展示用墙钟；节流仍用 uptime，两者口径不同不能混用
+        s.lastEventMs.set(System.currentTimeMillis());
+    }
+
+    private static void noteResult(String pkg, int code) {
+        STATS.computeIfAbsent(pkg, k -> new Stat()).lastResult.set(code);
+    }
+
+    /** 可变计数器；三个字段各自原子，读写之间不要求整体一致。 */
+    private static final class Stat {
+        final AtomicLong events = new AtomicLong();
+        final AtomicLong lastEventMs = new AtomicLong();
+        final AtomicInteger lastResult = new AtomicInteger(-1);
     }
 
     private static final class Pending {

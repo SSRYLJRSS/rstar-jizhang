@@ -180,6 +180,78 @@ class PlatformChannel {
     }
   }
 
+  /// 自动记账诊断快照（授权/运行/保活/每包结果码）。
+  ///
+  /// 只读、不新增权限；平台不可用或读取失败返回 null，由页面显示空态，
+  /// 不向上抛异常。
+  static Future<AutoDiagnosticsSnapshot?> autoDiagnostics() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'autoDiagnostics',
+      );
+      if (raw == null) return null;
+      final accessibility = _asMap(raw['accessibility']);
+      final notification = _asMap(raw['notification']);
+      final keepalive = _asMap(raw['keepalive']);
+      final packages = <AutoPackageStats>[];
+      final rawApps = raw['apps'];
+      if (rawApps is List) {
+        for (final item in rawApps) {
+          final map = _asMap(item);
+          if (map == null) continue;
+          final pkg = map['pkg']?.toString() ?? '';
+          if (pkg.isEmpty) continue;
+          packages.add(
+            AutoPackageStats(
+              pkg: pkg,
+              count: _asInt(map['count']),
+              lastEventMs: _asInt(map['lastEventMs']),
+              lastResult: _asInt(map['lastResult'], fallback: -1),
+            ),
+          );
+        }
+      }
+      return AutoDiagnosticsSnapshot(
+        accessibilityEnabled: accessibility?['enabled'] == true,
+        accessibilityRunning: accessibility?['running'] == true,
+        accessibilityTool: _asBoolOrNull(accessibility?['tool']),
+        notificationEnabled: notification?['enabled'] == true,
+        notificationConnected: notification?['connected'] == true,
+        keepaliveAttempted: keepalive?['attempted'] == true,
+        keepaliveStarted: keepalive?['started'] == true,
+        reconnectCount: _asInt(keepalive?['reconnects']),
+        packages: packages,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 把诊断日志复制到应用 cache；成功返回路径，失败返回错误码。
+  ///
+  /// 原生侧不会抛异常，这里也把平台异常收敛成 `unavailable`。
+  static Future<DiagExportResult> exportDiagLog() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'exportDiagLog',
+      );
+      if (raw == null) {
+        return const DiagExportResult(errorCode: 'unavailable');
+      }
+      final path = raw['path']?.toString();
+      final error =
+          raw['error']?.toString() ??
+          ((path != null && path.isNotEmpty) ? 'ok' : 'unavailable');
+      return DiagExportResult(path: path, errorCode: error);
+    } on PlatformException catch (e) {
+      return DiagExportResult(errorCode: e.code);
+    } on MissingPluginException {
+      return const DiagExportResult(errorCode: 'unavailable');
+    }
+  }
+
   /// 打开系统「通知使用权限」列表（`ACTION_NOTIFICATION_LISTENER_SETTINGS`）。
   static Future<bool> openNotificationListenerSettings() async {
     try {
@@ -503,11 +575,16 @@ class PlatformChannel {
     }
   }
 
-  static int _asInt(Object? value) {
+  static int _asInt(Object? value, {int fallback = 0}) {
     if (value is int) return value;
     if (value is num) return value.toInt();
-    return int.tryParse(value?.toString() ?? '') ?? 0;
+    return int.tryParse(value?.toString() ?? '') ?? fallback;
   }
+
+  static bool? _asBoolOrNull(Object? value) => value is bool ? value : null;
+
+  static Map<Object?, Object?>? _asMap(Object? value) =>
+      value is Map ? value : null;
 }
 
 /// 一条待挂起的本地提醒。
@@ -570,4 +647,88 @@ class AuthCallback {
 
   /// 原生回传的会话 state（未携带时为空串）。
   final String state;
+}
+
+/// 自动记账诊断快照（原生只读汇总；不载荷任何页面/通知文本）。
+class AutoDiagnosticsSnapshot {
+  /// 创建快照。
+  const AutoDiagnosticsSnapshot({
+    required this.accessibilityEnabled,
+    required this.accessibilityRunning,
+    required this.accessibilityTool,
+    required this.notificationEnabled,
+    required this.notificationConnected,
+    required this.keepaliveAttempted,
+    required this.keepaliveStarted,
+    required this.reconnectCount,
+    required this.packages,
+  });
+
+  /// 系统无障碍授权是否已勾选本应用。
+  final bool accessibilityEnabled;
+
+  /// 无障碍服务是否已实际连接（授权后系统可能尚未绑定）。
+  final bool accessibilityRunning;
+
+  /// 系统是否把服务当作 accessibility tool；null = 系统不提供该信息。
+  final bool? accessibilityTool;
+
+  /// 系统「通知使用权限」是否已授予。
+  final bool notificationEnabled;
+
+  /// 通知监听服务是否已实际连接。
+  final bool notificationConnected;
+
+  /// 是否尝试过前台保活。
+  final bool keepaliveAttempted;
+
+  /// 最近一次前台保活是否成功。
+  final bool keepaliveStarted;
+
+  /// 服务被系统重新连接的次数。
+  final int reconnectCount;
+
+  /// 按包名的事件统计（可能为空）。
+  final List<AutoPackageStats> packages;
+}
+
+/// 单个包名的事件统计。
+class AutoPackageStats {
+  /// 创建统计。
+  const AutoPackageStats({
+    required this.pkg,
+    required this.count,
+    required this.lastEventMs,
+    required this.lastResult,
+  });
+
+  /// 来源包名。
+  final String pkg;
+
+  /// 观察到的事件数。
+  final int count;
+
+  /// 最后一次事件时间（毫秒 UTC）。
+  final int lastEventMs;
+
+  /// 最后一次处置结果码（0..5；-1 = 尚无结果）。
+  final int lastResult;
+}
+
+/// 诊断日志导出结果。
+class DiagExportResult {
+  /// 创建结果。
+  const DiagExportResult({this.path, this.errorCode = ''});
+
+  /// cache 中的副本路径（成功时非空）。
+  final String? path;
+
+  /// 错误码（ok/no_log/no_external_dir/copy_failed/unavailable）。
+  final String errorCode;
+
+  /// 成功拿到可另存的文件。
+  bool get ok => path != null && path!.isNotEmpty;
+
+  /// 原生侧没有日志文件（尚未产生诊断行）。
+  bool get noLog => errorCode == 'no_log';
 }

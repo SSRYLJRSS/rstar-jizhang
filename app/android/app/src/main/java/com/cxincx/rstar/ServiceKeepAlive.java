@@ -21,9 +21,19 @@ final class ServiceKeepAlive {
     private static final String CHANNEL_ID = "auto_keepalive";
     private static final int NOTIFY_ID = 2;
 
+    // 诊断页只读：最近一次 startForeground 是否成功，以及服务被系统重新连接了几次。
+    // 进程内状态即可，失败细节仍只进 DiagLog。
+    private static volatile boolean sForegroundAttempted;
+    private static volatile boolean sForegroundStarted;
+    private static volatile int sStartCalls;
+
     private ServiceKeepAlive() {}
 
     static void start(Service svc) {
+        sForegroundAttempted = true;
+        sStartCalls++;
+        // 每次连接都重新判定：上一次成功不代表这次系统仍允许
+        sForegroundStarted = false;
         try {
             NotificationManager nm =
                     (NotificationManager) svc.getSystemService(Service.NOTIFICATION_SERVICE);
@@ -57,9 +67,25 @@ final class ServiceKeepAlive {
             } else {
                 svc.startForeground(NOTIFY_ID, b.build());
             }
+            sForegroundStarted = true;
             DiagLog.line(svc, "foreground started");
         } catch (RuntimeException e) {
             DiagLog.line(svc, "foreground failed: " + e);
         }
+    }
+
+    /** 是否尝试过前台保活（服务从未连接时为 false）。 */
+    static boolean foregroundAttempted() {
+        return sForegroundAttempted;
+    }
+
+    /** 最近一次前台保活是否成功。 */
+    static boolean foregroundStarted() {
+        return sForegroundStarted;
+    }
+
+    /** 服务被系统重新连接的次数（首次连接不计）。 */
+    static int reconnectCount() {
+        return Math.max(0, sStartCalls - 1);
     }
 }

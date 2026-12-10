@@ -77,6 +77,40 @@ class MainActivity : FlutterActivity() {
                         result.success(
                             com.cxincx.rstar.RstarNotificationListener.isConnected()
                         )
+                    // B1a：自动记账诊断页只读汇总（授权/运行/保活/每包结果码）。
+                    "autoDiagnostics" -> {
+                        try {
+                            result.success(
+                                com.cxincx.rstar.AutoDiagnostics.snapshot(
+                                    applicationContext,
+                                    SERVICE_CLASS
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("diag_failed", e.message, null)
+                        }
+                    }
+                    // B1a：把 rstar_diag.log 复制到 cache，由 Dart 走 SAF 另存。
+                    "exportDiagLog" -> {
+                        try {
+                            com.cxincx.rstar.AutoDiagnostics.exportDiagLog(
+                                applicationContext
+                            ) { path, error ->
+                                runOnUiThread {
+                                    result.success(
+                                        mapOf("path" to path, "error" to error)
+                                    )
+                                }
+                            }
+                        } catch (e: Exception) {
+                            result.success(
+                                mapOf<String, String?>(
+                                    "path" to null,
+                                    "error" to "unavailable"
+                                )
+                            )
+                        }
+                    }
                     "openNotificationListenerSettings" -> {
                         try {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
