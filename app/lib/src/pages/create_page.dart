@@ -318,7 +318,8 @@ class _CreatePageState extends State<CreatePage> {
             _comboGroupId = d.comboGroupId;
             // 组合地址/照片只挂在首片：从组根回填，避免编辑非首片时丢图。
             _address = parts.first.address;
-            _photos = parsePhotoPaths(parts.first.imgJson);
+            // 防御拷贝：解析结果之外再包一层可增长列表，后续拍照/删图原地改。
+            _photos = List<String>.of(parsePhotoPaths(parts.first.imgJson));
             if (_remark.trim().isEmpty && parts.first.comboName.isNotEmpty) {
               _remark = parts.first.comboName;
             }
@@ -385,7 +386,7 @@ class _CreatePageState extends State<CreatePage> {
     _selectedTarget = d.targetAccountId > 0 ? d.targetAccountId : null;
     _occurredMs = d.timeMs;
     _remark = d.remark;
-    _photos = parsePhotoPaths(d.imgJson);
+    _photos = List<String>.of(parsePhotoPaths(d.imgJson));
     _address = d.address;
     _bxState = d.bxState.clamp(0, 2).toInt();
     _includeInBudget = d.includeInBudget;
@@ -2646,7 +2647,18 @@ class _CreatePageState extends State<CreatePage> {
             Flexible(
               child: InteractiveViewer(
                 maxScale: 5,
-                child: Image.file(File(path), fit: BoxFit.contain),
+                child: Image.file(
+                  File(path),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Padding(
+                    padding: EdgeInsets.all(Tokens.s24),
+                    child: Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white,
+                      size: Tokens.iconLg,
+                    ),
+                  ),
+                ),
               ),
             ),
             Wrap(
@@ -2679,8 +2691,19 @@ class _CreatePageState extends State<CreatePage> {
                   ),
                 TextButton.icon(
                   style: overlayStyle,
-                  onPressed: () =>
-                      PlatformChannel.shareFile(path, mime: 'image/jpeg'),
+                  onPressed: () async {
+                    final ok = await PlatformChannel.shareFile(
+                      path,
+                      mime: _photoMimeOf(path),
+                    );
+                    if (!ok && dialogContext.mounted) {
+                      ScaffoldMessenger.of(dialogContext)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(content: Text(s.msgShareFailed)),
+                        );
+                    }
+                  },
                   icon: const Icon(Icons.share_outlined),
                   label: Text(s.sharePhoto),
                 ),
@@ -2987,4 +3010,17 @@ class _AmountDialogState extends State<_AmountDialog> {
       ],
     );
   }
+}
+
+/// 按扩展名推断分享 MIME：系统分享面板据此筛选可接收的应用。
+///
+/// 裁剪产物固定为 PNG；相机/相册原图可能无扩展名或为少见格式，交给 `image/*`。
+String _photoMimeOf(String path) {
+  final dot = path.lastIndexOf('.');
+  final ext = dot >= 0 ? path.substring(dot + 1).toLowerCase() : '';
+  return switch (ext) {
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'png' => 'image/png',
+    _ => 'image/*',
+  };
 }

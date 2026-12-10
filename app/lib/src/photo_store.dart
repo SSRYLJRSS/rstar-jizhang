@@ -170,9 +170,9 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
 
 /// 解析 `img_json`（`{"s":["path", ...]}`）为路径列表；非法/空 → 空列表。
 List<String> parsePhotoPaths(String imgJson) {
-  if (imgJson.trim().isEmpty) return const <String>[];
+  if (imgJson.trim().isEmpty) return <String>[];
   final match = RegExp(r'"s"\s*:\s*\[([^\]]*)\]').firstMatch(imgJson);
-  if (match == null) return const <String>[];
+  if (match == null) return <String>[];
   return <String>[
     for (final m in RegExp(r'"((?:[^"\\]|\\.)*)"').allMatches(match.group(1)!))
       m.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\\', '\\'),

@@ -162,6 +162,7 @@ abstract class RstarStrings {
   String get msgSameAccounts; // 转出与转入账户相同
   String get msgSaveFailed; // 保存失败
   String get msgDeleteFailed; // 删除失败
+  String get msgShareFailed; // 分享失败
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -2624,6 +2625,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgDeleteFailed => '删除失败';
   @override
+  String get msgShareFailed => '分享失败';
+  @override
   String get msgSelectCategory => '请选择分类';
 
   // ---- 通用表单（WP-13） ----
@@ -4920,6 +4923,8 @@ class RstarStringsEn extends RstarStrings {
   String get msgSaveFailed => 'Save failed';
   @override
   String get msgDeleteFailed => 'Delete failed';
+  @override
+  String get msgShareFailed => 'Share failed';
   @override
   String get msgSelectCategory => 'Select a category';
 

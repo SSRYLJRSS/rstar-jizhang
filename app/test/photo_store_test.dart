@@ -17,6 +17,20 @@ void main() {
     expect(parsePhotoPaths('not json'), isEmpty);
   });
 
+  test('空/非法 img_json 返回可增长列表（可继续添加照片）', () {
+    // 编辑回填与组合账户分支把解析结果直接赋给页面状态，之后拍照/删图/排序
+    // 会原地修改；返回不可变列表会让这些操作抛 UnsupportedError。
+    for (final raw in <String>['', '   ', 'not json', '{"other":1}']) {
+      final paths = parsePhotoPaths(raw);
+      expect(paths, isEmpty, reason: 'raw=$raw');
+      expect(
+        () => paths.add('book_1/a.jpg'),
+        returnsNormally,
+        reason: 'raw=$raw 的解析结果必须可增长',
+      );
+    }
+  });
+
   test('旧版 img_json 只取 s 数组', () {
     expect(parsePhotoPaths('{"other":[1],"s":["a.jpg","b.jpg"]}'), <String>[
       'a.jpg',
