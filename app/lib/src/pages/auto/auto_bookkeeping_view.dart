@@ -708,6 +708,9 @@ class AutoBookkeepingView extends StatelessWidget {
     'taobao' => s.autoAppTaobao,
     'meituan' => s.autoAppMeituan,
     'douyin' => s.autoAppDouyin,
+    'unionpay' => s.autoAppUnionpay,
+    'dcep' => s.autoAppDcep,
+    'mybank' => s.autoAppMybank,
     _ => key,
   };
 
@@ -718,6 +721,9 @@ class AutoBookkeepingView extends StatelessWidget {
     'taobao' => Icons.storefront_outlined,
     'meituan' => Icons.restaurant_outlined,
     'douyin' => Icons.music_note_outlined,
+    'unionpay' => Icons.credit_card_outlined,
+    'dcep' => Icons.payments_outlined,
+    'mybank' => Icons.account_balance_outlined,
     _ => Icons.apps,
   };
 }

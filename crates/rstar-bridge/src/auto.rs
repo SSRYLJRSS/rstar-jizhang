@@ -66,9 +66,9 @@ const CONFIG_AMOUNT_COLOR_SWAP: &str = "amount_color_swap";
 /// 包名以 `.` 结尾表示前缀族（如抖音 `com.ss.android.ugc.*`、美团 `com.sankuai.*`）；
 /// key 是稳定的持久化标识，显示名由 Dart 经 l10n 解析（禁止在 Rust 侧写用户文案）。
 ///
-/// 拼多多、云闪付、数字人民币、网商银行已下线（2026-12-09 产品决定）：拼多多支付
-/// 走微信/支付宝；云闪付/数币/网商银行当前没有可验证的真机链路，先不监听。
-/// 引擎里的包名规则保留，重开时只需加回本表。
+/// 云闪付、数字人民币、网商银行已重新开启，但仍待真机验证真实支付链路；
+/// 通知监听没有这三家的官方标题样本，因此它们只走无障碍页面。
+/// 拼多多支付走微信/支付宝记录，不再单独监听（引擎里的包名规则保留，但无入口）。
 pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("alipay", &["com.eg.android.AlipayGphone"]),
     ("wechat", &["com.tencent.mm"]),
@@ -79,10 +79,14 @@ pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("taobao", &["com.taobao.taobao", "com.tmall.wireless"]),
     ("meituan", &["com.sankuai.", "com.dianping.v1"]),
     ("douyin", &["com.ss.android.ugc."]),
+    ("unionpay", &["com.unionpay"]),
+    ("dcep", &["cn.gov.pbc.dcep"]),
+    ("mybank", &["com.mybank.android.phone"]),
 ];
 
-/// 已下线但仍接受的历史应用 key：只用于兼容旧配置里的禁用列表，不再监听。
-pub const LEGACY_APP_KEYS: &[&str] = &["pdd", "unionpay", "dcep", "mybank"];
+/// 历史应用 key：只用于兼容旧配置里的禁用列表（保存时不报错）。
+/// 拼多多已被取消支持，旧配置里残留的 `pdd` 视为未知 key 拒绝，不再当作可启用应用。
+pub const LEGACY_APP_KEYS: &[&str] = &["unionpay", "dcep", "mybank"];
 
 /// 包名 → 内置应用 key（未收录 → None；前缀族按起点匹配）。
 pub fn app_key_for_pkg(pkg: &str) -> Option<&'static str> {
@@ -2534,6 +2538,9 @@ mod tests {
         );
         assert_eq!(app_key_for_pkg("com.sankuai.meituan"), Some("meituan"));
         assert_eq!(app_key_for_pkg("com.tmall.wireless"), Some("taobao"));
+        assert_eq!(app_key_for_pkg("com.unionpay"), Some("unionpay"));
+        assert_eq!(app_key_for_pkg("cn.gov.pbc.dcep"), Some("dcep"));
+        assert_eq!(app_key_for_pkg("com.mybank.android.phone"), Some("mybank"));
         assert_eq!(app_key_for_pkg("com.example.unknown"), None);
         // 前缀族必须带点，`…ugc2` 不命中
         assert_eq!(app_key_for_pkg("com.ss.android.ugc2"), None);

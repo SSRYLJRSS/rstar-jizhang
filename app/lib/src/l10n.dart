@@ -1189,6 +1189,15 @@ abstract class RstarStrings {
   /// 应用名：抖音。
   String get autoAppDouyin;
 
+  /// 应用名：云闪付。
+  String get autoAppUnionpay;
+
+  /// 应用名：数字人民币。
+  String get autoAppDcep;
+
+  /// 应用名：网商银行。
+  String get autoAppMybank;
+
   /// 落库策略开关：先存草稿确认后入账。
   String get autoDraftMode;
 
@@ -3681,6 +3690,12 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoAppDouyin => '抖音';
   @override
+  String get autoAppUnionpay => '云闪付';
+  @override
+  String get autoAppDcep => '数字人民币';
+  @override
+  String get autoAppMybank => '网商银行';
+  @override
   String get autoDraftMode => '先存草稿，确认后入账';
   @override
   String get autoDraftModeHint => '识别到支付后弹窗确认；关闭则识别即入账';
@@ -5955,6 +5970,12 @@ class RstarStringsEn extends RstarStrings {
   String get autoAppMeituan => 'Meituan';
   @override
   String get autoAppDouyin => 'Douyin';
+  @override
+  String get autoAppUnionpay => 'UnionPay';
+  @override
+  String get autoAppDcep => 'e-CNY';
+  @override
+  String get autoAppMybank => 'MYbank';
   @override
   String get autoDraftMode => 'Save as draft first';
   @override

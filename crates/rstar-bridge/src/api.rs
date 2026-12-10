@@ -14011,17 +14011,24 @@ mod tests {
         assert_eq!(s.book_id, DEFAULT_BOOK_ID);
         assert_eq!(s.default_account_id, 0);
         assert_eq!(s.total_count, 0);
-        assert_eq!(auto_apps_on(&conn).unwrap().len(), 6);
+        assert_eq!(auto_apps_on(&conn).unwrap().len(), 9);
         assert!(
             auto_apps_on(&conn).unwrap().iter().all(|a| a.enabled),
             "P3：支持的应用默认全部打开"
         );
-        for legacy in ["pdd", "unionpay", "dcep", "mybank"] {
+        for reopened in ["unionpay", "dcep", "mybank"] {
             assert!(
-                !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == legacy),
-                "{legacy} 已下线，不能再出现在支持列表"
+                auto_apps_on(&conn)
+                    .unwrap()
+                    .iter()
+                    .any(|a| a.key == reopened && a.enabled),
+                "{reopened} 重新开启后应出现在支持列表且默认开启"
             );
         }
+        assert!(
+            !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"),
+            "拼多多取消支持后不能再出现在支持列表"
+        );
 
         set_auto_settings_on(
             &conn,
@@ -14783,8 +14790,8 @@ mod tests {
             get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
             "0"
         );
-        // 已下线应用 key（pdd）仍兼容旧配置：保存不报错，但不会再出现在支持列表
-        set_auto_settings_on(
+        // 拼多多已取消支持：旧配置里残留的 pdd 不再被当作可启用应用，保存直接拒绝
+        let pdd = set_auto_settings_on(
             &conn,
             true,
             true,
@@ -14792,9 +14799,12 @@ mod tests {
             0,
             &["pdd".to_string()],
             false,
-        )
-        .unwrap();
-        assert!(!auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"));
+        );
+        assert!(pdd.is_err(), "pdd 已取消支持，不应再能写进禁用列表");
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
+            "0"
+        );
     }
 
     // ---- RP-02：显式本地窗口 ----
