@@ -25,7 +25,7 @@ use rstar_storage::repo::{
     DetailRepo,
 };
 use rstar_storage::{seed, StorageError};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// 进程级去重状态（原 AutoService.g/f 语义：只记「上次成功处理」的事件）。
 #[derive(Debug, Default)]
@@ -406,7 +406,9 @@ pub fn map_draft_with(
 /// 跨通道互斥只覆盖「同一应用 + 同类型 + 同金额 + 约 12 秒内」：支付宝等应用
 /// 在付款瞬间会同时产生页面事件与系统通知，两路文本集合不同、页面指纹必然
 /// 不同，必须靠通道级短窗口挡住第二笔；窗口刻意取短，避免把 12 秒内真实发生
-/// 的第二笔同额消费误吞。同通道去重仍由 [`event_key`] 的页面指纹负责。
+/// 的第二笔同额消费误吞。能提取到订单号时，订单号并入互斥键：单号不同的同额
+/// 交易直接放行，只有单号相同（或都拿不到单号）才走窗口互斥。
+/// 同通道去重仍由 [`event_key`] 的页面指纹负责。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     /// 无障碍事件（`nativeOnEvent`）。
@@ -610,7 +612,8 @@ const CONFIRMED_PREFIX: &str = "auto_confirmed:";
 const CLAIM_PREFIX: &str = "auto_claim:";
 /// 事件记录保留期（7 天；大于支付页重复出现的最长时间）。
 const EVENT_TTL_MS: i64 = 7 * 24 * 3_600_000;
-/// 跨通道互斥键前缀。键 = `auto_xchan:{app_key}|{kind}|{amount_cents}`。
+/// 跨通道互斥键前缀。键 = `auto_xchan:{app_key}|{kind}|{amount_cents}`；
+/// 有订单号时再追加 `|{order_id}`，把「同额不同单号」的两笔真实交易区分开。
 const XCHAN_PREFIX: &str = "auto_xchan:";
 /// 跨通道短窗口（12 秒）：同一笔支付的无障碍事件与系统通知通常相差 < 2 秒，
 /// 12 秒覆盖通知延迟，又不会把随后真实发生的第二笔同额消费误判为重复。
@@ -620,23 +623,66 @@ const PRUNE_INTERVAL_MS: i64 = 60_000;
 /// 上次清理时间（进程级；0 = 尚未清理）。
 static LAST_PRUNE_MS: AtomicI64 = AtomicI64::new(0);
 
+/// 标记是否仍在 TTL 内且来自另一通道（值格式 `{时间戳}:{通道}`）。
+fn other_channel_marker(value: &str, channel: Channel, now_ms: TimestampMs) -> bool {
+    let (ts, ch) = value
+        .split_once(':')
+        .map(|(ts, ch)| (ts.parse::<i64>().unwrap_or(0), ch))
+        .unwrap_or((0, ""));
+    now_ms.saturating_sub(ts) <= XCHAN_TTL_MS && ch != channel.as_str()
+}
+
 /// 跨通道互斥检查（必须在入账事务内调用）。
 ///
 /// - 首次写入标记 → 放行；
 /// - 标记未过期且来自**另一通道** → 返回标记键，调用方删除并丢弃本次；
 /// - 同通道或已过期 → 刷新时间后放行（同通道的真实第二笔由 `event_key` 判定）。
+///
+/// 订单号能证明交易身份：带上 `order_id` 时键里多一段，**不同单号**的
+/// 同应用/同类型/同金额交易不会互相互斥（只记诊断），从而不再被 12 秒窗口静默吞掉；
+/// 单号缺失时沿用无后缀键的旧行为（宁可不判重也不吞账）。
+/// 旧版本/无单号事件只写无后缀键，因此带单号的事件仍要查一次它：TTL 内命中另一通道
+/// 时按「同一笔的无单号一支」保守抑制，避免升级瞬间把同一笔记成两笔。
 fn cross_channel_check(
     tx: &Connection,
     app_key: &str,
     draft: &DraftBill,
     channel: Channel,
     now_ms: TimestampMs,
+    order_id: Option<&str>,
 ) -> Result<Option<String>, StorageError> {
-    let key = format!(
+    let base = format!(
         "{XCHAN_PREFIX}{app_key}|{}|{}",
         bill_kind_code(draft.kind),
         draft.amount
     );
+    let order = order_id.map(str::trim).filter(|s| !s.is_empty());
+    let key = match order {
+        Some(o) => format!("{base}|{o}"),
+        None => base.clone(),
+    };
+    if order.is_some() {
+        let legacy: Option<String> = tx
+            .query_row("SELECT value FROM configs WHERE key = ?1", [&base], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if legacy
+            .as_deref()
+            .is_some_and(|v| other_channel_marker(v, channel, now_ms))
+        {
+            return Ok(Some(base));
+        }
+        // 同额不同单号必然来自另一笔真实交易：先记诊断，再按新键放行。
+        for (old_key, old_value) in ConfigRepo::new(tx).list_prefix(&format!("{base}|"))? {
+            if old_key != key && other_channel_marker(&old_value, channel, now_ms) {
+                log::info!(
+                    "跨通道同额但单号不同，放行第二笔 app={app_key} amount={}",
+                    draft.amount
+                );
+            }
+        }
+    }
     let inserted = tx.execute(
         "INSERT OR IGNORE INTO configs(key, value) VALUES (?1, ?2)",
         rusqlite::params![key, format!("{now_ms}:{}", channel.as_str())],
@@ -648,11 +694,7 @@ fn cross_channel_check(
         tx.query_row("SELECT value FROM configs WHERE key = ?1", [&key], |row| {
             row.get(0)
         })?;
-    let (ts, ch) = value
-        .split_once(':')
-        .map(|(ts, ch)| (ts.parse::<i64>().unwrap_or(0), ch))
-        .unwrap_or((0, ""));
-    if now_ms.saturating_sub(ts) <= XCHAN_TTL_MS && ch != channel.as_str() {
+    if other_channel_marker(&value, channel, now_ms) {
         return Ok(Some(key));
     }
     tx.execute(
@@ -942,7 +984,7 @@ fn store_once(
     let target_name = target_owned.as_deref();
     // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
     let key = event_key(package, page_fp, draft, channel == Channel::A11y);
-    if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms)? {
+    if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms, order_id)? {
         // 一次性消费：删除标记后提交，让紧随其后的真实同额交易不被继续压制。
         // 同时记下本通道的事件键：通知连接重放/进程重启后同一通知不会再绕过
         // 12 秒窗口重新入账。
@@ -3641,6 +3683,127 @@ mod tests {
         .unwrap();
         assert!(matches!(r1, StoreResult::Disabled));
         assert!(matches!(r2, StoreResult::Disabled));
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 跨通道窗口内，同应用/同类型/同金额但**订单号不同**的两笔真实交易都必须保留：
+    /// 订单号已能证明它们是不同交易，不能再被「同额短窗口」静默吞掉。
+    #[test]
+    fn two_same_amount_different_order_ids_across_channels_both_kept() {
+        let db = temp_db("xchan_diff_order");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_with_order(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            Some("4200000000000001"),
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_with_order(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            Some("4200000000000002"),
+            t + 3_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }), "{r1:?}");
+        assert!(
+            matches!(r2, StoreResult::Stored { .. }),
+            "单号不同的第二笔不得被跨通道窗口吞掉: {r2:?}"
+        );
+        assert_eq!(auto_rows(&db), 2);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 同一订单号跨通道重复上报（无障碍先、通知后）仍只入一笔。
+    #[test]
+    fn same_order_id_across_channels_keeps_one_row() {
+        let db = temp_db("xchan_same_order");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let r1 = store_draft_with_order(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            Some("4200000000000001"),
+            t,
+            Lang::Zh,
+        )
+        .unwrap();
+        let r2 = store_draft_with_order(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "notify:1:abc",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            Some("4200000000000001"),
+            t + 3_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r1, StoreResult::Stored { .. }), "{r1:?}");
+        assert!(matches!(r2, StoreResult::CrossChannelDuplicate), "{r2:?}");
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 老键兼容：旧版本只写「无单号」标记；带单号的事件在 TTL 内遇到另一通道的
+    /// 无单号标记时，仍按「同一笔的无单号一支」保守抑制，不升级成两笔。
+    #[test]
+    fn legacy_marker_without_order_still_suppresses_ordered_event() {
+        let db = temp_db("xchan_legacy");
+        let draft = expense_draft("便利店");
+        let t = 1_760_000_000_000;
+        let key = format!(
+            "{XCHAN_PREFIX}alipay|{}|{}",
+            bill_kind_code(draft.kind),
+            draft.amount
+        );
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn)
+                .set(&key, &format!("{t}:notify"))
+                .unwrap();
+        }
+        let r = store_draft_with_order(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "page-a",
+            Channel::A11y,
+            &draft,
+            Some("现金"),
+            None,
+            None,
+            Some("4200000000000001"),
+            t + 1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::CrossChannelDuplicate), "{r:?}");
+        assert_eq!(auto_rows(&db), 0);
         let _ = std::fs::remove_file(&db);
     }
 }
