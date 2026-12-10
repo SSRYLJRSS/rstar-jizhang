@@ -166,7 +166,7 @@ object ReminderScheduler {
             builder.setDefaults(Notification.DEFAULT_ALL)
         }
         val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_rstar)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)

@@ -49,7 +49,7 @@ final class RstarNotifier {
                 .setContentText(text)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion(ctx, title, CHANNEL_ID))
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_rstar)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true);
         try {
@@ -81,7 +81,7 @@ final class RstarNotifier {
                 .setContentText(text)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion(ctx, title, CHANNEL_ID_DRAFT))
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_rstar)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true);
         if (open != null) {
@@ -126,7 +126,7 @@ final class RstarNotifier {
             pub = new Notification.Builder(ctx);
         }
         return pub.setContentTitle(title)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_rstar)
                 .build();
     }
 

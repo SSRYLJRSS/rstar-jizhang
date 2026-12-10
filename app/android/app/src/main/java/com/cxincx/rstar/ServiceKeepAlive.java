@@ -58,7 +58,7 @@ final class ServiceKeepAlive {
             }
             b.setContentTitle(svc.getString(R.string.auto_keepalive_title))
                     .setContentText(svc.getString(R.string.auto_keepalive_text))
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setSmallIcon(R.drawable.ic_stat_rstar)
                     .setOngoing(true)
                     .setShowWhen(false);
             if (Build.VERSION.SDK_INT >= 34) {

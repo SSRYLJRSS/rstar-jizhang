@@ -113,7 +113,7 @@ object DailyReminder {
             Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_rstar)
             .setContentTitle("R星记账")
             .setContentText("别忘了记录今天的收支")
             .setAutoCancel(true)
