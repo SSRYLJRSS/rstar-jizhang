@@ -302,9 +302,13 @@ final class AutoEventPipeline {
         return consumed;
     }
 
+    /**
+     * 只有支付宝需要首事件缓冲：它的支付页会先给出半截节点树，600ms 后才是完整页面；
+     * 网商银行走自己的详情页解析路径，不需要这段延迟，套用支付宝的缓冲只会把它的
+     * 首事件推迟到页面切换之后。
+     */
     private static boolean isAli(String pkg) {
-        return "com.eg.android.AlipayGphone".equals(pkg)
-                || "com.mybank.android.phone".equals(pkg);
+        return "com.eg.android.AlipayGphone".equals(pkg);
     }
 
     private static String safeClassName(AccessibilityEvent ev) {
