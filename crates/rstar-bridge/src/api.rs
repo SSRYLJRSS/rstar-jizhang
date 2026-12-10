@@ -280,7 +280,7 @@ fn hide_system_bills(conn: &Connection) -> bool {
 ///
 /// 不能固定回落 `DEFAULT_BOOK_ID`：恢复/导入的库可能只有账本 7/9，
 /// 固定按 1 查找会让「换库成功」变成「下次启动报记录不存在」。
-fn current_book_id(conn: &Connection) -> i64 {
+pub(crate) fn current_book_id(conn: &Connection) -> i64 {
     let saved = ConfigRepo::new(conn)
         .get_i64(CONFIG_CURRENT_BOOK)
         .ok()
@@ -1654,7 +1654,7 @@ fn create_expense_on(
 ///
 /// 跨账本引用会让账户腿串到另一本的余额与报表；批量改账户/分类尤其容易
 /// 把 A 本明细挂到 B 本账户上。`ids <= 0` 视为未设置，跳过。
-fn ensure_detail_refs_in_book(
+pub(crate) fn ensure_detail_refs_in_book(
     conn: &Connection,
     book_id: i64,
     account_id: i64,
@@ -1714,7 +1714,7 @@ fn ensure_no_target_for_single_leg(kind: i32, target_account_id: i64) -> Result<
 /// 换算成基准币入库并记录原币/汇率——换算口径（i128 中间量、除法截断）全在 Rust 侧，
 /// Dart 不重复实现。
 #[allow(clippy::too_many_arguments)]
-fn insert_manual_on(
+pub(crate) fn insert_manual_on(
     conn: &Connection,
     kind: i32,
     book_id: i64,

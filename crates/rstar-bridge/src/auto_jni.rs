@@ -574,6 +574,62 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     }
 }
 
+/// JNI 导出：通知常驻栏「+」快速记账（无草稿，ADR-0066）。
+///
+/// `QuickEntry` 不是 Android 组件，拿不到 Service/Context，所以库路径由 Java 侧
+/// 传入（`filesDir/ledger.db`）；Rust 侧只按显式参数校验与入库。
+/// 返回 [`crate::auto::quick_result`] 结果码（0 成功，非 0 由 Java 本地化原因）。
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    book_id: jlong,
+    kind: jint,
+    amount_cents: jlong,
+    category_id: jlong,
+    account_id: jlong,
+    target_account_id: jlong,
+    remark: JString<'local>,
+) -> jint {
+    let path = jstring_to_string(&mut env, &db_path);
+    if path.is_empty() {
+        log::error!("快速记账缺少账本路径");
+        return crate::auto::quick_result::STORAGE;
+    }
+    let remark = jstring_to_string(&mut env, &remark);
+    let now = wall_clock_ms();
+    match rstar_storage::open(std::path::Path::new(&path)) {
+        Ok(conn) => {
+            match crate::auto::quick_entry_on(
+                &conn,
+                book_id,
+                kind,
+                amount_cents,
+                category_id,
+                account_id,
+                target_account_id,
+                &remark,
+                now,
+            ) {
+                Ok(detail_id) => {
+                    log::info!("快速记账已入库 detail={detail_id}");
+                    crate::auto::quick_result::OK
+                }
+                Err(e) => {
+                    log::error!("快速记账失败 book={book_id} code={}: {e}", e.code);
+                    e.code
+                }
+            }
+        }
+        Err(e) => {
+            log::error!("快速记账打开账本失败: {e}");
+            crate::auto::quick_result::STORAGE
+        }
+    }
+}
+
 /// JNI 导出：悬浮窗「取消」——删除草稿。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeDiscardDraft<

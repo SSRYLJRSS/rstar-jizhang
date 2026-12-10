@@ -300,6 +300,10 @@ pub struct Strings {
     pub auto_invalid_amount: &'static str,
     /// 悬浮窗：保存失败
     pub auto_save_failed: &'static str,
+    /// 快速记账悬浮窗标题（通知常驻栏「+」，ADR-0066）
+    pub quick_panel_title: &'static str,
+    /// 快速记账悬浮窗分类区提示：分类可选
+    pub quick_panel_choose_category: &'static str,
     // ---- 回收站（WP-10a）----
     /// 回收站（页面标题 / 首页入口）
     pub recycle: &'static str,
@@ -492,6 +496,8 @@ pub const ZH: Strings = Strings {
     auto_panel_all: "全部分类",
     auto_invalid_amount: "金额无效",
     auto_save_failed: "保存失败",
+    quick_panel_title: "快速记账",
+    quick_panel_choose_category: "选择分类（可选）",
     // 回收站（WP-10a）
     recycle: "回收站",
     restore: "恢复",
@@ -647,6 +653,8 @@ pub const EN: Strings = Strings {
     auto_panel_all: "All categories",
     auto_invalid_amount: "Invalid amount",
     auto_save_failed: "Save failed",
+    quick_panel_title: "Quick entry",
+    quick_panel_choose_category: "Pick a category (optional)",
     // Recycle bin (WP-10a)
     recycle: "Recycle bin",
     restore: "Restore",

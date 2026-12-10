@@ -25,6 +25,8 @@ use rstar_storage::repo::{
     DetailRepo,
 };
 use rstar_storage::{seed, StorageError};
+
+use crate::api::{current_book_id, ensure_detail_refs_in_book, insert_manual_on};
 use rusqlite::{Connection, OptionalExtension};
 
 /// 进程级去重状态（原 AutoService.g/f 语义：只记「上次成功处理」的事件）。
@@ -60,6 +62,9 @@ const CONFIG_CURRENT_BOOK: &str = "current_book_id";
 
 /// 收支配色互换键（与 `api::CONFIG_KEY_AMOUNT_COLOR_SWAP` 同键；`"1"` = 红涨绿跌）。
 const CONFIG_AMOUNT_COLOR_SWAP: &str = "amount_color_swap";
+
+/// 记账默认账户键（与 Flutter `create_settings_page.dart` 同键；0/空 = 用账本首个账户）。
+const CONFIG_CREATE_DEFAULT_ACCOUNT: &str = "create_default_account";
 
 /// 内置支持应用：`(应用 key, 包名列表)`。
 ///
@@ -1683,11 +1688,282 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// 快速记账结果码（ADR-0066，JNI 返回给 Java；改值前先改 ADR）。
+///
+/// 只在 Android JNI 与宿主单测使用；宿主编译（非测试）无调用点。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod quick_result {
+    /// 成功。
+    pub const OK: i32 = 0;
+    /// 金额无效（<= 0）。
+    pub const AMOUNT: i32 = 1;
+    /// 账本已切换/不存在/非人民币。
+    pub const BOOK: i32 = 2;
+    /// 账户或分类不属于该账本。
+    pub const REFS: i32 = 3;
+    /// 分类与收支类型不一致。
+    pub const CATEGORY: i32 = 4;
+    /// 转账缺对方账户或两端相同。
+    pub const TRANSFER: i32 = 5;
+    /// 存储/数据库错误。
+    pub const STORAGE: i32 = 6;
+    /// 其它参数非法。
+    pub const PARAM: i32 = 7;
+}
+
+/// 快速记账失败：结果码 + 原始错误（日志/单测用，用户原因由 Java 按码本地化）。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, thiserror::Error)]
+#[error("quick entry failed (code {code}): {source}")]
+pub struct QuickEntryError {
+    /// [`quick_result`] 中的结果码。
+    pub code: i32,
+    /// 底层错误。
+    #[source]
+    pub source: StorageError,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl QuickEntryError {
+    fn new(code: i32, msg: &str) -> Self {
+        Self {
+            code,
+            source: StorageError::Invalid(msg.to_string()),
+        }
+    }
+
+    fn storage(code: i32, source: StorageError) -> Self {
+        Self { code, source }
+    }
+}
+
+/// 快速记账（通知常驻栏「+」）：当前账本手工入库，无草稿、无通知、无幂等键。
+///
+/// 面板回传的 `book_id` 在真正写入前再核对一次：通知里的面板可能停留过账本切换，
+/// 过期 bookId 必须拒绝而不是写进另一个账本。
+///
+/// 校验顺序与 [`crate::api::save_detail_full_on`] 一致：账本 → 引用归属 → 分类类型 →
+/// 手工入库（内部同事务重算余额）。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn quick_entry_on(
+    conn: &Connection,
+    book_id: i64,
+    kind: i32,
+    amount_cents: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    remark: &str,
+    now_ms: TimestampMs,
+) -> Result<i64, QuickEntryError> {
+    if book_id != current_book_id(conn) {
+        return Err(QuickEntryError::new(
+            quick_result::BOOK,
+            "current book changed",
+        ));
+    }
+    let currency: Option<i64> = conn
+        .query_row(
+            "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
+            [book_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e.into()))?;
+    let Some(currency) = currency else {
+        return Err(QuickEntryError::new(
+            quick_result::BOOK,
+            "current book missing",
+        ));
+    };
+    if currency != seed::RMB_ID {
+        return Err(QuickEntryError::new(
+            quick_result::BOOK,
+            "non-RMB book is read-only",
+        ));
+    }
+    if !(0..=2).contains(&kind) {
+        return Err(QuickEntryError::new(
+            quick_result::PARAM,
+            "invalid detail type",
+        ));
+    }
+    if amount_cents <= 0 {
+        return Err(QuickEntryError::new(
+            quick_result::AMOUNT,
+            "amount must be positive",
+        ));
+    }
+    ensure_detail_refs_in_book(conn, book_id, account_id, target_account_id, 0, category_id)
+        .map_err(|e| QuickEntryError::storage(quick_result::REFS, e))?;
+    let group_id = if category_id > 0 {
+        let category = CategoryRepo::new(conn)
+            .get_category(category_id)
+            .map_err(|e| QuickEntryError::storage(quick_result::REFS, e))?;
+        if category.detail_type != kind {
+            return Err(QuickEntryError::new(
+                quick_result::CATEGORY,
+                "category type mismatch",
+            ));
+        }
+        category.group_id
+    } else {
+        0
+    };
+    let accounts = AccountRepo::new(conn)
+        .list_by_book(book_id)
+        .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))?;
+    let account_id = if account_id > 0 {
+        account_id
+    } else {
+        quick_default_account(conn, &accounts)
+    };
+    if kind == detail_type::TRANSFER {
+        if target_account_id <= 0 {
+            return Err(QuickEntryError::new(
+                quick_result::TRANSFER,
+                "transfer target missing",
+            ));
+        }
+        if target_account_id == account_id {
+            return Err(QuickEntryError::new(
+                quick_result::TRANSFER,
+                "transfer accounts are the same",
+            ));
+        }
+    }
+    insert_manual_on(
+        conn,
+        kind,
+        book_id,
+        amount_cents,
+        group_id,
+        category_id,
+        account_id,
+        target_account_id,
+        now_ms,
+        remark.to_string(),
+        seed::RMB_ID,
+        1000,
+    )
+    .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))
+}
+
+/// 快速记账默认账户：应用「记账默认项」指定且属于该账本时用它，否则账本首个账户。
+///
+/// 与 Flutter `create_page.dart` 的新建账单口径一致；`0` 表示账本没有账户。
+fn quick_default_account(conn: &Connection, accounts: &[Account]) -> i64 {
+    let preferred = ConfigRepo::new(conn)
+        .get_i64(CONFIG_CREATE_DEFAULT_ACCOUNT)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    if preferred > 0 && accounts.iter().any(|a| a.id == preferred) {
+        preferred
+    } else {
+        accounts.first().map(|a| a.id).unwrap_or(0)
+    }
+}
+
+/// 快速记账面板数据（无草稿）：当前账本、默认账户、四档分类、快速文案。
+///
+/// 与自动草稿面板共用同一套 JSON 结构，Java 侧只按 `"quick": true` 分支出快速语义；
+/// 不读 `auto_config`（通知「+」必须记到用户当前正在看的账本，而不是自动记账配置本）。
+fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageError> {
+    let book_id = current_book_id(conn);
+    let book = BookRepo::new(conn).get(book_id)?;
+    let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
+    let account_id = quick_default_account(conn, &accounts);
+    let swap_amount_colors = ConfigRepo::new(conn)
+        .get(CONFIG_AMOUNT_COLOR_SWAP)?
+        .map(|v| v.trim() == "1")
+        .unwrap_or(true);
+    let c_repo = CategoryRepo::new(conn);
+    let mut cats_json = String::new();
+    for (i, dt) in [
+        detail_type::EXPENSE,
+        detail_type::INCOME,
+        detail_type::TRANSFER,
+        detail_type::BORROW,
+    ]
+    .iter()
+    .enumerate()
+    {
+        if i > 0 {
+            cats_json.push(',');
+        }
+        cats_json.push_str(&format!("\"{dt}\":["));
+        let mut first = true;
+        for g in c_repo.list_groups(book_id, *dt)? {
+            for c in c_repo.list_categories_by_group(g.id)? {
+                if !first {
+                    cats_json.push(',');
+                }
+                first = false;
+                cats_json.push_str(&format!(
+                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\"}}",
+                    c.id,
+                    json_escape(&c.name),
+                    c.group_id,
+                    json_escape(&g.name)
+                ));
+            }
+        }
+        cats_json.push(']');
+    }
+    let accounts_json: Vec<String> = accounts
+        .iter()
+        .map(|a| format!("{{\"id\":{},\"name\":\"{}\"}}", a.id, json_escape(&a.name)))
+        .collect();
+    let s = strings(lang);
+    Ok(format!(
+        "{{\"quick\":true,\"draftId\":0,\"bookId\":{},\"bookName\":\"{}\",\"kind\":0,\
+          \"amountCents\":0,\"timeMs\":0,\"accountId\":{},\"targetAccountId\":0,\
+          \"swapAmountColors\":{},\"categoryName\":\"\",\"remark\":\"\",\
+          \"accounts\":[{}],\"categories\":{{{}}},\
+          \"labels\":{{\"title\":\"{}\",\"expense\":\"{}\",\"income\":\"{}\",\"transfer\":\"{}\",\
+          \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
+          \"draft\":\"{}\",\"chooseCategory\":\"{}\",\"more\":\"{}\",\
+          \"search\":\"{}\",\"all\":\"{}\",\
+          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\"}}}}",
+        book_id,
+        json_escape(&book.name),
+        account_id,
+        swap_amount_colors,
+        accounts_json.join(","),
+        cats_json,
+        json_escape(s.quick_panel_title),
+        json_escape(s.expense),
+        json_escape(s.income),
+        json_escape(s.transfer),
+        json_escape(s.type_borrow),
+        json_escape(s.account),
+        json_escape(s.remark),
+        json_escape(s.save),
+        json_escape(s.cancel),
+        json_escape(s.save_draft),
+        json_escape(s.quick_panel_choose_category),
+        json_escape(s.auto_panel_more),
+        json_escape(s.auto_panel_search),
+        json_escape(s.auto_panel_all),
+        json_escape(s.auto_draft_saved),
+        json_escape(s.auto_invalid_amount),
+        json_escape(s.auto_save_failed),
+    ))
+}
+
 /// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + 文案。
+///
+/// `draft_id == 0` 为通知常驻栏「+」的快速面板（无草稿，ADR-0066），其余仍是
+/// 自动记账草稿面板。
 ///
 /// Java 侧只负责渲染与回传选择（不查库、不拼账务语义）。`lang` 与通知文案同源：
 /// 系统语言为英文时面板不应还是中文。
 pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String, StorageError> {
+    if draft_id == 0 {
+        return quick_panel_json(conn, lang);
+    }
     let cfg = auto_config(conn)?;
     // 与 Flutter `ThemeSettings.amountColorSwap` 同键同默认：未配置 = 红涨绿跌，
     // 否则悬浮窗会与应用里「收入红、支出绿」的默认配色相反。
@@ -3807,5 +4083,244 @@ mod tests {
         assert!(matches!(r, StoreResult::CrossChannelDuplicate), "{r:?}");
         assert_eq!(auto_rows(&db), 0);
         let _ = std::fs::remove_file(&db);
+    }
+
+    // ---- 快速记账（ADR-0066）----
+
+    /// 取某档第一个二级分类 id。
+    fn first_category(conn: &Connection, dt: i32) -> i64 {
+        let repo = CategoryRepo::new(conn);
+        for g in repo.list_groups(seed::DEFAULT_BOOK_ID, dt).unwrap() {
+            if let Some(c) = repo.list_categories_by_group(g.id).unwrap().first() {
+                return c.id;
+            }
+        }
+        panic!("seed 缺少分类");
+    }
+
+    /// 新建账本并返回 id（快速记账跨账本用例）。
+    fn insert_book(conn: &Connection, name: &str) -> i64 {
+        BookRepo::new(conn)
+            .insert(&rstar_storage::repo::Book {
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    /// 在账本下新建账户并返回 id。
+    fn insert_account(conn: &Connection, book_id: i64, name: &str) -> i64 {
+        AccountRepo::new(conn)
+            .insert(&Account {
+                book_id,
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn count_config_prefix(conn: &Connection, prefix: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM configs WHERE key LIKE ?1",
+            [format!("{prefix}%")],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// 快速记账 = 当前账本手工入库：MANUAL、无草稿、无幂等/认领键、无通知。
+    #[test]
+    fn quick_entry_is_manual_without_draft_or_idempotency() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let id = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            1234,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "   ",
+            1_760_000_000_000,
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.book_id, seed::DEFAULT_BOOK_ID);
+        assert_eq!(d.from_src, source::MANUAL);
+        assert_eq!(d.amount_cents, 1234);
+        assert_eq!(d.category_id, Some(cat));
+        // 手工记账不写订单号：重复点按会各自入账，不去重（ADR-0066 明示取舍）。
+        assert!(d.import_row_key.is_none());
+        assert!(d.remark.is_none());
+        assert_eq!(count_config_prefix(&conn, "auto_draft:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+    }
+
+    /// 金额必须 > 0。
+    #[test]
+    fn quick_entry_rejects_non_positive_amount() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            0,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::AMOUNT);
+    }
+
+    /// 跨账本：面板 bookId 已过期（当前账本已切换）或引用属于别的账本都拒绝。
+    #[test]
+    fn quick_entry_rejects_stale_or_cross_book_refs() {
+        let conn = seeded();
+        let book2 = insert_book(&conn, "旅行账本");
+        let account2 = insert_account(&conn, book2, "旅费");
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let now = 1_760_000_000_000;
+        // 账本不是当前账本
+        let err = quick_entry_on(
+            &conn,
+            book2,
+            detail_type::EXPENSE,
+            100,
+            0,
+            account2,
+            0,
+            "",
+            now,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::BOOK);
+        // 当前账本 + 另一账本的账户
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            cat,
+            account2,
+            0,
+            "",
+            now,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::REFS);
+    }
+
+    /// 分类必须与收支档一致。
+    #[test]
+    fn quick_entry_rejects_category_of_other_kind() {
+        let conn = seeded();
+        let income_cat = first_category(&conn, detail_type::INCOME);
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            income_cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            1_760_000_000_000,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::CATEGORY);
+    }
+
+    /// 转账两端都要在本账本，且明细两端都写入。
+    #[test]
+    fn quick_entry_transfer_records_both_legs() {
+        let conn = seeded();
+        let target = insert_account(&conn, seed::DEFAULT_BOOK_ID, "银行卡");
+        let id = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::TRANSFER,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            target,
+            "",
+            1_760_000_000_000,
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.detail_type, detail_type::TRANSFER);
+        assert_eq!(d.account_id, Some(seed::DEFAULT_ACCOUNT_ID));
+        assert_eq!(d.target_account_id, Some(target));
+        // 同一账户两端/缺目标账户都拒绝
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::TRANSFER,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            seed::DEFAULT_ACCOUNT_ID,
+            "",
+            1_760_000_000_000,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::TRANSFER);
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::TRANSFER,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            1_760_000_000_000,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::TRANSFER);
+    }
+
+    /// 不传账户时落到「记账默认项」账户；未配置时落到账本首个账户。
+    #[test]
+    fn quick_entry_falls_back_to_book_default_account() {
+        let conn = seeded();
+        let preferred = insert_account(&conn, seed::DEFAULT_BOOK_ID, "常用卡");
+        ConfigRepo::new(&conn)
+            .set(CONFIG_CREATE_DEFAULT_ACCOUNT, &preferred.to_string())
+            .unwrap();
+        let id = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            0,
+            0,
+            0,
+            "",
+            1_760_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn).get(id).unwrap().account_id,
+            Some(preferred)
+        );
+    }
+
+    /// 快速面板 JSON 不带草稿，并带当前账本 id / 默认账户 / 快速标题。
+    #[test]
+    fn quick_panel_json_uses_current_book_without_draft() {
+        let conn = seeded();
+        let json = panel_json(&conn, 0, Lang::Zh).unwrap();
+        assert!(json.contains("\"quick\":true"));
+        assert!(json.contains(&format!("\"bookId\":{}", seed::DEFAULT_BOOK_ID)));
+        assert!(json.contains(&format!("\"accountId\":{}", seed::DEFAULT_ACCOUNT_ID)));
+        assert!(json.contains("快速记账"));
+        assert!(!json.contains("\"amountCents\":2345"));
     }
 }
