@@ -34,8 +34,8 @@
 ## 1. 支持能力表（按代码事实）
 
 监听范围由 [`crates/rstar-bridge/src/auto.rs`](../../crates/rstar-bridge/src/auto.rs) 的 `AUTO_APPS` 决定；
-拼多多、云闪付、数字人民币、网商银行已从 `AUTO_APPS` 下线（`LEGACY_APP_KEYS`），引擎规则保留，
-重开只需把包名加回 `AUTO_APPS`。页面族判定见 `crates/rstar-autoparse/src/{alipay,wechat,others}.rs` 的 `classify`。
+云闪付、数字人民币、网商银行已重新加入 `AUTO_APPS`（默认开启，仅无障碍通道，待真机验证）；
+拼多多已取消支持（支付走微信/支付宝记录），其旧 key 不再被接受。页面族判定见 `crates/rstar-autoparse/src/{alipay,wechat,others}.rs` 的 `classify`。
 
 | 应用 | 包名 / key | 页面族 | 无障碍通道 | 通知通道 | 依据 |
 |---|---|---|---|---|---|
@@ -55,10 +55,10 @@
 | 美团 | `com.sankuai.*`、`com.dianping.v1` / `meituan` | 账单详情 | 支持 | 支持 | `classify` 只产 `PageKind::BillDetail`；`parse_meituan` 首段含支付成功文本分支，但不是独立 PaySuccess 页面族 |
 | 淘宝 / 天猫 | `com.taobao.taobao`、`com.tmall.wireless` / `taobao` | 支付成功 | 支持（强终态，或确认页+弱终态） | 不支持（无官方标题样本） | `others.rs::is_taobao_pay`（f.J+f.K）；`notification_allowed` 默认 `false` |
 | 淘宝 / 天猫 | 同上 | 账单详情 | **不支持**（无规则） | 不支持 | — |
-| 云闪付 | `com.unionpay` / `unionpay`（已下线） | 支付成功、账单详情 | 重开后仅无障碍；当前不监听 | 不支持（无官方标题样本） | `is_unionpay_pay` / `is_unionpay_detail` |
-| 数字人民币 | `cn.gov.pbc.dcep` / `dcep`（已下线） | 支付成功、账单详情 | 重开后仅无障碍；当前不监听 | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
-| 网商银行 | `com.mybank.android.phone` / `mybank`（已下线） | 账单详情 | 重开后仅无障碍；当前不监听 | 不支持 | `alipay.rs::is_detail_page`（b1），`parse` 分发到 `parse_alipay` |
-| 拼多多 | `com.xunmeng.pinduoduo` / `pdd`（已下线） | — | **不支持**：不在 `AUTO_APPS`，不监听；支付走微信/支付宝 | 不支持（`notification_allowed` 显式 `false`） | `LEGACY_APP_KEYS`；引擎 `is_pdd_page` 保留 |
+| 云闪付 | `com.unionpay` / `unionpay` | 支付成功、账单详情 | 支持（仅无障碍，待真机验证） | 不支持（无官方标题样本） | `is_unionpay_pay` / `is_unionpay_detail` |
+| 数字人民币 | `cn.gov.pbc.dcep` / `dcep` | 支付成功、账单详情 | 支持（仅无障碍，待真机验证） | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
+| 网商银行 | `com.mybank.android.phone` / `mybank` | 账单详情 | 支持（仅无障碍，待真机验证；不再套支付宝缓冲） | 不支持 | `alipay.rs::is_detail_page`（b1），`parse` 分发到 `parse_alipay` |
+| 拼多多 | `com.xunmeng.pinduoduo` / `pdd` | — | **不支持**：已取消，不在 `AUTO_APPS`；支付走微信/支付宝 | 不支持（`notification_allowed` 显式 `false`） | 引擎 `is_pdd_page` 保留；旧 key 保存时静默丢弃 |
 
 > 「通知通道」的覆盖只针对支付成功/收款到账这类高置信通知（`lib.rs::parse_notification`）。
 > 账单详情不靠通知识别，因此详情行的通知列一律「不支持」。
@@ -86,14 +86,14 @@
 | A14 | 美团 | 账单详情（含支付成功文本分支） | 待测 | 待测 | `classify` → `BillDetail`；通知标题含「美团/大众点评」 |
 | A15 | 淘宝 / 天猫 | 支付成功 | 待测 | 不支持（无官方标题样本） | `is_taobao_pay`；`notification_allowed` 默认 `false` |
 | A16 | 淘宝 / 天猫 | 账单详情 | 不支持（无规则） | 不支持 | — |
-| A17 | 云闪付 | 支付成功 / 账单详情 | 不支持（当前已下线；重开后才可测） | 不支持 | `is_unionpay_pay` / `is_unionpay_detail` |
-| A18 | 数字人民币 | 支付成功 / 账单详情 | 不支持（当前已下线） | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
-| A19 | 网商银行 | 账单详情 | 不支持（当前已下线） | 不支持 | `is_detail_page` b1 |
-| A20 | 拼多多 | — | 不支持（已下线；支付走微信/支付宝） | 不支持（显式 `false`） | `LEGACY_APP_KEYS` |
+| A17 | 云闪付 | 支付成功 / 账单详情 | 待测 | 不支持 | `is_unionpay_pay` / `is_unionpay_detail` |
+| A18 | 数字人民币 | 支付成功 / 账单详情 | 待测 | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
+| A19 | 网商银行 | 账单详情 | 待测 | 不支持 | `is_detail_page` b1 |
+| A20 | 拼多多 | — | 不支持（已取消；支付走微信/支付宝） | 不支持（显式 `false`） | 引擎 `is_pdd_page` |
 
 **怎么判（识别）**：同一合成金额、同一页面族，分别在「关闭通知监听」与「关闭无障碍」两种隔离条件下各做一次，
 确认命中通道正确；再看明细/草稿笔数与金额是否与合成值一致。诊断看
-`v=1|pkg=…|act=…|n=…|root=…|retry=…|consumed=…|ms=…|kw=…`（`consumed=1` 表示本页已消费）。
+`v=1|pkg=…|act=…|n=…|root=…|retry=…|result=…|ms=…|kw=…`（`result`：0 未识别、1 入账、2 草稿、3 判重、4 禁用、5 转账跳过，见 ADR-0065）。
 
 ## 3. 表 B：悬浮窗交互
 
@@ -127,8 +127,8 @@
 | # | 场景 | 期望 | 怎么判 / 已知限制 |
 |---|---|---|---|
 | C1 | 文本渐进加载 / 来回切换只产生一条草稿 | 同一支付页的多次 `content_changed` 只落一条草稿；来回切换不重复弹 | 观察草稿箱/明细笔数；依据：`event_key` 用 `dedup_identity`（含交易单号）作页面身份，同内容→同键 |
-| C2 | 无障碍已记后通知延迟 30–60 秒 | 只保留一条 | 先看是否同订单号：通知 `find_strong_order_id` → `import_row_key`，同号靠唯一索引去重。**已知限制**：跨通道抑制键 `auto_xchan:{app}\|{kind}\|{amount}` 的 TTL 只有 12 秒（`XCHAN_TTL_MS`，`auto.rs`），延迟 30–60 秒已超窗口；不同订单号时会多一条，如实记为已知限制，不按新缺陷 |
-| C3 | 12 秒内同额、不同单号的两笔 | 两笔都保留 | 同通道：`event_key` 含单号/页面指纹，两笔都入库。**已知限制**：跨通道键不含单号，若两笔恰好一走在无障碍、一走在通知且相隔 ≤12 秒，可能被误抑制；跨通道场景如实记录并附诊断键 |
+| C2 | 无障碍已记后通知延迟 30–60 秒 | 只保留一条 | 先看是否同订单号：通知 `find_strong_order_id` → `import_row_key`，同号靠唯一索引去重。跨通道抑制键现在是 `auto_xchan:{app}\|{kind}\|{amount}[\|{order_id}]`，TTL 仍 12 秒（`XCHAN_TTL_MS`，`auto.rs`）：单号不同即放行，单号相同或无单号才走窗口互斥。延迟 30–60 秒且无单号时仍可能多一条，如实记为已知限制 |
+| C3 | 12 秒内同额、不同单号的两笔 | 两笔都保留 | 同通道：`event_key` 含单号/页面指纹；跨通道：键已并入单号（bd87b49/043f3a2 系列），单号不同即放行。回归测试 `two_same_amount_different_order_ids_across_channels_both_kept`；无单号的同额两笔仍按 12 秒窗口处理 |
 | C4 | 分屏 / 横屏 | 面板照常弹、布局不溢出；无障碍多窗口下取活动应用窗口 | 分屏/横屏各支付一笔合成金额；`AccessibilityTree.resolve` 会退回 `getWindows()` 活动应用窗口；看 `root=` 与保存结果 |
 | C5 | 窗口保护开启（取不到树） | 只走通知，不产生半截草稿 | 开启窗口保护/敏感页后支付；无障碍无草稿（`parse` 失败 `draft=None`，`DraftBill::validated` 过滤非法值），通知通道记一笔；不得出现缺金额/账户的半截草稿 |
 | C6 | 免密小额，成功页停留 <1 秒 | 能记，或明确记为已知漏记 | 支付宝管线有 600ms 首延迟 + 最多 1800ms 重试，期间用缓冲文本兜底（`ALI_FIRST_DELAY_MS`/`ALI_MAX_WAIT_MS`）；页面 <1 秒消失时可能只在缓冲里。多次合成小额统计命中率，漏记如实标注「已知漏记」，不判失败。其它 App 即时 dispatch、300ms 节流（`THROTTLE_MS`） |
@@ -139,7 +139,7 @@
 只允许记录：
 
 - 结果：通过 / 失败 / 不支持（原因） / 不可测（环境）；
-- 诊断键值：`v=1|pkg=…|act=…|n=…|root=…|retry=…|consumed=…|ms=…|kw=…`（只取计数、布尔、命中项）；
+- 诊断键值：`v=1|pkg=…|act=…|n=…|root=…|retry=…|result=…|ms=…|kw=…`（只取计数、枚举、命中项）；
 - 合成金额（必须标注「合成」）；
 - 明细 id、草稿 id。
 
@@ -152,7 +152,7 @@
 
 | 用例 | 结果 | 通道 | 诊断键值 | 合成金额 | 明细/草稿 id | 备注（已知限制） |
 |---|---|---|---|---|---|---|
-| A1 | 待填 | 无障碍 | `v=1\|pkg=com.eg.android.AlipayGphone\|consumed=1\|root=ok` | 合成 0.01 元 | detail=… | — |
+| A1 | 待填 | 无障碍 | `v=1\|pkg=com.eg.android.AlipayGphone\|result=1\|root=ok` | 合成 0.01 元 | detail=… | — |
 
 > `kw` 是规则关键词命中（如「支付成功」），不是用户文本；仍只贴命中项，不贴整段页面。
 > 截图与日志贴 Orca item / PR 评论，不进仓库（同 `release-checklist.md` §8）。
@@ -167,14 +167,15 @@
 - 环境、构建、jniLibs、装机与故障排查见 [`pitfalls.md`](pitfalls.md)；悬浮窗与事件身份决策见
   [ADR-0020](../adr/ADR-0020-auto-overlay.md)、[ADR-0029](../adr/ADR-0029-auto-event-identity.md)；
   保活与通知兜底见 [ADR-0057](../adr/ADR-0057-accessibility-keepalive.md)、
-  [ADR-0059](../adr/ADR-0059-notification-listener-fallback.md)。
+  [ADR-0059](../adr/ADR-0059-notification-listener-fallback.md)、
+  结果码见 [ADR-0065](../adr/ADR-0065-jni-auto-result-codes.md)。
 
 ## 7. 未覆盖项与原因
 
 | 未覆盖 | 原因 |
 |---|---|
-| 拼多多支付 | 已从监听名单下线，支付走微信/支付宝，由那两家记录 |
-| 云闪付 / 数字人民币 / 网商银行 | 当前下线，重开后仅无障碍通道；通知通道没有官方标题样本，未覆盖 |
+| 拼多多支付 | 已取消支持，支付走微信/支付宝，由那两家记录 |
+| 云闪付 / 数字人民币 / 网商银行的**通知通道** | 已重开但只走无障碍；通知通道没有官方标题样本，未覆盖 |
 | 淘宝/天猫账单详情、通知 | 无详情页规则；通知来源闸门不认淘宝/天猫官方标题 |
 | 支付宝/微信账单详情走通知 | 通知通道只识别支付成功/收款到账，不解析详情页 |
 | 银行 App、短信、OCR | 不在本期监听范围（短信/OCR 为后置项，见 ADR-0059） |
