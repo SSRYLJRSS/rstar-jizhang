@@ -4,7 +4,9 @@
 //! 实例方法）调用 `nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts)`。
 //! 端到端接线：预检去重（[`crate::auto`]）→ 规则引擎解析 → 草稿映射入库
 //! （服务线程短连接，用完即关）→ 经 Java 桩 `notifyAdded` 发系统通知。
-//! JNI 失败一律兜底返回 false，不 panic。
+//! 两个入口返回 ADR-0065 的结果码（0 未识别 / 1 已入账 / 2 草稿 / 3 判重 /
+//! 4 禁用 / 5 转账跳过），供 Java 诊断与决定是否重试。
+//! JNI 失败一律兜底返回 0（`NOT_RECOGNIZED`），不 panic。
 //!
 //! 迁移说明（逐函数对齐旧 JNI 桥实现，业务逻辑零改动）：
 //! - 符号名不变（`Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnEvent`），
@@ -108,7 +110,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     now_ms: jni::sys::jlong,
     hour: jni::sys::jint,
     texts: JObjectArray<'local>,
-) -> jboolean {
+) -> jint {
     let pkg = jstring_to_string(&mut env, &package);
     let act = jstring_to_string(&mut env, &activity);
     let mut list: Vec<String> = Vec::new();
@@ -144,13 +146,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         Some((last_fp.as_str(), last_ms))
     };
     if crate::auto::precheck(&list, now, last) == crate::auto::Verdict::Skip {
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     }
 
     // 入库目录先取：规则文件也放在 filesDir/rules/ 下（ADR-0058）
     let Some(dir) = service_files_dir(&mut env, &thiz) else {
         log::error!("自动记账取 filesDir 失败，跳过入库 pkg={pkg}");
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
     let ext = service_external_files_dir(&mut env, &thiz);
     let rules = load_rules(&dir, ext.as_deref());
@@ -165,7 +167,8 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     };
     let outcome = rstar_autoparse::parse_with_rules(input, &rules);
     let Some(draft) = outcome.draft else {
-        return 0; // 未识别 / 无草稿：不消费
+        // 未识别 / 忽略页 / 无草稿：仍可重试，交给调用方决定。
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
 
     // 入库（服务线程短连接，用完即关；锁冲突重试 1 次）。失败兜底：记日志、不 panic。
@@ -235,7 +238,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
     body: JString<'local>,
     now_ms: jlong,
     hour: jint,
-) -> jboolean {
+) -> jint {
     let pkg = jstring_to_string(&mut env, &package);
     let key = jstring_to_string(&mut env, &key);
     let title = jstring_to_string(&mut env, &title);
@@ -250,21 +253,21 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
         }
     }
     if texts.iter().all(|t| t.is_empty()) {
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     }
     let now = now_ms;
     let hour = hour.clamp(0, 23) as u32;
     let lang = service_lang(&mut env, &thiz);
     if crate::auto::precheck(&texts, now, None) == crate::auto::Verdict::Skip {
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     }
     let outcome = rstar_autoparse::parse_notification(&pkg, &texts, now, hour);
     let Some(draft) = outcome.draft else {
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
     let Some(dir) = service_files_dir(&mut env, &thiz) else {
         log::error!("通知解析取 filesDir 失败，跳过 pkg={pkg}");
-        return 0;
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
     // 通知身份用 `sbn.getKey()`（同一条通知的多次更新稳定）+ 金额：
     // - 正文更新（追加余额/状态行）不会改变身份，避免同一笔被记两次；
@@ -297,6 +300,8 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
 }
 
 /// 统一处理入库结果：通知/悬浮窗/消费标记（无障碍与通知监听共用）。
+///
+/// 副作用按变体执行；返回 ADR-0065 的结果码，让 Java 区分处置结果并决定是否重试。
 fn finish_store(
     env: &mut JNIEnv<'_>,
     thiz: &JObject<'_>,
@@ -304,52 +309,54 @@ fn finish_store(
     now: i64,
     result: Result<crate::auto::StoreResult, rstar_storage::StorageError>,
     lang: Lang,
-) -> jboolean {
+) -> jint {
     let title = rstar_core::i18n::strings(lang).auto_notice_title;
     match result {
-        Ok(crate::auto::StoreResult::Stored { notice, .. }) => {
-            crate::auto::mark_handled(texts, now);
-            // WP-23a：通知关闭时 notice 为空串 → 只入库不打扰
-            if !notice.is_empty() {
-                notify_added(env, thiz, title, &notice);
+        Ok(r) => {
+            match &r {
+                crate::auto::StoreResult::Stored { notice, .. } => {
+                    crate::auto::mark_handled(texts, now);
+                    // WP-23a：通知关闭时 notice 为空串 → 只入库不打扰
+                    if !notice.is_empty() {
+                        notify_added(env, thiz, title, notice);
+                    }
+                }
+                crate::auto::StoreResult::SkippedTransfer { reason } => {
+                    // 转账目标账户映射不到：跳过并在通知里说明（WP-09 §3）
+                    crate::auto::mark_handled(texts, now);
+                    if !reason.is_empty() {
+                        notify_added(env, thiz, title, reason);
+                    }
+                }
+                crate::auto::StoreResult::Duplicate => {
+                    // 窗口内重复（原 e.j 语义静默丢弃），拦住同页后续事件
+                    crate::auto::mark_handled(texts, now);
+                }
+                crate::auto::StoreResult::CrossChannelDuplicate => {
+                    // 另一通道已在 12 秒内记录了同应用/同类型/同金额的一笔。
+                    // 不写库、不弹窗、不发通知；也不更新 AUTO_STATE（两通道文本集合不同）。
+                    log::info!("跨通道重复已抑制（另一通道先记录）");
+                }
+                crate::auto::StoreResult::Disabled => {
+                    // WP-23a：总开关关闭 / 应用被禁用 —— 不通知，但消费本页事件。
+                    crate::auto::mark_handled(texts, now);
+                }
+                crate::auto::StoreResult::Drafted { draft_id } => {
+                    // WP-23a2：草稿模式 —— 已存草稿，弹悬浮窗让用户确认（不写明细、不发通知）
+                    crate::auto::mark_handled(texts, now);
+                    if let Err(e) =
+                        env.call_method(thiz, "showPanel", "(J)V", &[JValue::Long(*draft_id)])
+                    {
+                        log::error!("自动记账悬浮窗唤起失败 draft={draft_id}: {e}");
+                    }
+                }
             }
-            1
-        }
-        Ok(crate::auto::StoreResult::SkippedTransfer { reason }) => {
-            // 转账目标账户映射不到：跳过并在通知里说明（WP-09 §3）
-            crate::auto::mark_handled(texts, now);
-            if !reason.is_empty() {
-                notify_added(env, thiz, title, &reason);
-            }
-            1
-        }
-        Ok(crate::auto::StoreResult::Duplicate) => {
-            // 窗口内重复（原 e.j 语义静默丢弃），拦住同页后续事件
-            crate::auto::mark_handled(texts, now);
-            1
-        }
-        Ok(crate::auto::StoreResult::CrossChannelDuplicate) => {
-            // 另一通道已在 12 秒内记录了同应用/同类型/同金额的一笔。
-            // 不写库、不弹窗、不发通知；也不更新 AUTO_STATE（两通道文本集合不同）。
-            log::info!("跨通道重复已抑制（另一通道先记录）");
-            1
-        }
-        Ok(crate::auto::StoreResult::Disabled) => {
-            // WP-23a：总开关关闭 / 应用被禁用 —— 不通知，但消费本页事件。
-            crate::auto::mark_handled(texts, now);
-            0
-        }
-        Ok(crate::auto::StoreResult::Drafted { draft_id }) => {
-            // WP-23a2：草稿模式 —— 已存草稿，弹悬浮窗让用户确认（不写明细、不发通知）
-            crate::auto::mark_handled(texts, now);
-            if let Err(e) = env.call_method(thiz, "showPanel", "(J)V", &[JValue::Long(draft_id)]) {
-                log::error!("自动记账悬浮窗唤起失败 draft={draft_id}: {e}");
-            }
-            1
+            crate::auto_result::result_code(&r)
         }
         Err(e) => {
+            // 存储故障没有专属结果码：保留旧的可重试行为，错误细节在日志里。
             log::error!("自动记账入库失败: {e}");
-            0
+            crate::auto_result::RESULT_NOT_RECOGNIZED
         }
     }
 }

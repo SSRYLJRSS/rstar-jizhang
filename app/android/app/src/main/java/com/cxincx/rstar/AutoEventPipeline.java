@@ -266,8 +266,9 @@ final class AutoEventPipeline {
             return;
         }
         pending.remove(pkg);
-        boolean consumed = dispatch(svc, pkg, p.activity, texts, p.rootKind, p.attempts, p.firstMs);
-        if (!consumed && elapsed < ALI_MAX_WAIT_MS && p.attempts < 3) {
+        int code = dispatch(svc, pkg, p.activity, texts, p.rootKind, p.attempts, p.firstMs);
+        // 只有未识别值得重试：已入账/草稿/判重/禁用再试一次都不会改变结果。
+        if (code == AutoResult.NOT_RECOGNIZED && elapsed < ALI_MAX_WAIT_MS && p.attempts < 3) {
             p.attempts++;
             // 期间可能已有新页面事件创建了新的 Pending：不要覆盖、也不重复排定时器。
             if (pending.putIfAbsent(pkg, p) == null) {
@@ -276,7 +277,7 @@ final class AutoEventPipeline {
         }
     }
 
-    private boolean dispatch(
+    private int dispatch(
             RstarAccessibilityService svc,
             String pkg,
             String act,
@@ -286,20 +287,20 @@ final class AutoEventPipeline {
             long startMs) {
         long ms = SystemClock.uptimeMillis() - startMs;
         if (texts.isEmpty()) {
-            logDiag(svc, pkg, act, 0, rootKind, retry, false, ms, texts);
-            return false;
+            logDiag(svc, pkg, act, 0, rootKind, retry, AutoResult.NOT_RECOGNIZED, ms, texts);
+            return AutoResult.NOT_RECOGNIZED;
         }
         long nowMs = System.currentTimeMillis();
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String[] payload = texts.toArray(new String[0]);
-        boolean consumed = false;
+        int code = AutoResult.NOT_RECOGNIZED;
         try {
-            consumed = svc.nativeOnEvent(pkg, act, nowMs, hour, payload);
+            code = svc.nativeOnEvent(pkg, act, nowMs, hour, payload);
         } catch (RuntimeException e) {
             Log.w(TAG, "nativeOnEvent failed pkg=" + pkg, e);
         }
-        logDiag(svc, pkg, act, texts.size(), rootKind, retry, consumed, ms, texts);
-        return consumed;
+        logDiag(svc, pkg, act, texts.size(), rootKind, retry, code, ms, texts);
+        return code;
     }
 
     /**
@@ -373,7 +374,7 @@ final class AutoEventPipeline {
             int n,
             String root,
             int retry,
-            boolean consumed,
+            int result,
             long ms,
             List<String> texts) {
         String msg =
@@ -387,8 +388,8 @@ final class AutoEventPipeline {
                         + root
                         + "|retry="
                         + retry
-                        + "|consumed="
-                        + (consumed ? 1 : 0)
+                        + "|result="
+                        + result
                         + "|ms="
                         + ms
                         + "|kw="

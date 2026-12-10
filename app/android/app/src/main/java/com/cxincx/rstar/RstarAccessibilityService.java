@@ -125,8 +125,8 @@ public class RstarAccessibilityService extends AccessibilityService {
     }
 
     /** 由 Rust 实现（实例方法：Rust 侧经 this 取 filesDir 并回调 notifyAdded）。
-     * 返回 true 表示本次页面已消费。包级可见：同包流水线直接调用。 */
-    native boolean nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts);
+     * 返回 {@link AutoResult} 结果码。包级可见：同包流水线直接调用。 */
+    native int nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts);
 
     /** 包名是否在自动记账监听范围（Rust `AUTO_APPS`，静态方法；通知监听共用）。 */
     static native boolean nativeIsWatchedPackage(String pkg);

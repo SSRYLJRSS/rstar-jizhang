@@ -156,14 +156,12 @@ public class RstarNotificationListener extends NotificationListenerService {
             if (!RstarAccessibilityService.nativeIsWatchedPackage(pkg)) {
                 return;
             }
-            boolean consumed = nativeOnNotification(
+            int code = nativeOnNotification(
                     pkg, key, title, body, postedAt, hourOf(postedAt));
             // logcat 在部分 ROM 是空的，诊断文件是唯一可观测通道；DiagLog 已异步写盘，
-            // 只记包名与是否消费，不落正文。
-            android.util.Log.d(
-                    "RstarAutoDiag", "notif pkg=" + pkg + " consumed=" + (consumed ? 1 : 0));
-            DiagLog.line(
-                    this, "notif pkg=" + pkg + " consumed=" + (consumed ? 1 : 0));
+            // 只记包名与结果码，不落正文。
+            android.util.Log.d("RstarAutoDiag", "notif pkg=" + pkg + " result=" + code);
+            DiagLog.line(this, "notif pkg=" + pkg + " result=" + code);
         } catch (Throwable t) {
             // Error（NoSuchMethodError/UnsatisfiedLinkError）只杀线程，必须自己兜住。
             android.util.Log.e("RstarAutoDiag", "notif failed pkg=" + pkg, t);
@@ -193,6 +191,6 @@ public class RstarNotificationListener extends NotificationListenerService {
         return c.get(Calendar.HOUR_OF_DAY);
     }
 
-    private native boolean nativeOnNotification(
+    private native int nativeOnNotification(
             String pkg, String key, String title, String body, long nowMs, int hour);
 }

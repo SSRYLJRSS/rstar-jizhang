@@ -13,6 +13,11 @@ pub mod api;
 // WP-14：无障碍服务接线（迁入后逐函数对齐旧实现）
 pub mod auto;
 
+// ADR-0065：JNI 自动记账结果码（宿主可测，不依赖 android cfg）。
+// 宿主侧没有 JNI 入口，只有 Android 目标与单测会用到这些常量/映射。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod auto_result;
+
 // ADR-0058：自动记账规则增量覆盖层（纯数据；解析器在有 IO 的 bridge 层）
 pub mod rules;
 
