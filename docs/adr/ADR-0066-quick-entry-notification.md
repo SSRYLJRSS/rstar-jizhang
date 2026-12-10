@@ -46,8 +46,8 @@
    两套 RemoteViews（`res/layout/notification_quick_*.xml`）。文字色/背景用系统主题
    属性以适配深浅色，尺寸用 sp/dp 跟随字体缩放，`start/end` 与水平 `LinearLayout`
    自动处理 RTL；加号 `contentDescription` 写「快速记账」。保留 id=2、渠道
-   `auto_keepalive`、`IMPORTANCE_MIN`、`setOngoing(true)`；小图标沿用现有系统图标
-   （批次 2 未引入 `ic_stat_rstar`）。
+   `auto_keepalive`、`IMPORTANCE_MIN`、`setOngoing(true)`；小图标用品牌批次统一的
+   `R.drawable.ic_stat_rstar`（与其余自动记账通知一致）。
 8. **安全边界**：`QuickEntryReceiver` 在 manifest 中 `exported=false` 且无
    intent-filter，只接受应用自己 `PendingIntent.getBroadcast` 的显式广播；加号**不**
    `startActivity`，全部工作在广播的 `goAsync()` 后台线程/面板 io 线程完成。

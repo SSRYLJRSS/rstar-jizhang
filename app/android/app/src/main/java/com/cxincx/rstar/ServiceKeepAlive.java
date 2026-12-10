@@ -56,7 +56,7 @@ final class ServiceKeepAlive {
                 nm.createNotificationChannel(ch);
             }
             // ADR-0066：自定义布局在通知右侧放「+」，点它打开快速记账面板。
-            // 渠道/通知 id/常驻语义都不变；小图标沿用现有系统图标（批次 2 未换 ic_stat_rstar）。
+            // 渠道/通知 id/常驻语义都不变；小图标用品牌批次统一的 ic_stat_rstar。
             NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
             b.setContentTitle(svc.getString(R.string.auto_keepalive_title))
                     .setContentText(svc.getString(R.string.auto_keepalive_text))
