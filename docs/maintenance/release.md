@@ -24,6 +24,19 @@ Flutter 从 `pubspec.yaml` 注入的值。且 release 构建强制要求显式�
 
 `versionCode` 只增不减；同一版本号不得重复发布。
 
+发布不变式（每次发布都必须同时成立）：
+
+- `versionName` 至少 patch +1（如 `1.1.0` → `1.1.1`），不得原地重发同名版本；
+- Git tag 严格等于 `v<versionName>`（如 `v1.1.1`），不写其它形式；
+- `versionCode` 只做内部单调计数（每次 +1），不参与版本比较或对外展示。
+
+应用内更新检查按 `versionName` 判断新旧，所以只加 `versionCode` 的同名重发会让
+已装用户永远看到「已是最新」。
+
+仓库纪律：仓库不可改名、不可转为私有。已安装版本的更新检查依赖固定地址
+`https://github.com/SSRYLJRSS/rstar-jizhang/releases/latest`；改名或转私有会让
+所有已装版本的检查永久失效（404 / 需登录），只能由用户手动安装新地址的包。
+
 ## 2. 构建（本机）
 
 前置：`ANDROID_HOME`（含 `build-tools`/`ndk`）、`JAVA_HOME`、Rust 与 NDK 已按
@@ -62,16 +75,20 @@ PKGS="$(cygpath -m /f/tools/flutter/packages/flutter_tools/.dart_tool/package_co
 ### 3.1 发布脚本
 
 第二个参数是**上一发布版**的 `versionCode`（不是新版的）；脚本判 `<=` 即失败。
+第三个参数可选，传本次 tag（`v<versionName>`）；传入时脚本断言 APK 的
+`versionName` 与去掉前导 `v` 的 tag 完全相等，不等即 `exit 1`。
 
 ```bash
 bash scripts/verify_release_apk.sh \
-  app/build/app/outputs/flutter-apk/app-release.apk 3
+  app/build/app/outputs/flutter-apk/app-release.apk 3 v1.1.0
 ```
 
-必须 `exit 0`，输出含 `versionCode=4 versionName=1.1.0`。
+必须 `exit 0`，输出含 `versionCode=4 versionName=1.1.0` 与
+`versionName 与 tag 一致（v1.1.0）`。
 
 ⚠ 脚本在找不到 Android SDK（`apksigner`/`aapt`）时会打印 `WARN` 并**静默跳过**
-对应检查，仍然 `exit 0`。所以先断言 SDK 与工具存在，再看脚本结论：
+对应检查，仍然 `exit 0`。**传了 tag 时例外**：缺少 `aapt` 无法断言 versionName，
+脚本直接失败。所以先断言 SDK 与工具存在，再看脚本结论：
 
 ```bash
 : "${ANDROID_HOME:?ANDROID_HOME 未设置}"
@@ -145,7 +162,9 @@ git push origin :refs/tags/v1.1.0
 git tag -d v1.1.0
 ```
 
-- 已发布的 APK 不要原地替换：修复后**递增 `versionCode`** 重新发布，不重用 4。
+- 热修 = **patch +1 且 `versionCode` +1**，重新打 `v<新 versionName>` 的 tag 发布。
+  已发布的 APK 不要原地替换，也不允许沿用同名版本只加 `versionCode` 重发：更新
+  检查按 `versionName` 比较，同名版本会被判为「已是最新」。
 - 用户装过 v1.1.0 后不能回退到能打开数据库的旧版（schema 7→9 不可逆）；回滚只撤
   分发，不等于用户可降级。
 

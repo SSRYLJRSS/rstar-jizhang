@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # RP-41：release APK 发布门禁检查。
 #
-# 用法：bash scripts/verify_release_apk.sh <app-release.apk> [minVersionCode]
+# 用法：bash scripts/verify_release_apk.sh <app-release.apk> [minVersionCode] [tag]
 #
 # 校验：
 #   1. 只含受支持 ABI（arm64-v8a、x86_64），不打包 armeabi-v7a；
 #   2. 每个 ABI 的 libflutter.so 与 librstar_bridge.so 成对存在；
 #   3. release 签名合法（apksigner verify）；存在 debug 证书时告警；
-#   4. versionCode 大于给定下限（默认 1）。
+#   4. versionCode 大于给定下限（默认 1）；
+#   5. 可选 tag（形如 v1.1.0）：断言 APK versionName 等于 tag 去掉前导 v。
 #
 # 任一失败返回非 0。不修改 APK，只读检查。
 
@@ -15,10 +16,16 @@ set -euo pipefail
 
 APK="${1:-}"
 MIN_CODE="${2:-1}"
+TAG="${3:-}"
 
 if [[ -z "$APK" || ! -f "$APK" ]]; then
-  echo "用法: $0 <app-release.apk> [minVersionCode]" >&2
+  echo "用法: $0 <app-release.apk> [minVersionCode] [tag]" >&2
   exit 2
+fi
+
+if [[ -n "$TAG" && ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "FAIL: tag 参数必须形如 vX.Y.Z（收到：$TAG）" >&2
+  exit 1
 fi
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -70,6 +77,8 @@ else
 fi
 
 # 4. versionCode
+CODE=""
+NAME=""
 AAPT="$(ls -1 "$SDK_DIR"/build-tools/*/aapt2.exe "$SDK_DIR"/build-tools/*/aapt.exe 2>/dev/null | sort -V | tail -1 || true)"
 if [[ -n "$AAPT" ]]; then
   BADGING="$("$AAPT" dump badging "$APK" 2>/dev/null | head -1 || true)"
@@ -81,7 +90,22 @@ if [[ -n "$AAPT" ]]; then
   fi
   echo "OK: versionCode 门禁"
 else
+  if [[ -n "$TAG" ]]; then
+    fail "指定了 tag=$TAG 但未找到 aapt/aapt2，无法断言 versionName"
+  fi
   echo "WARN: 未找到 aapt/aapt2，跳过 versionCode 校验" >&2
+fi
+
+# 5. tag 与 versionName 一致（发布不变式：tag 严格等于 v<versionName>）
+if [[ -n "$TAG" ]]; then
+  EXPECT="${TAG#v}"
+  if [[ -z "$NAME" ]]; then
+    fail "无法读取 APK versionName，不能与 tag=$TAG 比对"
+  fi
+  if [[ "$NAME" != "$EXPECT" ]]; then
+    fail "versionName=$NAME 与 tag=$TAG 不一致（应为 $EXPECT）"
+  fi
+  echo "OK: versionName 与 tag 一致（$TAG）"
 fi
 
 echo "全部检查通过"

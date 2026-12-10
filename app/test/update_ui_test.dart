@@ -1,0 +1,223 @@
+// 更新检查 UI 回归：关于页四态与「去下载」、设置页关于入口副标题。
+// 全部注入合成检查结果与 opener，不联网、不依赖真实全局状态。
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/pages/about_page.dart';
+import 'package:rstar_flutter/src/pages/settings_page.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
+import 'package:rstar_flutter/src/update/update_checker.dart';
+
+Widget _app(Widget home) => MaterialApp(
+  theme: buildLightTheme(),
+  locale: const Locale('en'),
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  home: home,
+);
+
+const AppVersion _version = AppVersion(
+  versionName: '1.1.0',
+  versionCode: 4,
+  packageName: 'com.example.rstar',
+);
+
+void _tallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _pumpAbout(
+  WidgetTester tester, {
+  required Future<UpdateResult?> Function({required bool manual}) check,
+  Future<bool> Function(String url)? opener,
+  Future<void> Function(String version)? skipper,
+  ValueListenable<UpdateResult?>? source,
+}) async {
+  _tallSurface(tester);
+  await tester.pumpWidget(
+    _app(
+      AboutPage(
+        loadVersion: () async => _version,
+        checkUpdate: check,
+        openUrl: opener,
+        onSkipVersion: skipper,
+        updateResult: source ?? ValueNotifier<UpdateResult?>(null),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  group('关于页更新检查', () {
+    testWidgets('初始态显示检查入口而不是结果', (tester) async {
+      await _pumpAbout(tester, check: ({required bool manual}) async => null);
+
+      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Look up the latest version on GitHub'), findsOneWidget);
+    });
+
+    testWidgets('有新版本：弹窗展示版本/大小/说明，去下载调用常量 URL', (tester) async {
+      final opened = <String>[];
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => const UpdateAvailable(
+          version: '1.2.0',
+          tag: 'v1.2.0',
+          sizeBytes: 1048576,
+          notes: '- Fixed a crash',
+        ),
+        opener: (String url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('New version available'), findsOneWidget);
+      expect(find.text('Version v1.2.0'), findsOneWidget);
+      expect(find.text('Package size: 1.0 MB'), findsOneWidget);
+      expect(find.text('Fixed a crash'), findsOneWidget);
+
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+
+      expect(opened, <String>[kReleasePageUrl]);
+      expect(find.text('New version available'), findsNothing);
+      // 行副标题同步为新版本。
+      expect(find.text('New version v1.2.0'), findsOneWidget);
+    });
+
+    testWidgets('资产缺失时按钮降级为查看 Release 页', (tester) async {
+      final opened = <String>[];
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async =>
+            const UpdateAvailable(version: '1.2.0', tag: 'v1.2.0'),
+        opener: (String url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+      expect(find.text('View release page'), findsOneWidget);
+
+      await tester.tap(find.text('View release page'));
+      await tester.pumpAndSettle();
+      expect(opened, <String>[kReleasePageUrl]);
+    });
+
+    testWidgets('浏览器打不开时弹窗保留可复制链接', (tester) async {
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => const UpdateAvailable(
+          version: '1.2.0',
+          tag: 'v1.2.0',
+          sizeBytes: 1024,
+        ),
+        opener: (String url) async => false,
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Could not open the browser. Copy this link:'),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is SelectableText && widget.data == kReleasePageUrl,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('已是最新：给一句话', (tester) async {
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => const UpToDate(),
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('You are on the latest version'), findsWidgets);
+    });
+
+    testWidgets('无法确定：原因弹窗可进 Release 页', (tester) async {
+      final opened = <String>[];
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async =>
+            const UpdateUnknown(UpdateUnknownReason.rateLimited),
+        opener: (String url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cannot determine the latest version'), findsOneWidget);
+      expect(find.text('Too many requests'), findsOneWidget);
+
+      await tester.tap(find.text('View release page'));
+      await tester.pumpAndSettle();
+      expect(opened, <String>[kReleasePageUrl]);
+    });
+  });
+
+  group('设置页关于入口副标题', () {
+    testWidgets('有新版本时显示版本号', (tester) async {
+      _tallSurface(tester);
+      final source = ValueNotifier<UpdateResult?>(
+        const UpdateAvailable(version: '1.2.0', tag: 'v1.2.0'),
+      );
+      addTearDown(source.dispose);
+      await tester.pumpWidget(
+        _app(SettingsPage(showUnfinished: false, updateResult: source)),
+      );
+
+      expect(find.text('New version v1.2.0'), findsOneWidget);
+    });
+
+    testWidgets('无法确定时显示上次检查原因', (tester) async {
+      _tallSurface(tester);
+      final source = ValueNotifier<UpdateResult?>(
+        const UpdateUnknown(UpdateUnknownReason.network),
+      );
+      addTearDown(source.dispose);
+      await tester.pumpWidget(
+        _app(SettingsPage(showUnfinished: false, updateResult: source)),
+      );
+
+      expect(find.text('Last check: Network unavailable'), findsOneWidget);
+    });
+
+    testWidgets('已是最新时保持原文案', (tester) async {
+      _tallSurface(tester);
+      final source = ValueNotifier<UpdateResult?>(const UpToDate());
+      addTearDown(source.dispose);
+      await tester.pumpWidget(
+        _app(SettingsPage(showUnfinished: false, updateResult: source)),
+      );
+
+      expect(find.text('App info and privacy'), findsOneWidget);
+    });
+  });
+}

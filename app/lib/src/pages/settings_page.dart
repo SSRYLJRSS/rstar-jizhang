@@ -9,6 +9,7 @@
 // - 其余 3 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
 library;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/components/app_card.dart';
@@ -17,6 +18,8 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
 import '../l10n.dart';
+import '../update/update_checker.dart';
+import '../update/update_flow.dart';
 import 'about_page.dart';
 import 'placeholder_page.dart';
 import 'theme_settings_page.dart';
@@ -24,10 +27,17 @@ import 'theme_settings_page.dart';
 /// 设置首屏页面。
 class SettingsPage extends StatelessWidget {
   /// 创建设置页。
-  const SettingsPage({super.key, this.showUnfinished = kShowUnfinishedEntries});
+  const SettingsPage({
+    super.key,
+    this.showUnfinished = kShowUnfinishedEntries,
+    this.updateResult,
+  });
 
   /// 是否显示尚未实装的入口（release 默认 false）。
   final bool showUnfinished;
+
+  /// 更新检查结果通知源（null = 全局 [UpdateFlow]）。
+  final ValueListenable<UpdateResult?>? updateResult;
 
   @override
   Widget build(BuildContext context) {
@@ -146,14 +156,17 @@ class SettingsPage extends StatelessWidget {
               onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
             ),
           ],
-          _entry(
-            icon: Icons.info_outline,
-            iconColor: iconColor,
-            title: s.settingsAboutTitle,
-            subtitle: s.settingsAboutSubtitle,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (BuildContext _) => const AboutPage(),
+          ValueListenableBuilder<UpdateResult?>(
+            valueListenable: updateResult ?? UpdateFlow.instance.result,
+            builder: (BuildContext context, UpdateResult? result, _) => _entry(
+              icon: Icons.info_outline,
+              iconColor: iconColor,
+              title: s.settingsAboutTitle,
+              subtitle: _aboutSubtitle(s, result),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext _) => const AboutPage(),
+                ),
               ),
             ),
           ),
@@ -183,6 +196,16 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+
+  /// 关于入口副标题：有新版本/无法确定时给出摘要，其余保持原文案。
+  String _aboutSubtitle(RstarStrings s, UpdateResult? result) =>
+      switch (result) {
+        UpdateAvailable(:final version) => s.updateNewVersion('v$version'),
+        UpdateUnknown(:final reason) => s.updateLastCheck(
+          updateReasonText(s, reason),
+        ),
+        _ => s.settingsAboutSubtitle,
+      };
 
   /// 未实装二级页统一落占位页（标题用设置项文案，不新增 PageKey）。
   void _openPlaceholder(BuildContext context, String title) {

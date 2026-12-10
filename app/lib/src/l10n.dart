@@ -2078,6 +2078,67 @@ abstract class RstarStrings {
   /// 关于：Material 图标许可说明（Apache License 2.0）。
   String get aboutMaterialIconsBody;
 
+  // ---- 更新检查（A2） ----
+  /// 关于页「检查更新」行标题。
+  String get updateCheckTitle;
+
+  /// 关于页「检查更新」行副标题：尚未检查。
+  String get updateCheckHint;
+
+  /// 正在检查。
+  String get updateChecking;
+
+  /// 发现新版本的弹窗标题。
+  String get updateAvailableTitle;
+
+  /// 已是最新（一句话）。
+  String get updateUpToDate;
+
+  /// 下载按钮（资产可用时）。
+  String get updateDownload;
+
+  /// 查看 Release 页按钮（资产缺失或无法确定时）。
+  String get updateViewRelease;
+
+  /// 稍后。
+  String get updateLater;
+
+  /// 跳过此版本。
+  String get updateSkipVersion;
+
+  /// 浏览器打不开时的可复制链接提示。
+  String get updateOpenFailed;
+
+  /// 无法确定时的弹窗标题。
+  String get updateUnknownTitle;
+
+  /// 更新说明分组标题。
+  String get updateNotesTitle;
+
+  /// 设置页副标题：有新版本 vX.Y.Z。
+  String updateNewVersion(String version);
+
+  /// 弹窗里的版本行。
+  String updateVersionLine(String version);
+
+  /// 弹窗里的安装包大小行。
+  String updateSizeLine(String size);
+
+  /// 设置页副标题：上次检查：原因。
+  String updateLastCheck(String reason);
+
+  /// 原因：网络不可用。
+  String get updateReasonNetwork;
+
+  /// 原因：请求过于频繁。
+  String get updateReasonRateLimited;
+
+  /// 原因：响应异常（可能需要登录 Wi-Fi）。
+  String get updateReasonBadResponse;
+
+  /// 原因：无法识别当前版本。
+  String get updateReasonVersionUnknown;
+
   // ---- 记一笔（UI-04） ----
   /// 常用分类分组标题。
   String get commonCategories;
@@ -3484,7 +3545,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get aboutPrivacyBody =>
       '账本数据仅保存在本机应用目录；备份、导入导出与云同步都由你主动触发。'
-      '应用不收集账本内容，也不需要联网即可记账。';
+      '应用仅在打开关于页或启动后查询最新版本号，不发送账本内容、账户、金额或设备标识。';
   @override
   String get settingsSaveFailed => '保存失败';
   @override
@@ -3605,7 +3666,8 @@ class RstarStringsZh extends RstarStrings {
   String get autoPrivacyTitle => '隐私说明';
   @override
   String get autoPrivacyBody =>
-      '自动记账只在本机读取支付页面的文字和支付通知的标题/正文，写入本机账本；不上传任何数据，锁屏通知不显示金额。';
+      '自动记账只在本机读取支付页面的文字和支付通知的标题/正文，写入本机账本，账本内容不上传。'
+      '仅在打开关于页或启动后查询最新版本号，不发送账本内容、账户、金额或设备标识；锁屏通知不显示金额。';
   @override
   String get autoAppAlipay => '支付宝';
   @override
@@ -4283,6 +4345,48 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get aboutMaterialIconsBody =>
       '本应用使用 Material Icons 图标，按 Apache License 2.0 授权使用。';
+
+  // ---- 更新检查（A2） ----
+  @override
+  String get updateCheckTitle => '检查更新';
+  @override
+  String get updateCheckHint => '查询 GitHub 上的最新版本';
+  @override
+  String get updateChecking => '正在检查…';
+  @override
+  String get updateAvailableTitle => '发现新版本';
+  @override
+  String get updateUpToDate => '已是最新版本';
+  @override
+  String get updateDownload => '去下载';
+  @override
+  String get updateViewRelease => '查看 Release 页';
+  @override
+  String get updateLater => '稍后';
+  @override
+  String get updateSkipVersion => '跳过此版本';
+  @override
+  String get updateOpenFailed => '未能打开浏览器，可复制以下链接：';
+  @override
+  String get updateUnknownTitle => '无法确定最新版本';
+  @override
+  String get updateNotesTitle => '更新说明';
+  @override
+  String updateNewVersion(String version) => '有新版本 $version';
+  @override
+  String updateVersionLine(String version) => '版本 $version';
+  @override
+  String updateSizeLine(String size) => '安装包大小：$size';
+  @override
+  String updateLastCheck(String reason) => '上次检查：$reason';
+  @override
+  String get updateReasonNetwork => '网络不可用';
+  @override
+  String get updateReasonRateLimited => '请求过于频繁';
+  @override
+  String get updateReasonBadResponse => '响应异常（可能需要登录 Wi-Fi）';
+  @override
+  String get updateReasonVersionUnknown => '无法识别当前版本';
 
   @override
   String get commonCategories => '常用分类';
@@ -5705,8 +5809,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get aboutPrivacyBody =>
       'Ledger data stays in this app local directory. Backup, import/export '
-      'and cloud sync are always started by you. The app does not collect '
-      'ledger contents and works offline.';
+      'and cloud sync are always started by you. The app only queries the '
+      'latest version number after launch or when you open About; it does not '
+      'send ledger contents, accounts, amounts or device identifiers.';
   @override
   String get settingsSaveFailed => 'Save failed';
   @override
@@ -5834,8 +5939,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoPrivacyBody =>
       'Auto bookkeeping reads payment page text and payment notification titles/bodies on '
-      'this device and writes to the local ledger only. Nothing is uploaded, and lock-screen '
-      'notifications hide amounts.';
+      'this device and writes to the local ledger only; ledger contents are never uploaded. '
+      'The app only queries the latest version number after launch or when you open About, '
+      'and does not send ledger contents, accounts, amounts or device identifiers. '
+      'Lock-screen notifications hide amounts.';
   @override
   String get autoAppAlipay => 'Alipay';
   @override
@@ -6560,6 +6667,50 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get aboutMaterialIconsBody =>
       'This app uses Material Icons, licensed under the Apache License, Version 2.0.';
+
+  // ---- Update check (A2) ----
+  @override
+  String get updateCheckTitle => 'Check for updates';
+  @override
+  String get updateCheckHint => 'Look up the latest version on GitHub';
+  @override
+  String get updateChecking => 'Checking…';
+  @override
+  String get updateAvailableTitle => 'New version available';
+  @override
+  String get updateUpToDate => 'You are on the latest version';
+  @override
+  String get updateDownload => 'Download';
+  @override
+  String get updateViewRelease => 'View release page';
+  @override
+  String get updateLater => 'Later';
+  @override
+  String get updateSkipVersion => 'Skip this version';
+  @override
+  String get updateOpenFailed => 'Could not open the browser. Copy this link:';
+  @override
+  String get updateUnknownTitle => 'Cannot determine the latest version';
+  @override
+  String get updateNotesTitle => 'Release notes';
+  @override
+  String updateNewVersion(String version) => 'New version $version';
+  @override
+  String updateVersionLine(String version) => 'Version $version';
+  @override
+  String updateSizeLine(String size) => 'Package size: $size';
+  @override
+  String updateLastCheck(String reason) => 'Last check: $reason';
+  @override
+  String get updateReasonNetwork => 'Network unavailable';
+  @override
+  String get updateReasonRateLimited => 'Too many requests';
+  @override
+  String get updateReasonBadResponse =>
+      'Unexpected response (Wi-Fi login may be required)';
+  @override
+  String get updateReasonVersionUnknown =>
+      'Current version cannot be recognized';
 
   @override
   String get commonCategories => 'Common categories';

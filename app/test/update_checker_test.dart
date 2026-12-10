@@ -1,0 +1,628 @@
+// 更新检查纯逻辑回归：解析/比对/三态/节流/状态文件，全部用 fake transport，
+// 不联网；唯一真实 socket 用例只连本机 loopback，验证 256KB 上限。
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/update/update_checker.dart';
+import 'package:rstar_flutter/src/update/update_state.dart';
+
+class _FakeTransport implements UpdateTransport {
+  _FakeTransport(this.onGet);
+
+  final Future<UpdateHttpResponse> Function(
+    Uri uri,
+    Map<String, String> headers,
+    bool followRedirects,
+  )
+  onGet;
+
+  int calls = 0;
+  final List<bool> followRedirectFlags = <bool>[];
+  Map<String, String> lastHeaders = const <String, String>{};
+
+  @override
+  Future<UpdateHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+    bool followRedirects = true,
+  }) {
+    calls++;
+    followRedirectFlags.add(followRedirects);
+    lastHeaders = headers;
+    return onGet(uri, headers, followRedirects);
+  }
+}
+
+const String _tag = 'v1.2.0';
+const String _tagPath = '/SSRYLJRSS/rstar-jizhang/releases/tag/$_tag';
+const int _baseMs = 1764000000000;
+
+Uri get _probeUri => Uri.parse(kLatestReleaseProbeUrl);
+
+bool _isProbe(Uri uri) =>
+    uri.host == 'github.com' && uri.path.startsWith('/SSRYLJRSS');
+
+UpdateHttpResponse _redirect(String location, {int status = 302}) =>
+    UpdateHttpResponse(
+      statusCode: status,
+      headers: <String, String>{'location': location},
+    );
+
+Map<String, Object?> _releaseJson({
+  String assetName = 'rstar-$_tag.apk',
+  int? assetSize = 12345,
+  String? notes = 'Fixes',
+}) => <String, Object?>{
+  'tag_name': _tag,
+  'body': notes,
+  'assets': <Object?>[
+    if (assetSize != null)
+      <String, Object?>{'name': assetName, 'size': assetSize},
+  ],
+};
+
+UpdateHttpResponse _apiOk(
+  Map<String, Object?> json, {
+  String contentType = 'application/json; charset=utf-8',
+  String? etag,
+}) => UpdateHttpResponse(
+  statusCode: 200,
+  headers: <String, String>{'content-type': contentType, 'etag': ?etag},
+  body: jsonEncode(json),
+);
+
+_FakeTransport _happy({
+  int probeStatus = 302,
+  String location =
+      'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/$_tag',
+  UpdateHttpResponse? api,
+}) => _FakeTransport((Uri uri, _, _) async {
+  if (_isProbe(uri)) {
+    return _redirect(location, status: probeStatus);
+  }
+  return api ?? _apiOk(_releaseJson());
+});
+
+UpdateAvailable _available(UpdateResult? result) {
+  expect(result, isA<UpdateAvailable>());
+  return result! as UpdateAvailable;
+}
+
+void main() {
+  late Directory tempDir;
+  late UpdateStateStore store;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('rstar-update-test-');
+    store = UpdateStateStore(directoryProvider: () async => tempDir);
+  });
+
+  tearDown(() async {
+    try {
+      await tempDir.delete(recursive: true);
+    } catch (_) {
+      // 临时目录清理失败不影响断言
+    }
+  });
+
+  UpdateChecker checkerFor(
+    UpdateTransport transport, {
+    String? localVersion = '1.1.0',
+    int nowMs = _baseMs,
+  }) => UpdateChecker(
+    transport: transport,
+    stateStore: store,
+    localVersionName: () async => localVersion,
+    now: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+  );
+
+  group('版本解析与比较', () {
+    test('本地 versionName 只接受严格的 X.Y.Z', () {
+      expect(parseVersion('1.2.0'), <int>[1, 2, 0]);
+      expect(parseVersion(' 12.34.56 '), <int>[12, 34, 56]);
+      for (final bad in <String?>[
+        '1.2.0-beta',
+        '1.2',
+        '1',
+        'v1.2.0',
+        '',
+        null,
+        '1.2.3.4',
+      ]) {
+        expect(parseVersion(bad), isNull, reason: 'input=$bad');
+      }
+    });
+
+    test('远端 tag 允许前导 v，其它格式拒绝', () {
+      expect(parseTagVersion('v1.2.0'), <int>[1, 2, 0]);
+      expect(parseTagVersion('1.2.0'), <int>[1, 2, 0]);
+      expect(parseTagVersion('v1.2'), isNull);
+      expect(parseTagVersion('release-1.2.0'), isNull);
+    });
+
+    test('版本比较按三段数字', () {
+      expect(compareVersions(<int>[1, 2, 0], <int>[1, 1, 9]), greaterThan(0));
+      expect(compareVersions(<int>[1, 1, 0], <int>[1, 2, 0]), lessThan(0));
+      expect(compareVersions(<int>[1, 2, 0], <int>[1, 2, 0]), 0);
+    });
+  });
+
+  group('重定向校验', () {
+    test('绝对与相对 Location 都解析到同一 tag', () {
+      final expected = Uri.parse(
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/$_tag',
+      );
+      expect(tagFromRedirect(_probeUri, expected.toString()), _tag);
+      expect(tagFromRedirect(_probeUri, _tagPath), _tag);
+    });
+
+    test('非 github host / http / 非 443 端口 / 用户信息一律拒绝', () {
+      final findings = <String?>[
+        'https://evil.example.com$_tagPath',
+        'http://github.com$_tagPath',
+        'https://github.com:8443$_tagPath',
+        'https://someone@github.com$_tagPath',
+      ];
+      for (final location in findings) {
+        expect(
+          tagFromRedirect(_probeUri, location),
+          isNull,
+          reason: 'location=$location',
+        );
+      }
+    });
+
+    test('路径不符、/releases 无 tag、坏 tag、超长 Location 一律拒绝', () {
+      final findings = <String?>[
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/latest',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0-beta',
+        'https://github.com/other/repo/releases/tag/$_tag',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0?x=1/../',
+        '',
+        null,
+        'https://github.com/'
+            '${List<String>.filled(kMaxRedirectLocationLength + 1, 'a').join()}',
+      ];
+      for (final location in findings) {
+        expect(
+          tagFromRedirect(_probeUri, location),
+          isNull,
+          reason: 'location=$location',
+        );
+      }
+    });
+  });
+
+  group('三态判定', () {
+    test('探针 → API → 有新版本（版本/大小/说明/常量 URL）', () async {
+      final result = await checkerFor(_happy()).check();
+      final available = _available(result);
+      expect(available.version, '1.2.0');
+      expect(available.tag, _tag);
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
+      expect(available.url, kReleasePageUrl);
+    });
+
+    for (final status in <int>[301, 302, 303, 307, 308]) {
+      test('接受重定向状态 $status', () async {
+        final result = await checkerFor(_happy(probeStatus: status)).check();
+        expect(_available(result).version, '1.2.0');
+      });
+    }
+
+    test('相对 Location 也能判定', () async {
+      final result = await checkerFor(_happy(location: _tagPath)).check();
+      expect(_available(result).sizeBytes, 12345);
+    });
+
+    test('探针不跟随重定向', () async {
+      final transport = _happy();
+      await checkerFor(transport).check();
+      expect(transport.followRedirectFlags.first, isFalse);
+    });
+
+    test('非 github host / 路径不符 / 无 tag / 坏 tag 都是响应异常', () async {
+      final locations = <String>[
+        'https://evil.example.com$_tagPath',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0-beta',
+      ];
+      for (final location in locations) {
+        final transport = _happy(location: location);
+        // 手动检查：同一条测试里连续失败会命中自动重试静默期。
+        final result = await checkerFor(transport).check(manual: true);
+        expect(result, isA<UpdateUnknown>(), reason: location);
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.badResponse,
+        );
+        // 探针失败后不再请求 API。
+        expect(transport.calls, 1);
+      }
+    });
+
+    test('探针 200 门户页视为响应异常', () async {
+      final transport = _FakeTransport(
+        (Uri uri, _, _) async => const UpdateHttpResponse(
+          statusCode: 200,
+          headers: <String, String>{'content-type': 'text/html'},
+          body: '<html>login</html>',
+        ),
+      );
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('探针 404 视为响应异常', () async {
+      final transport = _FakeTransport(
+        (Uri uri, _, _) async => const UpdateHttpResponse(statusCode: 404),
+      );
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    for (final local in <String?>['1.2.0-beta', '1.2', '', null]) {
+      test('本地版本无法解析（$local）→ 无法确定且不联网', () async {
+        final transport = _happy();
+        final result = await checkerFor(transport, localVersion: local).check();
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.versionUnknown,
+        );
+        expect(transport.calls, 0);
+      });
+    }
+
+    test('本地版本更高 → 已是最新且不请求 API', () async {
+      final transport = _happy();
+      final result = await checkerFor(transport, localVersion: '1.3.0').check();
+      expect(result, isA<UpToDate>());
+      expect(transport.calls, 1);
+    });
+
+    test('远端与本地相同 → 已是最新', () async {
+      final transport = _happy();
+      final result = await checkerFor(transport, localVersion: '1.2.0').check();
+      expect(result, isA<UpToDate>());
+      expect(transport.calls, 1);
+    });
+
+    test('用户跳过的版本不再提示', () async {
+      await store.save(const UpdateState(skippedVersion: '1.2.0'));
+      final transport = _happy();
+      final result = await checkerFor(transport).check(manual: true);
+      expect(result, isA<UpToDate>());
+      expect(transport.calls, 1);
+    });
+  });
+
+  group('API 细节', () {
+    test('资产缺失/大小为 0 → 仍有新版本，但 sizeBytes 为 null', () async {
+      for (final sizes in <int?>[null, 0]) {
+        final transport = _happy(api: _apiOk(_releaseJson(assetSize: sizes)));
+        final available = _available(
+          await checkerFor(transport).check(manual: true),
+        );
+        expect(available.sizeBytes, isNull, reason: 'size=$sizes');
+      }
+    });
+
+    test('资产名必须严格是 rstar-<tag>.apk', () async {
+      final transport = _happy(
+        api: _apiOk(_releaseJson(assetName: 'rstar-1.2.0.apk')),
+      );
+      final available = _available(await checkerFor(transport).check());
+      expect(available.sizeBytes, isNull);
+    });
+
+    test('304 → 已是最新，且携带 If-None-Match', () async {
+      await store.save(const UpdateState(etag: '"abc123"'));
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        return const UpdateHttpResponse(statusCode: 304);
+      });
+      final result = await checkerFor(transport).check();
+      expect(result, isA<UpToDate>());
+      expect(transport.lastHeaders['if-none-match'], '"abc123"');
+    });
+
+    test('403 且 x-ratelimit-remaining=0 → 限流', () async {
+      final transport = _happy(
+        api: const UpdateHttpResponse(
+          statusCode: 403,
+          headers: <String, String>{'x-ratelimit-remaining': '0'},
+        ),
+      );
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.rateLimited,
+      );
+    });
+
+    test('403 非限流 → 响应异常', () async {
+      final transport = _happy(
+        api: const UpdateHttpResponse(
+          statusCode: 403,
+          headers: <String, String>{'x-ratelimit-remaining': '12'},
+        ),
+      );
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('429 → 限流', () async {
+      final transport = _happy(api: const UpdateHttpResponse(statusCode: 429));
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.rateLimited,
+      );
+    });
+
+    test('200 但 Content-Type 非 JSON 或首字符不是 { → 响应异常', () async {
+      final responses = <UpdateHttpResponse>[
+        _apiOk(_releaseJson(), contentType: 'text/html'),
+        const UpdateHttpResponse(
+          statusCode: 200,
+          headers: <String, String>{'content-type': 'application/json'},
+          body: '[]',
+        ),
+      ];
+      for (final api in responses) {
+        final transport = _happy(api: api);
+        final result = await checkerFor(transport).check(manual: true);
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.badResponse,
+        );
+      }
+    });
+
+    test('200 但 JSON 结构坏 → 响应异常', () async {
+      final transport = _happy(
+        api: const UpdateHttpResponse(
+          statusCode: 200,
+          headers: <String, String>{'content-type': 'application/json'},
+          body: '{not json',
+        ),
+      );
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('API 5xx → 响应异常', () async {
+      final transport = _happy(api: const UpdateHttpResponse(statusCode: 500));
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('成功检查保存 ETag 并回传', () async {
+      final transport = _happy(api: _apiOk(_releaseJson(), etag: '"v1"'));
+      await checkerFor(transport).check();
+      expect((await store.load()).etag, '"v1"');
+    });
+  });
+
+  group('异常归并', () {
+    Future<UpdateResult?> runWithProbeError(Object error) {
+      final transport = _FakeTransport((Uri uri, _, _) async => throw error);
+      return checkerFor(transport).check(manual: true);
+    }
+
+    test('SocketException / HandshakeException / HttpException / TimeoutException → 网络不可用', () async {
+      final errors = <Object>[
+        SocketException('offline'),
+        HandshakeException('tls'),
+        HttpException('broken'),
+        TimeoutException('slow'),
+      ];
+      for (final error in errors) {
+        final result = await runWithProbeError(error);
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.network,
+          reason: '$error',
+        );
+      }
+    });
+
+    test('FormatException → 响应异常', () async {
+      final result = await runWithProbeError(FormatException('bad'));
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+  });
+
+  group('节流与时钟', () {
+    test('自动检查在 24h 窗口内直接跳过（不建连）', () async {
+      await store.save(const UpdateState(lastCheckMs: _baseMs - 3600000));
+      final transport = _happy();
+      final result = await checkerFor(transport).check();
+      expect(result, isNull);
+      expect(transport.calls, 0);
+    });
+
+    test('超过 24h 后自动检查重新联网', () async {
+      await store.save(const UpdateState(lastCheckMs: _baseMs - 25 * 3600000));
+      final transport = _happy();
+      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
+    });
+
+    test('手动检查绕过节流', () async {
+      await store.save(const UpdateState(lastCheckMs: _baseMs - 3600000));
+      final transport = _happy();
+      expect(
+        await checkerFor(transport).check(manual: true),
+        isA<UpdateAvailable>(),
+      );
+    });
+
+    test('确定失败后 10 分钟内自动路径不再重试', () async {
+      await store.save(const UpdateState(lastAttemptMs: _baseMs - 60000));
+      final transport = _happy();
+      expect(await checkerFor(transport).check(), isNull);
+      expect(transport.calls, 0);
+
+      final laterTransport = _happy();
+      final later = checkerFor(laterTransport, nowMs: _baseMs + 11 * 60 * 1000);
+      expect(await later.check(), isA<UpdateAvailable>());
+    });
+
+    test('时钟回拨（时间戳在未来）视为过期立即重查', () async {
+      await store.save(const UpdateState(lastCheckMs: _baseMs + 3600000));
+      final transport = _happy();
+      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
+    });
+
+    test('auto_check=false 时自动路径不检查，手动仍可用', () async {
+      await store.save(const UpdateState(autoCheck: false));
+      final autoTransport = _happy();
+      expect(await checkerFor(autoTransport).check(), isNull);
+      expect(autoTransport.calls, 0);
+
+      final manualTransport = _happy();
+      expect(
+        await checkerFor(manualTransport).check(manual: true),
+        isA<UpdateAvailable>(),
+      );
+    });
+
+    test('auto_check 缺省为开（无状态文件也自动检查）', () async {
+      final transport = _happy();
+      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
+      expect(transport.calls, 2);
+    });
+
+    test('连续两次手动检查在 5s 内只发一轮请求', () async {
+      final transport = _happy();
+      final checker = checkerFor(transport);
+      expect(await checker.check(manual: true), isA<UpdateAvailable>());
+      expect(await checker.check(manual: true), isNull);
+      expect(transport.calls, 2);
+    });
+
+    test('并发的进行中请求共享同一个 Future', () async {
+      final gate = Completer<void>();
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) {
+          await gate.future;
+          return _redirect('https://github.com$_tagPath');
+        }
+        return _apiOk(_releaseJson());
+      });
+      final checker = checkerFor(transport);
+      final first = checker.check(manual: true);
+      final second = checker.check(manual: true);
+      gate.complete();
+      final results = await Future.wait(<Future<UpdateResult?>>[first, second]);
+      expect(identical(results[0], results[1]), isTrue);
+      expect(transport.calls, 2);
+    });
+  });
+
+  group('状态文件', () {
+    test('成功检查写 last_check_ms', () async {
+      final transport = _happy();
+      await checkerFor(transport).check();
+      final state = await store.load();
+      expect(state.lastCheckMs, _baseMs);
+      expect(state.lastAttemptMs, 0);
+    });
+
+    test('确定失败写 last_attempt_ms，不覆盖 last_check_ms', () async {
+      await store.save(const UpdateState(lastCheckMs: 123));
+      final transport = _FakeTransport(
+        (Uri uri, _, _) async => throw SocketException('offline'),
+      );
+      await checkerFor(transport).check(manual: true);
+      final state = await store.load();
+      expect(state.lastCheckMs, 123);
+      expect(state.lastAttemptMs, _baseMs);
+    });
+
+    test('状态文件损坏回落默认值，不抛异常', () async {
+      await File('${tempDir.path}/$kUpdateStateFileName')
+          .writeAsString('{oops');
+      expect(await store.load(), isA<UpdateState>());
+      final transport = _happy();
+      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
+    });
+
+    test('skipVersion 持久化并抑制同版本提示', () async {
+      final checker = checkerFor(_happy());
+      await checker.skipVersion('1.2.0');
+      expect((await store.load()).skippedVersion, '1.2.0');
+      final transport = _happy();
+      final result = await checkerFor(transport).check(manual: true);
+      expect(result, isA<UpToDate>());
+    });
+  });
+
+  group('HttpUpdateTransport 体积上限', () {
+    test('Content-Length 超过 256KB 直接失败', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((HttpRequest request) {
+        request.response.contentLength = kMaxUpdateResponseBytes + 1;
+        try {
+          request.response.add(
+            List<int>.filled(kMaxUpdateResponseBytes + 1, 0x20),
+          );
+        } catch (_) {
+          // 客户端可能已按 Content-Length 判定超限并断开
+        }
+        request.response.close().catchError((_) {});
+      });
+      const transport = HttpUpdateTransport();
+      await expectLater(
+        transport.get(
+          Uri.parse('http://127.0.0.1:${server.port}/'),
+          headers: const <String, String>{},
+        ),
+        throwsA(isA<UpdateTransportException>()),
+      );
+    });
+  });
+
+  test('sanitizeReleaseNotes 去 Markdown 并截断 800 字', () {
+    const raw = '''
+# Title
+- [link](https://example.com) and `code`
+**bold** and ![img](x.png)
+''';
+    final cleaned = sanitizeReleaseNotes(raw);
+    expect(cleaned.contains('#'), isFalse);
+    expect(cleaned.contains('](http'), isFalse);
+    expect(cleaned.contains('**'), isFalse);
+    expect(cleaned.contains('Title'), isTrue);
+    expect(cleaned.contains('link'), isTrue);
+    expect(
+      sanitizeReleaseNotes(List<String>.filled(1200, 'a').join()).length,
+      800,
+    );
+  });
+}

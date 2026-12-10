@@ -1,0 +1,574 @@
+// Release 更新检查（仅 Android）：探针 + GitHub API 两步，只用 dart:io。
+//
+// 为什么不引入网络依赖：仓库只允许 SDK 内置的 dart:io（见 alipan.dart /
+// holiday_service.dart 的先例）；这里也只用 HttpClient。
+//
+// 为什么不跟随 GitHub 的重定向找 tag 再拼 URL：重定向目标必须来自我们信任的
+// 仓库页，且下载入口始终是常量 `kReleasePageUrl`。远端 tag 只用于展示与
+// 比对版本，绝不参与拼接下载 URL。
+//
+// 失败一律归并为 [UpdateUnknown]：检查更新是附加动作，任何异常都不能冒到 UI
+// 或阻塞记账。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../platform/channel.dart';
+import 'update_state.dart';
+
+/// 仓库 slug（唯一可信来源）。
+const String kRepoSlug = 'SSRYLJRSS/rstar-jizhang';
+
+/// Release 页（「去下载 / 查看 Release 页」只用这个常量）。
+const String kReleasePageUrl =
+    'https://github.com/SSRYLJRSS/rstar-jizhang/releases/latest';
+
+/// 探针地址：GitHub 会 302 到 `/releases/tag/<tag>`，由重定向暴露最新 tag。
+const String kLatestReleaseProbeUrl = kReleasePageUrl;
+
+/// GitHub API 地址：只在判定有新版本后请求，用于取大小与说明。
+const String kLatestReleaseApiUrl =
+    'https://api.github.com/repos/SSRYLJRSS/rstar-jizhang/releases/latest';
+
+/// 可信 GitHub 主机（严格等于，不做后缀匹配）。
+const String kGitHubHost = 'github.com';
+
+/// 响应体上限（GitHub Release JSON 远小于此值；超限视为异常响应）。
+const int kMaxUpdateResponseBytes = 256 * 1024;
+
+/// 建立连接的超时。
+const Duration kUpdateConnectTimeout = Duration(seconds: 5);
+
+/// 单次请求（含读完 body）的超时。
+const Duration kUpdateRequestTimeout = Duration(seconds: 8);
+
+/// 自动检查的最小间隔（每天最多一次）。
+const Duration kAutoCheckInterval = Duration(hours: 24);
+
+/// 确定失败后的自动重试静默期。
+const Duration kAutoRetryBlock = Duration(minutes: 10);
+
+/// 手动检查的去抖窗口。
+const Duration kManualCheckDebounce = Duration(seconds: 5);
+
+/// 重定向 Location 的最大长度。
+const int kMaxRedirectLocationLength = 512;
+
+/// 一次 HTTP 响应的最小快照（transport 可注入，测试不联网）。
+class UpdateHttpResponse {
+  /// 创建响应。
+  const UpdateHttpResponse({
+    required this.statusCode,
+    this.headers = const <String, String>{},
+    this.body = '',
+  });
+
+  /// HTTP 状态码。
+  final int statusCode;
+
+  /// 响应头（键名大小写不敏感，由读取方归一）。
+  final Map<String, String> headers;
+
+  /// 响应体文本（非 JSON 时也原样带回）。
+  final String body;
+}
+
+/// 更新检查的传输层抽象。
+abstract class UpdateTransport {
+  /// 发 GET；[followRedirects] 为 false 时不跟随重定向（探针依赖 Location）。
+  Future<UpdateHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+    bool followRedirects = true,
+  });
+}
+
+/// 生产传输层：`dart:io HttpClient`，带建连/整体超时与体积上限。
+class HttpUpdateTransport implements UpdateTransport {
+  /// 创建传输层。
+  const HttpUpdateTransport();
+
+  @override
+  Future<UpdateHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+    bool followRedirects = true,
+  }) async {
+    final client = HttpClient()..connectionTimeout = kUpdateConnectTimeout;
+    try {
+      // 整体超时覆盖 getUrl、close 与读完 body；超时后 finally 关连接中止请求。
+      return await _perform(
+        client,
+        uri,
+        headers,
+        followRedirects,
+      ).timeout(kUpdateRequestTimeout);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<UpdateHttpResponse> _perform(
+    HttpClient client,
+    Uri uri,
+    Map<String, String> headers,
+    bool followRedirects,
+  ) async {
+    final request = await client.getUrl(uri);
+    request.followRedirects = followRedirects;
+    headers.forEach(request.headers.set);
+    final response = await request.close();
+    if (response.contentLength > kMaxUpdateResponseBytes) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    final bytes = <int>[];
+    await for (final chunk in response) {
+      bytes.addAll(chunk);
+      // 分块传输的服务端不声明长度，累计到上限立即中止。
+      if (bytes.length > kMaxUpdateResponseBytes) {
+        throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+      }
+    }
+    final responseHeaders = <String, String>{};
+    response.headers.forEach((String name, List<String> values) {
+      responseHeaders[name.toLowerCase()] = values.join(',');
+    });
+    return UpdateHttpResponse(
+      statusCode: response.statusCode,
+      headers: responseHeaders,
+      body: utf8.decode(bytes, allowMalformed: true),
+    );
+  }
+}
+
+/// 传输层内部失败（携带已归并的原因）。
+class UpdateTransportException implements Exception {
+  /// 创建异常。
+  const UpdateTransportException(this.reason);
+
+  /// 归并后的原因。
+  final UpdateUnknownReason reason;
+
+  @override
+  String toString() => 'UpdateTransportException($reason)';
+}
+
+/// 检查结果的三态。
+sealed class UpdateResult {
+  const UpdateResult();
+}
+
+/// 有新版本。
+class UpdateAvailable extends UpdateResult {
+  /// 创建结果。
+  const UpdateAvailable({
+    required this.version,
+    required this.tag,
+    this.sizeBytes,
+    this.notes,
+    this.url = kReleasePageUrl,
+  });
+
+  /// 规范化版本号（`X.Y.Z`，不带 `v`）。
+  final String version;
+
+  /// 远端 tag 原文（如 `v1.2.0`），只用于校验资产名与展示，不拼 URL。
+  final String tag;
+
+  /// 安装包字节数；资产缺失/无效时为 null。
+  final int? sizeBytes;
+
+  /// Release 说明原文（展示前由 UI 去 Markdown 并截断）。
+  final String? notes;
+
+  /// 下载入口（恒为常量页面）。
+  final String url;
+}
+
+/// 已是最新（含本地版本更高、用户跳过的版本）。
+class UpToDate extends UpdateResult {
+  /// 创建结果。
+  const UpToDate();
+}
+
+/// 无法确定（网络/限流/异常响应/本地版本不可解析）。
+class UpdateUnknown extends UpdateResult {
+  /// 创建结果。
+  const UpdateUnknown(this.reason);
+
+  /// 原因。
+  final UpdateUnknownReason reason;
+}
+
+/// 无法确定的原因（UI 负责翻译成人话）。
+enum UpdateUnknownReason {
+  /// 网络不可用（断网、超时、TLS 失败、HTTP 层异常）。
+  network,
+
+  /// GitHub 限流（403 + x-ratelimit-remaining=0，或 429）。
+  rateLimited,
+
+  /// 响应异常（非重定向、非 GitHub 地址、非 JSON、资产结构不对等）。
+  badResponse,
+
+  /// 本地版本名无法解析成 `X.Y.Z`。
+  versionUnknown,
+}
+
+final RegExp _versionPattern = RegExp(r'^(\d+)\.(\d+)\.(\d+)$');
+final RegExp _tagPattern = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$');
+final RegExp _releasePathPattern = RegExp(
+  r'^/SSRYLJRSS/rstar-jizhang/releases/tag/([^/]+)$',
+);
+const Set<int> _redirectStatuses = <int>{301, 302, 303, 307, 308};
+
+/// 解析本地 versionName（严格要求三段数字）。
+List<int>? parseVersion(String? text) {
+  final match = _versionPattern.firstMatch((text ?? '').trim());
+  if (match == null) return null;
+  return <int>[
+    int.parse(match.group(1)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  ];
+}
+
+/// 解析远端 tag（允许前导 `v`）。
+List<int>? parseTagVersion(String? tag) {
+  final match = _tagPattern.firstMatch((tag ?? '').trim());
+  if (match == null) return null;
+  return <int>[
+    int.parse(match.group(1)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  ];
+}
+
+/// 比较两段版本（返回负/零/正）。
+int compareVersions(List<int> a, List<int> b) {
+  for (var i = 0; i < 3; i++) {
+    final diff = a[i] - b[i];
+    if (diff != 0) return diff.sign;
+  }
+  return 0;
+}
+
+/// 从探针重定向中提取可信 tag；任何不符都返回 null。
+///
+/// 约束：解析后的 URL 必须是 https、host 严格等于 github.com、端口缺省或 443、
+/// 路径完全等于 `/SSRYLJRSS/rstar-jizhang/releases/tag/<vX.Y.Z>`。
+String? tagFromRedirect(Uri requestUri, String? location) {
+  final loc = location?.trim() ?? '';
+  if (loc.isEmpty || loc.length > kMaxRedirectLocationLength) return null;
+  Uri resolved;
+  try {
+    resolved = requestUri.resolve(loc);
+  } catch (_) {
+    return null;
+  }
+  if (resolved.scheme != 'https') return null;
+  if (resolved.host != kGitHubHost) return null;
+  if (resolved.userInfo.isNotEmpty) return null;
+  if (resolved.hasPort && resolved.port != 443) return null;
+  // 带查询/片段的地址不是 GitHub 的 tag 页形态，直接拒绝。
+  if (resolved.query.isNotEmpty || resolved.fragment.isNotEmpty) return null;
+  final match = _releasePathPattern.firstMatch(resolved.path);
+  if (match == null) return null;
+  final tag = match.group(1)!;
+  if (_tagPattern.firstMatch(tag) == null) return null;
+  return tag;
+}
+
+/// 读取响应头（键名大小写不敏感）。
+String? headerValue(UpdateHttpResponse response, String name) {
+  final target = name.toLowerCase();
+  for (final entry in response.headers.entries) {
+    if (entry.key.toLowerCase() == target) return entry.value;
+  }
+  return null;
+}
+
+/// 去 Markdown 并截断到 800 字（弹窗摘要；纯函数）。
+String sanitizeReleaseNotes(String raw) {
+  var text = raw
+      .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+      .replaceAllMapped(
+        RegExp(r'!\[([^\]]*)\]\([^)]*\)'),
+        (Match m) => m.group(1) ?? '',
+      )
+      .replaceAllMapped(
+        RegExp(r'\[([^\]]*)\]\([^)]*\)'),
+        (Match m) => m.group(1) ?? '',
+      )
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'^\s{0,3}#{1,6}\s*', multiLine: true), '')
+      .replaceAll(RegExp(r'^\s*[-*+]\s+', multiLine: true), '')
+      .replaceAllMapped(RegExp(r'`([^`]*)`'), (Match m) => m.group(1) ?? '')
+      .replaceAll(RegExp(r'[*_~]{1,3}'), '')
+      .replaceAll(RegExp(r'\r\n?'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+  if (text.length > 800) text = text.substring(0, 800).trimRight();
+  return text;
+}
+
+/// 检查器：注入 transport / 状态文件 / 本地版本 / 时钟，解析与判定保持纯函数。
+class UpdateChecker {
+  /// 创建检查器。
+  UpdateChecker({
+    UpdateTransport? transport,
+    UpdateStateStore? stateStore,
+    Future<String?> Function()? localVersionName,
+    DateTime Function()? now,
+  }) : _transport = transport ?? const HttpUpdateTransport(),
+       _store = stateStore ?? UpdateStateStore(),
+       _localVersionName = localVersionName ?? _defaultLocalVersionName,
+       _now = now ?? DateTime.now;
+
+  final UpdateTransport _transport;
+  final UpdateStateStore _store;
+  final Future<String?> Function() _localVersionName;
+  final DateTime Function() _now;
+
+  Future<UpdateResult?>? _inflight;
+  int _lastManualStartMs = 0;
+
+  static Future<String?> _defaultLocalVersionName() async =>
+      (await PlatformChannel.appVersion())?.versionName;
+
+  /// 执行检查。
+  ///
+  /// 返回 null 表示本次被节流跳过（自动检查未到间隔 / 关闭了自动检查 /
+  /// 手动检查处于去抖窗口）；此时不应改变 UI。并发调用共享同一个 Future。
+  Future<UpdateResult?> check({bool manual = false}) {
+    final pending = _inflight;
+    if (pending != null) return pending;
+    final nowMs = _now().millisecondsSinceEpoch;
+    if (manual) {
+      final delta = nowMs - _lastManualStartMs;
+      if (delta >= 0 && delta < kManualCheckDebounce.inMilliseconds) {
+        return Future<UpdateResult?>.value();
+      }
+      _lastManualStartMs = nowMs;
+    }
+    late final Future<UpdateResult?> run;
+    run = _runCheck(manual, nowMs).whenComplete(() {
+      if (identical(_inflight, run)) _inflight = null;
+    });
+    _inflight = run;
+    return run;
+  }
+
+  /// 记录「跳过此版本」；下次同版本不再提示。
+  Future<void> skipVersion(String version) async {
+    final state = await _store.load();
+    await _store.save(
+      UpdateState(
+        lastCheckMs: state.lastCheckMs,
+        lastAttemptMs: state.lastAttemptMs,
+        skippedVersion: version,
+        autoCheck: state.autoCheck,
+        etag: state.etag,
+      ),
+    );
+  }
+
+  Future<UpdateResult?> _runCheck(bool manual, int nowMs) async {
+    final state = await _store.load();
+    if (!manual) {
+      if (!state.autoCheck) return null;
+      if (_within(nowMs, state.lastCheckMs, kAutoCheckInterval)) return null;
+      if (_within(nowMs, state.lastAttemptMs, kAutoRetryBlock)) return null;
+    }
+
+    final local = parseVersion(await _safeLocalVersion());
+    if (local == null) {
+      // 本地版本不可解析时不能判「已是最新」：宁可说无法确定。
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.versionUnknown);
+    }
+
+    try {
+      final tag = await _probeTag();
+      final remote = parseTagVersion(tag);
+      if (remote == null) {
+        await _markFailure(state, nowMs);
+        return const UpdateUnknown(UpdateUnknownReason.badResponse);
+      }
+      final versionText = remote.join('.');
+      if (compareVersions(remote, local) <= 0 ||
+          versionText == state.skippedVersion) {
+        await _markSuccess(state, nowMs);
+        return const UpToDate();
+      }
+
+      final details = await _fetchRelease(tag, state);
+      if (details == null) {
+        // 304：ETag 未变，说明缓存里的版本就是最新，不耗配额。
+        await _markSuccess(state, nowMs);
+        return const UpToDate();
+      }
+      await _markSuccess(state, nowMs, etag: details.etag ?? state.etag);
+      return UpdateAvailable(
+        version: versionText,
+        tag: tag,
+        sizeBytes: details.sizeBytes,
+        notes: details.notes,
+        url: kReleasePageUrl,
+      );
+    } on UpdateTransportException catch (error) {
+      await _markFailure(state, nowMs);
+      return UpdateUnknown(error.reason);
+    } on SocketException {
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.network);
+    } on HandshakeException {
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.network);
+    } on HttpException {
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.network);
+    } on TimeoutException {
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.network);
+    } on FormatException {
+      await _markFailure(state, nowMs);
+      return const UpdateUnknown(UpdateUnknownReason.badResponse);
+    }
+  }
+
+  Future<String?> _safeLocalVersion() async {
+    try {
+      return await _localVersionName();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String> _probeTag() async {
+    final uri = Uri.parse(kLatestReleaseProbeUrl);
+    final response = await _transport.get(
+      uri,
+      headers: <String, String>{
+        HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
+      },
+      followRedirects: false,
+    );
+    if (!_redirectStatuses.contains(response.statusCode)) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    final tag = tagFromRedirect(
+      uri,
+      headerValue(response, HttpHeaders.locationHeader),
+    );
+    if (tag == null) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    return tag;
+  }
+
+  /// 返回 null 表示 304（无变化）。
+  Future<_ReleaseDetails?> _fetchRelease(String tag, UpdateState state) async {
+    final etag = state.etag;
+    final headers = <String, String>{
+      HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
+      HttpHeaders.acceptHeader: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      if (etag != null && etag.isNotEmpty) HttpHeaders.ifNoneMatchHeader: etag,
+    };
+    final response = await _transport.get(
+      Uri.parse(kLatestReleaseApiUrl),
+      headers: headers,
+    );
+
+    if (response.statusCode == HttpStatus.notModified) return null;
+    if (response.statusCode == HttpStatus.forbidden ||
+        response.statusCode == HttpStatus.tooManyRequests) {
+      final remaining = headerValue(response, 'x-ratelimit-remaining');
+      if (response.statusCode == HttpStatus.tooManyRequests ||
+          remaining == '0') {
+        throw const UpdateTransportException(UpdateUnknownReason.rateLimited);
+      }
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    if (response.statusCode != HttpStatus.ok) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+
+    final contentType =
+        headerValue(response, HttpHeaders.contentTypeHeader)?.toLowerCase() ??
+        '';
+    final body = response.body.trimLeft();
+    // 门户页/登录页常以 200 + HTML 返回；不是 JSON 就不解析。
+    if (!contentType.contains('json') || !body.startsWith('{')) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    }
+    return _ReleaseDetails(
+      sizeBytes: _assetSize(decoded, tag),
+      notes: _releaseNotes(decoded),
+      etag: headerValue(response, HttpHeaders.etagHeader),
+    );
+  }
+
+  /// 只认 `rstar-<tag>.apk` 且 size > 0；否则视为不可安装（仍算有新版本）。
+  int? _assetSize(Map<String, dynamic> json, String tag) {
+    final assets = json['assets'];
+    if (assets is! List) return null;
+    final expected = 'rstar-$tag.apk';
+    for (final asset in assets) {
+      if (asset is! Map) continue;
+      if (asset['name'] != expected) continue;
+      final size = asset['size'];
+      if (size is int && size > 0) return size;
+    }
+    return null;
+  }
+
+  static String? _releaseNotes(Map<String, dynamic> json) {
+    final body = json['body'];
+    if (body is! String || body.trim().isEmpty) return null;
+    return body;
+  }
+
+  Future<void> _markSuccess(UpdateState state, int nowMs, {String? etag}) =>
+      _store.save(
+        UpdateState(
+          lastCheckMs: nowMs,
+          lastAttemptMs: state.lastAttemptMs,
+          skippedVersion: state.skippedVersion,
+          autoCheck: state.autoCheck,
+          etag: etag ?? state.etag,
+        ),
+      );
+
+  Future<void> _markFailure(UpdateState state, int nowMs) => _store.save(
+    UpdateState(
+      lastCheckMs: state.lastCheckMs,
+      lastAttemptMs: nowMs,
+      skippedVersion: state.skippedVersion,
+      autoCheck: state.autoCheck,
+      etag: state.etag,
+    ),
+  );
+
+  static bool _within(int nowMs, int lastMs, Duration window) {
+    if (lastMs <= 0) return false;
+    final delta = nowMs - lastMs;
+    // delta < 0 表示时钟回拨：视为过期，立即重查。
+    return delta >= 0 && delta < window.inMilliseconds;
+  }
+}
+
+class _ReleaseDetails {
+  const _ReleaseDetails({this.sizeBytes, this.notes, this.etag});
+
+  final int? sizeBytes;
+  final String? notes;
+  final String? etag;
+}
