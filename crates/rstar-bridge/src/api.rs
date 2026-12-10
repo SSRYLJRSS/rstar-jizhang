@@ -14011,24 +14011,17 @@ mod tests {
         assert_eq!(s.book_id, DEFAULT_BOOK_ID);
         assert_eq!(s.default_account_id, 0);
         assert_eq!(s.total_count, 0);
-        assert_eq!(auto_apps_on(&conn).unwrap().len(), 9);
+        assert_eq!(auto_apps_on(&conn).unwrap().len(), 5);
         assert!(
             auto_apps_on(&conn).unwrap().iter().all(|a| a.enabled),
             "P3：支持的应用默认全部打开"
         );
-        for reopened in ["unionpay", "dcep", "mybank"] {
+        for gone in ["pdd", "douyin", "unionpay", "dcep", "mybank"] {
             assert!(
-                auto_apps_on(&conn)
-                    .unwrap()
-                    .iter()
-                    .any(|a| a.key == reopened && a.enabled),
-                "{reopened} 重新开启后应出现在支持列表且默认开启"
+                !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == gone),
+                "{gone} 已下线，不能再出现在支持列表"
             );
         }
-        assert!(
-            !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"),
-            "拼多多取消支持后不能再出现在支持列表"
-        );
 
         set_auto_settings_on(
             &conn,
@@ -14790,26 +14783,37 @@ mod tests {
             get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
             "1"
         );
-        // 拼多多已取消支持：旧配置残留的 pdd 静默丢弃；同批合法 key 照常落库
+        // 拼多多与本次下线的四家：旧配置残留的 key 静默丢弃；同批合法 key 照常落库
         set_auto_settings_on(
             &conn,
             true,
             true,
             DEFAULT_BOOK_ID,
             0,
-            &["pdd".to_string(), "wechat".to_string()],
+            &[
+                "pdd".to_string(),
+                "douyin".to_string(),
+                "unionpay".to_string(),
+                "dcep".to_string(),
+                "mybank".to_string(),
+                "wechat".to_string(),
+            ],
             false,
         )
         .unwrap();
         assert_eq!(
             get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
             "wechat",
-            "pdd 应被过滤，合法 key 应保留"
+            "已删 key 应被过滤，合法 key 应保留"
         );
-        assert!(
-            !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == "pdd"),
-            "拼多多取消支持后不能再出现在支持列表"
-        );
+        let apps = auto_apps_on(&conn).unwrap();
+        assert_eq!(apps.len(), 5);
+        for gone in ["pdd", "douyin", "unionpay", "dcep", "mybank"] {
+            assert!(
+                !apps.iter().any(|a| a.key == gone),
+                "{gone} 已不在支持面，保存时不得落库"
+            );
+        }
     }
 
     // ---- RP-02：显式本地窗口 ----

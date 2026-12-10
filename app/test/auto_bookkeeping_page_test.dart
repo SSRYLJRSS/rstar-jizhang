@@ -35,11 +35,6 @@ const List<AutoAppDto> _apps = <AutoAppDto>[
     pkgs: <String>['com.sankuai.meituan'],
     enabled: true,
   ),
-  AutoAppDto(
-    key: 'douyin',
-    pkgs: <String>['com.ss.android.ugc.aweme'],
-    enabled: true,
-  ),
 ];
 
 AutoPageData _data({
@@ -487,8 +482,8 @@ void main() {
           .value,
       isFalse,
     );
-    // 6 个内置应用开关 + 2 个设置开关 + 1 个总开关。
-    expect(find.byType(Switch), findsNWidgets(9));
+    // 5 个内置应用开关 + 2 个设置开关 + 1 个总开关。
+    expect(find.byType(Switch), findsNWidgets(8));
 
     // 已保存明细空态（注入空列表，不伪造行）。
     expect(find.text('当前暂无自动识别的数据'), findsOneWidget);

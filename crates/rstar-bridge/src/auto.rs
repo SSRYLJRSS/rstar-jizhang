@@ -63,12 +63,13 @@ const CONFIG_AMOUNT_COLOR_SWAP: &str = "amount_color_swap";
 
 /// 内置支持应用：`(应用 key, 包名列表)`。
 ///
-/// 包名以 `.` 结尾表示前缀族（如抖音 `com.ss.android.ugc.*`、美团 `com.sankuai.*`）；
+/// 包名以 `.` 结尾表示前缀族（如美团 `com.sankuai.*`）；
 /// key 是稳定的持久化标识，显示名由 Dart 经 l10n 解析（禁止在 Rust 侧写用户文案）。
 ///
-/// 云闪付、数字人民币、网商银行已重新开启，但仍待真机验证真实支付链路；
-/// 通知监听没有这三家的官方标题样本，因此它们只走无障碍页面。
-/// 拼多多支付走微信/支付宝记录，不再单独监听（引擎里的包名规则保留，但无入口）。
+/// 只保留真机验证过能读到页面的五家。云闪付、数字人民币、网商银行是安全窗口，
+/// `uiautomator dump` 返回 null root，无障碍读不到节点；抖音是自绘 SurfaceView，
+/// 页面节点极少且重启后可能停在启动页，同样按读不到处理；拼多多支付走微信/支付宝。
+/// 引擎里的包名规则保留，重开时只需加回本表。
 pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ("alipay", &["com.eg.android.AlipayGphone"]),
     ("wechat", &["com.tencent.mm"]),
@@ -78,10 +79,6 @@ pub const AUTO_APPS: &[(&str, &[&str])] = &[
     ),
     ("taobao", &["com.taobao.taobao", "com.tmall.wireless"]),
     ("meituan", &["com.sankuai.", "com.dianping.v1"]),
-    ("douyin", &["com.ss.android.ugc."]),
-    ("unionpay", &["com.unionpay"]),
-    ("dcep", &["cn.gov.pbc.dcep"]),
-    ("mybank", &["com.mybank.android.phone"]),
 ];
 
 /// 包名 → 内置应用 key（未收录 → None；前缀族按起点匹配）。
@@ -1307,7 +1304,6 @@ fn canonical_account_name(app_key: &str, raw: &str) -> String {
     }
     if name == "月付" {
         return match app_key {
-            "douyin" => "抖音月付".to_string(),
             "meituan" => "美团月付".to_string(),
             _ => "月付".to_string(),
         };
@@ -1619,7 +1615,7 @@ pub fn confirm_draft_on(
                 a,
                 now_ms,
             )?;
-            // 前缀族应用（美团/抖音等）的不同包名共享同一条学习结果：
+            // 前缀族应用（美团等）的不同包名共享同一条学习结果：
             // 只按原始包名写会让 resolve_account 的 app_key 分支永远查不到。
             let app_key = app_key_for_pkg(&draft.pkg);
             if let Some(key) = app_key.filter(|k| *k != draft.pkg) {
@@ -2563,23 +2559,30 @@ mod tests {
     }
 
     #[test]
+    fn support_surface_is_exactly_five_apps() {
+        let keys: Vec<&str> = AUTO_APPS.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec!["alipay", "wechat", "jd", "taobao", "meituan"]);
+    }
+
+    #[test]
     fn app_key_mapping_handles_prefix_families() {
         assert_eq!(
             app_key_for_pkg("com.eg.android.AlipayGphone"),
             Some("alipay")
         );
         assert_eq!(app_key_for_pkg("com.tencent.mm"), Some("wechat"));
-        assert_eq!(app_key_for_pkg("com.ss.android.ugc.aweme"), Some("douyin"));
-        assert_eq!(
-            app_key_for_pkg("com.ss.android.ugc.live.wallet.ui.X"),
-            Some("douyin")
-        );
         assert_eq!(app_key_for_pkg("com.sankuai.meituan"), Some("meituan"));
+        assert_eq!(
+            app_key_for_pkg("com.sankuai.meituan.takeoutnew"),
+            Some("meituan")
+        );
         assert_eq!(app_key_for_pkg("com.tmall.wireless"), Some("taobao"));
-        assert_eq!(app_key_for_pkg("com.unionpay"), Some("unionpay"));
-        assert_eq!(app_key_for_pkg("cn.gov.pbc.dcep"), Some("dcep"));
-        assert_eq!(app_key_for_pkg("com.mybank.android.phone"), Some("mybank"));
         assert_eq!(app_key_for_pkg("com.example.unknown"), None);
+        // 已下线/读不到的四家不再映射
+        assert_eq!(app_key_for_pkg("com.ss.android.ugc.aweme"), None);
+        assert_eq!(app_key_for_pkg("com.unionpay"), None);
+        assert_eq!(app_key_for_pkg("cn.gov.pbc.dcep"), None);
+        assert_eq!(app_key_for_pkg("com.mybank.android.phone"), None);
         // 前缀族必须带点，`…ugc2` 不命中
         assert_eq!(app_key_for_pkg("com.ss.android.ugc2"), None);
     }
@@ -2598,17 +2601,19 @@ mod tests {
         repo.set(CONFIG_AUTO_NOTIFY, "0").unwrap();
         repo.set_i64(CONFIG_AUTO_BOOK, 7).unwrap();
         repo.set_i64(CONFIG_AUTO_ACCOUNT, 3).unwrap();
-        repo.set(CONFIG_AUTO_DISABLED_APPS, "wechat, douyin,")
+        repo.set(CONFIG_AUTO_DISABLED_APPS, "wechat, meituan,")
             .unwrap();
         let cfg = auto_config(&conn).unwrap();
         assert!(cfg.enabled);
         assert!(!cfg.notify);
         assert_eq!(cfg.book_id, 7);
         assert_eq!(cfg.default_account_id, 3);
-        assert_eq!(cfg.disabled_apps, vec!["wechat", "douyin"]);
+        assert_eq!(cfg.disabled_apps, vec!["wechat", "meituan"]);
         assert!(cfg.app_disabled("com.tencent.mm"));
-        assert!(cfg.app_disabled("com.ss.android.ugc.aweme"));
+        assert!(cfg.app_disabled("com.sankuai.meituan"));
         assert!(!cfg.app_disabled("com.eg.android.AlipayGphone"));
+        // 已下线应用不再受开关影响（app_key_for_pkg 已无映射）
+        assert!(!cfg.app_disabled("com.ss.android.ugc.aweme"));
     }
 
     #[test]
@@ -3119,8 +3124,9 @@ mod tests {
         assert_eq!(canonical_account_name("wechat", "零钱"), "微信零钱");
         assert_eq!(canonical_account_name("wechat", "零钱通"), "微信零钱通");
         assert_eq!(canonical_account_name("wechat", "分付"), "微信分付");
-        assert_eq!(canonical_account_name("douyin", "月付"), "抖音月付");
         assert_eq!(canonical_account_name("meituan", "月付"), "美团月付");
+        // 抖音已不在支持面，月付不再被归一到抖音钱包名
+        assert_eq!(canonical_account_name("douyin", "月付"), "月付");
         assert_eq!(canonical_account_name("jd", "白条"), "京东白条");
         assert_eq!(canonical_account_name("alipay", "花呗"), "花呗");
         // 用户自建名/银行卡原样保留

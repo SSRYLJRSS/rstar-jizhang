@@ -33,9 +33,12 @@
 
 ## 1. 支持能力表（按代码事实）
 
-监听范围由 [`crates/rstar-bridge/src/auto.rs`](../../crates/rstar-bridge/src/auto.rs) 的 `AUTO_APPS` 决定；
-云闪付、数字人民币、网商银行已重新加入 `AUTO_APPS`（默认开启，仅无障碍通道，待真机验证）；
-拼多多已取消支持（支付走微信/支付宝记录），其旧 key 不再被接受。页面族判定见 `crates/rstar-autoparse/src/{alipay,wechat,others}.rs` 的 `classify`。
+监听范围由 [`crates/rstar-bridge/src/auto.rs`](../../crates/rstar-bridge/src/auto.rs) 的 `AUTO_APPS` 决定，
+当前只有支付宝、微信、京东、淘宝/天猫、美团五家。云闪付、数字人民币、网商银行是安全窗口，
+`uiautomator dump` 返回 null root，无障碍读不到；抖音是自绘 SurfaceView（节点极少，重启后
+可能停在启动页，`uiautomator` 同样 null root）；拼多多支付走微信/支付宝。这五家都不在
+`AUTO_APPS`，不监听、不支持；引擎规则保留，重开只需把包名加回 `AUTO_APPS`。
+页面族判定见 `crates/rstar-autoparse/src/{alipay,wechat,others}.rs` 的 `classify`。
 
 | 应用 | 包名 / key | 页面族 | 无障碍通道 | 通知通道 | 依据 |
 |---|---|---|---|---|---|
@@ -50,15 +53,14 @@
 | 微信 | 同上 | 转账 | 支持 | 不支持 | `activity_kind`（`Remittance*` → `TransferSuccess`） |
 | 京东 | `com.jingdong.app.mall`、`com.jd.waimai`、`com.jd.jrapp` / `jd` | 支付成功 | 支持（仅 mall/waimai） | 支持 | `others.rs::is_jd_pay`（f.F） |
 | 京东 | 同上 | 账单详情 | 支持（含 `com.jd.jrapp`） | 不支持 | `others.rs::is_jd_detail`（f.y） |
-| 抖音 | `com.ss.android.ugc.*` / `douyin` | 支付成功 | 支持 | 支持 | `others.rs::is_douyin_pay`（f.G） |
-| 抖音 | 同上 | 账单详情 | 支持 | 不支持 | `others.rs::is_douyin_detail`（f.x） |
 | 美团 | `com.sankuai.*`、`com.dianping.v1` / `meituan` | 账单详情 | 支持 | 支持 | `classify` 只产 `PageKind::BillDetail`；`parse_meituan` 首段含支付成功文本分支，但不是独立 PaySuccess 页面族 |
 | 淘宝 / 天猫 | `com.taobao.taobao`、`com.tmall.wireless` / `taobao` | 支付成功 | 支持（强终态，或确认页+弱终态） | 不支持（无官方标题样本） | `others.rs::is_taobao_pay`（f.J+f.K）；`notification_allowed` 默认 `false` |
 | 淘宝 / 天猫 | 同上 | 账单详情 | **不支持**（无规则） | 不支持 | — |
-| 云闪付 | `com.unionpay` / `unionpay` | 支付成功、账单详情 | 支持（仅无障碍，待真机验证） | 不支持（无官方标题样本） | `is_unionpay_pay` / `is_unionpay_detail` |
-| 数字人民币 | `cn.gov.pbc.dcep` / `dcep` | 支付成功、账单详情 | 支持（仅无障碍，待真机验证） | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
-| 网商银行 | `com.mybank.android.phone` / `mybank` | 账单详情 | 支持（仅无障碍，待真机验证；不再套支付宝缓冲） | 不支持 | `alipay.rs::is_detail_page`（b1），`parse` 分发到 `parse_alipay` |
-| 拼多多 | `com.xunmeng.pinduoduo` / `pdd` | — | **不支持**：已取消，不在 `AUTO_APPS`；支付走微信/支付宝 | 不支持（`notification_allowed` 显式 `false`） | 引擎 `is_pdd_page` 保留；旧 key 保存时静默丢弃 |
+| 抖音 | `com.ss.android.ugc.*` / `douyin`（已下线） | — | **不支持**：自绘 SurfaceView，节点极少，重启后可能停在启动页；`uiautomator` null root | 不支持 | 不在 `AUTO_APPS`；引擎 `is_douyin_pay` / `is_douyin_detail` 保留 |
+| 云闪付 | `com.unionpay` / `unionpay`（已下线） | — | **不支持**：安全窗口，无障碍读不到，`uiautomator` null root | 不支持（无官方标题样本） | 不在 `AUTO_APPS`；引擎 `is_unionpay_pay` / `is_unionpay_detail` 保留 |
+| 数字人民币 | `cn.gov.pbc.dcep` / `dcep`（已下线） | — | **不支持**：安全窗口，无障碍读不到，`uiautomator` null root | 不支持 | 不在 `AUTO_APPS`；引擎 `is_dcep_pay` / `is_dcep_detail` 保留 |
+| 网商银行 | `com.mybank.android.phone` / `mybank`（已下线） | — | **不支持**：安全窗口，无障碍读不到，`uiautomator` null root | 不支持 | 不在 `AUTO_APPS`；引擎 `is_detail_page`（b1）与 `parse_alipay` 保留 |
+| 拼多多 | `com.xunmeng.pinduoduo` / `pdd`（已下线） | — | **不支持**：支付走微信/支付宝 | 不支持（`notification_allowed` 显式 `false`） | 不在 `AUTO_APPS`；引擎 `is_pdd_page` 保留；旧 key 保存时静默丢弃 |
 
 > 「通知通道」的覆盖只针对支付成功/收款到账这类高置信通知（`lib.rs::parse_notification`）。
 > 账单详情不靠通知识别，因此详情行的通知列一律「不支持」。
@@ -81,15 +83,14 @@
 | A9 | 微信 | 转账 | 待测 | 不支持 | `activity_kind`（`Remittance*`） |
 | A10 | 京东 | 支付成功 | 待测 | 待测 | `is_jd_pay`（仅 mall/waimai）；通知标题含「京东」 |
 | A11 | 京东 | 账单详情 | 待测 | 不支持 | `is_jd_detail`（含 jrapp） |
-| A12 | 抖音 | 支付成功 | 待测 | 待测 | `is_douyin_pay`；通知标题含「抖音」 |
-| A13 | 抖音 | 账单详情 | 待测 | 不支持 | `is_douyin_detail` |
-| A14 | 美团 | 账单详情（含支付成功文本分支） | 待测 | 待测 | `classify` → `BillDetail`；通知标题含「美团/大众点评」 |
-| A15 | 淘宝 / 天猫 | 支付成功 | 待测 | 不支持（无官方标题样本） | `is_taobao_pay`；`notification_allowed` 默认 `false` |
-| A16 | 淘宝 / 天猫 | 账单详情 | 不支持（无规则） | 不支持 | — |
-| A17 | 云闪付 | 支付成功 / 账单详情 | 待测 | 不支持 | `is_unionpay_pay` / `is_unionpay_detail` |
-| A18 | 数字人民币 | 支付成功 / 账单详情 | 待测 | 不支持 | `is_dcep_pay` / `is_dcep_detail` |
-| A19 | 网商银行 | 账单详情 | 待测 | 不支持 | `is_detail_page` b1 |
-| A20 | 拼多多 | — | 不支持（已取消；支付走微信/支付宝） | 不支持（显式 `false`） | 引擎 `is_pdd_page` |
+| A12 | 美团 | 账单详情（含支付成功文本分支） | 待测 | 待测 | `classify` → `BillDetail`；通知标题含「美团/大众点评」 |
+| A13 | 淘宝 / 天猫 | 支付成功 | 待测 | 不支持（无官方标题样本） | `is_taobao_pay`；`notification_allowed` 默认 `false` |
+| A14 | 淘宝 / 天猫 | 账单详情 | 不支持（无规则） | 不支持 | — |
+| A15 | 抖音 | — | 不支持（自绘 SurfaceView，无障碍与 uiautomator 都读不到；已下线） | 不支持 | 不在 `AUTO_APPS` |
+| A16 | 云闪付 | — | 不支持（安全窗口，无障碍与 uiautomator 都读不到；已下线） | 不支持 | 不在 `AUTO_APPS` |
+| A17 | 数字人民币 | — | 不支持（安全窗口，无障碍与 uiautomator 都读不到；已下线） | 不支持 | 不在 `AUTO_APPS` |
+| A18 | 网商银行 | — | 不支持（安全窗口，无障碍与 uiautomator 都读不到；已下线） | 不支持 | 不在 `AUTO_APPS` |
+| A19 | 拼多多 | — | 不支持（已取消；支付走微信/支付宝） | 不支持（显式 `false`） | 不在 `AUTO_APPS`；引擎 `is_pdd_page` |
 
 **怎么判（识别）**：同一合成金额、同一页面族，分别在「关闭通知监听」与「关闭无障碍」两种隔离条件下各做一次，
 确认命中通道正确；再看明细/草稿笔数与金额是否与合成值一致。诊断看
@@ -175,7 +176,8 @@
 | 未覆盖 | 原因 |
 |---|---|
 | 拼多多支付 | 已取消支持，支付走微信/支付宝，由那两家记录 |
-| 云闪付 / 数字人民币 / 网商银行的**通知通道** | 已重开但只走无障碍；通知通道没有官方标题样本，未覆盖 |
+| 抖音 | 自绘 SurfaceView，节点极少；重启后可能停在启动页，`uiautomator` null root。按读不到处理，已下线 |
+| 云闪付 / 数字人民币 / 网商银行 | 安全窗口，`uiautomator dump` 返回 null root，无障碍读不到；已从 `AUTO_APPS` 下线 |
 | 淘宝/天猫账单详情、通知 | 无详情页规则；通知来源闸门不认淘宝/天猫官方标题 |
 | 支付宝/微信账单详情走通知 | 通知通道只识别支付成功/收款到账，不解析详情页 |
 | 银行 App、短信、OCR | 不在本期监听范围（短信/OCR 为后置项，见 ADR-0059） |

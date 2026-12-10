@@ -181,13 +181,13 @@ void main() {
             lastResult: 1,
           ),
           AutoAppDiagnostics(
-            key: 'douyin',
+            key: 'jd',
             eventCount: 1,
             lastEventMs: 1700000100000,
             lastResult: 3,
           ),
           AutoAppDiagnostics(
-            key: 'mybank',
+            key: 'taobao',
             eventCount: 1,
             lastEventMs: 1700000200000,
             lastResult: 9,
