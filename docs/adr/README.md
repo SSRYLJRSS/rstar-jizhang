@@ -62,6 +62,7 @@
 | [0062](ADR-0062-category-purge-budget-cascade.md) | 分类彻底删除级联删除绑定预算 | 已批准 |
 | [0063](ADR-0063-cross-app-payment-dedupe.md) | 跨 App 付款去重边界：同额提示优先，不自动删账 | 部分实施 |
 | [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
+| [0065](ADR-0065-jni-auto-result-codes.md) | JNI 自动记账返回结果码（未识别/入账/草稿/判重/禁用/转账跳过） | 接受 |
 
 ## 新增 ADR 的最小格式
 
