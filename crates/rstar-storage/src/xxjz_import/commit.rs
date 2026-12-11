@@ -176,7 +176,8 @@ pub fn commit_plan(
 /// 按 `(book_id, batch_id)` 撤销一次小星导入。
 ///
 /// 只有该账本的全部明细都属于本批时才允许整本撤销；删除账本及其全部子数据、
-/// 本批照片文件，并在 `current_book_id` 指向该账本时清掉配置键。
+/// 本批照片文件，并在 `current_book_id` 指向该账本时清掉配置键。若删后库内
+/// 已无账本（复用了首次启动的空种子账本），重新写入默认种子以恢复启动基线。
 pub fn undo_xxjz_sheet_import(
     conn: &Connection,
     book_id: i64,
@@ -246,6 +247,13 @@ pub fn undo_xxjz_sheet_import(
         tx_configs.delete("current_book_id")?;
     }
     tx.commit()?;
+
+    // 复用空账本后撤销会把这本也物理删掉；若它是库内最后一本，补回启动种子，
+    // 否则当前账本指针与后续页面会落空（fresh install 的基线就是种子账本）。
+    let remaining: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))?;
+    if remaining == 0 {
+        crate::seed::seed_default_data(conn)?;
+    }
 
     let mut report = UndoReport {
         deleted_details,
@@ -343,15 +351,20 @@ fn commit_inner(
     };
 
     let tx = conn.unchecked_transaction()?;
-    let (book_name, same_name_existing) = choose_book_name(&tx, requested_name)?;
+    let target = choose_book_target(&tx, requested_name, None)?;
+    let same_name_existing = target.same_name_existing;
+    let book_name = target.book_name;
     let name_adjusted = book_name != requested_name;
-    let book_id = BookRepo::new(&tx).insert(&Book {
-        name: book_name.clone(),
-        currency_id: 0,
-        month_start: 1,
-        sort: next_book_sort(&tx)?,
-        ..Default::default()
-    })?;
+    let book_id = match target.book_id {
+        Some(id) => id,
+        None => BookRepo::new(&tx).insert(&Book {
+            name: book_name.clone(),
+            currency_id: 0,
+            month_start: 1,
+            sort: next_book_sort(&tx)?,
+            ..Default::default()
+        })?,
+    };
 
     let batch_id = insert_batch(&tx, book_id, plan.rows.len(), options)?;
     let (account_ids, accounts) = create_accounts(&tx, book_id, plan)?;
@@ -474,18 +487,32 @@ fn insert_batch(
     Ok(conn.last_insert_rowid())
 }
 
-/// 计算本次导入将使用的账本名（重名自动加 ` (2)`…），不写库。
+/// 计算本次导入将使用的账本名（空同名账本复用；非空同名加 ` (2)`…），不写库。
 ///
 /// 返回值第二项表示请求名是否已存在。预检用它给 UI 提示；提交会重新计算，
-/// 因此预检后新出现的同名账本不会导致合并。
+/// 因此预检后新出现的同名账本不会导致复用/合并判断失真。
 pub fn suggest_book_name(
     conn: &Connection,
     requested: &str,
 ) -> Result<(String, bool), StorageError> {
-    choose_book_name(conn, requested)
+    let target = choose_book_target(conn, requested, None)?;
+    Ok((target.book_name, target.same_name_existing))
 }
 
-fn choose_book_name(conn: &Connection, requested: &str) -> Result<(String, bool), StorageError> {
+struct BookTarget {
+    /// 可复用的空账本 id；None = 需要新建。
+    book_id: Option<i64>,
+    /// 本次写入使用的账本名。
+    book_name: String,
+    /// 请求名是否已有未删账本（含不可复用的非空账本）。
+    same_name_existing: bool,
+}
+
+fn choose_book_target(
+    conn: &Connection,
+    requested: &str,
+    in_progress_book: Option<i64>,
+) -> Result<BookTarget, StorageError> {
     let exists = |name: &str| -> Result<bool, StorageError> {
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM books WHERE name = ?1 AND deleted = 0",
@@ -494,13 +521,52 @@ fn choose_book_name(conn: &Connection, requested: &str) -> Result<(String, bool)
         )?;
         Ok(count > 0)
     };
-    if !exists(requested)? {
-        return Ok((requested.to_string(), false));
+    let mut ids = {
+        let mut stmt =
+            conn.prepare("SELECT id FROM books WHERE name = ?1 AND deleted = 0 ORDER BY id")?;
+        let rows = stmt.query_map([requested], |row| row.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let same_name_existing = !ids.is_empty();
+    // 同名空账本可直接作为目标；正在写入的账本不能当复用目标。
+    for id in ids.drain(..) {
+        if Some(id) == in_progress_book {
+            continue;
+        }
+        let has_details: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let has_photos: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM details
+             WHERE book_id = ?1 AND img_json IS NOT NULL AND length(img_json) > 0",
+            [id],
+            |row| row.get(0),
+        )?;
+        if has_details == 0 && has_photos == 0 {
+            return Ok(BookTarget {
+                book_id: Some(id),
+                book_name: requested.to_string(),
+                same_name_existing,
+            });
+        }
+    }
+    if !same_name_existing {
+        return Ok(BookTarget {
+            book_id: None,
+            book_name: requested.to_string(),
+            same_name_existing: false,
+        });
     }
     for suffix in 2..=MAX_PHOTO_SUFFIX {
         let candidate = format!("{requested} ({suffix})");
         if !exists(&candidate)? {
-            return Ok((candidate, true));
+            return Ok(BookTarget {
+                book_id: None,
+                book_name: candidate,
+                same_name_existing: true,
+            });
         }
     }
     Err(StorageError::Invalid(
@@ -1617,9 +1683,18 @@ mod tests {
     #[test]
     fn duplicate_book_name_gets_suffix_and_hint() {
         let conn = seeded_conn();
-        BookRepo::new(&conn)
+        let existing_id = BookRepo::new(&conn)
             .insert(&Book {
                 name: "重名账本".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: existing_id,
+                time_ms: 1,
+                amount_cents: 100,
+                currency_rate_x1000: 1000,
                 ..Default::default()
             })
             .unwrap();
@@ -1648,9 +1723,18 @@ mod tests {
     fn duplicate_book_name_skips_taken_suffixes() {
         let conn = seeded_conn();
         for name in ["重名账本", "重名账本 (2)"] {
-            BookRepo::new(&conn)
+            let id = BookRepo::new(&conn)
                 .insert(&Book {
                     name: name.to_string(),
+                    ..Default::default()
+                })
+                .unwrap();
+            DetailRepo::new(&conn)
+                .insert(&Detail {
+                    book_id: id,
+                    time_ms: 1,
+                    amount_cents: 100,
+                    currency_rate_x1000: 1000,
                     ..Default::default()
                 })
                 .unwrap();
@@ -1667,6 +1751,91 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.book_name, "重名账本 (3)");
+    }
+
+    #[test]
+    fn empty_same_name_book_is_reused() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("reuse-empty");
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "日常账本",
+                vec![MappedRow::Expense(entry("日常账本", "现金", 846, 2))],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        assert_eq!(report.book_id, 1);
+        assert_eq!(report.book_name, "日常账本");
+        assert_eq!(report.requested_book_name, "日常账本");
+        assert!(report.same_name_existing);
+        assert!(!report.name_adjusted);
+        assert_eq!(report.imported, 1);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM books WHERE name = '日常账本'",
+                &[]
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                &[&report.book_id],
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn reuse_failure_falls_back_to_suffix() {
+        let conn = seeded_conn();
+        let empty_id = BookRepo::new(&conn)
+            .insert(&Book {
+                name: "复用失败".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        let target = choose_book_target(&conn, "复用失败", Some(empty_id)).unwrap();
+        assert_eq!(target.book_name, "复用失败 (2)");
+        assert_eq!(target.book_id, None);
+        assert!(target.same_name_existing);
+    }
+
+    #[test]
+    fn undo_reused_seed_book_restores_startup_baseline() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("reuse-undo");
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "日常账本",
+                vec![MappedRow::Expense(entry("日常账本", "现金", 846, 2))],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        assert_eq!(report.book_id, 1);
+        undo_xxjz_sheet_import(&conn, report.book_id, report.batch_id, root.path()).unwrap();
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM books WHERE deleted = 0", &[]),
+            1
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM books WHERE id = 1 AND name = '日常账本' AND deleted = 0",
+                &[],
+            ),
+            1
+        );
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM details", &[]), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM import_batches", &[]), 0);
     }
 
     #[test]

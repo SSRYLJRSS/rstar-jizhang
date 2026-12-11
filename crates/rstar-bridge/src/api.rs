@@ -9817,7 +9817,11 @@ pub fn inspect_xxjz_sheet_import(
     let missing = xxjz_sheet_i64(summary.images.missing);
     let mut warnings = Vec::new();
     if same_name_existing {
-        warnings.push(format!("同名账本已存在，将新建「{suggested_book_name}」"));
+        if suggested_book_name == plan.book_name {
+            warnings.push(format!("同名空账本已存在，将复用「{suggested_book_name}」"));
+        } else {
+            warnings.push(format!("同名账本已存在，将新建「{suggested_book_name}」"));
+        }
     }
     if missing > 0 {
         warnings.push(format!("{missing} 个图片引用缺失，提交后这些行将不带图片"));
@@ -9948,6 +9952,8 @@ pub fn commit_xxjz_sheet_import(
             "源账本名「{}」已存在，已新建「{}」",
             report.requested_book_name, report.book_name
         ));
+    } else if report.same_name_existing {
+        warnings.push(format!("已复用同名空账本「{}」", report.book_name));
     }
     Ok(XxjzSheetCommitDto {
         book_id: report.book_id,

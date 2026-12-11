@@ -1677,6 +1677,12 @@ abstract class RstarStrings {
   /// 同名提示（将新建的账本名）。
   String xxjzSheetSameName(String name);
 
+  /// 同名空账本复用提示。
+  String xxjzSheetReuseEmptyBook(String name);
+
+  /// 导入页「最近一次导入」汇总（可撤销）。
+  String xxjzSheetLastImportSummary(int count);
+
   /// 支出。
   String get xxjzSheetExpense;
 
@@ -4309,6 +4315,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String xxjzSheetSameName(String name) => '同名账本已存在，将新建：$name';
   @override
+  String xxjzSheetReuseEmptyBook(String name) => '同名空账本已存在，将复用：$name';
+  @override
+  String xxjzSheetLastImportSummary(int count) => '最近一次导入：$count 条，可撤销';
+  @override
   String get xxjzSheetExpense => '支出';
   @override
   String get xxjzSheetIncome => '收入';
@@ -6800,6 +6810,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String xxjzSheetSameName(String name) =>
       'A book with this name already exists; a new book will be created: $name';
+  @override
+  String xxjzSheetReuseEmptyBook(String name) =>
+      'An empty book with this name already exists; it will be reused: $name';
+  @override
+  String xxjzSheetLastImportSummary(int count) => count == 1
+      ? 'Latest import: 1 entry, undoable'
+      : 'Latest import: $count entries, undoable';
   @override
   String get xxjzSheetExpense => 'Expenses';
   @override

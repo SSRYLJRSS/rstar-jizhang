@@ -183,6 +183,58 @@ void main() {
     expect(find.text('Start import'), findsOneWidget);
   });
 
+  testWidgets('同名空账本提示复用而不是新建 (2)', (tester) async {
+    _tallSurface(tester);
+    final preview = XxjzSheetPreviewDto(
+      ticket: 'ticket-reuse',
+      sourceFileName: 'synthetic.xls',
+      sourceFingerprint: 'fingerprint-1',
+      photoGeneration: 'gen-test',
+      requestedBookName: '合成账本',
+      suggestedBookName: '合成账本',
+      sameNameExisting: true,
+      rowsTotal: 1,
+      expenseCount: 1,
+      expenseTotalCents: 846,
+      incomeCount: 0,
+      incomeTotalCents: 0,
+      transferCount: 0,
+      transferTotalCents: 0,
+      preferentialCount: 0,
+      preferentialTotalCents: 0,
+      dateMinMs: 0,
+      dateMaxMs: 0,
+      accountTotals: const <XxjzSheetAccountTotalDto>[],
+      imageEntries: 0,
+      imageRefs: 0,
+      imageUniqueContents: 0,
+      missingImages: 0,
+      imageSameNameConflicts: 0,
+      imageUnreferenced: 0,
+      allowMissingImages: true,
+      warnings: const <String>[],
+    );
+    final service = _FakeService(preview: preview);
+    await tester.pumpWidget(
+      _app(
+        XxjzSheetPreviewPage(
+          preview: preview,
+          photoRoot: '/tmp/rstar-photos',
+          service: service,
+          nowMs: () => 1000,
+        ),
+      ),
+    );
+
+    expect(
+      find.text(
+        'An empty book with this name already exists; it will be reused: 合成账本',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('a new book will be created'), findsNothing);
+  });
+
   testWidgets('缺图时给出取消与仅导入账务两选', (tester) async {
     _tallSurface(tester);
     final service = _FakeService(preview: _preview(refs: 3, missing: 2));

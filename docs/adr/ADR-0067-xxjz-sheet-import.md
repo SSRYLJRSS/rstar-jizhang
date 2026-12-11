@@ -24,10 +24,13 @@
 
 ## 决策
 
-1. **只新建账本**：账本名取源 `账本` 列。若同名的未删账本已存在，不合并、不写入旧
-   账本；本批实现重名自动加 ` (2)`、` (3)`…，并返回 `requested_book_name` /
-   `book_name` / `same_name_existing` / `name_adjusted` 供调用方提示「已存在，是否
-   新建第二本」。新账本固定 `month_start = 1`（月报按自然月）。
+1. **新建内容，可复用同名空账本**：账本名取源 `账本` 列。若同名未删账本存在，先
+   检查它是否可复用：没有任何明细、没有任何图片引用、且不是正在写入的账本。满足时
+   直接复用该账本（内容仍是本批新建），不再造 ` (2)`；只有同名且不可复用（非空）
+   才自动加 ` (2)`、` (3)`…。返回 `requested_book_name` / `book_name` /
+   `same_name_existing` / `name_adjusted`；`same_name_existing=true` 且
+   `book_name == requested_book_name` 表示复用了同名空账本。新账本固定
+   `month_start = 1`（月报按自然月）。
 2. **来源常量**：`rstar_core::source::XXJZ_SHEET = 6`。0–5 已被手动/语音/自动/周期/
    导入/退款占用，6 此前未使用；用独立来源区分 CSV/支付宝导入，便于批次与审计。
    仅更新 `details.from_src` 注释，**不新增 schema**。
@@ -63,7 +66,10 @@
    `BookRepo::purge_in_tx` 物理删除整本账本（明细/关系/批次/账户/分类等），清理
    `xxjz_batch_*` 与 `import_fp` 配置；`current_book_id` 指向该账本时一并删除。
    提交后删除 `book_<id>/xxjz_{batch_id}_*` 文件，目录为空则移除；照片删除失败不回滚
-   已完成的账本删除，返回残留计数与错误说明。二次撤销返回「批次不存在」。
+   已完成的账本删除，返回残留计数与错误说明。二次撤销返回「批次不存在」。若撤销
+   后库内已无账本（典型：复用了首次启动的空种子账本），重新写入默认种子，避免
+   当前账本指针与页面落空。导入页用 `import_batches` 的最近 `xxjz-` 记录提供
+   「最近一次导入」撤销入口，不依赖结果页仍在栈上。
 
 ## Bridge 接口（B3a）
 
@@ -79,6 +85,8 @@ SHA-256、映射结果、图片 ZIP 字节与 `CURRENT` 代名冻结进一次性
 分钟）；提交前重新读取 `CURRENT`，与 ticket 不一致则拒绝并要求重新预检。
 `allow_missing_images=true` 时预检放行缺图并在汇总里报数，提交把这些行的
 `img_json` 置空。DTO 金额/时间全部 `i64`（分/UTC 毫秒），不出现浮点金额。
+预检的 `suggested_book_name` 与提交使用同一套命名规则：`same_name_existing=true`
+且建议名等于源名即复用同名空账本，否则才是加后缀的新建。
 
 ## 影响
 

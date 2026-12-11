@@ -317,7 +317,9 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
     final theme = Theme.of(context);
     final preview = widget.preview;
     final bookName = preview.sameNameExisting
-        ? s.xxjzSheetSameName(preview.suggestedBookName)
+        ? (preview.suggestedBookName == preview.requestedBookName
+              ? s.xxjzSheetReuseEmptyBook(preview.suggestedBookName)
+              : s.xxjzSheetSameName(preview.suggestedBookName))
         : preview.suggestedBookName;
     return Scaffold(
       appBar: AppBar(title: Text(s.xxjzSheetPreviewTitle)),
