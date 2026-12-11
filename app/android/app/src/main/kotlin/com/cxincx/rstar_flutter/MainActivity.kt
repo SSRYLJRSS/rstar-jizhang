@@ -184,14 +184,31 @@ class MainActivity : FlutterActivity() {
                         if (url.isNullOrEmpty()) {
                             result.error("bad_args", "url 为空", null)
                         } else {
+                            // 网页链接只交给浏览器处理；显式声明 BROWSABLE，
+                            // 避免个别 ROM 把无类别的隐式 VIEW 吞掉。
+                            val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             try {
-                                startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
+                                startActivity(view)
                                 result.success(true)
-                            } catch (e: Exception) {
-                                result.error("no_browser", e.message, null)
+                            } catch (first: Exception) {
+                                // 部分 ROM 会拦截应用的隐式 ACTION_VIEW；再用
+                                // chooser 明确让用户选择。仍失败则把原因交给
+                                // Dart，由页面展示可复制链接，不假装成功。
+                                try {
+                                    startActivity(
+                                        Intent.createChooser(view, null)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                    result.success(true)
+                                } catch (second: Exception) {
+                                    result.error(
+                                        "no_browser",
+                                        second.message ?: first.message,
+                                        null
+                                    )
+                                }
                             }
                         }
                     }

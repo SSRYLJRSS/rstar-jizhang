@@ -227,7 +227,7 @@ void main() {
       expect(transport.followRedirectFlags.first, isFalse);
     });
 
-    test('非 github host / 路径不符 / 无 tag / 坏 tag 都是响应异常', () async {
+    test('不可信的探针 Location 不采信，API tag_name 兜底仍可判定', () async {
       final locations = <String>[
         'https://evil.example.com$_tagPath',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
@@ -237,14 +237,23 @@ void main() {
         final transport = _happy(location: location);
         // 手动检查：同一条测试里连续失败会命中自动重试静默期。
         final result = await checkerFor(transport).check(manual: true);
-        expect(result, isA<UpdateUnknown>(), reason: location);
-        expect(
-          (result! as UpdateUnknown).reason,
-          UpdateUnknownReason.badResponse,
-        );
-        // 探针失败后不再请求 API。
-        expect(transport.calls, 1);
+        expect(_available(result).tag, _tag, reason: location);
       }
+    });
+
+    test('探针镜像的带前缀 Location 可按直连规则采信', () async {
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (uri.host == 'github.com') {
+          throw const SocketException('direct blocked');
+        }
+        if (uri.host == 'gh-proxy.com' &&
+            uri.path.contains('/releases/latest')) {
+          return _redirect('https://gh-proxy.com/https://github.com$_tagPath');
+        }
+        return _apiOk(_releaseJson());
+      });
+      final result = await checkerFor(transport).check(manual: true);
+      expect(_available(result).version, '1.2.0');
     });
 
     test('探针 200 门户页视为响应异常', () async {
@@ -308,6 +317,79 @@ void main() {
     });
   });
 
+  group('镜像降级', () {
+    _FakeTransport directBlocked({
+      required UpdateHttpResponse Function(Uri uri) mirror,
+    }) => _FakeTransport((Uri uri, _, _) async {
+      if (uri.host == 'github.com' || uri.host == 'api.github.com') {
+        throw const SocketException('direct blocked');
+      }
+      return mirror(uri);
+    });
+
+    bool isMirrorApi(Uri uri) => uri.path.contains('api.github.com');
+
+    test('直连失败 → 镜像 API 成功判定有新版本', () async {
+      final transport = directBlocked(
+        mirror: (Uri uri) => isMirrorApi(uri)
+            ? _apiOk(_releaseJson())
+            : const UpdateHttpResponse(
+                statusCode: 200,
+                headers: <String, String>{'content-type': 'text/html'},
+                body: '<html>proxy landing</html>',
+              ),
+      );
+      final available = _available(
+        await checkerFor(transport, localVersion: '1.1.0').check(manual: true),
+      );
+      expect(available.version, '1.2.0');
+      expect(available.sizeBytes, 12345);
+    });
+
+    test('直连与镜像都失败 → 无法确定（网络不可用）', () async {
+      final transport = _FakeTransport(
+        (Uri uri, _, _) async => throw const SocketException('all blocked'),
+      );
+      final result = await checkerFor(transport).check(manual: true);
+      expect((result! as UpdateUnknown).reason, UpdateUnknownReason.network);
+    });
+
+    test('镜像返回垃圾数据 → 无法确定（响应异常）', () async {
+      final transport = directBlocked(
+        mirror: (Uri uri) => isMirrorApi(uri)
+            ? const UpdateHttpResponse(
+                statusCode: 200,
+                headers: <String, String>{'content-type': 'text/html'},
+                body: '<html>not json</html>',
+              )
+            : const UpdateHttpResponse(statusCode: 200),
+      );
+      final result = await checkerFor(transport).check(manual: true);
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('探针正常但 API 直连失败 → 镜像补详情', () async {
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (uri.host == 'github.com') {
+          return _redirect('https://github.com$_tagPath');
+        }
+        if (uri.host == 'api.github.com') {
+          throw const SocketException('api blocked');
+        }
+        if (isMirrorApi(uri)) return _apiOk(_releaseJson());
+        return const UpdateHttpResponse(statusCode: 200);
+      });
+      final available = _available(
+        await checkerFor(transport).check(manual: true),
+      );
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
+    });
+  });
+
   group('API 细节', () {
     test('资产缺失/大小为 0 → 仍有新版本，但 sizeBytes 为 null', () async {
       for (final sizes in <int?>[null, 0]) {
@@ -327,15 +409,102 @@ void main() {
       expect(available.sizeBytes, isNull);
     });
 
-    test('304 → 已是最新，且携带 If-None-Match', () async {
+    test('304 且没有已知新版本 → 不发 If-None-Match，也不降级为已是最新', () async {
+      // 探针已经证明远端 tag（v1.2.0）高于本地（1.1.0）；只有 ETag 而没有
+      // 已知新版本缓存时不发条件请求（否则只能拿到一个没有详情的 304）。
       await store.save(const UpdateState(etag: '"abc123"'));
       final transport = _FakeTransport((Uri uri, _, _) async {
         if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
         return const UpdateHttpResponse(statusCode: 304);
       });
-      final result = await checkerFor(transport).check();
+      final available = _available(await checkerFor(transport).check());
+      expect(available.tag, _tag);
+      expect(available.version, '1.2.0');
+      expect(available.sizeBytes, isNull);
+      expect(available.notes, isNull);
+      expect(transport.lastHeaders['if-none-match'], isNull);
+    });
+
+    test('有 ETag 但没有已知新版本 → 正常请求 200 补齐大小与说明', () async {
+      await store.save(const UpdateState(etag: '"abc123"'));
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        return _apiOk(
+          _releaseJson(assetSize: 12345, notes: 'Fixes'),
+          etag: '"v2"',
+        );
+      });
+      final available = _available(await checkerFor(transport).check());
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
+      expect(transport.lastHeaders['if-none-match'], isNull);
+      expect((await store.load()).etag, '"v2"');
+    });
+
+    test('304 且状态里已知新版本 → 沿用缓存的大小与说明', () async {
+      await store.save(
+        const UpdateState(
+          etag: '"abc123"',
+          knownAvailableTag: _tag,
+          knownAvailableSizeBytes: 12345,
+          knownAvailableNotes: 'Fixes',
+        ),
+      );
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        return const UpdateHttpResponse(statusCode: 304);
+      });
+      final available = _available(await checkerFor(transport).check());
+      expect(available.tag, _tag);
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
+    });
+
+    test('200 后缓存新版本信息，后续 304 仍返回 Available', () async {
+      var apiCalls = 0;
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        apiCalls++;
+        if (apiCalls == 1) {
+          return _apiOk(
+            _releaseJson(assetSize: 12345, notes: 'Fixes'),
+            etag: '"v1"',
+          );
+        }
+        return const UpdateHttpResponse(statusCode: 304);
+      });
+
+      final first = _available(await checkerFor(transport).check(manual: true));
+      expect(first.sizeBytes, 12345);
+      final saved = await store.load();
+      expect(saved.knownAvailableTag, _tag);
+      expect(saved.knownAvailableSizeBytes, 12345);
+      expect(saved.knownAvailableNotes, 'Fixes');
+
+      final second = _available(
+        await checkerFor(transport, nowMs: _baseMs + 10000).check(manual: true),
+      );
+      expect(second.tag, _tag);
+      expect(second.sizeBytes, 12345);
+      expect(second.notes, 'Fixes');
+      expect(transport.lastHeaders['if-none-match'], '"v1"');
+    });
+
+    test('已是最新时清空旧的新版本缓存', () async {
+      await store.save(
+        const UpdateState(
+          knownAvailableTag: _tag,
+          knownAvailableSizeBytes: 12345,
+          knownAvailableNotes: 'Fixes',
+        ),
+      );
+      final transport = _happy();
+      final result = await checkerFor(transport, localVersion: '1.3.0').check();
       expect(result, isA<UpToDate>());
-      expect(transport.lastHeaders['if-none-match'], '"abc123"');
+      final state = await store.load();
+      expect(state.knownAvailableTag, '');
+      expect(state.knownAvailableSizeBytes, isNull);
+      expect(state.knownAvailableNotes, isNull);
     });
 
     test('403 且 x-ratelimit-remaining=0 → 限流', () async {
@@ -579,6 +748,36 @@ void main() {
       final transport = _happy();
       final result = await checkerFor(transport).check(manual: true);
       expect(result, isA<UpToDate>());
+    });
+
+    test('已知新版本缓存可持久化，坏类型回落默认值', () async {
+      await store.save(
+        const UpdateState(
+          knownAvailableTag: 'v1.2.0',
+          knownAvailableSizeBytes: 12345,
+          knownAvailableNotes: 'Fixes',
+        ),
+      );
+      final loaded = await store.load();
+      expect(loaded.knownAvailableTag, 'v1.2.0');
+      expect(loaded.knownAvailableSizeBytes, 12345);
+      expect(loaded.knownAvailableNotes, 'Fixes');
+
+      final parsed = UpdateState.fromJson(<String, Object?>{
+        'known_available_tag': 3,
+        'known_available_size': 'x',
+        'known_available_notes': 7,
+      });
+      expect(parsed.knownAvailableTag, '');
+      expect(parsed.knownAvailableSizeBytes, isNull);
+      expect(parsed.knownAvailableNotes, isNull);
+    });
+
+    test('缓存的 Release 说明按上限截断', () async {
+      final longNotes = 'x' * (kMaxKnownAvailableNotesChars + 100);
+      await store.save(UpdateState(knownAvailableNotes: longNotes));
+      final loaded = await store.load();
+      expect(loaded.knownAvailableNotes?.length, kMaxKnownAvailableNotesChars);
     });
   });
 

@@ -62,7 +62,11 @@ class UpdateFlow {
   }
 
   /// 用系统浏览器打开 Release 页（不做应用内下载/安装）。
-  Future<bool> openReleasePage() => PlatformChannel.openUrl(kReleasePageUrl);
+  ///
+  /// [url] 参与 [UpdateUrlOpener] 签名：默认实现可直接当带参回调传入，
+  /// 避免调用方把 URL 传进来时落到零参闭包上。
+  Future<bool> openReleasePage([String url = kReleasePageUrl]) =>
+      PlatformChannel.openUrl(url);
 
   /// 记住「跳过此版本」，并把当前结果清空（该版本不再提示）。
   Future<void> skipVersion(String version) async {

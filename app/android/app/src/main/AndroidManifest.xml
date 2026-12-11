@@ -142,5 +142,11 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- 更新页「去下载」用 ACTION_VIEW 打开 Release 页；声明可见性后，
+             个别 ROM 才不会把浏览器从解析结果里过滤掉。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
     </queries>
 </manifest>
