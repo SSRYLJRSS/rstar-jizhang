@@ -1768,21 +1768,28 @@ class _ListPageState extends State<ListPage> {
       photos: _batch ? null : photos,
       onPhotoTap: _batch || photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
       compact: compact,
     );
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: _bookId,
           photos: photos,
           initialIndex: index,
         ),
       ),
     );
+    // 查看器可增删排序，返回后刷新缩略图与张数。
+    if (mounted) await _reload();
   }
 
   /// 分组内行排序（时间倒序 / 金额从大到小；同值按 id 倒序，翻页/重绘稳定）。

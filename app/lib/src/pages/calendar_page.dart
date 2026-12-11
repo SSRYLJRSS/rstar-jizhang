@@ -431,21 +431,28 @@ class _CalendarPageState extends State<CalendarPage> {
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
     );
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     final bookId = _info?.bookId ?? widget.initialInfo?.bookId ?? 0;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: bookId,
           photos: photos,
           initialIndex: index,
         ),
       ),
     );
+    // 查看器可增删排序，返回后刷新缩略图与张数。
+    if (mounted) await _reload();
   }
 
   static bool _isSameDay(DateTime a, DateTime? b) =>

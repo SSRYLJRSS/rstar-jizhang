@@ -719,6 +719,30 @@ abstract class RstarStrings {
   /// 图片查看器空态。
   String get photoViewerEmpty;
 
+  /// 图片查看器顶栏：添加图片。
+  String get photoViewerAdd;
+
+  /// 图片查看器顶栏：移除图片。
+  String get photoViewerDelete;
+
+  /// 移除图片确认标题。
+  String get photoViewerDeleteTitle;
+
+  /// 移除图片确认正文（只移除引用，不删除手机文件）。
+  String get photoViewerDeleteBody;
+
+  /// 缩略条操作提示。
+  String get photoViewerReorderHint;
+
+  /// 选图来源：拍照。
+  String get photoSourceCamera;
+
+  /// 选图来源：从相册选择。
+  String get photoSourceGallery;
+
+  /// 图片写回返回 0（账单已删除/不可写）。
+  String get msgPhotoUnavailable;
+
   /// 缩略图无障碍标签「第 index 张，共 total 张」。
   String photoPosition(int index, int total);
 
@@ -3410,6 +3434,22 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoViewerEmpty => '没有图片';
   @override
+  String get photoViewerAdd => '添加图片';
+  @override
+  String get photoViewerDelete => '移除图片';
+  @override
+  String get photoViewerDeleteTitle => '从账单移除这张图片？';
+  @override
+  String get photoViewerDeleteBody => '只从账单移除，不删除手机里的文件。';
+  @override
+  String get photoViewerReorderHint => '点击切换大图，长按拖动排序';
+  @override
+  String get photoSourceCamera => '拍照';
+  @override
+  String get photoSourceGallery => '从相册选择';
+  @override
+  String get msgPhotoUnavailable => '账单已删除或不可写';
+  @override
   String photoPosition(int index, int total) => '第 $index 张，共 $total 张';
 
   // ---- 账本 / 分类管理（WP-21b） ----
@@ -5749,6 +5789,25 @@ class RstarStringsEn extends RstarStrings {
   String get photoViewerTitle => 'Photos';
   @override
   String get photoViewerEmpty => 'No photos';
+  @override
+  String get photoViewerAdd => 'Add photo';
+  @override
+  String get photoViewerDelete => 'Remove photo';
+  @override
+  String get photoViewerDeleteTitle => 'Remove this photo from the bill?';
+  @override
+  String get photoViewerDeleteBody =>
+      'Only removes it from the bill; the file stays on your phone.';
+  @override
+  String get photoViewerReorderHint =>
+      'Tap to switch, press and hold to reorder';
+  @override
+  String get photoSourceCamera => 'Camera';
+  @override
+  String get photoSourceGallery => 'Choose from gallery';
+  @override
+  String get msgPhotoUnavailable =>
+      'This bill was deleted or is no longer writable';
   @override
   String photoPosition(int index, int total) => 'Photo $index of $total';
 

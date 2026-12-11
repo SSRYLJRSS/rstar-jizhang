@@ -634,24 +634,31 @@ class HomePageState extends State<HomePage> {
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
       onTap: detailEditable(detail.detailType)
           ? () => _openCreate(detail.id)
           : null,
     );
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     final bookId = widget.bookId > 0 ? widget.bookId : _bookId;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: bookId,
           photos: photos,
           initialIndex: index,
         ),
       ),
     );
+    // 查看器可增删排序，返回后刷新缩略图与张数。
+    if (mounted) await reload();
   }
 
   // ==========================================================================

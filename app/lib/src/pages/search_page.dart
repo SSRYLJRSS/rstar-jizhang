@@ -500,17 +500,24 @@ class _SearchPageState extends State<SearchPage> {
     if (saved == true && mounted) await _search();
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     final bookId = _query?.bookId ?? _info?.bookId ?? 0;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: bookId,
           photos: photos,
           initialIndex: index,
         ),
       ),
     );
+    // 查看器可增删排序，返回后重搜以刷新缩略图与张数。
+    if (mounted) await _search();
   }
 
   /// 明细的标签名（未知 id 丢弃；`tagIds` 元素是 BigInt，转 int 后查表）。
@@ -783,7 +790,7 @@ class _SearchPageState extends State<SearchPage> {
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
       onTap: detailEditable(detail.detailType)
           ? () => _openDetail(detail.id)
           : null,
