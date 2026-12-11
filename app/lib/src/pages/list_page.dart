@@ -39,6 +39,8 @@ import '../design/components/stat_tile.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../photo/photo_viewer_page.dart';
+import '../photo_store.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
 import 'create/category_icon.dart';
@@ -1739,25 +1741,47 @@ class _ListPageState extends State<ListPage> {
       compact: compact,
       children: <Widget>[
         for (final detail in _sortedRows(group))
-          DetailListRow(
-            detail: detail,
-            tagNames: _tagNamesOf(detail),
-            styles: _catStyles,
-            selectable: _batch,
-            selected: _selected.contains(detail.id),
-            onSelectChanged: () => _toggleSelected(detail.id),
-            onTap: _batch
-                ? () => _toggleSelected(detail.id)
-                : detailEditable(detail.detailType)
-                ? () => _openCreate(detail.id)
-                : null,
-            onLongPress: _batch ? null : () => _enterBatch(detail.id),
-            onComboTap: !_batch && detail.comboGroupId > 0
-                ? () => _openComboGroup(detail)
-                : null,
-            compact: compact,
-          ),
+          _detailListRow(detail, compact),
       ],
+    );
+  }
+
+  /// 单行明细：解析图片路径放在 build 函数体内，避免构造期整月同步解析。
+  Widget _detailListRow(DetailDto detail, bool compact) {
+    final photos = parsePhotoPaths(detail.imgJson);
+    return DetailListRow(
+      detail: detail,
+      tagNames: _tagNamesOf(detail),
+      styles: _catStyles,
+      selectable: _batch,
+      selected: _selected.contains(detail.id),
+      onSelectChanged: () => _toggleSelected(detail.id),
+      onTap: _batch
+          ? () => _toggleSelected(detail.id)
+          : detailEditable(detail.detailType)
+          ? () => _openCreate(detail.id)
+          : null,
+      onLongPress: _batch ? null : () => _enterBatch(detail.id),
+      onComboTap: !_batch && detail.comboGroupId > 0
+          ? () => _openComboGroup(detail)
+          : null,
+      photos: _batch ? null : photos,
+      onPhotoTap: _batch || photos.isEmpty
+          ? null
+          : (index) => _openPhotoViewer(photos, index),
+      compact: compact,
+    );
+  }
+
+  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => PhotoViewerPage(
+          bookId: _bookId,
+          photos: photos,
+          initialIndex: index,
+        ),
+      ),
     );
   }
 
@@ -2230,6 +2254,8 @@ class DetailListRow extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.onComboTap,
+    this.photos,
+    this.onPhotoTap,
     this.compact = false,
   });
 
@@ -2260,7 +2286,15 @@ class DetailListRow extends StatelessWidget {
   /// 组合标记点击（查看整组；null = 非组合或批量态）。
   final VoidCallback? onComboTap;
 
-  /// 紧凑行（「明细列表样式 = 紧凑」时为 true；仅影响行高，不影响内容）。
+  /// 行下方外显的图片相对键；null = 由 [detail.imgJson] 解析，空列表 = 不占位。
+  ///
+  /// 批量态一律不渲染缩略条（勾选框占宽且点按语义是选中）。
+  final List<String>? photos;
+
+  /// 点按缩略图回调（下标对应 [photos]）。
+  final ValueChanged<int>? onPhotoTap;
+
+  /// 紧凑行（「明细列表样式 = 紧凑」时为 true；影响行高与缩略图尺寸）。
   final bool compact;
 
   @override
@@ -2315,6 +2349,10 @@ class DetailListRow extends StatelessWidget {
       );
     }
 
+    final photoPaths = selectable
+        ? const <String>[]
+        : (photos ?? parsePhotoPaths(detail.imgJson));
+
     Widget row = DetailRow(
       avatar: avatar,
       title: detail.categoryName.isEmpty
@@ -2331,6 +2369,9 @@ class DetailListRow extends StatelessWidget {
       // 原版 img_mask：不计入收支的明细整行置灰（借贷/系统行只靠 onTap=null 不可点）
       enabled: detail.includeInBudget,
       dense: compact,
+      photos: photoPaths,
+      compact: compact,
+      onPhotoTap: selectable ? null : onPhotoTap,
       onTap: onTap,
     );
 
@@ -2344,7 +2385,7 @@ class DetailListRow extends StatelessWidget {
     return row;
   }
 
-  /// 行尾附加：周期生成图标 + 图片张数（原版 img_cycle / 图片缩略图）。
+  /// 行尾附加：周期生成图标（图片数量改由行下方缩略条外显）。
   Widget? _trailing(RstarStrings s, ColorScheme scheme) {
     final items = <Widget>[
       if (onComboTap != null)
@@ -2361,28 +2402,6 @@ class DetailListRow extends StatelessWidget {
                 color: scheme.primary,
               ),
             ),
-          ),
-        ),
-      if (detail.photoCount > 0)
-        Tooltip(
-          message: s.photoBadge(detail.photoCount),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                Icons.image_outlined,
-                size: Tokens.iconSm,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: Tokens.s4),
-              Text(
-                '${detail.photoCount}',
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
           ),
         ),
       if (detail.fromSrc == 3)

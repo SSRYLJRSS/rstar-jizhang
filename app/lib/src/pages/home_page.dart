@@ -29,6 +29,8 @@ import '../format.dart';
 import '../home_prefs.dart';
 import '../home_quick.dart';
 import '../l10n.dart';
+import '../photo/photo_viewer_page.dart';
+import '../photo_store.dart';
 import '../rust/api.dart';
 
 /// 今日卡高 60dp（规格 §2 ③）。
@@ -614,6 +616,7 @@ class HomePageState extends State<HomePage> {
     ];
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
     final style = _catStyles[detail.categoryId.toInt()];
+    final photos = parsePhotoPaths(detail.imgJson);
     return DetailRow(
       avatar: CategoryAvatar(
         icon: style?.icon ?? _detailIcons[colorId.abs() % _detailIcons.length],
@@ -628,9 +631,26 @@ class HomePageState extends State<HomePage> {
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
+      photos: photos,
+      onPhotoTap: photos.isEmpty
+          ? null
+          : (index) => _openPhotoViewer(photos, index),
       onTap: detailEditable(detail.detailType)
           ? () => _openCreate(detail.id)
           : null,
+    );
+  }
+
+  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+    final bookId = widget.bookId > 0 ? widget.bookId : _bookId;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => PhotoViewerPage(
+          bookId: bookId,
+          photos: photos,
+          initialIndex: index,
+        ),
+      ),
     );
   }
 

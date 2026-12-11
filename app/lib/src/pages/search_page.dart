@@ -28,6 +28,8 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../photo/photo_viewer_page.dart';
+import '../photo_store.dart';
 import '../rust/api.dart';
 import '../saved_filter_store.dart';
 import '../search_history_store.dart';
@@ -498,6 +500,19 @@ class _SearchPageState extends State<SearchPage> {
     if (saved == true && mounted) await _search();
   }
 
+  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+    final bookId = _query?.bookId ?? _info?.bookId ?? 0;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => PhotoViewerPage(
+          bookId: bookId,
+          photos: photos,
+          initialIndex: index,
+        ),
+      ),
+    );
+  }
+
   /// 明细的标签名（未知 id 丢弃；`tagIds` 元素是 BigInt，转 int 后查表）。
   List<String> _tagNamesOf(DetailDto detail) => <String>[
     for (final id in detail.tagIds)
@@ -761,9 +776,14 @@ class _SearchPageState extends State<SearchPage> {
       width: Tokens.borderWidth,
     );
 
+    final photos = parsePhotoPaths(detail.imgJson);
     Widget content = DetailListRow(
       detail: detail,
       tagNames: _tagNamesOf(detail),
+      photos: photos,
+      onPhotoTap: photos.isEmpty
+          ? null
+          : (index) => _openPhotoViewer(photos, index),
       onTap: detailEditable(detail.detailType)
           ? () => _openDetail(detail.id)
           : null,

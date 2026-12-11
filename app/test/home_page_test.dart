@@ -19,10 +19,18 @@ import 'package:rstar_flutter/src/design/components/day_group_card.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
+import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
+import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 /// 合成明细（支出 1 笔，金额 12.34）。
-DetailDto _detail({required int id, String category = '餐饮'}) => DetailDto(
+DetailDto _detail({
+  required int id,
+  String category = '餐饮',
+  int photoCount = 0,
+  String imgJson = '',
+}) => DetailDto(
   comboGroupId: 0,
   id: id,
   detailType: 0,
@@ -54,11 +62,11 @@ DetailDto _detail({required int id, String category = '餐饮'}) => DetailDto(
   countsInRegularStats: true,
   paid: true,
   dueDateMs: 0,
-  photoCount: 0,
+  photoCount: photoCount,
   address: '',
   linkId: 0,
   checked: false,
-  imgJson: '',
+  imgJson: imgJson,
 
   comboName: '',
 
@@ -69,14 +77,14 @@ DetailDto _detail({required int id, String category = '餐饮'}) => DetailDto(
   importBatchId: 0,
 );
 
-DayGroupDto _day(int day) => DayGroupDto(
+DayGroupDto _day(int day, {DetailDto? row}) => DayGroupDto(
   year: 2026,
   month: 11,
   day: day,
   weekdayIndex: 0,
   expenseCents: 1234,
   incomeCents: 0,
-  rows: <DetailDto>[_detail(id: day)],
+  rows: <DetailDto>[row ?? _detail(id: day)],
 );
 
 MonthDetailDto _month(List<DayGroupDto> days) => MonthDetailDto(
@@ -279,6 +287,37 @@ void main() {
         tester.state<HomePageState>(find.byType(HomePage)),
         same(homeState),
       );
+    });
+  });
+
+  group('首页 · 图片缩略条', () {
+    setUp(resetPhotoPathCacheForTest);
+    tearDown(resetPhotoPathCacheForTest);
+
+    testWidgets('有图行显示缩略条，点击打开查看器并带正确初始下标', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final row = _detail(
+        id: 7,
+        photoCount: 2,
+        imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+      );
+      await _pump(
+        tester,
+        () async => _snapshot(days: <DayGroupDto>[_day(28, row: row)]),
+      );
+
+      expect(find.byType(PhotoThumbStrip), findsOneWidget);
+      await tester.tap(find.byKey(photoThumbKey(1)));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PhotoViewerPage), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+    });
+
+    testWidgets('无图行不占位', (tester) async {
+      await _pump(tester, () async => _snapshot(days: <DayGroupDto>[_day(28)]));
+
+      expect(find.byType(PhotoThumbStrip), findsNothing);
     });
   });
 }

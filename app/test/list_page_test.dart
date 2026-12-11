@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
+import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 const AppInfo _info = AppInfo(
@@ -37,6 +39,8 @@ DetailDto _detail({
   bool includeInBudget = true,
   bool? countsInRegularStats,
   int refundCents = 0,
+  int photoCount = 0,
+  String imgJson = '',
   String categoryName = 'Food',
   String accountName = 'Card',
 }) => DetailDto(
@@ -75,11 +79,11 @@ DetailDto _detail({
   countsInRegularStats: countsInRegularStats ?? includeInBudget,
   paid: true,
   dueDateMs: 0,
-  photoCount: 0,
+  photoCount: photoCount,
   address: '',
   linkId: 0,
   checked: false,
-  imgJson: '',
+  imgJson: imgJson,
 
   comboName: '',
 
@@ -836,5 +840,80 @@ void main() {
     expect(calls.single.ids.map((id) => id.toInt()).toList(), <int>[1, 2]);
     expect(calls.single.accountId, 4);
     expect(calls.single.categoryId, 0);
+  });
+
+  group('明细行图片缩略条', () {
+    setUp(resetPhotoPathCacheForTest);
+    tearDown(resetPhotoPathCacheForTest);
+
+    Widget rowHost(Widget child) => MaterialApp(
+      locale: const Locale('en'),
+      theme: buildLightTheme(),
+      home: Scaffold(body: child),
+    );
+
+    testWidgets('有图显示缩略条，无图不占位，行尾不再有数字角标', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+
+      await tester.pumpWidget(
+        rowHost(
+          DetailListRow(
+            detail: _detail(
+              id: 1,
+              photoCount: 2,
+              imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(PhotoThumbStrip), findsOneWidget);
+      expect(find.text('2 photos'), findsNothing);
+
+      await tester.pumpWidget(rowHost(DetailListRow(detail: _detail(id: 2))));
+
+      expect(find.byType(PhotoThumbStrip), findsNothing);
+    });
+
+    testWidgets('点按缩略图回调带正确 index', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final taps = <int>[];
+
+      await tester.pumpWidget(
+        rowHost(
+          DetailListRow(
+            detail: _detail(
+              id: 1,
+              photoCount: 2,
+              imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+            ),
+            onPhotoTap: taps.add,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(photoThumbKey(1)));
+      expect(taps, <int>[1]);
+    });
+
+    testWidgets('批量态不显示缩略条', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+
+      await tester.pumpWidget(
+        rowHost(
+          DetailListRow(
+            detail: _detail(
+              id: 1,
+              photoCount: 2,
+              imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+            ),
+            selectable: true,
+            onSelectChanged: () {},
+          ),
+        ),
+      );
+
+      expect(find.byType(PhotoThumbStrip), findsNothing);
+    });
   });
 }

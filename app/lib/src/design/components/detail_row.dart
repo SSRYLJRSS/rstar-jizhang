@@ -9,6 +9,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../photo/photo_thumb_strip.dart';
 import '../tokens.dart';
 import 'money_text.dart';
 
@@ -27,6 +28,9 @@ import 'money_text.dart';
 /// - [trailing]：行尾附加控件（周期 / 关联图标等）；
 /// - [enabled]：false 时整行 38% 透明度（不可编辑的系统行）；
 /// - [dense]：紧凑行（WP-21c「明细列表样式 = 紧凑」）：上下内边距 4dp、最小行高 44dp；
+/// - [photos]：相对键列表；非空时在主行**下方**整行宽度外显缩略条；
+/// - [compact]：缩略条用紧凑尺寸（48dp；否则 64dp）；
+/// - [onPhotoTap]：点按缩略图回调，参数为该图在 [photos] 中的下标；
 /// - [onTap]：点击回调。
 class DetailRow extends StatelessWidget {
   /// 创建明细行。
@@ -44,6 +48,9 @@ class DetailRow extends StatelessWidget {
     this.trailing,
     this.enabled = true,
     this.dense = false,
+    this.photos = const <String>[],
+    this.compact = false,
+    this.onPhotoTap,
     this.onTap,
   });
 
@@ -83,6 +90,15 @@ class DetailRow extends StatelessWidget {
   /// 紧凑行（WP-21c）：上下内边距降到 4dp、最小行高降到 44dp（触控下限不变）。
   final bool dense;
 
+  /// 行下方外显的图片相对键；空列表不占位。
+  final List<String> photos;
+
+  /// 缩略条紧凑尺寸（与 [dense] 独立：紧凑列表同时需要更矮的行和更小的缩略图）。
+  final bool compact;
+
+  /// 点按缩略图回调（下标对应 [photos]）。
+  final ValueChanged<int>? onPhotoTap;
+
   /// 点击回调。
   final VoidCallback? onTap;
 
@@ -98,107 +114,126 @@ class DetailRow extends StatelessWidget {
         horizontal: Tokens.s16,
         vertical: dense ? Tokens.s4 : Tokens.s8,
       ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight: dense ? Tokens.touchMin : Tokens.rowHeight,
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // 右列（金额 + 附加说明）最多占 48%，左侧主副文本长名称省略，320dp 不横向溢出。
-            final rightMax = constraints.maxWidth * 0.48;
-            final meta = amountMeta;
-            return Row(
-              children: <Widget>[
-                if (avatar != null) ...<Widget>[
-                  avatar!,
-                  const SizedBox(width: Tokens.s12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      if (subtitle != null) ...<Widget>[
-                        const SizedBox(height: Tokens.s4),
-                        Text(
-                          subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      if (hasMeta) ...<Widget>[
-                        const SizedBox(height: Tokens.s4),
-                        Wrap(
-                          spacing: Tokens.s8,
-                          runSpacing: Tokens.s4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            for (final tag in tags)
-                              Text(
-                                '#$tag',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: Tokens.fontCaption,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            for (final mark in marks) _Mark(label: mark),
-                          ],
-                        ),
-                      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: dense ? Tokens.touchMin : Tokens.rowHeight,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 右列（金额 + 附加说明）最多占 48%，左侧主副文本长名称省略，320dp 不横向溢出。
+                final rightMax = constraints.maxWidth * 0.48;
+                final meta = amountMeta;
+                return Row(
+                  children: <Widget>[
+                    if (avatar != null) ...<Widget>[
+                      avatar!,
+                      const SizedBox(width: Tokens.s12),
                     ],
-                  ),
-                ),
-                if (amountCents != null) ...<Widget>[
-                  const SizedBox(width: Tokens.s8),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: rightMax),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        MoneyText(
-                          amountCents,
-                          kind: amountKind,
-                          size: MoneySize.body,
-                          signed: signed,
-                          textAlign: TextAlign.end,
-                        ),
-                        if (meta != null && meta.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: Tokens.s4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
                           Text(
-                            meta,
+                            title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              fontSize: Tokens.fontCaption,
-                              color: scheme.onSurfaceVariant,
-                            ),
+                            style: theme.textTheme.titleMedium,
                           ),
+                          if (subtitle != null) ...<Widget>[
+                            const SizedBox(height: Tokens.s4),
+                            Text(
+                              subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          if (hasMeta) ...<Widget>[
+                            const SizedBox(height: Tokens.s4),
+                            Wrap(
+                              spacing: Tokens.s8,
+                              runSpacing: Tokens.s4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: <Widget>[
+                                for (final tag in tags)
+                                  Text(
+                                    '#$tag',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: Tokens.fontCaption,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                for (final mark in marks) _Mark(label: mark),
+                              ],
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-                if (trailing != null) ...<Widget>[
-                  const SizedBox(width: Tokens.s8),
-                  trailing!,
-                ],
-              ],
-            );
-          },
-        ),
+                    if (amountCents != null) ...<Widget>[
+                      const SizedBox(width: Tokens.s8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: rightMax),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            MoneyText(
+                              amountCents,
+                              kind: amountKind,
+                              size: MoneySize.body,
+                              signed: signed,
+                              textAlign: TextAlign.end,
+                            ),
+                            if (meta != null && meta.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: Tokens.s4),
+                              Text(
+                                meta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: TextStyle(
+                                  fontSize: Tokens.fontCaption,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (trailing != null) ...<Widget>[
+                      const SizedBox(width: Tokens.s8),
+                      trailing!,
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+          if (photos.isNotEmpty)
+            Padding(
+              // 与标题左对齐：缩进为头像宽度 + 头像后间距。
+              padding: EdgeInsets.only(
+                left: avatar != null ? Tokens.avatarMd + Tokens.s12 : 0,
+                top: Tokens.s8,
+              ),
+              child: PhotoThumbStrip(
+                photos: photos,
+                compact: compact,
+                onPhotoTap: onPhotoTap,
+              ),
+            ),
+        ],
       ),
     );
 

@@ -183,6 +183,12 @@ abstract final class Tokens {
   /// 32dp。
   static const double s32 = 32;
 
+  /// 48dp（缩略图与紧凑触点）。
+  static const double s48 = 48;
+
+  /// 64dp（大缩略图与展示块）。
+  static const double s64 = 64;
+
   // ==========================================================================
   // 圆角（连续圆角，§B3：xs8 / sm12 / md16 / lg20 / xl28）
   // ==========================================================================
@@ -392,6 +398,9 @@ abstract final class Tokens {
 
   /// 大图标 24dp。
   static const double iconLg = 24;
+
+  /// 特大图标 32dp。
+  static const double iconXl = 32;
 
   /// 空态插画占位 72dp。
   static const double iconEmpty = 72;

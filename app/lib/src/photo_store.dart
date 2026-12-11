@@ -86,6 +86,15 @@ void resetPhotoPathCacheForTest() {
   photoPathRevision.value = 0;
 }
 
+/// 测试用：直接指定代目录/代名，避免 widget 测试里走真实文件 IO。
+@visibleForTesting
+void debugSetPhotoPathCacheForTest(
+  String? generationDir, {
+  String? generationName,
+}) {
+  _applyGeneration(generationDir, generationName);
+}
+
 void _applyGeneration(String? dir, String? name) {
   final changed = name != _generationName;
   _generationDir = dir;

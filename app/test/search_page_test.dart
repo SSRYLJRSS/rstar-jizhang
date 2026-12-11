@@ -15,6 +15,9 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
+import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
+import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/saved_filter_store.dart';
 import 'package:rstar_flutter/src/search_history_store.dart';
@@ -26,53 +29,58 @@ const AppInfo _info = AppInfo(
   monthStart: 1,
 );
 
-DetailDto _detail(int id, {int amountCents = 999, String name = 'row'}) =>
-    DetailDto(
-      comboGroupId: 0,
-      id: id,
-      detailType: 0,
-      timeMs: 1_000 + id,
-      amountCents: amountCents,
-      sign: '-',
-      categoryName: name,
-      accountName: 'cash',
-      remark: '',
-      groupId: 1,
-      categoryId: 1,
-      accountId: 1,
-      targetAccountId: 0,
-      targetAccountName: '',
-      currencyAmountCents: 0,
-      currencyId: 0,
-      currencyRateX1000: 1000,
-      currencyNote: '',
-      fromSrc: 0,
-      bxState: 0,
-      tagIds: Int64List(0),
-      memberIds: Int64List(0),
-      shopId: 0,
-      shopName: '',
-      preferentialCents: 0,
-      refundCents: 0,
-      feeCents: 0,
-      includeInBudget: true,
-      countsInRegularStats: true,
-      paid: true,
-      dueDateMs: 0,
-      photoCount: 0,
-      address: '',
-      linkId: 0,
-      checked: false,
-      imgJson: '',
+DetailDto _detail(
+  int id, {
+  int amountCents = 999,
+  String name = 'row',
+  int photoCount = 0,
+  String imgJson = '',
+}) => DetailDto(
+  comboGroupId: 0,
+  id: id,
+  detailType: 0,
+  timeMs: 1_000 + id,
+  amountCents: amountCents,
+  sign: '-',
+  categoryName: name,
+  accountName: 'cash',
+  remark: '',
+  groupId: 1,
+  categoryId: 1,
+  accountId: 1,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: 0,
+  currencyId: 0,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  tagIds: Int64List(0),
+  memberIds: Int64List(0),
+  shopId: 0,
+  shopName: '',
+  preferentialCents: 0,
+  refundCents: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  countsInRegularStats: true,
+  paid: true,
+  dueDateMs: 0,
+  photoCount: photoCount,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: imgJson,
 
-      comboName: '',
+  comboName: '',
 
-      splitParentId: 0,
+  splitParentId: 0,
 
-      mergedIntoId: 0,
+  mergedIntoId: 0,
 
-      importBatchId: 0,
-    );
+  importBatchId: 0,
+);
 
 SearchFilterDto _emptyFilter({int minCents = 0, int maxCents = 0}) =>
     SearchFilterDto(
@@ -573,5 +581,40 @@ void main() {
 
     expect(openedId, 7);
     expect(find.text('edit'), findsOneWidget);
+  });
+
+  testWidgets('有图结果行显示缩略条，点击打开查看器；无图不占位', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          pageSize: 10,
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              SearchPageDto(
+                rows: <DetailDto>[
+                  _detail(
+                    1,
+                    photoCount: 2,
+                    imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+                  ),
+                  _detail(2),
+                ],
+                hasMore: false,
+                totalCount: 2,
+                totalAmountCents: 1998,
+              ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+
+    expect(find.byType(PhotoThumbStrip), findsOneWidget);
+    await tester.tap(find.byKey(photoThumbKey(0)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PhotoViewerPage), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
   });
 }

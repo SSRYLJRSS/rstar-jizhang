@@ -22,6 +22,8 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../holiday_service.dart';
 import '../l10n.dart';
+import '../photo/photo_viewer_page.dart';
+import '../photo_store.dart';
 import '../rust/api.dart';
 
 /// 农历/节气短标签：节气当天显示节气名，农历初一显示月名，其余显示农历日。
@@ -410,6 +412,7 @@ class _CalendarPageState extends State<CalendarPage> {
     if (detail.remark.isNotEmpty) meta.add(detail.remark);
     if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
+    final photos = parsePhotoPaths(detail.imgJson);
     return DetailRow(
       avatar: CategoryAvatar(
         icon: detail.detailType == 1
@@ -425,6 +428,23 @@ class _CalendarPageState extends State<CalendarPage> {
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
+      photos: photos,
+      onPhotoTap: photos.isEmpty
+          ? null
+          : (index) => _openPhotoViewer(photos, index),
+    );
+  }
+
+  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+    final bookId = _info?.bookId ?? widget.initialInfo?.bookId ?? 0;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => PhotoViewerPage(
+          bookId: bookId,
+          photos: photos,
+          initialIndex: index,
+        ),
+      ),
     );
   }
 
