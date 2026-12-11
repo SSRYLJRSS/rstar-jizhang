@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.widget.RemoteViews;
 
@@ -57,6 +58,8 @@ final class ServiceKeepAlive {
             }
             // ADR-0066：自定义布局在通知右侧放「+」，点它打开快速记账面板。
             // 渠道/通知 id/常驻语义都不变；小图标用品牌批次统一的 ic_stat_rstar。
+            // 不用 DecoratedCustomViewStyle：MIUI 的装饰模板会在自定义内容外再叠一段
+            // 图标行，卡片明显高于相邻系统通知；图标改由自定义布局自己绘制。
             NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
             b.setContentTitle(svc.getString(R.string.auto_keepalive_title))
                     .setContentText(svc.getString(R.string.auto_keepalive_text))
@@ -64,7 +67,6 @@ final class ServiceKeepAlive {
                     .setOngoing(true)
                     .setShowWhen(false)
                     .setPriority(NotificationCompat.PRIORITY_MIN)
-                    .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
                     .setCustomContentView(
                             quickViews(svc, R.layout.notification_quick_collapsed, true))
                     .setCustomBigContentView(
@@ -105,19 +107,34 @@ final class ServiceKeepAlive {
     /**
      * 构建折叠/展开自定义布局的 RemoteViews。
      *
-     * <p>布局文字色与背景用系统主题属性，深浅色随系统；尺寸用 sp/dp，字体缩放与 RTL
-     * 交给系统。加号按钮的 contentDescription 在布局里写死（无障碍朗读）。
+     * <p>文字色用显式颜色资源（主题属性在 RemoteViews 里会解析成禁用灰），尺寸用
+     * sp/dp，字体缩放与 RTL 交给系统；加号按钮的 contentDescription 写在布局里。
      */
     private static RemoteViews quickViews(Service svc, int layout, boolean collapsed) {
         RemoteViews views = new RemoteViews(svc.getPackageName(), layout);
+        // MIUI 以 AT_MOST 测量自定义 RemoteViews，match_parent/weight 撑不满，整块内容
+        // 会被居中。API 31+ 显式给出内容区宽度：去掉装饰模板后内容视图就是整张卡片，
+        // 扣除卡片左右各 16dp 外边距即可；右侧 16dp 的内边距由布局自己保留。
+        if (Build.VERSION.SDK_INT >= 31) {
+            float density = svc.getResources().getDisplayMetrics().density;
+            float widthDp = svc.getResources().getDisplayMetrics().widthPixels / density - 32f;
+            // 第三个参数是 TypedValue 单位，不是 MeasureSpec；传错会导致通知被拒并杀进程。
+            views.setViewLayoutWidth(
+                    R.id.quick_notify_root,
+                    widthDp,
+                    android.util.TypedValue.COMPLEX_UNIT_DIP);
+        }
+        // 不用装饰模板后图标不再由系统绘制，这里补上应用自身图标（同一资源）。
+        views.setImageViewIcon(
+                R.id.quick_notify_icon,
+                Icon.createWithResource(svc.getPackageName(), R.mipmap.ic_launcher));
         views.setTextViewText(
                 R.id.quick_notify_title, svc.getString(R.string.auto_keepalive_title));
-        views.setTextViewText(R.id.quick_notify_hint, svc.getString(R.string.quick_entry_hint));
-        views.setTextViewText(
-                R.id.quick_notify_desc, svc.getString(R.string.auto_keepalive_text));
-        views.setViewVisibility(
-                R.id.quick_notify_desc,
-                collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        if (!collapsed) {
+            // 折叠布局只保留单行标题，没有说明文字视图。
+            views.setTextViewText(
+                    R.id.quick_notify_desc, svc.getString(R.string.auto_keepalive_text));
+        }
         views.setOnClickPendingIntent(R.id.quick_notify_add, quickAdd(svc));
         return views;
     }

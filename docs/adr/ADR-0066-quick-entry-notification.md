@@ -29,7 +29,8 @@
    `BOOK` 错误码并提示重开。参照 `api.rs::insert_manual_on` 的公共手工入库路径
    （同一事务内重算余额），但**不复用** `confirm_draft_on`（AUTO 语义）。
 3. **字段**：金额必填（>0）；支出/收入/转账；分类可选（常用 + 完整选择器）；账户可选，
-   未选时用「记账默认项」账户，未配置则用账本首个账户；备注可选；时间 = 现在。
+   未选时用「记账默认项」账户，未配置则用账本首个账户；备注可选（改版后快速面板不再
+   提供备注，见文末改版记录）；时间 = 现在。
    不做照片/位置/标签/成员/报销/币种/退款/日期。非人民币账本沿用只读止血，拒绝写入。
 4. **不做通知、不做幂等**：成功不弹「已记账」通知，不写 `auto_confirmed:*` /
    `auto_claim:*`。代价是重复点按会各记一笔——这是手工记账的既有语义，明示记录于此。
@@ -42,12 +43,18 @@
      `draftId == 0` 判断 quick，跳过 `notifyDraftPending`。
    - 保存失败：面板保留输入，按 Rust 结果码显示原因（`quick_err_*` 文案）。
    - 已有 quick 面板：再次点击直接 `dismissPanel()` 后重开，不叠加窗口。
-7. **通知外观**：`NotificationCompat.Builder` + `DecoratedCustomViewStyle`，折叠/展开
-   两套 RemoteViews（`res/layout/notification_quick_*.xml`）。文字色/背景用系统主题
-   属性以适配深浅色，尺寸用 sp/dp 跟随字体缩放，`start/end` 与水平 `LinearLayout`
-   自动处理 RTL；加号 `contentDescription` 写「快速记账」。保留 id=2、渠道
-   `auto_keepalive`、`IMPORTANCE_MIN`、`setOngoing(true)`；小图标用品牌批次统一的
-   `R.drawable.ic_stat_rstar`（与其余自动记账通知一致）。
+7. **通知外观**：`NotificationCompat.Builder` + 折叠/展开两套 RemoteViews
+   （`res/layout/notification_quick_*.xml`）。不使用 `DecoratedCustomViewStyle`：
+   MIUI 的装饰模板会在自定义内容外再叠一段图标行，卡片明显高于相邻系统通知；
+   应用图标因此画在自定义布局里（同一 `mipmap/ic_launcher` 资源）。折叠态固定
+   48dp 单行（上下 4dp 内边距），标题单行 16sp；API 31+ 用
+   `setViewLayoutWidth(..., TypedValue.COMPLEX_UNIT_DIP)` 把根布局撑到卡片宽度，
+   避免 MIUI 以 AT_MOST 测量时内容居中、右侧留空。文字色/按钮底色用显式颜色资源
+   适配深浅色（主题属性在 RemoteViews 里会解析成禁用灰），尺寸用 sp/dp 跟随字体
+   缩放，`start/end` 与水平 `LinearLayout` 自动处理 RTL；加号 `contentDescription`
+   写「快速记账」。保留 id=2、渠道 `auto_keepalive`、`IMPORTANCE_MIN`、
+   `setOngoing(true)`；小图标用品牌批次统一的 `R.drawable.ic_stat_rstar`
+   （与其余自动记账通知一致）。
 8. **安全边界**：`QuickEntryReceiver` 在 manifest 中 `exported=false` 且无
    intent-filter，只接受应用自己 `PendingIntent.getBroadcast` 的显式广播；加号**不**
    `startActivity`，全部工作在广播的 `goAsync()` 后台线程/面板 io 线程完成。
@@ -75,3 +82,27 @@
   快速记账失去意义；且通知点击默认就是打开应用，加号与主体点击重复，否决。
 - 新增公开 Rust API 给 Flutter：本轮不需要 Dart 侧参与，公开面扩张会触发 FRB
   generated 门禁，否决。
+
+## 改版记录（owner 反馈）
+
+初版上线后 owner 反馈三处外观/交互偏差，按「更接近小星记账」的视觉调整：
+
+1. **通知不再显示提示文案**：去掉「点 + 快速记一笔」（`quick_entry_hint` 一并删除，
+   中英同步）。常驻通知只保留标题「自动记账运行中」与展开态的用途说明，正文不再
+   重复教用户点哪里。
+2. **加号靠最右**：折叠/展开两态都把加号放到行末、可见块距卡片右缘 16dp、
+   垂直居中，标题区占满剩余宽度。
+3. **加号改为灰色小圆角按钮**：可见块 30×30dp、圆角 8dp，居中一个 16dp 加号；
+   浅色 `#E8EAED` 底 + `#5F6368` 图标，深色 `#3C4043` 底 + `#E8EAED` 图标
+   （`values-night/colors.xml`）。视图 40×40dp，四周内缩 5dp 后露出可见块，
+   透明外圈即点击热区，不额外撑高卡片；用 shape layer-list + vector 实现，
+   不用文字或 emoji 冒充。
+4. **卡片高度对齐系统单行通知**：折叠态根布局固定 48dp、上下各 4dp 内边距，
+   去掉 `DecoratedCustomViewStyle` 改为布局内自绘应用图标（原因见决策 7），
+   实测卡片高度与相邻系统通知一致（约 186px @440dpi）。加号视图 40dp 完整
+   放入单行，不再把卡片撑高。
+5. **快速面板去掉备注**：只保留金额、支出/收入/转账、分类、账户这些高频字段；
+   保存时 remark 固定传空串。自动记账面板的备注字段不受影响。
+
+行为契约不变：PendingIntent 显式广播、`QuickEntryReceiver`、`exported=false`、
+通知 id/渠道/`ongoing`、MANUAL 入库与失败结果码均与初版一致。

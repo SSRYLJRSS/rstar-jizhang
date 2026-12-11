@@ -30,7 +30,7 @@ import java.math.RoundingMode
  * - 保存：`nativeConfirmDraft(...)`（改金额/分类/账户/备注后入库）；
  * - 取消：`nativeDiscardDraft(draftId)`；存草稿 = 直接关闭（草稿本来就在库里）。
  *
- * 通知常驻栏「+」复用同一面板（ADR-0066）：`"quick": true` 时无草稿，
+ * 通知常驻栏「+」复用同一面板（ADR-0066）：`"quick": true` 时无草稿、无备注字段，
  * 保存走 `QuickEntry.nativeQuickConfirm(...)`，关闭（遮罩/返回/✕/取消）只关窗。
  *
  * 这里只做原生 View 渲染与输入收集，不查库、不算余额、不实现判重/幂等。
@@ -323,11 +323,8 @@ class AutoPanel private constructor(
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
         )
 
-        // 备注
-        body.addView(
-            sectionLabel(labels.optString("remark")),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
-        )
+        // 备注：快速面板不显示备注字段（入库固定空备注），但仍构造输入框，
+        // 保证保存路径不必区分是否初始化。
         remarkInput = EditText(service).apply {
             setText(data.optString("remark"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -337,10 +334,16 @@ class AutoPanel private constructor(
             setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9))
             maxLines = 3
         }
-        body.addView(
-            remarkInput,
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
-        )
+        if (!quick) {
+            body.addView(
+                sectionLabel(labels.optString("remark")),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+            )
+            body.addView(
+                remarkInput,
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
+            )
+        }
 
         // 中间内容独立滚动，高度不超过 55% 屏幕；布局后按实际内容收缩（applyScrollHeight）。
         panel.addView(
@@ -687,7 +690,8 @@ class AutoPanel private constructor(
         val categoryNow = categoryId
         val accountNow = accountId
         val targetNow = if (kind == 2) targetId else 0L
-        val remarkNow = remarkInput.text.toString()
+        // 面板没有备注字段，手工入库固定空备注。
+        val remarkNow = ""
         val dbPath = java.io.File(service.filesDir, "ledger.db").absolutePath
         try {
             io.execute {

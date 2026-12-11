@@ -2,4 +2,9 @@
 <!-- 启动页品牌底色：素材为白底，深浅色模式统一使用，避免深色模式启动闪白变闪黑 -->
 <resources>
     <color name="splash_background">#FFFFFFFF</color>
+    <!-- ADR-0066：通知加号按钮的浅色底与图标色（深色见 values-night/colors.xml） -->
+    <color name="quick_add_bg">#FFE8EAED</color>
+    <color name="quick_add_plus">#FF5F6368</color>
+    <color name="quick_notify_title">#FF1F1F1F</color>
+    <color name="quick_notify_desc">#FF5F6368</color>
 </resources>

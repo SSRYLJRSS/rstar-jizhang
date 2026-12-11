@@ -1,38 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：保活通知展开态。比折叠态多一行用途说明；颜色/字号/RTL 同折叠态。 -->
+<!-- ADR-0066：保活通知展开态。在折叠态单行标题下多一行用途说明，高度按系统多行
+     通知自然增长；文字显式颜色、根布局宽度由 ServiceKeepAlive 与折叠态统一处理。
+     加号同折叠态：40×40dp 热区、内缩出 30×30dp 可见块。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:minHeight="64dp"
     android:orientation="vertical"
     android:paddingStart="16dp"
-    android:paddingEnd="8dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp">
+    android:paddingEnd="16dp"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="40dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/quick_notify_icon"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="12dp"
+            android:scaleType="centerInside" />
 
         <TextView
             android:id="@+id/quick_notify_title"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_weight="1"
+            android:gravity="center_vertical"
             android:maxLines="1"
             android:ellipsize="end"
-            android:textSize="15sp"
-            android:textColor="?android:attr/textColorPrimary" />
+            android:textSize="16sp"
+            android:textColor="@color/quick_notify_title" />
 
         <ImageView
             android:id="@+id/quick_notify_add"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:padding="12dp"
-            android:src="@drawable/ic_stat_add"
-            android:tint="?android:attr/textColorPrimary"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:src="@drawable/ic_notification_quick_add"
+            android:scaleType="center"
+            android:tint="@color/quick_add_plus"
+            android:background="@drawable/bg_notification_quick_add"
             android:contentDescription="@string/quick_entry_add"
             android:clickable="true"
             android:focusable="true" />
@@ -42,18 +55,9 @@
         android:id="@+id/quick_notify_desc"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
         android:maxLines="2"
         android:ellipsize="end"
         android:textSize="12sp"
-        android:textColor="?android:attr/textColorSecondary" />
-
-    <TextView
-        android:id="@+id/quick_notify_hint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textSize="13sp"
-        android:textColor="?android:attr/textColorSecondary" />
+        android:textColor="@color/quick_notify_desc" />
 </LinearLayout>
