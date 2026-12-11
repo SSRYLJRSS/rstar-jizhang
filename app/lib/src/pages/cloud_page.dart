@@ -49,6 +49,7 @@ class CloudSnapshot {
     this.bundles = const <RstarFileInfo>[],
     this.cloudListError = '',
     this.localError = '',
+    this.needsReauth = false,
   });
 
   /// 是否已连接云盘。
@@ -84,6 +85,9 @@ class CloudSnapshot {
   /// 本地备份读取失败原因（空 = 成功）。
   final String localError;
 
+  /// 刷新被拒后需要用户重新登录（自动同步已暂停）。
+  final bool needsReauth;
+
   /// 复制并覆盖本地偏好（乐观更新用）。
   CloudSnapshot copyWith({bool? auto, int? keep, String? uploadMode}) =>
       CloudSnapshot(
@@ -98,6 +102,7 @@ class CloudSnapshot {
         bundles: bundles,
         cloudListError: cloudListError,
         localError: localError,
+        needsReauth: needsReauth,
       );
 }
 
@@ -182,6 +187,7 @@ class _CloudPageState extends State<CloudPage> {
     // 避免旧 code 配新 verifier 导致 InvalidCode（授权只有一次机会）。
     await PlatformChannel.takePendingAuthCode();
     final connected = await AlipanClient.connected();
+    final needsReauth = await AlipanClient.needsReauth();
     final auto = await getConfig(key: kAlipanAuto);
     final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
     final uploadMode =
@@ -228,6 +234,7 @@ class _CloudPageState extends State<CloudPage> {
       bundles: bundles,
       cloudListError: cloudListError,
       localError: localError,
+      needsReauth: needsReauth,
     );
   }
 
@@ -972,14 +979,18 @@ class _CloudPageState extends State<CloudPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Text(
-                    snap.configured
+                    snap.needsReauth
+                        ? s.alipanNeedsReauth
+                        : snap.configured
                         ? s.backupCloudNotConnected
                         : s.backupCloudNotConfigured,
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: Tokens.s8),
                   Text(
-                    snap.configured
+                    snap.needsReauth
+                        ? s.alipanNeedsReauthHint
+                        : snap.configured
                         ? s.backupCloudBuiltinHint
                         : s.backupCloudNotConfiguredHint,
                     style: theme.textTheme.bodySmall?.copyWith(color: neutral),
@@ -988,7 +999,11 @@ class _CloudPageState extends State<CloudPage> {
                     const SizedBox(height: Tokens.s16),
                     FilledButton(
                       onPressed: _busy ? null : _connect,
-                      child: Text(s.backupCloudConnect),
+                      child: Text(
+                        snap.needsReauth
+                            ? s.alipanReconnect
+                            : s.backupCloudConnect,
+                      ),
                     ),
                   ],
                 ],

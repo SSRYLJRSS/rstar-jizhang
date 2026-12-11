@@ -42,6 +42,17 @@ CloudSnapshot _connected() => CloudSnapshot(
   localLastMs: 0,
 );
 
+CloudSnapshot _needsReauth() => const CloudSnapshot(
+  connected: false,
+  configured: true,
+  needsReauth: true,
+  files: <AlipanFile>[],
+  auto: false,
+  keep: 5,
+  localFiles: <BackupFileDto>[],
+  localLastMs: 0,
+);
+
 class _FakeSync implements PhotoSyncController {
   _FakeSync(this._status);
 
@@ -440,5 +451,34 @@ void main() {
     expect(restore.committed, isTrue);
     expect(restore.allowMissing, isTrue);
     expect(find.text('恢复完成，已重建同步索引'), findsOneWidget);
+  });
+
+  testWidgets('登录失效：显示重新登录并隐藏照片同步入口', (tester) async {
+    final sync = _FakeSync(
+      ValueNotifier<PhotoSyncStatus>(const PhotoSyncStatus()),
+    );
+    final preview = _preview();
+    final restore = _FakeRestore(
+      candidates: <CloudRestoreCandidate>[],
+      preview: preview,
+      result: _result(preview),
+    );
+    _enlarge(tester);
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => _needsReauth(),
+          photoSync: sync,
+          photoRestore: restore,
+          afterRestore: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('需要重新登录阿里云盘'), findsOneWidget);
+    expect(find.textContaining('自动同步已暂停'), findsOneWidget);
+    expect(find.text('重新登录'), findsOneWidget);
+    expect(find.byKey(const Key('photo-sync-switch')), findsNothing);
   });
 }

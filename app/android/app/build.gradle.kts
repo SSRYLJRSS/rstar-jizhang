@@ -40,6 +40,19 @@ val alipanAuthScheme: String =
 val alipanClientId: String = prop("alipan.client.id") ?: ""
 val alipanClientSecret: String = prop("alipan.client.secret") ?: ""
 
+// 本地 release 包必须内置 OAuth 凭据：签名参数存在即视为本机正式发布构建。
+// CI 没有 local.properties/签名，不构建 release，因此不会触发本守卫。
+if (
+    buildingRelease &&
+    !localProps.getProperty("rstar.release.storeFile").isNullOrBlank() &&
+    alipanClientId.isBlank()
+) {
+    throw GradleException(
+        "缺少阿里云盘内置凭据：local.properties 需要 alipan.client.id、" +
+            "alipan.client.secret 与 alipan.auth.scheme；空凭据会导致真机无法登录。"
+    )
+}
+
 android {
     namespace = "com.cxincx.rstar_flutter"
     compileSdk = flutter.compileSdkVersion

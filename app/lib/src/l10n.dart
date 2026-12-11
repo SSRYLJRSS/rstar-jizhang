@@ -2151,6 +2151,15 @@ abstract class RstarStrings {
   /// 云盘：本机没有可上传的备份。
   String get cloudNoLocalBackup;
 
+  /// 云盘：登录已失效，需要重新登录。
+  String get alipanNeedsReauth;
+
+  /// 云盘：登录失效说明（自动同步已暂停）。
+  String get alipanNeedsReauthHint;
+
+  /// 云盘：重新登录按钮。
+  String get alipanReconnect;
+
   // ---- 云盘照片同步（ADR-0068） ----
   /// 照片同步分组标题。
   String get photoSyncTitle;
@@ -4656,6 +4665,12 @@ class RstarStringsZh extends RstarStrings {
   String get cloudOpenAuthFailed => '无法打开授权页';
   @override
   String get cloudNoLocalBackup => '本机没有可上传的备份';
+  @override
+  String get alipanNeedsReauth => '需要重新登录阿里云盘';
+  @override
+  String get alipanNeedsReauthHint => '登录状态已失效，自动同步已暂停；重新登录后恢复。';
+  @override
+  String get alipanReconnect => '重新登录';
   @override
   String get photoSyncTitle => '照片同步';
   @override
@@ -7168,6 +7183,13 @@ class RstarStringsEn extends RstarStrings {
   String get cloudOpenAuthFailed => 'Unable to open the authorization page';
   @override
   String get cloudNoLocalBackup => 'No local backup is available to upload';
+  @override
+  String get alipanNeedsReauth => 'Please sign in to Aliyun Drive again';
+  @override
+  String get alipanNeedsReauthHint =>
+      'Your sign-in expired; auto sync is paused until you sign in again.';
+  @override
+  String get alipanReconnect => 'Sign in again';
   @override
   String get photoSyncTitle => 'Photo sync';
   @override

@@ -28,6 +28,12 @@ const String kAlipanClientSecret = 'alipan_client_secret';
 const String kAlipanAccessToken = 'alipan_access_token';
 const String kAlipanRefreshToken = 'alipan_refresh_token';
 const String kAlipanExpiresMs = 'alipan_expires_ms';
+
+/// 单键 token 包：access/refresh/expires/needs_reauth 同一次写入，避免半套。
+const String kAlipanTokenBundle = 'alipan_token_bundle';
+
+/// 刷新被拒后标记：暂停自动同步，等待用户重新登录。
+const String kAlipanNeedsReauth = 'alipan_needs_reauth';
 const String kAlipanDriveId = 'alipan_drive_id';
 const String kAlipanFolderId = 'alipan_folder_id';
 const String kAlipanCodeVerifier = 'alipan_code_verifier';
@@ -190,6 +196,21 @@ List<UploadPart> planUploadParts(int size, {int partSize = kAlipanPartSize}) {
   ];
 }
 
+/// 一次读出的 token 状态（新包优先，旧分键只读回退）。
+class _AlipanTokens {
+  const _AlipanTokens({
+    this.access = '',
+    this.refresh = '',
+    this.expiresMs = 0,
+    this.needsReauth = false,
+  });
+
+  final String access;
+  final String refresh;
+  final int expiresMs;
+  final bool needsReauth;
+}
+
 /// 阿里云盘客户端（静态方法，token 在 configs 里）。
 class AlipanClient {
   AlipanClient._();
@@ -201,11 +222,84 @@ class AlipanClient {
   /// 生产传输层（供 `AlipanCloud` 包装节流/退避后复用）。
   static const AlipanTransport defaultTransport = _HttpAlipanTransport();
 
+  // ---- 测试注入（生产全部为 null） ----
+
+  /// 内存配置表（替代 Rust configs）。
+  @visibleForTesting
+  static Map<String, String>? debugConfigs;
+
+  /// 假网络传输层。
+  @visibleForTesting
+  static AlipanTransport? debugTransport;
+
+  /// 可控制的时钟（毫秒 UTC）。
+  @visibleForTesting
+  static int Function()? debugNowMs;
+
+  /// 可注入的写失败（验证 token 包原子落库）。
+  @visibleForTesting
+  static Future<void> Function(String key, String value)? debugWriteOverride;
+
+  /// 并发刷新单飞 Future（同一时刻只允许一次 refresh_token 交换）。
+  static Future<String>? _refreshInFlight;
+
+  static Future<String> _get(String key) async {
+    final debug = debugConfigs;
+    if (debug != null) return debug[key] ?? '';
+    return getConfig(key: key);
+  }
+
+  static Future<void> _set(String key, String value) async {
+    final override = debugWriteOverride;
+    if (override != null) return override(key, value);
+    final debug = debugConfigs;
+    if (debug != null) {
+      debug[key] = value;
+      return;
+    }
+    await setConfig(key: key, value: value);
+  }
+
+  static int _nowMs() =>
+      debugNowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
+
+  /// 测试用：清空注入与单飞状态（不改配置内容）。
+  @visibleForTesting
+  static void resetAuthDebugForTest() {
+    debugConfigs = null;
+    debugTransport = null;
+    debugNowMs = null;
+    debugWriteOverride = null;
+    _refreshInFlight = null;
+  }
+
+  /// 测试用：模拟进程重启（只清内存中的单飞 Future，配置保留）。
+  @visibleForTesting
+  static void resetAuthRuntimeForTest() {
+    _refreshInFlight = null;
+  }
+
+  /// 测试用：触发 access token 读取/刷新。
+  @visibleForTesting
+  static Future<String> accessTokenForTest() => _token();
+
+  /// 测试用：走一次带认证的 POST（验证 401→刷新→重试）。
+  @visibleForTesting
+  static Future<Map<String, dynamic>> postForTest(
+    String path,
+    Map<String, dynamic> body,
+  ) => _post(path, body);
+
+  /// 测试用：直接落 token（验证轮换原子性）。
+  @visibleForTesting
+  static Future<void> storeTokenForTest(Map<String, dynamic> json) =>
+      _storeToken(json);
+
   // ---- 凭据 ----
 
   /// 应用内置的 client_id（configs 仅开发期覆盖，通常为空 → 内置值）。
   static Future<String> clientId() async {
-    final saved = await getConfig(key: kAlipanClientId);
+    final saved = await _get(kAlipanClientId);
     if (saved.isNotEmpty) return saved;
     if (kAlipanBuiltinClientId.isNotEmpty) return kAlipanBuiltinClientId;
     final builtin = await PlatformChannel.alipanCredentials();
@@ -214,7 +308,7 @@ class AlipanClient {
 
   /// 应用内置的 client_secret（同 [clientId]，终端用户无需感知）。
   static Future<String> clientSecret() async {
-    final saved = await getConfig(key: kAlipanClientSecret);
+    final saved = await _get(kAlipanClientSecret);
     if (saved.isNotEmpty) return saved;
     if (kAlipanBuiltinClientSecret.isNotEmpty) {
       return kAlipanBuiltinClientSecret;
@@ -226,28 +320,37 @@ class AlipanClient {
   /// 是否已有可用凭据（内置值恒为 true；保留给诊断/测试）。
   static Future<bool> configured() async => (await clientId()).isNotEmpty;
 
-  /// 是否已连接（有 refresh/access token）。
-  static Future<bool> connected() async =>
-      (await getConfig(key: kAlipanRefreshToken)).isNotEmpty;
+  /// 是否已连接：有 refresh token 且未被标记为需要重新登录。
+  ///
+  /// token 在 configs 里，进程重启后仍为 true；自动同步只认这个结果。
+  static Future<bool> connected() async {
+    final tokens = await _readTokens();
+    return tokens.refresh.isNotEmpty && !tokens.needsReauth;
+  }
+
+  /// 刷新被拒（invalid_grant 等）后为 true；重新登录成功后自动清除。
+  static Future<bool> needsReauth() async => (await _readTokens()).needsReauth;
 
   /// 保存应用凭据（client_id 必需，secret 可选）。
   static Future<void> saveCredentials(String clientId, String secret) async {
-    await setConfig(key: kAlipanClientId, value: clientId.trim());
-    await setConfig(key: kAlipanClientSecret, value: secret.trim());
+    await _set(kAlipanClientId, clientId.trim());
+    await _set(kAlipanClientSecret, secret.trim());
   }
 
-  /// 断开连接（保留 client_id，清 token）。
+  /// 断开连接（保留 client_id，清 token 与 needs_reauth）。
   static Future<void> disconnect() async {
     for (final k in <String>[
+      kAlipanTokenBundle,
       kAlipanAccessToken,
       kAlipanRefreshToken,
       kAlipanExpiresMs,
+      kAlipanNeedsReauth,
       kAlipanDriveId,
       kAlipanFolderId,
       kAlipanCodeVerifier,
       kAlipanAuthState,
     ]) {
-      await setConfig(key: k, value: '');
+      await _set(k, '');
     }
   }
 
@@ -261,7 +364,7 @@ class AlipanClient {
     final rnd = Random.secure();
     final bytes = List<int>.generate(30, (_) => rnd.nextInt(256));
     final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    await setConfig(key: kAlipanCodeVerifier, value: hex);
+    await _set(kAlipanCodeVerifier, hex);
     return hex;
   }
 
@@ -273,7 +376,7 @@ class AlipanClient {
     final id = await clientId();
     final secret = await clientSecret();
     final state = _randomHex(24);
-    await setConfig(key: kAlipanAuthState, value: state);
+    await _set(kAlipanAuthState, state);
     final query = <String, String>{
       'client_id': id,
       'scope': scope,
@@ -294,7 +397,7 @@ class AlipanClient {
       );
     } else {
       // 机密客户端：清掉历史 verifier，换 token 只认 client_secret
-      await setConfig(key: kAlipanCodeVerifier, value: '');
+      await _set(kAlipanCodeVerifier, '');
       debugPrint('[alipan] authorize(confidential client, no PKCE)');
     }
     final url = '$base/oauth/authorize?${Uri(queryParameters: query).query}';
@@ -312,10 +415,10 @@ class AlipanClient {
 
   /// 校验并消费一次性 state；不匹配或已使用时返回 false。
   static Future<bool> _consumeAuthState(String state) async {
-    if (!authStateMatches(await getConfig(key: kAlipanAuthState), state)) {
+    if (!authStateMatches(await _get(kAlipanAuthState), state)) {
       return false;
     }
-    await setConfig(key: kAlipanAuthState, value: '');
+    await _set(kAlipanAuthState, '');
     return true;
   }
 
@@ -335,7 +438,7 @@ class AlipanClient {
     }
     final id = await clientId();
     final secret = await clientSecret();
-    final verifier = await getConfig(key: kAlipanCodeVerifier);
+    final verifier = await _get(kAlipanCodeVerifier);
     final body = <String, dynamic>{
       'client_id': id,
       'grant_type': 'authorization_code',
@@ -356,7 +459,7 @@ class AlipanClient {
     );
     final json = await _post('/oauth/access_token', body, auth: false);
     await _storeToken(json);
-    await setConfig(key: kAlipanCodeVerifier, value: '');
+    await _set(kAlipanCodeVerifier, '');
     await ensureFolder();
   }
 
@@ -373,41 +476,170 @@ class AlipanClient {
     return t;
   }
 
+  /// 读取 token 包；新单键优先，旧分键只读回退（兼容升级前的登录态）。
+  static Future<_AlipanTokens> _readTokens() async {
+    final raw = await _get(kAlipanTokenBundle);
+    if (raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final map = Map<String, dynamic>.from(decoded);
+          return _AlipanTokens(
+            access: (map['access'] ?? '').toString(),
+            refresh: (map['refresh'] ?? '').toString(),
+            expiresMs: int.tryParse('${map['expires_ms'] ?? 0}') ?? 0,
+            needsReauth: map['needs_reauth'] == true,
+          );
+        }
+      } catch (_) {
+        // 损坏的包按旧分键回退；下一次成功刷新会覆盖。
+      }
+    }
+    return _AlipanTokens(
+      access: await _get(kAlipanAccessToken),
+      refresh: await _get(kAlipanRefreshToken),
+      expiresMs: int.tryParse(await _get(kAlipanExpiresMs)) ?? 0,
+      needsReauth: await _get(kAlipanNeedsReauth) == '1',
+    );
+  }
+
+  /// 单键原子写入：access、refresh、过期时间、needs_reauth 同生共死。
+  static Future<void> _writeTokens(_AlipanTokens tokens) async {
+    await _set(
+      kAlipanTokenBundle,
+      jsonEncode(<String, dynamic>{
+        'access': tokens.access,
+        'refresh': tokens.refresh,
+        'expires_ms': tokens.expiresMs,
+        'needs_reauth': tokens.needsReauth,
+      }),
+    );
+  }
+
   static Future<void> _storeToken(Map<String, dynamic> json) async {
     final access = (json['access_token'] ?? '').toString();
     final refresh = (json['refresh_token'] ?? '').toString();
     final expiresIn = int.tryParse('${json['expires_in'] ?? 7200}') ?? 7200;
     if (access.isEmpty) throw AlipanException('授权失败：未返回 access_token');
-    await setConfig(key: kAlipanAccessToken, value: access);
-    if (refresh.isNotEmpty) {
-      await setConfig(key: kAlipanRefreshToken, value: refresh);
-    }
-    await setConfig(
-      key: kAlipanExpiresMs,
-      value:
-          '${DateTime.now().millisecondsSinceEpoch + (expiresIn - 120) * 1000}',
+    final old = await _readTokens();
+    final nextRefresh = refresh.isNotEmpty ? refresh : old.refresh;
+    await _writeTokens(
+      _AlipanTokens(
+        access: access,
+        refresh: nextRefresh,
+        expiresMs: _nowMs() + (expiresIn - 120) * 1000,
+        needsReauth: false,
+      ),
     );
   }
 
-  /// 确保 access_token 有效（过期前 2 分钟刷新；refresh_token 轮换后落库）。
+  /// 确保 access_token 有效（过期前 2 分钟刷新；单飞避免并发轮换）。
   static Future<String> _token() async {
-    final access = await getConfig(key: kAlipanAccessToken);
-    final expires = int.tryParse(await getConfig(key: kAlipanExpiresMs)) ?? 0;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (access.isNotEmpty && expires > now + 60 * 1000) return access;
-    final refresh = await getConfig(key: kAlipanRefreshToken);
-    if (refresh.isEmpty) throw AlipanException('未连接阿里云盘');
+    final tokens = await _readTokens();
+    if (tokens.needsReauth) {
+      throw AlipanException('需要重新登录阿里云盘', code: 'needs_reauth');
+    }
+    final now = _nowMs();
+    if (tokens.access.isNotEmpty && tokens.expiresMs > now + 60 * 1000) {
+      return tokens.access;
+    }
+    return _refreshAccessToken();
+  }
+
+  /// 单飞刷新：并发调用共享同一个 refresh_token 交换，避免轮换后旧 token 失效。
+  static Future<String> _refreshAccessToken() {
+    final pending = _refreshInFlight;
+    if (pending != null) return pending;
+    final future = _doRefreshAccessToken();
+    _refreshInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+  }
+
+  static Future<String> _doRefreshAccessToken() async {
+    final tokens = await _readTokens();
+    if (tokens.refresh.isEmpty) {
+      await _markNeedsReauth();
+      throw AlipanException('未连接阿里云盘', code: 'invalid_grant');
+    }
     final id = await clientId();
     final secret = await clientSecret();
     final body = <String, dynamic>{
       'client_id': id,
       'grant_type': 'refresh_token',
-      'refresh_token': refresh,
+      'refresh_token': tokens.refresh,
     };
     if (secret.isNotEmpty) body['client_secret'] = secret;
-    final json = await _post('/oauth/access_token', body, auth: false);
+    Map<String, dynamic> json;
+    try {
+      json = await _post('/oauth/access_token', body, auth: false);
+    } on AlipanException catch (e) {
+      if (_isInvalidGrant(e)) {
+        await _markNeedsReauth();
+        throw AlipanException(
+          '需要重新登录阿里云盘',
+          statusCode: e.statusCode,
+          code: e.code ?? 'invalid_grant',
+        );
+      }
+      rethrow;
+    }
     await _storeToken(json);
-    return (json['access_token'] ?? '').toString();
+    final access = (json['access_token'] ?? '').toString();
+    if (access.isEmpty) throw AlipanException('刷新登录失败：未返回 access_token');
+    return access;
+  }
+
+  static Future<void> _markNeedsReauth() async {
+    final old = await _readTokens();
+    try {
+      await _writeTokens(
+        _AlipanTokens(
+          access: '',
+          refresh: old.refresh,
+          expiresMs: 0,
+          needsReauth: true,
+        ),
+      );
+    } catch (_) {
+      // 标记失败仍抛出原始错误；下次启动 connected() 可能仍为 true，但刷新会再次失败。
+    }
+  }
+
+  static Future<void> _clearAccessToken() async {
+    final old = await _readTokens();
+    if (old.access.isEmpty && old.expiresMs == 0) return;
+    try {
+      await _writeTokens(
+        _AlipanTokens(
+          access: '',
+          refresh: old.refresh,
+          expiresMs: 0,
+          needsReauth: old.needsReauth,
+        ),
+      );
+    } catch (_) {
+      // 清理失败不掩盖原始 401。
+    }
+  }
+
+  static bool _isInvalidGrant(AlipanException e) {
+    final code = (e.code ?? '').toLowerCase();
+    return code.contains('invalid_grant') ||
+        code.contains('invalidgrant') ||
+        code.contains('invalid_refresh_token') ||
+        code.contains('invalid_token');
+  }
+
+  static bool _isAuthInvalid(AlipanException e) {
+    final code = (e.code ?? '').toLowerCase();
+    return e.statusCode == 401 ||
+        code == 'accesstokenexpired' ||
+        code.contains('invalidaccesstoken') ||
+        code.contains('invalid_access_token') ||
+        code.contains('tokenexpired') ||
+        code.contains('access_token_expired');
   }
 
   // ---- 错误分类（供同步/恢复映射为 CloudNotFound/Conflict/Throttled） ----
@@ -1028,10 +1260,27 @@ class AlipanClient {
     AlipanTransport? transport,
   }) async {
     final t = auth ? (token ?? await _token()) : token;
-    if (transport != null) {
-      return transport.postJson(path, body, token: t);
+    final tr = transport ?? debugTransport;
+    try {
+      return await _send(path, body, token: t, transport: tr);
+    } on AlipanException catch (e) {
+      if (!auth || !_isAuthInvalid(e)) rethrow;
+      // 401/无效 token：强制刷新一次后重试原请求；仍失败就报错。
+      final fresh = await _refreshAccessToken();
+      return _send(path, body, token: fresh, transport: tr);
     }
-    return _request('POST', path, body: body, token: t);
+  }
+
+  static Future<Map<String, dynamic>> _send(
+    String path,
+    Map<String, dynamic> body, {
+    String? token,
+    AlipanTransport? transport,
+  }) {
+    if (transport != null) {
+      return transport.postJson(path, body, token: token);
+    }
+    return _request('POST', path, body: body, token: token);
   }
 
   static Future<Map<String, dynamic>> _request(
@@ -1068,7 +1317,7 @@ class AlipanClient {
         final code = (json['code'] ?? '').toString();
         final msg = (json['message'] ?? '').toString();
         if (code == 'AccessTokenExpired' || resp.statusCode == 401) {
-          await setConfig(key: kAlipanAccessToken, value: '');
+          await _clearAccessToken();
         }
         throw AlipanException(
           msg.isNotEmpty ? '$msg（$code）' : '云盘请求失败（HTTP ${resp.statusCode}）',
