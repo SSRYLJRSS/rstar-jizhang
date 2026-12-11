@@ -1,122 +1,230 @@
-# v1.1.0 发布前真机自测清单
+# 发布清单：公测后每次发版的硬约束
 
-> owner 按条执行；每条都有可判定的输出。任一条不通过就停发，修完版本号递增重来。
-> 前提：非 root 真机；电脑有 `adb`、`sqlite3`、`unzip`；只使用合成/测试账本数据。
+> 适用：从 1.50 首个公测版起，每一次 release 都必须逐条成立。
+> 执行者是 owner；任何一条不通过就停发，修完递增 `versionCode` 再来。
+> 构建、签名、上传的完整步骤见 [`release.md`](release.md)；环境与排错见
+> [`pitfalls.md`](pitfalls.md)；逐应用真机验法见 [`auto-verify-matrix.md`](auto-verify-matrix.md)。
 >
-> 逐应用、逐交互的验法与证据格式见 [`auto-verify-matrix.md`](auto-verify-matrix.md)；
-> 本清单 §4/§5 的判据优先，冲突时以本清单为准。
+> 本清单只写「必须成立什么」和「怎么判定」，不重复构建命令。判据以本清单为准；
+> 与其它文档冲突时，先停下确认，不自行放宽。
 
-## 0. 升级前基线（必须先做）
+## 0. 每次发布逐条打勾
 
-在真机的 **v1.0.2（versionCode 3）** 上：
+- [ ] `bash scripts/gate.sh` 全绿；没有未写明理由的 SKIP，也没有拿旧输出充数。
+- [ ] 本轮若动过 bridge、FRB 配置、Rust 依赖或 JNI：FRB 已重生成、双 ABI 已重编，
+      `sha256sum -c scripts/native-artifacts.lock` 全部 `OK`；生成物未被手改。
+- [ ] `app/android/local.properties` 同时具备 `alipan.client.id`、`alipan.client.secret`、
+      `alipan.auth.scheme` 与 4 项 release 签名参数；缺项时 release 构建必须失败（守卫有效）。
+- [ ] APK 的 `versionName` 是本次版本号，`versionCode` 严格大于上一发布版。
+- [ ] APK 签名证书 SHA-256 与既定指纹一致（完整值见 §3）。
+- [ ] `aapt2` 读出 APK 内 `alipan_client_id` 与 `alipan_auth_scheme` 均非空。
+- [ ] 真机 `adb install -r` 覆盖升级成功；升级前后账本数据对账一致（不丢数据）。
+- [ ] 真机三态走查通过：有新版 / 已最新 / 网络失败；三态都不影响本地记账。
+- [ ] 记下 APK 的 `sha256`，上传后回读 Release 资产，摘要与本地一致。
+
+## 1. 硬约束与原因
+
+### 1.1 bridge / 依赖改动必须重生成 FRB 与双 ABI
+
+`app/lib/src/rust/api.dart`、`frb_generated.*` 与 `jniLibs/*/librstar_bridge.so` 都是
+生成物，禁止手改。只要改了 bridge 签名/DTO、`flutter_rust_bridge.yaml`、Rust 依赖或
+JNI 入口，就必须按 [`pitfalls.md`](pitfalls.md) 重生成并刷新 **arm64-v8a + x86_64**
+两套 `.so`，再更新 `scripts/native-artifacts.lock`。
+
+发布前在仓库根执行：
 
 ```bash
-adb shell dumpsys package com.cxincx.rstar_flutter | grep -E 'versionCode=|versionName='
-# 记录：versionCode=3 versionName=1.0.2
+sha256sum -c scripts/native-artifacts.lock
 ```
 
-应用内「备份」→ 立即备份 → **不加密**，把生成的 `rstar-*.rstar` 拷回电脑存为
-`before.rstar`，并解出库：
+必须逐行 `OK`。出现 `FAILED` 说明 `.so` 被手换、来自别的分支或旧构建：停发，回到
+生成步骤重来，**不要顺手重编覆盖**（先确认工作树里没有别人的未提交产物）。
 
-```bash
-mkdir -p before && unzip -o before.rstar db.sqlite -d before/
+### 1.2 云盘凭据与签名只能在 local.properties，且守卫必须生效
+
+`app/android/app/build.gradle.kts` 从 `local.properties`（其次同名环境变量/`-P`）
+读取 `alipan.client.id`、`alipan.client.secret`、`alipan.auth.scheme` 和
+`rstar.release.storeFile/storePassword/keyAlias/keyPassword`。这些都**不进仓库**。
+
+release 构建有两条硬门：
+
+- 配置了签名文件（`rstar.release.storeFile`）却没有 `alipan.client.id` → `GradleException`；
+- 缺少任一项签名参数 → `GradleException`，**禁止回落 debug 签名**。
+
+每次发布都要确认守卫没有被绕过：不要为了「先出个包」注释掉守卫或把凭据硬编码进代码。
+只要 release 构建成功且 §3 的凭据核验非空，就说明守卫链生效。
+
+### 1.3 APK 必须同签名，覆盖升级不能丢数据
+
+发布包必须用同一张证书签名。`apksigner` 读到的
+`Signer #1 certificate SHA-256 digest` 必须等于：
+
+```text
+720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e
 ```
 
-若已装过 v1.1.0，本清单失效：schema 7→9 不可回退，需换一台仍装 v1.0.2 的真机。
+不等就停发：换证书意味着老用户只能卸载重装，本地账本会丢。
 
-## 1. 覆盖安装
+同签名之外还要验证升级路径本身：
 
 ```bash
-adb install -r rstar-v1.1.0.apk
-adb shell dumpsys package com.cxincx.rstar_flutter | grep -E 'versionCode=|versionName='
+adb install -r app/build/app/outputs/flutter-apk/app-release.apk
+```
+
+必须安装成功（不能出现 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`），升级后账本数据仍在，
+且 §4 的对账一致。无障碍/通知等系统授权在覆盖升级后可能被重置，按 §5 复查。
+
+### 1.4 版本号只增不减
+
+一次发布**同时**改两处，少一处都不算改：
+
+| 位置 | 字段 |
+|---|---|
+| `app/pubspec.yaml` | `version: <versionName>+<build>`（pub 要求至少三段数字） |
+| `app/android/local.properties` | `flutter.versionName` / `flutter.versionCode` / `rstar.versionName` / `rstar.versionCode` |
+
+规则：
+
+- `versionCode` 必须**严格大于**上一发布版，只增不减；
+- `versionName` 只能前进，不能原地重发同名版本（更新检查按 versionName 比较，
+  同名重发会让已装用户永远显示「已是最新」）；
+- Git tag 严格等于 `v<versionName>`，不写其它形式；
+- 改完以 `aapt2`/`apksigner` 的实测输出为准，不拿 pubspec 或 `local.properties`
+  的文本当 APK 事实。
+
+### 1.5 发布前必须 gate 全绿 + 真机三态走查
+
+发布候选版本必须先跑：
+
+```bash
+bash scripts/gate.sh
+```
+
+必须 `GATE PASS`。`GATE_SKIP_ANDROID=1` 只在写明理由时使用，且发布版不允许跳过
+原生符号核对。
+
+然后在真机（非 root、装上一发布版）走查更新检查的三态，见 §5。三态缺一不可：
+只测「有新版本」会漏掉「误报已最新」和「网络失败把界面卡死」。
+
+### 1.6 更新失败不得影响本地功能
+
+更新检查是附加动作，不是启动或记账的前置条件：
+
+- 断网、DNS 失败、GitHub 限流、超时：只显示「无法确定」，不弹强制框、不阻塞启动；
+- 新版本信息里的说明/大小缺失：仍可打开 Release 页，不降级成「已是最新」；
+- 远端 tag 解析失败或格式不认识：按「无法确定」处理，**绝不**提示更新、**绝不**
+  把远端版本当成更高版本；
+- 任何更新检查异常都不得影响记账、备份、恢复与本地数据读取。
+
+走查时在飞行模式下完成一笔记账、一次备份、一次恢复，确认全部可用。
+
+## 2. 发布前命令清单（本机）
+
+以下命令在仓库根执行，`APK` 指本次产物。详细环境变量见 [`release.md`](release.md) §2。
+
+```bash
+# 1) 门禁
+bash scripts/gate.sh
+
+# 2) 原生产物未漂移
+sha256sum -c scripts/native-artifacts.lock
+
+# 3) 版本与签名（示例：本次 1.50 / 7，上一版 6）
+bash scripts/verify_release_apk.sh \
+  app/build/app/outputs/flutter-apk/app-release.apk 6 v1.50
+```
+
+`verify_release_apk.sh` 的第二个参数是**上一发布版**的 `versionCode`（不是本次的）；
+第三个参数传本次 tag 时，脚本会断言 APK 的 `versionName` 与 `v<versionName>` 一致。
+脚本找不到 Android SDK 时会 `WARN` 并跳过对应检查，所以先确认工具存在：
+
+```bash
+: "${ANDROID_HOME:?ANDROID_HOME 未设置}"
+ls "$ANDROID_HOME"/build-tools/*/apksigner* >/dev/null
+ls "$ANDROID_HOME"/build-tools/*/aapt2*   >/dev/null
+```
+
+## 3. 版本、签名与内置凭据核验
+
+```bash
+APK=app/build/app/outputs/flutter-apk/app-release.apk
+BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+
+# 版本：versionName / versionCode
+"$BT/aapt2" dump badging "$APK" | grep -E "package: name=|versionName=|versionCode="
+
+# 签名指纹
+"$BT/apksigner" verify --print-certs "$APK" | grep -i "SHA-256"
+
+# 内置云盘凭据：只判非空，不打印具体值
+"$BT/aapt2" dump resources "$APK" \
+  | grep -A1 -E "alipan_client_id|alipan_client_secret|alipan_auth_scheme" \
+  | grep -oE '"[^"]+"' \
+  | awk '{ print (length($0) > 2 ? "非空" : "空") }'
 ```
 
 判据：
 
-- 输出 `versionCode=4`、`versionName=1.1.0`。
-- 安装成功而非 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`（后者说明证书不同，停发）。
-- 第 2、3 条的两项授权仍在；账本数据与第 6 条的 `before` 基线一致。
+- `versionName` 与本次版本号逐字相等，`versionCode` 与本次值相等且大于上一版；
+- 证书 SHA-256 等于 §1.3 的完整指纹；
+- `alipan_client_id`、`alipan_auth_scheme` 都有非空值（`alipan_client_secret` 同样
+  必须非空；不要在日志/PR 里贴出具体值）。
 
-## 2. 无障碍授权
+## 4. 覆盖升级与账本对账
+
+在真机上保留上一发布版与账本数据，然后：
 
 ```bash
-adb shell settings get secure enabled_accessibility_services
+adb install -r app/build/app/outputs/flutter-apk/app-release.apk
+adb shell dumpsys package com.cxincx.rstar_flutter | grep -E "versionCode=|versionName="
 ```
 
-判据：输出**包含伪装类名**
-`com.google.android.accessibility.selecttospeak.SelectToSpeakService`。
+升级后判据：
 
-注意：只 grep 本应用包名 `com.cxincx.rstar_flutter` 会误判通过——无障碍组件登记在
-伪装类名下，不在应用包名下。
+- 安装成功（不是 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`）；
+- 版本号与本次一致；
+- 账本、账户、预算、备份记录仍在；
+- 用同一份数据做升级前后的对账：应用内「备份 → 不加密」导出 `.rstar`，解出库后
+  对 `details` 按 `book_id` 比较 `count(*)` 与 `sum(amount_cents)`，两份结果逐行相等。
+  非 root 真机读不到 `/data/data/**`，不要写裸 `adb shell sqlite3`。
 
-## 3. 通知使用权
+## 5. 真机三态走查（更新检查）
+
+在真机上分别构造成三种状态，确认界面与本地功能都符合预期：
+
+1. **有新版**：远端 Release 的 tag 高于本机 `versionName`。
+   判据：关于页/设置页出现「发现新版本」入口；点「去下载」能打开 Release 页；
+   同时本地记账、备份、恢复照常可用。
+2. **已最新**：远端 tag 等于或低于本机 `versionName`。
+   判据：显示「已是最新版本」；**不得**出现新版本入口（远端更低时尤其不能误报）。
+3. **网络失败**：飞行模式或断网后手动检查。
+   判据：提示「无法确定」及原因，不崩溃、不强制弹窗、不把状态写成「已是最新」；
+   退出更新界面后记账/备份/恢复全部正常。
+
+补充：带后缀的 tag（如 `v1.50-beta`）必须按低于同数字正式版（`1.50`）处理，
+不能提示更新。
+
+## 6. 失败处理
+
+- 任一条不通过：停发，修复后递增 `versionCode` 重新出包；不要原地替换已上传的 APK。
+- 签名不一致、`native-artifacts.lock` 漂移、凭据为空：视为发布事故，先报告 owner，
+  不要在发布窗口里临时改签名或改桥接生成物。
+- 回滚只撤分发，不等于允许用户降级：schema 迁移不可逆，已升级用户不能回到旧版。
+  具体撤销命令见 [`release.md`](release.md) §5。
+
+## 附录 A：覆盖安装后的系统授权复查
+
+覆盖升级可能重置系统授权，按需复查：
 
 ```bash
+# 无障碍：本应用的组件登记在伪装类名下，不要只 grep 应用包名
+adb shell settings get secure enabled_accessibility_services
+
+# 通知使用权
 adb shell settings get secure enabled_notification_listeners
 ```
 
-判据：输出包含 `com.cxincx.rstar_flutter`（完整组件为
-`com.cxincx.rstar_flutter/com.cxincx.rstar.RstarNotificationListener`）。
-
-## 4. 自动记账与不重复
-
-前置：自动记账总开关开启；关闭「先存草稿」（要走识别即入账）；记下明细页「全部」的
-总笔数。分别用支付宝、微信和第三方（京东/淘宝/美团 任选其一）各付一笔小额。
-
-判据（每笔都单独适用）：
-
-- 支付后**等超过 12 秒**（跨通道抑制窗口）再看明细，总笔数**只 +1**，没有多出第二条。
-- 草稿箱为 0；应用自己发的「已记账」通知不得再触发一条记录。
-- 三笔合计 +3，分类/账户/金额与支付一致。
-
-## 5. 服务存活
-
-第 4 条之后立即执行：
-
-```bash
-adb logcat -d -v brief | grep -E 'NoSuchMethodError|FATAL EXCEPTION|JNI DETECTED ERROR'
-adb shell dumpsys accessibility | grep -i -A2 selecttospeak
-adb shell pidof com.cxincx.rstar_flutter
-```
-
-判据：
-
-- logcat 无上述三类错误（尤其不能出现本包相关行）。
-- `dumpsys accessibility` 能看到该服务，且不是 `disabled`/`crashed` 状态。
-- `pidof` 返回非空 PID。
-
-## 6. 对账（非 root，本机 sqlite3）
-
-release 包在非 root 真机上读不到 `/data/data/**/ledger.db`，**不要**写裸
-`adb shell sqlite3`。当前界面没有 JSON 导出；「备份 → 不加密」得到的 `db.sqlite`
-就是全量库，比 JSON 更直接。升级后重新做一次不加密备份，存为 `after.rstar`：
-
-```bash
-mkdir -p after && unzip -o after.rstar db.sqlite -d after/
-sqlite3 after/db.sqlite \
-  "SELECT book_id, count(*), sum(amount_cents) FROM details WHERE deleted=0 GROUP BY book_id;"
-sqlite3 before/db.sqlite \
-  "SELECT book_id, count(*), sum(amount_cents) FROM details WHERE deleted=0 GROUP BY book_id;"
-```
-
-判据：两份结果按 `book_id` 逐行相等。v8/v9 迁移只加列、重设账户期初，不改
-`details` 行；任一 book 的笔数或金额不等即停发。
-
-## 7. 备份与恢复
-
-```bash
-# 恢复前先停进程，释放数据库连接
-adb shell am force-stop com.cxincx.rstar_flutter
-```
-
-在应用内「备份」→ 恢复第 6 步的 `after.rstar`，再导出一次不加密备份存为
-`restored.rstar`，同样解库并跑第 6 步的查询。
-
-判据：`restored` 与 `after` 按 `book_id` 的 `count(*)`、`sum(amount_cents)` 完全相等；
-恢复过程中无错误提示。
-
-## 8. 收尾
-
-- 以上全部通过后，才按 [`release.md`](release.md) 打 tag、建 Release、回读资产并比对
-  `sha256`。
-- 自测截图与 `adb` 输出留在 Orca/PR 证据里，不进仓库、不带真实账单。
+判据：无障碍输出包含
+`com.google.android.accessibility.selecttospeak.SelectToSpeakService`；通知输出包含
+`com.cxincx.rstar_flutter`。服务存活与自动记账不重复的逐应用验法见
+[`auto-verify-matrix.md`](auto-verify-matrix.md)。

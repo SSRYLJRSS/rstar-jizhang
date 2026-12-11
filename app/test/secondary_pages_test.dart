@@ -14,6 +14,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/about_page.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
@@ -260,6 +261,56 @@ void main() {
       expect(find.text('Every 3 days'), findsOneWidget);
       // 空列表有真实动作
       expect(find.widgetWithText(FilledButton, 'Back up now'), findsWidgets);
+    });
+
+    // 回归：备份记录空态里的「立即备份」必须真正接线到创建流程，不能是只
+    // 存在于空态里的死按钮（真机曾出现点击无反应）。
+    testWidgets('备份记录空态的立即备份可打开方式选择并创建', (tester) async {
+      _tallSurface(tester);
+      var created = 0;
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => const BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '',
+              files: <BackupFileDto>[],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 0,
+            ),
+            createBackup: () async {
+              created++;
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final emptyAction = find.descendant(
+        of: find.byType(EmptyState),
+        matching: find.widgetWithText(FilledButton, 'Back up now'),
+      );
+      expect(emptyAction, findsOneWidget);
+      await tester.ensureVisible(emptyAction);
+      await tester.tap(emptyAction);
+      await tester.pumpAndSettle();
+
+      // 先进入「如何保存」选择，而不是直接无反应。
+      expect(find.text('How should this backup be saved?'), findsOneWidget);
+      await tester.tap(find.text('No password'));
+      await tester.pumpAndSettle();
+      expect(find.text('Back up now'), findsWidgets);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Back up now'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(created, 1);
     });
 
     // 回归：旧版本启动时自动备份与 open_db 抢跑，把「数据库未打开」写进

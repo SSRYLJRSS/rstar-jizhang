@@ -23,8 +23,8 @@ if [[ -z "$APK" || ! -f "$APK" ]]; then
   exit 2
 fi
 
-if [[ -n "$TAG" && ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "FAIL: tag 参数必须形如 vX.Y.Z（收到：$TAG）" >&2
+if [[ -n "$TAG" && ! "$TAG" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
+  echo "FAIL: tag 参数必须形如 vX.Y 或 vX.Y.Z（收到：$TAG）" >&2
   exit 1
 fi
 

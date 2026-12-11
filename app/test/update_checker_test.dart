@@ -55,8 +55,9 @@ Map<String, Object?> _releaseJson({
   String assetName = 'rstar-$_tag.apk',
   int? assetSize = 12345,
   String? notes = 'Fixes',
+  String tagName = _tag,
 }) => <String, Object?>{
-  'tag_name': _tag,
+  'tag_name': tagName,
   'body': notes,
   'assets': <Object?>[
     if (assetSize != null)
@@ -120,33 +121,50 @@ void main() {
   );
 
   group('版本解析与比较', () {
-    test('本地 versionName 只接受严格的 X.Y.Z', () {
-      expect(parseVersion('1.2.0'), <int>[1, 2, 0]);
-      expect(parseVersion(' 12.34.56 '), <int>[12, 34, 56]);
+    test('本地 versionName 按点分数字段解析（段数不固定）', () {
+      expect(parseVersion('1.50')!.numbers, <int>[1, 50]);
+      expect(parseVersion(' 12.34.56 ')!.numbers, <int>[12, 34, 56]);
+      expect(parseVersion('1.2.3.4')!.numbers, <int>[1, 2, 3, 4]);
       for (final bad in <String?>[
-        '1.2.0-beta',
-        '1.2',
-        '1',
-        'v1.2.0',
+        'v1.50',
+        '1.2.x',
+        'release-1.2.0',
+        '1..2',
+        '1.2.',
         '',
         null,
-        '1.2.3.4',
       ]) {
         expect(parseVersion(bad), isNull, reason: 'input=$bad');
       }
     });
 
-    test('远端 tag 允许前导 v，其它格式拒绝', () {
-      expect(parseTagVersion('v1.2.0'), <int>[1, 2, 0]);
-      expect(parseTagVersion('1.2.0'), <int>[1, 2, 0]);
-      expect(parseTagVersion('v1.2'), isNull);
-      expect(parseTagVersion('release-1.2.0'), isNull);
+    test('预发布后缀被解析，且低于同数字正式版', () {
+      final beta = parseVersion('1.50-beta')!;
+      expect(beta.numbers, <int>[1, 50]);
+      expect(beta.isPreRelease, isTrue);
+      expect(beta.display, '1.50-beta');
+      expect(compareVersions(beta, parseVersion('1.50')!), lessThan(0));
     });
 
-    test('版本比较按三段数字', () {
-      expect(compareVersions(<int>[1, 2, 0], <int>[1, 1, 9]), greaterThan(0));
-      expect(compareVersions(<int>[1, 1, 0], <int>[1, 2, 0]), lessThan(0));
-      expect(compareVersions(<int>[1, 2, 0], <int>[1, 2, 0]), 0);
+    test('远端 tag 允许前导 v，格式不认识则拒绝', () {
+      expect(parseTagVersion('v1.50')!.numbers, <int>[1, 50]);
+      expect(parseTagVersion('1.50')!.numbers, <int>[1, 50]);
+      expect(parseTagVersion('v1.2.1')!.numbers, <int>[1, 2, 1]);
+      expect(parseTagVersion('v1.50-beta')!.isPreRelease, isTrue);
+      for (final bad in <String?>['release-1.2.0', 'v1.2.x', 'v', '', null]) {
+        expect(parseTagVersion(bad), isNull, reason: 'input=$bad');
+      }
+    });
+
+    test('版本比较按段数字，不是字符串比较', () {
+      int cmp(String a, String b) =>
+          compareVersions(parseVersion(a)!, parseVersion(b)!);
+      expect(cmp('1.50', '1.2.1'), greaterThan(0));
+      expect(cmp('1.10', '1.9'), greaterThan(0));
+      expect(cmp('1.50', '1.50'), 0);
+      expect(cmp('1.50', '1.50.0'), 0);
+      expect(cmp('1.50-beta', '1.50'), lessThan(0));
+      expect(cmp('1.50-alpha', '1.50-beta'), lessThan(0));
     });
   });
 
@@ -157,6 +175,20 @@ void main() {
       );
       expect(tagFromRedirect(_probeUri, expected.toString()), _tag);
       expect(tagFromRedirect(_probeUri, _tagPath), _tag);
+      expect(
+        tagFromRedirect(
+          _probeUri,
+          'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.50',
+        ),
+        'v1.50',
+      );
+      expect(
+        tagFromRedirect(
+          _probeUri,
+          'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.50-beta',
+        ),
+        'v1.50-beta',
+      );
     });
 
     test('非 github host / http / 非 443 端口 / 用户信息一律拒绝', () {
@@ -179,7 +211,7 @@ void main() {
       final findings = <String?>[
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases/latest',
-        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0-beta',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.x',
         'https://github.com/other/repo/releases/tag/$_tag',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0?x=1/../',
@@ -231,7 +263,7 @@ void main() {
       final locations = <String>[
         'https://evil.example.com$_tagPath',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
-        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.0-beta',
+        'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.2.x',
       ];
       for (final location in locations) {
         final transport = _happy(location: location);
@@ -282,7 +314,7 @@ void main() {
       );
     });
 
-    for (final local in <String?>['1.2.0-beta', '1.2', '', null]) {
+    for (final local in <String?>['banana', '1.2.x', '', null]) {
       test('本地版本无法解析（$local）→ 无法确定且不联网', () async {
         final transport = _happy();
         final result = await checkerFor(transport, localVersion: local).check();
@@ -306,6 +338,34 @@ void main() {
       final result = await checkerFor(transport, localVersion: '1.2.0').check();
       expect(result, isA<UpToDate>());
       expect(transport.calls, 1);
+    });
+
+    test('远端版本低于本地 → 已是最新，不提示更新', () async {
+      // 本地 1.50（两段）高于远端 v1.2.1；字符串比较会误判 1.50 < 1.2.1。
+      final transport = _happy(location: _tagPath.replaceFirst(_tag, 'v1.2.1'));
+      final result = await checkerFor(transport, localVersion: '1.50').check();
+      expect(result, isA<UpToDate>());
+      expect(result, isNot(isA<UpdateAvailable>()));
+    });
+
+    test('两段/三段数字按段比较：1.9 → 远端 1.10 提示更新', () async {
+      final transport = _happy(location: _tagPath.replaceFirst(_tag, 'v1.10'));
+      final result = await checkerFor(transport, localVersion: '1.9').check();
+      expect(_available(result).version, '1.10');
+    });
+
+    test('远端 tag 格式不认识 → 无法确定，绝不提示更新', () async {
+      final transport = _happy(
+        location: _tagPath.replaceFirst(_tag, 'nightly'),
+        api: _apiOk(_releaseJson(tagName: 'nightly')),
+      );
+      final result = await checkerFor(transport).check();
+      expect(result, isA<UpdateUnknown>());
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+      expect(result, isNot(isA<UpdateAvailable>()));
     });
 
     test('用户跳过的版本不再提示', () async {

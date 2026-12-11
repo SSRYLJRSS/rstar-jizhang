@@ -257,6 +257,21 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  /// 「立即备份」按钮：本地卡片与备份记录空态共用同一回调与禁用条件。
+  ///
+  /// [compact] 只改尺寸（空态内嵌用），不改行为，避免两处入口各自接线后漂移。
+  Widget _backupNowButton(RstarStrings s, {bool compact = false}) {
+    return FilledButton.tonal(
+      style: compact
+          ? FilledButton.styleFrom(
+              minimumSize: const Size(0, Tokens.touchTarget),
+            )
+          : null,
+      onPressed: _busy ? null : _backupNow,
+      child: Text(s.backupNow),
+    );
+  }
+
   /// 口令输入弹窗；创建时二次确认。
   Future<String?> _askRstarPassword(
     RstarStrings s, {
@@ -735,10 +750,7 @@ class _BackupPageState extends State<BackupPage> {
                   spacing: Tokens.s12,
                   runSpacing: Tokens.s8,
                   children: <Widget>[
-                    FilledButton.tonal(
-                      onPressed: _busy ? null : _backupNow,
-                      child: Text(s.backupNow),
-                    ),
+                    _backupNowButton(s),
                     OutlinedButton(
                       onPressed: _busy ? null : _restoreFromFile,
                       child: Text(s.backupFromFile),
@@ -864,13 +876,7 @@ class _BackupPageState extends State<BackupPage> {
                   size: Tokens.iconEmpty / 2,
                   color: theme.colorScheme.outline,
                 ),
-                action: FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, Tokens.touchTarget),
-                  ),
-                  onPressed: _busy ? null : _backupNow,
-                  child: Text(s.backupNow),
-                ),
+                action: _backupNowButton(s, compact: true),
               ),
             )
           else

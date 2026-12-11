@@ -178,7 +178,7 @@ class UpdateAvailable extends UpdateResult {
     this.url = kReleasePageUrl,
   });
 
-  /// 规范化版本号（`X.Y.Z`，不带 `v`）。
+  /// 规范化版本号（点分数字段，可带预发布后缀，不带 `v`）。
   final String version;
 
   /// 远端 tag 原文（如 `v1.2.0`），只用于校验资产名与展示，不拼 URL。
@@ -224,48 +224,114 @@ enum UpdateUnknownReason {
   versionUnknown,
 }
 
-final RegExp _versionPattern = RegExp(r'^(\d+)\.(\d+)\.(\d+)$');
-final RegExp _tagPattern = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$');
+// 版本号按「点分数字段」解析，段数不固定（`1.50`、`1.2.1`、`1.2.3.4` 都合法）。
+// 后缀是预发布标记（`1.50-beta`）：同一数字版本下它低于正式版。
+final RegExp _versionPattern = RegExp(
+  r'^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?(?:\+[0-9A-Za-z.-]+)?$',
+);
+// 远端 tag 允许前导 `v`；其余规则与本地版本一致。
+final RegExp _tagPattern = RegExp(
+  r'^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?(?:\+[0-9A-Za-z.-]+)?$',
+);
 final RegExp _releasePathPattern = RegExp(
   r'^/SSRYLJRSS/rstar-jizhang/releases/tag/([^/]+)$',
 );
 const Set<int> _redirectStatuses = <int>{301, 302, 303, 307, 308};
 
-/// 解析本地 versionName（严格要求三段数字）。
-List<int>? parseVersion(String? text) {
-  final match = _versionPattern.firstMatch((text ?? '').trim());
-  if (match == null) return null;
-  return <int>[
-    int.parse(match.group(1)!),
-    int.parse(match.group(2)!),
-    int.parse(match.group(3)!),
-  ];
+/// 解析后的版本：点分数字段 + 预发布标识（空 = 正式版）。
+class ParsedVersion {
+  /// 创建版本。
+  const ParsedVersion(this.numbers, [this.preRelease = const <String>[]]);
+
+  /// 数字段（至少一段）。
+  final List<int> numbers;
+
+  /// 预发布标识（按 `.` 切分；空列表表示正式版）。
+  final List<String> preRelease;
+
+  /// 是否为预发布（如 `1.50-beta`）。
+  bool get isPreRelease => preRelease.isNotEmpty;
+
+  /// 规范化数字文本（只含数字段，不带 `v`/后缀）。
+  String get text => numbers.join('.');
+
+  /// 规范化展示文本（数字段 + 预发布后缀，不带 `v`）。
+  String get display => isPreRelease ? '$text-${preRelease.join('.')}' : text;
 }
 
-/// 解析远端 tag（允许前导 `v`）。
-List<int>? parseTagVersion(String? tag) {
-  final match = _tagPattern.firstMatch((tag ?? '').trim());
+ParsedVersion? _parseVersionCore(String? raw, {required bool allowV}) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return null;
+  final match = (allowV ? _tagPattern : _versionPattern).firstMatch(text);
   if (match == null) return null;
-  return <int>[
-    int.parse(match.group(1)!),
-    int.parse(match.group(2)!),
-    int.parse(match.group(3)!),
-  ];
-}
-
-/// 比较两段版本（返回负/零/正）。
-int compareVersions(List<int> a, List<int> b) {
-  for (var i = 0; i < 3; i++) {
-    final diff = a[i] - b[i];
-    if (diff != 0) return diff.sign;
+  final numbers = <int>[];
+  for (final part in match.group(1)!.split('.')) {
+    final value = int.tryParse(part);
+    if (value == null) return null;
+    numbers.add(value);
   }
-  return 0;
+  final suffix = match.group(2);
+  return ParsedVersion(
+    numbers,
+    suffix == null || suffix.isEmpty ? const <String>[] : suffix.split('.'),
+  );
+}
+
+/// 解析本地 versionName（点分数字段，可带预发布后缀；不接受前导 `v`）。
+ParsedVersion? parseVersion(String? text) =>
+    _parseVersionCore(text, allowV: false);
+
+/// 解析远端 tag（允许前导 `v`，其余同 [parseVersion]）。
+ParsedVersion? parseTagVersion(String? tag) =>
+    _parseVersionCore(tag, allowV: true);
+
+/// 按段比较数字版本并处理预发布后缀（返回负/零/正）。
+///
+/// 缺失的段按 0 补齐，因此 `1.50 == 1.50.0` 且 `1.50 > 1.2.1`；
+/// 数字段相同时正式版高于预发布版（`1.50 > 1.50-beta`）。
+int compareVersions(ParsedVersion a, ParsedVersion b) {
+  final count = a.numbers.length > b.numbers.length
+      ? a.numbers.length
+      : b.numbers.length;
+  for (var i = 0; i < count; i++) {
+    final left = i < a.numbers.length ? a.numbers[i] : 0;
+    final right = i < b.numbers.length ? b.numbers[i] : 0;
+    if (left != right) return left < right ? -1 : 1;
+  }
+  return _comparePreRelease(a.preRelease, b.preRelease);
+}
+
+int _comparePreRelease(List<String> a, List<String> b) {
+  if (a.isEmpty && b.isEmpty) return 0;
+  if (a.isEmpty) return 1;
+  if (b.isEmpty) return -1;
+  final count = a.length < b.length ? a.length : b.length;
+  for (var i = 0; i < count; i++) {
+    final left = a[i];
+    final right = b[i];
+    final leftNumber = int.tryParse(left);
+    final rightNumber = int.tryParse(right);
+    if (leftNumber != null && rightNumber != null) {
+      if (leftNumber != rightNumber) {
+        return leftNumber < rightNumber ? -1 : 1;
+      }
+    } else if (leftNumber != null) {
+      return -1;
+    } else if (rightNumber != null) {
+      return 1;
+    } else {
+      final diff = left.compareTo(right);
+      if (diff != 0) return diff.sign;
+    }
+  }
+  return a.length.compareTo(b.length).sign;
 }
 
 /// 从探针重定向中提取可信 tag；任何不符都返回 null。
 ///
 /// 约束：解析后的 URL 必须是 https、host 严格等于 github.com、端口缺省或 443、
-/// 路径完全等于 `/SSRYLJRSS/rstar-jizhang/releases/tag/<vX.Y.Z>`。
+/// 路径完全等于 `/SSRYLJRSS/rstar-jizhang/releases/tag/<tag>`，且 tag 能按
+/// [parseTagVersion] 解析成版本。
 String? tagFromRedirect(Uri requestUri, String? location) {
   final loc = location?.trim() ?? '';
   if (loc.isEmpty || loc.length > kMaxRedirectLocationLength) return null;
@@ -284,7 +350,8 @@ String? tagFromRedirect(Uri requestUri, String? location) {
   final match = _releasePathPattern.firstMatch(resolved.path);
   if (match == null) return null;
   final tag = match.group(1)!;
-  if (_tagPattern.firstMatch(tag) == null) return null;
+  // 只有能解析成版本的 tag 才采信；格式不认识时上游按「无法确定」处理。
+  if (parseTagVersion(tag) == null) return null;
   return tag;
 }
 
@@ -446,7 +513,7 @@ class UpdateChecker {
         await _markFailure(state, nowMs);
         return const UpdateUnknown(UpdateUnknownReason.badResponse);
       }
-      final versionText = remote.join('.');
+      final versionText = remote.display;
       if (compareVersions(remote, local) <= 0 ||
           versionText == state.skippedVersion) {
         // 已是最新（含用户跳过的版本）：清掉旧的新版本缓存，避免下次 304
@@ -575,7 +642,7 @@ class UpdateChecker {
   Future<String> _discoverTagViaApi() => _withApiCandidates<String>((response) {
     final decoded = _decodeRelease(response);
     final tag = decoded['tag_name'];
-    if (tag is! String || _tagPattern.firstMatch(tag) == null) {
+    if (tag is! String || parseTagVersion(tag) == null) {
       throw const UpdateTransportException(UpdateUnknownReason.badResponse);
     }
     return tag;

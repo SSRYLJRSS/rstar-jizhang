@@ -19,7 +19,7 @@ Widget _app(Widget home) => MaterialApp(locale: const Locale('en'), home: home);
 ({String name, int code}) _pubspecVersion() {
   final text = File('pubspec.yaml').readAsStringSync();
   final match = RegExp(
-    r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)',
+    r'^version:\s*([0-9]+(?:\.[0-9]+)+)\+([0-9]+)',
     multiLine: true,
   ).firstMatch(text);
   expect(match, isNotNull, reason: 'pubspec.yaml 必须有 name+build 版本');
