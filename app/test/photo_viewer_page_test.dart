@@ -200,6 +200,11 @@ void main() {
 
     expect(cameraPicked, isFalse);
     expect(find.text('3 / 3'), findsOneWidget);
+    // 追加后大图也要跟到底部计数/选中项，不能停在旧页。
+    final pageController = tester
+        .widget<PageView>(find.byType(PageView))
+        .controller!;
+    expect(pageController.page!.round(), 2);
     expect(source.saves, hasLength(1));
     expect(source.saves.single.detailId, 7);
     expect(

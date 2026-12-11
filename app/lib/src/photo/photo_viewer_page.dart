@@ -71,7 +71,7 @@ class PhotoViewerPage extends StatefulWidget {
 
 /// 查看页状态。
 class _PhotoViewerPageState extends State<PhotoViewerPage> {
-  late final PageController _controller;
+  late PageController _controller;
   late final PhotoViewerDataSource _source;
   late List<String> _photos;
   late int _index;
@@ -185,6 +185,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                     children: <Widget>[
                       Expanded(
                         child: PageView.builder(
+                          key: ObjectKey(_controller),
                           controller: _controller,
                           itemCount: _photos.length,
                           onPageChanged: (value) =>
@@ -397,7 +398,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       final next = List<String>.of(_photos)..add(picked);
       final target = next.length - 1;
       if (await _commit(next, nextIndex: target) && mounted) {
-        _jumpToIndex();
+        _replacePageController();
       }
     } catch (e) {
       _toast(errorText(e));
@@ -501,22 +502,26 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
 
   void _jumpToIndex() {
     if (!mounted) return;
-    // 列表长度刚变化时 PageView 可能还没用新 itemCount 布局；此时目标页越界
-    // 会被夹取并触发 onPageChanged 改写下标，所以等布局就绪后再跳。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_controller.hasClients) return;
-      final viewport = _controller.position.viewportDimension;
-      if (viewport <= 0) return;
-      final pages =
-          (_controller.position.maxScrollExtent / viewport).round() + 1;
-      if (_index >= pages) {
-        _jumpToIndex();
-        return;
-      }
       if (_controller.page?.round() != _index) {
         _controller.jumpToPage(_index);
       }
     });
+  }
+
+  /// 追加后换一个新控制器，让 PageView 直接以目标页为初始位置。
+  ///
+  /// 列表变长时旧滚动位置的高度不会随 itemCount 立即扩大，`jumpToPage`
+  /// 会被旧范围夹住；换控制器可绕开这段过期布局。旧控制器等新树挂载后
+  /// 再释放。
+  void _replacePageController() {
+    final old = _controller;
+    final next = PageController(
+      initialPage: _clampIndex(_index, _photos.length),
+    );
+    setState(() => _controller = next);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
   void _toast(String message) {
