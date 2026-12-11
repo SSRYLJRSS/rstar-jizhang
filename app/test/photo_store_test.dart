@@ -1,8 +1,22 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 
+Future<Directory> _supportWithCurrent(String gen) async {
+  final support = await Directory.systemTemp.createTemp('rstar-photo-test-');
+  final root = Directory('${support.path}/$photoRootName');
+  await root.create(recursive: true);
+  await File('${root.path}/CURRENT').writeAsString(gen);
+  return support;
+}
+
 void main() {
+  setUp(resetPhotoPathCacheForTest);
+  tearDown(resetPhotoPathCacheForTest);
+
   test('img_json 编解码往返（含引号/反斜杠）', () {
     const paths = <String>[
       'rstar-photos/book_1/a.jpg',
@@ -65,5 +79,105 @@ void main() {
     final rect = centerCropRect(400, 200, double.nan);
     expect(rect.width, 200);
     expect(rect.height, 200);
+  });
+
+  test('refreshPhotoPathCache：无 CURRENT 时置空、不抛错、不建代', () async {
+    final support = await Directory.systemTemp.createTemp('rstar-photo-test-');
+    addTearDown(() => support.delete(recursive: true));
+
+    await refreshPhotoPathCache(supportDir: support);
+
+    expect(photoAbsolutePathSync('book_1/a.jpg'), isNull);
+    expect(
+      Directory('${support.path}/$photoRootName').existsSync(),
+      isFalse,
+      reason: '刷新只读 CURRENT，不应凭空创建照片目录',
+    );
+  });
+
+  test('refreshPhotoPathCache：读 CURRENT，代变化 bump、同代不重复 bump', () async {
+    final support = await _supportWithCurrent('gen-1');
+    addTearDown(() => support.delete(recursive: true));
+    final current = File('${support.path}/$photoRootName/CURRENT');
+    final base = photoPathRevision.value;
+
+    await refreshPhotoPathCache(supportDir: support);
+    expect(photoPathRevision.value, base + 1);
+
+    await refreshPhotoPathCache(supportDir: support);
+    expect(photoPathRevision.value, base + 1, reason: '同代不重复 bump');
+
+    await current.writeAsString('gen-2');
+    await refreshPhotoPathCache(supportDir: support);
+    expect(photoPathRevision.value, base + 2, reason: '切代必须 bump');
+    expect(
+      photoAbsolutePathSync('book_1/a.jpg'),
+      '${support.path}/$photoRootName/gen-2/photos/book_1/a.jpg',
+    );
+  });
+
+  test('同步解析：未预热/相对键/前缀/绝对路径', () async {
+    expect(photoAbsolutePathSync('book_1/a.jpg'), isNull, reason: '未预热返回 null');
+    expect(
+      photoAbsolutePathSync('/abs/x.jpg'),
+      '/abs/x.jpg',
+      reason: '绝对路径无需缓存，原样返回',
+    );
+    expect(photoAbsolutePathSync('   '), isNull);
+
+    final support = await _supportWithCurrent('gen-7');
+    addTearDown(() => support.delete(recursive: true));
+    await refreshPhotoPathCache(supportDir: support);
+
+    final genDir = '${support.path}/$photoRootName/gen-7';
+    expect(photoAbsolutePathSync('book_1/a.jpg'), '$genDir/photos/book_1/a.jpg');
+    expect(
+      photoAbsolutePathSync('$photoRootName/book_1/a.jpg'),
+      '$genDir/photos/book_1/a.jpg',
+      reason: '历史相对键带 rstar-photos/ 前缀时要剥掉',
+    );
+    expect(photoAbsolutePathSync('/abs/x.jpg'), '/abs/x.jpg');
+  });
+
+  testWidgets('已挂载组件在 revision bump 后重建为新代路径', (tester) async {
+    // testWidgets 默认在 fake async 区运行，真实文件 IO 必须放进 runAsync。
+    final support = (await tester.runAsync(
+      () => _supportWithCurrent('gen-1'),
+    ))!;
+    final current = File('${support.path}/$photoRootName/CURRENT');
+    await tester.runAsync(() => refreshPhotoPathCache(supportDir: support));
+
+    var builds = 0;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: ValueListenableBuilder<int>(
+          valueListenable: photoPathRevision,
+          builder: (context, revision, child) {
+            builds++;
+            return Text(
+              photoAbsolutePathSync('book_1/a.jpg') ?? 'none',
+              textDirection: TextDirection.ltr,
+            );
+          },
+        ),
+      ),
+    );
+    final first = '${support.path}/$photoRootName/gen-1/photos/book_1/a.jpg';
+    expect(find.text(first), findsOneWidget);
+    final buildsBefore = builds;
+
+    await tester.runAsync(() async {
+      await current.writeAsString('gen-2');
+      await refreshPhotoPathCache(supportDir: support);
+    });
+    await tester.pump();
+
+    final second = '${support.path}/$photoRootName/gen-2/photos/book_1/a.jpg';
+    expect(find.text(second), findsOneWidget);
+    expect(find.text(first), findsNothing);
+    expect(builds, greaterThan(buildsBefore), reason: '版本通知应触发重建');
+
+    await tester.runAsync(() => support.delete(recursive: true));
   });
 }

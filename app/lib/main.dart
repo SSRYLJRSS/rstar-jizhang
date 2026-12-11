@@ -41,6 +41,7 @@ import 'src/pages/reimburse_page.dart';
 import 'src/pages/report_custom_page.dart';
 import 'src/pages/search_page.dart';
 import 'src/pages/settings_page.dart';
+import 'src/photo_store.dart';
 import 'src/platform/channel.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/shell/app_shell.dart';
@@ -51,6 +52,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 初始化 FRB（加载 librstar_bridge.so，stem 由 codegen 生成）
   await RustLib.init();
+  // 预热照片路径缓存：缩略图首帧即可同步解析；失败不阻塞启动。
+  await refreshPhotoPathCacheFromPlatform();
   runApp(const RstarApp());
   // 自动检查更新：首帧后延迟触发、全进程一次，结果只进 ValueNotifier（不弹框）。
   UpdateFlow.instance.scheduleAutoCheck();

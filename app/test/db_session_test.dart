@@ -4,8 +4,11 @@
 // Rust 侧各自 open+migrate，后到者报 "table books already exists"。
 // 修复：合并**进行中**的打开请求；完成后清空缓存，保证切换账本后仍能读到新账本。
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/db.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 AppInfo _info(int bookId) => AppInfo(
@@ -21,6 +24,7 @@ void main() {
 
   setUp(() {
     resetInflightForTest();
+    resetPhotoPathCacheForTest();
     previousDirectory = replaceDirectoryProviderForTest(
       () async => '/tmp/synthetic',
     );
@@ -80,5 +84,35 @@ void main() {
 
     expect(calls, 2);
     expect(retried.bookId, 7);
+  });
+
+  test('ensureDb 打开后刷新照片路径缓存', () async {
+    final support = await Directory.systemTemp.createTemp('rstar-db-test-');
+    final root = Directory('${support.path}/$photoRootName');
+    await root.create(recursive: true);
+    await File('${root.path}/CURRENT').writeAsString('gen-9');
+
+    final prev = replaceDirectoryProviderForTest(() async => support.path);
+    try {
+      previousOpener = replaceOpenerForTest((dir) async => _info(1));
+      await ensureDb();
+
+      expect(
+        photoAbsolutePathSync('book_1/a.jpg'),
+        '${root.path}/gen-9/photos/book_1/a.jpg',
+      );
+    } finally {
+      replaceDirectoryProviderForTest(prev);
+      await support.delete(recursive: true);
+      resetPhotoPathCacheForTest();
+    }
+  });
+
+  test('临时目录无 CURRENT 时 ensureDb 不因缓存刷新失败', () async {
+    previousOpener = replaceOpenerForTest((dir) async => _info(1));
+    final info = await ensureDb();
+
+    expect(info.bookId, 1);
+    expect(photoAbsolutePathSync('book_1/a.jpg'), isNull);
   });
 }

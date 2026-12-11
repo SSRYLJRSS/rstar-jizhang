@@ -9,8 +9,11 @@
 // 完成后立即清除缓存，保证 `switchBook` 之后再次调用仍能读到新的当前账本。
 library;
 
+import 'dart:io';
+
 import 'package:path_provider/path_provider.dart';
 
+import 'photo_store.dart';
 import 'rust/api.dart';
 
 /// 进行中的打开请求（仅用于合并并发首开，不缓存已完成结果）。
@@ -45,7 +48,11 @@ Future<AppInfo> ensureDb() {
 
 Future<AppInfo> _openOnce() async {
   final dir = await _directoryProvider();
-  return _opener(dir);
+  final info = await _opener(dir);
+  // 库打开后刷新照片代缓存：`.rstar` 恢复切代后，下一次 ensureDb 就能对齐；
+  // 刷新自身吞掉 IO 失败，不影响账本打开。
+  await refreshPhotoPathCache(supportDir: Directory(dir));
+  return info;
 }
 
 /// 测试用：替换目录实现并返回原实现。

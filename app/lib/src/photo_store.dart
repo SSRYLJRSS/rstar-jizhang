@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -15,6 +16,82 @@ import 'package:path_provider/path_provider.dart';
 const String photoRootName = 'rstar-photos';
 
 bool _migratedLegacy = false;
+
+/// 当前代绝对目录与代名；null = 尚未预热或没有可用的 `CURRENT`。
+///
+/// 这里缓存 `CURRENT` 的结果，避免每张缩略图都走一次平台目录调用；刷新点
+/// 统一在打开账本（`ensureDb`）、`.rstar` 恢复成功与新建照片代处。
+String? _generationDir;
+String? _generationName;
+
+/// 照片代版本：代目录变化时 +1。已挂载的缩略图/查看器监听它重建绝对路径，
+/// 不依赖页面 reload（恢复后常驻页不会重载）。
+final ValueNotifier<int> photoPathRevision = ValueNotifier<int>(0);
+
+/// 读取 [supportDir]/rstar-photos/CURRENT 并刷新缓存（不创建任何目录）。
+///
+/// 无 CURRENT 或内容非法时缓存置空；读写异常保持上一次缓存且不抛出，
+/// 照片路径解析失败不应阻塞账本打开。
+Future<void> refreshPhotoPathCache({required Directory supportDir}) async {
+  try {
+    final root = '${supportDir.path}/$photoRootName';
+    final current = File('$root/CURRENT');
+    if (!await current.exists()) {
+      _applyGeneration(null, null);
+      return;
+    }
+    final gen = (await current.readAsString()).trim();
+    if (!_validGenerationName(gen)) {
+      _applyGeneration(null, null);
+      return;
+    }
+    _applyGeneration('$root/$gen', gen);
+  } catch (_) {
+    // 保持上一次缓存；下次刷新再对齐。
+  }
+}
+
+/// 用平台 support 目录刷新缓存（`.rstar` 恢复成功后的显式兜底）。
+Future<void> refreshPhotoPathCacheFromPlatform() async {
+  try {
+    final support = await getApplicationSupportDirectory();
+    await refreshPhotoPathCache(supportDir: support);
+  } catch (_) {
+    // 平台目录不可用时保持现有缓存。
+  }
+}
+
+/// 同步解析相对键为绝对路径；未预热或空键返回 null（中性占位，不显示破图）。
+///
+/// 绝对路径原样返回，`rstar-photos/` 前缀会被剥掉，与 [absolutePhotoPath]
+/// 的兼容口径一致（历史库可能存两种形状）。
+String? photoAbsolutePathSync(String relative) {
+  final raw = relative.trim();
+  if (raw.isEmpty) return null;
+  if (raw.startsWith('/')) return raw;
+  var key = raw;
+  if (key.startsWith('$photoRootName/')) {
+    key = key.substring(photoRootName.length + 1);
+  }
+  final dir = _generationDir;
+  if (dir == null) return null;
+  return '$dir/photos/$key';
+}
+
+/// 测试用：清空缓存与版本，避免用例之间互相影响。
+@visibleForTesting
+void resetPhotoPathCacheForTest() {
+  _generationDir = null;
+  _generationName = null;
+  photoPathRevision.value = 0;
+}
+
+void _applyGeneration(String? dir, String? name) {
+  final changed = name != _generationName;
+  _generationDir = dir;
+  _generationName = name;
+  if (changed) photoPathRevision.value += 1;
+}
 
 Future<Directory> _photoRoot() async {
   final support = await getApplicationSupportDirectory();
@@ -38,6 +115,8 @@ Future<Directory> currentPhotoGeneration() async {
   }
   final dir = Directory('${root.path}/$gen');
   await Directory('${dir.path}/photos').create(recursive: true);
+  // 新建/读取到代时同步缓存；代变化会 bump 版本，已挂载页面据此换路径。
+  _applyGeneration(dir.path, gen);
   if (!_migratedLegacy) {
     _migratedLegacy = true;
     await _migrateLegacyPhotos(root, dir);

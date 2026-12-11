@@ -710,6 +710,9 @@ abstract class RstarStrings {
   /// 明细行行尾图片角标「N 张图片」。
   String photoBadge(int count);
 
+  /// 图片数据条数校验不通过时的只读提示。
+  String get photoDataBroken;
+
   /// 报销状态标签（0无/1待报销/2已报销；越界按未标记兜底）。
   String bxStateName(int state) => switch (state) {
     1 => bxPending,
@@ -3382,6 +3385,8 @@ class RstarStringsZh extends RstarStrings {
   String searchResultSummary(int count) => '共 $count 笔';
   @override
   String photoBadge(int count) => '$count 张图片';
+  @override
+  String get photoDataBroken => '该账单图片数据异常，暂不支持调整';
 
   // ---- 账本 / 分类管理（WP-21b） ----
   @override
@@ -5707,6 +5712,9 @@ class RstarStringsEn extends RstarStrings {
   String searchResultSummary(int count) => '$count entries';
   @override
   String photoBadge(int count) => '$count photos';
+  @override
+  String get photoDataBroken =>
+      'This bill\'s photo data is invalid; photo changes are unavailable';
 
   // ---- 账本 / 分类管理（WP-21b） ----
   @override

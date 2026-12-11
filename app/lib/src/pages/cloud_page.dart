@@ -26,6 +26,7 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
 
@@ -363,6 +364,9 @@ class _CloudPageState extends State<CloudPage> {
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         ticket = '';
+        // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
+        // 这里再显式刷新一次，保证缓存指向新代。
+        await refreshPhotoPathCacheFromPlatform();
       } else {
         await restoreBackup(
           dirs: <String>[dir],
