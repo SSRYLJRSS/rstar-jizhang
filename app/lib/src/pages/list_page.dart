@@ -1788,6 +1788,8 @@ class _ListPageState extends State<ListPage> {
         ),
       ),
     );
+    // 查看器可增删排序，返回后刷新缩略图与张数。
+    if (mounted) await _reload();
   }
 
   /// 分组内行排序（时间倒序 / 金额从大到小；同值按 id 倒序，翻页/重绘稳定）。

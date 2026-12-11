@@ -516,6 +516,8 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
     );
+    // 查看器可增删排序，返回后重搜以刷新缩略图与张数。
+    if (mounted) await _search();
   }
 
   /// 明细的标签名（未知 id 丢弃；`tagIds` 元素是 BigInt，转 int 后查表）。

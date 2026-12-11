@@ -657,6 +657,8 @@ class HomePageState extends State<HomePage> {
         ),
       ),
     );
+    // 查看器可增删排序，返回后刷新缩略图与张数。
+    if (mounted) await reload();
   }
 
   // ==========================================================================
