@@ -620,6 +620,90 @@ fn photo_count_of(img_json: Option<&str>) -> i64 {
     quotes / 2
 }
 
+/// 只更新一笔明细的图片引用（`details.img_json`）。
+///
+/// 组合账单的图片挂组根（首片）；传任一分片 id 都写到组根。
+/// 返回受影响行数：成功 1；目标已软删/回收站/组根不可写 0。
+pub fn set_detail_photos(detail_id: i64, photos_json: String) -> Result<i64, BridgeError> {
+    with_conn(|conn| set_detail_photos_on(conn, detail_id, photos_json))
+}
+
+/// 连接级 [`set_detail_photos`]。
+///
+/// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；单条 `UPDATE`
+/// 自身原子，且全局连接已串行化，无需额外事务。只读保护按明细自己的账本判，
+/// 因为搜索页可跨账本查询，当前账本未必是明细所属账本。
+fn set_detail_photos_on(
+    conn: &Connection,
+    detail_id: i64,
+    photos_json: String,
+) -> Result<i64, StorageError> {
+    if detail_id <= 0 {
+        return Err(StorageError::Invalid("明细 id 非法".into()));
+    }
+
+    // 一次查询拿齐：所在账本、删除位、组根 id（组合账单的首片）。
+    let (book_id, deleted, target_id) = conn
+        .query_row(
+            "SELECT book_id, deleted, COALESCE(combo_group_id, id)
+             FROM details WHERE id = ?1",
+            [detail_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => StorageError::NotFound(detail_id, "details"),
+            other => StorageError::Db(other),
+        })?;
+
+    // 回收站行不写、不复活；返回 0 让 UI 提示「账单已删除」。
+    if deleted != 0 {
+        return Ok(0);
+    }
+    ensure_rmb_ledger(conn, book_id)?;
+
+    let stored = normalize_photos_json(&photos_json)?;
+    let n = conn.execute(
+        "UPDATE details SET img_json = ?1
+         WHERE id = ?2 AND book_id = ?3 AND deleted = 0",
+        rusqlite::params![stored, target_id, book_id],
+    )?;
+    Ok(i64::try_from(n).unwrap_or(0))
+}
+
+/// 规范化写入口收到的 `photos_json`：空串/空数组 → `None`（落 NULL），
+/// 越界或形状非法 → [`StorageError::Invalid`]。
+///
+/// 写入方只有 `photo_store.encodePhotoPaths`（固定 `{"s":[...]}` 形状）；
+/// 这里做形状守卫避免坏串落库，沿用 [`photo_count_of`] 的轻量扫描而不引入
+/// JSON 依赖。不校验路径存在性/归属，历史数据允许绝对路径与 `rstar-photos/` 前缀。
+fn normalize_photos_json(raw: &str) -> Result<Option<String>, StorageError> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.len() > 20_000 {
+        // 与 save_detail_full 的字节上限同口径。
+        return Err(StorageError::Invalid("图片路径过多".into()));
+    }
+    if !text.starts_with("{\"s\":[") || !text.ends_with("]}") {
+        return Err(StorageError::Invalid("图片数据格式非法".into()));
+    }
+    if photo_count_of(Some(text)) <= 0 {
+        // 合法空数组 = 清空图片；其余解析不出条目的串视为坏数据。
+        if text == "{\"s\":[]}" {
+            return Ok(None);
+        }
+        return Err(StorageError::Invalid("图片数据格式非法".into()));
+    }
+    Ok(Some(text.to_string()))
+}
+
 /// 分 → 元文案（固定两位小数）：`12345` → `"123.45"`。
 ///
 /// 整数字符串拼接（ADR-8：展示层无浮点）。
@@ -17204,5 +17288,239 @@ mod tests {
         let copied = TemplateRepo::new(&conn).list_by_book(target).unwrap();
         assert_eq!(copied.len(), 1);
         assert_eq!(copied[0].name, "早餐");
+    }
+
+    // ---- P1：账单图片窄接口 set_detail_photos ----
+
+    /// 账户余额缓存（分）。
+    fn balance_of(conn: &Connection, account_id: i64) -> i64 {
+        conn.query_row(
+            "SELECT balance_cents FROM accounts WHERE id = ?1",
+            [account_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn set_detail_photos_only_touches_img_json() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 12_345, 1_795_860_000_000);
+        let before = DetailRepo::new(&conn).get(id).unwrap();
+        let balance_before = balance_of(&conn, acc);
+
+        let n = set_detail_photos_on(&conn, id, r#"{"s":["b/2.jpg","b/1.jpg"]}"#.into()).unwrap();
+        assert_eq!(n, 1);
+
+        let after = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(
+            after.img_json.as_deref(),
+            Some(r#"{"s":["b/2.jpg","b/1.jpg"]}"#),
+            "顺序按写入原样保留"
+        );
+        // 除 img_json 外整行不变（金额/币种/分类/账户/时间/备注/last_update_ms）。
+        let mut expected = before.clone();
+        expected.img_json = after.img_json.clone();
+        assert_eq!(after, expected, "只允许 img_json 变化");
+        assert_eq!(balance_of(&conn, acc), balance_before, "余额不变");
+    }
+
+    #[test]
+    fn set_detail_photos_foreign_and_imported_rows_untouched() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 1_000, 1_795_860_000_000);
+        // 造一行「导入的外币明细」：原币金额/汇率与基准币金额故意不自洽；
+        // P1 不重算，专门证明 P0 的分币/汇率改写风险已消失。
+        conn.execute(
+            "UPDATE details
+             SET from_src = 4, currency_id = 3, currency_amount_cents = 999,
+                 currency_rate_x1000 = 732
+             WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        let before = DetailRepo::new(&conn).get(id).unwrap();
+        let balance_before = balance_of(&conn, acc);
+
+        let n = set_detail_photos_on(&conn, id, r#"{"s":["rstar-photos/import-1.jpg"]}"#.into())
+            .unwrap();
+        assert_eq!(n, 1);
+
+        let after = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(after.amount_cents, before.amount_cents);
+        assert_eq!(after.currency_id, before.currency_id);
+        assert_eq!(after.currency_amount_cents, before.currency_amount_cents);
+        assert_eq!(after.currency_rate_x1000, before.currency_rate_x1000);
+        assert_eq!(after.from_src, 4);
+        assert_eq!(after.last_update_ms, before.last_update_ms);
+        assert_eq!(balance_of(&conn, acc), balance_before, "余额不变");
+        assert_eq!(
+            after.img_json.as_deref(),
+            Some(r#"{"s":["rstar-photos/import-1.jpg"]}"#)
+        );
+    }
+
+    #[test]
+    fn set_detail_photos_combo_writes_root_only() {
+        let conn = seeded();
+        let a = cash_account(&conn);
+        let b = insert_account_on(&conn, DEFAULT_BOOK_ID, "B".into(), 1, 0, 0, true).unwrap();
+        let now = 1_795_860_000_000;
+        let ids = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: 0,
+                total_cents: 1_000,
+                occurred_at_ms: now,
+                now_ms: now,
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                parts: vec![
+                    ComboPartInput {
+                        account_id: a,
+                        amount_cents: 400,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: b,
+                        amount_cents: 600,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let root = ids[0];
+        let part = ids[1];
+        let root_before = DetailRepo::new(&conn).get(root).unwrap();
+        let part_before = DetailRepo::new(&conn).get(part).unwrap();
+        assert_eq!(root_before.combo_group_id, Some(root), "首片即组根");
+
+        // 传非首片 id：图片落组根，其余分片不动。
+        let n = set_detail_photos_on(&conn, part, r#"{"s":["b/combo.jpg"]}"#.into()).unwrap();
+        assert_eq!(n, 1);
+
+        let root_after = DetailRepo::new(&conn).get(root).unwrap();
+        let part_after = DetailRepo::new(&conn).get(part).unwrap();
+        assert_eq!(
+            root_after.img_json.as_deref(),
+            Some(r#"{"s":["b/combo.jpg"]}"#)
+        );
+        assert!(part_after.img_json.is_none(), "非首片不写图");
+        assert_eq!(root_after.amount_cents, root_before.amount_cents);
+        assert_eq!(root_after.last_update_ms, root_before.last_update_ms);
+        assert_eq!(part_after.amount_cents, part_before.amount_cents);
+        assert_eq!(part_after.last_update_ms, part_before.last_update_ms);
+    }
+
+    #[test]
+    fn set_detail_photos_rejects_recycled_row() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 500, 1_795_860_000_000);
+        let img_before = DetailRepo::new(&conn).get(id).unwrap().img_json;
+        DetailRepo::new(&conn).soft_delete(id).unwrap();
+
+        let n = set_detail_photos_on(&conn, id, r#"{"s":["b/x.jpg"]}"#.into()).unwrap();
+        assert_eq!(n, 0, "回收站行不写、返回 0");
+
+        let row = DetailRepo::new(&conn).get(id).unwrap();
+        assert!(row.deleted, "不得复活");
+        assert_eq!(row.img_json, img_before);
+    }
+
+    #[test]
+    fn set_detail_photos_missing_id() {
+        let conn = seeded();
+        let res = set_detail_photos_on(&conn, 9_999_999, r#"{"s":["b/x.jpg"]}"#.into());
+        match res {
+            Err(StorageError::NotFound(id, table)) => {
+                assert_eq!(id, 9_999_999);
+                assert_eq!(table, "details");
+            }
+            other => panic!("期望 NotFound，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_detail_photos_clear_and_idempotent() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 700, 1_795_860_000_000);
+        let last_before = DetailRepo::new(&conn).get(id).unwrap().last_update_ms;
+
+        let n1 = set_detail_photos_on(&conn, id, r#"{"s":["b/a.jpg"]}"#.into()).unwrap();
+        let n2 = set_detail_photos_on(&conn, id, r#"{"s":["b/a.jpg"]}"#.into()).unwrap();
+        assert_eq!((n1, n2), (1, 1), "同一串连调两次都命中");
+        assert_eq!(
+            DetailRepo::new(&conn).get(id).unwrap().last_update_ms,
+            last_before,
+            "改图不刷新 last_update_ms"
+        );
+
+        let n3 = set_detail_photos_on(&conn, id, String::new()).unwrap();
+        assert_eq!(n3, 1);
+        let row = DetailRepo::new(&conn).get(id).unwrap();
+        assert!(row.img_json.is_none(), "空串清空图片 = 落 NULL");
+        assert_eq!(row.last_update_ms, last_before);
+    }
+
+    #[test]
+    fn set_detail_photos_validates_input() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 800, 1_795_860_000_000);
+
+        // 超过 20,000 字节（前缀 7 + 正文 + 后缀 3）。
+        let oversized = format!(r#"{{"s":["{}"]}}"#, "a".repeat(20_001));
+        assert!(oversized.len() > 20_000);
+        assert!(matches!(
+            set_detail_photos_on(&conn, id, oversized),
+            Err(StorageError::Invalid(_))
+        ));
+
+        for bad in ["not json", r#"{"s":["a""#, r#"{"s":[]}x"#] {
+            assert!(
+                matches!(
+                    set_detail_photos_on(&conn, id, bad.to_string()),
+                    Err(StorageError::Invalid(_))
+                ),
+                "应拒绝非法串: {bad}"
+            );
+        }
+
+        // 合法空数组 = 清空，落 NULL。
+        let n = set_detail_photos_on(&conn, id, r#"{"s":[]}"#.into()).unwrap();
+        assert_eq!(n, 1);
+        assert!(DetailRepo::new(&conn).get(id).unwrap().img_json.is_none());
+    }
+
+    #[test]
+    fn set_detail_photos_non_rmb_book() {
+        let (conn, acc, gid, cid) = expense_fixture();
+        let id = add_expense(&conn, acc, gid, cid, 900, 1_795_860_000_000);
+        let img_before = DetailRepo::new(&conn).get(id).unwrap().img_json;
+        // 账本币种改成非人民币（外键要求币种行存在）。
+        conn.execute(
+            "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort)
+             VALUES (1, 'USD', '美元', 7000, 1, 0, 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE books SET currency_id = 1 WHERE id = ?1",
+            [DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+
+        let res = set_detail_photos_on(&conn, id, r#"{"s":["b/a.jpg"]}"#.into());
+        assert!(
+            matches!(res, Err(StorageError::Invalid(_))),
+            "非人民币账本应被只读保护拒绝"
+        );
+        assert_eq!(
+            DetailRepo::new(&conn).get(id).unwrap().img_json,
+            img_before,
+            "拒绝时行不变"
+        );
     }
 }
