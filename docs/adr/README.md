@@ -64,7 +64,7 @@
 | [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
 | [0065](ADR-0065-jni-auto-result-codes.md) | JNI 自动记账返回结果码（未识别/入账/草稿/判重/禁用/转账跳过） | 接受 |
 | [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准 |
-| [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1 已实施，批次 2 实施中） |
+| [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1–3 已实施，真机/真账号验收待授权） |
 
 ## 新增 ADR 的最小格式
 

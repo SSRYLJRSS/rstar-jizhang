@@ -264,6 +264,97 @@ where
     )
 }
 
+/// 配对恢复（云端账本 + meta/manifest + 照片）的提交结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerRestoreOutcome {
+    /// 常规整组恢复结果（安全副本、照片代、是否替换）。
+    pub restore: RestoreOutcome,
+    /// 暂存库引用但暂存照片目录缺失的键（提交前如实报告，不静默缺图）。
+    pub missing_photo_keys: Vec<String>,
+}
+
+/// 提交配对恢复：`staging` 内必须是 `db.sqlite` 与 `photos/<key>`。
+///
+/// 复用 `.rstar` 的提交内核（安全副本、持久日志、原子换库、照片代切换）。
+/// `allow_missing=false` 时，库引用了暂存中不存在的照片直接拒绝；`true` 时
+/// 照常提交，并在结果里返回缺失键供调用方明确展示。
+#[allow(clippy::too_many_arguments)]
+pub fn commit_ledger_restore<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    photo_root: &Path,
+    safety_dir: &Path,
+    staging: &Path,
+    now_ms: i64,
+    allow_missing: bool,
+    reopen: F,
+) -> Result<LedgerRestoreOutcome, StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    let staged_db = staging.join("db.sqlite");
+    if !staged_db.is_file() {
+        return Err(StorageError::Invalid("配对恢复缺少暂存库 db.sqlite".into()));
+    }
+    backup::validate_snapshot(&staged_db)?;
+    let missing_photo_keys = {
+        let conn = Connection::open_with_flags(&staged_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let refs = crate::photo_sync::referenced_keys(&conn)?;
+        drop(conn);
+        let photos_dir = staging.join("photos");
+        refs.keys()
+            .filter(|key| !photos_dir.join(key).is_file())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    if !allow_missing && !missing_photo_keys.is_empty() {
+        let preview = missing_photo_keys
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(StorageError::Invalid(format!(
+            "缺少 {} 张照片，未提交：{preview}{}",
+            missing_photo_keys.len(),
+            if missing_photo_keys.len() > 5 {
+                "…"
+            } else {
+                ""
+            }
+        )));
+    }
+    let db_digest = file_digest(&staged_db)?;
+    let target_digest = match slot.as_ref() {
+        Some(conn) => Some(target_fingerprint(conn)?),
+        None if db_path.exists() => {
+            let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            Some(target_fingerprint(&conn)?)
+        }
+        None => None,
+    };
+    let ticket = new_ticket_id("paired-ledger", &db_digest, now_ms);
+    {
+        let mut map = tickets();
+        map.get_or_insert_with(HashMap::new).insert(
+            ticket.clone(),
+            TicketEntry {
+                staging: staging.to_path_buf(),
+                db_digest,
+                target_digest,
+                expires_ms: now_ms + TICKET_TTL_MS,
+            },
+        );
+    }
+    let restore = commit_restore(
+        slot, db_path, photo_root, safety_dir, &ticket, now_ms, reopen,
+    )?;
+    Ok(LedgerRestoreOutcome {
+        restore,
+        missing_photo_keys,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FailPoint {
     AfterPrepare,
@@ -1547,5 +1638,107 @@ mod tests {
             .unwrap();
         assert_eq!(book, 9, "已提交 → 保留新库");
         assert!(!db.parent().unwrap().join(JOURNAL_FILE).exists());
+    }
+
+    #[test]
+    fn commit_ledger_restore_swaps_db_and_photo_generation() {
+        let dir = TempDir::new("pair-ok");
+        let (db, photos, safety, mut slot) = setup_a(dir.path());
+        let staging = dir.path().join("pair-stage");
+        fs::create_dir_all(staging.join("photos/book_1")).unwrap();
+        let staged_db = staging.join("db.sqlite");
+        make_db(&staged_db, 2, 5000, 0);
+        {
+            let conn = Connection::open(&staged_db).unwrap();
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[\"book_1/a.jpg\"]}' WHERE id = 200",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        fs::write(staging.join("photos/book_1/a.jpg"), b"paired-photo").unwrap();
+
+        let outcome = commit_ledger_restore(
+            &mut slot,
+            &db,
+            &photos,
+            &safety,
+            &staging,
+            1_700_000_600_000,
+            false,
+            reopen,
+        )
+        .unwrap();
+
+        assert!(outcome.missing_photo_keys.is_empty());
+        let generation = outcome.restore.photos_generation.clone().unwrap();
+        assert!(photos
+            .join(&generation)
+            .join("photos/book_1/a.jpg")
+            .is_file());
+        assert_eq!(
+            read_current(&photos).unwrap().as_deref(),
+            Some(generation.as_str())
+        );
+        let conn = slot.as_ref().unwrap();
+        let amount: i64 = conn
+            .query_row("SELECT amount_cents FROM details WHERE id = 200", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(amount, 5000, "活库已换成配对恢复的账本");
+        assert!(!staging.exists(), "提交后暂存目录应被清理");
+    }
+
+    #[test]
+    fn commit_ledger_restore_reports_missing_photos_instead_of_silent_loss() {
+        let dir = TempDir::new("pair-missing");
+        let (db, photos, safety, mut slot) = setup_a(dir.path());
+        let staging = dir.path().join("pair-stage");
+        fs::create_dir_all(staging.join("photos")).unwrap();
+        let staged_db = staging.join("db.sqlite");
+        make_db(&staged_db, 2, 7000, 0);
+        {
+            let conn = Connection::open(&staged_db).unwrap();
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[\"book_1/miss.jpg\"]}' WHERE id = 200",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+
+        let err = commit_ledger_restore(
+            &mut slot,
+            &db,
+            &photos,
+            &safety,
+            &staging,
+            1_700_000_700_000,
+            false,
+            reopen,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("缺少 1 张照片"),
+            "缺图必须明确拒绝：{err}"
+        );
+
+        // 用户确认后允许缺图提交，但结果必须如实列出缺失键。
+        let outcome = commit_ledger_restore(
+            &mut slot,
+            &db,
+            &photos,
+            &safety,
+            &staging,
+            1_700_000_700_001,
+            true,
+            reopen,
+        )
+        .unwrap();
+        assert_eq!(outcome.missing_photo_keys, vec!["book_1/miss.jpg"]);
     }
 }
