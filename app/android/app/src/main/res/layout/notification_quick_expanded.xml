@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ADR-0066：保活通知展开态。在折叠态单行标题下多一行用途说明，高度按系统多行
      通知自然增长；文字显式颜色、根布局宽度由 ServiceKeepAlive 与折叠态统一处理。
-     加号同折叠态：40×40dp 热区、内缩出 30×30dp 可见块。 -->
+     左侧同样不加内边距（内容区本身已有），文字起点与系统通知对齐；加号同折叠态：
+     40×40dp 热区、内缩出 30×30dp 可见块。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:minHeight="64dp"
     android:orientation="vertical"
-    android:paddingStart="16dp"
+    android:paddingStart="0dp"
     android:paddingEnd="16dp"
     android:paddingTop="4dp"
     android:paddingBottom="4dp">

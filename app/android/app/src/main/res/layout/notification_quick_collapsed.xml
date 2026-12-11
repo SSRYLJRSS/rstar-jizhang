@@ -5,14 +5,16 @@
      RemoteViews 解析主题属性时取到发灰的禁用色；sp 随系统字体缩放，start/end 与
      水平 LinearLayout 自动处理 RTL。MIUI 以 AT_MOST 测量自定义 RemoteViews，
      match_parent 会退化成 wrap 并被居中；宽度由 ServiceKeepAlive 对根布局强制
-     设定（API 31+）。加号可见块 30×30dp，视图 40×40dp 作为透明外扩点击热区。 -->
+     设定（API 31+）。内容区本身已有左内边距，左侧不再重复加，否则文字比系统
+     通知右移；右侧保留 16dp 让加号贴边。加号可见块 30×30dp，视图 40×40dp 作为
+     透明外扩点击热区。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
     android:layout_height="48dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:paddingStart="16dp"
+    android:paddingStart="0dp"
     android:paddingEnd="16dp"
     android:paddingTop="4dp"
     android:paddingBottom="4dp">
