@@ -1,83 +1,118 @@
-# R星记账（Rstar）
+<div align="center">
 
-Flutter + Rust + SQLite 的本地记账应用。界面用 Flutter，业务与存储用 Rust（通过
-flutter_rust_bridge 暴露），数据落在本机 SQLite；不依赖云服务即可完成记账、预算、
-周期、账户、报表与备份恢复。
+<img src="docs/assets/icon.png" alt="R星记账" width="132"/>
 
-> 最新 release：[v1.1.0](https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/v1.1.0)。APK 为自签名、非应用商店分发；源码与构建脚本都在本仓库。
+# R星记账 · Rstar
+
+**本地优先的 Android 记账应用** —— 数据只在自己手机里，不注册账号、不依赖云端。
+Flutter 界面 + Rust 内核 + SQLite，自动记账、账单图片、导入与备份恢复全部离线可用。
+
+[![Release](https://img.shields.io/github/v/release/SSRYLJRSS/rstar-jizhang?style=flat-square)](https://github.com/SSRYLJRSS/rstar-jizhang/releases)
+[![Platform](https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#下载与安装)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![Stack](https://img.shields.io/badge/Flutter%20%2B%20Rust-SQLite-02569B?style=flat-square&logo=flutter&logoColor=white)](#技术架构)
+
+[下载](#下载与安装) · [功能](#功能) · [界面](#界面) · [权限](#首次需要手动开启的权限) · [隐私](#数据与隐私) · [构建](#从源码构建)
+
+</div>
+
+---
+
+## 功能
+
+- **快速记账**：数字键盘两下记一笔；常驻通知栏的「＋」可在任意界面弹出记账面板。
+- **自动记账**：读支付页与支付通知，按规则生成账单，可逐条确认与回滚（需自行授权无障碍与通知使用权）。
+- **账本与账户**：多账本、多账户、账户间转账、借贷与应收应付、周期账单、预算与标签。
+- **账单图片**：一笔账可挂多张图，列表直接出缩略图；点开是大图查看器，支持左右切换、底部缩略条、拖动排序、分享、删除与继续添加。
+- **报表**：按月/年统计，分类排行、收入支出趋势与结余。
+- **从小星导入**：直接读小星记账导出的 `.xls` 数据表与图片压缩包，账本、明细、金额、图片一次映射；导入前预检、导入后可整批撤销。
+- **备份与恢复**：本地 `.rstar` 包（可设口令加密）一键备份与恢复；可选自动上传阿里云盘，照片按账本目录增量上传，删除同步、可配对恢复。
+- **版本更新**：内置更新检查，直连 GitHub 失败自动走镜像降级；只在你点「去下载」时才打开 Release 页。
+- **深色模式**、中英文界面；无广告、无统计上报、无账号体系。
+
+## 界面
+
+<div align="center">
+  <img src="docs/assets/screenshot-home.jpg" width="24%" alt="首页与账单列表"/>
+  <img src="docs/assets/screenshot-accounts.jpg" width="24%" alt="账户"/>
+  <img src="docs/assets/screenshot-report.jpg" width="24%" alt="报表"/>
+  <img src="docs/assets/screenshot-viewer.jpg" width="24%" alt="图片查看器"/>
+</div>
+
+<div align="center">
+  <sub><b>首页</b>：本月收支与最近记录，有图的账目直接出缩略图　·　<b>账户</b>：余额与账户分布　·　<b>报表</b>：分类构成与趋势　·　<b>图片查看器</b>：多图滑动、底部缩略条、长按拖动排序</sub>
+</div>
 
 ## 下载与安装
 
-- 从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载 `rstar-v1.1.0.apk`。
-- 支持 `arm64-v8a` 与 `x86_64`，minSdk 24（Android 7.0+），16 KB 页对齐。
-- 签名证书 SHA-256：`720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e`（自签名，非 CA 证书），与 v1.0.2 为同一证书；可直接覆盖升级，不丢账本，无需卸载。
-- 校验下载：`sha256sum rstar-v1.1.0.apk`，应为 `9b09122ecb6457491c84af8439f037ca6d97c717cbbd9a1e541023c5da7ab645`。
-- **升级前先导出备份。** 本版数据库 schema 由 7 升到 9，升级迁移不可逆；装过 v1.1.0 后再退回 v1.0.2 会打不开数据库。备份与恢复步骤见应用内「备份」页。
+从 [Releases](https://github.com/SSRYLJRSS/rstar-jizhang/releases) 下载最新的 `rstar-v*.apk`。
 
-## v1.1.0 需要手动授予的权限
+- 支持 `arm64-v8a` 与 `x86_64`，最低 Android 7.0（API 24），16 KB 页对齐。
+- 自签名分发，不上应用商店。签名证书 SHA-256：`720719034eb5de1aac177171ca9ea897a3881e5aea8adcdb5cd597a2cf55777e`；同一证书的版本可**直接覆盖升级，不丢账本，无需卸载**。
+- 校验下载文件：`sha256sum rstar-v*.apk`，与 Release 说明里的值一致即可。
+- **升级前建议先导出备份**：跨大版本升级会迁移数据库，迁移不可逆，降级可能打不开库。
 
-自动记账依赖系统授权，首次使用请逐项开启（应用内「自动记账」页有跳转入口）：
+## 首次需要手动开启的权限
 
-| 权限 | 开启位置 | 不授权时的影响 |
+自动记账依赖系统授权，首次使用请在应用内「自动记账」页按提示逐项开启：
+
+| 权限 | 开启位置 | 不授权的影响 |
 |---|---|---|
-| 无障碍服务 | 系统设置 → 无障碍 → 已下载的应用 → R星记账 | 读不到支付页面，自动记账不可用，仅剩通知兜底 |
+| 无障碍服务 | 系统设置 → 无障碍 → 已下载的应用 → R星记账 | 读不到支付页面，自动记账不可用，只剩通知兜底 |
 | 通知使用权 | 系统设置 → 通知使用权（通知访问）→ 勾选 R星记账 | 通知兜底失效，只在支付通知里出现、支付页又没识别到的账单会漏记 |
-| 通知权限（Android 13+） | 系统弹窗或 应用信息 → 通知 | 常驻通知与「已记账」提示不可见；前台服务仍在，但更易被系统回收，自动记账可能中断 |
+| 通知权限（Android 13+） | 系统弹窗或 应用信息 → 通知 | 常驻通知与「已记账」提示不可见，前台服务更易被系统回收 |
 
-- `FOREGROUND_SERVICE_SPECIAL_USE` 是普通权限，随安装自动授予，无需在设置里单独勾选；它用于把无障碍服务提升为前台服务，并在通知栏显示常驻通知（Android 13+ 还需允许通知才看得见）。
-- 以上授权都不是手动记账的前提：不授权时手动记账、账户、预算、报表、导入导出、备份恢复照常可用。
+`FOREGROUND_SERVICE_SPECIAL_USE` 是普通权限，随安装自动授予，用于把无障碍服务提升为前台服务并显示常驻通知。
 
-## 结构
+以上授权都不是手动记账的前提：不授权时记账、账户、预算、报表、导入导出、备份恢复照常可用。
+
+## 数据与隐私
+
+- 账本、照片、配置全部存放在应用私有目录（SQLite + 照片目录），**不上传任何服务器**，也没有账号体系。
+- 云备份写进你自己的阿里云盘：需要你自行登录授权。自动上传的是未加密数据库快照，照片按内容增量单独上传；云端文件以明文（仅压缩）形式存在，请自行评估。
+- 在应用里删除照片会**同步删除云端**对应文件，删除前二次确认；批量删除（≥10 张或 ≥20%）会再确认一次。
+- 仓库与测试只使用合成数据，不含真实账单、原库或附件。
+- 应用内不含统计、埋点与广告 SDK。
+
+## 技术架构
 
 ```
-crates/
-  rstar-core/       金额、时间、领域常量
-  rstar-storage/    SQLite schema/迁移、仓储、CSV/XLSX/图片导出、备份包
-  rstar-bridge/     FRB 桥接 API（Dart 自动生成绑定）
-  rstar-autoparse/  支付账单解析规则（可选）
-app/                Flutter 应用（页面、设计系统、平台通道）
-docs/               ADR、页面规格、迁移记录与验收报告
-vendor/             本仓库锁定的 vendored crate 源码
+Flutter（界面 / 状态 / 平台通道）
+        │  flutter_rust_bridge（生成绑定）
+Rust（金额与时间为 i64，业务规则、SQLite 仓储、导入、备份、云同步）
+        │
+   SQLite（本地库） + 照片目录（按代发布，写入后原子切换）
 ```
 
-## 本地构建
+| 目录 | 作用 |
+|---|---|
+| `crates/rstar-core` | 金额、时间、领域常量与纯函数 |
+| `crates/rstar-storage` | schema 与迁移、仓储、导入、备份包、照片同步 |
+| `crates/rstar-bridge` | FRB 桥接 API（Dart 侧自动生成绑定） |
+| `crates/rstar-autoparse` | 支付账单解析规则 |
+| `app/` | Flutter 应用（页面、设计系统、平台通道） |
+| `docs/` | ADR、页面规格、迁移记录与验收报告 |
 
-前置：Rust（workspace 的 `rust-version`）、Flutter、Android SDK/NDK。
+约定：金额一律 `i64` 分、时间一律 `i64` UTC 毫秒；日/月边界由 Flutter 算好区间传入，Rust 只按显式区间聚合。
+
+## 从源码构建
+
+前置：Flutter 3.50+、Rust 1.98.1（见 `rust-toolchain.toml`）、Android SDK 与 NDK。
 
 ```bash
-# Rust 门禁
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-
-# Flutter 门禁
-cd app
-flutter pub get
-flutter analyze
-flutter test
-
-# 生成桥接（仅改 bridge DTO/函数后）
-cd ..
+# 1) 生成桥接代码（仅改 bridge DTO/函数后需要）
 flutter_rust_bridge_codegen generate
 
-# Android 双 ABI（arm64-v8a / x86_64）
+# 2) 编译双 ABI 原生库并放入 Flutter 工程
 cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release
-# 将 target/<abi>/release/librstar_bridge.so 复制到
-# app/android/app/src/main/jniLibs/<abi>/
+cp target/aarch64-linux-android/release/librstar_bridge.so app/android/app/src/main/jniLibs/arm64-v8a/
+cp target/x86_64-linux-android/release/librstar_bridge.so  app/android/app/src/main/jniLibs/x86_64/
 
-# 本地可安装包（自签名 debug）
-cd app
-flutter build apk --debug
-
-# 正式包（签名与版本参数见 android/local.properties，缺参数会明确失败）
-flutter build apk --release --target-platform android-arm64,android-x64
+# 3) 打包（签名与版本参数见 android/local.properties，缺参数会明确失败）
+cd app && flutter build apk --release --target-platform android-arm64,android-x64
 ```
 
-发布用的构建、验签与上传步骤见 [`docs/maintenance/release.md`](docs/maintenance/release.md)，真机自测清单见
-[`docs/maintenance/release-checklist.md`](docs/maintenance/release-checklist.md)。
-
-阿里云盘为可选的云备份能力，应用凭据随 APK 内置，终端用户无需申请。构建前在
-`app/android/local.properties`（不提交）写入：
+`app/android/local.properties`（不入库）需要包含签名与阿里云盘内置凭据：
 
 ```properties
 alipan.client.id=<开放平台 client_id>
@@ -85,16 +120,22 @@ alipan.client.secret=<开放平台 client_secret>
 alipan.auth.scheme=ypauth<client_id>
 ```
 
-Gradle 会把两项写成 `resValue`，运行时经平台通道读取；CI 也可改用
-`--dart-define=ALIPAN_CLIENT_ID=... --dart-define=ALIPAN_CLIENT_SECRET=...`
-注入（优先级高于 resValue）。两项都为空时，云盘页会明确提示未配置。
+本地门禁：`bash scripts/gate.sh`（fmt / clippy / 单测 / 用例下限 / Dart format / analyze / flutter test / 原生产物一致性 / 文档链接）。
+改 Rust 后必须重新执行 ②③，否则 APK 里仍是旧 `.so`。
 
-## 数据与隐私
+发版前对照 [发布清单](docs/maintenance/release-checklist.md)，构建与装机坑见 [踩坑记录](docs/maintenance/pitfalls.md)，发布步骤见 [发布流程](docs/maintenance/release.md)。
 
-- 账本、照片、备份都保存在设备本地；照片以相对路径存储。
-- 仓库与测试只使用合成数据，不包含真实账单、原始截图、原库或附件。
-- 备份包可选口令加密；请妥善保管口令，遗失无法恢复。
+## 文档
+
+- [AGENTS.md](AGENTS.md)：仓库硬约束（改桥接、schema、备份格式前必读）
+- [docs/adr](docs/adr)：架构决策记录
+- [docs/core-port-v2](docs/core-port-v2)：移植规格与功能对照
+- [docs/maintenance](docs/maintenance)：构建、装机、发版与踩坑
+
+## 反馈
+
+问题与建议请提 [Issue](https://github.com/SSRYLJRSS/rstar-jizhang/issues)，附上机型、Android 版本与复现步骤会更快定位。涉及账目数据的问题请先自行导出备份再排查。
 
 ## 许可
 
-代码以 MIT 许可发布，见 [LICENSE](LICENSE)；第三方组件见 [NOTICE](NOTICE)。
+代码以 [MIT](LICENSE) 许可发布；第三方组件声明见 [NOTICE](NOTICE)。
