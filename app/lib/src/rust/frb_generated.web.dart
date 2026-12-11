@@ -257,6 +257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InstallmentPlanInput dco_decode_installment_plan_input(dynamic raw);
 
   @protected
+  LedgerMetaDto dco_decode_ledger_meta_dto(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -337,6 +340,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemberShareDto> dco_decode_list_member_share_dto(dynamic raw);
 
   @protected
+  List<PhotoRefDto> dco_decode_list_photo_ref_dto(dynamic raw);
+
+  @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
@@ -401,6 +407,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
+  PhotoRefDto dco_decode_photo_ref_dto(dynamic raw);
+
+  @protected
+  PhotoScanDto dco_decode_photo_scan_dto(dynamic raw);
 
   @protected
   PhotoZipDto dco_decode_photo_zip_dto(dynamic raw);
@@ -759,6 +771,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LedgerMetaDto sse_decode_ledger_meta_dto(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -869,6 +884,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhotoRefDto> sse_decode_list_photo_ref_dto(SseDeserializer deserializer);
+
+  @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -947,6 +965,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
+  PhotoRefDto sse_decode_photo_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  PhotoScanDto sse_decode_photo_scan_dto(SseDeserializer deserializer);
 
   @protected
   PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer);
@@ -1402,6 +1426,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_ledger_meta_dto(LedgerMetaDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -1552,6 +1579,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_photo_ref_dto(
+    List<PhotoRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_i_64_strict(
     Int64List self,
     SseSerializer serializer,
@@ -1667,6 +1700,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Int64List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_photo_ref_dto(PhotoRefDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_photo_scan_dto(PhotoScanDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer);

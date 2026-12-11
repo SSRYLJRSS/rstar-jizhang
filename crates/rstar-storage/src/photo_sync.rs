@@ -1,0 +1,866 @@
+//! 云盘照片增量备份（批次 1）：键解析/规范化、引用统计、快照扫描、meta 生成、
+//! db-epoch 与显式删除操作日志。
+//!
+//! 删除只来自用户明确操作（解绑图片、回收站彻底删除、未来删除本地照片文件），
+//! 由桥接层在事务提交后调用 [`append_delete_ops`] 追加到 `delete-ops.jsonl`。
+//!
+//! **禁止**在本模块或任何调用方用「扫描差异」生成墓碑：恢复旧账本、索引丢失、
+//! 换机后，本地文件与索引天然不一致；若按差异推断删除，会把云端仍被其他账本或
+//! 旧账本引用的照片批量误删。扫描只负责引用计数、缺失与提示，删除必须能追溯到
+//! 一次显式操作。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
+
+use crate::StorageError;
+
+/// 同步状态目录名（位于应用 support 目录，与 `ledger.db` 同级）。
+pub const PHOTO_SYNC_DIR: &str = "rstar-photo-sync";
+/// db-epoch 文件名。
+pub const DB_EPOCH_FILE: &str = "db-epoch.json";
+/// 显式删除操作日志文件名。
+pub const DELETE_OPS_FILE: &str = "delete-ops.jsonl";
+/// 历史 `img_json` 里可能带的光照片根前缀。
+pub const PHOTO_ROOT_PREFIX: &str = "rstar-photos/";
+/// 单个照片键的最大字符数（与云端路径限制留余量）。
+const MAX_KEY_CHARS: usize = 256;
+/// 照片代文件名。
+const CURRENT_FILE: &str = "CURRENT";
+
+/// 同进程内 op_id 的单调序号（避免同一毫秒内相同键生成重复 id）。
+static OP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 显式删除来源。新增来源必须同步 ADR-0068 与 Dart 侧白名单。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteSource {
+    /// 从账单解绑图片（`img_json` 中移除）。
+    Unbind,
+    /// 回收站彻底删除明细。
+    Purge,
+    /// 删除本地照片文件（未来入口）。
+    FileDelete,
+}
+
+impl DeleteSource {
+    /// 日志中的稳定字面量。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeleteSource::Unbind => "unbind",
+            DeleteSource::Purge => "purge",
+            DeleteSource::FileDelete => "file_delete",
+        }
+    }
+}
+
+/// 一条待追加的显式删除操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteOp {
+    /// 规范化后的照片键（`book_1/x.jpg`）。
+    pub key: String,
+    /// 删除前的哈希（未知 = None；批次 1 不计算旧哈希）。
+    pub sha256: Option<String>,
+    /// 删除发生的毫秒 UTC。
+    pub deleted_ms: i64,
+    /// 操作来源。
+    pub source: DeleteSource,
+    /// 关联明细 id（0 = 非明细入口）。
+    pub detail_id: i64,
+}
+
+/// 一张被账本引用的照片。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoRef {
+    /// 规范化键（`book_<id>/<name>`）。
+    pub key: String,
+    /// 引用次数（含 `deleted=1` 的行）。
+    pub ref_count: i64,
+    /// 当前代下的预期绝对路径；无 `CURRENT` 时为空串。
+    pub path: String,
+    /// 文件 SHA-256；缺失时为空串。
+    pub sha256: String,
+    /// 文件字节数；缺失时 0。
+    pub size: i64,
+    /// 文件修改时间（毫秒 UTC）；缺失时 0。
+    pub mtime_ms: i64,
+    /// 本地文件是否缺失。
+    pub missing: bool,
+}
+
+/// 一次快照扫描结果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PhotoScan {
+    /// 按键排序的照片列表。
+    pub photos: Vec<PhotoRef>,
+    /// 历史绝对路径（不参与上传/删除，仅供诊断）。
+    pub legacy_absolute: Vec<String>,
+    /// 只对排序后的 key 集合求的 SHA-256。
+    pub key_set_sha256: String,
+    /// 当前照片代名；无 `CURRENT`/非法时为空串。
+    pub generation: String,
+}
+
+/// 由快照生成的账本 meta。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerMeta {
+    /// meta 文件路径。
+    pub path: PathBuf,
+    /// 快照文件名。
+    pub ledger_name: String,
+    /// 快照文件 SHA-256。
+    pub ledger_sha256: String,
+    /// meta 生成时间（毫秒 UTC）。
+    pub created_ms: i64,
+    /// 快照 schema 版本。
+    pub schema_version: i64,
+    /// 未删明细笔数。
+    pub detail_count: i64,
+    /// 未删明细金额合计（分）。
+    pub amount_sum_cents: i64,
+    /// 快照对应的照片 manifest 版本。
+    pub photo_manifest_version: i64,
+    /// 只对排序键集合求的哈希。
+    pub photo_key_set_sha256: String,
+    /// 被引用的不同照片数。
+    pub photo_count: i64,
+    /// 快照引用但本地缺失的键。
+    pub missing_photo_keys: Vec<String>,
+}
+
+/// 读到的 db-epoch（Dart 同步侧使用同一文件）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DbEpoch {
+    /// 单调递增的换库代数。
+    pub epoch: i64,
+    /// 该代写入时间（毫秒 UTC）。
+    pub at_ms: i64,
+}
+
+/// 键规范化结果。
+#[derive(Debug, PartialEq, Eq)]
+enum Normalized {
+    /// 可上传/可删除的相对键。
+    Key(String),
+    /// 历史绝对路径：只记录，不参与同步。
+    Legacy(String),
+    /// 非法或空键：丢弃。
+    Invalid,
+}
+
+/// 解析 `img_json`（`{"s":["path", ...]}`）中的原始路径串。
+///
+/// 与 `api::photo_count_of` 同语义：从第一个 `[` 起做转义/深度扫描，字符串里的
+/// `]` 不会截断；只反转义 `\"` 与 `\\`，其余反斜杠序列原样保留。跳过空串。
+pub fn parse_photo_refs(img_json: Option<&str>) -> Vec<String> {
+    let Some(text) = img_json else {
+        return Vec::new();
+    };
+    let Some(start) = text.find('[') else {
+        return Vec::new();
+    };
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for &b in bytes.iter().skip(start) {
+        if in_string {
+            if escaped {
+                match b {
+                    b'"' | b'\\' => current.push(b),
+                    _ => {
+                        current.push(b'\\');
+                        current.push(b);
+                    }
+                }
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+                if !current.is_empty() {
+                    out.push(String::from_utf8_lossy(&current).into_owned());
+                }
+                current.clear();
+            } else {
+                current.push(b);
+            }
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_string = true;
+                current.clear();
+            }
+            b']' => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 规范化一个原始引用：剥 `rstar-photos/` 前缀，拒绝绝对路径、`..`、反斜杠、
+/// 控制字符、空段与超长键；绝对路径单独作为 legacy 记录。
+fn normalize_ref(raw: &str) -> Normalized {
+    if raw.is_empty() {
+        return Normalized::Invalid;
+    }
+    // Unix 绝对路径与 Windows 盘符路径都只做 legacy 记录。
+    if raw.starts_with('/') || (raw.len() >= 2 && raw.as_bytes()[1] == b':') {
+        return Normalized::Legacy(raw.to_string());
+    }
+    let key = raw.strip_prefix(PHOTO_ROOT_PREFIX).unwrap_or(raw);
+    if key.is_empty() || key.chars().count() > MAX_KEY_CHARS {
+        return Normalized::Invalid;
+    }
+    if key.contains('\\') || key.chars().any(char::is_control) {
+        return Normalized::Invalid;
+    }
+    if key.starts_with('/') || key.ends_with('/') {
+        return Normalized::Invalid;
+    }
+    for segment in key.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Normalized::Invalid;
+        }
+    }
+    Normalized::Key(key.to_string())
+}
+
+/// 把一个 `img_json` 解析成规范化键集合（去重；不含 legacy/非法项）。
+pub fn keys_in_img_json(img_json: Option<&str>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for raw in parse_photo_refs(img_json) {
+        if let Normalized::Key(key) = normalize_ref(&raw) {
+            out.insert(key);
+        }
+    }
+    out
+}
+
+/// 全表（含 `deleted=1`）照片引用计数。
+///
+/// 软删/回收站行保留 `img_json`，必须计入引用：照片只有在明细被彻底删除后
+/// 才允许从云端移除。
+pub fn referenced_keys(conn: &Connection) -> Result<BTreeMap<String, i64>, StorageError> {
+    let (refs, _legacy) = collect_refs(conn)?;
+    Ok(refs)
+}
+
+fn collect_refs(
+    conn: &Connection,
+) -> Result<(BTreeMap<String, i64>, BTreeSet<String>), StorageError> {
+    let mut stmt = conn.prepare("SELECT img_json FROM details WHERE img_json IS NOT NULL")?;
+    let mut rows = stmt.query([])?;
+    let mut refs: BTreeMap<String, i64> = BTreeMap::new();
+    let mut legacy: BTreeSet<String> = BTreeSet::new();
+    while let Some(row) = rows.next()? {
+        let text: String = row.get(0)?;
+        for raw in parse_photo_refs(Some(&text)) {
+            match normalize_ref(&raw) {
+                Normalized::Key(key) => {
+                    *refs.entry(key).or_insert(0) += 1;
+                }
+                Normalized::Legacy(path) => {
+                    legacy.insert(path);
+                }
+                Normalized::Invalid => {}
+            }
+        }
+    }
+    Ok((refs, legacy))
+}
+
+/// 当前照片代名（`CURRENT` 内容）；缺失或含路径分隔符时返回 None。
+fn current_generation(photo_root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(photo_root.join(CURRENT_FILE)).ok()?;
+    let generation = text.trim();
+    if generation.is_empty()
+        || generation.len() > 128
+        || generation == "."
+        || generation == ".."
+        || generation.contains('/')
+        || generation.contains('\\')
+        || !generation
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return None;
+    }
+    Some(generation.to_string())
+}
+
+/// 流式计算文件 SHA-256（小写十六进制）。
+pub(crate) fn hash_file(path: &Path) -> Result<String, StorageError> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn file_meta(path: &Path) -> (i64, i64) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return (0, 0);
+    };
+    let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    (size, mtime)
+}
+
+/// 只对排序后的键集合求哈希（键之间用 `\n` 分隔，不掺每键内容哈希）。
+///
+/// 内部先排序，调用方无需保证顺序；集合相同则摘要稳定。
+fn key_set_sha256<'a>(keys: impl Iterator<Item = &'a str>) -> String {
+    let mut sorted: Vec<&str> = keys.collect();
+    sorted.sort_unstable();
+    let mut hasher = Sha256::new();
+    for key in sorted {
+        hasher.update(key.as_bytes());
+        hasher.update(b"\n");
+    }
+    hex(&hasher.finalize())
+}
+
+/// 扫描已打开的库：引用键、引用计数、本地哈希/大小/时间与照片代。
+///
+/// 只读：不迁移、不写库；`photo_root` 是 `<app support>/rstar-photos`。
+pub fn scan_photo_refs(conn: &Connection, photo_root: &Path) -> Result<PhotoScan, StorageError> {
+    let (refs, legacy) = collect_refs(conn)?;
+    let generation = current_generation(photo_root).unwrap_or_default();
+    let photos_dir = if generation.is_empty() {
+        None
+    } else {
+        Some(photo_root.join(&generation).join("photos"))
+    };
+    let mut photos = Vec::with_capacity(refs.len());
+    for (key, ref_count) in refs {
+        let expected = photos_dir.as_ref().map(|dir| dir.join(&key));
+        let path_text = expected
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (sha256, size, mtime_ms, missing) = match expected.as_ref().filter(|p| p.is_file()) {
+            Some(path) => {
+                let (size, mtime_ms) = file_meta(path);
+                (hash_file(path)?, size, mtime_ms, false)
+            }
+            None => (String::new(), 0, 0, true),
+        };
+        photos.push(PhotoRef {
+            key,
+            ref_count,
+            path: path_text,
+            sha256,
+            size,
+            mtime_ms,
+            missing,
+        });
+    }
+    let key_set = key_set_sha256(photos.iter().map(|p| p.key.as_str()));
+    Ok(PhotoScan {
+        photos,
+        legacy_absolute: legacy.into_iter().collect(),
+        key_set_sha256: key_set,
+        generation,
+    })
+}
+
+/// 扫描一个快照文件（只读打开）；不迁移、不修改。
+pub fn scan_snapshot(db_path: &Path, photo_root: &Path) -> Result<PhotoScan, StorageError> {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    scan_photo_refs(&conn, photo_root)
+}
+
+/// 从**刚生成的快照**生成 `meta/<base>.meta.json`。
+///
+/// 绝不对活库调用：快照生成后仍可能继续记账，live 库的引用键与上传中的
+/// 快照不一致。`manifest_version` 由同步侧传入（批次 1 尚无 manifest 时为 0）。
+pub fn create_ledger_meta(
+    db_path: &Path,
+    photo_root: &Path,
+    manifest_version: i64,
+) -> Result<LedgerMeta, StorageError> {
+    if !db_path.is_file() {
+        return Err(StorageError::Invalid("快照文件不存在".into()));
+    }
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let schema_version = i64::from(crate::migrate::current_version(&conn)?);
+    let (detail_count, amount_sum_cents): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details WHERE deleted = 0",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let scan = scan_photo_refs(&conn, photo_root)?;
+    drop(conn);
+    let ledger_sha256 = hash_file(db_path)?;
+    let ledger_name = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let missing_photo_keys: Vec<String> = scan
+        .photos
+        .iter()
+        .filter(|p| p.missing)
+        .map(|p| p.key.clone())
+        .collect();
+    let created_ms = wall_clock_ms();
+    let meta_dir = db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("meta");
+    let stem = db_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "ledger".to_string());
+    let path = meta_dir.join(format!("{stem}.meta.json"));
+    let meta = LedgerMeta {
+        path: path.clone(),
+        ledger_name,
+        ledger_sha256,
+        created_ms,
+        schema_version,
+        detail_count,
+        amount_sum_cents,
+        photo_manifest_version: manifest_version,
+        photo_key_set_sha256: scan.key_set_sha256.clone(),
+        photo_count: i64::try_from(scan.photos.len()).unwrap_or(i64::MAX),
+        missing_photo_keys,
+    };
+    write_atomic(&path, meta.to_json().as_bytes())?;
+    Ok(meta)
+}
+
+impl LedgerMeta {
+    /// 序列化为 `rstar-ledger-meta/v1` JSON（字段名与 Dart/云端约定一致）。
+    fn to_json(&self) -> String {
+        let missing = self
+            .missing_photo_keys
+            .iter()
+            .map(|k| format!("\"{}\"", json_escape(k)))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"format\":\"rstar-ledger-meta/v1\",\"ledger_name\":\"{}\",\
+             \"ledger_sha256\":\"{}\",\"created_ms\":{},\"schema_version\":{},\
+             \"detail_count\":{},\"amount_sum_cents\":{},\
+             \"photo_manifest_version\":{},\"photo_key_set_sha256\":\"{}\",\
+             \"photo_count\":{},\"missing_photo_keys\":[{}]}}",
+            json_escape(&self.ledger_name),
+            json_escape(&self.ledger_sha256),
+            self.created_ms,
+            self.schema_version,
+            self.detail_count,
+            self.amount_sum_cents,
+            self.photo_manifest_version,
+            json_escape(&self.photo_key_set_sha256),
+            self.photo_count,
+            missing,
+        )
+    }
+}
+
+/// 同步状态目录（`<db parent>/rstar-photo-sync`）。
+pub fn sync_dir_for_db(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(PHOTO_SYNC_DIR)
+}
+
+/// 读取 db-epoch；文件不存在或不可解析返回 None。
+pub fn read_db_epoch(db_path: &Path) -> Result<Option<DbEpoch>, StorageError> {
+    let path = sync_dir_for_db(db_path).join(DB_EPOCH_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let Some(epoch) = json_i64(&text, "epoch") else {
+        return Ok(None);
+    };
+    let at_ms = json_i64(&text, "at_ms").unwrap_or(0);
+    Ok(Some(DbEpoch { epoch, at_ms }))
+}
+
+/// 换库/导入成功后自增 db-epoch（临时文件 + `sync_all` + rename）。
+///
+/// `reason` 只接受调用方常量：`db_restore` / `rstar_restore` / `import` /
+/// `startup_recovery`。
+pub fn bump_db_epoch(db_path: &Path, reason: &str, now_ms: i64) -> Result<i64, StorageError> {
+    let current = read_db_epoch(db_path)?.map(|e| e.epoch).unwrap_or(0);
+    let next = current.saturating_add(1);
+    let path = sync_dir_for_db(db_path).join(DB_EPOCH_FILE);
+    let text = format!(
+        "{{\"epoch\":{next},\"at_ms\":{now_ms},\"reason\":\"{}\"}}",
+        json_escape(reason)
+    );
+    write_atomic(&path, text.as_bytes())?;
+    Ok(next)
+}
+
+/// 追加显式删除操作（一行一个 JSON）。返回写入条数。
+///
+/// 调用方必须已在事务提交后调用；本函数只追加，不改账本、不生成扫描差异。
+pub fn append_delete_ops(db_path: &Path, ops: &[DeleteOp]) -> Result<usize, StorageError> {
+    if ops.is_empty() {
+        return Ok(0);
+    }
+    let dir = sync_dir_for_db(db_path);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(DELETE_OPS_FILE);
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    for op in ops {
+        let op_id = new_op_id(op);
+        let sha256 = match op.sha256.as_deref() {
+            Some(value) => format!("\"{}\"", json_escape(value)),
+            None => "null".to_string(),
+        };
+        let line = format!(
+            "{{\"op_id\":\"{}\",\"key\":\"{}\",\"sha256\":{},\"deleted_ms\":{},\
+             \"source\":\"{}\",\"detail_id\":{}}}\n",
+            json_escape(&op_id),
+            json_escape(&op.key),
+            sha256,
+            op.deleted_ms,
+            op.source.as_str(),
+            op.detail_id,
+        );
+        file.write_all(line.as_bytes())?;
+    }
+    file.flush()?;
+    file.sync_all()?;
+    Ok(ops.len())
+}
+
+fn new_op_id(op: &DeleteOp) -> String {
+    let seq = OP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = Sha256::new();
+    hasher.update(op.source.as_str().as_bytes());
+    hasher.update(b"|");
+    hasher.update(op.detail_id.to_le_bytes());
+    hasher.update(b"|");
+    hasher.update(op.deleted_ms.to_le_bytes());
+    hasher.update(b"|");
+    hasher.update(op.key.as_bytes());
+    hasher.update(b"|");
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.update(b"|");
+    hasher.update(seq.to_le_bytes());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    hasher.update(nanos.to_le_bytes());
+    hex(&hasher.finalize())
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// 原子写：同目录临时文件 + `sync_all` + rename（Windows 上 rename 覆盖已存在文件）。
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StorageError> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "photo-sync".to_string());
+    let seq = OP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(".{name}.{}-{nanos}-{seq}.tmp", std::process::id()));
+    {
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// 小写十六进制。
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// JSON 字符串转义（键已校验无控制字符；这里仍防御式处理）。
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 从本应用自己生成的扁平 JSON 里取一个整数字段（不引入 JSON 依赖）。
+fn json_i64(text: &str, key: &str) -> Option<i64> {
+    let needle = format!("\"{key}\"");
+    let start = text.find(&needle)?;
+    let rest = text.get(start + needle.len()..)?;
+    let colon = rest.find(':')?;
+    let after = rest.get(colon + 1..)?.trim_start();
+    let digits: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "rstar-photo-sync-{tag}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn parses_keys_with_bracket_and_escapes() {
+        let raw = r#"{"s":["book_1/a]b.jpg","rstar-photos/book_2/c\"d.jpg","book_1/e\\f.png"]}"#;
+        let refs = parse_photo_refs(Some(raw));
+        assert_eq!(
+            refs,
+            vec![
+                "book_1/a]b.jpg".to_string(),
+                "rstar-photos/book_2/c\"d.jpg".to_string(),
+                "book_1/e\\f.png".to_string(),
+            ]
+        );
+        let keys = keys_in_img_json(Some(raw));
+        assert!(keys.contains("book_1/a]b.jpg"));
+        assert!(keys.contains("book_2/c\"d.jpg"));
+        // 反斜杠路径在规范化阶段被拒绝（不进键集合）。
+        assert!(!keys.iter().any(|k| k.contains('\\')));
+    }
+
+    #[test]
+    fn normalizes_prefix_and_rejects_unsafe_keys() {
+        assert_eq!(
+            normalize_ref("rstar-photos/book_1/a.jpg"),
+            Normalized::Key("book_1/a.jpg".to_string())
+        );
+        assert!(matches!(
+            normalize_ref("/data/user/0/x/rstar-photos/book_1/a.jpg"),
+            Normalized::Legacy(_)
+        ));
+        assert!(matches!(
+            normalize_ref("C:/photos/book_1/a.jpg"),
+            Normalized::Legacy(_)
+        ));
+        assert!(matches!(
+            normalize_ref("/book_1/x.jpg"),
+            Normalized::Legacy(_)
+        ));
+        for bad in [
+            "",
+            "book_1/../x.jpg",
+            "book_1/./x.jpg",
+            "book_1\\x.jpg",
+            "book_1//x.jpg",
+            "book_1/",
+        ] {
+            assert!(
+                matches!(normalize_ref(bad), Normalized::Invalid),
+                "应拒绝：{bad}"
+            );
+        }
+        let long = format!("book_1/{}", "a".repeat(MAX_KEY_CHARS));
+        assert!(matches!(normalize_ref(&long), Normalized::Invalid));
+    }
+
+    #[test]
+    fn hash_same_content_different_name_is_equal() {
+        let root = temp_root("hash");
+        std::fs::create_dir_all(&root).unwrap();
+        let a = root.join("a.jpg");
+        let b = root.join("b.jpg");
+        let c = root.join("c.jpg");
+        std::fs::write(&a, b"same-photo-bytes").unwrap();
+        std::fs::write(&b, b"same-photo-bytes").unwrap();
+        std::fs::write(&c, b"other-photo-bytes").unwrap();
+        assert_eq!(hash_file(&a).unwrap(), hash_file(&b).unwrap());
+        assert_ne!(hash_file(&a).unwrap(), hash_file(&c).unwrap());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn scan_counts_deleted_rows_and_missing_files() {
+        let conn = crate::testutil::seeded_conn();
+        let root = temp_root("scan");
+        let gen = root.join("gen-test");
+        std::fs::create_dir_all(gen.join("photos").join("book_1")).unwrap();
+        std::fs::write(gen.join("photos").join("book_1").join("a.jpg"), b"aaa").unwrap();
+        std::fs::write(root.join(CURRENT_FILE), "gen-test").unwrap();
+        let img = r#"{"s":["book_1/a.jpg","rstar-photos/book_1/gone.jpg"]}"#;
+        conn.execute(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json)
+             VALUES (9001, 1, 0, 1000, 100, ?1)",
+            [img],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json, deleted)
+             VALUES (9002, 1, 0, 2000, 200, ?1, 1)",
+            [img],
+        )
+        .unwrap();
+
+        let scan = scan_photo_refs(&conn, &root).unwrap();
+        assert_eq!(scan.generation, "gen-test");
+        assert_eq!(scan.photos.len(), 2);
+        let a = scan
+            .photos
+            .iter()
+            .find(|p| p.key == "book_1/a.jpg")
+            .unwrap();
+        assert_eq!(a.ref_count, 2, "软删行也计入引用");
+        assert_eq!(a.size, 3);
+        assert!(!a.missing);
+        assert_eq!(a.sha256.len(), 64);
+        let gone = scan
+            .photos
+            .iter()
+            .find(|p| p.key == "book_1/gone.jpg")
+            .unwrap();
+        assert!(gone.missing);
+        assert!(gone.sha256.is_empty());
+        assert_eq!(scan.key_set_sha256.len(), 64);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn keyset_hash_depends_only_on_key_set() {
+        let one = key_set_sha256(["book_1/a.jpg", "book_1/b.jpg"].into_iter());
+        let two = key_set_sha256(["book_1/b.jpg", "book_1/a.jpg"].into_iter());
+        assert_eq!(one, two, "键集合相同则摘要相同");
+        let other = key_set_sha256(["book_1/a.jpg", "book_1/c.jpg"].into_iter());
+        assert_ne!(one, other);
+    }
+
+    #[test]
+    fn create_meta_from_snapshot_lists_missing_keys() {
+        let root = temp_root("meta");
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("rstar-20261211-143000.db");
+        let conn = Connection::open(&db_path).unwrap();
+        crate::migrate::migrate(&conn).unwrap();
+        crate::seed::seed_default_data(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json)
+             VALUES (1, 1, 0, 1000, 321, '{\"s\":[\"book_1/miss.jpg\"]}')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let meta = create_ledger_meta(&db_path, &root.join("rstar-photos"), 42).unwrap();
+        assert_eq!(meta.ledger_name, "rstar-20261211-143000.db");
+        assert_eq!(
+            meta.schema_version,
+            i64::from(crate::migrate::SCHEMA_VERSION)
+        );
+        assert_eq!(meta.detail_count, 1);
+        assert_eq!(meta.amount_sum_cents, 321);
+        assert_eq!(meta.photo_manifest_version, 42);
+        assert_eq!(meta.photo_count, 1);
+        assert_eq!(meta.missing_photo_keys, vec!["book_1/miss.jpg"]);
+        assert_eq!(meta.ledger_sha256.len(), 64);
+        assert!(meta.path.is_file());
+        let text = std::fs::read_to_string(&meta.path).unwrap();
+        assert!(text.contains("\"format\":\"rstar-ledger-meta/v1\""));
+        assert!(text.contains("\"missing_photo_keys\":[\"book_1/miss.jpg\"]"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn epoch_bump_is_monotonic_and_atomic() {
+        let root = temp_root("epoch");
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("ledger.db");
+        assert_eq!(read_db_epoch(&db_path).unwrap(), None);
+        assert_eq!(bump_db_epoch(&db_path, "db_restore", 1000).unwrap(), 1);
+        assert_eq!(
+            bump_db_epoch(&db_path, "startup_recovery", 2000).unwrap(),
+            2
+        );
+        let epoch = read_db_epoch(&db_path).unwrap().unwrap();
+        assert_eq!(epoch.epoch, 2);
+        assert_eq!(epoch.at_ms, 2000);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn append_ops_writes_only_given_explicit_ops() {
+        let root = temp_root("ops");
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("ledger.db");
+        let ops = vec![
+            DeleteOp {
+                key: "book_1/a.jpg".to_string(),
+                sha256: None,
+                deleted_ms: 10,
+                source: DeleteSource::Unbind,
+                detail_id: 7,
+            },
+            DeleteOp {
+                key: "book_2/b.png".to_string(),
+                sha256: Some("deadbeef".to_string()),
+                deleted_ms: 11,
+                source: DeleteSource::Purge,
+                detail_id: 8,
+            },
+        ];
+        assert_eq!(append_delete_ops(&db_path, &ops).unwrap(), 2);
+        let log = std::fs::read_to_string(sync_dir_for_db(&db_path).join(DELETE_OPS_FILE)).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("\"source\":\"unbind\""));
+        assert!(lines[0].contains("\"detail_id\":7"));
+        assert!(lines[0].contains("\"sha256\":null"));
+        assert!(lines[1].contains("\"source\":\"purge\""));
+        assert!(lines[1].contains("\"sha256\":\"deadbeef\""));
+        assert_eq!(append_delete_ops(&db_path, &[]).unwrap(), 0);
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

@@ -18,6 +18,8 @@ pub mod csvio;
 pub mod migrate;
 /// F3-02：账单图片 ZIP 导出（含 manifest.csv）。
 pub mod photo_export;
+/// 云盘照片增量备份（ADR-0067）：引用扫描、meta、db-epoch 与显式删除日志。
+pub mod photo_sync;
 pub mod repo;
 /// B2：`.rstar` 整组恢复（库 + 照片代 + 启动收敛）。
 pub mod restore_bundle;

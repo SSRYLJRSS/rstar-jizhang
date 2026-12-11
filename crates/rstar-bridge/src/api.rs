@@ -36,7 +36,7 @@ use rstar_storage::timeutil::{
     billing_month_start_ms, civil_from_days, days_from_civil, next_billing_month_start_ms, DAY_MS,
 };
 use rstar_storage::{open as open_db_file, seed, StorageError};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// 进程内全局数据库连接（由 [`open_db`] 置入；None = 未打开）。
 static CONN: Mutex<Option<Connection>> = Mutex::new(None);
@@ -68,6 +68,77 @@ fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Resul
         message: "数据库未打开：请先调用 open_db".into(),
     })?;
     f(conn).map_err(BridgeError::from)
+}
+
+// 测试注入的同步状态主库路径（生产环境读全局 [`DB_PATH`]）。
+#[cfg(test)]
+thread_local! {
+    static TEST_PHOTO_SYNC_DB: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn set_test_photo_sync_db(path: Option<std::path::PathBuf>) {
+    TEST_PHOTO_SYNC_DB.with(|slot| *slot.borrow_mut() = path);
+}
+
+/// 同步状态目录以主库路径为锚：`<db parent>/rstar-photo-sync`。
+fn photo_sync_db_path() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        if let Some(path) = TEST_PHOTO_SYNC_DB.with(|slot| slot.borrow().clone()) {
+            return Some(path);
+        }
+    }
+    DB_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// 事务提交后记录「移除且全表引用归零」的照片键。
+///
+/// 只由显式的解绑/彻底删除入口调用。**不得**改成按扫描差异生成墓碑：
+/// 恢复旧库或索引丢失后，扫描差异会把未同步的旧照片误判成删除。
+fn record_explicit_photo_removals(
+    conn: &Connection,
+    previous_img_json: Option<&str>,
+    current_img_json: Option<&str>,
+    source: rstar_storage::photo_sync::DeleteSource,
+    detail_id: i64,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    let previous = rstar_storage::photo_sync::keys_in_img_json(previous_img_json);
+    let current = rstar_storage::photo_sync::keys_in_img_json(current_img_json);
+    let removed: Vec<String> = previous.difference(&current).cloned().collect();
+    if removed.is_empty() {
+        return Ok(());
+    }
+    // 含 `deleted=1` 的软删/回收站行仍算引用：只有全表归零才允许删云端。
+    let refs = rstar_storage::photo_sync::referenced_keys(conn)?;
+    let ops: Vec<rstar_storage::photo_sync::DeleteOp> = removed
+        .into_iter()
+        .filter(|key| refs.get(key).copied().unwrap_or(0) == 0)
+        .map(|key| rstar_storage::photo_sync::DeleteOp {
+            key,
+            sha256: None,
+            deleted_ms: now_ms,
+            source,
+            detail_id,
+        })
+        .collect();
+    let Some(db_path) = photo_sync_db_path() else {
+        return Ok(());
+    };
+    rstar_storage::photo_sync::append_delete_ops(&db_path, &ops)?;
+    Ok(())
 }
 
 /// 打开数据库返回的 App 基本信息（首页头部/后续调用入参用）。
@@ -224,10 +295,20 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
         // B2：启动收敛必须先于建库/迁移/seed 与任何 JNI 独立连接；没有
         // 恢复日志时只是一次 metadata 检查。
         // 普通换库（两次 rename）与包恢复各有一份日志，分别收敛。
-        rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
+        let swapped =
+            rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
         let photo_root = std::path::Path::new(&dir).join("rstar-photos");
-        rstar_storage::restore_bundle::recover_pending_restore(&path, &photo_root, open_db_file)
-            .map_err(BridgeError::from)?;
+        let restored = rstar_storage::restore_bundle::recover_pending_restore(
+            &path,
+            &photo_root,
+            open_db_file,
+        )
+        .map_err(BridgeError::from)?;
+        if swapped || restored {
+            // 启动收敛实际改了库/照片代：必须让云照片同步 rebase（首轮只上传）。
+            rstar_storage::photo_sync::bump_db_epoch(&path, "startup_recovery", wall_clock_ms())
+                .map_err(BridgeError::from)?;
+        }
         open_db_file(&path)?
     };
     seed_if_empty(&conn).map_err(|e| BridgeError {
@@ -642,17 +723,21 @@ fn set_detail_photos_on(
         return Err(StorageError::Invalid("明细 id 非法".into()));
     }
 
-    // 一次查询拿齐：所在账本、删除位、组根 id（组合账单的首片）。
-    let (book_id, deleted, target_id) = conn
+    // 一次查询拿齐：所在账本、删除位、组根 id（组合账单的首片）与组根旧图片。
+    // 旧图片必须在 UPDATE 前读取，供显式删除日志判断哪些键被移除。
+    let (book_id, deleted, target_id, previous_img) = conn
         .query_row(
-            "SELECT book_id, deleted, COALESCE(combo_group_id, id)
-             FROM details WHERE id = ?1",
+            "SELECT d.book_id, d.deleted, COALESCE(d.combo_group_id, d.id),
+                    (SELECT r.img_json FROM details r
+                     WHERE r.id = COALESCE(d.combo_group_id, d.id))
+             FROM details d WHERE d.id = ?1",
             [detail_id],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, i64>(1)?,
                     r.get::<_, i64>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             },
         )
@@ -671,8 +756,19 @@ fn set_detail_photos_on(
     let n = conn.execute(
         "UPDATE details SET img_json = ?1
          WHERE id = ?2 AND book_id = ?3 AND deleted = 0",
-        rusqlite::params![stored, target_id, book_id],
+        rusqlite::params![&stored, target_id, book_id],
     )?;
+    if n > 0 {
+        // 单条 UPDATE 已自动提交；这里为显式解绑补删除日志（引用归零才写）。
+        record_explicit_photo_removals(
+            conn,
+            previous_img.as_deref(),
+            stored.as_deref(),
+            rstar_storage::photo_sync::DeleteSource::Unbind,
+            target_id,
+            wall_clock_ms(),
+        )?;
+    }
     Ok(i64::try_from(n).unwrap_or(0))
 }
 
@@ -2024,6 +2120,10 @@ fn apply_extra_amounts_on(
 
 /// 连接级 [`save_detail_full`]。
 fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64, StorageError> {
+    let now_ms = input.now_ms;
+    // 图片可能在保存中被清空/替换；旧值与新值都要留给显式删除日志对比。
+    let requested_img = input.img_json.clone();
+    let mut previous_img: Option<String> = None;
     let guard_book = if input.edit_id > 0 {
         conn.query_row(
             "SELECT book_id FROM details WHERE id = ?1",
@@ -2049,6 +2149,7 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     let mut resync_share: Option<MemberShareDto> = None;
     let id = if input.edit_id > 0 {
         let old = DetailRepo::new(&tx).get(input.edit_id)?;
+        previous_img = old.img_json.clone();
         // 已发生退款不能被编辑后的金额吞掉（F1-02）。
         let (new_base, ..) = convert_currency(
             input.amount_cents,
@@ -2160,15 +2261,20 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
             rusqlite::params![normalized, id],
         )?;
     }
+    let mut stored_img: Option<String> = None;
     if let Some(img) = input.img_json {
         let text = img.trim();
         if text.len() > 20_000 {
             return Err(StorageError::Invalid("图片路径过多".into()));
         }
-        let stored = if text.is_empty() { None } else { Some(text) };
+        stored_img = if text.is_empty() {
+            None
+        } else {
+            Some(text.to_string())
+        };
         tx.execute(
             "UPDATE details SET img_json = ?1 WHERE id = ?2",
-            rusqlite::params![stored, id],
+            rusqlite::params![&stored_img, id],
         )?;
     }
     // 商家（ADR-0051）：补丁语义，校验同账本、未删除，名称写快照。
@@ -2176,6 +2282,17 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     // 余额重算必须冒泡：失败即回滚明细与关系写入
     recalc_accounts_checked(&tx, &affected)?;
     tx.commit()?;
+    if requested_img.is_some() {
+        // 提交后再记删除日志：日志失败不回滚账单，但错误要冒泡提示同步可能滞后。
+        record_explicit_photo_removals(
+            conn,
+            previous_img.as_deref(),
+            stored_img.as_deref(),
+            rstar_storage::photo_sync::DeleteSource::Unbind,
+            id,
+            now_ms,
+        )?;
+    }
     Ok(id)
 }
 
@@ -2322,6 +2439,11 @@ fn save_detail_combo_on(
     conn: &Connection,
     input: ComboSaveInput,
 ) -> Result<Vec<i64>, StorageError> {
+    let now_ms = input.now_ms;
+    // 组合图片只挂在组根首片；旧/新值用于提交后的显式删除日志。
+    let new_root_img =
+        (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
+    let mut previous_root_img: Option<String> = None;
     let kind = u8::try_from(input.detail_type)
         .ok()
         .map(i32::from)
@@ -2374,6 +2496,10 @@ fn save_detail_combo_on(
         if members.len() < 2 {
             return Err(StorageError::Invalid("目标不是组合账单".into()));
         }
+        previous_root_img = members
+            .iter()
+            .find(|m| m.id == group_id)
+            .and_then(|m| m.img_json.clone());
         for m in &members {
             ensure_rmb_ledger(&tx, m.book_id)?;
             if m.refund_amount_cents.unwrap_or(0) > 0
@@ -2472,6 +2598,14 @@ fn save_detail_combo_on(
             )?;
             recalc_accounts_checked(&tx, &affected)?;
             tx.commit()?;
+            record_explicit_photo_removals(
+                conn,
+                previous_root_img.as_deref(),
+                new_root_img.as_deref(),
+                rstar_storage::photo_sync::DeleteSource::Unbind,
+                group_id,
+                now_ms,
+            )?;
             return Ok(ids);
         }
         let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
@@ -2549,6 +2683,14 @@ fn save_detail_combo_on(
     )?;
     recalc_accounts_checked(&tx, &affected)?;
     tx.commit()?;
+    record_explicit_photo_removals(
+        conn,
+        previous_root_img.as_deref(),
+        new_root_img.as_deref(),
+        rstar_storage::photo_sync::DeleteSource::Unbind,
+        ids.first().copied().unwrap_or(0),
+        now_ms,
+    )?;
     Ok(ids)
 }
 
@@ -5503,6 +5645,14 @@ fn purge_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageE
             // v7 拆分/合并是应用层引用（无自引用外键）：物理删除前先解绑，
             // 否则会留下指向不存在 id 的脏引用。
             let tx = conn.unchecked_transaction()?;
+            // 物理删除前读旧图片：只有显式 purge 才允许生成云端删除日志；
+            // 软删（回收站）保留 img_json，不产生墓碑。
+            let previous_img: Option<String> = tx
+                .query_row("SELECT img_json FROM details WHERE id = ?1", [id], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()?
+                .flatten();
             tx.execute(
                 "UPDATE details SET split_parent_id = NULL WHERE split_parent_id = ?1",
                 [id],
@@ -5517,6 +5667,14 @@ fn purge_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageE
             )?;
             DetailRepo::new(&tx).purge(id)?;
             tx.commit()?;
+            record_explicit_photo_removals(
+                conn,
+                previous_img.as_deref(),
+                None,
+                rstar_storage::photo_sync::DeleteSource::Purge,
+                id,
+                wall_clock_ms(),
+            )?;
             Ok(())
         }
         RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).purge(id),
@@ -8925,6 +9083,10 @@ pub fn restore_backup(
         )
     };
     result.map_err(BridgeError::from)?;
+    // `.db` 恢复即使不改 CURRENT，也可能把账本引用换回旧版本：
+    // 强制同步侧 rebase（首轮只上传、旧待删队列作废）。
+    rstar_storage::photo_sync::bump_db_epoch(&db_path, "db_restore", now_ms)
+        .map_err(BridgeError::from)?;
     with_conn(app_info_of)
 }
 
@@ -9180,6 +9342,9 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
             open_db_file,
         )?;
     }
+    // 包恢复整组替换库与照片代，同样必须让同步侧 rebase。
+    rstar_storage::photo_sync::bump_db_epoch(&db_path, "rstar_restore", now_ms)
+        .map_err(BridgeError::from)?;
     with_conn(app_info_of)
 }
 
@@ -9524,6 +9689,11 @@ pub fn commit_xxjz_import(ticket: String, now_ms: i64) -> Result<XxjzCommitDto, 
         }
     };
     rstar_storage::importer::session::discard_session(&state.session);
+    if !report.publish.already_imported {
+        // 候选已原子替换主库：同步侧必须 rebase，不能把导入当普通增量。
+        rstar_storage::photo_sync::bump_db_epoch(&db_path, "import", now_ms)
+            .map_err(BridgeError::from)?;
+    }
     // 重开后的连接由 publish 放回；这里读一次确认连接可用。
     let _ = with_conn(app_info_of)?;
     Ok(XxjzCommitDto {
@@ -10669,6 +10839,128 @@ pub fn delete_credit_fee(account_id: i64) -> Result<(), BridgeError> {
             repo.soft_delete(f.id)?;
         }
         Ok(())
+    })
+}
+
+// ---------- 云盘照片同步（ADR-0068，批次 1） ----------
+
+/// 一张被账本引用的照片（只读快照扫描结果）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoRefDto {
+    /// 规范化键 `book_<id>/<name>`（已剥 `rstar-photos/` 前缀）
+    pub key: String,
+    /// 全表引用次数（含 `deleted=1` 的软删/回收站行）
+    pub ref_count: i64,
+    /// 当前代下的预期绝对路径；无 `CURRENT` 时为空串
+    pub path: String,
+    /// 文件 SHA-256（小写十六进制；缺失时为空串）
+    pub sha256: String,
+    /// 文件字节数（缺失时 0）
+    pub size: i64,
+    /// 文件修改时间（毫秒 UTC；缺失时 0）
+    pub mtime_ms: i64,
+    /// 本地文件是否缺失
+    pub missing: bool,
+}
+
+/// 快照照片扫描结果（供 Dart 同步侧对账，不写库）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoScanDto {
+    /// 按键排序的照片列表
+    pub photos: Vec<PhotoRefDto>,
+    /// 历史绝对路径（不参与上传/删除，仅供诊断）
+    pub legacy_absolute: Vec<String>,
+    /// 只对排序后的 key 集合求的 SHA-256
+    pub key_set_sha256: String,
+    /// 当前照片代名；无 `CURRENT`/非法时为空串
+    pub generation: String,
+}
+
+/// 由 `.db` 快照生成的账本 meta（已写入 `meta/<base>.meta.json`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerMetaDto {
+    /// meta 文件绝对路径
+    pub path: String,
+    /// 快照文件名
+    pub ledger_name: String,
+    /// 快照文件 SHA-256
+    pub ledger_sha256: String,
+    /// meta 生成时间（毫秒 UTC）
+    pub created_ms: i64,
+    /// 快照 schema 版本
+    pub schema_version: i64,
+    /// 未删明细笔数
+    pub detail_count: i64,
+    /// 未删明细金额合计（分）
+    pub amount_sum_cents: i64,
+    /// 快照对应的照片 manifest 版本（批次 1 无 manifest 时为 0）
+    pub photo_manifest_version: i64,
+    /// 只对排序键集合求的哈希
+    pub photo_key_set_sha256: String,
+    /// 被引用的不同照片数
+    pub photo_count: i64,
+    /// 快照引用但本地缺失的键
+    pub missing_photo_keys: Vec<String>,
+}
+
+/// 只读扫描照片快照：引用键、引用数、本地路径与内容哈希。
+///
+/// `db_path` 必须是**快照文件**（Dart 刚生成的 `.db`），不是活库；
+/// `photo_root` 是 `<app support>/rstar-photos`。不迁移、不修改任何文件。
+pub fn photo_snapshot_scan(
+    db_path: String,
+    photo_root: String,
+) -> Result<PhotoScanDto, BridgeError> {
+    let scan = rstar_storage::photo_sync::scan_snapshot(
+        std::path::Path::new(&db_path),
+        std::path::Path::new(&photo_root),
+    )?;
+    Ok(PhotoScanDto {
+        photos: scan
+            .photos
+            .into_iter()
+            .map(|p| PhotoRefDto {
+                key: p.key,
+                ref_count: p.ref_count,
+                path: p.path,
+                sha256: p.sha256,
+                size: p.size,
+                mtime_ms: p.mtime_ms,
+                missing: p.missing,
+            })
+            .collect(),
+        legacy_absolute: scan.legacy_absolute,
+        key_set_sha256: scan.key_set_sha256,
+        generation: scan.generation,
+    })
+}
+
+/// 对刚生成的 `.db` 快照生成 `meta/<base>.meta.json`。
+///
+/// 绝不对活库调用；`manifest_version` 由同步侧传入（批次 1 尚未产生 manifest，
+/// 传 0）。meta 放在 `meta/` 子目录，不进入云端 `.db`/`.rstar` 列表。
+pub fn create_ledger_meta(
+    db_path: String,
+    photo_root: String,
+    manifest_version: i64,
+) -> Result<LedgerMetaDto, BridgeError> {
+    let meta = rstar_storage::photo_sync::create_ledger_meta(
+        std::path::Path::new(&db_path),
+        std::path::Path::new(&photo_root),
+        manifest_version,
+    )?;
+    Ok(LedgerMetaDto {
+        path: meta.path.to_string_lossy().into_owned(),
+        ledger_name: meta.ledger_name,
+        ledger_sha256: meta.ledger_sha256,
+        created_ms: meta.created_ms,
+        schema_version: meta.schema_version,
+        detail_count: meta.detail_count,
+        amount_sum_cents: meta.amount_sum_cents,
+        photo_manifest_version: meta.photo_manifest_version,
+        photo_key_set_sha256: meta.photo_key_set_sha256,
+        photo_count: meta.photo_count,
+        missing_photo_keys: meta.missing_photo_keys,
     })
 }
 
@@ -17522,5 +17814,163 @@ mod tests {
             img_before,
             "拒绝时行不变"
         );
+    }
+
+    // ---- ADR-0068：云盘照片同步批次 1 ----
+
+    fn photo_sync_tmp(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-photo-sync-bridge-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn photo_ops_text(root: &std::path::Path) -> String {
+        let path = root
+            .join(rstar_storage::photo_sync::PHOTO_SYNC_DIR)
+            .join(rstar_storage::photo_sync::DELETE_OPS_FILE);
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    #[test]
+    fn photo_snapshot_scan_and_meta_from_snapshot() {
+        let root = photo_sync_tmp("scan");
+        let db_path = root.join("rstar-20261211-120000.db");
+        let conn = Connection::open(&db_path).unwrap();
+        rstar_storage::migrate::migrate(&conn).unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json)
+             VALUES (701, 1, 0, 1000, 500,
+                     '{\"s\":[\"book_1/a.jpg\",\"/legacy/old.png\"]}')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let photo_root = root.join("rstar-photos");
+        let gen = photo_root.join("gen-test");
+        std::fs::create_dir_all(gen.join("photos").join("book_1")).unwrap();
+        std::fs::write(gen.join("photos").join("book_1").join("a.jpg"), b"abc").unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-test").unwrap();
+
+        let scan = photo_snapshot_scan(
+            db_path.to_string_lossy().into_owned(),
+            photo_root.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(scan.generation, "gen-test");
+        assert_eq!(scan.photos.len(), 1);
+        let photo = &scan.photos[0];
+        assert_eq!(photo.key, "book_1/a.jpg");
+        assert_eq!(photo.ref_count, 1);
+        assert_eq!(photo.size, 3);
+        assert!(!photo.missing);
+        assert_eq!(photo.sha256.len(), 64);
+        assert_eq!(scan.legacy_absolute, vec!["/legacy/old.png".to_string()]);
+        assert_eq!(scan.key_set_sha256.len(), 64);
+
+        let meta = create_ledger_meta(
+            db_path.to_string_lossy().into_owned(),
+            photo_root.to_string_lossy().into_owned(),
+            0,
+        )
+        .unwrap();
+        assert_eq!(meta.photo_count, 1);
+        assert!(meta.missing_photo_keys.is_empty());
+        assert!(meta.path.contains("meta"));
+        assert!(std::path::Path::new(&meta.path).is_file());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn unbind_writes_delete_op_only_after_last_reference() {
+        let root = photo_sync_tmp("unbind");
+        set_test_photo_sync_db(Some(root.join("ledger.db")));
+        let conn = seeded();
+        let img = r#"{"s":["book_1/shared.jpg"]}"#;
+        for id in [801_i64, 802] {
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json)
+                 VALUES (?1, 1, 0, 1000, 100, ?2)",
+                rusqlite::params![id, img],
+            )
+            .unwrap();
+        }
+
+        let cleared = set_detail_photos_on(&conn, 801, r#"{"s":[]}"#.into()).unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(
+            photo_ops_text(&root),
+            "",
+            "仍有另一笔账单引用时不得生成墓碑"
+        );
+
+        let cleared = set_detail_photos_on(&conn, 802, r#"{"s":[]}"#.into()).unwrap();
+        assert_eq!(cleared, 1);
+        let log = photo_ops_text(&root);
+        assert_eq!(log.lines().count(), 1);
+        assert!(log.contains("\"key\":\"book_1/shared.jpg\""));
+        assert!(log.contains("\"source\":\"unbind\""));
+        assert!(log.contains("\"detail_id\":802"));
+        set_test_photo_sync_db(None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn soft_delete_keeps_photo_but_purge_writes_delete_op() {
+        let root = photo_sync_tmp("purge");
+        set_test_photo_sync_db(Some(root.join("ledger.db")));
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json)
+             VALUES (803, 1, 0, 1000, 100, '{\"s\":[\"book_1/p.jpg\"]}')",
+            [],
+        )
+        .unwrap();
+
+        soft_delete_detail_on(&conn, 803).unwrap();
+        assert_eq!(
+            photo_ops_text(&root),
+            "",
+            "软删/回收站保留 img_json，不生成墓碑"
+        );
+
+        purge_recycle_on(&conn, RECYCLE_TAB_DETAIL, 803).unwrap();
+        let log = photo_ops_text(&root);
+        assert_eq!(log.lines().count(), 1);
+        assert!(log.contains("\"source\":\"purge\""));
+        assert!(log.contains("\"detail_id\":803"));
+        set_test_photo_sync_db(None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn save_detail_full_clearing_images_writes_delete_op() {
+        let root = photo_sync_tmp("save");
+        set_test_photo_sync_db(Some(root.join("ledger.db")));
+        let (conn, acc, gid, cid) = expense_fixture();
+        let mut create = save_input(acc, gid, cid);
+        create.img_json = Some(r#"{"s":["book_1/full.jpg"]}"#.to_string());
+        let id = save_detail_full_on(&conn, create).unwrap();
+        assert_eq!(photo_ops_text(&root), "", "新建图片不产生墓碑");
+
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = id;
+        edit.now_ms = 3000;
+        edit.img_json = Some(String::new());
+        save_detail_full_on(&conn, edit).unwrap();
+        let log = photo_ops_text(&root);
+        assert_eq!(log.lines().count(), 1);
+        assert!(log.contains("\"key\":\"book_1/full.jpg\""));
+        assert!(log.contains("\"source\":\"unbind\""));
+        set_test_photo_sync_db(None);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

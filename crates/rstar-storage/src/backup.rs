@@ -444,10 +444,12 @@ fn clear_db_swap_journal(db_path: &Path) {
 /// - `installed`：候选已就位，主库存在即保留，否则从 rollback/work 兜底。
 ///
 /// 没有日志时只做一次 `metadata` 检查，不触碰任何文件。
-pub fn recover_pending_db_swap(db_path: &Path) -> Result<(), StorageError> {
+///
+/// 返回是否实际执行了收敛（有自写日志；用于启动后 bump 同步 epoch）。
+pub fn recover_pending_db_swap(db_path: &Path) -> Result<bool, StorageError> {
     let journal = db_swap_journal_path(db_path);
     let Ok(text) = std::fs::read_to_string(&journal) else {
-        return Ok(());
+        return Ok(false);
     };
     let mut phase = String::new();
     let mut rollback = None;
@@ -466,8 +468,8 @@ pub fn recover_pending_db_swap(db_path: &Path) -> Result<(), StorageError> {
         }
     }
     if !magic_ok {
-        // 不是本模块写的日志：不猜，原样留待人工处理。
-        return Ok(());
+        // 不是本模块写的日志：不猜，原样留待人工处理（不算执行了收敛）。
+        return Ok(false);
     }
     let dir = db_path.parent().unwrap_or_else(|| Path::new("."));
     let rollback = rollback
@@ -512,7 +514,7 @@ pub fn recover_pending_db_swap(db_path: &Path) -> Result<(), StorageError> {
         remove_with_sidecars(&wk);
     }
     clear_db_swap_journal(db_path);
-    Ok(())
+    Ok(true)
 }
 
 /// 同 [`restore_snapshot_with`]，额外返回恢复前安全副本路径（I2 发布需要
