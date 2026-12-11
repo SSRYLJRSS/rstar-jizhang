@@ -40,10 +40,7 @@ const String kGitHubHost = 'github.com';
 /// 前缀直接拼在完整目标 URL 前（如 `https://gh-proxy.com/https://api.github.com/…`）。
 /// 代理需支持 `api.github.com`；`github.com` 的 Release 页通常不被代理，
 /// 探针失效时由 API 的 `tag_name` 兜底。
-const List<String> kGitHubMirrorPrefixes = <String>[
-  'https://gh-proxy.com/',
-  'https://ghfast.top/',
-];
+const List<String> kGitHubMirrorPrefixes = <String>['https://gh-proxy.com/'];
 
 /// 响应体上限（GitHub Release JSON 远小于此值；超限视为异常响应）。
 const int kMaxUpdateResponseBytes = 256 * 1024;
@@ -540,7 +537,8 @@ class UpdateChecker {
 
   Future<String> _probeTag() async {
     UpdateUnknownReason? lastReason;
-    for (final uri in _githubCandidates(Uri.parse(kLatestReleaseProbeUrl))) {
+    final direct = Uri.parse(kLatestReleaseProbeUrl);
+    for (final uri in _githubCandidates(direct)) {
       try {
         final response = await _transport.get(
           uri,
@@ -589,7 +587,8 @@ class UpdateChecker {
     required Map<String, String> headers,
   }) async {
     UpdateUnknownReason? lastReason;
-    for (final uri in _githubCandidates(Uri.parse(kLatestReleaseApiUrl))) {
+    final direct = Uri.parse(kLatestReleaseApiUrl);
+    for (final uri in _githubCandidates(direct)) {
       try {
         final response = await _transport.get(uri, headers: headers);
         final failure = _apiStatusFailure(response);
