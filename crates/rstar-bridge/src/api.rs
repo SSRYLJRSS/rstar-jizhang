@@ -60,6 +60,22 @@ impl From<StorageError> for BridgeError {
     }
 }
 
+impl From<rstar_storage::xxjz_import::CommitError> for BridgeError {
+    fn from(e: rstar_storage::xxjz_import::CommitError) -> Self {
+        BridgeError {
+            message: e.to_string(),
+        }
+    }
+}
+
+impl From<rstar_storage::xxjz_import::PreflightError> for BridgeError {
+    fn from(e: rstar_storage::xxjz_import::PreflightError) -> Self {
+        BridgeError {
+            message: e.to_string(),
+        }
+    }
+}
+
 /// 取全局连接执行 `f`；未打开报错，互斥锁中毒（历史 panic）丢弃守卫继续用连接
 /// （rusqlite 连接无线程亲和，panic 后状态仍可用）。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
@@ -9725,6 +9741,447 @@ pub fn cancel_xxjz_import(ticket: String) -> Result<(), BridgeError> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// B3a：小星记账六表（.xls + 可选图片 ZIP）导入
+//
+// 与上面 `.lch` 整库导入分开命名：`.lch` 替换整个数据库，这里只新建一本账本；
+// 两者不能共用 ticket 静态或 DTO。
+// ---------------------------------------------------------------------------
+
+/// 预检逐账户条数与合计（转账两条腿分别计）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XxjzSheetAccountTotalDto {
+    /// 账户显示名
+    pub account: String,
+    /// 条数
+    pub count: i64,
+    /// 合计（分）
+    pub total_cents: i64,
+}
+
+/// 六表导入预检结果（只读；`ticket` 是一次性凭证）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XxjzSheetPreviewDto {
+    /// 一次性票据
+    pub ticket: String,
+    /// 源文件名（仅展示）
+    pub source_file_name: String,
+    /// 源文件 SHA-256（十六进制）
+    pub source_fingerprint: String,
+    /// 预检时冻结的照片代名
+    pub photo_generation: String,
+    /// 源账本名
+    pub requested_book_name: String,
+    /// 若现在提交将使用的账本名（重名自动加 ` (2)` 等）
+    pub suggested_book_name: String,
+    /// 源账本名与既有未删账本重名
+    pub same_name_existing: bool,
+    /// 待导入明细条数
+    pub rows_total: i64,
+    /// 支出条数
+    pub expense_count: i64,
+    /// 支出合计（分）
+    pub expense_total_cents: i64,
+    /// 收入条数
+    pub income_count: i64,
+    /// 收入合计（分）
+    pub income_total_cents: i64,
+    /// 转账条数
+    pub transfer_count: i64,
+    /// 转账合计（分）
+    pub transfer_total_cents: i64,
+    /// 优惠大于 0 的支出条数
+    pub preferential_count: i64,
+    /// 优惠合计（分）
+    pub preferential_total_cents: i64,
+    /// 最早时间（毫秒 UTC；0 = 无）
+    pub date_min_ms: i64,
+    /// 最晚时间（毫秒 UTC；0 = 无）
+    pub date_max_ms: i64,
+    /// 逐账户条数与合计
+    pub account_totals: Vec<XxjzSheetAccountTotalDto>,
+    /// 图片 ZIP 文件条目数
+    pub image_entries: i64,
+    /// 图片引用总数
+    pub image_refs: i64,
+    /// 不同图片内容数
+    pub image_unique_contents: i64,
+    /// 缺失的图片引用数
+    pub missing_images: i64,
+    /// 同名不同内容的 basename 数（成功预检时为 0）
+    pub image_same_name_conflicts: i64,
+    /// 未被引用的图片条目数
+    pub image_unreferenced: i64,
+    /// 本次预检是否允许缺图
+    pub allow_missing_images: bool,
+    /// 提示项（同名、缺图等）
+    pub warnings: Vec<String>,
+}
+
+/// 六表导入提交结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XxjzSheetCommitDto {
+    /// 新账本 id
+    pub book_id: i64,
+    /// 导入批次 id
+    pub batch_id: i64,
+    /// 源账本名
+    pub requested_book_name: String,
+    /// 实际新建的账本名
+    pub book_name: String,
+    /// 源账本名与既有未删账本重名
+    pub same_name_existing: bool,
+    /// 实际账本名与源账本名不同（自动加了后缀）
+    pub name_adjusted: bool,
+    /// 写入的明细条数
+    pub imported: i64,
+    /// 跳过条数（缺图不跳行，只清空该行图片）
+    pub skipped: i64,
+    /// 本批金额合计（分）
+    pub amount_sum_cents: i64,
+    /// 源文件指纹
+    pub source_fingerprint: String,
+    /// 照片写入的代名（没有照片时为空串）
+    pub photo_generation: String,
+    /// 新写入的照片文件数
+    pub photos_copied: i64,
+    /// 复用的照片文件数
+    pub photos_reused: i64,
+    /// 改名后新写入的照片文件数
+    pub photos_renamed: i64,
+    /// 缺失的图片引用数
+    pub missing_images: i64,
+    /// 提示项
+    pub warnings: Vec<String>,
+}
+
+/// 六表导入撤销结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XxjzSheetUndoDto {
+    /// 被删除的账本 id
+    pub book_id: i64,
+    /// 被删除的批次 id
+    pub batch_id: i64,
+    /// 删除的明细行数（含软删）
+    pub deleted_details: i64,
+    /// 删除的照片文件数
+    pub deleted_photos: i64,
+    /// 删除失败/残留的本批照片数
+    pub leftover_photo_files: i64,
+    /// 照片清理错误说明（空串 = 无）
+    pub photo_error: String,
+}
+
+struct XxjzSheetTicketState {
+    plan: rstar_storage::xxjz_import::ImportPlan,
+    image_zip: Option<Vec<u8>>,
+    photo_root: std::path::PathBuf,
+    photo_generation: String,
+    source_file_name: String,
+    source_fingerprint: String,
+    expires_ms: i64,
+}
+
+/// 六表导入票据（进程内、一次性、30 分钟）。
+static XXJZ_SHEET_TICKETS: Mutex<Vec<(String, XxjzSheetTicketState)>> = Mutex::new(Vec::new());
+
+const XXJZ_SHEET_TICKET_TTL_MS: i64 = 30 * 60 * 1000;
+
+fn xxjz_sheet_nonce(now_ms: i64) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("xxjz-sheet-{now_ms:x}-{nanos:x}")
+}
+
+/// 校验并规范化照片根目录：必须绝对、不得含 `..`。
+///
+/// 只用于 `<root>/CURRENT` 与受控 `book_<id>` 子目录；源文件一律走字节，
+/// 不接受 Dart 侧传入的任意文件路径。
+fn xxjz_sheet_photo_root(raw: &str) -> Result<std::path::PathBuf, BridgeError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(BridgeError {
+            message: "照片根目录为空".into(),
+        });
+    }
+    let path = std::path::PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err(BridgeError {
+            message: "照片根目录必须是绝对路径".into(),
+        });
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(BridgeError {
+            message: "照片根目录不能包含 ..".into(),
+        });
+    }
+    Ok(path)
+}
+
+/// 读取 `CURRENT` 并校验为 `gen-*` 代名。
+fn xxjz_sheet_generation(photo_root: &std::path::Path) -> Result<String, BridgeError> {
+    let path = photo_root.join("CURRENT");
+    let text = std::fs::read_to_string(&path).map_err(|e| BridgeError {
+        message: format!("读取照片代失败（{}）: {e}", path.display()),
+    })?;
+    let generation = text.trim();
+    let valid = generation.strip_prefix("gen-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+    });
+    if !valid {
+        return Err(BridgeError {
+            message: "照片代名非法（应为 gen-*）".into(),
+        });
+    }
+    Ok(generation.to_string())
+}
+
+fn xxjz_sheet_i64(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// 预检六表导入：解析 `.xls`、核对图片 ZIP、返回汇总与一次性票据。
+///
+/// `xls_bytes`/`image_zip` 走字节，不落盘；`photo_root` 是应用私有照片根
+/// （`.../rstar-photos`）。`allow_missing_images=false` 时缺图整批拒绝。
+pub fn inspect_xxjz_sheet_import(
+    xls_bytes: Vec<u8>,
+    image_zip: Option<Vec<u8>>,
+    photo_root: String,
+    source_file_name: String,
+    allow_missing_images: bool,
+    now_ms: i64,
+) -> Result<XxjzSheetPreviewDto, BridgeError> {
+    if xls_bytes.is_empty() {
+        return Err(BridgeError {
+            message: "源文件为空".into(),
+        });
+    }
+    let photo_root = xxjz_sheet_photo_root(&photo_root)?;
+    let photo_generation = xxjz_sheet_generation(&photo_root)?;
+    let source_fingerprint = rstar_storage::xxjz_import::source_fingerprint(&xls_bytes);
+    let plan = rstar_storage::xxjz_import::inspect_xls_with_options(
+        &xls_bytes,
+        image_zip.as_deref(),
+        rstar_storage::xxjz_import::PreflightOptions {
+            allow_missing_images,
+        },
+    )?;
+    if plan.rows.is_empty() {
+        return Err(BridgeError {
+            message: "没有可导入的数据".into(),
+        });
+    }
+    let (suggested_book_name, same_name_existing) =
+        with_conn(|conn| rstar_storage::xxjz_import::suggest_book_name(conn, &plan.book_name))?;
+
+    let summary = &plan.summary;
+    let missing = xxjz_sheet_i64(summary.images.missing);
+    let mut warnings = Vec::new();
+    if same_name_existing {
+        if suggested_book_name == plan.book_name {
+            warnings.push(format!("同名空账本已存在，将复用「{suggested_book_name}」"));
+        } else {
+            warnings.push(format!("同名账本已存在，将新建「{suggested_book_name}」"));
+        }
+    }
+    if missing > 0 {
+        warnings.push(format!("{missing} 个图片引用缺失，提交后这些行将不带图片"));
+    }
+    let ticket = xxjz_sheet_nonce(now_ms);
+    let preview = XxjzSheetPreviewDto {
+        ticket: ticket.clone(),
+        source_file_name: source_file_name.clone(),
+        source_fingerprint: source_fingerprint.clone(),
+        photo_generation: photo_generation.clone(),
+        requested_book_name: plan.book_name.clone(),
+        suggested_book_name,
+        same_name_existing,
+        rows_total: xxjz_sheet_i64(plan.rows.len()),
+        expense_count: xxjz_sheet_i64(summary.expense_count),
+        expense_total_cents: summary.expense_total_cents,
+        income_count: xxjz_sheet_i64(summary.income_count),
+        income_total_cents: summary.income_total_cents,
+        transfer_count: xxjz_sheet_i64(summary.transfer_count),
+        transfer_total_cents: summary.transfer_total_cents,
+        preferential_count: xxjz_sheet_i64(summary.preferential_count),
+        preferential_total_cents: summary.preferential_total_cents,
+        date_min_ms: summary.date_min_ms.unwrap_or(0),
+        date_max_ms: summary.date_max_ms.unwrap_or(0),
+        account_totals: summary
+            .accounts
+            .iter()
+            .map(|total| XxjzSheetAccountTotalDto {
+                account: total.account.clone(),
+                count: xxjz_sheet_i64(total.count),
+                total_cents: total.total_cents,
+            })
+            .collect(),
+        image_entries: xxjz_sheet_i64(summary.images.entries),
+        image_refs: xxjz_sheet_i64(summary.images.refs),
+        image_unique_contents: xxjz_sheet_i64(summary.images.unique_contents),
+        missing_images: missing,
+        image_same_name_conflicts: xxjz_sheet_i64(summary.images.same_name_conflicts),
+        image_unreferenced: xxjz_sheet_i64(summary.images.unreferenced),
+        allow_missing_images,
+        warnings,
+    };
+    {
+        let mut tickets = XXJZ_SHEET_TICKETS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tickets.clear();
+        tickets.push((
+            ticket,
+            XxjzSheetTicketState {
+                plan,
+                image_zip,
+                photo_root,
+                photo_generation,
+                source_file_name,
+                source_fingerprint,
+                expires_ms: now_ms.saturating_add(XXJZ_SHEET_TICKET_TTL_MS),
+            },
+        ));
+    }
+    Ok(preview)
+}
+
+/// 提交六表导入：单事务写入新账本，返回批次与条数。
+///
+/// 提交前重新读取 `CURRENT`；与预检冻结的代不一致时拒绝并要求重新预检。
+pub fn commit_xxjz_sheet_import(
+    ticket: String,
+    now_ms: i64,
+) -> Result<XxjzSheetCommitDto, BridgeError> {
+    let state = {
+        let mut tickets = XXJZ_SHEET_TICKETS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let idx = tickets
+            .iter()
+            .position(|(t, _)| *t == ticket)
+            .ok_or_else(|| BridgeError {
+                message: "导入凭证已失效，请重新预检".into(),
+            })?;
+        tickets.remove(idx).1
+    };
+    if now_ms > state.expires_ms {
+        return Err(BridgeError {
+            message: "导入凭证已过期，请重新预检".into(),
+        });
+    }
+    let current_generation = xxjz_sheet_generation(&state.photo_root)?;
+    if current_generation != state.photo_generation {
+        return Err(BridgeError {
+            message: format!(
+                "照片代已切换（预检 {}，当前 {}），请重新预检",
+                state.photo_generation, current_generation
+            ),
+        });
+    }
+
+    let options = rstar_storage::xxjz_import::CommitOptions {
+        photo_root: state.photo_root.clone(),
+        source_file_name: state.source_file_name.clone(),
+        source_fingerprint: state.source_fingerprint.clone(),
+        source: rstar_storage::xxjz_import::SOURCE_XLS.to_string(),
+        now_ms,
+        expected_photo_generation: Some(state.photo_generation.clone()),
+    };
+    let report = {
+        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let conn = guard.as_ref().ok_or(BridgeError {
+            message: "数据库未打开：请先调用 open_db".into(),
+        })?;
+        rstar_storage::xxjz_import::commit_plan(
+            conn,
+            &state.plan,
+            state.image_zip.as_deref(),
+            &options,
+        )?
+    };
+
+    let mut warnings = Vec::new();
+    if report.missing_images > 0 {
+        warnings.push(format!(
+            "{} 个图片引用缺失，相关行未带图片",
+            report.missing_images
+        ));
+    }
+    if report.name_adjusted {
+        warnings.push(format!(
+            "源账本名「{}」已存在，已新建「{}」",
+            report.requested_book_name, report.book_name
+        ));
+    } else if report.same_name_existing {
+        warnings.push(format!("已复用同名空账本「{}」", report.book_name));
+    }
+    Ok(XxjzSheetCommitDto {
+        book_id: report.book_id,
+        batch_id: report.batch_id,
+        requested_book_name: report.requested_book_name,
+        book_name: report.book_name,
+        same_name_existing: report.same_name_existing,
+        name_adjusted: report.name_adjusted,
+        imported: xxjz_sheet_i64(report.imported),
+        skipped: xxjz_sheet_i64(report.skipped),
+        amount_sum_cents: report.amount_sum_cents,
+        source_fingerprint: report.source_fingerprint,
+        photo_generation: report.photo_generation.unwrap_or_default(),
+        photos_copied: xxjz_sheet_i64(report.photos_copied),
+        photos_reused: xxjz_sheet_i64(report.photos_reused),
+        photos_renamed: xxjz_sheet_i64(report.photos_renamed),
+        missing_images: xxjz_sheet_i64(report.missing_images),
+        warnings,
+    })
+}
+
+/// 取消六表导入预检（丢弃票据；不改数据库）。
+pub fn cancel_xxjz_sheet_import(ticket: String) -> Result<(), BridgeError> {
+    let mut tickets = XXJZ_SHEET_TICKETS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(idx) = tickets.iter().position(|(t, _)| *t == ticket) {
+        tickets.remove(idx);
+    }
+    Ok(())
+}
+
+/// 按 `(book_id, batch_id)` 撤销六表导入：删除该账本、批次与本批照片文件。
+///
+/// 不读 `current_book_id`；账本内存在本批之外的明细时拒绝。
+pub fn undo_xxjz_sheet_import(
+    book_id: i64,
+    batch_id: i64,
+    photo_root: String,
+) -> Result<XxjzSheetUndoDto, BridgeError> {
+    let photo_root = xxjz_sheet_photo_root(&photo_root)?;
+    let report = {
+        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let conn = guard.as_ref().ok_or(BridgeError {
+            message: "数据库未打开：请先调用 open_db".into(),
+        })?;
+        rstar_storage::xxjz_import::undo_xxjz_sheet_import(conn, book_id, batch_id, &photo_root)?
+    };
+    Ok(XxjzSheetUndoDto {
+        book_id,
+        batch_id,
+        deleted_details: report.deleted_details,
+        deleted_photos: xxjz_sheet_i64(report.deleted_photos),
+        leftover_photo_files: xxjz_sheet_i64(report.leftover_photo_files),
+        photo_error: report.photo_error.unwrap_or_default(),
+    })
+}
+
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。
 pub fn delete_backup(dir: String, path: String) -> Result<(), BridgeError> {
     let dir = std::path::PathBuf::from(dir);
@@ -18066,5 +18523,418 @@ mod tests {
         assert!(log.contains("\"source\":\"unbind\""));
         set_test_photo_sync_db(None);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    // ---------------------------------------------------------------
+    // B3a：六表导入 bridge 三步走（预检 → 提交 → 撤销）
+    //
+    // Dart 的 flutter test 不加载原生库；这里直接调 bridge 公共函数，用内存
+    // sqlite + 合成 BIFF8 `.xls`（无任何真实账单）验证同一入口。
+    // ---------------------------------------------------------------
+
+    const OLE_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    const FREESECT: u32 = 0xFFFF_FFFF;
+    const ENDOFCHAIN: u32 = 0xFFFF_FFFE;
+    const FATSECT: u32 = 0xFFFF_FFFD;
+    const NOSTREAM: u32 = 0xFFFF_FFFF;
+
+    fn put_u16(buf: &mut [u8], off: usize, value: u16) {
+        buf[off..off + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u32(buf: &mut [u8], off: usize, value: u32) {
+        buf[off..off + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u64(buf: &mut [u8], off: usize, value: u64) {
+        buf[off..off + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn xls_dir_entry(name: &str, kind: u8, start: u32, size: u64) -> Vec<u8> {
+        let mut entry = vec![0u8; 128];
+        let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        for (index, unit) in units.iter().enumerate() {
+            put_u16(&mut entry, index * 2, *unit);
+        }
+        put_u16(&mut entry, 0x40, (units.len() * 2) as u16);
+        entry[0x42] = kind;
+        entry[0x43] = 1;
+        put_u32(&mut entry, 0x44, NOSTREAM);
+        put_u32(&mut entry, 0x48, NOSTREAM);
+        put_u32(&mut entry, 0x4C, NOSTREAM);
+        put_u32(&mut entry, 0x74, start);
+        put_u64(&mut entry, 0x78, size);
+        entry
+    }
+
+    fn xls_record(kind: u16, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(payload.len() + 4);
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn xls_bof(kind: u16) -> Vec<u8> {
+        let mut payload = vec![0u8; 16];
+        put_u16(&mut payload, 0, 0x0600);
+        put_u16(&mut payload, 2, kind);
+        put_u16(&mut payload, 4, 0x0DBB);
+        put_u16(&mut payload, 6, 0x07CC);
+        xls_record(0x0809, &payload)
+    }
+
+    fn xls_eof() -> Vec<u8> {
+        xls_record(0x000A, &[])
+    }
+
+    enum XlsCell {
+        Text(&'static str),
+        Number(f64),
+    }
+
+    fn xls_row(row: u16, cells: &[(u16, XlsCell)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (col, cell) in cells {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&row.to_le_bytes());
+            payload.extend_from_slice(&col.to_le_bytes());
+            payload.extend_from_slice(&0u16.to_le_bytes());
+            match cell {
+                XlsCell::Text(text) => {
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    payload.extend_from_slice(&(units.len() as u16).to_le_bytes());
+                    payload.push(1);
+                    for unit in units {
+                        payload.extend_from_slice(&unit.to_le_bytes());
+                    }
+                    out.extend_from_slice(&xls_record(0x0204, &payload));
+                }
+                XlsCell::Number(value) => {
+                    payload.extend_from_slice(&value.to_le_bytes());
+                    out.extend_from_slice(&xls_record(0x0203, &payload));
+                }
+            }
+        }
+        out
+    }
+
+    fn xls_sheet_stream(records: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = xls_bof(0x0010);
+        for record in records {
+            out.extend_from_slice(record);
+        }
+        out.extend_from_slice(&xls_eof());
+        out
+    }
+
+    fn xls_boundsheet(name: &str, offset: usize) -> Vec<u8> {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(offset as u32).to_le_bytes());
+        payload.push(0);
+        payload.push(0);
+        payload.push(units.len() as u8);
+        payload.push(1);
+        for unit in units {
+            payload.extend_from_slice(&unit.to_le_bytes());
+        }
+        xls_record(0x0085, &payload)
+    }
+
+    fn xls_cfb_standard(stream: &[u8]) -> Vec<u8> {
+        const SECTOR: usize = 512;
+        let mut data = stream.to_vec();
+        while data.len() < 4096 || data.len() % SECTOR != 0 {
+            data.push(0);
+        }
+        let sectors = data.len() / SECTOR;
+        let mut fat = vec![FREESECT; 128];
+        fat[0] = FATSECT;
+        fat[1] = ENDOFCHAIN;
+        for index in 0..sectors {
+            fat[2 + index] = if index + 1 < sectors {
+                (3 + index) as u32
+            } else {
+                ENDOFCHAIN
+            };
+        }
+        let mut header = vec![0u8; SECTOR];
+        header[..8].copy_from_slice(&OLE_SIGNATURE);
+        put_u16(&mut header, 0x18, 0x003E);
+        put_u16(&mut header, 0x1A, 3);
+        put_u16(&mut header, 0x1C, 0xFFFE);
+        put_u16(&mut header, 0x1E, 9);
+        put_u16(&mut header, 0x20, 6);
+        put_u32(&mut header, 0x2C, 1);
+        put_u32(&mut header, 0x30, 1);
+        put_u32(&mut header, 0x38, 4096);
+        put_u32(&mut header, 0x3C, ENDOFCHAIN);
+        put_u32(&mut header, 0x40, 0);
+        put_u32(&mut header, 0x44, ENDOFCHAIN);
+        put_u32(&mut header, 0x48, 0);
+        for index in 0..109 {
+            put_u32(&mut header, 0x4C + index * 4, FREESECT);
+        }
+        put_u32(&mut header, 0x4C, 0);
+
+        let mut fat_sector = vec![0u8; SECTOR];
+        for (index, entry) in fat.iter().enumerate() {
+            put_u32(&mut fat_sector, index * 4, *entry);
+        }
+        let mut directory = vec![0u8; SECTOR];
+        directory[..128].copy_from_slice(&xls_dir_entry("Root Entry", 5, ENDOFCHAIN, 0));
+        directory[128..256].copy_from_slice(&xls_dir_entry("Workbook", 2, 2, data.len() as u64));
+
+        let mut out = header;
+        out.extend_from_slice(&fat_sector);
+        out.extend_from_slice(&directory);
+        out.extend_from_slice(&data);
+        out
+    }
+
+    /// 合成六表工作簿：支出 8.46、收入 100.00、转账 5.00；借贷/应付/应收空表。
+    fn xls_synthetic_workbook() -> Vec<u8> {
+        let expense = xls_sheet_stream(&[
+            xls_row(
+                0,
+                &[
+                    (0, XlsCell::Text("账本")),
+                    (1, XlsCell::Text("支出日期")),
+                    (2, XlsCell::Text("支出大类")),
+                    (3, XlsCell::Text("支出小类")),
+                    (4, XlsCell::Text("支出金额")),
+                    (5, XlsCell::Text("支出账户")),
+                    (6, XlsCell::Text("币种")),
+                ],
+            ),
+            xls_row(
+                1,
+                &[
+                    (0, XlsCell::Text("合成账本")),
+                    (1, XlsCell::Text("2026-12-11 10:00:00")),
+                    (2, XlsCell::Text("餐饮")),
+                    (3, XlsCell::Text("午餐")),
+                    (4, XlsCell::Number(8.46)),
+                    (5, XlsCell::Text("现金")),
+                    (6, XlsCell::Text("人民币")),
+                ],
+            ),
+        ]);
+        let income = xls_sheet_stream(&[
+            xls_row(
+                0,
+                &[
+                    (0, XlsCell::Text("账本")),
+                    (1, XlsCell::Text("收入日期")),
+                    (2, XlsCell::Text("收入大类")),
+                    (3, XlsCell::Text("收入小类")),
+                    (4, XlsCell::Text("收入金额")),
+                    (5, XlsCell::Text("收入账户")),
+                    (6, XlsCell::Text("币种")),
+                ],
+            ),
+            xls_row(
+                1,
+                &[
+                    (0, XlsCell::Text("合成账本")),
+                    (1, XlsCell::Text("2026-12-11 11:00:00")),
+                    (2, XlsCell::Text("工资")),
+                    (3, XlsCell::Text("月薪")),
+                    (4, XlsCell::Number(100.0)),
+                    (5, XlsCell::Text("银行卡")),
+                    (6, XlsCell::Text("人民币")),
+                ],
+            ),
+        ]);
+        let transfer = xls_sheet_stream(&[
+            xls_row(
+                0,
+                &[
+                    (0, XlsCell::Text("账本")),
+                    (1, XlsCell::Text("转账日期")),
+                    (2, XlsCell::Text("金额")),
+                    (3, XlsCell::Text("币种")),
+                    (4, XlsCell::Text("转出账户")),
+                    (5, XlsCell::Text("转入账户")),
+                ],
+            ),
+            xls_row(
+                1,
+                &[
+                    (0, XlsCell::Text("合成账本")),
+                    (1, XlsCell::Text("2026-12-11 12:00:00")),
+                    (2, XlsCell::Number(5.0)),
+                    (3, XlsCell::Text("人民币")),
+                    (4, XlsCell::Text("银行卡")),
+                    (5, XlsCell::Text("现金")),
+                ],
+            ),
+        ]);
+        let empty = xls_sheet_stream(&[]);
+        let sheets = [
+            ("支出", expense),
+            ("收入", income),
+            ("转账", transfer),
+            ("借贷", empty.clone()),
+            ("应付款", empty.clone()),
+            ("应收款", empty),
+        ];
+
+        let bounds_len: usize = sheets
+            .iter()
+            .map(|(name, _)| 4 + 8 + name.encode_utf16().count() * 2)
+            .sum();
+        let mut workbook = xls_bof(0x0005);
+        let mut offset = 20 + bounds_len + 4;
+        for (name, stream) in &sheets {
+            workbook.extend_from_slice(&xls_boundsheet(name, offset));
+            offset += stream.len();
+        }
+        workbook.extend_from_slice(&xls_eof());
+        for (_, stream) in &sheets {
+            workbook.extend_from_slice(stream);
+        }
+        xls_cfb_standard(&workbook)
+    }
+
+    struct BridgeGlobalsGuard {
+        dir: std::path::PathBuf,
+    }
+
+    impl Drop for BridgeGlobalsGuard {
+        fn drop(&mut self) {
+            *CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *DB_PATH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn xxjz_sheet_inspect_commit_undo_roundtrip() {
+        let conn = seeded();
+        {
+            let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(conn);
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-xxjz-bridge-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        let photo_root = dir.join("rstar-photos");
+        std::fs::create_dir_all(photo_root.join("gen-test").join("photos")).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-test\n").unwrap();
+        let photo_root_arg = photo_root.to_string_lossy().to_string();
+        let now_ms = 1_767_225_600_000i64;
+        let xls = xls_synthetic_workbook();
+
+        let preview = inspect_xxjz_sheet_import(
+            xls.clone(),
+            None,
+            photo_root_arg.clone(),
+            "合成.xls".to_string(),
+            false,
+            now_ms,
+        )
+        .unwrap();
+        assert_eq!(preview.rows_total, 3);
+        assert_eq!(preview.expense_count, 1);
+        assert_eq!(preview.expense_total_cents, 846);
+        assert_eq!(preview.income_count, 1);
+        assert_eq!(preview.income_total_cents, 10_000);
+        assert_eq!(preview.transfer_count, 1);
+        assert_eq!(preview.transfer_total_cents, 500);
+        assert_eq!(preview.requested_book_name, "合成账本");
+        assert_eq!(preview.suggested_book_name, "合成账本");
+        assert!(!preview.same_name_existing);
+        assert_eq!(preview.photo_generation, "gen-test");
+        assert_eq!(preview.missing_images, 0);
+        let cash = preview
+            .account_totals
+            .iter()
+            .find(|total| total.account == "现金")
+            .unwrap();
+        assert_eq!((cash.count, cash.total_cents), (2, 1_346));
+        let card = preview
+            .account_totals
+            .iter()
+            .find(|total| total.account == "银行卡")
+            .unwrap();
+        assert_eq!((card.count, card.total_cents), (2, 10_500));
+
+        // 预检后照片代被切换：提交必须失败，且不写库。
+        std::fs::write(photo_root.join("CURRENT"), "gen-other\n").unwrap();
+        let stale = commit_xxjz_sheet_import(preview.ticket.clone(), now_ms + 1).unwrap_err();
+        assert!(
+            stale.message.contains("照片代已切换"),
+            "应提示重新预检：{}",
+            stale.message
+        );
+        let books_after_stale: i64 = CONN
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE name = '合成账本'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(books_after_stale, 0, "代切换失败不得留下账本");
+
+        // 恢复同一代后重新预检并提交。
+        std::fs::write(photo_root.join("CURRENT"), "gen-test\n").unwrap();
+        let preview = inspect_xxjz_sheet_import(
+            xls,
+            None,
+            photo_root_arg.clone(),
+            "合成.xls".to_string(),
+            false,
+            now_ms + 2,
+        )
+        .unwrap();
+        let committed = commit_xxjz_sheet_import(preview.ticket, now_ms + 3).unwrap();
+        assert_eq!(committed.imported, 3);
+        assert_eq!(committed.amount_sum_cents, 11_346);
+        assert_eq!(committed.book_name, "合成账本");
+        assert_eq!(committed.photo_generation, "");
+        assert_eq!(committed.missing_images, 0);
+
+        let guard = CONN.lock().unwrap();
+        let conn = guard.as_ref().unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1 AND from_src = 6",
+                [committed.book_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 3);
+        drop(guard);
+
+        let undo =
+            undo_xxjz_sheet_import(committed.book_id, committed.batch_id, photo_root_arg).unwrap();
+        assert_eq!(undo.deleted_details, 3);
+        assert_eq!(undo.deleted_photos, 0);
+        let remaining: i64 = CONN
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE id = ?1",
+                [committed.book_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0);
     }
 }

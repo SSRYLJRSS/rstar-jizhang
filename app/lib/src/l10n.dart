@@ -719,6 +719,30 @@ abstract class RstarStrings {
   /// 图片查看器空态。
   String get photoViewerEmpty;
 
+  /// 图片查看器顶栏：添加图片。
+  String get photoViewerAdd;
+
+  /// 图片查看器顶栏：移除图片。
+  String get photoViewerDelete;
+
+  /// 移除图片确认标题。
+  String get photoViewerDeleteTitle;
+
+  /// 移除图片确认正文（只移除引用，不删除手机文件）。
+  String get photoViewerDeleteBody;
+
+  /// 缩略条操作提示。
+  String get photoViewerReorderHint;
+
+  /// 选图来源：拍照。
+  String get photoSourceCamera;
+
+  /// 选图来源：从相册选择。
+  String get photoSourceGallery;
+
+  /// 图片写回返回 0（账单已删除/不可写）。
+  String get msgPhotoUnavailable;
+
   /// 缩略图无障碍标签「第 index 张，共 total 张」。
   String photoPosition(int index, int total);
 
@@ -1643,6 +1667,151 @@ abstract class RstarStrings {
   /// 导出/导入失败。
   String get importExportFailed;
 
+  // ---- 小星六表导入（B3b） ----
+  /// 入口标题。
+  String get xxjzSheetImportTitle;
+
+  /// 入口说明。
+  String get xxjzSheetImportHint;
+
+  /// 选择 .xls 文件。
+  String get xxjzSheetPickXls;
+
+  /// 选择图片 ZIP（可选）。
+  String get xxjzSheetPickZip;
+
+  /// 未选择 .xls 时的说明。
+  String get xxjzSheetXlsHint;
+
+  /// 未选择图片 ZIP 时的说明。
+  String get xxjzSheetZipHint;
+
+  /// 预检按钮。
+  String get xxjzSheetPreflight;
+
+  /// 预检进行中。
+  String get xxjzSheetPreflighting;
+
+  /// 预览页标题。
+  String get xxjzSheetPreviewTitle;
+
+  /// 账本字段名。
+  String get xxjzSheetBookName;
+
+  /// 同名提示（将新建的账本名）。
+  String xxjzSheetSameName(String name);
+
+  /// 同名空账本复用提示。
+  String xxjzSheetReuseEmptyBook(String name);
+
+  /// 导入页「最近一次导入」汇总（可撤销）。
+  String xxjzSheetLastImportSummary(int count);
+
+  /// 支出。
+  String get xxjzSheetExpense;
+
+  /// 收入。
+  String get xxjzSheetIncome;
+
+  /// 转账。
+  String get xxjzSheetTransfer;
+
+  /// 条数与合计。
+  String xxjzSheetCountAmount(int count, String amount);
+
+  /// 图片字段名。
+  String get xxjzSheetImages;
+
+  /// 图片引用/缺图数。
+  String xxjzSheetImageSummary(int refs, int missing);
+
+  /// 时间口径。
+  String get xxjzSheetTimeZone;
+
+  /// 缺图警告。
+  String xxjzSheetMissingWarning(int missing);
+
+  /// 缺图时仅导入账务。
+  String get xxjzSheetImportAnyway;
+
+  /// 正常开始导入。
+  String get xxjzSheetStartImport;
+
+  /// 提交进行中。
+  String get xxjzSheetImporting;
+
+  /// 未选择 .xls。
+  String get xxjzSheetNoXls;
+
+  /// 读取文件失败。
+  String get xxjzSheetReadFailed;
+
+  /// 预检失败（通用）。
+  String get xxjzSheetInspectFailed;
+
+  /// 预检失败：文件结构不对。
+  String get xxjzSheetInspectFileWrong;
+
+  /// 预检失败：金额无法识别。
+  String get xxjzSheetInspectAmountWrong;
+
+  /// 预检失败：日期无法识别。
+  String get xxjzSheetInspectDateWrong;
+
+  /// 预检失败：图片包有问题。
+  String get xxjzSheetInspectImageWrong;
+
+  /// 提交失败（通用）。
+  String get xxjzSheetCommitFailed;
+
+  /// 预检票据过期。
+  String get xxjzSheetTicketExpired;
+
+  /// 照片代切换标题。
+  String get xxjzSheetGenerationChangedTitle;
+
+  /// 照片代切换说明。
+  String get xxjzSheetGenerationChanged;
+
+  /// 结果页标题。
+  String get xxjzSheetResultTitle;
+
+  /// 结果页账本字段。
+  String get xxjzSheetResultBook;
+
+  /// 结果页条数。
+  String xxjzSheetResultRows(int count);
+
+  /// 结果页合计。
+  String xxjzSheetResultAmount(String amount);
+
+  /// 结果页图片数。
+  String xxjzSheetResultPhotos(int count);
+
+  /// 结果页缺图数。
+  String xxjzSheetResultMissing(int count);
+
+  /// 打开账本。
+  String get xxjzSheetOpenBook;
+
+  /// 打开账本失败。
+  String get xxjzSheetOpenBookFailed;
+
+  /// 撤销这次导入。
+  String get xxjzSheetUndo;
+
+  /// 撤销确认。
+  String get xxjzSheetUndoConfirm;
+
+  /// 已撤销。
+  String get xxjzSheetUndone;
+
+  /// 撤销失败。
+  String get xxjzSheetUndoFailed;
+
+  /// 账本有本批之外的数据，不能整本撤销。
+  String get xxjzSheetUndoNotAllowed;
+
   // ---- 通用选择器（UI-02） ----
   /// 分类选择器搜索框占位。
   String get searchCategoryHint;
@@ -2379,6 +2548,15 @@ abstract class RstarStrings {
 
   /// 浏览器打不开时的可复制链接提示。
   String get updateOpenFailed;
+
+  /// 浏览器打不开时的弹窗标题。
+  String get updateOpenFailedTitle;
+
+  /// 复制链接按钮。
+  String get updateCopyLink;
+
+  /// 链接已复制提示。
+  String get updateLinkCopied;
 
   /// 无法确定时的弹窗标题。
   String get updateUnknownTitle;
@@ -3548,6 +3726,22 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoViewerEmpty => '没有图片';
   @override
+  String get photoViewerAdd => '添加图片';
+  @override
+  String get photoViewerDelete => '移除图片';
+  @override
+  String get photoViewerDeleteTitle => '从账单移除这张图片？';
+  @override
+  String get photoViewerDeleteBody => '只从账单移除，不删除手机里的文件。';
+  @override
+  String get photoViewerReorderHint => '点击切换大图，长按拖动排序';
+  @override
+  String get photoSourceCamera => '拍照';
+  @override
+  String get photoSourceGallery => '从相册选择';
+  @override
+  String get msgPhotoUnavailable => '账单已删除或不可写';
+  @override
   String photoPosition(int index, int total) => '第 $index 张，共 $total 张';
 
   // ---- 账本 / 分类管理（WP-21b） ----
@@ -4293,6 +4487,107 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get importExportFailed => '操作失败';
 
+  // ---- 小星六表导入（B3b） ----
+  @override
+  String get xxjzSheetImportTitle => '从小星导入';
+  @override
+  String get xxjzSheetImportHint => '选择小星导出的 .xls；图片可另选 ZIP（可选）';
+  @override
+  String get xxjzSheetPickXls => '选择 .xls 文件';
+  @override
+  String get xxjzSheetPickZip => '选择图片 ZIP（可选）';
+  @override
+  String get xxjzSheetXlsHint => '小星导出的原始 .xls';
+  @override
+  String get xxjzSheetZipHint => '包含图片文件的 ZIP；可选';
+  @override
+  String get xxjzSheetPreflight => '预检';
+  @override
+  String get xxjzSheetPreflighting => '正在预检…';
+  @override
+  String get xxjzSheetPreviewTitle => '导入预览';
+  @override
+  String get xxjzSheetBookName => '账本';
+  @override
+  String xxjzSheetSameName(String name) => '同名账本已存在，将新建：$name';
+  @override
+  String xxjzSheetReuseEmptyBook(String name) => '同名空账本已存在，将复用：$name';
+  @override
+  String xxjzSheetLastImportSummary(int count) => '最近一次导入：$count 条，可撤销';
+  @override
+  String get xxjzSheetExpense => '支出';
+  @override
+  String get xxjzSheetIncome => '收入';
+  @override
+  String get xxjzSheetTransfer => '转账';
+  @override
+  String xxjzSheetCountAmount(int count, String amount) =>
+      '$count 笔 · ¥$amount';
+  @override
+  String get xxjzSheetImages => '图片';
+  @override
+  String xxjzSheetImageSummary(int refs, int missing) =>
+      '引用 $refs 张，缺图 $missing 张';
+  @override
+  String get xxjzSheetTimeZone => '时间口径：按 UTC+8 解释';
+  @override
+  String xxjzSheetMissingWarning(int missing) =>
+      '有 $missing 个图片引用缺失；继续导入时这些行将不带图片。';
+  @override
+  String get xxjzSheetImportAnyway => '仅导入账务';
+  @override
+  String get xxjzSheetStartImport => '开始导入';
+  @override
+  String get xxjzSheetImporting => '正在导入…';
+  @override
+  String get xxjzSheetNoXls => '请先选择 .xls 文件';
+  @override
+  String get xxjzSheetReadFailed => '读取文件失败';
+  @override
+  String get xxjzSheetInspectFailed => '预检失败，请确认文件是小星导出的 .xls';
+  @override
+  String get xxjzSheetInspectFileWrong => '文件不是小星的六表格式';
+  @override
+  String get xxjzSheetInspectAmountWrong => '文件中有金额无法识别';
+  @override
+  String get xxjzSheetInspectDateWrong => '文件中有日期无法识别（应为 yyyy-MM-dd HH:mm:ss）';
+  @override
+  String get xxjzSheetInspectImageWrong => '图片 ZIP 无法读取或与图片引用不匹配';
+  @override
+  String get xxjzSheetCommitFailed => '导入失败，请返回重新预检或稍后重试';
+  @override
+  String get xxjzSheetTicketExpired => '预检已过期，请返回重新预检';
+  @override
+  String get xxjzSheetGenerationChangedTitle => '照片存储已切换';
+  @override
+  String get xxjzSheetGenerationChanged => '预检后照片存储已切换，请返回重新预检。';
+  @override
+  String get xxjzSheetResultTitle => '导入完成';
+  @override
+  String get xxjzSheetResultBook => '账本';
+  @override
+  String xxjzSheetResultRows(int count) => '已导入 $count 笔';
+  @override
+  String xxjzSheetResultAmount(String amount) => '合计 ¥$amount';
+  @override
+  String xxjzSheetResultPhotos(int count) => '图片 $count 张';
+  @override
+  String xxjzSheetResultMissing(int count) => '$count 个图片引用已跳过';
+  @override
+  String get xxjzSheetOpenBook => '打开账本';
+  @override
+  String get xxjzSheetOpenBookFailed => '无法切换到导入的账本';
+  @override
+  String get xxjzSheetUndo => '撤销这次导入';
+  @override
+  String get xxjzSheetUndoConfirm => '撤销会删除这次新建的账本、明细与本批照片，无法恢复。';
+  @override
+  String get xxjzSheetUndone => '已撤销这次导入';
+  @override
+  String get xxjzSheetUndoFailed => '撤销失败，请稍后重试';
+  @override
+  String get xxjzSheetUndoNotAllowed => '账本已有本批之外的数据，不能整本撤销';
+
   // ---- 通用选择器（UI-02） ----
   @override
   String get searchCategoryHint => '搜索分类';
@@ -4833,6 +5128,12 @@ class RstarStringsZh extends RstarStrings {
   String get updateSkipVersion => '跳过此版本';
   @override
   String get updateOpenFailed => '未能打开浏览器，可复制以下链接：';
+  @override
+  String get updateOpenFailedTitle => '无法打开浏览器';
+  @override
+  String get updateCopyLink => '复制链接';
+  @override
+  String get updateLinkCopied => '链接已复制';
   @override
   String get updateUnknownTitle => '无法确定最新版本';
   @override
@@ -5992,6 +6293,25 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoViewerEmpty => 'No photos';
   @override
+  String get photoViewerAdd => 'Add photo';
+  @override
+  String get photoViewerDelete => 'Remove photo';
+  @override
+  String get photoViewerDeleteTitle => 'Remove this photo from the bill?';
+  @override
+  String get photoViewerDeleteBody =>
+      'Only removes it from the bill; the file stays on your phone.';
+  @override
+  String get photoViewerReorderHint =>
+      'Tap to switch, press and hold to reorder';
+  @override
+  String get photoSourceCamera => 'Camera';
+  @override
+  String get photoSourceGallery => 'Choose from gallery';
+  @override
+  String get msgPhotoUnavailable =>
+      'This bill was deleted or is no longer writable';
+  @override
   String photoPosition(int index, int total) => 'Photo $index of $total';
 
   // ---- 账本 / 分类管理（WP-21b） ----
@@ -6796,6 +7116,126 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get importExportFailed => 'Operation failed';
 
+  // ---- Little Star six-sheet import (B3b) ----
+  @override
+  String get xxjzSheetImportTitle => 'Import from Little Star';
+  @override
+  String get xxjzSheetImportHint =>
+      'Choose the .xls exported by Little Star; the image ZIP is optional';
+  @override
+  String get xxjzSheetPickXls => 'Choose .xls file';
+  @override
+  String get xxjzSheetPickZip => 'Choose image ZIP (optional)';
+  @override
+  String get xxjzSheetXlsHint => 'The original .xls exported by Little Star';
+  @override
+  String get xxjzSheetZipHint => 'ZIP containing the image files; optional';
+  @override
+  String get xxjzSheetPreflight => 'Preview';
+  @override
+  String get xxjzSheetPreflighting => 'Checking file…';
+  @override
+  String get xxjzSheetPreviewTitle => 'Import preview';
+  @override
+  String get xxjzSheetBookName => 'Book';
+  @override
+  String xxjzSheetSameName(String name) =>
+      'A book with this name already exists; a new book will be created: $name';
+  @override
+  String xxjzSheetReuseEmptyBook(String name) =>
+      'An empty book with this name already exists; it will be reused: $name';
+  @override
+  String xxjzSheetLastImportSummary(int count) => count == 1
+      ? 'Latest import: 1 entry, undoable'
+      : 'Latest import: $count entries, undoable';
+  @override
+  String get xxjzSheetExpense => 'Expenses';
+  @override
+  String get xxjzSheetIncome => 'Income';
+  @override
+  String get xxjzSheetTransfer => 'Transfers';
+  @override
+  String xxjzSheetCountAmount(int count, String amount) =>
+      count == 1 ? '1 entry · ¥$amount' : '$count entries · ¥$amount';
+  @override
+  String get xxjzSheetImages => 'Images';
+  @override
+  String xxjzSheetImageSummary(int refs, int missing) =>
+      '$refs references, $missing missing';
+  @override
+  String get xxjzSheetTimeZone => 'Times are interpreted as UTC+8';
+  @override
+  String xxjzSheetMissingWarning(int missing) =>
+      '$missing image references are missing. If you continue, those rows will import without images.';
+  @override
+  String get xxjzSheetImportAnyway => 'Import transactions only';
+  @override
+  String get xxjzSheetStartImport => 'Start import';
+  @override
+  String get xxjzSheetImporting => 'Importing…';
+  @override
+  String get xxjzSheetNoXls => 'Choose an .xls file first';
+  @override
+  String get xxjzSheetReadFailed => 'Could not read the file';
+  @override
+  String get xxjzSheetInspectFailed =>
+      'Preview failed. Make sure this is the .xls exported by Little Star.';
+  @override
+  String get xxjzSheetInspectFileWrong =>
+      'The file is not the Little Star six-sheet workbook.';
+  @override
+  String get xxjzSheetInspectAmountWrong =>
+      'An amount in the file could not be read.';
+  @override
+  String get xxjzSheetInspectDateWrong =>
+      'A date in the file could not be read (expected yyyy-MM-dd HH:mm:ss).';
+  @override
+  String get xxjzSheetInspectImageWrong =>
+      'The image ZIP could not be read or does not match the image references.';
+  @override
+  String get xxjzSheetCommitFailed =>
+      'Import failed. Go back and preview again, or try later.';
+  @override
+  String get xxjzSheetTicketExpired =>
+      'The preview has expired. Go back and preview again.';
+  @override
+  String get xxjzSheetGenerationChangedTitle => 'Photo storage changed';
+  @override
+  String get xxjzSheetGenerationChanged =>
+      'The photo generation changed after preview. Go back and preview again.';
+  @override
+  String get xxjzSheetResultTitle => 'Import complete';
+  @override
+  String get xxjzSheetResultBook => 'Book';
+  @override
+  String xxjzSheetResultRows(int count) =>
+      count == 1 ? 'Imported 1 entry' : 'Imported $count entries';
+  @override
+  String xxjzSheetResultAmount(String amount) => 'Total ¥$amount';
+  @override
+  String xxjzSheetResultPhotos(int count) =>
+      count == 1 ? '1 photo' : '$count photos';
+  @override
+  String xxjzSheetResultMissing(int count) => count == 1
+      ? '1 image reference was skipped'
+      : '$count image references were skipped';
+  @override
+  String get xxjzSheetOpenBook => 'Open book';
+  @override
+  String get xxjzSheetOpenBookFailed => 'Could not switch to the imported book';
+  @override
+  String get xxjzSheetUndo => 'Undo this import';
+  @override
+  String get xxjzSheetUndoConfirm =>
+      'This deletes the newly created book, its entries and this batch\'s photos. It cannot be undone.';
+  @override
+  String get xxjzSheetUndone => 'Import undone';
+  @override
+  String get xxjzSheetUndoFailed => 'Undo failed. Try again later.';
+  @override
+  String get xxjzSheetUndoNotAllowed =>
+      'This book has entries outside this import batch, so it cannot be undone as a whole.';
+
   // ---- Shared picker (UI-02) ----
   @override
   String get searchCategoryHint => 'Search categories';
@@ -7362,6 +7802,12 @@ class RstarStringsEn extends RstarStrings {
   String get updateSkipVersion => 'Skip this version';
   @override
   String get updateOpenFailed => 'Could not open the browser. Copy this link:';
+  @override
+  String get updateOpenFailedTitle => 'Cannot open the browser';
+  @override
+  String get updateCopyLink => 'Copy link';
+  @override
+  String get updateLinkCopied => 'Link copied';
   @override
   String get updateUnknownTitle => 'Cannot determine the latest version';
   @override

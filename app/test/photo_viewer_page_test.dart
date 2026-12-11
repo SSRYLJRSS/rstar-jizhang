@@ -1,12 +1,17 @@
-// 只读查看器：空态、左右滑动、底部缩略条点选、分享失败提示、缺图兜底。
+// 查看器：增删排序写回（只传 detailId/photosJson）、守卫、回滚、分享与缺图兜底。
 
 import 'dart:io';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/photo/photo_source_sheet.dart';
+import 'package:rstar_flutter/src/photo/photo_viewer_data_source.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
 
 Widget _host(Widget child) => MaterialApp(
   locale: const Locale('en'),
@@ -14,13 +19,107 @@ Widget _host(Widget child) => MaterialApp(
   home: child,
 );
 
+DetailDto _detail({
+  int id = 7,
+  int comboGroupId = 0,
+  int photoCount = 0,
+  String imgJson = '',
+}) => DetailDto(
+  id: id,
+  detailType: 0,
+  timeMs: 0,
+  amountCents: 100,
+  sign: '-',
+  categoryName: '',
+  accountName: '',
+  remark: '',
+  groupId: 0,
+  categoryId: 0,
+  accountId: 0,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: 0,
+  currencyId: 0,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  tagIds: Int64List.fromList(const <int>[]),
+  memberIds: Int64List.fromList(const <int>[]),
+  shopId: 0,
+  shopName: '',
+  preferentialCents: 0,
+  refundCents: 0,
+  comboGroupId: comboGroupId,
+  comboName: '',
+  splitParentId: 0,
+  mergedIntoId: 0,
+  importBatchId: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  countsInRegularStats: true,
+  paid: true,
+  dueDateMs: 0,
+  photoCount: photoCount,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: imgJson,
+);
+
+DetailDto _withPaths(List<String> paths, {int id = 7}) =>
+    _detail(id: id, photoCount: paths.length, imgJson: encodePhotoPaths(paths));
+
+/// 记录写回参数；可按需返回 0 或抛错。
+class _FakeSource implements PhotoViewerDataSource {
+  _FakeSource({required this.details, this.saveResult = 1, this.saveError});
+
+  final Map<int, DetailDto> details;
+  int saveResult;
+  Object? saveError;
+  final List<({int detailId, String photosJson})> saves =
+      <({int detailId, String photosJson})>[];
+
+  @override
+  Future<DetailDto> loadDetail(int id) async {
+    final detail = details[id];
+    if (detail == null) throw StateError('missing detail $id');
+    return detail;
+  }
+
+  @override
+  Future<int> savePhotos({
+    required int detailId,
+    required String photosJson,
+  }) async {
+    saves.add((detailId: detailId, photosJson: photosJson));
+    if (saveError != null) throw saveError!;
+    return saveResult;
+  }
+}
+
+Future<void> _pump(WidgetTester tester, PhotoViewerPage page) async {
+  await tester.pumpWidget(_host(page));
+  await tester.pumpAndSettle();
+}
+
+IconButton _button(WidgetTester tester, Key key) =>
+    tester.widget<IconButton>(find.byKey(key));
+
 void main() {
   setUp(resetPhotoPathCacheForTest);
   tearDown(resetPhotoPathCacheForTest);
 
   testWidgets('空态：显示「No photos」，不挂 PageView', (tester) async {
-    await tester.pumpWidget(
-      _host(const PhotoViewerPage(bookId: 1, photos: <String>[])),
+    final source = _FakeSource(details: <int, DetailDto>{7: _detail()});
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: const <String>[],
+        dataSource: source,
+      ),
     );
 
     expect(find.text('No photos'), findsOneWidget);
@@ -29,12 +128,17 @@ void main() {
 
   testWidgets('大图左右滑动切换并更新计数', (tester) async {
     debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
-    await tester.pumpWidget(
-      _host(
-        const PhotoViewerPage(
-          bookId: 1,
-          photos: <String>['book_1/a.jpg', 'book_1/b.jpg'],
-        ),
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
       ),
     );
     expect(find.text('1 / 2'), findsOneWidget);
@@ -47,12 +151,17 @@ void main() {
 
   testWidgets('底部缩略条点选切换大图', (tester) async {
     debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
-    await tester.pumpWidget(
-      _host(
-        const PhotoViewerPage(
-          bookId: 1,
-          photos: <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'],
-        ),
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
       ),
     );
     expect(find.text('1 / 3'), findsOneWidget);
@@ -63,19 +172,293 @@ void main() {
     expect(find.text('3 / 3'), findsOneWidget);
   });
 
+  testWidgets('添加：追加到末尾并只写 (detailId, photosJson)', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    var cameraPicked = true;
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+        pickPhoto: ({required bookId, required camera}) async {
+          cameraPicked = camera;
+          return 'book_1/new.jpg';
+        },
+      ),
+    );
+
+    await tester.tap(find.byKey(photoViewerAddKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(photoSourceGalleryKey));
+    await tester.pumpAndSettle();
+
+    expect(cameraPicked, isFalse);
+    expect(find.text('3 / 3'), findsOneWidget);
+    // 追加后大图也要跟到底部计数/选中项，不能停在旧页。
+    final pageController = tester
+        .widget<PageView>(find.byType(PageView))
+        .controller!;
+    expect(pageController.page!.round(), 2);
+    expect(source.saves, hasLength(1));
+    expect(source.saves.single.detailId, 7);
+    expect(
+      source.saves.single.photosJson,
+      encodePhotoPaths(<String>[
+        'book_1/a.jpg',
+        'book_1/b.jpg',
+        'book_1/new.jpg',
+      ]),
+    );
+  });
+
+  testWidgets('移除：二次确认后删除并把大图下标夹取到新范围', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+      ),
+    );
+    await tester.tap(find.byKey(photoViewerThumbKey(2)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(photoViewerDeleteKey));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove this photo from the bill?'), findsOneWidget);
+    expect(
+      find.text('Only removes it from the bill; the file stays on your phone.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(source.saves.single.detailId, 7);
+    expect(
+      source.saves.single.photosJson,
+      encodePhotoPaths(<String>['book_1/a.jpg', 'book_1/b.jpg']),
+    );
+  });
+
+  testWidgets('排序：拖动回调立即写回新顺序', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+      ),
+    );
+
+    tester
+        .widget<ReorderableListView>(find.byType(ReorderableListView))
+        .onReorderItem!(0, 2);
+    await tester.pumpAndSettle();
+
+    expect(
+      source.saves.single.photosJson,
+      encodePhotoPaths(<String>[
+        'book_1/b.jpg',
+        'book_1/c.jpg',
+        'book_1/a.jpg',
+      ]),
+    );
+    expect(find.text('3 / 3'), findsOneWidget);
+    // 写回结束后顶栏与拖动提示要恢复，不能停在写回中的禁用态。
+    expect(_button(tester, photoViewerAddKey).onPressed, isNotNull);
+    expect(_button(tester, photoViewerDeleteKey).onPressed, isNotNull);
+    expect(
+      find.text('Tap to switch, press and hold to reorder'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('写回返回 0：提示「账单已删除或不可写」并回滚', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+      saveResult: 0,
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+        pickPhoto: ({required bookId, required camera}) async =>
+            'book_1/new.jpg',
+      ),
+    );
+
+    await tester.tap(find.byKey(photoViewerAddKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(photoSourceGalleryKey));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('This bill was deleted or is no longer writable'),
+      findsOneWidget,
+    );
+    expect(find.text('1 / 2'), findsOneWidget);
+  });
+
+  testWidgets('写回抛错：回滚本地顺序并提示', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+      saveError: Exception('boom'),
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+        pickPhoto: ({required bookId, required camera}) async =>
+            'book_1/new.jpg',
+      ),
+    );
+
+    await tester.tap(find.byKey(photoViewerAddKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(photoSourceGalleryKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.textContaining('boom'), findsOneWidget);
+  });
+
+  testWidgets('重复相对路径：缩略条 key 不冲突，排序不崩', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg', 'book_1/a.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+      ),
+    );
+
+    tester
+        .widget<ReorderableListView>(find.byType(ReorderableListView))
+        .onReorderItem!(1, 0);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      source.saves.single.photosJson,
+      encodePhotoPaths(<String>['book_1/a.jpg', 'book_1/a.jpg']),
+    );
+  });
+
+  testWidgets('只读态（图片数据异常）：增删按钮禁用，无写回', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    // Rust 精确计数 2，但解析只能得到 1：round-trip 守卫不通过。
+    final source = _FakeSource(
+      details: <int, DetailDto>{
+        7: _detail(photoCount: 2, imgJson: '{"s":["book_1/a.jpg"]}'),
+      },
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: const <String>['book_1/a.jpg'],
+        dataSource: source,
+      ),
+    );
+
+    expect(_button(tester, photoViewerAddKey).onPressed, isNull);
+    expect(_button(tester, photoViewerDeleteKey).onPressed, isNull);
+    expect(source.saves, isEmpty);
+  });
+
+  testWidgets('组合账单：显示组根图片，写回也写组根', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final rootPhotos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{
+        11: _detail(
+          id: 11,
+          comboGroupId: 11,
+          photoCount: rootPhotos.length,
+          imgJson: encodePhotoPaths(rootPhotos),
+        ),
+        12: _detail(id: 12, comboGroupId: 11),
+      },
+    );
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 12,
+        bookId: 1,
+        photos: const <String>[],
+        dataSource: source,
+      ),
+    );
+
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byKey(photoViewerThumbKey(1)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(photoViewerDeleteKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(source.saves.single.detailId, 11);
+    expect(
+      source.saves.single.photosJson,
+      encodePhotoPaths(<String>['book_1/a.jpg']),
+    );
+  });
+
   testWidgets('分享失败：整体 try/catch 后提示失败文案', (tester) async {
     final dir = Directory.systemTemp.createTempSync('rstar-viewer-test-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/a.jpg')
       ..writeAsStringSync('not-a-real-jpeg');
+    final photos = <String>[file.path];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
 
-    await tester.pumpWidget(
-      _host(
-        PhotoViewerPage(
-          bookId: 1,
-          photos: <String>[file.path],
-          shareFile: (path, mime) async => false,
-        ),
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+        shareFile: (path, mime) async => false,
       ),
     );
 
@@ -86,11 +469,17 @@ void main() {
   });
 
   testWidgets('图片文件被移走：显示破图占位，不崩', (tester) async {
+    final photos = <String>['/definitely/missing/photo.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
     await tester.pumpWidget(
       _host(
-        const PhotoViewerPage(
+        PhotoViewerPage(
+          detailId: 7,
           bookId: 1,
-          photos: <String>['/definitely/missing/photo.jpg'],
+          photos: photos,
+          dataSource: source,
         ),
       ),
     );

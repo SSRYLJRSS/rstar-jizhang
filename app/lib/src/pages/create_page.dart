@@ -28,6 +28,7 @@ import '../design/components/key_pad.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../photo/photo_source_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
@@ -2468,7 +2469,7 @@ class _CreatePageState extends State<CreatePage> {
                         Icons.add_a_photo_outlined,
                         size: Tokens.iconMd,
                       ),
-                      onPressed: () => _choosePhotoSource(s),
+                      onPressed: () => _choosePhotoSource(),
                     ),
                   ],
                 ),
@@ -2552,28 +2553,8 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 选择照片来源（相册 / 相机）。
-  Future<void> _choosePhotoSource(RstarStrings s) async {
-    final camera = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: Text(s.addPhoto),
-              onTap: () => Navigator.of(sheetContext).pop(true),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: Text(s.settingsMoreTitle),
-              onTap: () => Navigator.of(sheetContext).pop(false),
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _choosePhotoSource() async {
+    final camera = await showPhotoSourceSheet(context);
     if (camera == null || !mounted) return;
     await _addPhoto(camera: camera);
   }

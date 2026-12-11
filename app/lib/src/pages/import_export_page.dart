@@ -26,6 +26,7 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import 'xxjz_sheet_import_page.dart';
 
 /// 账单导入与导出页。
 class ImportExportPage extends StatefulWidget {
@@ -34,6 +35,13 @@ class ImportExportPage extends StatefulWidget {
 
   @override
   State<ImportExportPage> createState() => _ImportExportPageState();
+}
+
+class _XxjzLastImport {
+  const _XxjzLastImport({required this.book, required this.batch});
+
+  final BookDto book;
+  final ImportBatchDto batch;
 }
 
 class _ImportExportPageState extends State<ImportExportPage> {
@@ -46,8 +54,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
   String? _importName;
   ImportReportDto? _importReport;
 
-  /// 最近导入批次（可撤销）。
+  /// 最近导入批次（CSV 等通用批次，可撤销）。
   List<ImportBatchDto> _batches = const <ImportBatchDto>[];
+
+  /// 最近一次小星导入（跨账本扫描，结果页离开后仍可撤销）。
+  _XxjzLastImport? _lastXxjz;
 
   /// 最近一次失败原因与可重试动作。
   String? _error;
@@ -65,9 +76,36 @@ class _ImportExportPageState extends State<ImportExportPage> {
   Future<void> _loadBatches() async {
     try {
       final info = await ensureDb();
-      final batches = await listImportBatches(bookId: info.bookId, limit: 10);
+      final books = await listBooks();
+      final byBook = <int, List<ImportBatchDto>>{
+        info.bookId.toInt(): await listImportBatches(
+          bookId: info.bookId,
+          limit: 10,
+        ),
+      };
+      _XxjzLastImport? latest;
+      for (final book in books) {
+        final batches = byBook[book.id.toInt()] ??= await listImportBatches(
+          bookId: book.id,
+          limit: 10,
+        );
+        for (final batch in batches) {
+          if (batch.status.toInt() != 1 || !batch.source.startsWith('xxjz-')) {
+            continue;
+          }
+          if (latest == null ||
+              batch.createdMs.toInt() > latest.batch.createdMs.toInt()) {
+            latest = _XxjzLastImport(book: book, batch: batch);
+          }
+        }
+      }
       if (!mounted) return;
-      setState(() => _batches = batches);
+      setState(() {
+        _batches = byBook[info.bookId.toInt()]!
+            .where((batch) => !batch.source.startsWith('xxjz-'))
+            .toList(growable: false);
+        _lastXxjz = latest;
+      });
     } catch (_) {
       // 批次列表失败不阻塞导入导出主流程
     }
@@ -102,6 +140,66 @@ class _ImportExportPageState extends State<ImportExportPage> {
       if (!mounted) return;
       _toast('${s.deleteFailed}: ${errorText(e)}');
     }
+  }
+
+  Future<void> _undoXxjz(_XxjzLastImport latest) async {
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.xxjzSheetUndo),
+        content: Text(s.xxjzSheetUndoConfirm),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.xxjzSheetUndo),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _running = s.xxjzSheetUndo;
+    });
+    try {
+      final support = await getApplicationSupportDirectory();
+      await undoXxjzSheetImport(
+        bookId: latest.book.id,
+        batchId: latest.batch.id,
+        photoRoot: '${support.path}/$photoRootName',
+      );
+      await _loadBatches();
+      if (!mounted) return;
+      _toast(s.xxjzSheetUndone);
+    } catch (e) {
+      if (!mounted) return;
+      final message = e.toString().contains('本批之外')
+          ? s.xxjzSheetUndoNotAllowed
+          : s.xxjzSheetUndoFailed;
+      _toast(message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _openXxjzSheetImport() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const XxjzSheetImportPage(),
+        settings: const RouteSettings(name: '/import-export/xxjz-sheet'),
+      ),
+    );
+    if (mounted) await _loadBatches();
   }
 
   void _toast(String message) {
@@ -726,6 +824,41 @@ class _ImportExportPageState extends State<ImportExportPage> {
             ),
           ),
           if (!_showExport) ...<Widget>[
+            if (_lastXxjz != null) ...<Widget>[
+              AppCard(
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            s.xxjzSheetLastImportSummary(
+                              _lastXxjz!.batch.imported.toInt(),
+                            ),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: Tokens.s4),
+                          Text(
+                            '${s.xxjzSheetResultBook} · ${_lastXxjz!.book.name}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: neutral,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : () => _undoXxjz(_lastXxjz!),
+                      child: Text(s.xxjzSheetUndo),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Tokens.s12),
+            ],
             SectionHeader(s.importSourceTitle),
             AppCard(
               padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
@@ -756,6 +889,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     subtitle: s.importAlipayHint,
                     showChevron: true,
                     onTap: _busy ? null : _importAlipay,
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.star_outline,
+                    iconColor: neutral,
+                    title: s.xxjzSheetImportTitle,
+                    subtitle: s.xxjzSheetImportHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _openXxjzSheetImport,
                   ),
                   _divider(),
                   // 未支持的来源只做说明，不提供可点击入口

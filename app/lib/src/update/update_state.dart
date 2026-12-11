@@ -15,6 +15,12 @@ import 'package:path_provider/path_provider.dart';
 /// 状态文件名（与 ledger.db 同在应用 support 目录）。
 const String kUpdateStateFileName = 'update_state.json';
 
+/// 缓存 Release 说明的最大长度。
+///
+/// 状态文件只服务「304 时沿用上次结论」；说明最终由 UI 清洗并截断到 800 字，
+/// 这里多留一些原文余量即可，避免无界增长。
+const int kMaxKnownAvailableNotesChars = 8000;
+
 /// 更新检查本地状态。
 class UpdateState {
   /// 创建状态（默认：从未检查、自动检查开启、没有跳过版本）。
@@ -24,6 +30,9 @@ class UpdateState {
     this.skippedVersion = '',
     this.autoCheck = true,
     this.etag,
+    this.knownAvailableTag = '',
+    this.knownAvailableSizeBytes,
+    this.knownAvailableNotes,
   });
 
   /// 最近一次成功检查的 UTC 毫秒。
@@ -41,6 +50,18 @@ class UpdateState {
   /// GitHub API 的 ETag（304 复用，不耗配额）。
   final String? etag;
 
+  /// 最近一次确认「有新版本」的远端 tag（如 `v1.2.0`）；空串表示没有缓存。
+  ///
+  /// 304 只说明 API 内容没变；探针已证明远端 tag 高于本地时，必须沿用这里
+  /// 记录的新版本结论，不能降级成「已是最新」。
+  final String knownAvailableTag;
+
+  /// 缓存的新版本安装包字节数；资产缺失或未知时为 null。
+  final int? knownAvailableSizeBytes;
+
+  /// 缓存的 Release 说明原文；保存时按 [kMaxKnownAvailableNotesChars] 截断。
+  final String? knownAvailableNotes;
+
   /// 宽容解析：字段缺失/类型不对都回落默认值，坏 JSON 由调用方兜底。
   static UpdateState fromJson(Object? raw) {
     if (raw is! Map) return const UpdateState();
@@ -53,12 +74,23 @@ class UpdateState {
     final skipped = raw['skipped_version'];
     final etag = raw['etag'];
     final auto = raw['auto_check'];
+    final knownTag = raw['known_available_tag'];
+    final knownSize = raw['known_available_size'];
+    final knownNotes = raw['known_available_notes'];
+    final notes = knownNotes is String && knownNotes.isNotEmpty
+        ? _clipNotes(knownNotes)
+        : null;
     return UpdateState(
       lastCheckMs: asInt(raw['last_check_ms']),
       lastAttemptMs: asInt(raw['last_attempt_ms']),
       skippedVersion: skipped is String ? skipped : '',
       autoCheck: auto is bool ? auto : true,
       etag: etag is String && etag.isNotEmpty ? etag : null,
+      knownAvailableTag: knownTag is String ? knownTag : '',
+      knownAvailableSizeBytes: knownSize is num && knownSize > 0
+          ? knownSize.toInt()
+          : null,
+      knownAvailableNotes: notes,
     );
   }
 
@@ -69,7 +101,17 @@ class UpdateState {
     'skipped_version': skippedVersion,
     'auto_check': autoCheck,
     'etag': etag,
+    'known_available_tag': knownAvailableTag,
+    'known_available_size': knownAvailableSizeBytes,
+    'known_available_notes': _clipNotes(knownAvailableNotes),
   };
+
+  static String? _clipNotes(String? notes) {
+    if (notes == null || notes.isEmpty) return null;
+    return notes.length > kMaxKnownAvailableNotesChars
+        ? notes.substring(0, kMaxKnownAvailableNotesChars)
+        : notes;
+  }
 }
 
 /// 状态文件读写；目录可注入以便测试。

@@ -97,7 +97,7 @@ CREATE TABLE details (
     id                    INTEGER PRIMARY KEY,
     book_id               INTEGER NOT NULL REFERENCES books(id),
     detail_type           INTEGER NOT NULL,  -- 见 rstar_core::detail_type
-    from_src              INTEGER NOT NULL DEFAULT 0, -- 0手动/1语音/2自动/3周期/4导入
+    from_src              INTEGER NOT NULL DEFAULT 0, -- 0手动/1语音/2自动/3周期/4导入/5退款系统行/6小星导入
     time_ms               INTEGER NOT NULL,  -- 发生时间（毫秒 UTC）
     amount_cents          INTEGER NOT NULL,  -- 基准币种金额（分）
     currency_id           INTEGER NOT NULL DEFAULT 0,

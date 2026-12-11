@@ -16,7 +16,7 @@ pub struct Detail {
     pub book_id: i64,
     /// 账单类型（见 [`rstar_core::detail_type`]）
     pub detail_type: i32,
-    /// 来源（0手动/1语音/2自动/3周期/4导入）
+    /// 来源（0手动/1语音/2自动/3周期/4导入/5退款系统行/6小星导入）
     pub from_src: i32,
     /// 发生时间（毫秒 UTC）
     pub time_ms: i64,
