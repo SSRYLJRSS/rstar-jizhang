@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -411,5 +412,165 @@ void main() {
 
     expect(saved.items, isEmpty);
     expect(find.text('Coffee'), findsNothing);
+  });
+
+  testWidgets('搜索：200 条结果首屏只构建视口内的行（SliverList 懒加载）', (tester) async {
+    final rows = <DetailDto>[for (var i = 1; i <= 200; i++) _detail(i)];
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          pageSize: 200,
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              SearchPageDto(
+                rows: rows,
+                hasMore: false,
+                totalCount: rows.length,
+                totalAmountCents: 999 * rows.length,
+              ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+
+    // 结果区确实走 sliver，而不是把 200 行一次性塞进 Column。
+    expect(find.byType(SliverList), findsOneWidget);
+
+    final built = tester.widgetList(find.byType(DetailListRow)).length;
+    debugPrint('search_page 200-row first screen built rows = $built');
+    expect(built, greaterThan(0));
+    // 视口内 + cacheExtent 的行数上限（800×600 测试视口）。
+    expect(built, lessThanOrEqualTo(16));
+    expect(built, lessThan(200));
+
+    // 摘要仍取接口全量，不受懒构建影响。
+    expect(find.textContaining('200 entries'), findsOneWidget);
+  });
+
+  testWidgets('搜索：滚动一屏后构建行数仍受视口约束，加载更多照常触发', (tester) async {
+    final offsets = <int>[];
+    final firstPage = <DetailDto>[for (var i = 1; i <= 20; i++) _detail(i)];
+    final secondPage = <DetailDto>[for (var i = 21; i <= 40; i++) _detail(i)];
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          pageSize: 20,
+          loadPage: (book, keyword, filter, limit, offset) async {
+            offsets.add(offset);
+            return SearchPageDto(
+              rows: offset == 0 ? firstPage : secondPage,
+              hasMore: offset == 0,
+              totalCount: 40,
+              totalAmountCents: 999 * 40,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+    await tester.pump();
+    await tester.pump();
+
+    // 滚动触底仍会按 offset 取下一页。
+    expect(offsets, <int>[0, 20]);
+
+    final built = tester.widgetList(find.byType(DetailListRow)).length;
+    debugPrint('search_page after scroll built rows = $built');
+    expect(built, lessThanOrEqualTo(24));
+    expect(built, lessThan(40));
+
+    await tester.pump();
+  });
+
+  testWidgets('搜索：结果卡保留表面色、行间分隔线与首末行圆角', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          pageSize: 200,
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              SearchPageDto(
+                rows: <DetailDto>[_detail(1), _detail(2), _detail(3)],
+                hasMore: false,
+                totalCount: 3,
+                totalAmountCents: 999 * 3,
+              ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+
+    // 行间仍是 1px 分隔线（3 行 → 2 条）。
+    expect(find.byType(Divider), findsNWidgets(2));
+
+    BoxDecoration decorationOf(Finder row) => tester
+        .widgetList<DecoratedBox>(
+          find.ancestor(of: row, matching: find.byType(DecoratedBox)),
+        )
+        .map((w) => w.decoration)
+        .whereType<BoxDecoration>()
+        .firstWhere((d) => d.border != null);
+
+    final rows = find.byType(DetailListRow);
+    final surface = buildLightTheme().colorScheme.surface;
+    final first = decorationOf(rows.at(0));
+    final middle = decorationOf(rows.at(1));
+    final last = decorationOf(rows.at(2));
+
+    // 卡片表面色 + 左右发丝线保留。
+    expect(first.color, surface);
+    expect(first.border, isNotNull);
+    // 首行上圆角、末行下圆角，中间行直角（与原整卡观感一致）。
+    BorderRadius radiusOf(BoxDecoration d) => d.borderRadius! as BorderRadius;
+    expect(radiusOf(first).topLeft.x, 16);
+    expect(radiusOf(first).bottomLeft.x, 0);
+    expect(radiusOf(middle).topLeft.x, 0);
+    expect(radiusOf(middle).bottomLeft.x, 0);
+    expect(radiusOf(last).topLeft.x, 0);
+    expect(radiusOf(last).bottomLeft.x, 16);
+  });
+
+  testWidgets('搜索：点结果行仍进入编辑页', (tester) async {
+    int? openedId;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        theme: buildLightTheme(),
+        home: SearchPage(
+          initialInfo: _info,
+          pageSize: 200,
+          loadPage: (book, keyword, filter, limit, offset) async =>
+              SearchPageDto(
+                rows: <DetailDto>[_detail(7), _detail(8), _detail(9)],
+                hasMore: false,
+                totalCount: 3,
+                totalAmountCents: 999 * 3,
+              ),
+        ),
+        onGenerateRoute: (settings) {
+          if (settings.name == '/create') {
+            openedId = settings.arguments as int?;
+            return MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('edit')),
+            );
+          }
+          return null;
+        },
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+
+    await tester.tap(find.byType(DetailListRow).first);
+    await tester.pumpAndSettle();
+
+    expect(openedId, 7);
+    expect(find.text('edit'), findsOneWidget);
   });
 }

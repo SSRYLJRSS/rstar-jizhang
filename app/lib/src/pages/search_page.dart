@@ -22,7 +22,6 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
-import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -675,83 +674,155 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   /// 结果态：「共 N 笔 · 合计 x.xx」+ 结果行（与明细列表同样的行样式）。
+  ///
+  /// 结果行按视口懒构建：`SliverList.builder` 只为可见区 + cacheExtent 内的行
+  /// 创建 widget/状态，不随 `_results` 总量增长（图片缩略图接入后不会一次解码全部行）。
   Widget _resultView(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListView(
+    return CustomScrollView(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s8,
-        Tokens.s8,
-        Tokens.s8,
-        Tokens.s32,
-      ),
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s4,
-            vertical: Tokens.s8,
+      slivers: <Widget>[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s8,
+            Tokens.s8,
+            Tokens.s8,
+            0,
           ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '${s.searchResultSummary(_totalCount)} · ${s.totalLabel} ',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+          sliver: SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s4,
+                vertical: Tokens.s8,
               ),
-              const SizedBox(width: Tokens.s4),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: MoneyText(_totalCents, size: MoneySize.label),
-                ),
-              ),
-            ],
-          ),
-        ),
-        AppCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: <Widget>[
-              for (var i = 0; i < _results.length; i++) ...<Widget>[
-                if (i > 0)
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '${s.searchResultSummary(_totalCount)} · '
+                      '${s.totalLabel} ',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
-                DetailListRow(
-                  detail: _results[i],
-                  tagNames: _tagNamesOf(_results[i]),
-                  onTap: detailEditable(_results[i].detailType)
-                      ? () => _openDetail(_results[i].id)
-                      : null,
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (_loadingMore)
-          const Padding(
-            padding: EdgeInsets.all(Tokens.s16),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_loadMoreError != null)
-          Padding(
-            padding: const EdgeInsets.all(Tokens.s8),
-            child: Center(
-              child: TextButton(onPressed: _loadNextPage, child: Text(s.retry)),
+                  const SizedBox(width: Tokens.s4),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: MoneyText(_totalCents, size: MoneySize.label),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          sliver: SliverList.builder(
+            itemCount: _results.length,
+            itemBuilder: (context, index) => _resultRow(index),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: Tokens.s32),
+            child: _resultFooter(s),
+          ),
+        ),
       ],
     );
+  }
+
+  /// 单条结果行：逐行拼出结果卡的表面/发丝线/圆角/分隔线。
+  ///
+  /// sliver 无法共享外层 `AppCard` 的整卡阴影与连续裁剪，所以把卡片外观下沉到行：
+  /// 首行上圆角、末行下圆角，左右各 1px 发丝线，行间沿用 `Divider`。深色主题本就
+  /// 无阴影，浅色主题仅少一层极淡的整卡投影（详见本批次报告）。
+  Widget _resultRow(int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final detail = _results[index];
+    final isFirst = index == 0;
+    final isLast = index == _results.length - 1;
+    final radius = BorderRadius.only(
+      topLeft: isFirst ? const Radius.circular(Tokens.r16) : Radius.zero,
+      topRight: isFirst ? const Radius.circular(Tokens.r16) : Radius.zero,
+      bottomLeft: isLast ? const Radius.circular(Tokens.r16) : Radius.zero,
+      bottomRight: isLast ? const Radius.circular(Tokens.r16) : Radius.zero,
+    );
+    final side = BorderSide(
+      color: Tokens.hairlineOf(context),
+      width: Tokens.borderWidth,
+    );
+
+    // 裁剪与下面的 `BoxDecoration` 圆角保持同一轮廓（行内不使用 AppCard 的
+    // 连续圆角形状，避免裁剪与描边各画一套）。
+    final row = ClipRRect(
+      borderRadius: radius,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: radius,
+          border: Border(
+            top: isFirst ? side : BorderSide.none,
+            bottom: isLast ? side : BorderSide.none,
+            left: side,
+            right: side,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: DetailListRow(
+            detail: detail,
+            tagNames: _tagNamesOf(detail),
+            onTap: detailEditable(detail.detailType)
+                ? () => _openDetail(detail.id)
+                : null,
+          ),
+        ),
+      ),
+    );
+    if (isLast) return row;
+    // 分隔线区域也铺卡片表面色，避免行间 1px 露出页面底色。
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        row,
+        ColoredBox(
+          color: scheme.surface,
+          child: Divider(
+            height: Tokens.dividerThickness,
+            thickness: Tokens.dividerThickness,
+            indent: Tokens.s16,
+            endIndent: Tokens.s16,
+            color: scheme.outlineVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 结果尾部：加载下一页的转圈 / 失败重试；底部留白与原列表一致。
+  Widget _resultFooter(RstarStrings s) {
+    if (_loadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(Tokens.s16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(Tokens.s8),
+        child: Center(
+          child: TextButton(onPressed: _loadNextPage, child: Text(s.retry)),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 }
