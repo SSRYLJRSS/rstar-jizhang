@@ -283,6 +283,13 @@ void main() {
       ]),
     );
     expect(find.text('3 / 3'), findsOneWidget);
+    // 写回结束后顶栏与拖动提示要恢复，不能停在写回中的禁用态。
+    expect(_button(tester, photoViewerAddKey).onPressed, isNotNull);
+    expect(_button(tester, photoViewerDeleteKey).onPressed, isNotNull);
+    expect(
+      find.text('Tap to switch, press and hold to reorder'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('写回返回 0：提示「账单已删除或不可写」并回滚', (tester) async {

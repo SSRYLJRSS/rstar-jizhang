@@ -466,8 +466,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     setState(() {
       _photos = List<String>.of(next);
       _index = _clampIndex(nextIndex, next.length);
+      // 写回期间禁用顶栏与拖动；结束时必须再重建一次，否则按钮会一直灰着。
+      _saving = true;
     });
-    _saving = true;
     try {
       final affected = await _source.savePhotos(
         detailId: targetId,
@@ -488,7 +489,11 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       }
       return false;
     } finally {
-      _saving = false;
+      if (mounted) {
+        setState(() => _saving = false);
+      } else {
+        _saving = false;
+      }
     }
   }
 
