@@ -135,38 +135,8 @@ impl<'a> BookRepo<'a> {
     /// （明细/关联/导入批次/年费/标签/成员/商家/预算/周期/模板/分类/账户），
     /// 最后物理 DELETE 账本行。整体在一个事务内（中途失败全量回滚）。
     pub fn purge(&self, id: i64) -> Result<(), StorageError> {
-        // id 为库内 i64 主键，格式化进 SQL 无注入风险（execute_batch 不支持绑定参数）
-        // 删除顺序必须满足 FK：budget_items → budgets → budget_groups；
-        // tags → tag_groups；shops → shop_groups；categories → type_groups。
-        // 另有 v6/v7 新增子表：details.link_id → detail_links、details.import_batch_id
-        // （无 FK）、credit_fees.account_id → accounts，漏删会因 FK 失败使整库删除回滚。
-        let batch = format!(
-            "DELETE FROM detail_tags WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
-             DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
-             DELETE FROM details WHERE book_id = {id};
-             DELETE FROM detail_links WHERE book_id = {id};
-             DELETE FROM import_batches WHERE book_id = {id};
-             DELETE FROM budget_items WHERE book_id = {id};
-             DELETE FROM budgets WHERE book_id = {id};
-             DELETE FROM budget_groups WHERE book_id = {id};
-             DELETE FROM tags WHERE book_id = {id};
-             DELETE FROM tag_groups WHERE book_id = {id};
-             DELETE FROM shops WHERE book_id = {id};
-             DELETE FROM shop_groups WHERE book_id = {id};
-             DELETE FROM members WHERE book_id = {id};
-             DELETE FROM cycles WHERE book_id = {id};
-             DELETE FROM templates WHERE book_id = {id};
-             DELETE FROM categories WHERE book_id = {id};
-             DELETE FROM type_groups WHERE book_id = {id};
-             DELETE FROM credit_fees WHERE account_id IN (SELECT id FROM accounts WHERE book_id = {id});
-             DELETE FROM accounts WHERE book_id = {id};"
-        );
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute_batch(&batch)?;
-        let n = tx.execute("DELETE FROM books WHERE id = ?1", [id])?;
-        if n == 0 {
-            return Err(not_found(id, "books")); // tx 随作用域回滚
-        }
+        purge_in_tx(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -186,6 +156,46 @@ impl<'a> BookRepo<'a> {
         let rows = stmt.query_map([], Self::map)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+}
+
+/// 在调用方事务内物理删除账本及其全部子数据。
+///
+/// 不自行开事务：小星导入撤销要把「删账本 + 删照片 + 清配置」放在同一事务语义里，
+/// 由调用方控制提交/回滚。
+///
+/// id 为库内 i64 主键，格式化进 SQL 无注入风险（execute_batch 不支持绑定参数）。
+/// 删除顺序必须满足 FK：budget_items → budgets → budget_groups；
+/// tags → tag_groups；shops → shop_groups；categories → type_groups。
+/// 另有 v6/v7 新增子表：details.link_id → detail_links、details.import_batch_id
+/// （无 FK）、credit_fees.account_id → accounts，漏删会因 FK 失败使整库删除回滚。
+pub(crate) fn purge_in_tx(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    let batch = format!(
+        "DELETE FROM detail_tags WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
+         DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
+         DELETE FROM details WHERE book_id = {id};
+         DELETE FROM detail_links WHERE book_id = {id};
+         DELETE FROM import_batches WHERE book_id = {id};
+         DELETE FROM budget_items WHERE book_id = {id};
+         DELETE FROM budgets WHERE book_id = {id};
+         DELETE FROM budget_groups WHERE book_id = {id};
+         DELETE FROM tags WHERE book_id = {id};
+         DELETE FROM tag_groups WHERE book_id = {id};
+         DELETE FROM shops WHERE book_id = {id};
+         DELETE FROM shop_groups WHERE book_id = {id};
+         DELETE FROM members WHERE book_id = {id};
+         DELETE FROM cycles WHERE book_id = {id};
+         DELETE FROM templates WHERE book_id = {id};
+         DELETE FROM categories WHERE book_id = {id};
+         DELETE FROM type_groups WHERE book_id = {id};
+         DELETE FROM credit_fees WHERE account_id IN (SELECT id FROM accounts WHERE book_id = {id});
+         DELETE FROM accounts WHERE book_id = {id};"
+    );
+    conn.execute_batch(&batch)?;
+    let n = conn.execute("DELETE FROM books WHERE id = ?1", [id])?;
+    if n == 0 {
+        return Err(not_found(id, "books"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -28,6 +28,8 @@ pub mod seed;
 pub mod timeutil;
 /// F3-02：六表 XLSX 导出（最小 OOXML，不引额外依赖）。
 pub mod xlsx_export;
+/// 小星记账导入（B1）：只读解析源文件，不写数据库、不碰 bridge。
+pub mod xxjz_import;
 
 use rusqlite::Connection;
 

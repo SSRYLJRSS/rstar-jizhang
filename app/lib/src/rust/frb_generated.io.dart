@@ -347,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -380,6 +383,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<XxjzBookDto> dco_decode_list_xxjz_book_dto(dynamic raw);
 
   @protected
+  List<XxjzSheetAccountTotalDto> dco_decode_list_xxjz_sheet_account_total_dto(
+    dynamic raw,
+  );
+
+  @protected
   MemberDto dco_decode_member_dto(dynamic raw);
 
   @protected
@@ -408,6 +416,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PhotoRefDto dco_decode_photo_ref_dto(dynamic raw);
@@ -489,6 +500,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XxjzPreviewDto dco_decode_xxjz_preview_dto(dynamic raw);
+
+  @protected
+  XxjzSheetAccountTotalDto dco_decode_xxjz_sheet_account_total_dto(dynamic raw);
+
+  @protected
+  XxjzSheetCommitDto dco_decode_xxjz_sheet_commit_dto(dynamic raw);
+
+  @protected
+  XxjzSheetPreviewDto dco_decode_xxjz_sheet_preview_dto(dynamic raw);
+
+  @protected
+  XxjzSheetUndoDto dco_decode_xxjz_sheet_undo_dto(dynamic raw);
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -894,6 +917,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -935,6 +961,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<XxjzBookDto> sse_decode_list_xxjz_book_dto(SseDeserializer deserializer);
 
   @protected
+  List<XxjzSheetAccountTotalDto> sse_decode_list_xxjz_sheet_account_total_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MemberDto sse_decode_member_dto(SseDeserializer deserializer);
 
   @protected
@@ -969,6 +1000,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PhotoRefDto sse_decode_photo_ref_dto(SseDeserializer deserializer);
@@ -1056,6 +1090,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XxjzPreviewDto sse_decode_xxjz_preview_dto(SseDeserializer deserializer);
+
+  @protected
+  XxjzSheetAccountTotalDto sse_decode_xxjz_sheet_account_total_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XxjzSheetCommitDto sse_decode_xxjz_sheet_commit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XxjzSheetPreviewDto sse_decode_xxjz_sheet_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XxjzSheetUndoDto sse_decode_xxjz_sheet_undo_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -1601,6 +1653,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1661,6 +1716,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_xxjz_sheet_account_total_dto(
+    List<XxjzSheetAccountTotalDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_member_dto(MemberDto self, SseSerializer serializer);
 
   @protected
@@ -1708,6 +1769,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_prim_i_64_strict(
     Int64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
     SseSerializer serializer,
   );
 
@@ -1822,6 +1889,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_xxjz_preview_dto(
     XxjzPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xxjz_sheet_account_total_dto(
+    XxjzSheetAccountTotalDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xxjz_sheet_commit_dto(
+    XxjzSheetCommitDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xxjz_sheet_preview_dto(
+    XxjzSheetPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xxjz_sheet_undo_dto(
+    XxjzSheetUndoDto self,
     SseSerializer serializer,
   );
 
