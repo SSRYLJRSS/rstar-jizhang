@@ -523,9 +523,10 @@ void main() {
     final middle = decorationOf(rows.at(1));
     final last = decorationOf(rows.at(2));
 
-    // 卡片表面色 + 左右发丝线保留。
+    // 卡片表面色 + 左右发丝线保留；浅色主题的分层阴影也随行保留。
     expect(first.color, surface);
     expect(first.border, isNotNull);
+    expect(first.boxShadow, isNotEmpty);
     // 首行上圆角、末行下圆角，中间行直角（与原整卡观感一致）。
     BorderRadius radiusOf(BoxDecoration d) => d.borderRadius! as BorderRadius;
     expect(radiusOf(first).topLeft.x, 16);

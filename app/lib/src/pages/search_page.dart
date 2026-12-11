@@ -739,13 +739,14 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 单条结果行：逐行拼出结果卡的表面/发丝线/圆角/分隔线。
+  /// 单条结果行：逐行拼出结果卡的表面/发丝线/圆角/分隔线与分层阴影。
   ///
-  /// sliver 无法共享外层 `AppCard` 的整卡阴影与连续裁剪，所以把卡片外观下沉到行：
-  /// 首行上圆角、末行下圆角，左右各 1px 发丝线，行间沿用 `Divider`。深色主题本就
-  /// 无阴影，浅色主题仅少一层极淡的整卡投影（详见本批次报告）。
+  /// sliver 无法让外层 `AppCard` 跨行绘制，所以把卡片外观下沉到每一行：首行上圆角、
+  /// 末行下圆角，左右各 1px 发丝线，分隔线随行绘制。阴影也按行平铺——行间部分被
+  /// 相邻行的不透明表面盖住，只在外轮廓露出；深色主题的阴影列表为空。
   Widget _resultRow(int index) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final detail = _results[index];
     final isFirst = index == 0;
     final isLast = index == _results.length - 1;
@@ -760,50 +761,46 @@ class _SearchPageState extends State<SearchPage> {
       width: Tokens.borderWidth,
     );
 
-    // 裁剪与下面的 `BoxDecoration` 圆角保持同一轮廓（行内不使用 AppCard 的
-    // 连续圆角形状，避免裁剪与描边各画一套）。
-    final row = ClipRRect(
-      borderRadius: radius,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: scheme.surface,
-          borderRadius: radius,
-          border: Border(
-            top: isFirst ? side : BorderSide.none,
-            bottom: isLast ? side : BorderSide.none,
-            left: side,
-            right: side,
-          ),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: DetailListRow(
-            detail: detail,
-            tagNames: _tagNamesOf(detail),
-            onTap: detailEditable(detail.detailType)
-                ? () => _openDetail(detail.id)
-                : null,
-          ),
-        ),
-      ),
+    Widget content = DetailListRow(
+      detail: detail,
+      tagNames: _tagNamesOf(detail),
+      onTap: detailEditable(detail.detailType)
+          ? () => _openDetail(detail.id)
+          : null,
     );
-    if (isLast) return row;
-    // 分隔线区域也铺卡片表面色，避免行间 1px 露出页面底色。
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        row,
-        ColoredBox(
-          color: scheme.surface,
-          child: Divider(
+    if (!isLast) {
+      content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          content,
+          Divider(
             height: Tokens.dividerThickness,
             thickness: Tokens.dividerThickness,
             indent: Tokens.s16,
             endIndent: Tokens.s16,
             color: scheme.outlineVariant,
           ),
+        ],
+      );
+    }
+
+    // 投影画在裁剪层之外（与 `AppCard` 同一层级顺序），否则会被圆角裁剪掉。
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: radius,
+        border: Border(
+          top: isFirst ? side : BorderSide.none,
+          bottom: isLast ? side : BorderSide.none,
+          left: side,
+          right: side,
         ),
-      ],
+        boxShadow: Tokens.shadowsFor(theme.brightness),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Material(type: MaterialType.transparency, child: content),
+      ),
     );
   }
 
