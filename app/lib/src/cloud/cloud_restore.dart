@@ -430,6 +430,38 @@ class LedgerRestoreResult {
   bool get deletesSuppressed => !index.deletesAllowedThisRound();
 }
 
+/// 配对恢复进度（`ledger` / `meta` / `photos`）。
+class PhotoRestoreProgress {
+  /// 创建。
+  const PhotoRestoreProgress({
+    required this.phase,
+    required this.done,
+    required this.total,
+    required this.bytesDone,
+    required this.bytesTotal,
+  });
+
+  /// 阶段：`ledger` / `meta` / `photos`。
+  final String phase;
+
+  /// 已完成文件数。
+  final int done;
+
+  /// 总文件数。
+  final int total;
+
+  /// 已完成字节数。
+  final int bytesDone;
+
+  /// 总字节数。
+  final int bytesTotal;
+}
+
+/// 恢复进度回调。
+typedef PhotoRestoreProgressCallback = void Function(
+  PhotoRestoreProgress progress,
+);
+
 /// 配对恢复编排。
 class LedgerRestoreService {
   /// 创建。
@@ -468,10 +500,31 @@ class LedgerRestoreService {
   final int Function() _now;
 
   /// 下载账本 + meta，扫描暂存库，下载并校验照片，返回预览。
-  Future<LedgerRestorePreview> prepare(CloudFile ledgerFile) async {
+  Future<LedgerRestorePreview> prepare(
+    CloudFile ledgerFile, {
+    PhotoRestoreProgressCallback? onProgress,
+  }) async {
     if (!ledgerFile.name.endsWith('.db')) {
       throw const LedgerRestoreException('配对恢复只接受 .db 账本');
     }
+    void emit(
+      String phase,
+      int done,
+      int total, [
+      int bytesDone = 0,
+      int bytesTotal = 0,
+    ]) {
+      onProgress?.call(
+        PhotoRestoreProgress(
+          phase: phase,
+          done: done,
+          total: total,
+          bytesDone: bytesDone,
+          bytesTotal: bytesTotal,
+        ),
+      );
+    }
+
     final base = ledgerFile.name.substring(0, ledgerFile.name.length - 3);
     final staging = Directory(
       '${stagingRoot.path}/pair-${_now()}-${_randomHex(4)}',
@@ -479,13 +532,17 @@ class LedgerRestoreService {
     await staging.create(recursive: true);
     try {
       final stagedDb = File('${staging.path}/db.sqlite');
+      emit('ledger', 0, 1, 0, ledgerFile.size);
       await _downloadResumable(ledgerFile, stagedDb.path);
+      emit('ledger', 1, 1, ledgerFile.size, ledgerFile.size);
 
       final metaFile = await source.findMeta(base);
       LedgerMeta? meta;
       if (metaFile != null) {
+        emit('meta', 0, 1, 0, metaFile.size);
         final text = await source.readCloudText(metaFile);
         if (text != null) meta = LedgerMeta.parse(text);
+        emit('meta', 1, 1, metaFile.size, metaFile.size);
       }
 
       final scanRoot = Directory('${staging.path}/scan');
@@ -537,6 +594,17 @@ class LedgerRestoreService {
       if (meta == null) {
         warnings.add('缺少 meta：照片状态未知，恢复后首轮只上传、不删除');
       }
+      var totalPhotos = 0;
+      var photoBytesTotal = 0;
+      for (final photo in scan.photos) {
+        final key = normalizePhotoKey(photo.key);
+        if (key == null) continue;
+        totalPhotos++;
+        photoBytesTotal += remotePhotos[photoRemoteNameForKey(key)]?.size ?? 0;
+      }
+      var photoDone = 0;
+      var photoBytesDone = 0;
+      emit('photos', 0, totalPhotos, 0, photoBytesTotal);
       for (final photo in scan.photos) {
         final key = normalizePhotoKey(photo.key);
         if (key == null) continue;
@@ -544,11 +612,22 @@ class LedgerRestoreService {
         final remote = remotePhotos[remoteName];
         if (remote == null) {
           missing.add(key);
+          photoDone++;
+          emit(
+            'photos',
+            photoDone,
+            totalPhotos,
+            photoBytesDone,
+            photoBytesTotal,
+          );
           continue;
         }
         final dest = File('${photosDir.path}/$key');
         await dest.parent.create(recursive: true);
         await _downloadResumable(remote, dest.path);
+        photoDone++;
+        photoBytesDone += remote.size;
+        emit('photos', photoDone, totalPhotos, photoBytesDone, photoBytesTotal);
       }
 
       // 下载完成后由 Rust 重新扫描并流式哈希；manifest 只提供对照线索。

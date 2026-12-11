@@ -17,6 +17,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
 import '../cloud/alipan.dart';
+import '../cloud/cloud_restore.dart';
+import '../cloud/photo_restore_service.dart';
+import '../cloud/photo_sync.dart';
+import '../cloud/photo_sync_service.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -103,10 +107,25 @@ typedef CloudSnapshotLoader = Future<CloudSnapshot> Function();
 /// 阿里云盘备份页。
 class CloudPage extends StatefulWidget {
   /// 创建云盘页。
-  const CloudPage({super.key, this.loadSnapshot});
+  const CloudPage({
+    super.key,
+    this.loadSnapshot,
+    this.photoSync,
+    this.photoRestore,
+    this.afterRestore,
+  });
 
   /// 快照读取（null = 生产实现）。
   final CloudSnapshotLoader? loadSnapshot;
+
+  /// 照片同步控制器（null = 生产单例；测试注入）。
+  final PhotoSyncController? photoSync;
+
+  /// 配对恢复控制器（null = 生产单例；测试注入）。
+  final PhotoRestoreController? photoRestore;
+
+  /// 恢复提交后的刷新钩子（null = 打开库 + 刷新照片代缓存 + 重载页面）。
+  final Future<void> Function()? afterRestore;
 
   @override
   State<CloudPage> createState() => _CloudPageState();
@@ -118,10 +137,37 @@ class _CloudPageState extends State<CloudPage> {
   bool _busy = false;
   String? _error;
 
+  late final PhotoSyncController _photoSync =
+      widget.photoSync ?? PhotoSyncService.instance;
+  late final PhotoRestoreController _photoRestore =
+      widget.photoRestore ?? PhotoRestoreService.instance;
+
+  PhotoSyncStatus _syncStatus = const PhotoSyncStatus();
+  List<CloudRestoreCandidate> _restoreCandidates =
+      const <CloudRestoreCandidate>[];
+  bool _restoreLoading = false;
+  String _restoreError = '';
+  bool _restoring = false;
+  String _restoringName = '';
+  PhotoRestoreProgress? _restoreProgress;
+
   @override
   void initState() {
     super.initState();
+    _syncStatus = _photoSync.status.value;
+    _photoSync.status.addListener(_onSyncStatus);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _photoSync.status.removeListener(_onSyncStatus);
+    super.dispose();
+  }
+
+  void _onSyncStatus() {
+    if (!mounted) return;
+    setState(() => _syncStatus = _photoSync.status.value);
   }
 
   void _toast(String message) {
@@ -193,13 +239,47 @@ class _CloudPageState extends State<CloudPage> {
         _snap = snap;
         _error = null;
         _loading = false;
+        if (!snap.connected) {
+          _restoreCandidates = const <CloudRestoreCandidate>[];
+          _restoreError = '';
+        }
       });
+      if (snap.connected) {
+        unawaited(_loadPhotoSync());
+        unawaited(_loadRestoreCandidates());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = errorText(e);
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadPhotoSync() async {
+    try {
+      await _photoSync.refresh();
+    } catch (_) {
+      // 状态读取失败不影响云盘页其他区域。
+    }
+  }
+
+  Future<void> _loadRestoreCandidates() async {
+    if (!mounted) return;
+    setState(() {
+      _restoreLoading = true;
+      _restoreError = '';
+    });
+    try {
+      final list = await _photoRestore.listCandidates();
+      if (!mounted) return;
+      setState(() => _restoreCandidates = list);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _restoreError = errorText(e));
+    } finally {
+      if (mounted) setState(() => _restoreLoading = false);
     }
   }
 
@@ -466,6 +546,236 @@ class _CloudPageState extends State<CloudPage> {
   Future<void> _disconnect() async {
     await AlipanClient.disconnect();
     await _reload();
+  }
+
+  /// 首次开启照片同步的一次性说明；返回 true 表示可以继续开启。
+  Future<bool> _ensurePhotoSyncExplained() async {
+    if (_syncStatus.explained) return true;
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.photoSyncFirstTitle),
+        content: Text(s.photoSyncFirstBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.photoSyncFirstAgree),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    await _photoSync.markExplained();
+    return true;
+  }
+
+  Future<void> _togglePhotoSync(bool enabled) async {
+    final s = stringsOf(context);
+    if (enabled) {
+      if (!(_snap?.connected ?? false)) {
+        _toast(s.photoSyncNeedConnect);
+        return;
+      }
+      if (!await _ensurePhotoSyncExplained()) return;
+    }
+    try {
+      await _photoSync.setEnabled(enabled);
+      if (enabled) {
+        unawaited(_photoSync.syncNow(confirmDeletes: _confirmPhotoDelete));
+      }
+    } catch (e) {
+      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+    }
+  }
+
+  Future<void> _syncPhotosNow() async {
+    final s = stringsOf(context);
+    final result = await _photoSync.syncNow(
+      confirmDeletes: _confirmPhotoDelete,
+    );
+    if (!mounted) return;
+    if (result != null) {
+      _toast(s.photoSyncDone);
+      return;
+    }
+    final status = _photoSync.status.value;
+    if (status.offlineQueued) {
+      _toast(s.photoSyncOfflineQueued);
+    } else if (status.lastError.isNotEmpty) {
+      _toast(status.lastError);
+    } else {
+      _toast(s.photoSyncFailed);
+    }
+  }
+
+  /// 批量删除确认（引擎只在 ≥10 张或 ≥20% 时调用）。
+  Future<bool> _confirmPhotoDelete(PhotoDeleteBatch batch) async {
+    if (!mounted) return false;
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    final percent = '${(batch.ratio * 100).round()}%';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.photoSyncDeleteConfirmTitle),
+        content: Text(
+          s.photoSyncDeleteConfirmBody(
+            batch.keys.length,
+            batch.syncedTotal,
+            percent,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: theme.colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.photoSyncDeleteConfirm),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// 恢复提交后的默认刷新：库已换，必须重新打开并刷新照片代缓存。
+  Future<void> _afterRestore() async {
+    await ensureDb();
+    await refreshPhotoPathCacheFromPlatform();
+    await _reload();
+  }
+
+  String _restorePhaseLabel(RstarStrings s, String phase) => switch (phase) {
+    'ledger' => s.photoRestorePhaseLedger,
+    'meta' => s.photoRestorePhaseMeta,
+    'photos' => s.photoRestorePhasePhotos,
+    'commit' => s.photoRestorePhaseCommit,
+    _ => phase,
+  };
+
+  Future<void> _restorePaired(CloudRestoreCandidate candidate) async {
+    final s = stringsOf(context);
+    final warning = candidate.metaMissing
+        ? '\n\n${s.photoRestoreMissingMetaWarning}'
+        : '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.photoRestorePreviewTitle),
+        content: Text(
+          s.photoRestorePreviewBody(
+                candidate.ledger.name,
+                candidate.detailCount,
+                candidate.photoCount,
+                _sizeText(candidate.totalBytes),
+              ) +
+              warning,
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop<bool>(true),
+            child: Text(s.photoRestoreButton),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _restoring = true;
+      _restoringName = candidate.ledger.name;
+      _restoreProgress = null;
+    });
+    LedgerRestorePreview? preview;
+    try {
+      preview = await _photoRestore.prepare(
+        candidate.ledger,
+        onProgress: (progress) {
+          if (mounted) setState(() => _restoreProgress = progress);
+        },
+      );
+      if (!mounted) {
+        await _photoRestore.cancel(preview);
+        return;
+      }
+      var allowMissing = false;
+      if (preview.missingPhotoKeys.isNotEmpty) {
+        final sample = preview.missingPhotoKeys.take(5).join(', ');
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.photoRestoreMissingTitle),
+            content: Text(
+              s.photoRestoreMissingBody(
+                preview!.missingPhotoKeys.length,
+                sample,
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop<bool>(false),
+                child: Text(s.cancel),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                onPressed: () => Navigator.of(ctx).pop<bool>(true),
+                child: Text(s.photoRestoreAllowMissing),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true) {
+          await _photoRestore.cancel(preview);
+          return;
+        }
+        allowMissing = true;
+      }
+      if (!mounted) return;
+      setState(
+        () => _restoreProgress = const PhotoRestoreProgress(
+          phase: 'commit',
+          done: 0,
+          total: 1,
+          bytesDone: 0,
+          bytesTotal: 0,
+        ),
+      );
+      await _photoRestore.commit(preview, allowMissing: allowMissing);
+      await (widget.afterRestore ?? _afterRestore)();
+      _toast(s.photoRestoreDone);
+    } catch (e) {
+      if (preview != null) {
+        try {
+          await _photoRestore.cancel(preview);
+        } catch (_) {}
+      }
+      _toast('${s.photoRestoreFailed}：${errorText(e)}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _restoring = false;
+          _restoringName = '';
+          _restoreProgress = null;
+        });
+      }
+    }
   }
 
   Future<void> _pickKeep() async {
@@ -788,6 +1098,13 @@ class _CloudPageState extends State<CloudPage> {
                 ],
               ),
             ),
+          // ---- 照片同步 ----
+          if (snap.connected) ...<Widget>[
+            SectionHeader(s.photoSyncTitle),
+            _photoSyncCard(s, theme, neutral),
+            SectionHeader(s.photoRestoreTitle),
+            _photoRestoreSection(s, theme, neutral),
+          ],
           // ---- 云端备份列表 ----
           if (snap.connected) ...<Widget>[
             SectionHeader(s.backupCloudList),
@@ -850,6 +1167,240 @@ class _CloudPageState extends State<CloudPage> {
         ],
       ),
     );
+  }
+
+  Widget _photoSyncCard(RstarStrings s, ThemeData theme, Color neutral) {
+    final st = _syncStatus;
+    final progress = st.progress;
+    final percent = progress != null && progress.total > 0
+        ? (progress.done / progress.total).clamp(0.0, 1.0)
+        : null;
+    final phase = progress?.phase == 'deleting'
+        ? s.photoSyncDeleting
+        : s.photoSyncRunning;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+      child: Column(
+        children: <Widget>[
+          GroupedListTile(
+            icon: Icons.photo_library_outlined,
+            iconColor: neutral,
+            title: s.photoSyncTitle,
+            subtitle: s.photoSyncEnableHint,
+            trailing: Switch(
+              key: const Key('photo-sync-switch'),
+              value: st.enabled,
+              onChanged: _busy || _restoring ? null : _togglePhotoSync,
+            ),
+          ),
+          _divider(),
+          GroupedListTile(
+            icon: Icons.check_circle_outline,
+            iconColor: neutral,
+            title: s.photoSyncStatusSynced(st.synced),
+          ),
+          _divider(),
+          GroupedListTile(
+            icon: Icons.cloud_upload_outlined,
+            iconColor: neutral,
+            title: s.photoSyncStatusPending(st.pending),
+          ),
+          _divider(),
+          GroupedListTile(
+            icon: Icons.delete_outline,
+            iconColor: neutral,
+            title: s.photoSyncStatusPendingDelete(st.pendingDeletes),
+          ),
+          _divider(),
+          GroupedListTile(
+            icon: Icons.schedule_outlined,
+            iconColor: neutral,
+            title: s.photoSyncLastAt,
+            trailing: Text(
+              st.lastMs > 0 ? localMmddHhmm(st.lastMs) : s.photoSyncNever,
+              style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+            ),
+          ),
+          if (st.lastError.isNotEmpty) ...<Widget>[
+            _divider(),
+            GroupedListTile(
+              icon: Icons.error_outline,
+              iconColor: theme.colorScheme.error,
+              title: s.photoSyncFailed,
+              subtitle: st.lastError,
+            ),
+          ],
+          if (st.offlineQueued) ...<Widget>[
+            _divider(),
+            GroupedListTile(
+              icon: Icons.cloud_off_outlined,
+              iconColor: neutral,
+              title: s.photoSyncOfflineQueued,
+            ),
+          ],
+          if (st.running) ...<Widget>[
+            _divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s12,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  LinearProgressIndicator(value: percent, minHeight: 6),
+                  const SizedBox(height: Tokens.s8),
+                  Text(
+                    progress == null
+                        ? s.photoSyncRunning
+                        : '$phase · ${s.photoSyncProgress(progress.done, progress.total, _sizeText(progress.bytesDone))}',
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          _divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: FilledButton.tonal(
+              key: const Key('photo-sync-now'),
+              onPressed: st.running || !st.enabled || _busy || _restoring
+                  ? null
+                  : _syncPhotosNow,
+              child: Text(s.photoSyncNow),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _photoRestoreSection(RstarStrings s, ThemeData theme, Color neutral) {
+    if (_restoring) {
+      final p = _restoreProgress;
+      final percent = p != null && p.total > 0
+          ? (p.done / p.total).clamp(0.0, 1.0)
+          : null;
+      final phase = p == null
+          ? s.photoRestoreCommitting
+          : _restorePhaseLabel(s, p.phase);
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              '${s.photoRestoreButton}：$_restoringName',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: Tokens.s12),
+            LinearProgressIndicator(value: percent, minHeight: 6),
+            const SizedBox(height: Tokens.s8),
+            Text(
+              p == null
+                  ? s.photoRestoreCommitting
+                  : s.photoRestoreProgress(
+                      phase,
+                      p.done,
+                      p.total,
+                      _sizeText(p.bytesDone),
+                    ),
+              style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_restoreLoading) {
+      return AppCard(
+        child: Row(
+          children: <Widget>[
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: Tokens.s12),
+            Expanded(child: Text(s.photoRestoreLoading)),
+          ],
+        ),
+      );
+    }
+    if (_restoreError.isNotEmpty) return _errorCard(s, _restoreError);
+    if (_restoreCandidates.isEmpty) {
+      return AppCard(
+        padding: EdgeInsets.zero,
+        child: EmptyState(
+          compact: true,
+          message: s.photoRestoreEmpty,
+          illustration: Icon(
+            Icons.photo_library_outlined,
+            size: Tokens.iconEmpty / 2,
+            color: theme.colorScheme.outline,
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s8,
+            0,
+            Tokens.s8,
+            Tokens.s8,
+          ),
+          child: Text(
+            s.photoRestoreHint,
+            style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+          ),
+        ),
+        AppCard(
+          padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+          child: Column(
+            children: <Widget>[
+              for (var i = 0; i < _restoreCandidates.length; i++) ...<Widget>[
+                GroupedListTile(
+                  icon: Icons.photo_library_outlined,
+                  iconColor: neutral,
+                  title: _restoreCandidates[i].ledger.name,
+                  subtitle: _restoreSubtitle(s, _restoreCandidates[i]),
+                  trailing: TextButton(
+                    key: Key(
+                      'photo-restore-${_restoreCandidates[i].ledger.fileId}',
+                    ),
+                    onPressed: _busy || _restoring
+                        ? null
+                        : () => _restorePaired(_restoreCandidates[i]),
+                    child: Text(s.photoRestoreButton),
+                  ),
+                ),
+                if (i < _restoreCandidates.length - 1) _divider(),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _restoreSubtitle(RstarStrings s, CloudRestoreCandidate candidate) {
+    final parts = <String>[
+      s.photoRestoreDetails(candidate.detailCount),
+      s.photoRestorePhotos(candidate.photoCount),
+      s.photoRestoreSize(_sizeText(candidate.totalBytes)),
+    ];
+    if (candidate.metaMissing) parts.add(s.photoRestoreMetaMissing);
+    if (candidate.warning.isNotEmpty) parts.add(candidate.warning);
+    return parts.join(' · ');
   }
 
   Widget _divider() => Divider(

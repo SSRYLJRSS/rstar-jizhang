@@ -2151,6 +2151,144 @@ abstract class RstarStrings {
   /// 云盘：本机没有可上传的备份。
   String get cloudNoLocalBackup;
 
+  // ---- 云盘照片同步（ADR-0068） ----
+  /// 照片同步分组标题。
+  String get photoSyncTitle;
+
+  /// 照片同步开关说明。
+  String get photoSyncEnableHint;
+
+  /// 已同步照片数。
+  String photoSyncStatusSynced(int count);
+
+  /// 待上传照片数。
+  String photoSyncStatusPending(int count);
+
+  /// 待删除照片数。
+  String photoSyncStatusPendingDelete(int count);
+
+  /// 上次同步时间标题。
+  String get photoSyncLastAt;
+
+  /// 从未同步。
+  String get photoSyncNever;
+
+  /// 立即同步。
+  String get photoSyncNow;
+
+  /// 正在上传。
+  String get photoSyncRunning;
+
+  /// 正在删除。
+  String get photoSyncDeleting;
+
+  /// 上传进度（已完成/总数/已传字节）。
+  String photoSyncProgress(int done, int total, String bytes);
+
+  /// 同步失败。
+  String get photoSyncFailed;
+
+  /// 离线排队提示。
+  String get photoSyncOfflineQueued;
+
+  /// 同步完成。
+  String get photoSyncDone;
+
+  /// 首次开启说明标题。
+  String get photoSyncFirstTitle;
+
+  /// 首次开启说明正文（明文上传 + 删除不可撤回）。
+  String get photoSyncFirstBody;
+
+  /// 首次开启说明同意按钮。
+  String get photoSyncFirstAgree;
+
+  /// 未连接云盘提示。
+  String get photoSyncNeedConnect;
+
+  /// 批量删除确认标题。
+  String get photoSyncDeleteConfirmTitle;
+
+  /// 批量删除确认正文（数量/占比/影响）。
+  String photoSyncDeleteConfirmBody(int count, int total, String percent);
+
+  /// 批量删除确认按钮。
+  String get photoSyncDeleteConfirm;
+
+  /// 配对恢复分组标题。
+  String get photoRestoreTitle;
+
+  /// 配对恢复说明。
+  String get photoRestoreHint;
+
+  /// 没有可配对恢复的账本。
+  String get photoRestoreEmpty;
+
+  /// 正在读取可恢复账本。
+  String get photoRestoreLoading;
+
+  /// 无 meta 提示。
+  String get photoRestoreMetaMissing;
+
+  /// 明细笔数。
+  String photoRestoreDetails(int count);
+
+  /// 照片张数。
+  String photoRestorePhotos(int count);
+
+  /// 数据大小。
+  String photoRestoreSize(String size);
+
+  /// 配对恢复按钮。
+  String get photoRestoreButton;
+
+  /// 配对恢复预览标题。
+  String get photoRestorePreviewTitle;
+
+  /// 配对恢复预览正文。
+  String photoRestorePreviewBody(
+    String name,
+    int details,
+    int photos,
+    String size,
+  );
+
+  /// 缺图确认标题。
+  String get photoRestoreMissingTitle;
+
+  /// 缺图确认正文。
+  String photoRestoreMissingBody(int count, String sample);
+
+  /// 缺图仍恢复按钮。
+  String get photoRestoreAllowMissing;
+
+  /// 恢复进度。
+  String photoRestoreProgress(String phase, int done, int total, String bytes);
+
+  /// 正在提交恢复。
+  String get photoRestoreCommitting;
+
+  /// 恢复完成。
+  String get photoRestoreDone;
+
+  /// 恢复失败。
+  String get photoRestoreFailed;
+
+  /// 无 meta 时的恢复警告。
+  String get photoRestoreMissingMetaWarning;
+
+  /// 恢复阶段：账本。
+  String get photoRestorePhaseLedger;
+
+  /// 恢复阶段：meta。
+  String get photoRestorePhaseMeta;
+
+  /// 恢复阶段：照片。
+  String get photoRestorePhasePhotos;
+
+  /// 恢复阶段：提交。
+  String get photoRestorePhaseCommit;
+
   /// 导入导出：导入来源分组标题。
   String get importSourceTitle;
 
@@ -4518,6 +4656,110 @@ class RstarStringsZh extends RstarStrings {
   String get cloudOpenAuthFailed => '无法打开授权页';
   @override
   String get cloudNoLocalBackup => '本机没有可上传的备份';
+  @override
+  String get photoSyncTitle => '照片同步';
+  @override
+  String get photoSyncEnableHint => '被账单引用的照片会增量上传到阿里云盘';
+  @override
+  String photoSyncStatusSynced(int count) => '已同步 $count 张';
+  @override
+  String photoSyncStatusPending(int count) => '待传 $count 张';
+  @override
+  String photoSyncStatusPendingDelete(int count) => '待删 $count 张';
+  @override
+  String get photoSyncLastAt => '上次同步';
+  @override
+  String get photoSyncNever => '从未同步';
+  @override
+  String get photoSyncNow => '立即同步';
+  @override
+  String get photoSyncRunning => '正在上传';
+  @override
+  String get photoSyncDeleting => '正在删除';
+  @override
+  String photoSyncProgress(int done, int total, String bytes) =>
+      '已传 $done/$total · $bytes';
+  @override
+  String get photoSyncFailed => '同步失败';
+  @override
+  String get photoSyncOfflineQueued => '当前离线，已排队，联网后继续';
+  @override
+  String get photoSyncDone => '照片同步完成';
+  @override
+  String get photoSyncFirstTitle => '开启照片同步';
+  @override
+  String get photoSyncFirstBody =>
+      '照片会以明文上传到你的阿里云盘。从账单删除或解绑照片后，下次同步会删除云端对应文件；删除后本应用无法撤回，较早账本恢复时这些图片可能为空。其他账单仍引用的照片不会删除。';
+  @override
+  String get photoSyncFirstAgree => '同意并开启';
+  @override
+  String get photoSyncNeedConnect => '请先连接阿里云盘';
+  @override
+  String get photoSyncDeleteConfirmTitle => '确认删除云端照片';
+  @override
+  String photoSyncDeleteConfirmBody(int count, int total, String percent) =>
+      '本轮将删除云端 $count 张照片（占已同步 $total 张的 $percent）。删除后本应用无法撤回；其他账单仍引用的照片不会删除。';
+  @override
+  String get photoSyncDeleteConfirm => '确认删除';
+  @override
+  String get photoRestoreTitle => '照片配对恢复';
+  @override
+  String get photoRestoreHint => '账本包与云端照片集合配对恢复；恢复前会校验哈希与引用集合。';
+  @override
+  String get photoRestoreEmpty => '云端没有可配对恢复的账本';
+  @override
+  String get photoRestoreLoading => '正在读取可恢复账本…';
+  @override
+  String get photoRestoreMetaMissing => '无 meta：照片状态未知';
+  @override
+  String photoRestoreDetails(int count) => '明细 $count 笔';
+  @override
+  String photoRestorePhotos(int count) => '照片 $count 张';
+  @override
+  String photoRestoreSize(String size) => '大小 $size';
+  @override
+  String get photoRestoreButton => '配对恢复';
+  @override
+  String get photoRestorePreviewTitle => '确认配对恢复';
+  @override
+  String photoRestorePreviewBody(
+    String name,
+    int details,
+    int photos,
+    String size,
+  ) =>
+      '账本「$name」\n明细 $details 笔 · 照片 $photos 张 · $size\n恢复会整体替换本机账本与照片，并重建同步索引。';
+  @override
+  String get photoRestoreMissingTitle => '云端缺少照片';
+  @override
+  String photoRestoreMissingBody(int count, String sample) =>
+      '云端缺少 $count 张被引用的照片：$sample。继续恢复会留下缺图，是否继续？';
+  @override
+  String get photoRestoreAllowMissing => '仍然恢复';
+  @override
+  String photoRestoreProgress(
+    String phase,
+    int done,
+    int total,
+    String bytes,
+  ) => '恢复中：$phase $done/$total · $bytes';
+  @override
+  String get photoRestoreCommitting => '正在切换账本与照片…';
+  @override
+  String get photoRestoreDone => '恢复完成，已重建同步索引';
+  @override
+  String get photoRestoreFailed => '恢复失败';
+  @override
+  String get photoRestoreMissingMetaWarning =>
+      '该账本没有 meta，照片状态未知；恢复后首轮只上传、不删除。';
+  @override
+  String get photoRestorePhaseLedger => '账本';
+  @override
+  String get photoRestorePhaseMeta => 'meta';
+  @override
+  String get photoRestorePhasePhotos => '照片';
+  @override
+  String get photoRestorePhaseCommit => '提交';
   @override
   String get importSourceTitle => '导入来源';
   @override
@@ -6926,6 +7168,118 @@ class RstarStringsEn extends RstarStrings {
   String get cloudOpenAuthFailed => 'Unable to open the authorization page';
   @override
   String get cloudNoLocalBackup => 'No local backup is available to upload';
+  @override
+  String get photoSyncTitle => 'Photo sync';
+  @override
+  String get photoSyncEnableHint =>
+      'Photos referenced by bills are uploaded incrementally to Aliyun Drive';
+  @override
+  String photoSyncStatusSynced(int count) =>
+      count == 1 ? '1 synced' : '$count synced';
+  @override
+  String photoSyncStatusPending(int count) =>
+      count == 1 ? '1 pending upload' : '$count pending upload';
+  @override
+  String photoSyncStatusPendingDelete(int count) =>
+      count == 1 ? '1 pending delete' : '$count pending delete';
+  @override
+  String get photoSyncLastAt => 'Last sync';
+  @override
+  String get photoSyncNever => 'Never synced';
+  @override
+  String get photoSyncNow => 'Sync now';
+  @override
+  String get photoSyncRunning => 'Uploading';
+  @override
+  String get photoSyncDeleting => 'Deleting';
+  @override
+  String photoSyncProgress(int done, int total, String bytes) =>
+      '$done/$total · $bytes';
+  @override
+  String get photoSyncFailed => 'Sync failed';
+  @override
+  String get photoSyncOfflineQueued =>
+      'Offline; queued and will resume when online';
+  @override
+  String get photoSyncDone => 'Photo sync complete';
+  @override
+  String get photoSyncFirstTitle => 'Enable photo sync';
+  @override
+  String get photoSyncFirstBody =>
+      'Photos are uploaded to your Aliyun Drive in plaintext. When you remove or unbind a photo from a bill, the next sync deletes the cloud copy; this app cannot undo that, and older restored ledgers may show missing images. Photos still referenced by other bills are kept.';
+  @override
+  String get photoSyncFirstAgree => 'Agree and enable';
+  @override
+  String get photoSyncNeedConnect => 'Connect Aliyun Drive first';
+  @override
+  String get photoSyncDeleteConfirmTitle => 'Confirm cloud photo deletion';
+  @override
+  String photoSyncDeleteConfirmBody(int count, int total, String percent) =>
+      'This round will delete $count cloud photos ($percent of $total synced). This app cannot undo it; photos still referenced by other bills are kept.';
+  @override
+  String get photoSyncDeleteConfirm => 'Delete';
+  @override
+  String get photoRestoreTitle => 'Photo-paired restore';
+  @override
+  String get photoRestoreHint =>
+      'Restore a ledger together with its cloud photo set; hashes and references are verified first.';
+  @override
+  String get photoRestoreEmpty => 'No paired ledger backups in the cloud';
+  @override
+  String get photoRestoreLoading => 'Loading restorable ledgers…';
+  @override
+  String get photoRestoreMetaMissing => 'No meta: photo status unknown';
+  @override
+  String photoRestoreDetails(int count) =>
+      count == 1 ? '1 entry' : '$count entries';
+  @override
+  String photoRestorePhotos(int count) =>
+      count == 1 ? '1 photo' : '$count photos';
+  @override
+  String photoRestoreSize(String size) => 'Size $size';
+  @override
+  String get photoRestoreButton => 'Paired restore';
+  @override
+  String get photoRestorePreviewTitle => 'Confirm paired restore';
+  @override
+  String photoRestorePreviewBody(
+    String name,
+    int details,
+    int photos,
+    String size,
+  ) =>
+      'Ledger "$name"\n$details entries · $photos photos · $size\nThis replaces the local ledger and photos and rebuilds the sync index.';
+  @override
+  String get photoRestoreMissingTitle => 'Photos missing in cloud';
+  @override
+  String photoRestoreMissingBody(int count, String sample) =>
+      '$count referenced photos are missing from the cloud: $sample. Continuing will leave missing images. Continue?';
+  @override
+  String get photoRestoreAllowMissing => 'Restore anyway';
+  @override
+  String photoRestoreProgress(
+    String phase,
+    int done,
+    int total,
+    String bytes,
+  ) => 'Restoring: $phase $done/$total · $bytes';
+  @override
+  String get photoRestoreCommitting => 'Switching ledger and photos…';
+  @override
+  String get photoRestoreDone => 'Restore complete; sync index rebuilt';
+  @override
+  String get photoRestoreFailed => 'Restore failed';
+  @override
+  String get photoRestoreMissingMetaWarning =>
+      'This ledger has no meta, so photo status is unknown; the first sync after restore only uploads and never deletes.';
+  @override
+  String get photoRestorePhaseLedger => 'Ledger';
+  @override
+  String get photoRestorePhaseMeta => 'Meta';
+  @override
+  String get photoRestorePhasePhotos => 'Photos';
+  @override
+  String get photoRestorePhaseCommit => 'Commit';
   @override
   String get importSourceTitle => 'Import source';
   @override

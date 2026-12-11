@@ -20,6 +20,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
+import '../cloud/photo_sync_service.dart';
 import '../cycle_runner.dart';
 import '../db.dart';
 import '../design/components/section_header.dart';
@@ -263,6 +264,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await _loadShellState();
     await _runDueCycles();
     await _autoBackupTick();
+    // 照片同步不阻塞首帧：状态/网络都在后台，结果只进通知器。
+    unawaited(PhotoSyncService.instance.onStartup());
     if (mounted) await ReminderPlanner.sync(stringsOf(context));
   }
 
@@ -277,6 +280,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_runDueCycles().then((_) => _autoBackupTick()));
+      unawaited(PhotoSyncService.instance.onAppResume());
       // 自定义每日提醒只在每次同步时排下一次；回前台重排，避免只响一天。
       if (mounted) unawaited(ReminderPlanner.sync(stringsOf(context)));
     }
