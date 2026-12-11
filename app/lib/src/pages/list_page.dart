@@ -1768,15 +1768,20 @@ class _ListPageState extends State<ListPage> {
       photos: _batch ? null : photos,
       onPhotoTap: _batch || photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
       compact: compact,
     );
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: _bookId,
           photos: photos,
           initialIndex: index,

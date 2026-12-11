@@ -1,7 +1,9 @@
-// 账单图片查看器（只读）：大图左右滑动、底部缩略条点选、分享当前图。
+// 账单图片查看器：大图滑动、缩略条点选/长按排序、添加与移除、分享。
 //
-// 视图只消费相对键；写回通道由 `PhotoViewerDataSource` 承担，避免在视图层
-// 拼装账务字段。路径在 `photoPathRevision` 变化时重建，恢复换代的已打开
+// 视图只消费相对键；写回统一走 `PhotoViewerDataSource`（只传明细 id 与
+// `photosJson`），不在视图层拼装账务字段。组合账单的显示与写入都先归一到
+// 组根。写回前用 round-trip 守卫拦住解析不一致的历史数据，避免把丢条目
+// 的结果落库。路径在 `photoPathRevision` 变化时重建，恢复换代后已打开的
 // 查看器无需重开也能换到新代路径。
 library;
 
@@ -10,28 +12,45 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import '../rust/api.dart';
+import 'photo_source_sheet.dart';
+import 'photo_target.dart';
+import 'photo_viewer_data_source.dart';
 
 /// 分享单文件；返回 false 表示未成功（测试可注入）。
 typedef SharePhotoFile = Future<bool> Function(String path, String mime);
 
+/// 选一张照片并落盘，返回数据库相对键（null = 取消）。
+typedef PickPhoto = Future<String?> Function({
+  required int bookId,
+  required bool camera,
+});
+
 /// 图片查看页。
 class PhotoViewerPage extends StatefulWidget {
-  /// 创建查看页；[photos] 为空时显示空态。
+  /// 创建查看页；[photos] 为首帧相对键，加载后以库内组根数据为准。
   const PhotoViewerPage({
     super.key,
+    required this.detailId,
     required this.bookId,
     required this.photos,
     this.initialIndex = 0,
     this.shareFile,
+    this.dataSource,
+    this.pickPhoto,
   });
 
-  /// 行所属账本 id（后续增删选图按它建目录；只读版不写账本）。
+  /// 被点开的明细 id（组合分片也可；加载后归一到组根）。
+  final int detailId;
+
+  /// 行所属账本 id（增图时按它建 `book_<id>/` 目录）。
   final int bookId;
 
-  /// 相对键列表（顺序即展示顺序）。
+  /// 首帧相对键列表（顺序即展示顺序）。
   final List<String> photos;
 
   /// 初始大图下标；越界会被夹取。
@@ -40,6 +59,12 @@ class PhotoViewerPage extends StatefulWidget {
   /// 分享实现（null = 平台通道）。
   final SharePhotoFile? shareFile;
 
+  /// 数据源（null = bridge 实现）。
+  final PhotoViewerDataSource? dataSource;
+
+  /// 选图实现（null = `pickAndStorePhoto`）。
+  final PickPhoto? pickPhoto;
+
   @override
   State<PhotoViewerPage> createState() => _PhotoViewerPageState();
 }
@@ -47,13 +72,23 @@ class PhotoViewerPage extends StatefulWidget {
 /// 查看页状态。
 class _PhotoViewerPageState extends State<PhotoViewerPage> {
   late final PageController _controller;
+  late final PhotoViewerDataSource _source;
+  late List<String> _photos;
   late int _index;
+
+  DetailDto? _detail;
+  int? _targetId;
+  bool _writable = false;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _index = _clampIndex(widget.initialIndex, widget.photos.length);
+    _source = widget.dataSource ?? BridgePhotoViewerDataSource();
+    _photos = List<String>.of(widget.photos);
+    _index = _clampIndex(widget.initialIndex, _photos.length);
     _controller = PageController(initialPage: _index);
+    _load();
   }
 
   @override
@@ -61,6 +96,44 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     _controller.dispose();
     super.dispose();
   }
+
+  /// 读最新明细并按组根刷新：组合账单的图片只挂在首片。
+  ///
+  /// 加载失败保持只读，仍可查看首帧图片与分享，但不提供增删排序。
+  Future<void> _load() async {
+    try {
+      final tapped = await _source.loadDetail(widget.detailId);
+      final rootId = photoTargetOf(tapped);
+      final root = rootId == tapped.id.toInt()
+          ? tapped
+          : await _source.loadDetail(rootId);
+      if (!mounted) return;
+      final parsed = parsePhotoPaths(root.imgJson);
+      final consistent = isPhotoRoundTripConsistent(root);
+      setState(() {
+        _detail = root;
+        _targetId = photoTargetOf(root);
+        _writable = consistent;
+        _photos = parsed;
+        _index = _clampIndex(_index, _photos.length);
+      });
+      _jumpToIndex();
+      if (!consistent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _toast(stringsOf(context).photoDataBroken);
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _detail = null;
+        _targetId = null;
+        _writable = false;
+      });
+    }
+  }
+
+  bool get _canEdit => _writable && _detail != null && !_saving;
 
   @override
   Widget build(BuildContext context) {
@@ -74,8 +147,28 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: Text(s.photoViewerTitle),
+        actions: <Widget>[
+          IconButton(
+            key: photoViewerAddKey,
+            tooltip: s.photoViewerAdd,
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: _canEdit ? _choosePhotoSource : null,
+          ),
+          IconButton(
+            key: photoViewerDeleteKey,
+            tooltip: s.photoViewerDelete,
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _canEdit && _photos.isNotEmpty ? _deleteCurrent : null,
+          ),
+          IconButton(
+            key: photoViewerShareKey,
+            tooltip: s.sharePhoto,
+            icon: const Icon(Icons.share_outlined),
+            onPressed: _photos.isEmpty ? null : _shareCurrent,
+          ),
+        ],
       ),
-      body: widget.photos.isEmpty
+      body: _photos.isEmpty
           ? Center(
               child: Text(
                 s.photoViewerEmpty,
@@ -93,7 +186,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                       Expanded(
                         child: PageView.builder(
                           controller: _controller,
-                          itemCount: widget.photos.length,
+                          itemCount: _photos.length,
                           onPageChanged: (value) =>
                               setState(() => _index = value),
                           itemBuilder: (context, index) =>
@@ -101,6 +194,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                         ),
                       ),
                       _thumbStrip(context),
+                      _reorderHint(context),
                       _bottomBar(context),
                     ],
                   ),
@@ -113,7 +207,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   /// 大图：保持比例完整显示；缺失/损坏显示破图占位，不抛错。
   Widget _viewerImage(BuildContext context, int index) {
     final scheme = Theme.of(context).colorScheme;
-    final path = photoAbsolutePathSync(widget.photos[index]);
+    final path = photoAbsolutePathSync(_photos[index]);
     if (path == null) {
       return Center(
         child: Icon(
@@ -146,19 +240,22 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     return width <= 0 ? 1 : width;
   }
 
-  /// 底部缩略条：点选切换大图。
+  /// 底部缩略条：点选切换大图；可写时长按拖动排序，松手立即写回。
+  ///
+  /// 重复相对路径是历史数据的一部分，key 带上位置避免重复 key 断言。
   Widget _thumbStrip(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: Tokens.s64,
-      child: ListView.separated(
+      child: ReorderableListView.builder(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-        itemCount: widget.photos.length,
-        separatorBuilder: (context, index) => const SizedBox(width: Tokens.s8),
+        buildDefaultDragHandles: _canEdit,
+        onReorderItem: _canEdit ? _onReorder : (oldIndex, newIndex) {},
+        itemCount: _photos.length,
         itemBuilder: (context, index) {
           final selected = index == _index;
-          final path = photoAbsolutePathSync(widget.photos[index]);
+          final path = photoAbsolutePathSync(_photos[index]);
           final size = Tokens.s48;
           Widget tile;
           if (path == null) {
@@ -190,28 +287,36 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
               ),
             );
           }
-          return GestureDetector(
-            key: photoViewerThumbKey(index),
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (!_controller.hasClients) return;
-              _controller.animateToPage(
-                index,
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-              );
-            },
-            child: Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                borderRadius: Tokens.br8,
-                border: Border.all(
-                  color: selected ? scheme.primary : scheme.outlineVariant,
-                  width: selected ? Tokens.borderWidth * 2 : Tokens.borderWidth,
+          return Padding(
+            key: ValueKey<String>('$index:${_photos[index]}'),
+            padding: const EdgeInsets.only(right: Tokens.s8),
+            child: Center(
+              child: GestureDetector(
+                key: photoViewerThumbKey(index),
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (!_controller.hasClients) return;
+                  _controller.animateToPage(
+                    index,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                  );
+                },
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    borderRadius: Tokens.br8,
+                    border: Border.all(
+                      color: selected ? scheme.primary : scheme.outlineVariant,
+                      width: selected
+                          ? Tokens.borderWidth * 2
+                          : Tokens.borderWidth,
+                    ),
+                  ),
+                  child: ClipRRect(borderRadius: Tokens.br8, child: tile),
                 ),
               ),
-              child: ClipRRect(borderRadius: Tokens.br8, child: tile),
             ),
           );
         },
@@ -219,9 +324,25 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     );
   }
 
-  /// 底栏：计数与分享分居两端，中间留白容纳与分享同排的其他操作控件。
-  Widget _bottomBar(BuildContext context) {
+  /// 一行轻提示；只读态不提示排序，避免暗示可用。
+  Widget _reorderHint(BuildContext context) {
+    if (!_canEdit || _photos.length < 2) return const SizedBox.shrink();
     final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s16, Tokens.s4),
+      child: Text(
+        s.photoViewerReorderHint,
+        style: TextStyle(
+          fontSize: Tokens.fontLabel,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
+  /// 底栏：当前序号 / 总数。
+  Widget _bottomBar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
@@ -233,18 +354,11 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
         child: Row(
           children: <Widget>[
             Text(
-              '${_index + 1} / ${widget.photos.length}',
+              '${_index + 1} / ${_photos.length}',
               style: TextStyle(
                 fontSize: Tokens.fontLabel,
                 color: scheme.onSurfaceVariant,
               ),
-            ),
-            const Spacer(),
-            IconButton(
-              key: photoViewerShareKey,
-              tooltip: s.sharePhoto,
-              icon: const Icon(Icons.share_outlined),
-              onPressed: _shareCurrent,
             ),
           ],
         ),
@@ -254,7 +368,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
 
   Future<void> _shareCurrent() async {
     final s = stringsOf(context);
-    final path = photoAbsolutePathSync(widget.photos[_index]);
+    final path = photoAbsolutePathSync(_photos[_index]);
     var ok = false;
     try {
       if (path != null && await File(path).exists()) {
@@ -265,9 +379,158 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       ok = false;
     }
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(s.msgShareFailed)));
+      _toast(s.msgShareFailed);
     }
+  }
+
+  /// 添加：复用记一笔页的来源弹层；选中后追加到末尾并写回。
+  Future<void> _choosePhotoSource() async {
+    if (!_canEdit) return;
+    final camera = await showPhotoSourceSheet(context);
+    if (camera == null || !mounted) return;
+    try {
+      final picked = await (widget.pickPhoto ?? pickAndStorePhoto)(
+        bookId: widget.bookId,
+        camera: camera,
+      );
+      if (picked == null || !mounted) return;
+      final next = List<String>.of(_photos)..add(picked);
+      final target = next.length - 1;
+      if (await _commit(next, nextIndex: target) && mounted) {
+        _jumpToIndex();
+      }
+    } catch (e) {
+      _toast(errorText(e));
+    }
+  }
+
+  /// 移除当前图：二次确认，仅解除账单引用，不删手机文件。
+  Future<void> _deleteCurrent() async {
+    if (!_canEdit || _photos.isEmpty) return;
+    final s = stringsOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.photoViewerDeleteTitle),
+        content: Text(s.photoViewerDeleteBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final next = List<String>.of(_photos)..removeAt(_index);
+    await _commit(next, nextIndex: _clampIndex(_index, next.length));
+  }
+
+  /// 长按拖动松手：本地先重排，写回失败回滚。
+  ///
+  /// `onReorderItem` 的 `newIndex` 已按移除后的列表修正；`applyPhotoReorder`
+  /// 用的是移除前的插入位语义，这里换算回去，避免重复减一。
+  void _onReorder(int oldIndex, int newIndex) {
+    if (!_canEdit || _photos.length < 2) return;
+    final previousIndex = _index;
+    final rawIndex = oldIndex < newIndex ? newIndex + 1 : newIndex;
+    final next = applyPhotoReorder(_photos, oldIndex, rawIndex);
+    final movedIndex = _indexAfterMove(oldIndex, newIndex, previousIndex);
+    _commit(next, nextIndex: movedIndex).then((ok) {
+      if (ok && mounted) _jumpToIndex();
+    });
+  }
+
+  /// 写回：只把 `(detailId, photosJson)` 交给数据源。
+  ///
+  /// 守卫不通过（历史数据解析条数不一致）时不改本地、不写库。返回 0 视为
+  /// 账单已删除/不可写，回滚并退出；异常回滚本地顺序并提示。
+  Future<bool> _commit(List<String> next, {required int nextIndex}) async {
+    final detail = _detail;
+    final targetId = _targetId;
+    if (!_writable || detail == null || targetId == null || _saving) {
+      return false;
+    }
+    final s = stringsOf(context);
+    if (!isPhotoRoundTripConsistent(detail)) {
+      _toast(s.photoDataBroken);
+      return false;
+    }
+    final previous = List<String>.of(_photos);
+    final previousIndex = _index;
+    setState(() {
+      _photos = List<String>.of(next);
+      _index = _clampIndex(nextIndex, next.length);
+    });
+    _saving = true;
+    try {
+      final affected = await _source.savePhotos(
+        detailId: targetId,
+        photosJson: encodePhotoPaths(next),
+      );
+      if (!mounted) return false;
+      if (affected == 0) {
+        _restore(previous, previousIndex);
+        _toast(s.msgPhotoUnavailable);
+        Navigator.of(context).maybePop();
+        return false;
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _restore(previous, previousIndex);
+        _toast(errorText(e));
+      }
+      return false;
+    } finally {
+      _saving = false;
+    }
+  }
+
+  void _restore(List<String> photos, int index) {
+    setState(() {
+      _photos = List<String>.of(photos);
+      _index = _clampIndex(index, photos.length);
+    });
+    _jumpToIndex();
+  }
+
+  void _jumpToIndex() {
+    if (!mounted) return;
+    // 列表长度刚变化时 PageView 可能还没用新 itemCount 布局；此时目标页越界
+    // 会被夹取并触发 onPageChanged 改写下标，所以等布局就绪后再跳。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_controller.hasClients) return;
+      final viewport = _controller.position.viewportDimension;
+      if (viewport <= 0) return;
+      final pages =
+          (_controller.position.maxScrollExtent / viewport).round() + 1;
+      if (_index >= pages) {
+        _jumpToIndex();
+        return;
+      }
+      if (_controller.page?.round() != _index) {
+        _controller.jumpToPage(_index);
+      }
+    });
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// 重排后当前大图跟着原位移动；[newIndex] 为移除后的最终下标。
+  static int _indexAfterMove(int oldIndex, int newIndex, int current) {
+    if (current == oldIndex) return newIndex;
+    if (oldIndex < current && newIndex >= current) return current - 1;
+    if (oldIndex > current && newIndex <= current) return current + 1;
+    return current;
   }
 
   static int _clampIndex(int index, int length) {
@@ -292,6 +555,12 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
 
 /// 查看页测试用键：关闭按钮。
 Key photoViewerCloseKey = const ValueKey<String>('photo-viewer-close');
+
+/// 查看页测试用键：添加按钮。
+Key photoViewerAddKey = const ValueKey<String>('photo-viewer-add');
+
+/// 查看页测试用键：移除按钮。
+Key photoViewerDeleteKey = const ValueKey<String>('photo-viewer-delete');
 
 /// 查看页测试用键：分享按钮。
 Key photoViewerShareKey = const ValueKey<String>('photo-viewer-share');

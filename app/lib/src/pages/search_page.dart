@@ -500,11 +500,16 @@ class _SearchPageState extends State<SearchPage> {
     if (saved == true && mounted) await _search();
   }
 
-  Future<void> _openPhotoViewer(List<String> photos, int index) async {
+  Future<void> _openPhotoViewer(
+    DetailDto detail,
+    List<String> photos,
+    int index,
+  ) async {
     final bookId = _query?.bookId ?? _info?.bookId ?? 0;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => PhotoViewerPage(
+          detailId: detail.id.toInt(),
           bookId: bookId,
           photos: photos,
           initialIndex: index,
@@ -783,7 +788,7 @@ class _SearchPageState extends State<SearchPage> {
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
-          : (index) => _openPhotoViewer(photos, index),
+          : (index) => _openPhotoViewer(detail, photos, index),
       onTap: detailEditable(detail.detailType)
           ? () => _openDetail(detail.id)
           : null,
