@@ -26,6 +26,7 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import 'xxjz_sheet_import_page.dart';
 
 /// 账单导入与导出页。
 class ImportExportPage extends StatefulWidget {
@@ -102,6 +103,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
       if (!mounted) return;
       _toast('${s.deleteFailed}: ${errorText(e)}');
     }
+  }
+
+  Future<void> _openXxjzSheetImport() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const XxjzSheetImportPage(),
+        settings: const RouteSettings(name: '/import-export/xxjz-sheet'),
+      ),
+    );
+    if (mounted) await _loadBatches();
   }
 
   void _toast(String message) {
@@ -756,6 +767,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     subtitle: s.importAlipayHint,
                     showChevron: true,
                     onTap: _busy ? null : _importAlipay,
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.star_outline,
+                    iconColor: neutral,
+                    title: s.xxjzSheetImportTitle,
+                    subtitle: s.xxjzSheetImportHint,
+                    showChevron: true,
+                    onTap: _busy ? null : _openXxjzSheetImport,
                   ),
                   _divider(),
                   // 未支持的来源只做说明，不提供可点击入口

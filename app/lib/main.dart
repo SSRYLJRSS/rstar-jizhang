@@ -35,6 +35,7 @@ import 'src/pages/cycles_page.dart';
 import 'src/pages/list_page.dart';
 import 'src/pages/create_page.dart';
 import 'src/pages/import_export_page.dart';
+import 'src/pages/xxjz_sheet_import_page.dart';
 import 'src/pages/receivable_page.dart';
 import 'src/pages/recycle_page.dart';
 import 'src/pages/reimburse_page.dart';
@@ -175,6 +176,7 @@ class _RstarAppState extends State<RstarApp> {
             '/search': (ctx) => const SearchPage(),
             '/backup': (ctx) => const BackupPage(),
             '/import-export': (ctx) => const ImportExportPage(),
+            '/import-export/xxjz-sheet': (ctx) => const XxjzSheetImportPage(),
             '/cloud': (ctx) => const CloudPage(),
             '/auto-bookkeeping': (ctx) => const AutoBookkeepingPage(),
             '/receivable': (ctx) => const ReceivablePage(),

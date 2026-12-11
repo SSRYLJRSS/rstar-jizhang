@@ -5,7 +5,8 @@
   重复识别）、ADR-0060（支付宝导入与 `import_batches`）
 - 实施：`rstar-storage/src/xxjz_import/`（`xls_read`、`preflight`、`commit`）、
   `rstar-core::source::XXJZ_SHEET`、`repo/account.rs::replay_balances`、
-  `repo/book.rs::purge_in_tx`；bridge 与 Flutter 页面在后续批次接入
+  `repo/book.rs::purge_in_tx`；bridge 接口见下文，Flutter 入口
+  `app/lib/src/pages/xxjz_sheet_import_page.dart`
 
 ## 背景
 
