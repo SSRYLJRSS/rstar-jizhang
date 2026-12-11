@@ -5651,11 +5651,17 @@ fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), Storag
 /// 口径同旧 `purge_recycle_item`：分类/预算按存在性区分二级/一级、预算/预算组；
 /// 周期 purge 先把 `details.cycle_id` 置 NULL（历史账单保留）。
 pub fn purge_recycle(tab: i64, id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| purge_recycle_on(conn, tab, id))
+    let (_, _, photo_root) = rstar_paths()?;
+    with_conn(|conn| purge_recycle_on(conn, tab, id, &photo_root))
 }
 
 /// 连接级 [`purge_recycle`]。
-fn purge_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
+fn purge_recycle_on(
+    conn: &Connection,
+    tab: i64,
+    id: i64,
+    photo_root: &std::path::Path,
+) -> Result<(), StorageError> {
     match tab {
         RECYCLE_TAB_DETAIL => {
             // v7 拆分/合并是应用层引用（无自引用外键）：物理删除前先解绑，
@@ -5696,7 +5702,7 @@ fn purge_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageE
         RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).purge(id),
         RECYCLE_TAB_GROUP => CategoryRepo::new(conn).purge_group(id),
         RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).purge_category(id),
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).purge(id),
+        RECYCLE_TAB_BOOK => BookRepo::new(conn).purge(id, photo_root),
         RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).purge_group(id),
         RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).purge_budget(id),
         RECYCLE_TAB_CYCLE => CycleRepo::new(conn).purge(id),
@@ -13964,7 +13970,7 @@ mod tests {
             .is_empty());
         // 再次软删 → 彻底删除 → 两个列表都查不到
         soft_delete_detail_on(&conn, id).unwrap();
-        purge_recycle_on(&conn, RECYCLE_TAB_DETAIL, id).unwrap();
+        purge_recycle_on(&conn, RECYCLE_TAB_DETAIL, id, std::path::Path::new("")).unwrap();
         assert!(list_recycle_on(&conn, DEFAULT_BOOK_ID)
             .unwrap()
             .details
@@ -13972,7 +13978,7 @@ mod tests {
         assert!(DetailRepo::new(&conn).get(id).is_err());
         // 未知分档 → Invalid
         assert!(restore_recycle_on(&conn, 99, 1).is_err());
-        assert!(purge_recycle_on(&conn, 99, 1).is_err());
+        assert!(purge_recycle_on(&conn, 99, 1, std::path::Path::new("")).is_err());
     }
 
     #[test]
@@ -15660,7 +15666,9 @@ mod tests {
             [bg],
         )
         .unwrap();
-        BookRepo::new(&conn).purge(DEFAULT_BOOK_ID).unwrap();
+        BookRepo::new(&conn)
+            .purge(DEFAULT_BOOK_ID, std::path::Path::new(""))
+            .unwrap();
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM books WHERE id = 1", [], |r| r.get(0))
             .unwrap();
@@ -18493,7 +18501,7 @@ mod tests {
             "软删/回收站保留 img_json，不生成墓碑"
         );
 
-        purge_recycle_on(&conn, RECYCLE_TAB_DETAIL, 803).unwrap();
+        purge_recycle_on(&conn, RECYCLE_TAB_DETAIL, 803, std::path::Path::new("")).unwrap();
         let log = photo_ops_text(&root);
         assert_eq!(log.lines().count(), 1);
         assert!(log.contains("\"source\":\"purge\""));

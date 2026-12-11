@@ -276,6 +276,170 @@ fn collect_refs(
     Ok((refs, legacy))
 }
 
+/// 全表（含 `deleted=1` 行）照片引用集合：明细 `img_json` + 成员 `avatar_path`。
+///
+/// 与 [`collect_refs`] 的区别是额外纳入成员头像；两者都计入软删行，因为回收站
+/// 里的明细/成员恢复后仍会显示原图，文件不能在此时被当作孤儿清掉。
+fn collect_all_refs(
+    conn: &Connection,
+) -> Result<(BTreeMap<String, i64>, BTreeSet<String>), StorageError> {
+    let (mut refs, mut legacy) = collect_refs(conn)?;
+    // 头像存的是单个路径串，不是 `img_json` 的数组形状，不能走 parse_photo_refs。
+    let mut stmt = conn.prepare("SELECT avatar_path FROM members WHERE avatar_path IS NOT NULL")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let text: String = row.get(0)?;
+        let raw = text.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        match normalize_ref(raw) {
+            Normalized::Key(key) => {
+                *refs.entry(key).or_insert(0) += 1;
+            }
+            Normalized::Legacy(path) => {
+                legacy.insert(path);
+            }
+            Normalized::Invalid => {}
+        }
+    }
+    Ok((refs, legacy))
+}
+
+/// 当前照片代下的 `photos/` 目录；没有可用 `CURRENT` 时为 None。
+fn current_photos_dir(photo_root: &Path) -> Option<PathBuf> {
+    current_generation(photo_root).map(|generation| photo_root.join(generation).join("photos"))
+}
+
+/// 把文件绝对路径换算成相对 `base` 的键（`book_1/a.jpg`，分隔符统一为 `/`）。
+fn key_for_file(path: &Path, base: &Path) -> String {
+    let Ok(relative) = path.strip_prefix(base) else {
+        return String::new();
+    };
+    relative
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// 文件是否仍被引用：规范键命中，或历史绝对路径与文件完整路径相同。
+///
+/// 绝对路径只做完整路径比较，不按文件名猜测，避免把同名但未被引用的文件留下。
+fn file_is_referenced(
+    key: &str,
+    path: &Path,
+    refs: &BTreeMap<String, i64>,
+    legacy: &BTreeSet<String>,
+) -> bool {
+    refs.contains_key(key) || legacy.iter().any(|raw| Path::new(raw) == path)
+}
+
+/// 递归删除目录下无引用的文件，并自底向上移除清空的目录。
+///
+/// 只处理普通文件（不跟随符号链接）；删除失败向上返回，目录非空时 `remove_dir`
+/// 失败属预期，忽略。
+fn prune_unreferenced_files(
+    dir: &Path,
+    base: &Path,
+    refs: &BTreeMap<String, i64>,
+    legacy: &BTreeSet<String>,
+    removed: &mut usize,
+) -> Result<(), StorageError> {
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in read {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            prune_unreferenced_files(&entry.path(), base, refs, legacy, removed)?;
+        } else if file_type.is_file() {
+            let path = entry.path();
+            let key = key_for_file(&path, base);
+            if !file_is_referenced(&key, &path, refs, legacy) {
+                std::fs::remove_file(&path)?;
+                *removed += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+    Ok(())
+}
+
+/// 删除某账本在当前照片代 `photos/book_<id>/` 下已无引用的文件，并移除空目录。
+///
+/// 必须在账本行及其明细**物理删除之后**调用：引用集合按当前库全表扫描
+/// （明细 `img_json` + 成员 `avatar_path`，含软删行），仍被其它账本或回收站
+/// 引用的文件会保留。没有可用 `CURRENT`/目录时不做任何事。返回删除文件数。
+pub(crate) fn remove_unreferenced_book_photos(
+    conn: &Connection,
+    photo_root: &Path,
+    book_id: i64,
+) -> Result<usize, StorageError> {
+    let Some(photos_dir) = current_photos_dir(photo_root) else {
+        return Ok(0);
+    };
+    let dir = photos_dir.join(format!("book_{book_id}"));
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let (refs, legacy) = collect_all_refs(conn)?;
+    let mut removed = 0;
+    prune_unreferenced_files(&dir, &photos_dir, &refs, &legacy, &mut removed)?;
+    Ok(removed)
+}
+
+/// 列出当前照片代下所有无引用的照片文件（测试用；不接调度、不经 bridge 暴露）。
+#[cfg(test)]
+pub(crate) fn orphan_photo_files(
+    conn: &Connection,
+    photo_root: &Path,
+) -> Result<Vec<PathBuf>, StorageError> {
+    let Some(photos_dir) = current_photos_dir(photo_root) else {
+        return Ok(Vec::new());
+    };
+    let (refs, legacy) = collect_all_refs(conn)?;
+    let mut orphans = Vec::new();
+    collect_orphan_files(&photos_dir, &photos_dir, &refs, &legacy, &mut orphans)?;
+    orphans.sort();
+    Ok(orphans)
+}
+
+#[cfg(test)]
+fn collect_orphan_files(
+    dir: &Path,
+    base: &Path,
+    refs: &BTreeMap<String, i64>,
+    legacy: &BTreeSet<String>,
+    orphans: &mut Vec<PathBuf>,
+) -> Result<(), StorageError> {
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in read {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_orphan_files(&entry.path(), base, refs, legacy, orphans)?;
+        } else if file_type.is_file() {
+            let path = entry.path();
+            let key = key_for_file(&path, base);
+            if !file_is_referenced(&key, &path, refs, legacy) {
+                orphans.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 当前照片代名（`CURRENT` 内容）；缺失或含路径分隔符时返回 None。
 fn current_generation(photo_root: &Path) -> Option<String> {
     let text = std::fs::read_to_string(photo_root.join(CURRENT_FILE)).ok()?;
@@ -653,6 +817,191 @@ mod tests {
             "rstar-photo-sync-{tag}-{}-{nanos}",
             std::process::id()
         ))
+    }
+
+    use crate::repo::{Book, BookRepo, Detail, DetailRepo, Member, MemberRepo};
+
+    /// 建一个带 `CURRENT` 的临时照片根，返回（根目录, `photos/`）。
+    fn setup_photo_root(tag: &str) -> (PathBuf, PathBuf) {
+        let root = temp_root(tag);
+        let photos = root.join("gen-test").join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(root.join(CURRENT_FILE), "gen-test").unwrap();
+        (root, photos)
+    }
+
+    fn insert_book(conn: &rusqlite::Connection, name: &str) -> i64 {
+        BookRepo::new(conn)
+            .insert(&Book {
+                name: name.into(),
+                currency_id: 0,
+                month_start: 1,
+                sort: 9,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn insert_detail_with_photos(conn: &rusqlite::Connection, book_id: i64, img_json: &str) -> i64 {
+        DetailRepo::new(conn)
+            .insert(&Detail {
+                book_id,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                img_json: Some(img_json.to_string()),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn write_photo(dir: &PathBuf, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, b"photo-bytes").unwrap();
+        path
+    }
+
+    /// ① 彻底删除账本 A 只清 A 的照片，别的账本照片原样保留。
+    #[test]
+    fn purge_book_removes_only_its_own_photos() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("purge-only-a");
+        let book_a = insert_book(&conn, "A");
+        let book_b = insert_book(&conn, "B");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        let dir_b = photos.join(format!("book_{book_b}"));
+        write_photo(&dir_a, "a.jpg");
+        write_photo(&dir_a, "b.jpg");
+        let keep = write_photo(&dir_b, "keep.jpg");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/a.jpg","book_{book_a}/b.jpg"]}}"#),
+        );
+        insert_detail_with_photos(
+            &conn,
+            book_b,
+            &format!(r#"{{"s":["book_{book_b}/keep.jpg"]}}"#),
+        );
+
+        BookRepo::new(&conn).purge(book_a, &root).unwrap();
+
+        assert!(!dir_a.exists(), "A 的照片目录应清空并删除");
+        assert!(keep.is_file(), "B 的照片必须保留");
+        assert!(
+            orphan_photo_files(&conn, &root).unwrap().is_empty(),
+            "清理后不应有孤儿文件"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// ② 同一文件仍被其它账本明细 / 成员头像引用时保留；只删独属 A 的文件。
+    #[test]
+    fn purge_keeps_photos_still_referenced_elsewhere() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("purge-shared");
+        let book_a = insert_book(&conn, "A");
+        let book_b = insert_book(&conn, "B");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        let shared = write_photo(&dir_a, "shared.jpg");
+        let only = write_photo(&dir_a, "only.jpg");
+        let avatar = write_photo(&dir_a, "avatar.png");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/shared.jpg","book_{book_a}/only.jpg"]}}"#),
+        );
+        // B 的明细指向 A 目录下的同一路径：文件仍被引用，不能删。
+        insert_detail_with_photos(
+            &conn,
+            book_b,
+            &format!(r#"{{"s":["book_{book_a}/shared.jpg"]}}"#),
+        );
+        // B 的成员头像也指向 A 目录下的文件。
+        MemberRepo::new(&conn)
+            .insert(&Member {
+                book_id: book_b,
+                name: "头像成员".into(),
+                avatar_path: Some(format!("rstar-photos/book_{book_a}/avatar.png")),
+                ..Default::default()
+            })
+            .unwrap();
+
+        BookRepo::new(&conn).purge(book_a, &root).unwrap();
+
+        assert!(shared.is_file(), "被 B 明细引用的文件必须保留");
+        assert!(avatar.is_file(), "被成员头像引用的文件必须保留");
+        assert!(!only.exists(), "只被 A 引用的文件应删除");
+        assert!(dir_a.is_dir(), "目录仍有文件，不能删除");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// ③ 文件删完目录为空时，目录本身也要删掉。
+    #[test]
+    fn purge_removes_empty_book_photo_dir() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("purge-empty-dir");
+        let book_a = insert_book(&conn, "A");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        write_photo(&dir_a, "one.jpg");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/one.jpg"]}}"#),
+        );
+
+        BookRepo::new(&conn).purge(book_a, &root).unwrap();
+
+        assert!(!dir_a.exists(), "清空后的 book 目录必须删除");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// ④ 软删（进回收站）不清照片；只有彻底删除才清。
+    #[test]
+    fn soft_delete_keeps_photos_until_purge() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("soft-delete");
+        let book_a = insert_book(&conn, "A");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        let photo = write_photo(&dir_a, "still-needed.jpg");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/still-needed.jpg"]}}"#),
+        );
+
+        BookRepo::new(&conn).soft_delete(book_a).unwrap();
+        assert!(photo.is_file(), "软删只进回收站，照片必须保留");
+
+        BookRepo::new(&conn).purge(book_a, &root).unwrap();
+        assert!(!photo.exists(), "彻底删除后照片应清理");
+        assert!(!dir_a.exists(), "空目录应一并删除");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// 孤儿扫描：只报告无引用文件，引用中的文件不报告。
+    #[test]
+    fn orphan_scan_reports_only_unreferenced_files() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("orphan-scan");
+        let book_a = insert_book(&conn, "A");
+        let dir_a = photos.join(format!("book_{book_a}"));
+        let used = write_photo(&dir_a, "used.jpg");
+        let orphan = write_photo(&dir_a, "orphan.jpg");
+        insert_detail_with_photos(
+            &conn,
+            book_a,
+            &format!(r#"{{"s":["book_{book_a}/used.jpg"]}}"#),
+        );
+
+        let found = orphan_photo_files(&conn, &root).unwrap();
+        assert_eq!(found, vec![orphan], "只报告无引用文件");
+        assert!(!found.contains(&used));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

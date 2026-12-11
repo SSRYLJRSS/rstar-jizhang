@@ -1,5 +1,7 @@
 //! 账本仓储（原 AccountBookEntity）。
 
+use std::path::Path;
+
 use rusqlite::Connection;
 
 use crate::repo::{map_no_row, not_found};
@@ -134,10 +136,15 @@ impl<'a> BookRepo<'a> {
     /// 彻底删除账本（WP-10a 仅回收站内允许）：级联物理删除其下全部子数据
     /// （明细/关联/导入批次/年费/标签/成员/商家/预算/周期/模板/分类/账户），
     /// 最后物理 DELETE 账本行。整体在一个事务内（中途失败全量回滚）。
-    pub fn purge(&self, id: i64) -> Result<(), StorageError> {
+    ///
+    /// 事务提交后清理 `photo_root` 当前照片代下 `book_<id>/` 里已无引用的文件；
+    /// 仍被其它账本或回收站（软删明细/成员头像）引用的文件保留。文件清理失败
+    /// 会向上返回，但账本删除已提交、不回滚。
+    pub fn purge(&self, id: i64, photo_root: &Path) -> Result<(), StorageError> {
         let tx = self.conn.unchecked_transaction()?;
         purge_in_tx(&tx, id)?;
         tx.commit()?;
+        crate::photo_sync::remove_unreferenced_book_photos(self.conn, photo_root, id)?;
         Ok(())
     }
 
@@ -299,7 +306,8 @@ mod tests {
             [aid],
         )
         .unwrap();
-        BookRepo::new(&conn).purge(id).unwrap();
+        // 照片根不存在：本用例只验库内级联删除，文件清理在 photo_sync 单测覆盖。
+        BookRepo::new(&conn).purge(id, Path::new("")).unwrap();
         // 账本与子数据全部物理删除（FK 不悬空 = 删除成功）
         assert!(matches!(
             BookRepo::new(&conn).get(id),
