@@ -227,7 +227,7 @@ void main() {
       expect(transport.followRedirectFlags.first, isFalse);
     });
 
-    test('非 github host / 路径不符 / 无 tag / 坏 tag 都是响应异常', () async {
+    test('不可信的探针 Location 不采信，API tag_name 兜底仍可判定', () async {
       final locations = <String>[
         'https://evil.example.com$_tagPath',
         'https://github.com/SSRYLJRSS/rstar-jizhang/releases',
@@ -237,14 +237,23 @@ void main() {
         final transport = _happy(location: location);
         // 手动检查：同一条测试里连续失败会命中自动重试静默期。
         final result = await checkerFor(transport).check(manual: true);
-        expect(result, isA<UpdateUnknown>(), reason: location);
-        expect(
-          (result! as UpdateUnknown).reason,
-          UpdateUnknownReason.badResponse,
-        );
-        // 探针失败后不再请求 API。
-        expect(transport.calls, 1);
+        expect(_available(result).tag, _tag, reason: location);
       }
+    });
+
+    test('探针镜像的带前缀 Location 可按直连规则采信', () async {
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (uri.host == 'github.com') {
+          throw const SocketException('direct blocked');
+        }
+        if (uri.host == 'gh-proxy.com' &&
+            uri.path.contains('/releases/latest')) {
+          return _redirect('https://gh-proxy.com/https://github.com$_tagPath');
+        }
+        return _apiOk(_releaseJson());
+      });
+      final result = await checkerFor(transport).check(manual: true);
+      expect(_available(result).version, '1.2.0');
     });
 
     test('探针 200 门户页视为响应异常', () async {
@@ -305,6 +314,79 @@ void main() {
       final result = await checkerFor(transport).check(manual: true);
       expect(result, isA<UpToDate>());
       expect(transport.calls, 1);
+    });
+  });
+
+  group('镜像降级', () {
+    _FakeTransport directBlocked({
+      required UpdateHttpResponse Function(Uri uri) mirror,
+    }) => _FakeTransport((Uri uri, _, _) async {
+      if (uri.host == 'github.com' || uri.host == 'api.github.com') {
+        throw const SocketException('direct blocked');
+      }
+      return mirror(uri);
+    });
+
+    bool isMirrorApi(Uri uri) => uri.path.contains('api.github.com');
+
+    test('直连失败 → 镜像 API 成功判定有新版本', () async {
+      final transport = directBlocked(
+        mirror: (Uri uri) => isMirrorApi(uri)
+            ? _apiOk(_releaseJson())
+            : const UpdateHttpResponse(
+                statusCode: 200,
+                headers: <String, String>{'content-type': 'text/html'},
+                body: '<html>proxy landing</html>',
+              ),
+      );
+      final available = _available(
+        await checkerFor(transport, localVersion: '1.1.0').check(manual: true),
+      );
+      expect(available.version, '1.2.0');
+      expect(available.sizeBytes, 12345);
+    });
+
+    test('直连与镜像都失败 → 无法确定（网络不可用）', () async {
+      final transport = _FakeTransport(
+        (Uri uri, _, _) async => throw const SocketException('all blocked'),
+      );
+      final result = await checkerFor(transport).check(manual: true);
+      expect((result! as UpdateUnknown).reason, UpdateUnknownReason.network);
+    });
+
+    test('镜像返回垃圾数据 → 无法确定（响应异常）', () async {
+      final transport = directBlocked(
+        mirror: (Uri uri) => isMirrorApi(uri)
+            ? const UpdateHttpResponse(
+                statusCode: 200,
+                headers: <String, String>{'content-type': 'text/html'},
+                body: '<html>not json</html>',
+              )
+            : const UpdateHttpResponse(statusCode: 200),
+      );
+      final result = await checkerFor(transport).check(manual: true);
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.badResponse,
+      );
+    });
+
+    test('探针正常但 API 直连失败 → 镜像补详情', () async {
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (uri.host == 'github.com') {
+          return _redirect('https://github.com$_tagPath');
+        }
+        if (uri.host == 'api.github.com') {
+          throw const SocketException('api blocked');
+        }
+        if (isMirrorApi(uri)) return _apiOk(_releaseJson());
+        return const UpdateHttpResponse(statusCode: 200);
+      });
+      final available = _available(
+        await checkerFor(transport).check(manual: true),
+      );
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
     });
   });
 

@@ -35,6 +35,16 @@ const String kLatestReleaseApiUrl =
 /// 可信 GitHub 主机（严格等于，不做后缀匹配）。
 const String kGitHubHost = 'github.com';
 
+/// GitHub 加速镜像前缀，集中维护；按顺序在直连失败后尝试。
+///
+/// 前缀直接拼在完整目标 URL 前（如 `https://gh-proxy.com/https://api.github.com/…`）。
+/// 代理需支持 `api.github.com`；`github.com` 的 Release 页通常不被代理，
+/// 探针失效时由 API 的 `tag_name` 兜底。
+const List<String> kGitHubMirrorPrefixes = <String>[
+  'https://gh-proxy.com/',
+  'https://ghfast.top/',
+];
+
 /// 响应体上限（GitHub Release JSON 远小于此值；超限视为异常响应）。
 const int kMaxUpdateResponseBytes = 256 * 1024;
 
@@ -290,6 +300,45 @@ String? headerValue(UpdateHttpResponse response, String name) {
   return null;
 }
 
+/// 直连 + 镜像候选：先原始 URL，再依次拼上镜像前缀。
+Iterable<Uri> _githubCandidates(Uri direct) sync* {
+  yield direct;
+  for (final prefix in kGitHubMirrorPrefixes) {
+    yield Uri.parse('$prefix$direct');
+  }
+}
+
+/// 探针重定向里的 tag：直连看 github.com，镜像允许 Location 带前缀。
+///
+/// 镜像 Location 剥掉已知前缀后仍按 [tagFromRedirect] 的严格规则校验，
+/// 不接受任意主机/路径。
+String? tagFromProbeRedirect(Uri requestUri, String? location) {
+  final directTag = tagFromRedirect(requestUri, location);
+  if (directTag != null) return directTag;
+  final loc = location?.trim() ?? '';
+  if (loc.isEmpty) return null;
+  final direct = Uri.parse(kLatestReleaseProbeUrl);
+  for (final prefix in kGitHubMirrorPrefixes) {
+    if (!loc.startsWith(prefix)) continue;
+    if (loc.length > kMaxRedirectLocationLength + prefix.length) return null;
+    return tagFromRedirect(direct, loc.substring(prefix.length));
+  }
+  return null;
+}
+
+/// 候选请求失败归并；未知错误返回 null，由调用方原样抛出。
+UpdateUnknownReason? _transportFailureReason(Object error) {
+  if (error is UpdateTransportException) return error.reason;
+  if (error is SocketException ||
+      error is HandshakeException ||
+      error is HttpException ||
+      error is TimeoutException) {
+    return UpdateUnknownReason.network;
+  }
+  if (error is FormatException) return UpdateUnknownReason.badResponse;
+  return null;
+}
+
 /// 去 Markdown 并截断到 800 字（弹窗摘要；纯函数）。
 String sanitizeReleaseNotes(String raw) {
   var text = raw
@@ -479,65 +528,105 @@ class UpdateChecker {
     }
   }
 
+  Map<String, String> _baseHeaders() => <String, String>{
+    HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
+  };
+
+  Map<String, String> _apiHeaders() => <String, String>{
+    ..._baseHeaders(),
+    HttpHeaders.acceptHeader: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
   Future<String> _probeTag() async {
-    final uri = Uri.parse(kLatestReleaseProbeUrl);
-    final response = await _transport.get(
-      uri,
-      headers: <String, String>{
-        HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
-      },
-      followRedirects: false,
-    );
-    if (!_redirectStatuses.contains(response.statusCode)) {
-      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    UpdateUnknownReason? lastReason;
+    for (final uri in _githubCandidates(Uri.parse(kLatestReleaseProbeUrl))) {
+      try {
+        final response = await _transport.get(
+          uri,
+          headers: _baseHeaders(),
+          followRedirects: false,
+        );
+        if (_redirectStatuses.contains(response.statusCode)) {
+          final tag = tagFromProbeRedirect(
+            uri,
+            headerValue(response, HttpHeaders.locationHeader),
+          );
+          if (tag != null) return tag;
+        }
+        lastReason = UpdateUnknownReason.badResponse;
+      } catch (error) {
+        final reason = _transportFailureReason(error);
+        if (reason == null) rethrow;
+        lastReason = reason;
+      }
     }
-    final tag = tagFromRedirect(
-      uri,
-      headerValue(response, HttpHeaders.locationHeader),
-    );
-    if (tag == null) {
+    // 探针（含镜像）都没给出可信 tag：改用 API 的 tag_name 兜底，
+    // 与详情请求共用同一套直连→镜像候选。仍失败才归并为 Unknown。
+    try {
+      return await _discoverTagViaApi();
+    } catch (error) {
+      final reason = _transportFailureReason(error);
+      if (reason == null) rethrow;
+      lastReason = reason;
+    }
+    throw UpdateTransportException(lastReason);
+  }
+
+  /// 用 `releases/latest` 的 `tag_name` 兜底探针。
+  Future<String> _discoverTagViaApi() => _withApiCandidates<String>((response) {
+    final decoded = _decodeRelease(response);
+    final tag = decoded['tag_name'];
+    if (tag is! String || _tagPattern.firstMatch(tag) == null) {
       throw const UpdateTransportException(UpdateUnknownReason.badResponse);
     }
     return tag;
+  }, headers: _apiHeaders());
+
+  /// 依次尝试直连与镜像；只有可用的响应交给 [parse]，解析失败也换下一个。
+  Future<T> _withApiCandidates<T>(
+    T Function(UpdateHttpResponse response) parse, {
+    required Map<String, String> headers,
+  }) async {
+    UpdateUnknownReason? lastReason;
+    for (final uri in _githubCandidates(Uri.parse(kLatestReleaseApiUrl))) {
+      try {
+        final response = await _transport.get(uri, headers: headers);
+        final failure = _apiStatusFailure(response);
+        if (failure != null) {
+          lastReason = failure;
+          continue;
+        }
+        return parse(response);
+      } catch (error) {
+        final reason = _transportFailureReason(error);
+        if (reason == null) rethrow;
+        lastReason = reason;
+      }
+    }
+    throw UpdateTransportException(lastReason ?? UpdateUnknownReason.network);
   }
 
-  /// 返回 null 表示 304（无变化）。
-  Future<_ReleaseDetails?> _fetchRelease(String tag, UpdateState state) async {
-    final etag = state.etag;
-    // 只有该 tag 的已知新版本信息可复用时才发条件请求：否则 304 只能给出
-    // 一个没有大小/说明的结论，不如正常取 200 补齐详情。
-    final conditional =
-        state.knownAvailableTag == tag && etag != null && etag.isNotEmpty;
-    final headers = <String, String>{
-      HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
-      HttpHeaders.acceptHeader: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      if (conditional) HttpHeaders.ifNoneMatchHeader: etag,
-    };
-    final response = await _transport.get(
-      Uri.parse(kLatestReleaseApiUrl),
-      headers: headers,
-    );
-
-    if (response.statusCode == HttpStatus.notModified) return null;
-    if (response.statusCode == HttpStatus.forbidden ||
-        response.statusCode == HttpStatus.tooManyRequests) {
-      final remaining = headerValue(response, 'x-ratelimit-remaining');
-      if (response.statusCode == HttpStatus.tooManyRequests ||
-          remaining == '0') {
-        throw const UpdateTransportException(UpdateUnknownReason.rateLimited);
-      }
-      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+  /// 200/304 之外的响应在候选之间可继续尝试，归并出原因。
+  UpdateUnknownReason? _apiStatusFailure(UpdateHttpResponse response) {
+    if (response.statusCode == HttpStatus.ok ||
+        response.statusCode == HttpStatus.notModified) {
+      return null;
     }
-    if (response.statusCode != HttpStatus.ok) {
-      throw const UpdateTransportException(UpdateUnknownReason.badResponse);
+    if (response.statusCode == HttpStatus.tooManyRequests ||
+        (response.statusCode == HttpStatus.forbidden &&
+            headerValue(response, 'x-ratelimit-remaining') == '0')) {
+      return UpdateUnknownReason.rateLimited;
     }
+    return UpdateUnknownReason.badResponse;
+  }
 
+  /// 把 Release JSON 解出来；HTML/坏 JSON 一律视为异常响应。
+  Map<String, dynamic> _decodeRelease(UpdateHttpResponse response) {
     final contentType =
         headerValue(response, HttpHeaders.contentTypeHeader)?.toLowerCase() ??
         '';
     final body = response.body.trimLeft();
-    // 门户页/登录页常以 200 + HTML 返回；不是 JSON 就不解析。
     if (!contentType.contains('json') || !body.startsWith('{')) {
       throw const UpdateTransportException(UpdateUnknownReason.badResponse);
     }
@@ -545,11 +634,29 @@ class UpdateChecker {
     if (decoded is! Map<String, dynamic>) {
       throw const UpdateTransportException(UpdateUnknownReason.badResponse);
     }
-    return _ReleaseDetails(
-      sizeBytes: _assetSize(decoded, tag),
-      notes: _releaseNotes(decoded),
-      etag: headerValue(response, HttpHeaders.etagHeader),
-    );
+    return decoded;
+  }
+
+  /// 返回 null 表示 304（无变化）。
+  Future<_ReleaseDetails?> _fetchRelease(String tag, UpdateState state) {
+    final etag = state.etag;
+    // 只有该 tag 的已知新版本信息可复用时才发条件请求：否则 304 只能给出
+    // 一个没有大小/说明的结论，不如正常取 200 补齐详情。
+    final conditional =
+        state.knownAvailableTag == tag && etag != null && etag.isNotEmpty;
+    final headers = <String, String>{
+      ..._apiHeaders(),
+      if (conditional) HttpHeaders.ifNoneMatchHeader: etag,
+    };
+    return _withApiCandidates<_ReleaseDetails?>((response) {
+      if (response.statusCode == HttpStatus.notModified) return null;
+      final decoded = _decodeRelease(response);
+      return _ReleaseDetails(
+        sizeBytes: _assetSize(decoded, tag),
+        notes: _releaseNotes(decoded),
+        etag: headerValue(response, HttpHeaders.etagHeader),
+      );
+    }, headers: headers);
   }
 
   /// 只认 `rstar-<tag>.apk` 且 size > 0；否则视为不可安装（仍算有新版本）。
