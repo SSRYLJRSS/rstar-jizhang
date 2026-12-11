@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../amount.dart';
 import '../backup_service.dart';
 import '../category_style.dart';
+import '../cloud/photo_sync_service.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/key_pad.dart';
@@ -1290,6 +1291,8 @@ class _CreatePageState extends State<CreatePage> {
       }
       // 即时上传模式：每笔记账后节流上传轻量快照；失败静默。
       unawaited(BackupService.maybeCloudUpload(instant: true));
+      // 照片同步：记账后 5 分钟去抖，合并连续记账。
+      PhotoSyncService.instance.onBookkeepingSaved();
       if (!mounted) return;
       if (again && editId == null) {
         setState(() {

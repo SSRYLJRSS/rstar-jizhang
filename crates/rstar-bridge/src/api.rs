@@ -10964,6 +10964,100 @@ pub fn create_ledger_meta(
     })
 }
 
+/// 配对恢复（云端账本 + meta/manifest + 照片）的提交结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerRestoreDto {
+    /// 恢复前安全副本路径（空 = 无旧库）
+    pub safety_copy: String,
+    /// 新照片代名
+    pub photos_generation: String,
+    /// 暂存库引用但暂存照片目录缺失的键（已按 allow_missing 处理）
+    pub missing_photo_keys: Vec<String>,
+    /// 恢复后写入的 db-epoch
+    pub epoch: i64,
+    /// epoch 写入时间（毫秒 UTC）
+    pub at_ms: i64,
+    /// 是否替换了既有库
+    pub replaced: bool,
+}
+
+/// 提交云端配对恢复。
+///
+/// `staged_db_path` 与 `staged_photos_dir` 必须位于 `<app support>/rstar-restore-staging`
+/// 下的同一个暂存目录：`db.sqlite` + `photos/<key>`。照片已由 Dart 下载并按
+/// meta/manifest 校验；这里复用 `.rstar` 的整组提交内核完成原子换库/换代。
+/// 缺图且 `allow_missing=false` 时拒绝并列出缺失键，绝不静默缺图。
+pub fn commit_ledger_restore(
+    staged_db_path: String,
+    staged_photos_dir: String,
+    now_ms: i64,
+    allow_missing: bool,
+) -> Result<LedgerRestoreDto, BridgeError> {
+    let (db_path, staging_root, photo_root) = rstar_paths()?;
+    std::fs::create_dir_all(&staging_root).map_err(|e| BridgeError {
+        message: format!("创建恢复暂存目录失败: {e}"),
+    })?;
+    let root = staging_root.canonicalize().map_err(|_| BridgeError {
+        message: "恢复暂存目录不可用".into(),
+    })?;
+    let staged_db = std::path::Path::new(&staged_db_path)
+        .canonicalize()
+        .map_err(|_| BridgeError {
+            message: "配对恢复缺少暂存库 db.sqlite".into(),
+        })?;
+    let staged_photos = std::path::Path::new(&staged_photos_dir)
+        .canonicalize()
+        .map_err(|_| BridgeError {
+            message: "配对恢复缺少暂存照片目录".into(),
+        })?;
+    if !staged_db.starts_with(&root) || !staged_photos.starts_with(&root) {
+        return Err(BridgeError {
+            message: "非法暂存路径：必须在恢复暂存目录内".into(),
+        });
+    }
+    let staging = staged_db.parent().ok_or_else(|| BridgeError {
+        message: "暂存库缺少父目录".into(),
+    })?;
+    if staged_photos.parent() != Some(staging) {
+        return Err(BridgeError {
+            message: "暂存库与照片目录必须在同一暂存目录".into(),
+        });
+    }
+    let safety = db_path
+        .parent()
+        .ok_or_else(|| BridgeError {
+            message: "主库路径缺少父目录".into(),
+        })?
+        .join("rstar-restore-safety");
+    let outcome = {
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        rstar_storage::restore_bundle::commit_ledger_restore(
+            &mut guard,
+            &db_path,
+            &photo_root,
+            &safety,
+            staging,
+            now_ms,
+            allow_missing,
+            open_db_file,
+        )?
+    };
+    // 配对恢复同样是一次换库：强制同步侧 rebase，首轮只上传。
+    let epoch = rstar_storage::photo_sync::bump_db_epoch(&db_path, "db_restore", now_ms)?;
+    Ok(LedgerRestoreDto {
+        safety_copy: outcome
+            .restore
+            .safety_copy
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        photos_generation: outcome.restore.photos_generation.unwrap_or_default(),
+        missing_photo_keys: outcome.missing_photo_keys,
+        epoch,
+        at_ms: now_ms,
+        replaced: outcome.restore.replaced,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
