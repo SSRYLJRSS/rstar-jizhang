@@ -124,7 +124,8 @@ final class ServiceKeepAlive {
                     widthDp,
                     android.util.TypedValue.COMPLEX_UNIT_DIP);
         }
-        // 不用装饰模板后图标不再由系统绘制，这里补上应用自身图标（同一资源）。
+        // 不用装饰模板后图标要自己画：用应用自身的自适应图标资源，
+        // 尺寸由布局决定（参考图里小星记账的常驻卡片图标约 24dp）。
         views.setImageViewIcon(
                 R.id.quick_notify_icon,
                 Icon.createWithResource(svc.getPackageName(), R.mipmap.ic_launcher));

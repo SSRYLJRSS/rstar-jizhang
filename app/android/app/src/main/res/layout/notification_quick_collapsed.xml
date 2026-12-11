@@ -1,29 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：保活通知折叠态。远程视图不用 DecoratedCustomViewStyle——MIUI 的
-     装饰模板会在自定义内容外再加一段图标行，通知卡片比相邻系统通知高出一截；
-     因此图标、标题、加号都画在同一个 48dp 单行里。文字色用显式颜色资源，避免
-     RemoteViews 解析主题属性时取到发灰的禁用色；sp 随系统字体缩放，start/end 与
-     水平 LinearLayout 自动处理 RTL。MIUI 以 AT_MOST 测量自定义 RemoteViews，
-     match_parent 会退化成 wrap 并被居中；宽度由 ServiceKeepAlive 对根布局强制
-     设定（API 31+）。内容区本身已有左内边距，左侧不再重复加，否则文字比系统
-     通知右移；右侧保留 16dp 让加号贴边。加号可见块 30×30dp，视图 40×40dp 作为
-     透明外扩点击热区。 -->
+<!-- ADR-0066：保活通知折叠态。比例参照小星记账的常驻卡片：卡片更矮、图标更小，
+     右侧只留一个加号。远程视图不用 DecoratedCustomViewStyle——MIUI 的装饰模板
+     会在自定义内容外再加一段图标行，卡片比相邻系统通知高出一截；因此图标、标题、
+     加号都画在同一个 36dp 单行里。左右内边距与图标尺寸按参考图换算：图标约 24dp，
+     文字起点保持与系统通知对齐。文字色用显式颜色资源，避免 RemoteViews 解析主题
+     属性时取到发灰的禁用色；sp 随系统字体缩放，start/end 与水平 LinearLayout
+     自动处理 RTL。MIUI 以 AT_MOST 测量自定义 RemoteViews，match_parent 会退化成
+     wrap 并被居中；宽度由 ServiceKeepAlive 对根布局强制设定（API 31+）。加号
+     32×32dp 可见块、圆角 8dp，本身即点击热区。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
-    android:layout_height="48dp"
+    android:layout_height="36dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:paddingStart="0dp"
-    android:paddingEnd="16dp"
-    android:paddingTop="4dp"
-    android:paddingBottom="4dp">
+    android:paddingStart="2dp"
+    android:paddingEnd="22dp"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
 
     <ImageView
         android:id="@+id/quick_notify_icon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_marginEnd="12dp"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginEnd="26dp"
         android:scaleType="centerInside" />
 
     <TextView
@@ -39,8 +39,8 @@
 
     <ImageView
         android:id="@+id/quick_notify_add"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
         android:layout_marginStart="8dp"
         android:src="@drawable/ic_notification_quick_add"
         android:scaleType="center"
