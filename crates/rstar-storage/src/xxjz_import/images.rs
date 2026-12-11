@@ -33,6 +33,7 @@ pub enum ResolveOutcome {
 struct ImageEntry {
     basename: String,
     hash: Option<[u8; 32]>,
+    content: Option<Vec<u8>>,
 }
 
 /// 只读图片 ZIP 索引。
@@ -82,6 +83,7 @@ impl<'a> ImageIndex<'a> {
             entries.push(ImageEntry {
                 basename: basename.clone(),
                 hash: None,
+                content: None,
             });
             by_basename.entry(basename).or_default().push(entry_index);
         }
@@ -118,6 +120,40 @@ impl<'a> ImageIndex<'a> {
             Some(hash) => Ok(ResolveOutcome::Found(hash)),
             None => Ok(ResolveOutcome::Missing),
         }
+    }
+
+    /// 读取一个 basename 的内容，供导入落盘复用。
+    ///
+    /// - 不存在 → `Ok(None)`；
+    /// - 同名多个条目内容相同 → 返回第一条；
+    /// - 同名多个条目内容不同 → `Err`（引用有歧义，不替用户猜）。
+    pub fn read_entry(&mut self, basename: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(indices) = self.by_basename.get(basename).cloned() else {
+            return Ok(None);
+        };
+        if let Some(content) = &self.entries[indices[0]].content {
+            return Ok(Some(content.clone()));
+        }
+        let first = self.read_bytes(indices[0])?;
+        for &index in &indices[1..] {
+            let other = self.read_bytes(index)?;
+            if other != first {
+                return Err(format!("图片「{basename}」在 ZIP 内同名不同内容"));
+            }
+        }
+        self.entries[indices[0]].content = Some(first.clone());
+        Ok(Some(first))
+    }
+
+    fn read_bytes(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        let mut file = self
+            .archive
+            .by_index(index)
+            .map_err(|error| format!("读取图片条目 {index} 失败: {error}"))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| format!("读取图片条目 {index} 失败: {error}"))?;
+        Ok(bytes)
     }
 
     /// ZIP 内 basename 未被 `referenced` 包含的文件条目数。

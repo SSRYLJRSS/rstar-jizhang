@@ -64,6 +64,7 @@
 | [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
 | [0065](ADR-0065-jni-auto-result-codes.md) | JNI 自动记账返回结果码（未识别/入账/草稿/判重/禁用/转账跳过） | 接受 |
 | [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准 |
+| [0067](ADR-0067-xxjz-sheet-import.md) | 小星记账六表导入：`from_src=6`、只新建账本、batch+book 撤销、UTC+8、照片前缀 | 已批准 |
 
 ## 新增 ADR 的最小格式
 

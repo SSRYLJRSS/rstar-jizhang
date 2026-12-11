@@ -7,12 +7,17 @@
 //! - [`model`]：预检产出的结构化模型与错误。
 
 pub mod amount;
+pub mod commit;
 pub mod datetime;
 pub mod images;
 pub mod model;
 pub mod preflight;
 pub mod xls_read;
 
+pub use commit::{
+    commit_plan, import_xls, undo_xxjz_sheet_import, CommitError, CommitOptions, CommitReport,
+    UndoReport,
+};
 pub use model::{
     AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
     PreflightError, ReimburseState, SheetKind, TransferRow,
