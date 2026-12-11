@@ -63,14 +63,20 @@ void main() {
     expect(isPhotoRoundTripConsistent(_detail()), isTrue, reason: '无图 0 == 0');
     expect(
       isPhotoRoundTripConsistent(
-        _detail(photoCount: 2, imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}'),
+        _detail(
+          photoCount: 2,
+          imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
+        ),
       ),
       isTrue,
     );
     // 文件名含 `]`：正则截到第一个 `]`，解析条数少于 Rust 精确计数。
     expect(
       isPhotoRoundTripConsistent(
-        _detail(photoCount: 2, imgJson: '{"s":["book_1/a]b.jpg","book_1/b.jpg"]}'),
+        _detail(
+          photoCount: 2,
+          imgJson: '{"s":["book_1/a]b.jpg","book_1/b.jpg"]}',
+        ),
       ),
       isFalse,
     );

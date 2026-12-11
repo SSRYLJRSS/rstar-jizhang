@@ -29,18 +29,18 @@ class BridgePhotoViewerDataSource implements PhotoViewerDataSource {
   Future<DetailDto> loadDetail(int id) => _load(id);
 
   @override
-  Future<int> savePhotos({
-    required int detailId,
-    required String photosJson,
-  }) => _save(detailId: detailId, photosJson: photosJson);
+  Future<int> savePhotos({required int detailId, required String photosJson}) =>
+      _save(detailId: detailId, photosJson: photosJson);
 }
 
 /// 读取明细的函数形态。
 typedef LoadDetail = Future<DetailDto> Function(int id);
 
 /// 写回图片的函数形态（只有 `detailId` 与 `photosJson`）。
-typedef SavePhotos =
-    Future<int> Function({required int detailId, required String photosJson});
+typedef SavePhotos = Future<int> Function({
+  required int detailId,
+  required String photosJson,
+});
 
 Future<DetailDto> _bridgeLoadDetail(int id) => getDetail(id: id);
 

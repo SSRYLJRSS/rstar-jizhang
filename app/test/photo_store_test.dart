@@ -130,7 +130,10 @@ void main() {
     await refreshPhotoPathCache(supportDir: support);
 
     final genDir = '${support.path}/$photoRootName/gen-7';
-    expect(photoAbsolutePathSync('book_1/a.jpg'), '$genDir/photos/book_1/a.jpg');
+    expect(
+      photoAbsolutePathSync('book_1/a.jpg'),
+      '$genDir/photos/book_1/a.jpg',
+    );
     expect(
       photoAbsolutePathSync('$photoRootName/book_1/a.jpg'),
       '$genDir/photos/book_1/a.jpg',
