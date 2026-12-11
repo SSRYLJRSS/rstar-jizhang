@@ -64,6 +64,21 @@
    提交后删除 `book_<id>/xxjz_{batch_id}_*` 文件，目录为空则移除；照片删除失败不回滚
    已完成的账本删除，返回残留计数与错误说明。二次撤销返回「批次不存在」。
 
+## Bridge 接口（B3a）
+
+- `inspect_xxjz_sheet_import(xls_bytes, image_zip?, photo_root, source_file_name,
+  allow_missing_images, now_ms) -> XxjzSheetPreviewDto`
+- `commit_xxjz_sheet_import(ticket, now_ms) -> XxjzSheetCommitDto`
+- `cancel_xxjz_sheet_import(ticket)`
+- `undo_xxjz_sheet_import(book_id, batch_id, photo_root) -> XxjzSheetUndoDto`
+
+源文件与图片 ZIP 一律传字节，不传路径；`photo_root` 是应用私有
+`.../rstar-photos`，提交只写它下面的受控 `book_<id>` 子目录。预检把源文件
+SHA-256、映射结果、图片 ZIP 字节与 `CURRENT` 代名冻结进一次性 ticket（30
+分钟）；提交前重新读取 `CURRENT`，与 ticket 不一致则拒绝并要求重新预检。
+`allow_missing_images=true` 时预检放行缺图并在汇总里报数，提交把这些行的
+`img_json` 置空。DTO 金额/时间全部 `i64`（分/UTC 毫秒），不出现浮点金额。
+
 ## 影响
 
 - 新账本不写入默认分类/账户种子；只创建源数据实际引用的实体。空账本会在后续被删除

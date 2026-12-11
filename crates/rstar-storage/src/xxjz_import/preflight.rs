@@ -103,16 +103,44 @@ const TRANSFER_REJECT: &[RejectCheck] = &[("关联标记", "link_marker_not_empt
 
 static EMPTY_CELL: Cell = Cell::Empty;
 
-/// 从 `.xls` 字节直接做预检。
-pub fn inspect_xls(bytes: &[u8], image_zip: Option<&[u8]>) -> Result<ImportPlan, PreflightError> {
-    let sheets = parse_xls_bytes(bytes)?;
-    build_plan(&sheets, image_zip)
+/// 预检选项。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreflightOptions {
+    /// 允许图片引用在 ZIP 中缺失（或未提供图片 ZIP）：继续预检并报告缺图数。
+    ///
+    /// 默认 `false`：缺图整批拒绝。打开本开关后，提交阶段会把这些行的
+    /// `img_json` 置空，并报告缺失引用数。
+    pub allow_missing_images: bool,
 }
 
-/// 对已解析的六表做只读预检。
+/// 从 `.xls` 字节直接做预检（缺图默认拒绝）。
+pub fn inspect_xls(bytes: &[u8], image_zip: Option<&[u8]>) -> Result<ImportPlan, PreflightError> {
+    inspect_xls_with_options(bytes, image_zip, PreflightOptions::default())
+}
+
+/// 从 `.xls` 字节直接做预检，可配置缺图策略。
+pub fn inspect_xls_with_options(
+    bytes: &[u8],
+    image_zip: Option<&[u8]>,
+    options: PreflightOptions,
+) -> Result<ImportPlan, PreflightError> {
+    let sheets = parse_xls_bytes(bytes)?;
+    build_plan_with_options(&sheets, image_zip, options)
+}
+
+/// 对已解析的六表做只读预检（缺图默认拒绝）。
 pub fn build_plan(
     sheets: &[Sheet],
     image_zip: Option<&[u8]>,
+) -> Result<ImportPlan, PreflightError> {
+    build_plan_with_options(sheets, image_zip, PreflightOptions::default())
+}
+
+/// 对已解析的六表做只读预检，可配置缺图策略。
+pub fn build_plan_with_options(
+    sheets: &[Sheet],
+    image_zip: Option<&[u8]>,
+    options: PreflightOptions,
 ) -> Result<ImportPlan, PreflightError> {
     for sheet in sheets {
         if SheetKind::from_name(&sheet.name).is_none() && has_any_content(sheet) {
@@ -181,7 +209,7 @@ pub fn build_plan(
             ))
         }
     };
-    let image_report = resolve_images(&rows, image_zip)?;
+    let image_report = resolve_images(&rows, image_zip, options.allow_missing_images)?;
     let summary = summarize(&book_name, &rows, image_report)?;
     Ok(ImportPlan {
         book_name,
@@ -647,6 +675,7 @@ fn images_cell(
 fn resolve_images(
     rows: &[MappedRow],
     image_zip: Option<&[u8]>,
+    allow_missing: bool,
 ) -> Result<ImageReport, PreflightError> {
     let references: Vec<&str> = rows
         .iter()
@@ -668,32 +697,53 @@ fn resolve_images(
         }
         return Ok(ImageReport::default());
     }
-    let bytes = image_zip.ok_or_else(|| {
-        batch(
+    let Some(bytes) = image_zip else {
+        if allow_missing {
+            return Ok(ImageReport {
+                entries: 0,
+                refs: references.len(),
+                unique_contents: 0,
+                missing: references.len(),
+                same_name_conflicts: 0,
+                unreferenced: 0,
+            });
+        }
+        return Err(batch(
             "image_zip_required",
             "图片包",
             "存在图片引用但未提供图片 ZIP",
-        )
-    })?;
+        ));
+    };
     let mut index =
         ImageIndex::open(bytes).map_err(|reason| batch("image_zip", "图片包", reason))?;
     let mut unique_names: HashSet<&str> = HashSet::new();
+    let mut outcomes: HashMap<&str, ResolveOutcome> = HashMap::new();
     let mut hashes: HashSet<[u8; 32]> = HashSet::new();
     let mut missing = 0usize;
     let mut conflicts = 0usize;
+    let mut conflicting_names: HashSet<&str> = HashSet::new();
     for name in &references {
-        if !unique_names.insert(name) {
-            continue;
-        }
-        match index
-            .resolve(name)
-            .map_err(|reason| batch("image_zip", "图片包", reason))?
-        {
+        unique_names.insert(name);
+        let outcome = match outcomes.get(name) {
+            Some(outcome) => outcome.clone(),
+            None => {
+                let outcome = index
+                    .resolve(name)
+                    .map_err(|reason| batch("image_zip", "图片包", reason))?;
+                outcomes.insert(name, outcome.clone());
+                outcome
+            }
+        };
+        match outcome {
             ResolveOutcome::Found(hash) => {
                 hashes.insert(hash);
             }
             ResolveOutcome::Missing => missing += 1,
-            ResolveOutcome::Conflict => conflicts += 1,
+            ResolveOutcome::Conflict => {
+                if conflicting_names.insert(name) {
+                    conflicts += 1;
+                }
+            }
         }
     }
     if conflicts > 0 {
@@ -703,7 +753,7 @@ fn resolve_images(
             format!("{conflicts} 个图片 basename 同名不同内容"),
         ));
     }
-    if missing > 0 {
+    if missing > 0 && !allow_missing {
         return Err(batch(
             "missing_image",
             "图片包",
@@ -1378,6 +1428,26 @@ mod tests {
             Err(PreflightError::Batch { code, .. }) => assert_eq!(code, "image_zip_required"),
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn allow_missing_images_reports_count_and_continues() {
+        let zip = zip_bytes(&[("other.jpg", b"bytes")]);
+        let mut expense = expense_row("测试账本", num(8.46), "自己：8.46");
+        let image_col = EXPENSE_HEADER
+            .iter()
+            .position(|name| name.starts_with("图片名"))
+            .unwrap();
+        expense[image_col] = text("x.jpg");
+        let sheets = workbook(vec![expense], Vec::new(), Vec::new());
+        let allow = PreflightOptions {
+            allow_missing_images: true,
+        };
+        let with_zip = build_plan_with_options(&sheets, Some(&zip), allow).unwrap();
+        assert_eq!(with_zip.summary.images.missing, 1);
+        let no_zip = build_plan_with_options(&sheets, None, allow).unwrap();
+        assert_eq!(no_zip.summary.images.missing, 1);
+        assert_eq!(no_zip.summary.images.refs, 1);
     }
 
     #[test]

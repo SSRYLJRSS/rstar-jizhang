@@ -56,6 +56,8 @@ pub struct CommitOptions {
     pub source: String,
     /// 提交时刻（UTC 毫秒），写入批次与明细的更新时间。
     pub now_ms: i64,
+    /// 预检时冻结的照片代；提交时 `CURRENT` 必须仍是这一代，否则拒绝。
+    pub expected_photo_generation: Option<String>,
 }
 
 /// 落库结果。
@@ -147,6 +149,7 @@ pub fn import_xls(
         source_fingerprint: sha256_hex(xls_bytes),
         source: SOURCE_XLS.to_string(),
         now_ms,
+        expected_photo_generation: None,
     };
     commit_plan(conn, &plan, image_zip, &options)
 }
@@ -162,6 +165,7 @@ pub fn commit_plan(
     options: &CommitOptions,
 ) -> Result<CommitReport, CommitError> {
     let mut photos = PhotoBatch::new(options.photo_root.clone());
+    photos.forced_generation = options.expected_photo_generation.clone();
     let outcome = commit_inner(conn, plan, image_zip, options, &mut photos);
     if outcome.is_err() {
         photos.cleanup();
@@ -324,6 +328,15 @@ fn commit_inner(
         }
     }
 
+    if let Some(expected) = &options.expected_photo_generation {
+        let actual = read_current_generation(&options.photo_root)?;
+        if &actual != expected {
+            return Err(CommitError::Image(format!(
+                "照片代已切换（预检 {expected}，当前 {actual}），请重新预检"
+            )));
+        }
+    }
+
     let mut index = match image_zip {
         Some(bytes) => Some(ImageIndex::open(bytes).map_err(CommitError::Image)?),
         None => None,
@@ -461,8 +474,19 @@ fn insert_batch(
     Ok(conn.last_insert_rowid())
 }
 
-fn choose_book_name(conn: &Connection, requested: &str) -> Result<(String, bool), CommitError> {
-    let exists = |name: &str| -> Result<bool, CommitError> {
+/// 计算本次导入将使用的账本名（重名自动加 ` (2)`…），不写库。
+///
+/// 返回值第二项表示请求名是否已存在。预检用它给 UI 提示；提交会重新计算，
+/// 因此预检后新出现的同名账本不会导致合并。
+pub fn suggest_book_name(
+    conn: &Connection,
+    requested: &str,
+) -> Result<(String, bool), StorageError> {
+    choose_book_name(conn, requested)
+}
+
+fn choose_book_name(conn: &Connection, requested: &str) -> Result<(String, bool), StorageError> {
+    let exists = |name: &str| -> Result<bool, StorageError> {
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM books WHERE name = ?1 AND deleted = 0",
             [name],
@@ -479,7 +503,7 @@ fn choose_book_name(conn: &Connection, requested: &str) -> Result<(String, bool)
             return Ok((candidate, true));
         }
     }
-    Err(CommitError::Invalid(
+    Err(StorageError::Invalid(
         "同名账本过多，无法生成新名称".to_string(),
     ))
 }
@@ -1181,6 +1205,11 @@ fn batch_gen_key(batch_id: i64) -> String {
     format!("xxjz_batch_gen:{batch_id}")
 }
 
+/// 源文件 SHA-256（十六进制）：预检/提交共用同一指纹，供批次与重复识别。
+pub fn source_fingerprint(bytes: &[u8]) -> String {
+    sha256_hex(bytes)
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -1193,6 +1222,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// 照片写入器：记录本批新写入的文件，失败时只清理这些文件。
 struct PhotoBatch {
     root: PathBuf,
+    /// 预检冻结的代；`Some` 时不再重读 `CURRENT`，直接写入该代。
+    forced_generation: Option<String>,
     generation: Option<String>,
     dir: Option<PathBuf>,
     created: Vec<PathBuf>,
@@ -1212,6 +1243,7 @@ impl PhotoBatch {
     fn new(root: PathBuf) -> Self {
         Self {
             root,
+            forced_generation: None,
             generation: None,
             dir: None,
             created: Vec::new(),
@@ -1226,7 +1258,19 @@ impl PhotoBatch {
         if self.dir.is_some() {
             return Ok(());
         }
-        let (generation, photos_dir) = current_generation(&self.root)?;
+        let (generation, photos_dir) = match self.forced_generation.clone() {
+            Some(generation) => {
+                if !valid_generation(&generation) {
+                    return Err(CommitError::Image(format!(
+                        "照片代名「{generation}」不是 gen-*"
+                    )));
+                }
+                let photos_dir = self.root.join(&generation).join("photos");
+                fs::create_dir_all(&photos_dir)?;
+                (generation, photos_dir)
+            }
+            None => current_generation(&self.root)?,
+        };
         let book_dir = photos_dir.join(format!("book_{book_id}"));
         if book_dir.exists() {
             let mut entries = fs::read_dir(&book_dir)?;
@@ -1515,6 +1559,7 @@ mod tests {
             source_fingerprint: "fp-test".to_string(),
             source: SOURCE_XLS.to_string(),
             now_ms: 1_767_225_600_000,
+            expected_photo_generation: None,
         }
     }
 
@@ -1622,6 +1667,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.book_name, "重名账本 (3)");
+    }
+
+    #[test]
+    fn changed_photo_generation_is_rejected_before_write() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("gen-mismatch");
+        let mut opts = options(&root);
+        opts.expected_photo_generation = Some("gen-other".to_string());
+        let outcome = commit_plan(
+            &conn,
+            &plan(
+                "代变账本",
+                vec![MappedRow::Expense(entry("代变账本", "现金", 100, 2))],
+            ),
+            None,
+            &opts,
+        );
+        assert!(outcome.is_err());
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM books WHERE name = '代变账本'",
+                &[]
+            ),
+            0
+        );
+
+        let mut matching = options(&root);
+        matching.expected_photo_generation = Some("gen-test".to_string());
+        commit_plan(
+            &conn,
+            &plan(
+                "代变账本",
+                vec![MappedRow::Expense(entry("代变账本", "现金", 100, 2))],
+            ),
+            None,
+            &matching,
+        )
+        .unwrap();
     }
 
     #[test]
