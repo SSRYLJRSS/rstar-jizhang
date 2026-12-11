@@ -12,6 +12,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/components/app_card.dart';
@@ -134,71 +135,61 @@ class _AboutPageState extends State<AboutPage> {
   Future<void> _showAvailable(UpdateAvailable result) async {
     final s = stringsOf(context);
     final notes = sanitizeReleaseNotes(result.notes ?? '');
-    var linkVisible = false;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) {
-          final theme = Theme.of(dialogContext);
-          return AlertDialog(
-            title: Text(s.updateAvailableTitle),
-            content: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(s.updateVersionLine('v${result.version}')),
-                  if (result.sizeBytes != null) ...<Widget>[
-                    const SizedBox(height: Tokens.s4),
-                    Text(s.updateSizeLine(formatUpdateSize(result.sizeBytes!))),
-                  ],
-                  if (notes.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: Tokens.s12),
-                    Text(s.updateNotesTitle, style: theme.textTheme.titleSmall),
-                    const SizedBox(height: Tokens.s4),
-                    Text(notes),
-                  ],
-                  if (linkVisible) ...<Widget>[
-                    const SizedBox(height: Tokens.s12),
-                    Text(s.updateOpenFailed),
-                    SelectableText(kReleasePageUrl),
-                  ],
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: Text(s.updateAvailableTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(s.updateVersionLine('v${result.version}')),
+                if (result.sizeBytes != null) ...<Widget>[
+                  const SizedBox(height: Tokens.s4),
+                  Text(s.updateSizeLine(formatUpdateSize(result.sizeBytes!))),
                 ],
+                if (notes.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: Tokens.s12),
+                  Text(s.updateNotesTitle, style: theme.textTheme.titleSmall),
+                  const SizedBox(height: Tokens.s4),
+                  Text(notes),
+                ],
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(_skipVersion(result.version));
+              },
+              child: Text(s.updateSkipVersion),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(s.updateLater),
+            ),
+            TextButton(
+              onPressed: () async {
+                final opened = await _openReleasePage(kReleasePageUrl);
+                if (!dialogContext.mounted) return;
+                // 无论是否打开成功都先关掉结果弹窗；失败时再用独立的
+                // 可复制链接弹窗说明，避免提示被长说明挤到视口之外。
+                Navigator.of(dialogContext).pop();
+                if (!opened && mounted) await _showOpenFailed();
+              },
+              child: Text(
+                result.sizeBytes == null
+                    ? s.updateViewRelease
+                    : s.updateDownload,
               ),
             ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  unawaited(_skipVersion(result.version));
-                },
-                child: Text(s.updateSkipVersion),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(s.updateLater),
-              ),
-              TextButton(
-                onPressed: () async {
-                  final opened = await _openReleasePage(kReleasePageUrl);
-                  if (!dialogContext.mounted) return;
-                  if (opened) {
-                    Navigator.of(dialogContext).pop();
-                  } else {
-                    // 打不开浏览器时不装作成功：把常量链接留在弹窗里可复制。
-                    setDialogState(() => linkVisible = true);
-                  }
-                },
-                child: Text(
-                  result.sizeBytes == null
-                      ? s.updateViewRelease
-                      : s.updateDownload,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -215,11 +206,60 @@ class _AboutPageState extends State<AboutPage> {
             child: Text(s.close),
           ),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.of(dialogContext).pop();
-              unawaited(_openReleasePage(kReleasePageUrl));
+              final opened = await _openReleasePage(kReleasePageUrl);
+              if (!opened && mounted) await _showOpenFailed();
             },
             child: Text(s.updateViewRelease),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 浏览器打不开时展示可复制链接；不假装成功。
+  Future<void> _showOpenFailed() async {
+    final s = stringsOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.updateOpenFailedTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(s.updateOpenFailed),
+            const SizedBox(height: Tokens.s8),
+            SelectableText(kReleasePageUrl),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              var copied = true;
+              try {
+                await Clipboard.setData(
+                  const ClipboardData(text: kReleasePageUrl),
+                );
+              } catch (_) {
+                // 剪贴板不可用时仍保留可选文本，不阻断关闭。
+                copied = false;
+              }
+              if (!dialogContext.mounted) return;
+              Navigator.of(dialogContext).pop();
+              if (copied && mounted) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text(s.updateLinkCopied)),
+                );
+              }
+            },
+            child: Text(s.updateCopyLink),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(s.close),
           ),
         ],
       ),

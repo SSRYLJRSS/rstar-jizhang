@@ -371,6 +371,9 @@ class UpdateChecker {
         skippedVersion: version,
         autoCheck: state.autoCheck,
         etag: state.etag,
+        knownAvailableTag: state.knownAvailableTag,
+        knownAvailableSizeBytes: state.knownAvailableSizeBytes,
+        knownAvailableNotes: state.knownAvailableNotes,
       ),
     );
   }
@@ -400,17 +403,46 @@ class UpdateChecker {
       final versionText = remote.join('.');
       if (compareVersions(remote, local) <= 0 ||
           versionText == state.skippedVersion) {
-        await _markSuccess(state, nowMs);
+        // 已是最新（含用户跳过的版本）：清掉旧的新版本缓存，避免下次 304
+        // 拿旧版本信息误导 UI。
+        await _markSuccess(state, nowMs, replaceKnownAvailable: true);
         return const UpToDate();
       }
 
       final details = await _fetchRelease(tag, state);
       if (details == null) {
-        // 304：ETag 未变，说明缓存里的版本就是最新，不耗配额。
-        await _markSuccess(state, nowMs);
-        return const UpToDate();
+        // 304 只代表 API 内容没变，不代表本地已是最新：探针已确认远端 tag
+        // 高于本地，必须沿用已知的新版本结论，不能降级成 UpToDate。
+        // 只有可复用缓存时才发条件请求，所以正常不会在无缓存时收到 304；
+        // 这里仍兜底：无缓存也返回有新版本（大小/说明未知），绝不算最新。
+        final cached = state.knownAvailableTag == tag;
+        await _markSuccess(
+          state,
+          nowMs,
+          replaceKnownAvailable: true,
+          knownAvailableTag: tag,
+          knownAvailableSizeBytes: cached
+              ? state.knownAvailableSizeBytes
+              : null,
+          knownAvailableNotes: cached ? state.knownAvailableNotes : null,
+        );
+        return UpdateAvailable(
+          version: versionText,
+          tag: tag,
+          sizeBytes: cached ? state.knownAvailableSizeBytes : null,
+          notes: cached ? state.knownAvailableNotes : null,
+          url: kReleasePageUrl,
+        );
       }
-      await _markSuccess(state, nowMs, etag: details.etag ?? state.etag);
+      await _markSuccess(
+        state,
+        nowMs,
+        etag: details.etag ?? state.etag,
+        replaceKnownAvailable: true,
+        knownAvailableTag: tag,
+        knownAvailableSizeBytes: details.sizeBytes,
+        knownAvailableNotes: details.notes,
+      );
       return UpdateAvailable(
         version: versionText,
         tag: tag,
@@ -472,11 +504,15 @@ class UpdateChecker {
   /// 返回 null 表示 304（无变化）。
   Future<_ReleaseDetails?> _fetchRelease(String tag, UpdateState state) async {
     final etag = state.etag;
+    // 只有该 tag 的已知新版本信息可复用时才发条件请求：否则 304 只能给出
+    // 一个没有大小/说明的结论，不如正常取 200 补齐详情。
+    final conditional =
+        state.knownAvailableTag == tag && etag != null && etag.isNotEmpty;
     final headers = <String, String>{
       HttpHeaders.userAgentHeader: 'Rstar-Android ($kRepoSlug)',
       HttpHeaders.acceptHeader: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      if (etag != null && etag.isNotEmpty) HttpHeaders.ifNoneMatchHeader: etag,
+      if (conditional) HttpHeaders.ifNoneMatchHeader: etag,
     };
     final response = await _transport.get(
       Uri.parse(kLatestReleaseApiUrl),
@@ -536,16 +572,32 @@ class UpdateChecker {
     return body;
   }
 
-  Future<void> _markSuccess(UpdateState state, int nowMs, {String? etag}) =>
-      _store.save(
-        UpdateState(
-          lastCheckMs: nowMs,
-          lastAttemptMs: state.lastAttemptMs,
-          skippedVersion: state.skippedVersion,
-          autoCheck: state.autoCheck,
-          etag: etag ?? state.etag,
-        ),
-      );
+  Future<void> _markSuccess(
+    UpdateState state,
+    int nowMs, {
+    String? etag,
+    bool replaceKnownAvailable = false,
+    String knownAvailableTag = '',
+    int? knownAvailableSizeBytes,
+    String? knownAvailableNotes,
+  }) => _store.save(
+    UpdateState(
+      lastCheckMs: nowMs,
+      lastAttemptMs: state.lastAttemptMs,
+      skippedVersion: state.skippedVersion,
+      autoCheck: state.autoCheck,
+      etag: etag ?? state.etag,
+      knownAvailableTag: replaceKnownAvailable
+          ? knownAvailableTag
+          : state.knownAvailableTag,
+      knownAvailableSizeBytes: replaceKnownAvailable
+          ? knownAvailableSizeBytes
+          : state.knownAvailableSizeBytes,
+      knownAvailableNotes: replaceKnownAvailable
+          ? knownAvailableNotes
+          : state.knownAvailableNotes,
+    ),
+  );
 
   Future<void> _markFailure(UpdateState state, int nowMs) => _store.save(
     UpdateState(
@@ -554,6 +606,9 @@ class UpdateChecker {
       skippedVersion: state.skippedVersion,
       autoCheck: state.autoCheck,
       etag: state.etag,
+      knownAvailableTag: state.knownAvailableTag,
+      knownAvailableSizeBytes: state.knownAvailableSizeBytes,
+      knownAvailableNotes: state.knownAvailableNotes,
     ),
   );
 

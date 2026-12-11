@@ -2,6 +2,7 @@
 // 全部注入合成检查结果与 opener，不联网、不依赖真实全局状态。
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -116,7 +117,25 @@ void main() {
       expect(opened, <String>[kReleasePageUrl]);
     });
 
-    testWidgets('浏览器打不开时弹窗保留可复制链接', (tester) async {
+    testWidgets('浏览器打不开时弹独立弹窗，可复制链接', (tester) async {
+      final copied = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (
+            MethodCall call,
+          ) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add(
+                ((call.arguments as Map<Object?, Object?>)['text'] ?? '')
+                    as String,
+              );
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
       await _pumpAbout(
         tester,
         check: ({required bool manual}) async => const UpdateAvailable(
@@ -132,6 +151,9 @@ void main() {
       await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
 
+      // 结果弹窗关闭，独立的失败弹窗展示链接并给出复制入口。
+      expect(find.text('New version available'), findsNothing);
+      expect(find.text('Cannot open the browser'), findsOneWidget);
       expect(
         find.text('Could not open the browser. Copy this link:'),
         findsOneWidget,
@@ -143,6 +165,11 @@ void main() {
         ),
         findsOneWidget,
       );
+
+      await tester.tap(find.text('Copy link'));
+      await tester.pumpAndSettle();
+      expect(copied, <String>[kReleasePageUrl]);
+      expect(find.text('Link copied'), findsOneWidget);
     });
 
     testWidgets('已是最新：给一句话', (tester) async {

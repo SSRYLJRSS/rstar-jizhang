@@ -2224,6 +2224,15 @@ abstract class RstarStrings {
   /// 浏览器打不开时的可复制链接提示。
   String get updateOpenFailed;
 
+  /// 浏览器打不开时的弹窗标题。
+  String get updateOpenFailedTitle;
+
+  /// 复制链接按钮。
+  String get updateCopyLink;
+
+  /// 链接已复制提示。
+  String get updateLinkCopied;
+
   /// 无法确定时的弹窗标题。
   String get updateUnknownTitle;
 
@@ -4561,6 +4570,12 @@ class RstarStringsZh extends RstarStrings {
   String get updateSkipVersion => '跳过此版本';
   @override
   String get updateOpenFailed => '未能打开浏览器，可复制以下链接：';
+  @override
+  String get updateOpenFailedTitle => '无法打开浏览器';
+  @override
+  String get updateCopyLink => '复制链接';
+  @override
+  String get updateLinkCopied => '链接已复制';
   @override
   String get updateUnknownTitle => '无法确定最新版本';
   @override
@@ -6965,6 +6980,12 @@ class RstarStringsEn extends RstarStrings {
   String get updateSkipVersion => 'Skip this version';
   @override
   String get updateOpenFailed => 'Could not open the browser. Copy this link:';
+  @override
+  String get updateOpenFailedTitle => 'Cannot open the browser';
+  @override
+  String get updateCopyLink => 'Copy link';
+  @override
+  String get updateLinkCopied => 'Link copied';
   @override
   String get updateUnknownTitle => 'Cannot determine the latest version';
   @override
