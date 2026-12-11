@@ -306,13 +306,24 @@ class PlatformChannel {
     }
   }
 
-  /// 用系统浏览器打开 URL（阿里云盘授权页）。
-  static Future<bool> openUrl(String url) async {
+  /// 打开浏览器的最长等待。
+  ///
+  /// 个别 ROM 上平台通道可能不返回结果；此时按失败处理，让页面展示
+  /// 可复制链接比让按钮一直无响应更可靠。
+  static const Duration kOpenUrlTimeout = Duration(seconds: 5);
+
+  /// 用系统浏览器打开 URL（更新页 Release 页等外部链接）。
+  static Future<bool> openUrl(
+    String url, {
+    Duration timeout = kOpenUrlTimeout,
+  }) async {
     try {
-      return await _channel.invokeMethod<bool>('openUrl', <String, Object?>{
-            'url': url,
-          }) ??
+      return await _channel
+              .invokeMethod<bool>('openUrl', <String, Object?>{'url': url})
+              .timeout(timeout) ??
           false;
+    } on TimeoutException {
+      return false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
