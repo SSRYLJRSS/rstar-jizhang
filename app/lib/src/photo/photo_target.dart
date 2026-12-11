@@ -1,7 +1,7 @@
 // 账单图片的归属行与写回守卫。
 //
 // 组合账单的图片只挂在组根（首片）行；显示与写入都先归一到组根，
-// 这样查看器无需自己重复解析 `combo_group_id`。
+// 调用方无需自己重复解析 `combo_group_id`。
 library;
 
 import '../photo_store.dart';

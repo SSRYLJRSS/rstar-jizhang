@@ -24,7 +24,7 @@ bool _migratedLegacy = false;
 String? _generationDir;
 String? _generationName;
 
-/// 照片代版本：代目录变化时 +1。已挂载的缩略图/查看器监听它重建绝对路径，
+/// 照片代版本：代目录变化时 +1。供缩略图/查看器监听后重建绝对路径，
 /// 不依赖页面 reload（恢复后常驻页不会重载）。
 final ValueNotifier<int> photoPathRevision = ValueNotifier<int>(0);
 
