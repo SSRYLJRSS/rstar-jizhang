@@ -13,11 +13,11 @@ pub enum SheetKind {
     Income,
     /// 转账。
     Transfer,
-    /// 借贷（本卡不导入）。
+    /// 借贷。
     Borrow,
-    /// 应付款（本卡不导入）。
+    /// 应付款（支出口径，落未结算预记）。
     Payable,
-    /// 应收款（本卡不导入）。
+    /// 应收款（收入口径，落未结算预记）。
     Receivable,
 }
 
@@ -54,16 +54,6 @@ impl SheetKind {
             SheetKind::Borrow => "借贷",
             SheetKind::Payable => "应付款",
             SheetKind::Receivable => "应收款",
-        }
-    }
-
-    /// 有数据即整批拒绝的表的错误码；支出/收入/转账返回 `None`。
-    pub fn reject_code(self) -> Option<&'static str> {
-        match self {
-            SheetKind::Borrow => Some("borrow_not_empty"),
-            SheetKind::Payable => Some("payable_not_empty"),
-            SheetKind::Receivable => Some("receivable_not_empty"),
-            _ => None,
         }
     }
 }
@@ -121,6 +111,8 @@ pub struct EntryRow {
     pub refund_account: Option<String>,
     /// 不计入收支统计（源「收支统计设置」= 不计入收支）。
     pub not_include: bool,
+    /// 不计入预算（源「预算统计设置」= 不计入预算）。
+    pub budget_exclude: bool,
     /// 商家显示名。
     pub shop: Option<String>,
     /// 备注原文。
@@ -133,6 +125,8 @@ pub struct EntryRow {
     pub reimbursement: ReimburseState,
     /// 图片 basename，保持源单元格顺序。
     pub images: Vec<String>,
+    /// 源「关联标记」原文；同名标记共用命名关联组，空 = 不关联。
+    pub link_name: Option<String>,
 }
 
 /// 转账的一行。
@@ -160,6 +154,39 @@ pub struct TransferRow {
     pub tags: Vec<String>,
     /// 图片 basename。
     pub images: Vec<String>,
+    /// 源「关联标记」原文；同名标记共用命名关联组，空 = 不关联。
+    pub link_name: Option<String>,
+}
+
+/// 借贷的一行。
+#[derive(Clone, Debug, PartialEq)]
+pub struct BorrowRow {
+    /// 源工作表行号（1 起）。
+    pub source_row: usize,
+    /// 源账本显示名。
+    pub book: String,
+    /// UTC 毫秒（源墙钟按固定 UTC+8 解释）。
+    pub time_ms: i64,
+    /// 金额，分；借贷金额恒为正，方向由 `loan_role` 决定。
+    pub amount_cents: i64,
+    /// 源「借贷类别」原文（借入/借出/收款/还款），同时作为二级分类名。
+    pub role_name: String,
+    /// 归一化角色：`borrow_in` / `lend_out` / `collect` / `repay`。
+    pub loan_role: String,
+    /// 账户显示名。
+    pub account: String,
+    /// 币种；预检只接受人民币。
+    pub currency: String,
+    /// 借贷对象显示名；落成员，不落对方账户。
+    pub member: Option<String>,
+    /// 备注原文。
+    pub remark: Option<String>,
+    /// 标签显示名。
+    pub tags: Vec<String>,
+    /// 图片 basename。
+    pub images: Vec<String>,
+    /// 源「关联标记」原文；同名标记共用命名关联组，空 = 不关联。
+    pub link_name: Option<String>,
 }
 
 /// 预检产出的结构化行。
@@ -171,46 +198,84 @@ pub enum MappedRow {
     Income(EntryRow),
     /// 转账。
     Transfer(TransferRow),
+    /// 借贷。
+    Borrow(BorrowRow),
+    /// 应付款（支出表头，落未结算预记）。
+    Payable(EntryRow),
+    /// 应收款（收入表头，落未结算预记）。
+    Receivable(EntryRow),
 }
 
 impl MappedRow {
     /// 源工作表行号（1 起）。
     pub fn source_row(&self) -> usize {
         match self {
-            MappedRow::Expense(r) | MappedRow::Income(r) => r.source_row,
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => r.source_row,
             MappedRow::Transfer(r) => r.source_row,
+            MappedRow::Borrow(r) => r.source_row,
         }
     }
 
     /// 金额，分。
     pub fn amount_cents(&self) -> i64 {
         match self {
-            MappedRow::Expense(r) | MappedRow::Income(r) => r.amount_cents,
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => r.amount_cents,
             MappedRow::Transfer(r) => r.amount_cents,
+            MappedRow::Borrow(r) => r.amount_cents,
         }
     }
 
     /// 源账本名。
     pub fn book(&self) -> &str {
         match self {
-            MappedRow::Expense(r) | MappedRow::Income(r) => &r.book,
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => &r.book,
             MappedRow::Transfer(r) => &r.book,
+            MappedRow::Borrow(r) => &r.book,
         }
     }
 
     /// UTC 毫秒。
     pub fn time_ms(&self) -> i64 {
         match self {
-            MappedRow::Expense(r) | MappedRow::Income(r) => r.time_ms,
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => r.time_ms,
             MappedRow::Transfer(r) => r.time_ms,
+            MappedRow::Borrow(r) => r.time_ms,
         }
     }
 
     /// 图片 basename。
     pub fn images(&self) -> &[String] {
         match self {
-            MappedRow::Expense(r) | MappedRow::Income(r) => &r.images,
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => &r.images,
             MappedRow::Transfer(r) => &r.images,
+            MappedRow::Borrow(r) => &r.images,
+        }
+    }
+
+    /// 源「关联标记」原文。
+    pub fn link_name(&self) -> Option<&str> {
+        match self {
+            MappedRow::Expense(r)
+            | MappedRow::Income(r)
+            | MappedRow::Payable(r)
+            | MappedRow::Receivable(r) => r.link_name.as_deref(),
+            MappedRow::Transfer(r) => r.link_name.as_deref(),
+            MappedRow::Borrow(r) => r.link_name.as_deref(),
         }
     }
 
@@ -220,6 +285,9 @@ impl MappedRow {
             MappedRow::Expense(_) => SheetKind::Expense,
             MappedRow::Income(_) => SheetKind::Income,
             MappedRow::Transfer(_) => SheetKind::Transfer,
+            MappedRow::Borrow(_) => SheetKind::Borrow,
+            MappedRow::Payable(_) => SheetKind::Payable,
+            MappedRow::Receivable(_) => SheetKind::Receivable,
         }
     }
 }
@@ -269,6 +337,44 @@ pub struct ImportSummary {
     pub transfer_count: usize,
     /// 转账合计，分。
     pub transfer_total_cents: i64,
+    /// 借贷条数。
+    pub borrow_count: usize,
+    /// 借贷金额合计，分；恒为绝对值之和，方向见各角色字段。
+    pub borrow_total_cents: i64,
+    /// 借入条数。
+    pub borrow_in_count: usize,
+    /// 借入合计，分。
+    pub borrow_in_total_cents: i64,
+    /// 借出条数。
+    pub lend_out_count: usize,
+    /// 借出合计，分。
+    pub lend_out_total_cents: i64,
+    /// 收款条数。
+    pub collect_count: usize,
+    /// 收款合计，分。
+    pub collect_total_cents: i64,
+    /// 还款条数。
+    pub repay_count: usize,
+    /// 还款合计，分。
+    pub repay_total_cents: i64,
+    /// 应付款条数。
+    pub payable_count: usize,
+    /// 应付款合计，分。
+    pub payable_total_cents: i64,
+    /// 应收款条数。
+    pub receivable_count: usize,
+    /// 应收款合计，分。
+    pub receivable_total_cents: i64,
+    /// 有退款的收支条数（每条将生成一张系统退款子单）。
+    pub refund_rows: usize,
+    /// 不计入预算的条数。
+    pub budget_exclude_rows: usize,
+    /// 不计入收支的条数。
+    pub not_include_rows: usize,
+    /// 带「关联标记」的明细条数。
+    pub linked_rows: usize,
+    /// 不同关联标记的组数（按账本内名称去重）。
+    pub link_groups: usize,
     /// 优惠大于 0 的支出条数。
     pub preferential_count: usize,
     /// 优惠合计，分。
@@ -283,10 +389,10 @@ pub struct ImportSummary {
     pub images: ImageReport,
 }
 
-/// 预检发现但本次不导入的一张表。
+/// 预检发现但本次不导入的一张表（未知表，或表头结构错误被整表跳过）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedSheet {
-    /// 源工作表名（借贷/应付款/应收款或未知表）。
+    /// 源工作表名。
     pub name: String,
     /// 非空数据行数（不含识别出的表头）。
     pub data_rows: usize,

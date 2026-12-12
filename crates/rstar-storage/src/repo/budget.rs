@@ -487,7 +487,8 @@ impl<'a> BudgetRepo<'a> {
                     d.is_reimburse, d.bx_state, d.is_pre, d.paid
              FROM details d
              WHERE d.book_id = ?1 AND d.time_ms >= ?2 AND d.time_ms < ?3
-               AND d.deleted = 0 AND d.detail_type IN (0, 1) AND d.not_include = 0",
+               AND d.deleted = 0 AND d.detail_type IN (0, 1) AND d.not_include = 0
+               AND d.budget_exclude = 0",
         );
         let mut params: Vec<Value> = vec![
             Value::Integer(book_id),
@@ -685,12 +686,13 @@ mod tests {
                  VALUES (911, 1, 901, '早餐', 0), (912, 1, 901, '午餐', 0),
                         (921, 1, 902, '地铁', 0);
              INSERT INTO tags(id, book_id, name) VALUES (901, 1, 'tag1');
-             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, group_id, category_id, account_id)
-                 VALUES (1, 0, 100, 1000, 901, 911, 1),
-                        (1, 0, 100, 2000, 901, 912, 1),
-                        (1, 0, 100, 4000, 902, 921, 1),
-                        (1, 1, 100, 5000, NULL, NULL, 1);
-             INSERT INTO detail_tags(detail_id, tag_id) VALUES (1, 901);",
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, group_id, category_id, account_id, budget_exclude)
+                 VALUES (1, 0, 100, 1000, 901, 911, 1, 0),
+                        (1, 0, 100, 2000, 901, 912, 1, 0),
+                        (1, 0, 100, 4000, 902, 921, 1, 0),
+                        (1, 1, 100, 5000, NULL, NULL, 1, 0),
+                        (1, 0, 100, 8000, 901, 911, 1, 1);
+             INSERT INTO detail_tags(detail_id, tag_id) VALUES (1, 901), (5, 901);",
         )
         .unwrap();
         let scope = BudgetScope::parse(Some(

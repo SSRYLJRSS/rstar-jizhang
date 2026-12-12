@@ -9,9 +9,9 @@ use crate::xxjz_import::amount::parse_amount_cell_lenient;
 use crate::xxjz_import::datetime::{parse_excel_serial_utc8, parse_local_datetime_utc8};
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
-    AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
-    PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow, WorkbookPlan,
-    SELF_MEMBER,
+    AccountTotal, BorrowRow, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow,
+    MemberShare, PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow,
+    WorkbookPlan, SELF_MEMBER,
 };
 use crate::xxjz_import::xls_read::{parse_xls_bytes_report, Cell, Sheet, XlsWarning};
 
@@ -37,6 +37,7 @@ const INCOME_REQUIRED: &[&str] = &[
     "币种",
 ];
 const TRANSFER_REQUIRED: &[&str] = &["账本", "转账日期", "金额", "币种", "转出账户", "转入账户"];
+const BORROW_REQUIRED: &[&str] = &["账本", "借贷日期", "借贷类别", "金额", "币种", "账户"];
 
 const EXPENSE_COLUMNS: &[&str] = &[
     "账本",
@@ -89,12 +90,18 @@ const TRANSFER_COLUMNS: &[&str] = &[
     "备注",
     "关联标记",
 ];
-
-/// 本次不导入、但有值时只告警不拒绝的列。
-///
-/// 退款金额、退款账户与「收支统计设置」已映射到目标模型；这里剩下无法还原的
-/// 预算口径与关联标记，有数据时仍然导入整行，只为用户列出被忽略的列。
-const IGNORED_COLUMNS: &[&str] = &["预算统计设置", "关联标记"];
+const BORROW_COLUMNS: &[&str] = &[
+    "账本",
+    "借贷日期",
+    "借贷类别",
+    "金额",
+    "币种",
+    "借贷对象",
+    "账户",
+    "标签",
+    "备注",
+    "关联标记",
+];
 
 static EMPTY_CELL: Cell = Cell::Empty;
 
@@ -189,15 +196,12 @@ fn build_workbook_plan_inner(
         push_unique(&mut warnings, warning.describe());
     }
 
-    // 借贷/应付款/应收款以及任何自定义表都不导入：有数据就跳过并报数，
+    // 六张已知表都要导入；只有未知自定义表有数据时跳过并报数，
     // 由用户在预览里确认，而不是因为一张未支持的表丢掉整本账。
     let mut skipped_sheets = Vec::new();
     for sheet in sheets {
         let kind = SheetKind::from_name(&sheet.name);
-        if matches!(
-            kind,
-            Some(SheetKind::Expense | SheetKind::Income | SheetKind::Transfer)
-        ) {
+        if kind.is_some() {
             continue;
         }
         let data_rows = data_row_count(sheet);
@@ -206,7 +210,7 @@ fn build_workbook_plan_inner(
                 name: sheet.name.clone(),
                 data_rows,
             });
-        } else if kind.is_none() {
+        } else {
             // 多出来的未知表即使为空也列出名字，方便用户确认没导错文件。
             push_unique(
                 &mut warnings,
@@ -233,7 +237,7 @@ fn build_workbook_plan_inner(
 
     let mut rows = Vec::new();
     let mut skipped_rows: Vec<SkippedRow> = Vec::new();
-    for kind in [SheetKind::Expense, SheetKind::Income, SheetKind::Transfer] {
+    for kind in SheetKind::ALL {
         let Some(sheet) = find_sheet(sheets, kind) else {
             continue;
         };
@@ -299,6 +303,8 @@ fn build_workbook_plan_inner(
         ));
     }
 
+    warn_cross_pending_duplicates(&rows, &mut warnings);
+
     let image_report = resolve_images(&rows, image_zip, options.allow_missing_images)?;
 
     let mut books: Vec<ImportPlan> = Vec::new();
@@ -343,38 +349,89 @@ fn preflight_summary_line(
     skipped_sheets: &[SkippedSheet],
     missing_images: usize,
 ) -> String {
-    let mut expense_count = 0usize;
-    let mut expense_cents = 0i64;
-    let mut income_count = 0usize;
-    let mut income_cents = 0i64;
-    let mut transfer_count = 0usize;
-    let mut transfer_cents = 0i64;
+    let mut s = ImportSummary::default();
     for book in books {
         let summary = &book.summary;
-        expense_count += summary.expense_count;
-        expense_cents = expense_cents.saturating_add(summary.expense_total_cents);
-        income_count += summary.income_count;
-        income_cents = income_cents.saturating_add(summary.income_total_cents);
-        transfer_count += summary.transfer_count;
-        transfer_cents = transfer_cents.saturating_add(summary.transfer_total_cents);
+        s.expense_count += summary.expense_count;
+        s.expense_total_cents = s
+            .expense_total_cents
+            .saturating_add(summary.expense_total_cents);
+        s.income_count += summary.income_count;
+        s.income_total_cents = s
+            .income_total_cents
+            .saturating_add(summary.income_total_cents);
+        s.transfer_count += summary.transfer_count;
+        s.transfer_total_cents = s
+            .transfer_total_cents
+            .saturating_add(summary.transfer_total_cents);
+        s.borrow_count += summary.borrow_count;
+        s.borrow_total_cents = s
+            .borrow_total_cents
+            .saturating_add(summary.borrow_total_cents);
+        s.borrow_in_count += summary.borrow_in_count;
+        s.borrow_in_total_cents = s
+            .borrow_in_total_cents
+            .saturating_add(summary.borrow_in_total_cents);
+        s.lend_out_count += summary.lend_out_count;
+        s.lend_out_total_cents = s
+            .lend_out_total_cents
+            .saturating_add(summary.lend_out_total_cents);
+        s.collect_count += summary.collect_count;
+        s.collect_total_cents = s
+            .collect_total_cents
+            .saturating_add(summary.collect_total_cents);
+        s.repay_count += summary.repay_count;
+        s.repay_total_cents = s
+            .repay_total_cents
+            .saturating_add(summary.repay_total_cents);
+        s.payable_count += summary.payable_count;
+        s.payable_total_cents = s
+            .payable_total_cents
+            .saturating_add(summary.payable_total_cents);
+        s.receivable_count += summary.receivable_count;
+        s.receivable_total_cents = s
+            .receivable_total_cents
+            .saturating_add(summary.receivable_total_cents);
+        s.refund_rows += summary.refund_rows;
+        s.budget_exclude_rows += summary.budget_exclude_rows;
+        s.not_include_rows += summary.not_include_rows;
+        s.linked_rows += summary.linked_rows;
+        s.link_groups += summary.link_groups;
     }
-    let skipped = |name: &str| -> usize {
-        skipped_sheets
-            .iter()
-            .filter(|sheet| sheet.name == name)
-            .map(|sheet| sheet.data_rows)
-            .sum()
-    };
-    format!(
-        "将导入 {} 本 / 支出 {expense_count} 笔 合计 {} / 收入 {income_count} 笔 合计 {} / 转账 {transfer_count} 笔 合计 {} / 跳过 借贷 {}、应收 {}、应付 {} / 缺图 {missing_images} 张",
+    let skipped: usize = skipped_sheets.iter().map(|sheet| sheet.data_rows).sum();
+    let mut line = format!(
+        "将导入 {} 本 / 支出 {} 笔 合计 {} / 收入 {} 笔 合计 {} / 转账 {} 笔 合计 {} / 借贷 {} 笔 合计 {} / 应付 {} 笔 合计 {} / 应收 {} 笔 合计 {} / 跳过表 {skipped} 行 / 缺图 {missing_images} 张",
         books.len(),
-        format_cents_yuan(expense_cents),
-        format_cents_yuan(income_cents),
-        format_cents_yuan(transfer_cents),
-        skipped("借贷"),
-        skipped("应收款"),
-        skipped("应付款"),
-    )
+        s.expense_count,
+        format_cents_yuan(s.expense_total_cents),
+        s.income_count,
+        format_cents_yuan(s.income_total_cents),
+        s.transfer_count,
+        format_cents_yuan(s.transfer_total_cents),
+        s.borrow_count,
+        format_cents_yuan(s.borrow_total_cents),
+        s.payable_count,
+        format_cents_yuan(s.payable_total_cents),
+        s.receivable_count,
+        format_cents_yuan(s.receivable_total_cents),
+    );
+    line.push_str(&format!(
+        "；借贷角色：借入 {} 笔 {} / 借出 {} 笔 {} / 收款 {} 笔 {} / 还款 {} 笔 {}；关联 {} 组 {} 行；退款子单预计 {} 张；不计预算 {} 行；不计收支 {} 行",
+        s.borrow_in_count,
+        format_cents_yuan(s.borrow_in_total_cents),
+        s.lend_out_count,
+        format_cents_yuan(s.lend_out_total_cents),
+        s.collect_count,
+        format_cents_yuan(s.collect_total_cents),
+        s.repay_count,
+        format_cents_yuan(s.repay_total_cents),
+        s.link_groups,
+        s.linked_rows,
+        s.refund_rows,
+        s.budget_exclude_rows,
+        s.not_include_rows,
+    ));
+    line
 }
 
 /// 分 → 「元.角分」文本；纯整数运算，不经浮点。
@@ -418,25 +475,37 @@ fn is_known_header(name: &str) -> bool {
     name.starts_with("图片名")
         || SheetKind::ALL
             .iter()
-            .any(|kind| known_columns(*kind).contains(&name))
+            .any(|kind| canonical_column(*kind, name).is_some())
 }
 
 fn known_columns(kind: SheetKind) -> &'static [&'static str] {
     match kind {
-        SheetKind::Expense => EXPENSE_COLUMNS,
-        SheetKind::Income => INCOME_COLUMNS,
+        SheetKind::Expense | SheetKind::Payable => EXPENSE_COLUMNS,
+        SheetKind::Income | SheetKind::Receivable => INCOME_COLUMNS,
         SheetKind::Transfer => TRANSFER_COLUMNS,
-        _ => &[],
+        SheetKind::Borrow => BORROW_COLUMNS,
     }
 }
 
 fn required_columns(kind: SheetKind) -> &'static [&'static str] {
     match kind {
-        SheetKind::Expense => EXPENSE_REQUIRED,
-        SheetKind::Income => INCOME_REQUIRED,
+        SheetKind::Expense | SheetKind::Payable => EXPENSE_REQUIRED,
+        SheetKind::Income | SheetKind::Receivable => INCOME_REQUIRED,
         SheetKind::Transfer => TRANSFER_REQUIRED,
-        _ => &[],
+        SheetKind::Borrow => BORROW_REQUIRED,
     }
+}
+
+/// 把表头别名归一到规范列名（借贷表真实文件用「账户」，测试夹具用「借贷账户」）。
+fn canonical_column(kind: SheetKind, name: &str) -> Option<&'static str> {
+    let name = match (kind, name) {
+        (SheetKind::Borrow, "借贷账户") => "账户",
+        _ => name,
+    };
+    known_columns(kind)
+        .iter()
+        .copied()
+        .find(|column| *column == name)
 }
 
 fn map_sheet(
@@ -451,21 +520,52 @@ fn map_sheet(
     let table = Table::new(kind, sheet)?;
     table.warn_ignored_columns(warnings);
     let mut rows = Vec::new();
+    let mut unmapped_reimburse: BTreeMap<String, usize> = BTreeMap::new();
     for (index, row) in sheet.rows.iter().enumerate().skip(1) {
         if row.iter().all(is_blank) {
             continue;
         }
         let source_row = index + 1;
         let mapped = match kind {
-            SheetKind::Expense => {
-                map_entry(&table, row, source_row, 0, warnings).map(MappedRow::Expense)
-            }
-            SheetKind::Income => {
-                map_entry(&table, row, source_row, 1, warnings).map(MappedRow::Income)
-            }
+            SheetKind::Expense => map_entry(
+                &table,
+                row,
+                source_row,
+                0,
+                warnings,
+                &mut unmapped_reimburse,
+            )
+            .map(MappedRow::Expense),
+            SheetKind::Income => map_entry(
+                &table,
+                row,
+                source_row,
+                1,
+                warnings,
+                &mut unmapped_reimburse,
+            )
+            .map(MappedRow::Income),
+            SheetKind::Payable => map_entry(
+                &table,
+                row,
+                source_row,
+                0,
+                warnings,
+                &mut unmapped_reimburse,
+            )
+            .map(MappedRow::Payable),
+            SheetKind::Receivable => map_entry(
+                &table,
+                row,
+                source_row,
+                1,
+                warnings,
+                &mut unmapped_reimburse,
+            )
+            .map(MappedRow::Receivable),
             SheetKind::Transfer => map_transfer(&table, row, source_row).map(MappedRow::Transfer),
-            _ => {
-                return Err(batch("internal", "工作簿", "内部错误"));
+            SheetKind::Borrow => {
+                map_borrow(&table, row, source_row, warnings).map(MappedRow::Borrow)
             }
         };
         match mapped {
@@ -480,6 +580,12 @@ fn map_sheet(
             }
             Err(error) => return Err(error),
         }
+    }
+    for (text, count) in unmapped_reimburse {
+        push_unique(
+            warnings,
+            format!("{count} 行「{text}」的报销口径未映射（金额已导入）。"),
+        );
     }
     Ok(rows)
 }
@@ -513,11 +619,11 @@ impl<'a> Table<'a> {
                         image_col = Some(col);
                     } else if name.is_empty() {
                         unknown.push((col, String::new()));
-                    } else if known_columns(kind).contains(&name) {
-                        if columns.insert(name.to_string(), col).is_some() {
+                    } else if let Some(canonical) = canonical_column(kind, name) {
+                        if columns.insert(canonical.to_string(), col).is_some() {
                             return Err(sheet_error(
                                 sheet.name.as_str(),
-                                format!("表头「{name}」重复"),
+                                format!("表头「{canonical}」重复"),
                             ));
                         }
                     } else {
@@ -556,7 +662,7 @@ impl<'a> Table<'a> {
         self.columns.get(name).copied()
     }
 
-    /// 未知列与未导入的已知列有值时只告警，不拒绝整批。
+    /// 未知列有值时只告警，不拒绝整批。
     fn warn_ignored_columns(&self, warnings: &mut Vec<String>) {
         let mut parts = Vec::new();
         for (col, header) in &self.unknown {
@@ -568,14 +674,6 @@ impl<'a> Table<'a> {
                     format!("未知列「{header}」")
                 };
                 parts.push(format!("{label} {count} 行"));
-            }
-        }
-        for name in IGNORED_COLUMNS {
-            if let Some(col) = self.col(name) {
-                let count = non_blank_count(self.sheet, col);
-                if count > 0 {
-                    parts.push(format!("「{name}」{count} 行"));
-                }
             }
         }
         if !parts.is_empty() {
@@ -604,6 +702,7 @@ fn map_entry(
     source_row: usize,
     detail_type: i32,
     warnings: &mut Vec<String>,
+    unmapped_reimburse: &mut BTreeMap<String, usize>,
 ) -> Result<EntryRow, PreflightError> {
     let sheet = table.sheet.name.as_str();
     let date_name = if detail_type == 0 {
@@ -660,12 +759,10 @@ fn map_entry(
     let images = images_cell(row, table.image_col, sheet, source_row)?;
     let reimbursement = match reimburse_cell(cell_at(row, table.col("报销"))) {
         Ok(state) => state,
-        Err(reason) => {
-            // 未识别的报销文案（例如收入表的「报销款」）不阻断导入，按非报销处理。
-            push_unique(
-                warnings,
-                format!("工作表「{sheet}」报销列有未识别状态：{reason}，按非报销处理。"),
-            );
+        Err(text) => {
+            // 未识别文案（例如收入表的「报销款」）：金额照常导入，报销标记保持 0，
+            // 只为整表汇总一行「口径未映射」，不猜成非报销/已报销。
+            *unmapped_reimburse.entry(text).or_insert(0) += 1;
             ReimburseState::None
         }
     };
@@ -697,6 +794,23 @@ fn map_entry(
             false
         }
     };
+    let budget_exclude = match optional_text(row, table.col("预算统计设置"), "预算统计设置")
+        .map_err(|reason| row_error(sheet, source_row, reason))?
+    {
+        None => false,
+        Some(text) if text == "不计入预算" => true,
+        Some(text) => {
+            push_unique(
+                warnings,
+                format!(
+                    "工作表「{sheet}」第 {source_row} 行预算统计设置「{text}」未识别，按计入预算处理。"
+                ),
+            );
+            false
+        }
+    };
+    let link_name = optional_text(row, table.col("关联标记"), "关联标记")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
     // 角色分摊只解析，不在行级拒绝：分摊无法解析或合计对不上时降级为无分摊，
     // 由 [normalize_member_shares] 统一修复并汇总警告；账务金额永远优先。
     let members = match optional_text(row, table.col("角色"), "角色")
@@ -730,12 +844,14 @@ fn map_entry(
         refund_cents,
         refund_account,
         not_include,
+        budget_exclude,
         shop,
         remark,
         tags,
         members,
         reimbursement,
         images,
+        link_name,
     })
 }
 
@@ -762,6 +878,8 @@ fn map_transfer(
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let tags = tags_cell(row, table.col("标签"), sheet, source_row)?;
     let images = images_cell(row, table.image_col, sheet, source_row)?;
+    let link_name = optional_text(row, table.col("关联标记"), "关联标记")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
     Ok(TransferRow {
         source_row,
         book,
@@ -774,6 +892,70 @@ fn map_transfer(
         remark,
         tags,
         images,
+        link_name,
+    })
+}
+
+/// 借贷行：金额恒为正，方向由「借贷类别」决定；借贷对象落成员而非对方账户。
+fn map_borrow(
+    table: &Table<'_>,
+    row: &[Cell],
+    source_row: usize,
+    warnings: &mut Vec<String>,
+) -> Result<BorrowRow, PreflightError> {
+    let sheet = table.sheet.name.as_str();
+    let book = required_text(row, table.col("账本"), "账本")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let time_ms = date_cell(row, table.col("借贷日期"), "借贷日期")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let amount_cents = parse_amount_cell_lenient(cell_at(row, table.col("金额")), false, "金额")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let role_name = required_text(row, table.col("借贷类别"), "借贷类别")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let loan_role = match role_name.as_str() {
+        "借入" => "borrow_in",
+        "借出" => "lend_out",
+        "收款" => "collect",
+        "还款" => "repay",
+        _ => {
+            return Err(row_error(
+                sheet,
+                source_row,
+                format!("未知借贷类别「{role_name}」"),
+            ))
+        }
+    };
+    let account = required_text(row, table.col("账户"), "账户")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let currency = currency_cell(row, table.col("币种"), sheet, source_row)?;
+    let member = optional_text(row, table.col("借贷对象"), "借贷对象")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    if member.is_none() {
+        push_unique(
+            warnings,
+            format!("工作表「{sheet}」第 {source_row} 行借贷对象为空，按无成员导入。"),
+        );
+    }
+    let remark = optional_raw_text(row, table.col("备注"), "备注")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let tags = tags_cell(row, table.col("标签"), sheet, source_row)?;
+    let images = images_cell(row, table.image_col, sheet, source_row)?;
+    let link_name = optional_text(row, table.col("关联标记"), "关联标记")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    Ok(BorrowRow {
+        source_row,
+        book,
+        time_ms,
+        amount_cents,
+        role_name,
+        loan_role: loan_role.to_string(),
+        account,
+        currency,
+        member,
+        remark,
+        tags,
+        images,
+        link_name,
     })
 }
 
@@ -806,8 +988,11 @@ fn normalize_member_shares(rows: &mut [MappedRow]) -> (usize, usize) {
     let mut dropped = 0usize;
     for row in rows {
         let entry = match row {
-            MappedRow::Expense(entry) | MappedRow::Income(entry) => entry,
-            MappedRow::Transfer(_) => continue,
+            MappedRow::Expense(entry)
+            | MappedRow::Income(entry)
+            | MappedRow::Payable(entry)
+            | MappedRow::Receivable(entry) => entry,
+            MappedRow::Transfer(_) | MappedRow::Borrow(_) => continue,
         };
         if entry.members.is_empty() {
             continue;
@@ -1036,6 +1221,54 @@ fn resolve_images(
     })
 }
 
+/// 应付/应收与对应已结算表按（账本、日期、金额、分类、账户）完全相同则告警。
+///
+/// 只提示，不跳过：同一笔既记待收付又记已结算可能是源数据错误，也可能是两笔
+/// 真实业务；交给用户判断，不在导入时擅自去重。
+fn warn_cross_pending_duplicates(rows: &[MappedRow], warnings: &mut Vec<String>) {
+    type Key<'a> = (&'a str, i64, i64, &'a str, &'a str, &'a str);
+    fn key_of(entry: &EntryRow) -> Key<'_> {
+        (
+            entry.book.trim(),
+            entry.time_ms,
+            entry.amount_cents,
+            entry.group.trim(),
+            entry.category.trim(),
+            entry.account.trim(),
+        )
+    }
+    let mut expense: HashSet<Key<'_>> = HashSet::new();
+    let mut income: HashSet<Key<'_>> = HashSet::new();
+    for row in rows {
+        match row {
+            MappedRow::Expense(entry) => {
+                expense.insert(key_of(entry));
+            }
+            MappedRow::Income(entry) => {
+                income.insert(key_of(entry));
+            }
+            _ => {}
+        }
+    }
+    let mut payable = 0usize;
+    let mut receivable = 0usize;
+    for row in rows {
+        match row {
+            MappedRow::Payable(entry) if expense.contains(&key_of(entry)) => payable += 1,
+            MappedRow::Receivable(entry) if income.contains(&key_of(entry)) => receivable += 1,
+            _ => {}
+        }
+    }
+    if payable + receivable > 0 {
+        push_unique(
+            warnings,
+            format!(
+                "{payable} 笔应付款与支出表完全重复、{receivable} 笔应收款与收入表完全重复；请核对是否同一笔既待收付又已结算。"
+            ),
+        );
+    }
+}
+
 fn summarize(
     book_name: &str,
     rows: &[MappedRow],
@@ -1047,6 +1280,7 @@ fn summarize(
         ..ImportSummary::default()
     };
     let mut accounts: BTreeMap<String, (usize, i64)> = BTreeMap::new();
+    let mut link_names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for row in rows {
         let time_ms = row.time_ms();
         summary.date_min_ms = Some(
@@ -1059,6 +1293,10 @@ fn summarize(
                 .date_max_ms
                 .map_or(time_ms, |current| current.max(time_ms)),
         );
+        if let Some(name) = row.link_name() {
+            summary.linked_rows += 1;
+            link_names.insert(name);
+        }
         match row {
             MappedRow::Expense(entry) => {
                 summary.expense_count += 1;
@@ -1070,12 +1308,51 @@ fn summarize(
                     summary.preferential_total_cents =
                         checked_add(summary.preferential_total_cents, entry.preferential_cents)?;
                 }
+                if entry.refund_cents > 0 {
+                    summary.refund_rows += 1;
+                }
+                if entry.budget_exclude {
+                    summary.budget_exclude_rows += 1;
+                }
+                if entry.not_include {
+                    summary.not_include_rows += 1;
+                }
             }
-            MappedRow::Income(entry) => {
-                summary.income_count += 1;
-                summary.income_total_cents =
-                    checked_add(summary.income_total_cents, entry.amount_cents)?;
+            MappedRow::Income(entry) | MappedRow::Receivable(entry) => {
+                if matches!(row, MappedRow::Income(_)) {
+                    summary.income_count += 1;
+                    summary.income_total_cents =
+                        checked_add(summary.income_total_cents, entry.amount_cents)?;
+                } else {
+                    summary.receivable_count += 1;
+                    summary.receivable_total_cents =
+                        checked_add(summary.receivable_total_cents, entry.amount_cents)?;
+                }
                 add_account(&mut accounts, &entry.account, entry.amount_cents)?;
+                if entry.refund_cents > 0 {
+                    summary.refund_rows += 1;
+                }
+                if entry.budget_exclude {
+                    summary.budget_exclude_rows += 1;
+                }
+                if entry.not_include {
+                    summary.not_include_rows += 1;
+                }
+            }
+            MappedRow::Payable(entry) => {
+                summary.payable_count += 1;
+                summary.payable_total_cents =
+                    checked_add(summary.payable_total_cents, entry.amount_cents)?;
+                add_account(&mut accounts, &entry.account, entry.amount_cents)?;
+                if entry.refund_cents > 0 {
+                    summary.refund_rows += 1;
+                }
+                if entry.budget_exclude {
+                    summary.budget_exclude_rows += 1;
+                }
+                if entry.not_include {
+                    summary.not_include_rows += 1;
+                }
             }
             MappedRow::Transfer(entry) => {
                 summary.transfer_count += 1;
@@ -1084,8 +1361,38 @@ fn summarize(
                 add_account(&mut accounts, &entry.from_account, entry.amount_cents)?;
                 add_account(&mut accounts, &entry.to_account, entry.amount_cents)?;
             }
+            MappedRow::Borrow(entry) => {
+                summary.borrow_count += 1;
+                summary.borrow_total_cents =
+                    checked_add(summary.borrow_total_cents, entry.amount_cents)?;
+                match entry.loan_role.as_str() {
+                    "borrow_in" => {
+                        summary.borrow_in_count += 1;
+                        summary.borrow_in_total_cents =
+                            checked_add(summary.borrow_in_total_cents, entry.amount_cents)?;
+                    }
+                    "lend_out" => {
+                        summary.lend_out_count += 1;
+                        summary.lend_out_total_cents =
+                            checked_add(summary.lend_out_total_cents, entry.amount_cents)?;
+                    }
+                    "collect" => {
+                        summary.collect_count += 1;
+                        summary.collect_total_cents =
+                            checked_add(summary.collect_total_cents, entry.amount_cents)?;
+                    }
+                    "repay" => {
+                        summary.repay_count += 1;
+                        summary.repay_total_cents =
+                            checked_add(summary.repay_total_cents, entry.amount_cents)?;
+                    }
+                    _ => {}
+                }
+                add_account(&mut accounts, &entry.account, entry.amount_cents)?;
+            }
         }
     }
+    summary.link_groups = link_names.len();
     summary.accounts = accounts
         .into_iter()
         .map(|(account, (count, total_cents))| AccountTotal {
@@ -1189,6 +1496,7 @@ fn date_cell(row: &[Cell], col: Option<usize>, name: &str) -> Result<i64, String
     }
 }
 
+/// 已证实的三态；其余文本原样返回给调用方汇总，不在此处猜语义。
 fn reimburse_cell(cell: &Cell) -> Result<ReimburseState, String> {
     match cell {
         Cell::Empty => Ok(ReimburseState::None),
@@ -1196,9 +1504,9 @@ fn reimburse_cell(cell: &Cell) -> Result<ReimburseState, String> {
             "" | "非报销" => Ok(ReimburseState::None),
             "待报销" => Ok(ReimburseState::Pending),
             "已报销" => Ok(ReimburseState::Done),
-            other => Err(format!("未知报销状态「{other}」")),
+            other => Err(other.to_string()),
         },
-        Cell::Number(_) => Err("报销必须是文本".to_string()),
+        Cell::Number(_) => Err("数字单元格".to_string()),
     }
 }
 
@@ -1366,6 +1674,37 @@ mod tests {
                 ("角色", text(role)),
             ],
         )
+    }
+
+    /// 借贷行；`header` 传真实表头（`账户`）或测试别名（`借贷账户`）。
+    fn borrow_row_on(
+        header: &[&str],
+        book: &str,
+        role: &str,
+        amount: Cell,
+        object: Cell,
+    ) -> Vec<Cell> {
+        let mut cells = vec![Cell::Empty; header.len()];
+        let values = [
+            ("账本", text(book)),
+            ("借贷日期", text("2026-12-11 11:00:00")),
+            ("借贷类别", text(role)),
+            ("金额", amount),
+            ("币种", text("人民币")),
+            ("借贷对象", object),
+            ("账户", text("现金")),
+            ("借贷账户", text("现金")),
+        ];
+        for (name, value) in values {
+            if let Some(index) = header.iter().position(|column| *column == name) {
+                cells[index] = value;
+            }
+        }
+        cells
+    }
+
+    fn borrow_row(book: &str, role: &str, amount: Cell, object: Cell) -> Vec<Cell> {
+        borrow_row_on(BORROW_HEADER, book, role, amount, object)
     }
 
     fn transfer_row(book: &str, amount: Cell) -> Vec<Cell> {
@@ -1569,49 +1908,197 @@ mod tests {
     }
 
     #[test]
-    fn skips_borrow_payable_and_receivable_with_data() {
+    fn imports_borrow_payable_and_receivable() {
         let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
         sheets[3] = sheet(
             "借贷",
             BORROW_HEADER,
             vec![
-                row(BORROW_HEADER, &[("账本", text("测试账本"))]),
-                row(BORROW_HEADER, &[("账本", text("测试账本"))]),
+                borrow_row("测试账本", "借入", num(100.0), text("朋友")),
+                borrow_row("测试账本", "借出", num(40.0), text("朋友")),
             ],
         );
         sheets[4] = sheet(
             "应付款",
             EXPENSE_HEADER,
-            vec![row(EXPENSE_HEADER, &[("账本", text("测试账本"))])],
+            vec![expense_row("测试账本", num(20.0), "自己：20.00")],
         );
         sheets[5] = sheet(
             "应收款",
             INCOME_HEADER,
-            vec![row(INCOME_HEADER, &[("账本", text("测试账本"))])],
+            vec![income_row("测试账本", num(30.0), "自己：30.00")],
         );
         let plan = build_plan(&sheets, None).unwrap();
-        assert!(plan.rows.is_empty());
-        assert_eq!(plan.skipped_sheets.len(), 3);
-        assert_eq!(plan.skipped_sheets[0].name, "借贷");
-        assert_eq!(plan.skipped_sheets[0].data_rows, 2);
-        assert_eq!(plan.skipped_sheets[1].name, "应付款");
-        assert_eq!(plan.skipped_sheets[1].data_rows, 1);
-        assert_eq!(plan.skipped_sheets[2].name, "应收款");
-        assert_eq!(plan.skipped_sheets[2].data_rows, 1);
-        let warning = plan
-            .warnings
-            .iter()
-            .find(|warning| warning.contains("跳过 借贷 2 行"));
-        assert!(
-            warning.is_some_and(|warning| warning.contains("应付款 1 行")),
-            "缺少跳过表提示: {:?}",
-            plan.warnings
-        );
+        assert!(plan.skipped_sheets.is_empty(), "{:?}", plan.skipped_sheets);
+        assert!(plan.skipped_rows.is_empty(), "{:?}", plan.skipped_rows);
+        assert_eq!(plan.rows.len(), 4);
+        assert_eq!(plan.summary.expense_count, 0);
+        assert_eq!(plan.summary.income_count, 0);
+        assert_eq!(plan.summary.borrow_count, 2);
+        assert_eq!(plan.summary.borrow_total_cents, 14_000);
+        assert_eq!(plan.summary.borrow_in_count, 1);
+        assert_eq!(plan.summary.borrow_in_total_cents, 10_000);
+        assert_eq!(plan.summary.lend_out_count, 1);
+        assert_eq!(plan.summary.lend_out_total_cents, 4_000);
+        assert_eq!(plan.summary.payable_count, 1);
+        assert_eq!(plan.summary.payable_total_cents, 2_000);
+        assert_eq!(plan.summary.receivable_count, 1);
+        assert_eq!(plan.summary.receivable_total_cents, 3_000);
+        let MappedRow::Borrow(borrow) = &plan.rows[0] else {
+            panic!("expected borrow");
+        };
+        assert_eq!(borrow.loan_role, "borrow_in");
+        assert_eq!(borrow.account, "现金");
+        assert_eq!(borrow.member.as_deref(), Some("朋友"));
+        assert_eq!(borrow.amount_cents, 10_000);
         assert!(
             plan.warnings
                 .iter()
-                .any(|warning| warning.contains("跳过 借贷 2、应收 1、应付 1")),
-            "缺少一行总览: {:?}",
+                .any(|warning| warning.contains("借贷 2 笔 合计 140.00")
+                    && warning.contains("应付 1 笔 合计 20.00")
+                    && warning.contains("应收 1 笔 合计 30.00")),
+            "缺少六表总览: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn warns_when_pending_row_duplicates_settled_sheet() {
+        let row = expense_row("测试账本", num(20.0), "自己：20.00");
+        let mut sheets = workbook(vec![row.clone()], Vec::new(), Vec::new());
+        sheets[4] = sheet("应付款", EXPENSE_HEADER, vec![row]);
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.payable_count, 1);
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("1 笔应付款与支出表完全重复")),
+            "{:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn accepts_real_borrow_header_with_account_alias() {
+        const REAL_BORROW_HEADER: &[&str] = &[
+            "账本",
+            "借贷日期",
+            "借贷类别",
+            "金额",
+            "币种",
+            "借贷对象",
+            "账户",
+            "标签",
+            "备注",
+            "图片名（可在本地相册查看）",
+            "关联标记",
+        ];
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets[3] = sheet(
+            "借贷",
+            REAL_BORROW_HEADER,
+            vec![borrow_row_on(
+                REAL_BORROW_HEADER,
+                "测试账本",
+                "收款",
+                num(12.5),
+                text("家人"),
+            )],
+        );
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.borrow_count, 1);
+        let MappedRow::Borrow(borrow) = &plan.rows[0] else {
+            panic!("expected borrow");
+        };
+        assert_eq!(borrow.account, "现金");
+        assert_eq!(borrow.loan_role, "collect");
+    }
+
+    #[test]
+    fn skips_borrow_row_with_unknown_role() {
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets[3] = sheet(
+            "借贷",
+            BORROW_HEADER,
+            vec![borrow_row("测试账本", "代付", num(10.0), text("朋友"))],
+        );
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert!(plan.skipped_rows[0].reason.contains("未知借贷类别"));
+    }
+
+    #[test]
+    fn borrow_empty_object_imports_with_warning() {
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets[3] = sheet(
+            "借贷",
+            BORROW_HEADER,
+            vec![borrow_row("测试账本", "还款", num(10.0), Cell::Empty)],
+        );
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.borrow_count, 1);
+        let MappedRow::Borrow(borrow) = &plan.rows[0] else {
+            panic!("expected borrow");
+        };
+        assert!(borrow.member.is_none());
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("借贷对象为空")));
+    }
+
+    #[test]
+    fn skips_non_rmb_borrow_row() {
+        let mut borrow = borrow_row("测试账本", "借入", num(10.0), text("朋友"));
+        let col = BORROW_HEADER
+            .iter()
+            .position(|name| *name == "币种")
+            .unwrap();
+        borrow[col] = text("美元");
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets[3] = sheet("借贷", BORROW_HEADER, vec![borrow]);
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert!(plan.skipped_rows[0].reason.contains("币种「美元」"));
+    }
+
+    #[test]
+    fn link_marker_groups_cross_sheets_and_budget_flag_is_parsed() {
+        let mut expense = expense_row("测试账本", num(10.0), "自己：10.00");
+        let mut income = income_row("测试账本", num(20.0), "自己：20.00");
+        let expense_marker = EXPENSE_HEADER
+            .iter()
+            .position(|name| *name == "关联标记")
+            .unwrap();
+        let income_marker = INCOME_HEADER
+            .iter()
+            .position(|name| *name == "关联标记")
+            .unwrap();
+        expense[expense_marker] = text("出差");
+        income[income_marker] = text("出差");
+        let budget_col = EXPENSE_HEADER
+            .iter()
+            .position(|name| *name == "预算统计设置")
+            .unwrap();
+        expense[budget_col] = text("不计入预算");
+        let sheets = workbook(vec![expense], vec![income], Vec::new());
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.link_groups, 1);
+        assert_eq!(plan.summary.linked_rows, 2);
+        assert_eq!(plan.summary.budget_exclude_rows, 1);
+        let MappedRow::Expense(entry) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert_eq!(entry.link_name.as_deref(), Some("出差"));
+        assert!(entry.budget_exclude);
+        assert!(
+            !plan
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("关联标记") || warning.contains("预算统计设置")),
+            "已映射列不应再报未导入: {:?}",
             plan.warnings
         );
     }
@@ -1718,21 +2205,21 @@ mod tests {
         assert_eq!(entry.refund_cents, 100);
         assert_eq!(entry.refund_account.as_deref(), Some("银行卡"));
         assert!(entry.not_include);
+        assert!(entry.budget_exclude);
+        assert_eq!(entry.link_name.as_deref(), Some("L1"));
         // 角色按净额（846−100=746）导出；退款 100 分回补到「自己」，合计回到毛额。
         assert_eq!(entry.members[0].amount_cents, 846);
-        let warning = plan
-            .warnings
-            .iter()
-            .find(|warning| warning.contains("未导入的列/值"));
         assert!(
-            warning.is_some_and(|warning| {
-                warning.contains("「预算统计设置」1 行")
-                    && warning.contains("「关联标记」1 行")
-                    && !warning.contains("「退款」")
-            }),
-            "缺少未导入列提示: {:?}",
+            !plan
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("未导入的列/值")),
+            "预算与关联列已映射，不应再报未导入: {:?}",
             plan.warnings
         );
+        assert_eq!(plan.summary.refund_rows, 1);
+        assert_eq!(plan.summary.budget_exclude_rows, 1);
+        assert_eq!(plan.summary.link_groups, 1);
     }
 
     #[test]
@@ -2056,7 +2543,11 @@ mod tests {
         assert!(plan
             .warnings
             .iter()
-            .any(|warning| warning.contains("未识别状态") && warning.contains("部分报销")));
+            .any(|warning| warning.contains("1 行「部分报销」的报销口径未映射（金额已导入）")));
+        let MappedRow::Expense(entry) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert_eq!(entry.reimbursement, ReimburseState::None);
     }
 
     #[test]

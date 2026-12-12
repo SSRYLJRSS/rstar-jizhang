@@ -84,6 +84,8 @@ pub struct Detail {
     pub is_reimburse: bool,
     /// 不计入收支（原 isNotInclude）
     pub not_include: bool,
+    /// 不计入预算（v10；只影响预算“已花”，不影响余额与普通收支）
+    pub budget_exclude: bool,
     /// 已付款/已收款（`None` = 历史/内部写入，按已付处理；RP-31）
     pub paid: Option<bool>,
     /// 还款日（毫秒 UTC；`None` = 无；RP-31）
@@ -138,10 +140,12 @@ impl Detail {
     /// 预算“已花”贡献（ADR-0039 D5 + I1.3 源证据 `q.h`）。
     ///
     /// 源 `q.h`（`G(..., true)`）**计入 `not_include`**，同时排软删、未结算
-    /// pre、`bx_state != 0` 与 `is_reimburse`；按退款净额。只计支出。
+    /// pre、`bx_state != 0`、`is_reimburse` 与逐笔 `budget_exclude`；按退款净额。
+    /// 只计支出。
     /// 这与普通收支口径不同，不能复用 [`Self::counts_in_regular_stats`]。
     pub fn budget_spent_delta(&self) -> i64 {
         if self.deleted
+            || self.budget_exclude
             || self.is_reimburse
             || self.bx_state != 0
             || self.is_pre_pending()
@@ -215,6 +219,7 @@ impl<'a> DetailRepo<'a> {
             bx_state: row.get("bx_state")?,
             is_reimburse: row.get("is_reimburse")?,
             not_include: row.get("not_include")?,
+            budget_exclude: row.get("budget_exclude")?,
             paid: row.get("paid")?,
             due_date_ms: row.get("due_date_ms")?,
             is_pre: row.get("is_pre")?,
@@ -247,13 +252,13 @@ impl<'a> DetailRepo<'a> {
                  currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
                  account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
                  remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
-                 bx_state, is_reimburse, not_include, paid, due_date_ms, is_pre, installment,
-                 cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
+                 bx_state, is_reimburse, not_include, budget_exclude, paid, due_date_ms, is_pre,
+                 installment, cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
                  fee_included, combo_group_id, combo_name, split_parent_id, merged_into_id,
                  import_batch_id, link_id, checked, address, deleted, import_row_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
-                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44)",
+                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -279,6 +284,7 @@ impl<'a> DetailRepo<'a> {
                 d.bx_state,
                 d.is_reimburse,
                 d.not_include,
+                d.budget_exclude,
                 d.paid,
                 d.due_date_ms,
                 d.is_pre,
@@ -342,14 +348,14 @@ impl<'a> DetailRepo<'a> {
              target_account_id = ?12, target_amount_cents = ?13, loan_role = ?14,
              shop_id = ?15, shop_name = ?16, remark = ?17, img_json = ?18,
              member_amount_json = ?19, refund_account_id = ?20, refund_amount_cents = ?21,
-             bx_state = ?22, is_reimburse = ?23, not_include = ?24, paid = ?25,
-             due_date_ms = ?26, is_pre = ?27, installment = ?28, cycle_id = ?29,
-             borrow_date = ?30, last_update_ms = ?31, deleted = ?32,
-             preferential_cents = ?33, fee_cents = ?34, fee_included = ?35,
-             combo_group_id = ?36, combo_name = ?37, split_parent_id = ?38,
-             merged_into_id = ?39, import_batch_id = ?40, link_id = ?41,
-             checked = ?42, address = ?43
-             WHERE id = ?44",
+             bx_state = ?22, is_reimburse = ?23, not_include = ?24, budget_exclude = ?25,
+             paid = ?26, due_date_ms = ?27, is_pre = ?28, installment = ?29, cycle_id = ?30,
+             borrow_date = ?31, last_update_ms = ?32, deleted = ?33,
+             preferential_cents = ?34, fee_cents = ?35, fee_included = ?36,
+             combo_group_id = ?37, combo_name = ?38, split_parent_id = ?39,
+             merged_into_id = ?40, import_batch_id = ?41, link_id = ?42,
+             checked = ?43, address = ?44
+             WHERE id = ?45",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -375,6 +381,7 @@ impl<'a> DetailRepo<'a> {
                 d.bx_state,
                 d.is_reimburse,
                 d.not_include,
+                d.budget_exclude,
                 d.paid,
                 d.due_date_ms,
                 d.is_pre,
@@ -837,6 +844,41 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+    }
+
+    /// v10：`budget_exclude` 随行读写；改金额/回收站恢复都必须保留原值。
+    #[test]
+    fn budget_exclude_roundtrips_and_survives_restore_and_update() {
+        let conn = seeded_conn();
+        let repo = DetailRepo::new(&conn);
+        let id = repo
+            .insert(&Detail {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                time_ms: 1_000,
+                amount_cents: 500,
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                budget_exclude: true,
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(repo.get(id).unwrap().budget_exclude);
+        assert_eq!(repo.get(id).unwrap().budget_spent_delta(), 0);
+
+        // 回收站：软删再恢复，值不变。
+        repo.soft_delete(id).unwrap();
+        repo.restore(id).unwrap();
+        assert!(repo.get(id).unwrap().budget_exclude);
+
+        // 编辑其它字段（金额）后值不变。
+        let mut d = repo.get(id).unwrap();
+        d.amount_cents = 800;
+        repo.update(&d).unwrap();
+        let d = repo.get(id).unwrap();
+        assert_eq!(d.amount_cents, 800);
+        assert!(d.budget_exclude);
+        assert_eq!(d.budget_spent_delta(), 0);
     }
 
     #[test]

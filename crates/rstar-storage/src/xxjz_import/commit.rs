@@ -18,13 +18,14 @@ use crate::repo::book::{purge_in_tx, Book, BookRepo};
 use crate::repo::category::{Category, CategoryGroup, CategoryRepo};
 use crate::repo::config::ConfigRepo;
 use crate::repo::detail::{Detail, DetailRepo};
+use crate::repo::link::DetailLinkRepo;
 use crate::repo::member::{DetailMemberShare, MemberRepo};
 use crate::repo::tag::{Tag, TagRepo};
 use crate::repo::Account;
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
-    EntryRow, ImportPlan, MappedRow, MemberShare, PreflightError, ReimburseState, SheetKind,
-    TransferRow, WorkbookPlan, SELF_MEMBER,
+    BorrowRow, EntryRow, ImportPlan, MappedRow, MemberShare, PreflightError, ReimburseState,
+    SheetKind, TransferRow, WorkbookPlan, SELF_MEMBER,
 };
 use crate::xxjz_import::preflight::{inspect_workbook_with_options, PreflightOptions};
 use crate::StorageError;
@@ -459,9 +460,11 @@ fn commit_one_book(
     let (account_ids, accounts) = create_accounts(tx, book_id, plan)?;
     let member_ids = create_members(tx, book_id, plan)?;
     let tag_ids = create_tags(tx, book_id, plan)?;
+    let link_ids = ensure_links(tx, book_id, plan)?;
     let mut catalog = Catalog::default();
 
     let mut expected = Vec::with_capacity(plan.rows.len());
+    let mut expected_children = Vec::new();
     let mut placed: HashMap<String, String> = HashMap::new();
     let mut missing_images = 0usize;
 
@@ -472,6 +475,7 @@ fn commit_one_book(
             batch_id,
             account_ids: &account_ids,
             member_ids: &member_ids,
+            link_ids: &link_ids,
             catalog: &mut catalog,
             now_ms: options.now_ms,
         };
@@ -487,24 +491,33 @@ fn commit_one_book(
                 &mut missing_images,
             )?;
             match row {
-                MappedRow::Expense(entry) => {
+                MappedRow::Expense(entry)
+                | MappedRow::Income(entry)
+                | MappedRow::Payable(entry)
+                | MappedRow::Receivable(entry) => {
                     let shares = member_shares_or_none(entry);
                     let (id, detail) = ctx.insert_entry(sheet, entry, img_json, &shares)?;
                     expected.push(detail);
                     link_tags(tx, id, &entry.tags, &tag_ids)?;
                     set_member_shares(tx, id, &shares, &member_ids)?;
-                }
-                MappedRow::Income(entry) => {
-                    let shares = member_shares_or_none(entry);
-                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json, &shares)?;
-                    expected.push(detail);
-                    link_tags(tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(tx, id, &shares, &member_ids)?;
+                    // 预记（应付/应收）在结算前不进余额，也不生成退款子单。
+                    if entry.refund_cents > 0
+                        && !matches!(sheet, SheetKind::Payable | SheetKind::Receivable)
+                    {
+                        expected_children.push(ctx.insert_refund_child(id, sheet, entry)?);
+                    }
                 }
                 MappedRow::Transfer(entry) => {
                     let (id, detail) = ctx.insert_transfer(entry, img_json)?;
                     expected.push(detail);
                     link_tags(tx, id, &entry.tags, &tag_ids)?;
+                }
+                MappedRow::Borrow(entry) => {
+                    let (id, detail) = ctx.insert_borrow(entry, img_json)?;
+                    expected.push(detail);
+                    link_tags(tx, id, &entry.tags, &tag_ids)?;
+                    let shares = borrow_members(entry);
+                    set_member_shares(tx, id, &shares, &member_ids)?;
                 }
             }
         }
@@ -534,6 +547,7 @@ fn commit_one_book(
     }
     replay_balances(tx, Some(book_id))?;
     verify_rows(tx, book_id, batch_id, &expected)?;
+    verify_refund_children(tx, book_id, batch_id, &expected_children)?;
     verify_account_totals(tx, book_id, batch_id, &plan.rows)?;
     verify_totals(tx, book_id, batch_id, &plan.rows, amount_sum_cents)?;
 
@@ -688,6 +702,18 @@ fn create_accounts(
             if ids.contains_key(name) {
                 continue;
             }
+            // 复用同名空账本时，先按名称承接既有未删账户，避免种子「现金」等被重复创建。
+            if let Some(id) = existing_entity_id(
+                conn,
+                "SELECT id FROM accounts WHERE book_id = ?1 AND name = ?2 AND deleted = 0
+                 ORDER BY id LIMIT 1",
+                book_id,
+                name,
+            )? {
+                ids.insert(name.to_string(), id);
+                created.push(id);
+                continue;
+            }
             let account = Account {
                 book_id,
                 name: name.to_string(),
@@ -707,6 +733,20 @@ fn create_accounts(
     Ok((ids, created))
 }
 
+/// 按 `(book_id, name)` 查既有未删实体 id；用于复用同名空账本时不重复建种子实体。
+fn existing_entity_id(
+    conn: &Connection,
+    sql: &str,
+    book_id: i64,
+    name: &str,
+) -> Result<Option<i64>, CommitError> {
+    match conn.query_row(sql, rusqlite::params![book_id, name], |row| row.get(0)) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn create_members(
     conn: &Connection,
     book_id: i64,
@@ -714,16 +754,32 @@ fn create_members(
 ) -> Result<HashMap<String, i64>, CommitError> {
     let mut ids: HashMap<String, i64> = HashMap::new();
     for row in &plan.rows {
-        let members = match row {
-            MappedRow::Expense(entry) | MappedRow::Income(entry) => &entry.members,
+        let names: Vec<&str> = match row {
+            MappedRow::Expense(entry)
+            | MappedRow::Income(entry)
+            | MappedRow::Payable(entry)
+            | MappedRow::Receivable(entry) => {
+                entry.members.iter().map(|m| m.name.as_str()).collect()
+            }
+            MappedRow::Borrow(entry) => entry.member.iter().map(String::as_str).collect(),
             MappedRow::Transfer(_) => continue,
         };
-        for member in members {
-            let name = member.name.trim();
+        for name in names {
+            let name = name.trim();
             if name.is_empty() {
                 return Err(CommitError::Invalid("成员名为空".to_string()));
             }
             if ids.contains_key(name) {
+                continue;
+            }
+            if let Some(id) = existing_entity_id(
+                conn,
+                "SELECT id FROM members WHERE book_id = ?1 AND name = ?2 AND deleted = 0
+                 ORDER BY id LIMIT 1",
+                book_id,
+                name,
+            )? {
+                ids.insert(name.to_string(), id);
                 continue;
             }
             conn.execute(
@@ -751,6 +807,16 @@ fn create_tags(
             if ids.contains_key(name) {
                 continue;
             }
+            if let Some(id) = existing_entity_id(
+                conn,
+                "SELECT id FROM tags WHERE book_id = ?1 AND name = ?2 AND deleted = 0
+                 ORDER BY id LIMIT 1",
+                book_id,
+                name,
+            )? {
+                ids.insert(name.to_string(), id);
+                continue;
+            }
             let id = TagRepo::new(conn).insert(&Tag {
                 book_id,
                 name: name.to_string(),
@@ -759,6 +825,41 @@ fn create_tags(
             })?;
             ids.insert(name.to_string(), id);
         }
+    }
+    Ok(ids)
+}
+
+/// 按 (账本, 标记原文) 建命名关联组；同名标记共用一组，跨表也共用。
+fn ensure_links(
+    conn: &Connection,
+    book_id: i64,
+    plan: &ImportPlan,
+) -> Result<HashMap<String, i64>, CommitError> {
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    let repo = DetailLinkRepo::new(conn);
+    for row in &plan.rows {
+        let Some(name) = row.link_name().map(str::trim) else {
+            continue;
+        };
+        if name.is_empty() || ids.contains_key(name) {
+            continue;
+        }
+        let existing = match conn.query_row(
+            "SELECT id FROM detail_links
+             WHERE book_id = ?1 AND name = ?2 AND deleted = 0
+             ORDER BY id LIMIT 1",
+            rusqlite::params![book_id, name],
+            |row| row.get::<_, i64>(0),
+        ) {
+            Ok(id) => Some(id),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(error) => return Err(error.into()),
+        };
+        let id = match existing {
+            Some(id) => id,
+            None => repo.insert(book_id, name)?,
+        };
+        ids.insert(name.to_string(), id);
     }
     Ok(ids)
 }
@@ -789,19 +890,33 @@ impl Catalog {
         let group_id = match self.groups.get(&group_key) {
             Some(id) => *id,
             None => {
-                let sort: i64 = conn.query_row(
-                    "SELECT COALESCE(MAX(sort), 0) + 1 FROM type_groups
-                     WHERE book_id = ?1 AND detail_type = ?2",
-                    rusqlite::params![book_id, i64::from(detail_type)],
-                    |row| row.get(0),
-                )?;
-                let id = repo.insert_group(&CategoryGroup {
-                    book_id,
-                    detail_type,
-                    name: group_name.to_string(),
-                    sort,
-                    ..Default::default()
-                })?;
+                // 复用同名空账本时承接种子里已有的一级分类，避免重复分组。
+                let existing = conn.query_row(
+                    "SELECT id FROM type_groups
+                     WHERE book_id = ?1 AND detail_type = ?2 AND name = ?3 AND deleted = 0
+                     ORDER BY id LIMIT 1",
+                    rusqlite::params![book_id, i64::from(detail_type), group_name],
+                    |row| row.get::<_, i64>(0),
+                );
+                let id = match existing {
+                    Ok(id) => id,
+                    Err(rusqlite::Error::QueryReturnedNoRows) => {
+                        let sort: i64 = conn.query_row(
+                            "SELECT COALESCE(MAX(sort), 0) + 1 FROM type_groups
+                             WHERE book_id = ?1 AND detail_type = ?2",
+                            rusqlite::params![book_id, i64::from(detail_type)],
+                            |row| row.get(0),
+                        )?;
+                        repo.insert_group(&CategoryGroup {
+                            book_id,
+                            detail_type,
+                            name: group_name.to_string(),
+                            sort,
+                            ..Default::default()
+                        })?
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 self.groups.insert(group_key, id);
                 id
             }
@@ -814,19 +929,33 @@ impl Catalog {
         let category_id = match self.categories.get(&category_key) {
             Some(id) => *id,
             None => {
-                let sort: i64 = conn.query_row(
-                    "SELECT COALESCE(MAX(sort), 0) + 1 FROM categories WHERE group_id = ?1",
-                    [group_id],
-                    |row| row.get(0),
-                )?;
-                let id = repo.insert_category(&Category {
-                    book_id,
-                    detail_type,
-                    group_id,
-                    name: category_name.to_string(),
-                    sort,
-                    ..Default::default()
-                })?;
+                let existing = conn.query_row(
+                    "SELECT id FROM categories
+                     WHERE book_id = ?1 AND detail_type = ?2 AND group_id = ?3 AND name = ?4
+                       AND deleted = 0
+                     ORDER BY id LIMIT 1",
+                    rusqlite::params![book_id, i64::from(detail_type), group_id, category_name],
+                    |row| row.get::<_, i64>(0),
+                );
+                let id = match existing {
+                    Ok(id) => id,
+                    Err(rusqlite::Error::QueryReturnedNoRows) => {
+                        let sort: i64 = conn.query_row(
+                            "SELECT COALESCE(MAX(sort), 0) + 1 FROM categories WHERE group_id = ?1",
+                            [group_id],
+                            |row| row.get(0),
+                        )?;
+                        repo.insert_category(&Category {
+                            book_id,
+                            detail_type,
+                            group_id,
+                            name: category_name.to_string(),
+                            sort,
+                            ..Default::default()
+                        })?
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 self.categories.insert(category_key, id);
                 id
             }
@@ -847,11 +976,16 @@ struct NewDetail {
     refund_account_id: Option<i64>,
     refund_amount_cents: Option<i64>,
     not_include: bool,
+    budget_exclude: bool,
     shop_name: Option<String>,
     remark: Option<String>,
     img_json: Option<String>,
     member_amount_json: Option<String>,
     bx_state: i32,
+    loan_role: Option<String>,
+    is_pre: bool,
+    paid: Option<bool>,
+    link_id: Option<i64>,
 }
 
 struct ExpectedDetail {
@@ -867,8 +1001,13 @@ struct ExpectedDetail {
     refund_account_id: Option<i64>,
     refund_amount_cents: Option<i64>,
     not_include: bool,
+    budget_exclude: bool,
     bx_state: i32,
     is_reimburse: bool,
+    loan_role: Option<String>,
+    is_pre: bool,
+    paid: Option<bool>,
+    link_id: Option<i64>,
     import_batch_id: i64,
     import_row_key: String,
 }
@@ -879,6 +1018,7 @@ struct InsertCtx<'a> {
     batch_id: i64,
     account_ids: &'a HashMap<String, i64>,
     member_ids: &'a HashMap<String, i64>,
+    link_ids: &'a HashMap<String, i64>,
     catalog: &'a mut Catalog,
     now_ms: i64,
 }
@@ -891,9 +1031,11 @@ impl InsertCtx<'_> {
         img_json: Option<String>,
         members: &[MemberShare],
     ) -> Result<(i64, ExpectedDetail), CommitError> {
-        let expected_type = match sheet {
-            SheetKind::Expense => detail_type::EXPENSE,
-            SheetKind::Income => detail_type::INCOME,
+        let (expected_type, pending) = match sheet {
+            SheetKind::Expense => (detail_type::EXPENSE, false),
+            SheetKind::Income => (detail_type::INCOME, false),
+            SheetKind::Payable => (detail_type::EXPENSE, true),
+            SheetKind::Receivable => (detail_type::INCOME, true),
             _ => {
                 return Err(CommitError::Invalid(format!(
                     "{}行不能按收支写入",
@@ -945,13 +1087,144 @@ impl InsertCtx<'_> {
             refund_account_id,
             refund_amount_cents,
             not_include: entry.not_include,
+            budget_exclude: entry.budget_exclude,
             shop_name: entry.shop.clone(),
             remark: entry.remark.clone(),
             img_json,
             member_amount_json,
             bx_state,
+            loan_role: None,
+            is_pre: pending,
+            paid: pending.then_some(false),
+            link_id: self.link_id(entry.link_name.as_deref()),
         };
         self.insert_detail(sheet, entry.source_row, new)
+    }
+
+    /// 借贷行：`detail_type=3`、分类固定「借贷/借贷类别」，对象落成员，金额恒正。
+    fn insert_borrow(
+        &mut self,
+        entry: &BorrowRow,
+        img_json: Option<String>,
+    ) -> Result<(i64, ExpectedDetail), CommitError> {
+        let account = entry.account.trim();
+        let account_id = *self
+            .account_ids
+            .get(account)
+            .ok_or_else(|| CommitError::Invalid(format!("借贷账户「{account}」未创建")))?;
+        let (group_id, category_id) = self.catalog.ensure_category(
+            self.conn,
+            self.book_id,
+            detail_type::BORROW,
+            "借贷",
+            &entry.role_name,
+        )?;
+        let members = borrow_members(entry);
+        let member_amount_json = build_member_json(&members, self.member_ids)?;
+        let new = NewDetail {
+            detail_type: detail_type::BORROW,
+            time_ms: entry.time_ms,
+            amount_cents: entry.amount_cents,
+            group_id: Some(group_id),
+            category_id: Some(category_id),
+            account_id: Some(account_id),
+            target_account_id: None,
+            preferential_cents: 0,
+            refund_account_id: None,
+            refund_amount_cents: None,
+            not_include: false,
+            budget_exclude: false,
+            shop_name: None,
+            remark: entry.remark.clone(),
+            img_json,
+            member_amount_json,
+            bx_state: 0,
+            loan_role: Some(entry.loan_role.clone()),
+            is_pre: false,
+            paid: None,
+            link_id: self.link_id(entry.link_name.as_deref()),
+        };
+        self.insert_detail(SheetKind::Borrow, entry.source_row, new)
+    }
+
+    /// 收支退款系统子单：支出 `+退款`、收入 `-退款`，挂到父单 `cycle_id`。
+    fn insert_refund_child(
+        &self,
+        parent_id: i64,
+        parent_sheet: SheetKind,
+        entry: &EntryRow,
+    ) -> Result<ExpectedDetail, CommitError> {
+        let name = entry
+            .refund_account
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| {
+                CommitError::Invalid(format!(
+                    "第 {} 行有退款 {} 分但缺少退款账户",
+                    entry.source_row, entry.refund_cents
+                ))
+            })?;
+        let account_id = *self
+            .account_ids
+            .get(name)
+            .ok_or_else(|| CommitError::Invalid(format!("退款账户「{name}」未创建")))?;
+        let signed = match entry.detail_type {
+            detail_type::INCOME => -entry.refund_cents,
+            _ => entry.refund_cents,
+        };
+        let import_row_key = format!("{}:refund", self.row_key(parent_sheet, entry.source_row));
+        let detail = Detail {
+            book_id: self.book_id,
+            detail_type: detail_type::SYSTEM,
+            from_src: source::REFUND,
+            time_ms: entry.time_ms,
+            amount_cents: signed,
+            currency_id: 0,
+            currency_rate_x1000: 1000,
+            account_id: Some(account_id),
+            cycle_id: Some(parent_id),
+            last_update_ms: self.now_ms,
+            import_batch_id: Some(self.batch_id),
+            import_row_key: Some(import_row_key.clone()),
+            ..Default::default()
+        };
+        DetailRepo::new(self.conn).insert(&detail)?;
+        Ok(ExpectedDetail {
+            detail_type: detail.detail_type,
+            from_src: detail.from_src,
+            time_ms: detail.time_ms,
+            amount_cents: detail.amount_cents,
+            account_id: detail.account_id,
+            target_account_id: None,
+            category_id: None,
+            img_json: None,
+            preferential_cents: 0,
+            refund_account_id: None,
+            refund_amount_cents: None,
+            not_include: false,
+            budget_exclude: false,
+            bx_state: 0,
+            is_reimburse: false,
+            loan_role: None,
+            is_pre: false,
+            paid: None,
+            link_id: None,
+            import_batch_id: self.batch_id,
+            import_row_key,
+        })
+    }
+
+    fn link_id(&self, name: Option<&str>) -> Option<i64> {
+        let name = name?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        self.link_ids.get(name).copied()
+    }
+
+    fn row_key(&self, sheet: SheetKind, source_row: usize) -> String {
+        format!("xxjz:{}:{}:{source_row}", self.batch_id, sheet.name())
     }
 
     fn insert_transfer(
@@ -994,11 +1267,16 @@ impl InsertCtx<'_> {
             refund_account_id: None,
             refund_amount_cents: None,
             not_include: false,
+            budget_exclude: false,
             shop_name: None,
             remark: entry.remark.clone(),
             img_json,
             member_amount_json: None,
             bx_state: 0,
+            loan_role: None,
+            is_pre: false,
+            paid: None,
+            link_id: self.link_id(entry.link_name.as_deref()),
         };
         self.insert_detail(SheetKind::Transfer, entry.source_row, new)
     }
@@ -1009,7 +1287,7 @@ impl InsertCtx<'_> {
         source_row: usize,
         new: NewDetail,
     ) -> Result<(i64, ExpectedDetail), CommitError> {
-        let import_row_key = format!("xxjz:{}:{}:{source_row}", self.batch_id, sheet.name());
+        let import_row_key = self.row_key(sheet, source_row);
         let detail = Detail {
             book_id: self.book_id,
             detail_type: new.detail_type,
@@ -1025,6 +1303,7 @@ impl InsertCtx<'_> {
             refund_account_id: new.refund_account_id,
             refund_amount_cents: new.refund_amount_cents,
             not_include: new.not_include,
+            budget_exclude: new.budget_exclude,
             shop_name: new.shop_name,
             remark: new.remark,
             img_json: new.img_json.clone(),
@@ -1032,8 +1311,10 @@ impl InsertCtx<'_> {
             preferential_cents: new.preferential_cents,
             bx_state: new.bx_state,
             is_reimburse: new.bx_state != 0,
-            is_pre: false,
-            paid: None,
+            loan_role: new.loan_role,
+            is_pre: new.is_pre,
+            paid: new.paid,
+            link_id: new.link_id,
             last_update_ms: self.now_ms,
             import_batch_id: Some(self.batch_id),
             import_row_key: Some(import_row_key.clone()),
@@ -1053,8 +1334,13 @@ impl InsertCtx<'_> {
             refund_account_id: detail.refund_account_id,
             refund_amount_cents: detail.refund_amount_cents,
             not_include: detail.not_include,
+            budget_exclude: detail.budget_exclude,
             bx_state: detail.bx_state,
             is_reimburse: detail.is_reimburse,
+            loan_role: detail.loan_role,
+            is_pre: detail.is_pre,
+            paid: detail.paid,
+            link_id: detail.link_id,
             import_batch_id: self.batch_id,
             import_row_key,
         };
@@ -1081,6 +1367,22 @@ fn member_shares_or_none(entry: &EntryRow) -> Vec<MemberShare> {
     } else {
         Vec::new()
     }
+}
+
+/// 借贷对象落成员：全额一条份额；空对象按无成员导入。
+fn borrow_members(entry: &BorrowRow) -> Vec<MemberShare> {
+    entry
+        .member
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            vec![MemberShare {
+                name: name.to_string(),
+                amount_cents: entry.amount_cents,
+            }]
+        })
+        .unwrap_or_default()
 }
 
 fn build_member_json(
@@ -1163,9 +1465,14 @@ fn link_tags(
 
 fn row_account_names(row: &MappedRow) -> Vec<&str> {
     match row {
-        MappedRow::Expense(entry) | MappedRow::Income(entry) => {
+        MappedRow::Expense(entry)
+        | MappedRow::Income(entry)
+        | MappedRow::Payable(entry)
+        | MappedRow::Receivable(entry) => {
             let mut names = vec![entry.account.as_str()];
-            if entry.refund_cents > 0 {
+            // 预记行不生成退款子单，退款账户不必提前创建。
+            let refundable = !matches!(row, MappedRow::Payable(_) | MappedRow::Receivable(_));
+            if refundable && entry.refund_cents > 0 {
                 if let Some(name) = entry.refund_account.as_deref().map(str::trim) {
                     if !name.is_empty() && name != entry.account.trim() {
                         names.push(name);
@@ -1177,13 +1484,18 @@ fn row_account_names(row: &MappedRow) -> Vec<&str> {
         MappedRow::Transfer(entry) => {
             vec![entry.from_account.as_str(), entry.to_account.as_str()]
         }
+        MappedRow::Borrow(entry) => vec![entry.account.as_str()],
     }
 }
 
 fn row_tags(row: &MappedRow) -> &[String] {
     match row {
-        MappedRow::Expense(entry) | MappedRow::Income(entry) => &entry.tags,
+        MappedRow::Expense(entry)
+        | MappedRow::Income(entry)
+        | MappedRow::Payable(entry)
+        | MappedRow::Receivable(entry) => &entry.tags,
         MappedRow::Transfer(entry) => &entry.tags,
+        MappedRow::Borrow(entry) => &entry.tags,
     }
 }
 
@@ -1197,62 +1509,85 @@ fn sum_rows(rows: &[MappedRow]) -> Result<i64, CommitError> {
     Ok(sum)
 }
 
+const EXPECTED_COLUMNS: &str =
+    "detail_type, from_src, time_ms, amount_cents, account_id, target_account_id,
+     category_id, img_json, preferential_cents, refund_account_id,
+     refund_amount_cents, not_include, budget_exclude, bx_state, is_reimburse,
+     loan_role, is_pre, paid, link_id, import_batch_id, import_row_key";
+
+fn read_expected(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExpectedDetail> {
+    Ok(ExpectedDetail {
+        detail_type: row.get(0)?,
+        from_src: row.get(1)?,
+        time_ms: row.get(2)?,
+        amount_cents: row.get(3)?,
+        account_id: row.get(4)?,
+        target_account_id: row.get(5)?,
+        category_id: row.get(6)?,
+        img_json: row.get(7)?,
+        preferential_cents: row.get(8)?,
+        refund_account_id: row.get(9)?,
+        refund_amount_cents: row.get(10)?,
+        not_include: row.get(11)?,
+        budget_exclude: row.get(12)?,
+        bx_state: row.get(13)?,
+        is_reimburse: row.get(14)?,
+        loan_role: row.get(15)?,
+        is_pre: row.get(16)?,
+        paid: row.get(17)?,
+        link_id: row.get(18)?,
+        import_batch_id: row.get(19)?,
+        import_row_key: row.get(20)?,
+    })
+}
+
+fn same_detail(got: &ExpectedDetail, want: &ExpectedDetail) -> bool {
+    got.detail_type == want.detail_type
+        && got.from_src == want.from_src
+        && got.time_ms == want.time_ms
+        && got.amount_cents == want.amount_cents
+        && got.account_id == want.account_id
+        && got.target_account_id == want.target_account_id
+        && got.category_id == want.category_id
+        && got.img_json == want.img_json
+        && got.preferential_cents == want.preferential_cents
+        && got.refund_account_id == want.refund_account_id
+        && got.refund_amount_cents == want.refund_amount_cents
+        && got.not_include == want.not_include
+        && got.budget_exclude == want.budget_exclude
+        && got.bx_state == want.bx_state
+        && got.is_reimburse == want.is_reimburse
+        && got.loan_role == want.loan_role
+        && got.is_pre == want.is_pre
+        && got.paid == want.paid
+        && got.link_id == want.link_id
+        && got.import_batch_id == want.import_batch_id
+        && got.import_row_key == want.import_row_key
+}
+
+/// 源行逐行对账：退款子单（`:refund`）不参与，单独走 [`verify_refund_children`]。
 fn verify_rows(
     conn: &Connection,
     book_id: i64,
     batch_id: i64,
     expected: &[ExpectedDetail],
 ) -> Result<(), CommitError> {
-    let mut stmt = conn.prepare(
-        "SELECT detail_type, from_src, time_ms, amount_cents, account_id, target_account_id,
-                category_id, img_json, preferential_cents, refund_account_id,
-                refund_amount_cents, not_include, bx_state, is_reimburse,
-                import_batch_id, import_row_key
+    let sql = format!(
+        "SELECT {EXPECTED_COLUMNS}
          FROM details
          WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0
-         ORDER BY id",
-    )?;
+           AND (import_row_key IS NULL OR import_row_key NOT LIKE '%:refund')
+         ORDER BY id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params![book_id, batch_id])?;
     let mut index = 0usize;
     while let Some(row) = rows.next()? {
         let want = expected
             .get(index)
             .ok_or_else(|| CommitError::Invalid("逐行对账：库内明细多于源行".to_string()))?;
-        let got = ExpectedDetail {
-            detail_type: row.get(0)?,
-            from_src: row.get(1)?,
-            time_ms: row.get(2)?,
-            amount_cents: row.get(3)?,
-            account_id: row.get(4)?,
-            target_account_id: row.get(5)?,
-            category_id: row.get(6)?,
-            img_json: row.get(7)?,
-            preferential_cents: row.get(8)?,
-            refund_account_id: row.get(9)?,
-            refund_amount_cents: row.get(10)?,
-            not_include: row.get(11)?,
-            bx_state: row.get(12)?,
-            is_reimburse: row.get(13)?,
-            import_batch_id: row.get(14)?,
-            import_row_key: row.get(15)?,
-        };
-        if got.detail_type != want.detail_type
-            || got.from_src != want.from_src
-            || got.time_ms != want.time_ms
-            || got.amount_cents != want.amount_cents
-            || got.account_id != want.account_id
-            || got.target_account_id != want.target_account_id
-            || got.category_id != want.category_id
-            || got.img_json != want.img_json
-            || got.preferential_cents != want.preferential_cents
-            || got.refund_account_id != want.refund_account_id
-            || got.refund_amount_cents != want.refund_amount_cents
-            || got.not_include != want.not_include
-            || got.bx_state != want.bx_state
-            || got.is_reimburse != want.is_reimburse
-            || got.import_batch_id != want.import_batch_id
-            || got.import_row_key != want.import_row_key
-        {
+        let got = read_expected(row)?;
+        if !same_detail(&got, want) {
             return Err(CommitError::Invalid(format!(
                 "逐行对账失败：第 {index} 条明细与源行不一致"
             )));
@@ -1262,6 +1597,50 @@ fn verify_rows(
     if index != expected.len() {
         return Err(CommitError::Invalid(format!(
             "逐行对账失败：库内 {} 条，源 {} 条",
+            index,
+            expected.len()
+        )));
+    }
+    Ok(())
+}
+
+/// 退款子单逐行对账：按 `from_src=5 AND detail_type=4` 单独读回比对。
+fn verify_refund_children(
+    conn: &Connection,
+    book_id: i64,
+    batch_id: i64,
+    expected: &[ExpectedDetail],
+) -> Result<(), CommitError> {
+    let sql = format!(
+        "SELECT {EXPECTED_COLUMNS}
+         FROM details
+         WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0
+           AND from_src = ?3 AND detail_type = ?4
+         ORDER BY id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params![
+        book_id,
+        batch_id,
+        source::REFUND,
+        detail_type::SYSTEM
+    ])?;
+    let mut index = 0usize;
+    while let Some(row) = rows.next()? {
+        let want = expected
+            .get(index)
+            .ok_or_else(|| CommitError::Invalid("退款子单对账：库内子单多于源退款".to_string()))?;
+        let got = read_expected(row)?;
+        if !same_detail(&got, want) {
+            return Err(CommitError::Invalid(format!(
+                "退款子单对账失败：第 {index} 条子单与源退款不一致"
+            )));
+        }
+        index += 1;
+    }
+    if index != expected.len() {
+        return Err(CommitError::Invalid(format!(
+            "退款子单对账失败：库内 {} 条，源 {} 条",
             index,
             expected.len()
         )));
@@ -1280,10 +1659,29 @@ fn verify_account_totals(
         match row {
             MappedRow::Expense(entry) | MappedRow::Income(entry) => {
                 add_total(&mut expected, entry.account.trim(), entry.amount_cents)?;
+                // 退款子单走退款账户，支出 +退款、收入 −退款。
+                if entry.refund_cents > 0 {
+                    if let Some(name) = entry.refund_account.as_deref().map(str::trim) {
+                        if !name.is_empty() {
+                            let signed = if entry.detail_type == detail_type::INCOME {
+                                -entry.refund_cents
+                            } else {
+                                entry.refund_cents
+                            };
+                            add_total(&mut expected, name, signed)?;
+                        }
+                    }
+                }
+            }
+            MappedRow::Payable(entry) | MappedRow::Receivable(entry) => {
+                add_total(&mut expected, entry.account.trim(), entry.amount_cents)?;
             }
             MappedRow::Transfer(entry) => {
                 add_total(&mut expected, entry.from_account.trim(), entry.amount_cents)?;
                 add_total(&mut expected, entry.to_account.trim(), entry.amount_cents)?;
+            }
+            MappedRow::Borrow(entry) => {
+                add_total(&mut expected, entry.account.trim(), entry.amount_cents)?;
             }
         }
     }
@@ -1311,9 +1709,12 @@ fn verify_account_totals(
             let account: Option<i64> = row.get(2)?;
             let target: Option<i64> = row.get(3)?;
             match kind {
-                detail_type::EXPENSE | detail_type::INCOME => {
+                detail_type::EXPENSE
+                | detail_type::INCOME
+                | detail_type::BORROW
+                | detail_type::SYSTEM => {
                     let account = account.ok_or_else(|| {
-                        CommitError::Invalid("逐账户对账：收支明细缺少账户".to_string())
+                        CommitError::Invalid("逐账户对账：明细缺少账户".to_string())
                     })?;
                     add_total_by_id(&mut actual, &names, account, amount)?;
                 }
@@ -1396,13 +1797,48 @@ fn verify_totals(
     let (actual_count, actual_sum): (i64, i64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0)
          FROM details
-         WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0",
+         WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0
+           AND (import_row_key IS NULL OR import_row_key NOT LIKE '%:refund')",
         rusqlite::params![book_id, batch_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if actual_count != expected_count || actual_sum != expected_sum {
         return Err(CommitError::Invalid(format!(
-            "合计对账失败：源 {expected_count} 条/{expected_sum} 分，库内 {actual_count} 条/{actual_sum} 分"
+            "源行合计对账失败：源 {expected_count} 条/{expected_sum} 分，库内 {actual_count} 条/{actual_sum} 分"
+        )));
+    }
+
+    // 退款子单单独对账：条数与带符号合计都必须与源行退款一致。
+    let mut child_count = 0i64;
+    let mut child_sum = 0i64;
+    for row in rows {
+        let entry = match row {
+            MappedRow::Expense(entry) | MappedRow::Income(entry) => entry,
+            _ => continue,
+        };
+        if entry.refund_cents > 0 {
+            child_count += 1;
+            let signed = if entry.detail_type == detail_type::INCOME {
+                -entry.refund_cents
+            } else {
+                entry.refund_cents
+            };
+            child_sum = child_sum
+                .checked_add(signed)
+                .ok_or_else(|| CommitError::Invalid("退款子单合计溢出".to_string()))?;
+        }
+    }
+    let (actual_children, actual_child_sum): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0)
+         FROM details
+         WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0
+           AND from_src = ?3 AND detail_type = ?4",
+        rusqlite::params![book_id, batch_id, source::REFUND, detail_type::SYSTEM],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if actual_children != child_count || actual_child_sum != child_sum {
+        return Err(CommitError::Invalid(format!(
+            "退款子单对账失败：源 {child_count} 条/{child_sum} 分，库内 {actual_children} 条/{actual_child_sum} 分"
         )));
     }
     Ok(())
@@ -1796,6 +2232,7 @@ mod tests {
             refund_cents: 0,
             refund_account: None,
             not_include: false,
+            budget_exclude: false,
             shop: None,
             remark: Some("合成备注".to_string()),
             tags: vec!["测试标签".to_string()],
@@ -1805,6 +2242,7 @@ mod tests {
             }],
             reimbursement: ReimburseState::None,
             images: Vec::new(),
+            link_name: None,
         }
     }
 
@@ -2440,6 +2878,361 @@ mod tests {
             ),
             0
         );
+    }
+
+    fn borrow_entry(book: &str, role: &str, account: &str, amount: i64, row: usize) -> BorrowRow {
+        BorrowRow {
+            source_row: row,
+            book: book.to_string(),
+            time_ms: 1_767_225_600_000 + i64::try_from(row).unwrap(),
+            amount_cents: amount,
+            role_name: role.to_string(),
+            loan_role: match role {
+                "借入" => "borrow_in",
+                "借出" => "lend_out",
+                "收款" => "collect",
+                "还款" => "repay",
+                _ => "borrow_in",
+            }
+            .to_string(),
+            account: account.to_string(),
+            currency: "人民币".to_string(),
+            member: Some("朋友".to_string()),
+            remark: None,
+            tags: Vec::new(),
+            images: Vec::new(),
+            link_name: None,
+        }
+    }
+
+    #[test]
+    fn borrow_four_roles_signed_balance_and_no_target_leg() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("borrow-roles");
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "借贷账本",
+                vec![
+                    MappedRow::Borrow(borrow_entry("借贷账本", "借入", "现金", 100, 2)),
+                    MappedRow::Borrow(borrow_entry("借贷账本", "借出", "现金", 40, 3)),
+                    MappedRow::Borrow(borrow_entry("借贷账本", "收款", "现金", 30, 4)),
+                    MappedRow::Borrow(borrow_entry("借贷账本", "还款", "现金", 20, 5)),
+                ],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        // 借入 +100、借出 −40、收款 +30、还款 −20 = +70。
+        let account = AccountRepo::new(&conn)
+            .list_by_book(report.book_id)
+            .unwrap()
+            .into_iter()
+            .find(|account| account.name == "现金")
+            .unwrap();
+        assert_eq!(account.opening_balance_cents, 0);
+        assert_eq!(account.balance_cents, 70);
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT loan_role, amount_cents, target_account_id, is_pre, paid
+                 FROM details WHERE import_batch_id = ?1 AND detail_type = 3 ORDER BY id",
+            )
+            .unwrap();
+        type RoleRow = (String, i64, Option<i64>, bool, Option<bool>);
+        let rows: Vec<RoleRow> = stmt
+            .query_map([report.batch_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(
+            rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            vec!["borrow_in", "lend_out", "collect", "repay"]
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.1).collect::<Vec<_>>(),
+            vec![100, 40, 30, 20],
+            "借贷金额一律存正数"
+        );
+        for (_, amount, target, is_pre, paid) in &rows {
+            assert!(*amount > 0, "借贷金额一律存正数");
+            assert_eq!(*target, None, "借贷对象不得落对方账户");
+            assert!(!is_pre);
+            assert_eq!(*paid, None, "借贷不置预记 paid");
+        }
+        // 对象落成员：4 条借贷都分摊给「朋友」。
+        let shares: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM detail_members dm
+                 JOIN details d ON d.id = dm.detail_id
+                 WHERE d.import_batch_id = ?1",
+                [report.batch_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(shares, 4);
+        let member_names: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT m.name FROM members m
+                     JOIN detail_members dm ON dm.member_id = m.id
+                     JOIN details d ON d.id = dm.detail_id
+                     WHERE d.import_batch_id = ?1",
+                )
+                .unwrap();
+            stmt.query_map([report.batch_id], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(member_names, vec!["朋友".to_string()]);
+    }
+
+    #[test]
+    fn pending_payable_and_receivable_are_excluded_until_paid() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("pending");
+        let mut payable = entry("预记账本", "现金", 500, 2);
+        payable.detail_type = detail_type::EXPENSE;
+        let mut receivable = entry("预记账本", "银行卡", 800, 3);
+        receivable.detail_type = detail_type::INCOME;
+        receivable.members.clear();
+        receivable.account = "银行卡".to_string();
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "预记账本",
+                vec![
+                    MappedRow::Payable(payable),
+                    MappedRow::Receivable(receivable),
+                ],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        let (pre_count, pre_sum): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details
+                 WHERE import_batch_id = ?1 AND is_pre = 1 AND paid = 0",
+                [report.batch_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((pre_count, pre_sum), (2, 1_300));
+        let balances: Vec<i64> = AccountRepo::new(&conn)
+            .list_by_book(report.book_id)
+            .unwrap()
+            .into_iter()
+            .map(|account| account.balance_cents)
+            .collect();
+        assert!(
+            balances.iter().all(|balance| *balance == 0),
+            "未结算预记不得进入余额: {balances:?}"
+        );
+
+        // 确认应收：paid=1 后余额 +800，且 not_include 仍按源数据排除普通收支。
+        conn.execute(
+            "UPDATE details SET is_pre = 0, paid = 1 WHERE import_batch_id = ?1 AND detail_type = 1",
+            [report.batch_id],
+        )
+        .unwrap();
+        let repo = AccountRepo::new(&conn);
+        for account in repo.list_by_book(report.book_id).unwrap() {
+            repo.recalc_balance(account.id).unwrap();
+        }
+        replay_balances(&conn, Some(report.book_id)).unwrap();
+        let bank = repo
+            .list_by_book(report.book_id)
+            .unwrap()
+            .into_iter()
+            .find(|account| account.name == "银行卡")
+            .unwrap();
+        assert_eq!(bank.balance_cents, 800);
+    }
+
+    #[test]
+    fn refund_rows_create_signed_system_children() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("refund-child");
+        let mut expense = entry("退款账本", "现金", 1_000, 2);
+        expense.refund_cents = 300;
+        expense.refund_account = Some("银行卡".to_string());
+        let mut income = entry("退款账本", "现金", 500, 3);
+        income.detail_type = detail_type::INCOME;
+        income.members.clear();
+        income.refund_cents = 100;
+        income.refund_account = Some("银行卡".to_string());
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "退款账本",
+                vec![MappedRow::Expense(expense), MappedRow::Income(income)],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        let children: Vec<(i64, i32, Option<i64>, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT amount_cents, detail_type, cycle_id, import_row_key
+                     FROM details WHERE import_batch_id = ?1 AND from_src = 5 ORDER BY id",
+                )
+                .unwrap();
+            stmt.query_map([report.batch_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+        };
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].0, 300, "支出退款子单为 +退款");
+        assert_eq!(children[1].0, -100, "收入退款子单为 −退款");
+        assert!(children.iter().all(|child| child.1 == detail_type::SYSTEM));
+        assert!(children.iter().all(|child| child.2.is_some()));
+        assert!(children.iter().all(|child| child.3.ends_with(":refund")));
+        // 父单保留退款金额；余额 = 父单腿 + 子单腿。
+        let bank = AccountRepo::new(&conn)
+            .list_by_book(report.book_id)
+            .unwrap()
+            .into_iter()
+            .find(|account| account.name == "银行卡")
+            .unwrap();
+        assert_eq!(bank.balance_cents, 300 - 100);
+        let cash = AccountRepo::new(&conn)
+            .list_by_book(report.book_id)
+            .unwrap()
+            .into_iter()
+            .find(|account| account.name == "现金")
+            .unwrap();
+        assert_eq!(cash.balance_cents, -1_000 + 500);
+    }
+
+    #[test]
+    fn same_link_marker_across_sheets_shares_one_detail_link() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("links");
+        let mut expense = entry("关联账本", "现金", 100, 2);
+        expense.link_name = Some("出差".to_string());
+        let mut income = entry("关联账本", "现金", 200, 3);
+        income.detail_type = detail_type::INCOME;
+        income.link_name = Some("出差".to_string());
+        let report = commit_plan(
+            &conn,
+            &plan(
+                "关联账本",
+                vec![MappedRow::Expense(expense), MappedRow::Income(income)],
+            ),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        let links: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM detail_links WHERE book_id = ?1 AND deleted = 0",
+                [report.book_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(links, 1, "同名标记跨表共用一组");
+        let linked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE import_batch_id = ?1 AND link_id IS NOT NULL",
+                [report.batch_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked, 2);
+    }
+
+    #[test]
+    fn reused_seed_book_reuses_named_accounts_members_and_categories() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("reuse-seed");
+        let mut row = entry("日常账本", "现金", 846, 2);
+        row.group = "餐饮".to_string();
+        row.category = "午餐".to_string();
+        row.members = vec![MemberShare {
+            name: "自己".to_string(),
+            amount_cents: 846,
+        }];
+        let report = commit_plan(
+            &conn,
+            &plan("日常账本", vec![MappedRow::Expense(row)]),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        assert_eq!(report.book_id, crate::seed::DEFAULT_BOOK_ID);
+        let cash: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM accounts WHERE book_id = ?1 AND name = '现金' AND deleted = 0",
+                [report.book_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cash, 1, "种子账户「现金」必须复用，不能重复创建");
+        let self_member: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM members WHERE book_id = ?1 AND name = '自己' AND deleted = 0",
+                [report.book_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(self_member, 1, "种子成员「自己」必须复用");
+        let dining_groups: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM type_groups
+                 WHERE book_id = ?1 AND detail_type = 0 AND name = '餐饮' AND deleted = 0",
+                [report.book_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(dining_groups, 1, "种子一级分类「餐饮」必须复用");
+        let lunch: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM categories
+                 WHERE book_id = ?1 AND detail_type = 0 AND name = '午餐' AND deleted = 0",
+                [report.book_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(lunch, 1, "种子二级分类「午餐」必须复用");
+    }
+
+    #[test]
+    fn budget_exclude_is_written_and_verified() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("budget-exclude");
+        let mut row = entry("预算账本", "现金", 100, 2);
+        row.budget_exclude = true;
+        let report = commit_plan(
+            &conn,
+            &plan("预算账本", vec![MappedRow::Expense(row)]),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        let value: bool = conn
+            .query_row(
+                "SELECT budget_exclude FROM details WHERE import_batch_id = ?1",
+                [report.batch_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(value);
     }
 
     #[test]

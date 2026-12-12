@@ -2146,7 +2146,7 @@ mod tests {
     /// 合成六表 BIFF8：含 MERGEDCELLS、DEFINEDNAME、带样式的空表、借贷 2 行、
     /// 无图片 ZIP。断言预检仍能通过并给出正确计数。
     #[test]
-    fn tolerant_preflight_skips_harmless_records_and_unsupported_sheets() {
+    fn tolerant_preflight_skips_harmless_records_and_imports_known_sheets() {
         let expense_header = [
             "账本",
             "支出日期",
@@ -2216,7 +2216,8 @@ mod tests {
         let borrow = sheet_stream(&borrow_records);
 
         // 只有表头 + 带样式的空白单元格：不应被计为数据行。
-        let mut payable_records = mixed_row(0, &header_cells(&income_header));
+        // 应付款与支出口径同表头，应收款与收入口径同表头。
+        let mut payable_records = mixed_row(0, &header_cells(&expense_header));
         payable_records.push(blank(1, 0));
         let payable = sheet_stream(&payable_records);
         let receivable = sheet_stream(&mixed_row(0, &header_cells(&income_header)));
@@ -2254,18 +2255,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.book_name, "测试账本");
-        assert_eq!(plan.rows.len(), 1);
+        // 支出 1 + 借贷 2；六表已知表全部导入，不再跳过借贷。
+        assert_eq!(plan.rows.len(), 3);
         assert_eq!(plan.summary.expense_count, 1);
         assert_eq!(plan.summary.expense_total_cents, 846);
+        assert_eq!(plan.summary.borrow_count, 2);
+        assert_eq!(plan.summary.borrow_in_total_cents, 20_000);
         assert_eq!(plan.summary.images.refs, 1);
         assert_eq!(plan.summary.images.entries, 0);
         assert_eq!(plan.summary.images.missing, 1);
-        assert_eq!(plan.skipped_sheets.len(), 1);
-        assert_eq!(plan.skipped_sheets[0].name, "借贷");
-        assert_eq!(plan.skipped_sheets[0].data_rows, 2);
-        assert!(plan
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("跳过 借贷 2 行")));
+        assert!(
+            plan.skipped_sheets.is_empty(),
+            "跳过表: {:?}",
+            plan.skipped_sheets
+        );
     }
 }

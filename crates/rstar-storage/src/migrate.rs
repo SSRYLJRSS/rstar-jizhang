@@ -10,7 +10,7 @@ use crate::seed;
 use crate::StorageError;
 
 /// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 9;
+pub const SCHEMA_VERSION: i32 = 10;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -205,6 +205,10 @@ fn migrations() -> Vec<String> {
              WHERE import_row_key IS NOT NULL AND deleted = 0;"
             .to_string(),
         v9,
+        // v10（小星六表全量导入）：逐笔预算排除。只加列、不回填、不改历史行；
+        // 0 = 计入预算。与 `not_include` 语义分开：后者同时排除普通收支。
+        "ALTER TABLE details ADD COLUMN budget_exclude INTEGER NOT NULL DEFAULT 0;"
+            .to_string(),
     ]
 }
 
@@ -338,10 +342,10 @@ mod tests {
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         // 历史断言：本用例写于 SCHEMA_VERSION == 3 时代，用于锁定 v1→v2 的期初
-        // 回填；现在链尾是 v9（v9 会按当前口径重设期初，本用例无 not_include/pre，
+        // 回填；现在链尾是 v10（v9 会按当前口径重设期初，本用例无 not_include/pre，
         // 结果仍为 50000）。这里用 v3 列仍存在保留“至少升到 v3”的含义，再用当前
         // 版本断言锁定链尾。
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 10);
         let v3_cols: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('details')
@@ -1120,6 +1124,61 @@ mod tests {
         let repo = crate::repo::AccountRepo::new(&conn);
         assert_eq!(repo.recalc_balance(1).unwrap(), 7_777);
         assert_eq!(repo.recalc_balance(1).unwrap(), 7_777);
+    }
+
+    /// v9 → v10：只加 `details.budget_exclude`，历史行默认 0、金额与标记不变。
+    #[test]
+    fn v9_to_v10_adds_budget_exclude_without_backfill() {
+        let conn = Connection::open_in_memory().unwrap();
+        let migrations = migrations();
+        for sql in &migrations[..9] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+             INSERT INTO books(id, name) VALUES (1, 'b');
+             INSERT INTO accounts(id, book_id, name) VALUES (1, 1, 'a');
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id,
+                                 not_include, is_pre, paid)
+                 VALUES (1, 0, 1000, 500, 1, 1, 1, 0);",
+        )
+        .unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 9);
+
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
+        let (amount, not_include, budget_exclude, is_pre): (i64, bool, bool, bool) = conn
+            .query_row(
+                "SELECT amount_cents, not_include, budget_exclude, is_pre FROM details WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (amount, not_include, budget_exclude, is_pre),
+            (500, true, false, true),
+            "历史行保留，新列默认 0"
+        );
+        let mut fk = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    /// 新库直建：跨全部迁移后 `budget_exclude` 列可用且默认 0。
+    #[test]
+    fn fresh_db_has_budget_exclude_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('details')
+                 WHERE name = 'budget_exclude' AND type = 'INTEGER' AND \"notnull\" = 1
+                   AND dflt_value = '0'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     /// ADR-0061：`paid=NULL` 的预记按已付计入余额与月报；`paid=0` 才是未结算。

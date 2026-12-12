@@ -20,8 +20,9 @@ pub use commit::{
     SOURCE_XLS,
 };
 pub use model::{
-    AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
-    PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow, WorkbookPlan,
+    AccountTotal, BorrowRow, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow,
+    MemberShare, PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow,
+    WorkbookPlan,
 };
 pub use preflight::{
     build_plan, build_plan_with_options, build_workbook_plan_with_options,

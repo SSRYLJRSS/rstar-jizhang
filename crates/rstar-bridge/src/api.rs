@@ -10043,7 +10043,7 @@ pub fn inspect_xxjz_sheet_import(
             .warnings
             .first()
             .map(String::as_str)
-            .unwrap_or("没有可导入的支出/收入/转账行");
+            .unwrap_or("没有可导入的明细行");
         return Err(BridgeError {
             message: format!("没有可导入的数据：{detail}"),
         });
@@ -10231,6 +10231,12 @@ pub fn commit_xxjz_sheet_import(
         ));
     } else if report.same_name_existing {
         warnings.push(format!("已复用同名空账本「{}」", report.book_name));
+    }
+    // 报销口径未映射的整表提示在预检已生成；结果页同样要明确“金额已导入”。
+    for warning in &state.workbook.warnings {
+        if warning.contains("报销口径未映射") {
+            warnings.push(warning.clone());
+        }
     }
     Ok(XxjzSheetCommitDto {
         book_id: report.book_id,
@@ -12859,7 +12865,7 @@ mod tests {
         .unwrap();
         // 模拟旧 DB 行携带的额外标记（编辑不得清空；不动 not_include——它参与余额 SQL）
         conn.execute(
-            "UPDATE details SET from_src = 2, bx_state = 1 WHERE id = ?1",
+            "UPDATE details SET from_src = 2, bx_state = 1, budget_exclude = 1 WHERE id = ?1",
             [id],
         )
         .unwrap();
@@ -12892,6 +12898,7 @@ mod tests {
         assert_eq!(d.from_src, source::AUTO);
         assert_eq!(d.bx_state, 1);
         assert!(!d.not_include);
+        assert!(d.budget_exclude, "编辑其它字段不得清空逐笔预算排除");
         assert_eq!(d.amount_cents, 2_000);
         assert_eq!(d.remark.as_deref(), Some("新备注"));
         assert_eq!(d.currency_id, RMB_ID); // 编辑统一基准币直记
@@ -12933,6 +12940,33 @@ mod tests {
             DetailRepo::new(&conn).get(loan).unwrap().detail_type,
             detail_type::BORROW
         );
+    }
+
+    #[test]
+    fn copy_detail_preserves_budget_exclude() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            1_000,
+            gid,
+            cid,
+            acc,
+            now,
+            "原备注".into(),
+            RMB_ID,
+            1000,
+        )
+        .unwrap();
+        conn.execute("UPDATE details SET budget_exclude = 1 WHERE id = ?1", [id])
+            .unwrap();
+        let copies = copy_details_on(&conn, &[id], now + 1).unwrap();
+        assert_eq!(copies.len(), 1);
+        let copied = DetailRepo::new(&conn).get(copies[0]).unwrap();
+        assert!(copied.budget_exclude, "复制必须带走逐笔预算排除");
     }
 
     #[test]
