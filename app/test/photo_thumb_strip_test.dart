@@ -1,5 +1,6 @@
 // 缩略条：张数、+N、零高度、批量态、320dp、占位/破图与换代重建。
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
@@ -67,9 +68,38 @@ DetailDto _detail({int photoCount = 0, String imgJson = ''}) => DetailDto(
 void _prewarm(String genDir, {String name = 'gen-1'}) =>
     debugSetPhotoPathCacheForTest(genDir, generationName: name);
 
+/// 同步失败的图片源：不碰真实文件 IO，错误在下一帧前确定触发。
+class _FailingImageProvider extends ImageProvider<_FailingImageProvider> {
+  const _FailingImageProvider();
+
+  @override
+  Future<_FailingImageProvider> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<_FailingImageProvider>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _FailingImageProvider key,
+    ImageDecoderCallback decode,
+  ) => _FailingImageCompleter();
+}
+
+class _FailingImageCompleter extends ImageStreamCompleter {
+  _FailingImageCompleter() {
+    Future<void>.microtask(() {
+      reportError(
+        exception: StateError('missing file'),
+        stack: StackTrace.current,
+      );
+    });
+  }
+}
+
 void main() {
   setUp(resetPhotoPathCacheForTest);
-  tearDown(resetPhotoPathCacheForTest);
+  tearDown(() {
+    resetPhotoPathCacheForTest();
+    photoThumbImageProviderForTest = null;
+  });
 
   group('PhotoThumbStrip', () {
     testWidgets('0 张：零高度且不占位', (tester) async {
@@ -157,8 +187,9 @@ void main() {
     });
 
     testWidgets('文件缺失：走 errorBuilder 破图', (tester) async {
-      // 代目录已预热，但文件不存在。
+      // 代目录已预热，但文件不存在；用可控失败源替代真实文件 IO 的时序。
       _prewarm('C:/tmp/does-not-exist/gen-1');
+      photoThumbImageProviderForTest = (_) => const _FailingImageProvider();
       await tester.pumpWidget(
         _host(
           const PhotoThumbStrip(
@@ -166,10 +197,7 @@ void main() {
           ),
         ),
       );
-      // 真实文件 IO 在 fake async 区不会自动完成，放 runAsync 等错误回调。
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      // microtask 报告错误 → setState → 下一帧渲染破图占位。
       await tester.pump();
 
       expect(find.byIcon(Icons.broken_image_outlined), findsNWidgets(2));

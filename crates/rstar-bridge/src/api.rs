@@ -10418,7 +10418,7 @@ pub fn import_csv(
 
 /// 预览 CSV 表头（自定义列映射第一步）。
 pub fn preview_csv_columns(path: String) -> Result<CsvColumnsDto, BridgeError> {
-    let content = std::fs::read_to_string(&path).map_err(StorageError::from)?;
+    let content = rstar_storage::csvio::read_csv_text(std::path::Path::new(&path))?;
     let (header_row, columns) = rstar_storage::csvio::preview_csv_columns(&content)?;
     Ok(CsvColumnsDto {
         header_row: i64::try_from(header_row).unwrap_or(0),
@@ -10437,7 +10437,7 @@ pub fn import_csv_mapped(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    let content = std::fs::read_to_string(&path).map_err(StorageError::from)?;
+    let content = rstar_storage::csvio::read_csv_text(std::path::Path::new(&path))?;
     let file_name = std::path::Path::new(&path)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -10487,7 +10487,7 @@ pub fn import_alipay_csv(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    let content = std::fs::read_to_string(&path).map_err(StorageError::from)?;
+    let content = rstar_storage::csvio::read_csv_text(std::path::Path::new(&path))?;
     let file_name = std::path::Path::new(&path)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())

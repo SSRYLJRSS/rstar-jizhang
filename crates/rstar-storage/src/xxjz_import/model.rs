@@ -80,6 +80,9 @@ pub enum ReimburseState {
     Done,
 }
 
+/// 默认成员名；源「角色」列里的「自己」。
+pub(crate) const SELF_MEMBER: &str = "自己";
+
 /// 角色分摊的一段。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberShare {

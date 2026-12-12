@@ -682,14 +682,12 @@ String _inspectErrorText(Object error, RstarStrings s) {
 }
 
 String _commitErrorText(Object error, RstarStrings s) {
-  final text = error.toString().toLowerCase();
-  if (text.contains('过期') || text.contains('失效')) {
-    return s.xxjzSheetTicketExpired;
-  }
-  if (text.contains('照片代已切换') || text.contains('generation')) {
-    return s.xxjzSheetGenerationChanged;
-  }
-  return s.xxjzSheetCommitFailed;
+  // bridge 的具体原因（哪一步、哪条对账失败）原样带给用户；只回一句
+  // 「重试」会让真机问题无法定位。
+  final detail = errorText(error).trim();
+  return detail.isEmpty
+      ? s.xxjzSheetCommitFailed
+      : '${s.xxjzSheetCommitFailed}：$detail';
 }
 
 String _undoErrorText(Object error, RstarStrings s) {

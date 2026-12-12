@@ -776,6 +776,39 @@ fn import_book_from_str_meta(
     Ok(report)
 }
 
+/// OLE2/CFB 复合文档签名（Excel 97-2003 `.xls`、旧版 Office 文档）。
+const OLE2_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+/// 按字节读取 CSV 文本，并把「选错文件」与「编码不对」说清楚。
+///
+/// 文本通道只接受 UTF-8 文本。用户若误选 `.xls`/`.xlsx` 等二进制文档，按文件
+/// 魔数直接给出可操作的提示；其余非 UTF-8 内容也明确报编码问题，不能退化成
+/// [`std::io::Error`] 的 `stream did not contain valid UTF-8`（那会把「选错文件」
+/// 伪装成文件系统故障）。
+pub fn read_csv_text(path: &Path) -> Result<String, StorageError> {
+    let bytes = std::fs::read(path)?;
+    if bytes.starts_with(&OLE2_SIGNATURE) {
+        return Err(StorageError::Invalid(
+            "这不是 CSV 文本文件（看起来是 Excel 97-2003 .xls）；若为小星导出，请用「从小星导入」"
+                .into(),
+        ));
+    }
+    if bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || bytes.starts_with(b"PK\x07\x08")
+    {
+        return Err(StorageError::Invalid(
+            "这不是 CSV 文本文件（看起来是 ZIP 压缩包或 .xlsx）；若为小星导入的图片包，请用「从小星导入」"
+                .into(),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        StorageError::Invalid(
+            "这不是 UTF-8 文本文件，无法按 CSV 解析；请确认选择的是 CSV 文件".into(),
+        )
+    })
+}
+
 /// 从 CSV 文件导入（读取失败/缺表头 → 错误）。
 ///
 /// 默认拒绝同一账本下「同文件内容」的重复导入；`allow_duplicate = true` 是用户
@@ -799,7 +832,7 @@ pub fn import_book_from_path_with(
     now_ms: i64,
     allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
-    let content = std::fs::read_to_string(path)?;
+    let content = read_csv_text(path)?;
     let file_name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -2898,5 +2931,40 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("重复导入"), "{err}");
         assert_eq!(batch_count(&conn), 2);
+    }
+
+    /// 文本通道误选 OLE2 文档：按魔数给出「用小星导入」提示，不暴露 UTF-8/IO 错误。
+    #[test]
+    fn csv_text_read_rejects_ole2_with_actionable_hint() {
+        let dir = std::env::temp_dir().join(format!("rstar_csv_ole2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("xxjz.xls");
+        let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        bytes.extend_from_slice(&[0x00, 0xFF, 0x80, 0x00]);
+        std::fs::write(&p, &bytes).unwrap();
+
+        let err = read_csv_text(&p).unwrap_err().to_string();
+        assert!(err.contains("不是 CSV 文本文件"), "{err}");
+        assert!(err.contains("从小星导入"), "{err}");
+        assert!(!err.contains("文件 IO 错误"), "{err}");
+        assert!(!err.contains("valid UTF-8"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ZIP（含 .xlsx）同样按魔数识别，避免把压缩包当文本解码。
+    #[test]
+    fn csv_text_read_rejects_zip_with_actionable_hint() {
+        let dir = std::env::temp_dir().join(format!("rstar_csv_zip_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("book.xlsx");
+        std::fs::write(&p, b"PK\x03\x04rest-of-zip").unwrap();
+
+        let err = read_csv_text(&p).unwrap_err().to_string();
+        assert!(err.contains("不是 CSV 文本文件"), "{err}");
+        assert!(err.contains("ZIP"), "{err}");
+        assert!(!err.contains("valid UTF-8"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
