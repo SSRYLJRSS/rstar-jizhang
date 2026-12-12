@@ -11,6 +11,7 @@ use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
     AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
     PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow, WorkbookPlan,
+    SELF_MEMBER,
 };
 use crate::xxjz_import::xls_read::{parse_xls_bytes_report, Cell, Sheet, XlsWarning};
 
@@ -284,6 +285,18 @@ fn build_workbook_plan_inner(
                 first.reason
             ),
         );
+    }
+
+    let (repaired, dropped) = normalize_member_shares(&mut rows);
+    if repaired > 0 {
+        warnings.push(format!(
+            "{repaired} 笔的分摊按净额回补至自己，账务金额未改动。"
+        ));
+    }
+    if dropped > 0 {
+        warnings.push(format!(
+            "{dropped} 笔的分摊合计无法与金额对上，已按无分摊导入。"
+        ));
     }
 
     let image_report = resolve_images(&rows, image_zip, options.allow_missing_images)?;
@@ -684,12 +697,23 @@ fn map_entry(
             false
         }
     };
-    // 角色分摊按退款后的净额合计（源导出即如此）。
+    // 角色分摊只解析，不在行级拒绝：分摊无法解析或合计对不上时降级为无分摊，
+    // 由 [normalize_member_shares] 统一修复并汇总警告；账务金额永远优先。
     let members = match optional_text(row, table.col("角色"), "角色")
         .map_err(|reason| row_error(sheet, source_row, reason))?
     {
-        Some(text) => parse_role(&text, amount_cents - refund_cents)
-            .map_err(|reason| row_error(sheet, source_row, reason))?,
+        Some(text) => match parse_role(&text) {
+            Ok(members) => members,
+            Err(reason) => {
+                push_unique(
+                    warnings,
+                    format!(
+                        "工作表「{sheet}」第 {source_row} 行角色分摊无法解析（{reason}），该行按无分摊导入。"
+                    ),
+                );
+                Vec::new()
+            }
+        },
         None => Vec::new(),
     };
     Ok(EntryRow {
@@ -772,9 +796,54 @@ fn currency_cell(
     }
 }
 
-fn parse_role(text: &str, amount_cents: i64) -> Result<Vec<MemberShare>, String> {
+/// 把成员分摊修到与明细毛额一致；分摊永远不阻塞账务导入。
+///
+/// 源「角色」列合计等于「金额 − 退款」时，把退款额补到「自己」（没有该成员时
+/// 补到份额最大者），不做按比例缩放（ADR-0035）。仍无法对齐时清空该行分摊，
+/// 由调用方汇总成预检警告；`amount_cents` 与 `refund_cents` 始终原样保留。
+fn normalize_member_shares(rows: &mut [MappedRow]) -> (usize, usize) {
+    let mut repaired = 0usize;
+    let mut dropped = 0usize;
+    for row in rows {
+        let entry = match row {
+            MappedRow::Expense(entry) | MappedRow::Income(entry) => entry,
+            MappedRow::Transfer(_) => continue,
+        };
+        if entry.members.is_empty() {
+            continue;
+        }
+        let total: i64 = entry.members.iter().map(|member| member.amount_cents).sum();
+        if total == entry.amount_cents {
+            continue;
+        }
+        if entry.refund_cents > 0 && total == entry.amount_cents.saturating_sub(entry.refund_cents)
+        {
+            let mut index = entry
+                .members
+                .iter()
+                .position(|member| member.name.trim() == SELF_MEMBER)
+                .unwrap_or(0);
+            if entry.members[index].name.trim() != SELF_MEMBER {
+                for (i, member) in entry.members.iter().enumerate() {
+                    if member.amount_cents > entry.members[index].amount_cents {
+                        index = i;
+                    }
+                }
+            }
+            entry.members[index].amount_cents = entry.members[index]
+                .amount_cents
+                .saturating_add(entry.refund_cents);
+            repaired += 1;
+            continue;
+        }
+        entry.members.clear();
+        dropped += 1;
+    }
+    (repaired, dropped)
+}
+
+fn parse_role(text: &str) -> Result<Vec<MemberShare>, String> {
     let mut members: Vec<MemberShare> = Vec::new();
-    let mut total = 0i64;
     for segment in split_multi(text) {
         let segment = segment.trim();
         if segment.is_empty() {
@@ -793,9 +862,6 @@ fn parse_role(text: &str, amount_cents: i64) -> Result<Vec<MemberShare>, String>
             "角色金额",
         )
         .map_err(|reason| format!("角色金额「{}」: {reason}", amount_text.trim()))?;
-        total = total
-            .checked_add(cents)
-            .ok_or_else(|| "角色金额合计溢出".to_string())?;
         if let Some(existing) = members.iter_mut().find(|member| member.name == name) {
             existing.amount_cents = existing
                 .amount_cents
@@ -807,11 +873,6 @@ fn parse_role(text: &str, amount_cents: i64) -> Result<Vec<MemberShare>, String>
                 amount_cents: cents,
             });
         }
-    }
-    if total != amount_cents {
-        return Err(format!(
-            "角色金额合计 {total} 分与明细金额 {amount_cents} 分不相等"
-        ));
     }
     Ok(members)
 }
@@ -1657,7 +1718,8 @@ mod tests {
         assert_eq!(entry.refund_cents, 100);
         assert_eq!(entry.refund_account.as_deref(), Some("银行卡"));
         assert!(entry.not_include);
-        assert_eq!(entry.members[0].amount_cents, 746);
+        // 角色按净额（846−100=746）导出；退款 100 分回补到「自己」，合计回到毛额。
+        assert_eq!(entry.members[0].amount_cents, 846);
         let warning = plan
             .warnings
             .iter()
@@ -1803,15 +1865,117 @@ mod tests {
         assert_eq!(expense.members.len(), 1);
         assert_eq!(expense.members[0].amount_cents, 846);
 
+        // 合计对不上毛额且无退款可回补：不丢账务行，只降级为无分摊并警告。
         let sheets = workbook(
             vec![expense_row("测试账本", num(8.46), "自己：5.00")],
             Vec::new(),
             Vec::new(),
         );
         let plan = build_plan(&sheets, None).unwrap();
-        assert!(plan.rows.is_empty());
-        assert_eq!(plan.skipped_rows.len(), 1);
-        assert!(plan.skipped_rows[0].reason.contains("角色金额合计"));
+        assert!(plan.skipped_rows.is_empty());
+        let MappedRow::Expense(expense) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert!(expense.members.is_empty());
+        assert_eq!(expense.amount_cents, 846);
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("已按无分摊导入")),
+            "{:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn refunded_net_role_shares_are_topped_up_to_self() {
+        let mut expense = expense_row("测试账本", num(456.92), "自己：150.00，家人：77.74");
+        let refund_col = EXPENSE_HEADER.iter().position(|h| *h == "退款").unwrap();
+        let account_col = EXPENSE_HEADER
+            .iter()
+            .position(|h| *h == "退款账户")
+            .unwrap();
+        expense[refund_col] = num(229.18);
+        expense[account_col] = text("现金");
+        let sheets = workbook(vec![expense], Vec::new(), Vec::new());
+        let plan = build_plan(&sheets, None).unwrap();
+        let MappedRow::Expense(expense) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        // 账务金额与退款原样保留。
+        assert_eq!(expense.amount_cents, 45_692);
+        assert_eq!(expense.refund_cents, 22_918);
+        // 退款补到「自己」，合计回到毛额；不做比例缩放。
+        assert_eq!(expense.members.len(), 2);
+        assert_eq!(expense.members[0].name, "自己");
+        assert_eq!(expense.members[0].amount_cents, 15_000 + 22_918);
+        assert_eq!(expense.members[1].amount_cents, 7_774);
+        assert_eq!(
+            expense.members.iter().map(|m| m.amount_cents).sum::<i64>(),
+            expense.amount_cents
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("1 笔的分摊按净额回补至自己")),
+            "{:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn refunded_net_role_without_self_goes_to_largest_share() {
+        let mut expense = expense_row("测试账本", num(100.00), "家人：40.00，朋友：30.00");
+        let refund_col = EXPENSE_HEADER.iter().position(|h| *h == "退款").unwrap();
+        let account_col = EXPENSE_HEADER
+            .iter()
+            .position(|h| *h == "退款账户")
+            .unwrap();
+        expense[refund_col] = num(30.00);
+        expense[account_col] = text("现金");
+        let sheets = workbook(vec![expense], Vec::new(), Vec::new());
+        let plan = build_plan(&sheets, None).unwrap();
+        let MappedRow::Expense(expense) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert_eq!(expense.amount_cents, 10_000);
+        assert_eq!(expense.refund_cents, 3_000);
+        // 没有「自己」：退款的 3000 分补到最大份额（家人）。
+        assert_eq!(expense.members[0].amount_cents, 7_000);
+        assert_eq!(expense.members[1].amount_cents, 3_000);
+        assert_eq!(
+            expense.members.iter().map(|m| m.amount_cents).sum::<i64>(),
+            expense.amount_cents
+        );
+    }
+
+    #[test]
+    fn empty_role_imports_without_member_shares() {
+        let mut expense = expense_row("测试账本", num(12.34), "");
+        expense[EXPENSE_HEADER.iter().position(|h| *h == "角色").unwrap()] = Cell::Empty;
+        let sheets = workbook(vec![expense], Vec::new(), Vec::new());
+        let plan = build_plan(&sheets, None).unwrap();
+        let MappedRow::Expense(expense) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert!(expense.members.is_empty());
+        assert_eq!(expense.amount_cents, 1_234);
+        assert_eq!(expense.refund_cents, 0);
+    }
+
+    #[test]
+    fn full_width_colon_role_is_parsed() {
+        // 中文冒号「：」与英文冒号「:」都按分隔符处理。
+        let sheets = workbook(
+            vec![expense_row("测试账本", num(14.87), "福利：14.87")],
+            Vec::new(),
+            Vec::new(),
+        );
+        let plan = build_plan(&sheets, None).unwrap();
+        let MappedRow::Expense(expense) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert_eq!(expense.members.len(), 1);
+        assert_eq!(expense.members[0].name, "福利");
+        assert_eq!(expense.members[0].amount_cents, 1_487);
     }
 
     #[test]

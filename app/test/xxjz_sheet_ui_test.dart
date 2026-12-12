@@ -97,6 +97,7 @@ class _FakeService implements XxjzSheetImportService {
     XxjzSheetCommitDto? commit,
     XxjzSheetUndoDto? undo,
     XxjzSheetPreviewDto? preview,
+    this.commitError,
   }) : commitResult = commit ?? _commit(),
        undoResult = undo ?? _undo(),
        previewResult = preview ?? _preview();
@@ -105,6 +106,7 @@ class _FakeService implements XxjzSheetImportService {
   final XxjzSheetCommitDto commitResult;
   final XxjzSheetUndoDto undoResult;
   final XxjzSheetPreviewDto previewResult;
+  final Object? commitError;
 
   String? committedTicket;
   int? undoneBookId;
@@ -133,6 +135,8 @@ class _FakeService implements XxjzSheetImportService {
     required int nowMs,
   }) async {
     committedTicket = ticket;
+    final error = commitError;
+    if (error != null) throw error;
     return commitResult;
   }
 
@@ -323,6 +327,36 @@ void main() {
     await tester.tap(find.text('Open book'));
     await tester.pumpAndSettle();
     expect(openedBook, 9);
+  });
+
+  testWidgets('提交失败原样展示 bridge 的具体原因', (tester) async {
+    _tallSurface(tester);
+    final service = _FakeService(
+      commitError: const BridgeError(
+        message: '数据库/文件错误: 非法数据: 成员分摊合计 22774 与明细金额 45692 不一致',
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        XxjzSheetPreviewPage(
+          preview: service.previewResult,
+          photoRoot: '/tmp/rstar-photos',
+          service: service,
+          nowMs: () => 1000,
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Start import'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Import failed. Go back and preview again, or try later.'
+        '：数据库/文件错误: 非法数据: 成员分摊合计 22774 与明细金额 45692 不一致',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('结果页撤销需确认，成功后提示已撤销', (tester) async {

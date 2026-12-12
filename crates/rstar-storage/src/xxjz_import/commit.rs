@@ -24,7 +24,7 @@ use crate::repo::Account;
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
     EntryRow, ImportPlan, MappedRow, MemberShare, PreflightError, ReimburseState, SheetKind,
-    TransferRow, WorkbookPlan,
+    TransferRow, WorkbookPlan, SELF_MEMBER,
 };
 use crate::xxjz_import::preflight::{inspect_workbook_with_options, PreflightOptions};
 use crate::StorageError;
@@ -36,8 +36,6 @@ pub const SOURCE_CSV: &str = "xxjz-csv";
 
 /// 转账一级分类名；源表“转账类别”作为它下面的二级分类。
 const TRANSFER_GROUP: &str = "转账";
-/// 默认成员名；单个“自己”不写 `member_amount_json`，避免普通账单被拆分管控误判。
-const SELF_MEMBER: &str = "自己";
 /// 目标照片文件名上限（字节）；低于常见文件系统 255 字节上限，留出目录余量。
 const MAX_PHOTO_NAME_BYTES: usize = 200;
 /// 同一照片名冲突时最多尝试的后缀数量。
@@ -490,16 +488,18 @@ fn commit_one_book(
             )?;
             match row {
                 MappedRow::Expense(entry) => {
-                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json)?;
+                    let shares = member_shares_or_none(entry);
+                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json, &shares)?;
                     expected.push(detail);
                     link_tags(tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(tx, id, &entry.members, &member_ids)?;
+                    set_member_shares(tx, id, &shares, &member_ids)?;
                 }
                 MappedRow::Income(entry) => {
-                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json)?;
+                    let shares = member_shares_or_none(entry);
+                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json, &shares)?;
                     expected.push(detail);
                     link_tags(tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(tx, id, &entry.members, &member_ids)?;
+                    set_member_shares(tx, id, &shares, &member_ids)?;
                 }
                 MappedRow::Transfer(entry) => {
                     let (id, detail) = ctx.insert_transfer(entry, img_json)?;
@@ -889,6 +889,7 @@ impl InsertCtx<'_> {
         sheet: SheetKind,
         entry: &EntryRow,
         img_json: Option<String>,
+        members: &[MemberShare],
     ) -> Result<(i64, ExpectedDetail), CommitError> {
         let expected_type = match sheet {
             SheetKind::Expense => detail_type::EXPENSE,
@@ -921,7 +922,7 @@ impl InsertCtx<'_> {
             &entry.category,
         )?;
         let bx_state = reimburse_state(entry.reimbursement);
-        let member_amount_json = build_member_json(&entry.members, self.member_ids)?;
+        let member_amount_json = build_member_json(members, self.member_ids)?;
         let refund_account_id = match entry.refund_account.as_deref().map(str::trim) {
             Some(name) if entry.refund_cents > 0 && !name.is_empty() => Some(
                 *self
@@ -1066,6 +1067,19 @@ fn reimburse_state(state: ReimburseState) -> i32 {
         ReimburseState::None => 0,
         ReimburseState::Pending => 1,
         ReimburseState::Done => 2,
+    }
+}
+
+/// 分摊只在合计等于毛额时落库，否则降级为无分摊。
+///
+/// 预检已把带退款的分摊回补到毛额；这里是提交层的最后兜底，确保任何来源的
+/// 计划都不会因为分摊不变量而让整笔账务导入失败（ADR-0067）。
+fn member_shares_or_none(entry: &EntryRow) -> Vec<MemberShare> {
+    let total: i64 = entry.members.iter().map(|member| member.amount_cents).sum();
+    if !entry.members.is_empty() && total == entry.amount_cents {
+        entry.members.clone()
+    } else {
+        Vec::new()
     }
 }
 
@@ -1855,6 +1869,162 @@ mod tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn refunded_split_commits_with_gross_shares_and_keeps_amounts() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("refund-gross");
+        let mut row = entry("退款分摊", "现金", 45_692, 2);
+        row.refund_cents = 22_918;
+        row.refund_account = Some("现金".to_string());
+        row.members = vec![
+            MemberShare {
+                name: "自己".to_string(),
+                amount_cents: 37_918,
+            },
+            MemberShare {
+                name: "家人".to_string(),
+                amount_cents: 7_774,
+            },
+        ];
+        let report = commit_plan(
+            &conn,
+            &plan("退款分摊", vec![MappedRow::Expense(row)]),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 1);
+        let (amount, refund, member_json): (i64, i64, Option<String>) = conn
+            .query_row(
+                "SELECT amount_cents, COALESCE(refund_amount_cents, 0), member_amount_json
+                 FROM details WHERE book_id = ?1",
+                [report.book_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((amount, refund), (45_692, 22_918));
+        assert!(member_json.is_some());
+        let shares: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(amount_cents), 0) FROM detail_members",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(shares, 45_692);
+    }
+
+    #[test]
+    fn mismatched_member_shares_degrade_to_none_instead_of_failing_import() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("refund-degrade");
+        let mut row = entry("降级分摊", "现金", 45_692, 2);
+        row.refund_cents = 22_918;
+        row.refund_account = Some("现金".to_string());
+        // 未经过预检回补的净额分摊：提交层必须降级为无分摊，而不是整笔失败。
+        row.members = vec![MemberShare {
+            name: "自己".to_string(),
+            amount_cents: 22_774,
+        }];
+        let report = commit_plan(
+            &conn,
+            &plan("降级分摊", vec![MappedRow::Expense(row)]),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 1);
+        let (amount, refund): (i64, i64) = conn
+            .query_row(
+                "SELECT amount_cents, COALESCE(refund_amount_cents, 0) FROM details WHERE book_id = ?1",
+                [report.book_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((amount, refund), (45_692, 22_918));
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM detail_members", &[]),
+            0,
+            "不合毛额的分摊必须降级为空"
+        );
+    }
+
+    #[test]
+    fn preflight_then_commit_repairs_refunded_split_end_to_end() {
+        use crate::xxjz_import::preflight::{build_workbook_plan_with_options, PreflightOptions};
+        use crate::xxjz_import::{Cell, Sheet};
+
+        let header = [
+            "账本",
+            "支出日期",
+            "支出大类",
+            "支出小类",
+            "支出金额",
+            "支出账户",
+            "币种",
+            "角色",
+            "退款",
+            "退款账户",
+        ];
+        let header_row: Vec<Cell> = header
+            .iter()
+            .map(|name| Cell::Text((*name).to_string()))
+            .collect();
+        let data_row = vec![
+            Cell::Text("日常账本".to_string()),
+            Cell::Text("2026-12-11 11:26:33".to_string()),
+            Cell::Text("餐饮".to_string()),
+            Cell::Text("午餐".to_string()),
+            Cell::Number(456.92),
+            Cell::Text("现金".to_string()),
+            Cell::Text("人民币".to_string()),
+            Cell::Text("自己：150.00，家人：77.74".to_string()),
+            Cell::Number(229.18),
+            Cell::Text("现金".to_string()),
+        ];
+        let sheet = Sheet {
+            name: "支出".to_string(),
+            rows: vec![header_row, data_row],
+        };
+        let workbook = build_workbook_plan_with_options(
+            &[sheet],
+            None,
+            PreflightOptions {
+                allow_missing_images: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            workbook.warnings.iter().any(|w| w.contains("回补至自己")),
+            "{:?}",
+            workbook.warnings
+        );
+
+        let conn = seeded_conn();
+        let root = TempRoot::new("e2e-refund");
+        let report = commit_workbook(&conn, &workbook, None, &options(&root)).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.amount_sum_cents, 45_692);
+        let (amount, refund, member_json): (i64, i64, Option<String>) = conn
+            .query_row(
+                "SELECT amount_cents, COALESCE(refund_amount_cents, 0), member_amount_json
+                 FROM details WHERE import_batch_id = ?1",
+                [report.batch_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((amount, refund), (45_692, 22_918));
+        assert!(member_json.is_some());
+        let shares: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(amount_cents), 0) FROM detail_members",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(shares, 45_692);
     }
 
     #[test]

@@ -85,6 +85,13 @@ class PhotoThumbStrip extends StatelessWidget {
 /// 缩略图测试用键。
 Key photoThumbKey(int index) => ValueKey<String>('photo-thumb-$index');
 
+/// 测试用：替换真实文件图片源，避免依赖真实文件 IO 的错误回调时序。
+///
+/// 默认 null = 按绝对路径读文件；用例可注入一个同步失败的 provider，
+/// 让 `errorBuilder` 在确定的帧内触发。
+@visibleForTesting
+ImageProvider Function(String absolutePath)? photoThumbImageProviderForTest;
+
 /// 单张缩略图：未预热走中性占位，文件缺失走破图，不用破图标闪屏。
 class _Thumb extends StatelessWidget {
   const _Thumb({
@@ -124,22 +131,34 @@ class _Thumb extends StatelessWidget {
         ),
       );
     } else {
-      tile = Image.file(
-        File(path),
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        cacheWidth: decodeWidth,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stack) => ColoredBox(
-          color: scheme.surfaceContainerHighest,
-          child: Icon(
-            Icons.broken_image_outlined,
-            size: iconSize,
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      );
+      Widget broken(BuildContext context, Object error, StackTrace? stack) =>
+          ColoredBox(
+            color: scheme.surfaceContainerHighest,
+            child: Icon(
+              Icons.broken_image_outlined,
+              size: iconSize,
+              color: scheme.onSurfaceVariant,
+            ),
+          );
+      final testProvider = photoThumbImageProviderForTest;
+      tile = testProvider != null
+          ? Image(
+              image: testProvider(path),
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: broken,
+            )
+          : Image.file(
+              File(path),
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              cacheWidth: decodeWidth,
+              gaplessPlayback: true,
+              errorBuilder: broken,
+            );
     }
 
     if (overlaysRemaining > 0) {
