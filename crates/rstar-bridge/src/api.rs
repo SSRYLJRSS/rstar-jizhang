@@ -79,7 +79,10 @@ impl From<rstar_storage::xxjz_import::PreflightError> for BridgeError {
 /// 取全局连接执行 `f`；未打开报错，互斥锁中毒（历史 panic）丢弃守卫继续用连接
 /// （rusqlite 连接无线程亲和，panic 后状态仍可用）。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
-    let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = CONN.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     let conn = guard.as_ref().ok_or(BridgeError {
         message: "数据库未打开：请先调用 open_db".into(),
     })?;
@@ -115,8 +118,16 @@ fn photo_sync_db_path() -> Option<std::path::PathBuf> {
 fn wall_clock_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+        .map(|d| {
+            i64::try_from(d.as_millis()).unwrap_or_else(|_| {
+                eprintln!("[rstar] wall_clock_ms 溢出，返回 i64::MAX");
+                i64::MAX
+            })
+        })
+        .unwrap_or_else(|e| {
+            eprintln!("[rstar] wall_clock_ms 时钟异常（{e}），返回 0");
+            0
+        })
 }
 
 /// 事务提交后记录「移除且全表引用归零」的照片键。
