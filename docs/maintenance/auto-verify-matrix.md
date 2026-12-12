@@ -49,7 +49,7 @@
 | 微信 | `com.tencent.mm` / `wechat` | 支付成功 | 支持 | 支持 | `wechat.rs::is_bill_page`（w5） |
 | 微信 | 同上 | 账单详情 | 支持 | 不支持 | `wechat.rs::is_bill_detail`（w9–w13） |
 | 微信 | 同上 | 收款 | 支持 | 支持 | `is_receive_page`、`activity_kind`（LuckyMoney/AA） |
-| 微信 | 同上 | 红包 | 支持 | 不支持（红包到账无支出词，被营销/来源闸门丢弃） | `is_bill_page`（w3）、`activity_kind` |
+| 微信 | 同上 | 红包 | 支持（收=领取后详情页；发=点开自己发出的红包详情页，不点不记） | 不支持（红包到账无支出词，被营销/来源闸门丢弃） | `wechat.rs::classify_red_packet`（`LuckyMoneyNewDetailUI`）；旧 w3 已移除 |
 | 微信 | 同上 | 转账 | 支持 | 不支持 | `activity_kind`（`Remittance*` → `TransferSuccess`） |
 | 京东 | `com.jingdong.app.mall`、`com.jd.waimai`、`com.jd.jrapp` / `jd` | 支付成功 | 支持（仅 mall/waimai） | 支持 | `others.rs::is_jd_pay`（f.F） |
 | 京东 | 同上 | 账单详情 | 支持（含 `com.jd.jrapp`） | 不支持 | `others.rs::is_jd_detail`（f.y） |
@@ -79,7 +79,7 @@
 | A5 | 微信 | 支付成功 | 待测 | 待测 | `is_bill_page` w5；通知标题含「微信支付/微信收款助手/微信支付凭证」 |
 | A6 | 微信 | 账单详情 | 待测 | 不支持 | `is_bill_detail` w9–w13 |
 | A7 | 微信 | 收款 | 待测 | 待测 | `is_receive_page`；通知「收款到账」 |
-| A8 | 微信 | 红包 | 待测 | 不支持（营销/来源闸门） | `is_bill_page` w3、`activity_kind` |
+| A8 | 微信 | 红包 | 待测 | 不支持（营销/来源闸门） | 收=领取后详情页（`已存入零钱(通)`+独立金额→收入、账户微信零钱(通)、分类红包）；发=点开自己发出的红包详情页（`N个红包共X元`→支出、分类礼金红包、账户回退默认），不点不记；退回/过期页不记也不冲正；见 `wechat.rs::classify_red_packet` |
 | A9 | 微信 | 转账 | 待测 | 不支持 | `activity_kind`（`Remittance*`） |
 | A10 | 京东 | 支付成功 | 待测 | 待测 | `is_jd_pay`（仅 mall/waimai）；通知标题含「京东」 |
 | A11 | 京东 | 账单详情 | 待测 | 不支持 | `is_jd_detail`（含 jrapp） |

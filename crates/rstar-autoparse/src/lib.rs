@@ -21,6 +21,7 @@ pub use mapping::{
     category_for, clean_account_name, expense_category, income_category, is_meal_category,
     meal_category_by_hour,
 };
+pub use wechat::{is_red_packet_source, RP_SOURCE_IN, RP_SOURCE_OUT};
 
 /// 识别出的页面类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,12 +175,73 @@ fn parse_alipay(input: PageInput<'_>) -> ParseOutcome {
 }
 
 fn parse_wechat(input: PageInput<'_>) -> ParseOutcome {
+    // 红包详情页方向/金额/账户/分类都有自己的强证据，先于通用支付页解析。
+    if let Some(rp) = wechat::classify_red_packet(input.activity, input.texts) {
+        return build_red_packet_outcome(input, rp);
+    }
     let (page, _) = wechat::classify(input.activity, input.texts);
     if page == PageKind::Unknown {
         return unknown();
     }
     let account_name = wechat::find_account(input.texts);
     build_outcome(input, page, account_name)
+}
+
+/// 红包草稿：方向由页面强标记决定，金额取自红包专用提取，分类/账户按 owner 口径。
+///
+/// 收：`已存入零钱(通)` → 收入、账户「微信零钱(通)」、分类「红包」；
+/// 发：合并句 `N个红包共X元` → 支出、分类「礼金红包」、账户留空走自动记账默认账户。
+/// 落库策略（草稿/直接入账）与其它页面一致，由 `auto_mode` 决定。
+fn build_red_packet_outcome(input: PageInput<'_>, rp: wechat::RedPacket) -> ParseOutcome {
+    let (page, kind, amount, account, category, note) = match rp {
+        wechat::RedPacket::Receive {
+            amount_cents,
+            account,
+            sender,
+        } => (
+            PageKind::ReceiveSuccess,
+            BillKind::Income,
+            amount_cents,
+            Some(account),
+            "红包",
+            sender.map(|s| format!("{s}的红包")),
+        ),
+        wechat::RedPacket::Send { amount_cents } => (
+            PageKind::PaySuccess,
+            BillKind::Expense,
+            amount_cents,
+            None,
+            "礼金红包",
+            None,
+        ),
+        wechat::RedPacket::NotRecordable => return unknown(),
+    };
+    let note = note.unwrap_or_else(|| "微信红包".to_string());
+    let source = if kind == BillKind::Income {
+        RP_SOURCE_IN
+    } else {
+        RP_SOURCE_OUT
+    };
+    let draft = DraftBill {
+        kind,
+        amount,
+        category_id: None,
+        account_id: None,
+        target_account_id: None,
+        occurred_at: input.now_ms,
+        note: note.clone(),
+        source: source.to_string(),
+    }
+    .validated()
+    .ok();
+    ParseOutcome {
+        page,
+        draft,
+        account_name: account,
+        target_account_name: None,
+        category_name: Some(category.to_string()),
+        merchant: Some(note),
+    }
 }
 
 /// 其它 App（云闪付/京东/淘宝天猫/美团/抖音/拼多多/数币）解析管线。
@@ -1009,6 +1071,235 @@ mod tests {
         assert_eq!(d.amount, 2500);
         assert_eq!(out.account_name.unwrap(), "零钱");
         assert_eq!(out.category_name.unwrap(), "午餐"); // 餐饮时段映射
+    }
+
+    // —— 微信红包（2026-12-12 真机证据；昵称用占位符） ——
+
+    const RP_DETAIL: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
+
+    /// T1：领取后的收款详情 → 收入 1 分 / 账户微信零钱 / 分类红包。
+    #[test]
+    fn red_packet_receive_vector() {
+        let t = v(&[
+            "图片",
+            "返回",
+            "更多",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+            "回复表情到聊天",
+        ]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        assert_eq!(out.page, PageKind::ReceiveSuccess);
+        let d = out.draft.expect("收款红包应产草稿");
+        assert_eq!(d.kind, BillKind::Income);
+        assert_eq!(d.amount, 1);
+        assert_eq!(d.note, "<发送者>的红包");
+        assert_eq!(out.account_name.as_deref(), Some("微信零钱"));
+        assert_eq!(out.category_name.as_deref(), Some("红包"));
+        assert_eq!(d.source, RP_SOURCE_IN);
+    }
+
+    /// T2：`已存入零钱通` 先于 `已存入零钱` 判断。
+    #[test]
+    fn red_packet_receive_lqt_account() {
+        let t = v(&["<发送者>的红包", "0.01", "已存入零钱通"]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        let d = out.draft.expect("零钱通收款应产草稿");
+        assert_eq!(d.amount, 1);
+        assert_eq!(out.account_name.as_deref(), Some("微信零钱通"));
+    }
+
+    /// T3：自己发出的红包详情 → 支出 1 分 / 分类礼金红包 / 账户留空走默认账户。
+    #[test]
+    fn red_packet_send_vector() {
+        let t = v(&[
+            "图片",
+            "返回",
+            "更多",
+            "封面由个人制作",
+            "<自己的>红包",
+            "恭喜发财，大吉大利",
+            "1个红包共0.01元",
+            "<接收者>",
+            "0.01元",
+            "18:01",
+        ]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        assert_eq!(out.page, PageKind::PaySuccess);
+        let d = out.draft.expect("发送红包应产草稿");
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 1);
+        assert_eq!(d.note, "微信红包");
+        assert_eq!(out.account_name, None, "发送详情页没有存款文案，不瞎填账户");
+        assert_eq!(out.category_name.as_deref(), Some("礼金红包"));
+        assert_eq!(d.source, RP_SOURCE_OUT);
+    }
+
+    /// T4：群红包取合并句总额，不能取领取列表里的单个 `0.01元`。
+    ///
+    /// 未验：本次没有群红包真机样本，合并句形式与「记总额」口径来自产品决定；
+    /// 抓到 `0.01×2` 群红包后需要复核字段。
+    #[test]
+    fn red_packet_group_send_uses_total() {
+        let t = v(&[
+            "<自己的>红包",
+            "2个红包共0.02元",
+            "<接收者A>",
+            "0.01元",
+            "<接收者B>",
+            "0.01元",
+        ]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        let d = out.draft.expect("群红包应产草稿");
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 2, "应取总额 0.02 元，而不是列表里的 0.01 元");
+    }
+
+    /// 收群红包未验：出现多个独立金额时不记（宁漏勿错）。
+    ///
+    /// 未验：群红包的「我抢到的金额」节点与列表顺序没有真机样本；这里只锁定
+    /// 「多个金额无法判定就不记」的保守行为。
+    #[test]
+    fn red_packet_receive_with_multiple_amounts_is_unknown() {
+        let t = v(&["<群名>的红包", "0.01", "0.02", "已存入零钱"]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none(), "多个金额无法判定时不记");
+    }
+
+    /// T5：过期/退回页 → 不产草稿（本轮不做冲正）。
+    #[test]
+    fn red_packet_expired_has_no_draft() {
+        for extra in ["已过期", "已退还", "已失效"] {
+            let t = v(&["<对方>的红包", "1个红包共0.01元", extra]);
+            let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+            assert_eq!(out.page, PageKind::Unknown, "{extra}");
+            assert!(out.draft.is_none(), "{extra}");
+        }
+    }
+
+    /// 收发强标记同时出现是异常页 → 不猜方向。
+    #[test]
+    fn red_packet_conflicting_markers_are_unknown() {
+        let t = v(&["<发送者>的红包", "0.01", "已存入零钱", "1个红包共0.01元"]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+    }
+
+    /// 发送方详情页缺少合并句时不记，不能退回领取列表的 `0.01元`。
+    #[test]
+    fn red_packet_send_without_merged_sentence_has_no_draft() {
+        let t = v(&["<自己的>红包", "<接收者>", "0.01元", "18:01"]);
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+    }
+
+    /// T6：聊天页只有气泡/系统消息 → 不产草稿。
+    #[test]
+    fn red_packet_chat_page_has_no_draft() {
+        let t = v(&["微信红包", "恭喜发财，大吉大利", "你领取了<发送者>的红包"]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.ui.LauncherUI",
+            &t,
+            7,
+            18,
+        ));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+    }
+
+    /// T7：填金额页（含「未领取…发起退款」）→ 不产草稿。
+    #[test]
+    fn red_packet_prepare_page_has_no_draft() {
+        let t = v(&[
+            "发红包",
+            "金额",
+            "0.01",
+            "恭喜发财，大吉大利",
+            "红包封面",
+            "¥0.01",
+            "塞钱进红包",
+            "未领取的红包，将于24小时后发起退款",
+        ]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewPrepareUI",
+            &t,
+            7,
+            18,
+        ));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+    }
+
+    /// 微信支付密码页（通用 `UIPageFragmentActivity`）不是红包入口，不记。
+    #[test]
+    fn red_packet_password_page_has_no_draft() {
+        let t = v(&["请输入支付密码", "¥0.01", "零钱"]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.ui.base.UIPageFragmentActivity",
+            &t,
+            7,
+            18,
+        ));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+    }
+
+    /// T8：普通转账仍走 Remittance 分支，不被红包规则吞掉。
+    #[test]
+    fn red_packet_remittance_is_still_transfer() {
+        let t = v(&[
+            "转账详情",
+            "¥100.00",
+            "当前状态",
+            "交易成功",
+            "交易单号",
+            "4200001234567890",
+        ]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI",
+            &t,
+            7,
+            18,
+        ));
+        assert_eq!(out.page, PageKind::TransferSuccess);
+        assert_eq!(out.draft.expect("转账草稿").kind, BillKind::Transfer);
+    }
+
+    /// T9：群收款/AA 仍按收款语义，不被红包规则改向。
+    #[test]
+    fn red_packet_aa_is_still_receive() {
+        let t = v(&["张三发起的群收款", "¥10.00", "1/3人", "已收"]);
+        let out = parse(input(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.plugin.aa.ui.PaylistAAUI",
+            &t,
+            7,
+            18,
+        ));
+        assert_eq!(out.page, PageKind::ReceiveSuccess);
+        assert_eq!(out.draft.expect("AA 收款草稿").kind, BillKind::Income);
+    }
+
+    /// T12：空文本 / 0 元不产草稿、不 panic。
+    #[test]
+    fn red_packet_empty_and_zero_have_no_draft() {
+        let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &[], 0, 12));
+        assert!(out.draft.is_none());
+        for amount in ["0.00", "0"] {
+            let t = v(&["<发送者>的红包", amount, "已存入零钱"]);
+            let out = parse(input(wechat::PKG_WECHAT, RP_DETAIL, &t, 7, 18));
+            assert!(out.draft.is_none(), "amount={amount}");
+        }
     }
 
     #[test]

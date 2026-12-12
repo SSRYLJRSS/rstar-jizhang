@@ -23,11 +23,24 @@ final class AccessibilityTexts {
     private AccessibilityTexts() {}
 
     /**
-     * 采集整棵子树的文本。
+     * 按默认深度采集整棵子树的文本。
      *
      * @return true = 因条数/深度上限丢弃了仍有内容的子树（调用方据此打截断信号）
      */
     static boolean collect(AccessibilityNodeInfo node, ArrayList<String> out, int depth) {
+        return collect(node, out, depth, MAX_DEPTH);
+    }
+
+    /**
+     * 按指定最大深度采集整棵子树的文本。
+     *
+     * <p>微信红包详情页的金额/状态节点在默认深度之外，按默认层数采集必丢；
+     * 只在红包页面用更深的 {@code maxDepth}，避免改变其它页面的指纹。
+     *
+     * @return true = 因条数/深度上限丢弃了仍有内容的子树（调用方据此打截断信号）
+     */
+    static boolean collect(
+            AccessibilityNodeInfo node, ArrayList<String> out, int depth, int maxDepth) {
         if (node == null) {
             return false;
         }
@@ -38,7 +51,7 @@ final class AccessibilityTexts {
         try {
             append(node, out);
             final int count = node.getChildCount();
-            if (depth >= MAX_DEPTH) {
+            if (depth >= maxDepth) {
                 // 有子节点但已到深度上限：确实有内容没采
                 return count > 0;
             }
@@ -53,7 +66,7 @@ final class AccessibilityTexts {
                     continue;
                 }
                 try {
-                    truncated |= collect(child, out, depth + 1);
+                    truncated |= collect(child, out, depth + 1, maxDepth);
                 } finally {
                     child.recycle();
                 }
