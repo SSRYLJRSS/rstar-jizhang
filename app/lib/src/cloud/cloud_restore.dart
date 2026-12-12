@@ -55,6 +55,41 @@ String photoKeySetSha256(Iterable<String> keys) {
   return sha256Hex(utf8.encode(buffer.toString()));
 }
 
+/// `.db` 快照的照片引用预检（只读，用于恢复确认弹窗）。
+class SnapshotPhotoPrecheck {
+  /// 创建。
+  const SnapshotPhotoPrecheck({
+    required this.referenced,
+    required this.missing,
+  });
+
+  /// 库引用的照片数。
+  final int referenced;
+
+  /// 当前照片代里缺失的照片数。
+  final int missing;
+}
+
+/// 扫描一个 `.db` 快照对**当前**照片代的引用/缺失数。
+///
+/// 只读：不切代、不补齐、不阻断恢复；调用方负责把缺失数写进确认文案。
+Future<SnapshotPhotoPrecheck> precheckSnapshotPhotos({
+  required String dbPath,
+  required String photoRoot,
+}) async {
+  final snapshot = PhotoScanSnapshot.fromBridge(
+    await photoSnapshotScan(dbPath: dbPath, photoRoot: photoRoot),
+  );
+  var missing = 0;
+  for (final photo in snapshot.photos) {
+    if (photo.missing) missing++;
+  }
+  return SnapshotPhotoPrecheck(
+    referenced: snapshot.photos.length,
+    missing: missing,
+  );
+}
+
 /// `meta/<base>.meta.json`。
 class LedgerMeta {
   /// 创建。

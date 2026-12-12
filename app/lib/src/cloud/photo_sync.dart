@@ -104,6 +104,8 @@ class CloudFile {
     required this.fileId,
     required this.name,
     required this.size,
+    this.createdAt = '',
+    this.legacyFolder = false,
   });
 
   /// 云端 id。
@@ -114,6 +116,12 @@ class CloudFile {
 
   /// 字节数。
   final int size;
+
+  /// 服务器创建时间原文（仅展示/解析兜底）。
+  final String createdAt;
+
+  /// 是否来自旧品牌目录（只读并入）。
+  final bool legacyFolder;
 }
 
 /// 同名文件已存在（`check_name_mode: refuse` 的约定）。
@@ -372,6 +380,7 @@ class PhotoSyncEngine {
     required this.store,
     required this.cloud,
     this.config = const PhotoSyncConfig(),
+    this.shouldAbort,
     Future<void> Function(Duration)? wait,
     int Function()? now,
   }) : _wait = wait ?? ((duration) => Future<void>.delayed(duration)),
@@ -385,6 +394,9 @@ class PhotoSyncEngine {
 
   /// 配置。
   final PhotoSyncConfig config;
+
+  /// 外部中止信号（恢复进行中返回 true）：只在文件之间检查，当前文件做完即停。
+  final bool Function()? shouldAbort;
 
   final Future<void> Function(Duration) _wait;
   final int Function() _now;
@@ -457,6 +469,8 @@ class _PhotoSyncRun {
   bool aborted = false;
   int sinceFlush = 0;
   Future<void> _saveTail = Future<void>.value();
+
+  bool _stopRequested() => engine.shouldAbort?.call() ?? false;
 
   Future<PhotoSyncResult> execute() async {
     final epoch = await store.readEpoch();
@@ -585,6 +599,12 @@ class _PhotoSyncRun {
     final workers = min(concurrency, plan.length);
     Future<void> worker() async {
       while (!aborted) {
+        // 恢复在文件之间介入：本轮不写 manifest、不删除，避免旧快照覆盖 rebase。
+        if (_stopRequested()) {
+          aborted = true;
+          result.warnings.add('恢复进行中：本轮已中止（不写 manifest、不删除）');
+          return;
+        }
         final at = next;
         if (at >= plan.length) return;
         next++;
@@ -813,6 +833,12 @@ class _PhotoSyncRun {
     }
 
     for (final tombstone in deletable) {
+      // 恢复进行中：停止继续删除（已执行的删除已落索引，未执行的保留墓碑）。
+      if (_stopRequested()) {
+        aborted = true;
+        result.warnings.add('恢复进行中：停止继续删除');
+        break;
+      }
       if (stillReferenced(tombstone.key)) {
         // 删除前复查：库内又被引用 → 取消墓碑，不删云端。
         index.tombstones.remove(tombstone);

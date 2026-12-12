@@ -10,8 +10,11 @@ library;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
+import '../cloud/cloud_restore.dart';
+import '../cloud/recovery_coordinator.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -360,72 +363,74 @@ class _BackupPageState extends State<BackupPage> {
     setState(() => _busy = true);
     var ticket = '';
     try {
-      final preview = await inspectRstarBackup(
-        path: f.path,
-        password: password,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      ticket = preview.ticket;
-      if (!mounted) return;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(s.rstarPreviewTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(f.name, style: Theme.of(ctx).textTheme.titleSmall),
-                const SizedBox(height: 8),
-                Text(
-                  '${s.rstarPreviewDetails}: ${preview.detailCount}'
-                  ' · ${s.rstarPreviewPhotos}: ${preview.photoCount}',
-                ),
-                Text(
-                  '${s.rstarPreviewTarget}: '
-                  '${preview.targetBookCount} / ${preview.targetDetailCount}',
-                ),
-                if (preview.warnings.isNotEmpty) ...<Widget>[
+      await runRecoveryExclusive(() async {
+        final preview = await inspectRstarBackup(
+          path: f.path,
+          password: password,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        ticket = preview.ticket;
+        if (!mounted) return;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.rstarPreviewTitle),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(f.name, style: Theme.of(ctx).textTheme.titleSmall),
                   const SizedBox(height: 8),
-                  Text(s.rstarPreviewWarnings),
-                  for (final w in preview.warnings) Text('· $w'),
+                  Text(
+                    '${s.rstarPreviewDetails}: ${preview.detailCount}'
+                    ' · ${s.rstarPreviewPhotos}: ${preview.photoCount}',
+                  ),
+                  Text(
+                    '${s.rstarPreviewTarget}: '
+                    '${preview.targetBookCount} / ${preview.targetDetailCount}',
+                  ),
+                  if (preview.warnings.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(s.rstarPreviewWarnings),
+                    for (final w in preview.warnings) Text('· $w'),
+                  ],
+                  if (preview.targetExists) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(s.rstarRestoreConfirm),
+                  ],
                 ],
-                if (preview.targetExists) ...<Widget>[
-                  const SizedBox(height: 8),
-                  Text(s.rstarRestoreConfirm),
-                ],
-              ],
+              ),
             ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(s.backupRestore),
+              ),
+            ],
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(s.backupRestore),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) {
-        await cancelRstarRestore(ticket: ticket);
+        );
+        if (ok != true || !mounted) {
+          await cancelRstarRestore(ticket: ticket);
+          ticket = '';
+          return;
+        }
+        await commitRstarRestore(
+          ticket: ticket,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
         ticket = '';
-        return;
-      }
-      await commitRstarRestore(
-        ticket: ticket,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      ticket = '';
-      await ensureDb();
-      // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
-      // 这里再显式刷新一次，保证缓存指向新代。
-      await refreshPhotoPathCacheFromPlatform();
-      await _reload();
-      _toast(s.rstarRestoreDone);
+        await ensureDb();
+        // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
+        // 这里再显式刷新一次，保证缓存指向新代。
+        await refreshPhotoPathCacheFromPlatform();
+        await _reload();
+        _toast(s.rstarRestoreDone);
+      });
     } catch (e) {
       if (ticket.isNotEmpty) {
         try {
@@ -503,18 +508,47 @@ class _BackupPageState extends State<BackupPage> {
     }
     setState(() => _busy = true);
     try {
-      // restore_backup 只接受备份根目录内的文件：先复制进私有备份目录
-      final name = 'rstar-import-${DateTime.now().millisecondsSinceEpoch}.db';
-      final dest = '${snap.dir}${Platform.pathSeparator}$name';
-      await File(path).copy(dest);
-      await restoreBackup(
-        dirs: <String>[snap.dir],
-        path: dest,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      await ensureDb();
-      await _reload();
-      _toast(s.backupRestoreDone);
+      final support = await getApplicationSupportDirectory();
+      await runRecoveryExclusive(() async {
+        // restore_backup 只接受备份根目录内的文件：先复制进私有备份目录
+        final name = 'rstar-import-${DateTime.now().millisecondsSinceEpoch}.db';
+        final dest = '${snap.dir}${Platform.pathSeparator}$name';
+        await File(path).copy(dest);
+        // `.db` 不含照片：恢复前预检引用/缺失，缺失不阻断但必须提示「仅账本」。
+        final check = await precheckSnapshotPhotos(
+          dbPath: dest,
+          photoRoot: '${support.path}/$photoRootName',
+        );
+        if (!mounted) return;
+        final photoOk = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.backupRestore),
+            content: Text(
+              s.backupDbPhotoPrecheck(check.referenced, check.missing),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop<bool>(false),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop<bool>(true),
+                child: Text(s.backupRestore),
+              ),
+            ],
+          ),
+        );
+        if (photoOk != true || !mounted) return;
+        await restoreBackup(
+          dirs: <String>[snap.dir],
+          path: dest,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await ensureDb();
+        await _reload();
+        _toast(s.backupRestoreDone);
+      });
     } catch (e) {
       _toast('${s.backupRestoreFailed}：${errorText(e)}');
     } finally {
@@ -546,14 +580,47 @@ class _BackupPageState extends State<BackupPage> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await restoreBackup(
-        dirs: <String>[snap.dir, if (snap.legacyDir.isNotEmpty) snap.legacyDir],
-        path: f.path,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      await ensureDb();
-      await _reload();
-      _toast(s.backupRestoreDone);
+      final support = await getApplicationSupportDirectory();
+      await runRecoveryExclusive(() async {
+        // `.db` 不含照片：恢复前预检引用/缺失，缺失不阻断但必须提示「仅账本」。
+        final check = await precheckSnapshotPhotos(
+          dbPath: f.path,
+          photoRoot: '${support.path}/$photoRootName',
+        );
+        if (!mounted) return;
+        final photoOk = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.backupRestore),
+            content: Text(
+              s.backupDbPhotoPrecheck(check.referenced, check.missing),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop<bool>(false),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop<bool>(true),
+                child: Text(s.backupRestore),
+              ),
+            ],
+          ),
+        );
+        if (photoOk != true || !mounted) return;
+        await restoreBackup(
+          // 安全副本写第一个目录；旧品牌目录只读兼容。
+          dirs: <String>[
+            snap.dir,
+            if (snap.legacyDir.isNotEmpty) snap.legacyDir,
+          ],
+          path: f.path,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await ensureDb();
+        await _reload();
+        _toast(s.backupRestoreDone);
+      });
     } catch (e) {
       _toast('${s.backupRestoreFailed}：${errorText(e)}');
     } finally {

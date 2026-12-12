@@ -14,13 +14,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
 import '../cloud/alipan.dart';
 import '../cloud/cloud_restore.dart';
+import '../cloud/cloud_restore_temp.dart';
 import '../cloud/photo_restore_service.dart';
 import '../cloud/photo_sync.dart';
 import '../cloud/photo_sync_service.dart';
+import '../cloud/recovery_coordinator.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -391,84 +394,109 @@ class _CloudPageState extends State<CloudPage> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     var ticket = '';
+    var dest = '';
     try {
-      final dir = await BackupService.backupDir();
-      final ext = isBundle ? 'rstar' : 'db';
-      final name = 'rstar-cloud-${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final dest = File('$dir${Platform.pathSeparator}$name').path;
-      await AlipanClient.download(
-        f.fileId,
-        dest,
-        expectedSize: f.size > 0 ? f.size : null,
-      );
-      if (isBundle) {
-        final encrypted = await rstarPackageEncrypted(path: dest);
-        String? password;
-        if (encrypted) {
-          password = await _askPassword();
-          if (password == null || !mounted) return;
-        }
-        final preview = await inspectRstarBackup(
-          path: dest,
-          password: password,
-          nowMs: DateTime.now().millisecondsSinceEpoch,
+      final backupDir = await BackupService.backupDir();
+      final restoreTemp = await CloudRestoreTemp.directory();
+      await runRecoveryExclusive(() async {
+        final ext = isBundle ? 'rstar' : 'db';
+        dest = await CloudRestoreTemp.allocate(ext);
+        await AlipanClient.download(
+          f.fileId,
+          dest,
+          expectedSize: f.size > 0 ? f.size : null,
         );
-        ticket = preview.ticket;
-        if (!mounted) {
-          await cancelRstarRestore(ticket: ticket);
-          ticket = '';
-          return;
-        }
-        final confirm = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(s.rstarPreviewTitle),
-            content: Text(
-              '${s.rstarPreviewDetails}: ${preview.detailCount}\n'
-              '${s.rstarPreviewPhotos}: ${preview.photoCount}\n'
-              '${s.rstarPreviewTarget}: ${preview.targetBookCount} / '
-              '${preview.targetDetailCount}',
+        if (isBundle) {
+          final encrypted = await rstarPackageEncrypted(path: dest);
+          String? password;
+          if (encrypted) {
+            password = await _askPassword();
+            if (password == null || !mounted) return;
+          }
+          final preview = await inspectRstarBackup(
+            path: dest,
+            password: password,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          ticket = preview.ticket;
+          if (!mounted) {
+            await cancelRstarRestore(ticket: ticket);
+            ticket = '';
+            return;
+          }
+          final confirm = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(s.rstarPreviewTitle),
+              content: Text(
+                '${s.rstarPreviewDetails}: ${preview.detailCount}\n'
+                '${s.rstarPreviewPhotos}: ${preview.photoCount}\n'
+                '${s.rstarPreviewTarget}: ${preview.targetBookCount} / '
+                '${preview.targetDetailCount}',
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: Text(s.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: Text(s.backupRestore),
+                ),
+              ],
             ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(s.cancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text(s.backupRestore),
-              ),
-            ],
-          ),
-        );
-        if (confirm != true || !mounted) {
-          await cancelRstarRestore(ticket: ticket);
+          );
+          if (confirm != true || !mounted) {
+            await cancelRstarRestore(ticket: ticket);
+            ticket = '';
+            return;
+          }
+          await commitRstarRestore(
+            ticket: ticket,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
           ticket = '';
-          return;
+          // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
+          // 这里再显式刷新一次，保证缓存指向新代。
+          await refreshPhotoPathCacheFromPlatform();
+        } else {
+          // `.db` 不含照片：恢复前预检当前照片代的引用/缺失，缺失不阻断但必须提示。
+          final support = await getApplicationSupportDirectory();
+          final check = await precheckSnapshotPhotos(
+            dbPath: dest,
+            photoRoot: '${support.path}/$photoRootName',
+          );
+          if (!mounted) return;
+          final photoOk = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(s.backupRestore),
+              content: Text(
+                s.backupDbPhotoPrecheck(check.referenced, check.missing),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop<bool>(false),
+                  child: Text(s.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop<bool>(true),
+                  child: Text(s.backupRestore),
+                ),
+              ],
+            ),
+          );
+          if (photoOk != true || !mounted) return;
+          await restoreBackup(
+            // 安全副本写第一个目录（备份目录）；临时根只用于本次下载副本。
+            dirs: <String>[backupDir, restoreTemp.path],
+            path: dest,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
         }
-        await commitRstarRestore(
-          ticket: ticket,
-          nowMs: DateTime.now().millisecondsSinceEpoch,
-        );
-        ticket = '';
-        // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
-        // 这里再显式刷新一次，保证缓存指向新代。
-        await refreshPhotoPathCacheFromPlatform();
-      } else {
-        await restoreBackup(
-          dirs: <String>[dir],
-          path: dest,
-          nowMs: DateTime.now().millisecondsSinceEpoch,
-        );
-      }
-      await ensureDb();
+        await ensureDb();
+      });
       await _reload();
-      // 云端快照只用于本次恢复：落盘副本用完即删（恢复前安全副本由 Rust 侧保留）
-      try {
-        await File(dest).delete();
-      } on FileSystemException catch (e) {
-        debugPrint('[alipan] cleanup failed: $e');
-      }
       _toast(s.backupRestoreDone);
     } catch (e) {
       if (ticket.isNotEmpty) {
@@ -478,6 +506,14 @@ class _CloudPageState extends State<CloudPage> {
       }
       _toast('${s.backupRestoreFailed}：${errorText(e)}');
     } finally {
+      // 云端副本只用于本次恢复：成功/失败/取消都删（安全副本由 Rust 侧保留）。
+      if (dest.isNotEmpty) {
+        try {
+          await File(dest).delete();
+        } on FileSystemException catch (e) {
+          debugPrint('[alipan] cleanup failed: $e');
+        }
+      }
       if (mounted) setState(() => _busy = false);
     }
   }

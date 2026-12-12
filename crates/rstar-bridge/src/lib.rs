@@ -10,6 +10,9 @@
 
 pub mod api;
 
+// 恢复并发门：进程内读写锁 + 激活标志，供 api/auto 的数据库入口共用。
+mod recovery_gate;
+
 // WP-14：无障碍服务接线（迁入后逐函数对齐旧实现）
 pub mod auto;
 

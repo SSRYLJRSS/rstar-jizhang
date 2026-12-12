@@ -352,6 +352,74 @@ class PlatformChannel {
     }
   }
 
+  /// 标记恢复临界区状态（Android 侧用于让无障碍/通知事件延后重试）。
+  ///
+  /// 这是纯系统胶水标志，不是 FRB 契约；失败静默——Rust 侧的恢复门才是
+  /// 强制门，这里只用于减少自动记账事件的丢失。
+  static Future<void> setRecoveryInProgress(bool inProgress) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'setRecoveryInProgress',
+        <String, Object?>{'inProgress': inProgress},
+      );
+    } on PlatformException {
+      // 原生不可用不影响恢复本身。
+    } on MissingPluginException {
+      // 同上。
+    }
+  }
+
+  /// 读取备份密码存储状态：`has` = 可解密；`error` 非空 = 密码不可用。
+  static Future<({bool has, String error})> backupPasswordStatus() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'backupPasswordStatus',
+      );
+      return (has: raw?['has'] == true, error: raw?['error']?.toString() ?? '');
+    } on PlatformException catch (e) {
+      return (has: false, error: e.code);
+    } on MissingPluginException {
+      return (has: false, error: 'unavailable');
+    }
+  }
+
+  /// 保存备份密码（原生用 Keystore 包裹后存 SharedPreferences）。
+  static Future<bool> setBackupPassword(String password) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setBackupPassword',
+            <String, Object?>{'password': password},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 取回备份密码明文（仅查看/自动备份调用瞬间）。
+  static Future<String?> getBackupPassword() async {
+    try {
+      return await _channel.invokeMethod<String>('getBackupPassword');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 清除备份密码（删除 prefs 密文与 Keystore 别名）。
+  static Future<bool> clearBackupPassword() async {
+    try {
+      return await _channel.invokeMethod<bool>('clearBackupPassword') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 同步多条本地提醒（先撤销旧列表，再按新列表挂起）。
   static Future<bool> syncReminders(List<ScheduledReminder> items) async {
     try {

@@ -242,7 +242,13 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
         for (final file in files)
           if (!file.name.endsWith('.meta.json') &&
               (file.name.endsWith('.db') || file.name.endsWith('.rstar')))
-            CloudFile(fileId: file.fileId, name: file.name, size: file.size),
+            CloudFile(
+              fileId: file.fileId,
+              name: file.name,
+              size: file.size,
+              createdAt: file.createdAt,
+              legacyFolder: file.legacyFolder,
+            ),
       ];
     } catch (e) {
       throw _mapError(e, '列出云端备份失败');

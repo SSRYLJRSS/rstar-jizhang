@@ -47,10 +47,23 @@ const String kAlipanAuto = 'alipan_auto';
 /// 云端保留份数。
 const String kAlipanKeep = 'alipan_keep';
 
+/// 上次**成功**上传时间（毫秒）；每日节奏 24h 只看这个值。
+const String kAlipanLastUploadMsKey = 'alipan_last_upload_ms';
+
+/// 上次成功上传的云端文件名（展示/诊断）。
+const String kAlipanLastUploadNameKey = 'alipan_last_upload_name';
+
+/// 云上传错误（人读；`backup_last_error` 只留本地备份错误）。
+const String kAlipanLastErrorKey = 'alipan_last_error';
+
+/// 上次尝试上传时间（毫秒，成功/失败都写）：失败短退避用。
+const String kAlipanLastAttemptMsKey = 'alipan_last_attempt_ms';
+
 /// 云端备份目录名（阿里云盘根目录下；新上传只写这里）。
 const String kAlipanFolderName = 'R星记账备份';
 
 /// 旧品牌云端目录：只读并入列表，改名前的云端备份仍可下载恢复。
+const String kAlipanLegacyFolderName = '小星记账备份';
 
 /// 内置应用凭据（开放平台应用，构建时注入）。
 ///
@@ -95,6 +108,7 @@ class AlipanFile {
     required this.size,
     required this.createdAt,
     this.type = 'file',
+    this.legacyFolder = false,
   });
 
   /// 文件 id
@@ -112,8 +126,21 @@ class AlipanFile {
   /// `file` / `folder`。
   final String type;
 
+  /// 是否来自旧品牌目录（只读并入：不可删、prune 不碰）。
+  final bool legacyFolder;
+
   /// 是否目录。
   bool get isFolder => type == 'folder';
+
+  /// 标记为旧目录文件（保留其余元数据）。
+  AlipanFile asLegacy() => AlipanFile(
+    fileId: fileId,
+    name: name,
+    size: size,
+    createdAt: createdAt,
+    type: type,
+    legacyFolder: true,
+  );
 }
 
 /// 一次授权会话：授权地址 + 一次性 state。
@@ -337,7 +364,10 @@ class AlipanClient {
     await _set(kAlipanClientSecret, secret.trim());
   }
 
-  /// 断开连接（保留 client_id，清 token 与 needs_reauth）。
+  /// 退出账号（保留偏好与 client_id，清登录信息与云状态键）。
+  ///
+  /// 偏好（`alipan_auto` / `alipan_keep` / `alipan_upload_mode` / 加密包开关）
+  /// 不是登录信息，重新登录后继续生效。
   static Future<void> disconnect() async {
     for (final k in <String>[
       kAlipanTokenBundle,
@@ -349,6 +379,10 @@ class AlipanClient {
       kAlipanFolderId,
       kAlipanCodeVerifier,
       kAlipanAuthState,
+      kAlipanLastUploadMsKey,
+      kAlipanLastUploadNameKey,
+      kAlipanLastErrorKey,
+      kAlipanLastAttemptMsKey,
     ]) {
       await _set(k, '');
     }
@@ -702,28 +736,36 @@ class AlipanClient {
   }
 
   /// 确保备份目录存在，返回目录 file_id（缓存到 configs）。
-  static Future<String> ensureFolder({AlipanTransport? transport}) async {
+  ///
+  /// `verifyCached` 为 true 时按路径复核缓存：目录不存在/已换账号时清缓存重解析
+  /// （修 `.db` 快照把旧手机的 `alipan_folder_id` 带过来导致列错目录）。
+  /// 网络/限流等临时错误保留缓存，不因一次校验失败阻断。
+  static Future<String> ensureFolder({
+    AlipanTransport? transport,
+    bool verifyCached = false,
+  }) async {
     final saved = await getConfig(key: kAlipanFolderId);
-    if (saved.isNotEmpty) return saved;
+    if (saved.isNotEmpty && !verifyCached) return saved;
     final token = await _token();
     final drive = await driveId(transport: transport);
-    try {
-      final got = await _post(
-        '/adrive/v1.0/openFile/get_by_path',
-        <String, dynamic>{
-          'drive_id': drive,
-          'file_path': '/$kAlipanFolderName',
-        },
-        token: token,
-        transport: transport,
-      );
-      final id = (got['file_id'] ?? '').toString();
-      if (id.isNotEmpty) {
-        await setConfig(key: kAlipanFolderId, value: id);
-        return id;
+    if (saved.isNotEmpty) {
+      try {
+        final resolved = await _folderIdByPath(token, drive, transport);
+        if (resolved == saved) return saved;
+        if (resolved != null) {
+          await setConfig(key: kAlipanFolderId, value: resolved);
+          return resolved;
+        }
+        await setConfig(key: kAlipanFolderId, value: '');
+      } on AlipanException catch (e) {
+        if (!isNotFound(e)) return saved;
+        await setConfig(key: kAlipanFolderId, value: '');
       }
-    } on AlipanException {
-      // 不存在 → 走创建
+    }
+    final existing = await _folderIdByPath(token, drive, transport);
+    if (existing != null) {
+      await setConfig(key: kAlipanFolderId, value: existing);
+      return existing;
     }
     try {
       final created = await _post(
@@ -745,6 +787,20 @@ class AlipanClient {
     } on AlipanException catch (e) {
       // 并发创建时 refuse 会报已存在：按路径再解析一次。
       if (!isNameConflict(e)) rethrow;
+      final id = await _folderIdByPath(token, drive, transport);
+      if (id == null) rethrow;
+      await setConfig(key: kAlipanFolderId, value: id);
+      return id;
+    }
+  }
+
+  /// 按绝对路径解析目录 id；不存在返回 null。
+  static Future<String?> _folderIdByPath(
+    String token,
+    String drive,
+    AlipanTransport? transport,
+  ) async {
+    try {
       final got = await _post(
         '/adrive/v1.0/openFile/get_by_path',
         <String, dynamic>{
@@ -755,9 +811,10 @@ class AlipanClient {
         transport: transport,
       );
       final id = (got['file_id'] ?? '').toString();
-      if (id.isEmpty) rethrow;
-      await setConfig(key: kAlipanFolderId, value: id);
-      return id;
+      return id.isEmpty ? null : id;
+    } on AlipanException catch (e) {
+      if (isNotFound(e)) return null;
+      rethrow;
     }
   }
 
@@ -868,8 +925,13 @@ class AlipanClient {
 
   // ---- 文件 ----
 
-  /// 上传本地文件到备份目录（手动 `.rstar` 上传，保持 `auto_rename`）。
-  static Future<void> upload(String localPath, {String? name}) async {
+  /// 上传本地文件到备份目录（默认 `auto_rename`，统一管线请用
+  /// [uploadToBackupFolder] 并显式 `refuse`）。
+  static Future<void> upload(
+    String localPath, {
+    String? name,
+    String checkNameMode = 'auto_rename',
+  }) async {
     final token = await _token();
     final drive = await driveId();
     final folder = await ensureFolder();
@@ -883,6 +945,27 @@ class AlipanClient {
       folder: folder,
       file: file,
       fileName: fileName,
+      checkNameMode: checkNameMode,
+    );
+  }
+
+  /// 上传到备份根目录（统一上传管线）；同名策略默认 `refuse`，绝不自动改名。
+  static Future<AlipanFile> uploadToBackupFolder({
+    required File file,
+    required String name,
+    String checkNameMode = 'refuse',
+  }) async {
+    final token = await _token();
+    final drive = await driveId();
+    // 目录缓存按路径复核：旧手机带来的 folder_id 不会把上传引到错误目录。
+    final folder = await ensureFolder(verifyCached: true);
+    return uploadToFolder(
+      folderId: folder,
+      file: file,
+      fileName: name,
+      checkNameMode: checkNameMode,
+      token: token,
+      drive: drive,
     );
   }
 
@@ -1010,7 +1093,8 @@ class AlipanClient {
   }) async {
     final token = await _token();
     final drive = await driveId(transport: transport);
-    final folder = await ensureFolder(transport: transport);
+    // 新目录：缓存按路径复核，避免旧手机 folder_id 跨机污染。
+    final folder = await ensureFolder(transport: transport, verifyCached: true);
     final all = <AlipanFile>[
       ...await listFolderWith(
         transport ?? defaultTransport,
@@ -1019,6 +1103,32 @@ class AlipanClient {
         folder: folder,
       ),
     ];
+    // 旧品牌目录只读并入（只列 .db/.rstar，打 legacy 标记，不可删、prune 不碰）。
+    final legacy = await getByPath(
+      '/$kAlipanLegacyFolderName',
+      transport: transport,
+      token: token,
+      drive: drive,
+    );
+    if (legacy != null && legacy.isFolder) {
+      try {
+        final files = await listFolderWith(
+          transport ?? defaultTransport,
+          token: token,
+          drive: drive,
+          folder: legacy.fileId,
+        );
+        for (final file in files) {
+          final lower = file.name.toLowerCase();
+          if (lower.endsWith('.db') || lower.endsWith('.rstar')) {
+            all.add(file.asLegacy());
+          }
+        }
+      } on AlipanException catch (e) {
+        // 目录在查询与列举之间消失：跳过；其它错误照常上报。
+        if (!isNotFound(e)) rethrow;
+      }
+    }
     return mergeFiles(all);
   }
 
@@ -1240,13 +1350,43 @@ class AlipanClient {
     );
   }
 
-  /// 按保留份数清理云端旧备份（名称以 `rstar-` 开头）。
+  /// 按保留份数清理云端旧备份：`.db` 快照与 `.rstar` 包**分池**，各保留 [keep]。
+  ///
+  /// - 旧品牌目录（`legacyFolder`）只读并入，永不参与计数/删除；
+  /// - 删除 `.db` 时成对删 `meta/<base>.meta.json`（存在才删，缺失忽略）；
+  /// - 分池避免即时上传的快照把手工/加密包挤出保留池。
   static Future<void> prune(int keep) async {
     if (keep <= 0) return;
-    final list = (await listFiles()).where((f) => f.name.startsWith('rstar-'));
-    final all = list.toList();
-    for (final f in all.skip(keep)) {
-      await delete(f.fileId);
+    final fresh = (await listFiles())
+        .where((f) => !f.legacyFolder)
+        .toList(growable: false);
+    final snapshots = fresh
+        .where((f) => f.name.toLowerCase().endsWith('.db'))
+        .toList(growable: false);
+    final bundles = fresh
+        .where((f) => f.name.toLowerCase().endsWith('.rstar'))
+        .toList(growable: false);
+    for (final file in snapshots.skip(keep)) {
+      await delete(file.fileId);
+      await _deleteMetaFor(file.name);
+    }
+    for (final file in bundles.skip(keep)) {
+      await delete(file.fileId);
+    }
+  }
+
+  /// 删除 `meta/<base>.meta.json`（不存在/失败都忽略）。
+  static Future<void> _deleteMetaFor(String ledgerName) async {
+    final lower = ledgerName.toLowerCase();
+    if (!lower.endsWith('.db')) return;
+    final base = ledgerName.substring(0, ledgerName.length - 3);
+    try {
+      final meta = await getByPath('/$kAlipanFolderName/meta/$base.meta.json');
+      if (meta != null && !meta.isFolder) {
+        await delete(meta.fileId);
+      }
+    } catch (_) {
+      // meta 不是恢复前置条件：删不到不影响快照清理。
     }
   }
 

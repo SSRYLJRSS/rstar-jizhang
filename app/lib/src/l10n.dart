@@ -2332,6 +2332,15 @@ abstract class RstarStrings {
   /// 云盘：重新登录按钮。
   String get alipanReconnect;
 
+  /// 云盘：网络不可用（自动上传暂时失败）。
+  String get cloudOffline;
+
+  /// 备份密码不可用（Keystore 失效/密文缺失）：自动备份暂停，不降级明文。
+  String get backupPasswordUnavailable;
+
+  /// `.db` 恢复预检：引用/缺失照片数；缺失不阻断但必须显式提示「仅账本」。
+  String backupDbPhotoPrecheck(int referenced, int missing);
+
   // ---- 云盘照片同步（ADR-0068） ----
   /// 照片同步分组标题。
   String get photoSyncTitle;
@@ -4971,6 +4980,13 @@ class RstarStringsZh extends RstarStrings {
   String get alipanNeedsReauthHint => '登录状态已失效，自动同步已暂停；重新登录后恢复。';
   @override
   String get alipanReconnect => '重新登录';
+  @override
+  String get cloudOffline => '网络不可用';
+  @override
+  String get backupPasswordUnavailable => '备份密码不可用，请重新设置';
+  @override
+  String backupDbPhotoPrecheck(int referenced, int missing) =>
+      '引用 $referenced 张照片，缺失 $missing 张；仅恢复账本，缺失照片不会自动补齐。';
   @override
   String get photoSyncTitle => '照片同步';
   @override
@@ -7636,6 +7652,15 @@ class RstarStringsEn extends RstarStrings {
       'Your sign-in expired; auto sync is paused until you sign in again.';
   @override
   String get alipanReconnect => 'Sign in again';
+  @override
+  String get cloudOffline => 'Network unavailable';
+  @override
+  String get backupPasswordUnavailable =>
+      'Backup password unavailable. Please set it again.';
+  @override
+  String backupDbPhotoPrecheck(int referenced, int missing) =>
+      'References $referenced photos, $missing missing; only the ledger is '
+      'restored and missing photos will not be filled automatically.';
   @override
   String get photoSyncTitle => 'Photo sync';
   @override
