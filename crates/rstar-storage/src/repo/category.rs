@@ -417,10 +417,16 @@ impl<'a> CategoryRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 按名称在账本内找未删二级分类（借贷语义识别与自动映射依赖名称匹配）。
     /// 按名称解析二级分类（RP-03/RP-22 共享语义）。
     ///
-    /// 必须限定 `book_id + detail_type`；可选 `group_name` 进一步限定一级组。
+    /// 归属以一级组为准（`g.book_id + g.detail_type`）：分类管理页与记账页都按
+    /// 「组所属账本/类型」展示二级分类；导入数据的 `categories.book_id` 可能与组
+    /// 不一致，若仍按 `c.book_id` 过滤，界面看得到的分类会解析不到（自动记账会
+    /// 记成「未分类」）。
+    ///
+    /// 名称在 Rust 侧 `trim()` 后比较：导入名称可能带首尾空白，界面看不出来，
+    /// 精确 SQL 比较会漏。`group_name` 只用于进一步收窄一级组。
+    ///
     /// 0 条 = 未匹配，1 条 = 成功，>1 条 = 歧义（调用方不得随便取第一条）。
     pub fn resolve_category(
         &self,
@@ -433,24 +439,33 @@ impl<'a> CategoryRepo<'a> {
         if name.is_empty() {
             return Ok(CategoryMatch::None);
         }
+        let group_name = group_name.map(str::trim).filter(|s| !s.is_empty());
         let mut stmt = self.conn.prepare(
             "SELECT c.* FROM categories c
              JOIN type_groups g ON g.id = c.group_id
-             WHERE c.book_id = ?1 AND c.deleted = 0 AND g.deleted = 0
-               AND g.detail_type = ?2 AND c.name = ?3
-               AND (?4 IS NULL OR g.name = ?4)
-             ORDER BY c.id LIMIT 2",
+             WHERE g.book_id = ?1 AND c.deleted = 0 AND g.deleted = 0
+               AND g.detail_type = ?2
+               AND (?3 IS NULL OR TRIM(g.name) = ?3)
+             ORDER BY c.id",
         )?;
-        let mut rows = stmt.query_map(
-            rusqlite::params![book_id, i64::from(detail_type), name, group_name],
+        let rows = stmt.query_map(
+            rusqlite::params![book_id, i64::from(detail_type), group_name],
             Self::map_category,
         )?;
-        let first = rows.next().transpose()?;
-        let second = rows.next().transpose()?;
-        Ok(match (first, second) {
-            (None, _) => CategoryMatch::None,
-            (Some(c), None) => CategoryMatch::One(c),
-            (Some(_), Some(_)) => CategoryMatch::Ambiguous,
+        let mut first: Option<Category> = None;
+        for row in rows {
+            let c = row?;
+            if c.name.trim() != name {
+                continue;
+            }
+            if first.is_some() {
+                return Ok(CategoryMatch::Ambiguous);
+            }
+            first = Some(c);
+        }
+        Ok(match first {
+            Some(c) => CategoryMatch::One(c),
+            None => CategoryMatch::None,
         })
     }
 
@@ -502,6 +517,113 @@ mod tests {
             })
             .unwrap();
         (gid, cid)
+    }
+
+    /// 分类页/记账页按「一级组所属账本」展示二级分类；导入数据若出现
+    /// `categories.book_id` 与组不一致，解析必须仍能命中，否则界面看得到的
+    /// 分类会被自动记账判成「未分类」。
+    #[test]
+    fn resolve_category_uses_group_book_not_category_book() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let income_group = repo
+            .list_groups(crate::seed::DEFAULT_BOOK_ID, 1)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.name == "收入")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id, month_start, theme, sort)
+             VALUES (2, 'ztest', 0, 1, 1, 0)",
+            [],
+        )
+        .unwrap();
+        // 可见性以组为准：list_categories_by_group 不看 categories.book_id。
+        let cid = repo
+            .insert_category(&Category {
+                book_id: 2,
+                detail_type: 1,
+                group_id: income_group.id,
+                name: "跨账本红包".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(repo
+            .list_categories_by_group(income_group.id)
+            .unwrap()
+            .iter()
+            .any(|c| c.id == cid));
+        assert_eq!(
+            repo.resolve_category(crate::seed::DEFAULT_BOOK_ID, 1, "跨账本红包", None)
+                .unwrap(),
+            CategoryMatch::One(repo.get_category(cid).unwrap())
+        );
+    }
+
+    /// 导入的分类名可能带首尾空白（含全角空格）；界面看不出来，精确比较会漏。
+    #[test]
+    fn resolve_category_trims_name_whitespace() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let income_group = repo
+            .list_groups(crate::seed::DEFAULT_BOOK_ID, 1)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.name == "收入")
+            .unwrap();
+        for (name, query) in [
+            ("空白红包 ", "空白红包"),
+            ("\u{3000}空白红包二", "空白红包二"),
+            ("\t空白红包三\n", "空白红包三"),
+        ] {
+            let cid = repo
+                .insert_category(&Category {
+                    book_id: crate::seed::DEFAULT_BOOK_ID,
+                    detail_type: 1,
+                    group_id: income_group.id,
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(
+                repo.resolve_category(crate::seed::DEFAULT_BOOK_ID, 1, query, None)
+                    .unwrap(),
+                CategoryMatch::One(repo.get_category(cid).unwrap()),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// 同名分类仍必须报歧义，不能取第一条（回归：不能为修 whitespace 放松成首条命中）。
+    #[test]
+    fn resolve_category_still_reports_duplicate_names_as_ambiguous() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let mut groups = repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 1).unwrap();
+        let second = repo
+            .insert_group(&CategoryGroup {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 1,
+                name: "收入二".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        groups.push(repo.get_group(second).unwrap());
+        for g in [groups[0].id, second] {
+            repo.insert_category(&Category {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 1,
+                group_id: g,
+                name: "双份红包".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            repo.resolve_category(crate::seed::DEFAULT_BOOK_ID, 1, "双份红包", None)
+                .unwrap(),
+            CategoryMatch::Ambiguous
+        );
     }
 
     #[test]
