@@ -14,7 +14,7 @@ import 'package:path_provider/path_provider.dart';
 /// 云端恢复临时目录名（与 `ledger.db` 同 app support）。
 const String kRestoreTempDirName = 'rstar-restore-temp';
 
-/// 启动清理阈值：超过 1 小时的残留视为被杀进程遗留。
+/// 启动清理阈值：超过阈值的残留视为被杀进程遗留。
 const Duration kRestoreTempMaxAge = Duration(hours: 1);
 
 /// 云端恢复临时目录。

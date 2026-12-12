@@ -5,6 +5,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 
 class _FakeStore implements BackupPasswordStore {
   _FakeStore(this.value);
@@ -44,6 +45,7 @@ void main() {
     calls.clear();
     statusHas = true;
     statusError = '';
+    PlatformChannel.debugForceNative = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
@@ -64,6 +66,7 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+    PlatformChannel.debugForceNative = null;
     BackupPasswords.resetForTest();
   });
 

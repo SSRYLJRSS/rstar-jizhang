@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../db.dart';
 import '../format.dart';
+import '../l10n.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import 'alipan.dart';
@@ -250,6 +251,15 @@ class PhotoSyncService implements PhotoSyncController {
     _restorePaused = false;
   }
 
+  /// 测试隔离：清掉暂停/运行标志与去抖定时器。
+  @visibleForTesting
+  void resetForTest() {
+    _restorePaused = false;
+    _running = false;
+    _debounce?.cancel();
+    _debounce = null;
+  }
+
   @override
   void onBookkeepingSaved() {
     // 开关关闭时不挂 5 分钟定时器：既省电，也避免测试/后台留下无意义 Timer。
@@ -285,10 +295,26 @@ class PhotoSyncService implements PhotoSyncController {
       connected = false;
     }
     if (!connected) {
+      var reauth = false;
+      try {
+        reauth = await AlipanClient.needsReauth();
+      } catch (_) {
+        // 状态不可读时按普通离线处理。
+      }
       try {
         await setConfig(key: kPhotoSyncPendingKey, value: '1');
       } catch (_) {}
-      _emit(_status.value.copyWith(offlineQueued: true));
+      // 登录失效与离线是两种出口：前者要引导重新登录，而不是排队重试。
+      _emit(
+        _status.value.copyWith(
+          offlineQueued: !reauth,
+          lastError: reauth
+              ? RstarStrings.fromTag(
+                  PlatformDispatcher.instance.locale.languageCode,
+                ).alipanNeedsReauth
+              : '',
+        ),
+      );
       return;
     }
     await syncNow();

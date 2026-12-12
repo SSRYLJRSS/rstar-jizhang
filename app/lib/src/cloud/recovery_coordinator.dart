@@ -17,31 +17,43 @@ class RecoveryCoordinator {
   /// 全局单例。
   static final RecoveryCoordinator instance = RecoveryCoordinator._();
 
-  Future<void> _tail = Future<void>.value();
-  int _pending = 0;
+  bool _busy = false;
+  final List<Completer<void>> _waiters = <Completer<void>>[];
 
   /// 是否有恢复正在执行或排队。
-  bool get inProgress => _pending > 0;
+  bool get inProgress => _busy || _waiters.isNotEmpty;
 
   /// 串行执行 [action]；前一次恢复结束（成功/失败）后才开始下一次。
-  Future<T> runExclusive<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    _pending++;
-    final previous = _tail;
-    _tail = previous
-        .then((_) async {
-          try {
-            completer.complete(await action());
-          } catch (error, stack) {
-            completer.completeError(error, stack);
-          } finally {
-            _pending--;
-          }
-        })
-        .catchError((Object _) {
-          // 单个恢复失败不阻断后续排队者。
-        });
-    return completer.future;
+  ///
+  /// 排队者只 await 自己创建 Completer 的 Future（同一 zone），不等待其他
+  /// 调用方留下/跨 zone 的链；widget 测试的 fake async 下不会悬空。
+  Future<T> runExclusive<T>(Future<T> Function() action) async {
+    if (_busy) {
+      final wait = Completer<void>();
+      _waiters.add(wait);
+      await wait.future;
+      // 被唤醒时锁已由上一个持有者直接移交，不再置位，避免交接间隙。
+    } else {
+      _busy = true;
+    }
+    try {
+      return await action();
+    } finally {
+      if (_waiters.isNotEmpty) {
+        _waiters.removeAt(0).complete();
+      } else {
+        _busy = false;
+      }
+    }
+  }
+
+  /// 测试隔离：清空等待者与进行中标志。
+  void resetForTest() {
+    for (final waiter in _waiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    _waiters.clear();
+    _busy = false;
   }
 }
 
@@ -51,13 +63,14 @@ class RecoveryCoordinator {
 /// 保证恢复期间没有第二轮照片同步/自动上传，原生事件也能延后重试。
 Future<T> runRecoveryExclusive<T>(Future<T> Function() action) {
   return RecoveryCoordinator.instance.runExclusive(() async {
-    await PlatformChannel.setRecoveryInProgress(true);
+    // 原生标志只是「减少事件丢失」的尽力而为，不阻塞恢复本身；强制门在 Rust。
+    PlatformChannel.setRecoveryInProgress(true);
     await PhotoSyncService.instance.pauseForRestore();
     try {
       return await action();
     } finally {
       PhotoSyncService.instance.resumeAfterRestore();
-      await PlatformChannel.setRecoveryInProgress(false);
+      PlatformChannel.setRecoveryInProgress(false);
     }
   });
 }
