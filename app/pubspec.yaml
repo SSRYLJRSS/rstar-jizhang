@@ -2,7 +2,7 @@ name: rstar_flutter
 description: "R星记账（Rstar）Rust 重写版 Flutter UI（WP-11：脚手架 + FRB 最小闭环）。"
 publish_to: 'none' # 私有包，不发布 pub.dev
 
-version: 1.50.0+7
+version: 1.60.0+8
 
 environment:
   sdk: ^3.14.0
