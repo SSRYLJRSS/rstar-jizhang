@@ -1088,21 +1088,27 @@ fn store_once(
         return Ok(StoreResult::Duplicate);
     }
     // 同额短窗口提示：不拦截（可能是两笔真实同额消费），只把「可能重复」写进备注。
+    // 红包已用 auto_rp 5 分钟键按「方向+金额+对方」去重，收发同额是正常场景；
+    // 再追加「同额账单，请核对是否重复」只会误导。
     let hinted;
-    let draft = match same_amount_hint(&tx, cfg.book_id, draft, now_ms, lang)? {
-        Some(hint) if !draft.note.contains(&hint) => {
-            let note = if draft.note.is_empty() {
-                hint
-            } else {
-                format!("{}（{hint}）", draft.note)
-            };
-            hinted = DraftBill {
-                note,
-                ..draft.clone()
-            };
-            &hinted
+    let draft = if red_packet {
+        draft
+    } else {
+        match same_amount_hint(&tx, cfg.book_id, draft, now_ms, lang)? {
+            Some(hint) if !draft.note.contains(&hint) => {
+                let note = if draft.note.is_empty() {
+                    hint
+                } else {
+                    format!("{}（{hint}）", draft.note)
+                };
+                hinted = DraftBill {
+                    note,
+                    ..draft.clone()
+                };
+                &hinted
+            }
+            _ => draft,
         }
-        _ => draft,
     };
     // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认
     let mode = ConfigRepo::new(&tx).get(CONFIG_AUTO_MODE)?;
@@ -4437,6 +4443,16 @@ mod tests {
         }
     }
 
+    /// 种子数据里收入「红包」只有一条，必须能按名解析（排除规则/常量错误）。
+    #[test]
+    fn seeded_income_red_packet_category_resolves() {
+        let conn = seeded();
+        let m = CategoryRepo::new(&conn)
+            .resolve_category(seed::DEFAULT_BOOK_ID, detail_type::INCOME, "红包", None)
+            .unwrap();
+        assert!(matches!(m, CategoryMatch::One(_)), "{m:?}");
+    }
+
     /// 收发红包都走现有 `auto_mode`：草稿模式下两条都进草稿箱，不直接入账。
     #[test]
     fn red_packet_both_directions_follow_draft_mode() {
@@ -4522,6 +4538,88 @@ mod tests {
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
         assert_eq!(list.len(), 2, "5 分钟内 1 笔，窗口外第 2 笔");
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 红包来源不追加「同额账单，请核对是否重复」：收发/不同发送者同额 0.01 是
+    /// 正常场景，红包已有自己的 5 分钟去重键。
+    #[test]
+    fn red_packet_has_no_same_amount_hint() {
+        let db = temp_db("rp_no_hint");
+        let now = 1_760_000_000_000;
+        let mut first = rp_draft(BillKind::Income, 1, "<甲>的红包");
+        first.occurred_at = now;
+        let mut second = rp_draft(BillKind::Income, 1, "<乙>的红包");
+        second.occurred_at = now + 1_000;
+        for (d, at) in [(&first, now), (&second, now + 1_000)] {
+            let r = store_draft_with_order(
+                &db,
+                "com.tencent.mm",
+                "rp-fp",
+                Channel::A11y,
+                d,
+                Some("微信零钱"),
+                None,
+                Some("红包"),
+                None,
+                at,
+                Lang::Zh,
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
+        }
+        let hint = strings(Lang::Zh).auto_remark_same_amount;
+        let conn = rstar_storage::open(&db).unwrap();
+        let list = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(list.len(), 2);
+        for d in &list {
+            assert!(
+                d.remark.as_deref().is_none_or(|r| !r.contains(hint)),
+                "红包备注不应带同额提示: {:?}",
+                d.remark
+            );
+        }
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 对照：非红包的同额自动明细仍保留「同额」提示（本修复只针对红包来源）。
+    #[test]
+    fn non_red_packet_still_gets_same_amount_hint() {
+        let db = temp_db("same_amount_hint");
+        let now = 1_760_000_000_000;
+        let first = expense_draft("甲店");
+        let mut second = expense_draft("乙店");
+        second.occurred_at = now + 1_000;
+        for (d, fp, at) in [(&first, "page-a", now), (&second, "page-b", now + 1_000)] {
+            let r = store_draft_with_order(
+                &db,
+                "com.example.app",
+                fp,
+                Channel::A11y,
+                d,
+                Some("现金"),
+                None,
+                Some("午餐"),
+                None,
+                at,
+                Lang::Zh,
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
+        }
+        let hint = strings(Lang::Zh).auto_remark_same_amount;
+        let conn = rstar_storage::open(&db).unwrap();
+        let list = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(
+            list.iter()
+                .any(|d| d.remark.as_deref().is_some_and(|r| r.contains(hint))),
+            "非红包同额仍应提示"
+        );
         let _ = std::fs::remove_file(&db);
     }
 

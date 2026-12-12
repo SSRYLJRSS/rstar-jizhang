@@ -141,9 +141,12 @@ fn bare_cents(text: &str) -> Option<i64> {
 /// 合并句 `N个红包共X元` 的总额（分），无则 None。
 ///
 /// 金额只从合并句取：领取列表里也有 `0.01元`，群红包取列表会取错人。
+/// 不要求整段以「元」结尾：真机上同一 TextView 可能带状态尾巴
+/// （`…元，已领取`）或空格（`… 元`），从 `个红包共` 之后取连续数字/千分位/
+/// 小数点即可，后面跟什么不影响。
 fn group_total(text: &str) -> Option<i64> {
-    let s = text.trim().strip_suffix('元')?;
-    let (count, rest) = s.split_once("个红包共")?;
+    let (count, rest) = text.trim().split_once("个红包共")?;
+    let count = count.trim();
     if count.is_empty() || !count.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -151,8 +154,13 @@ fn group_total(text: &str) -> Option<i64> {
         Ok(n) if n > 0 => {}
         _ => return None,
     }
-    let body = rest.replace(',', "");
-    if body.is_empty() || !body.chars().all(|c| c.is_ascii_digit() || c == '.') {
+    let body: String = rest
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
+        .filter(|c| *c != ',')
+        .collect();
+    if body.is_empty() {
         return None;
     }
     super::common::parse_amount(&body).filter(|v| *v > 0)
@@ -507,6 +515,25 @@ mod tests {
         );
         assert_eq!(page, PageKind::PaySuccess);
         assert!(ok);
+    }
+
+    /// 合并句容忍状态尾巴/空格：真机同一节点可能带「，已领取」等后缀。
+    #[test]
+    fn group_total_tolerates_trailing_text_and_spaces() {
+        for (text, cents) in [
+            ("1个红包共0.01元，恭喜发财", 1),
+            ("1个红包共0.01元 ", 1),
+            ("1个红包共0.01 元", 1),
+            ("1个红包共1,234.56元，已领取", 123_456),
+            ("2个红包共0.02元", 2),
+        ] {
+            assert_eq!(group_total(text), Some(cents), "{text}");
+        }
+        // 只有前缀/金额不完整时不猜。
+        assert_eq!(group_total("1个红包共"), None);
+        assert_eq!(group_total("个红包共0.01元"), None);
+        assert_eq!(group_total("0个红包共0.01元"), None);
+        assert_eq!(group_total("1个红包共0元"), None);
     }
 
     /// 过期/退回页：两个方向都不命中，也不回落到旧「的红包即收入」。
