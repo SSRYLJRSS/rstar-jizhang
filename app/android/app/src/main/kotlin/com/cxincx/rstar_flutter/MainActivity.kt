@@ -317,9 +317,6 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
-                    "requestAddTile" -> result.success(
-                        com.cxincx.rstar.AutoStateBridge.requestAddTile(applicationContext)
-                    )
                     // 首次进入设置页/首次启用无障碍后申请一次；notif_asked 防反复弹。
                     "requestNotificationPermissionOnce" -> {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||

@@ -134,9 +134,6 @@ abstract class AutoBookkeepingGateway {
   /// 跳系统本应用通知设置。
   Future<bool> openNotificationSettings() async => false;
 
-  /// Android 13+ 请求添加磁贴。
-  Future<bool> requestAddTile() async => false;
-
   /// 让无障碍服务弹出预览面板；返回是否真的展示。
   Future<bool> previewPanel();
 }
@@ -301,9 +298,6 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
   @override
   Future<bool> openNotificationSettings() =>
       PlatformChannel.openNotificationSettings();
-
-  @override
-  Future<bool> requestAddTile() => PlatformChannel.requestAddTile();
 
   @override
   Future<bool> previewPanel() async {

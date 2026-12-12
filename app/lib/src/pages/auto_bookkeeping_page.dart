@@ -195,14 +195,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         if (!mounted) return;
         if (!running) _toast(s.autoEntryNeedService);
       } else {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(s.autoEntryOffToast),
-              action: SnackBarAction(label: s.autoAddTile, onPressed: _addTile),
-            ),
-          );
+        await _showEntryOffHint(s);
       }
     } catch (e) {
       if (!mounted) return;
@@ -243,9 +236,23 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     if (!opened) setState(() => _actionError = s.autoActionFailed);
   }
 
-  /// Android 13+「添加磁贴」；低版本/失败不打断当前操作。
-  void _addTile() {
-    unawaited(_gateway.requestAddTile());
+  /// 关掉总开关后提示加入系统省电/后台白名单。
+  ///
+  /// 只在用户手动关闭时调用；升级默认开与状态同步不会走到这里。
+  Future<void> _showEntryOffHint(RstarStrings s) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.autoEntryOffTitle),
+        content: Text(s.autoEntryOffBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(s.ok),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleEnabled(bool value) async {
@@ -552,7 +559,6 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         onOpenNotificationListener: _openNotificationListener,
         onRefresh: _refresh,
         onPreview: _preview,
-        onAddTile: _addTile,
         onPickBook: _pickBook,
         onPickAccount: _pickAccount,
         onConfirmDraft: _confirmDraft,

@@ -2,11 +2,8 @@ package com.cxincx.rstar;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.StatusBarManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
-import android.graphics.drawable.Icon;
 import android.os.Build;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -16,13 +13,13 @@ import java.util.Map;
  *
  * <p>{@code MainActivity} 在 {@code com.cxincx.rstar_flutter}，不能直接碰包私有的
  * {@link AutoPrefs} 与 {@link ServiceKeepAlive}；所有状态写入都经这里单点完成：
- * 写偏好 → 刷新 id=2 卡片 → 刷新磁贴。读路径同样只暴露这里，避免两边各写各的。
+ * 写偏好 → 刷新 id=2 卡片。读路径同样只暴露这里，避免两边各写各的。
  */
 public final class AutoStateBridge {
 
     private AutoStateBridge() {}
 
-    /** 页面/磁贴读取的全部通知栏状态（不含任何账单内容）。 */
+    /** 页面读取的全部通知栏状态（不含任何账单内容）。 */
     public static Map<String, Object> nativeState(Context ctx) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (ctx == null) {
@@ -66,7 +63,6 @@ public final class AutoStateBridge {
         AutoPrefs.setEntryEnabled(app, enabled);
         DiagLog.line(app, "entry " + (enabled ? "on" : "off"));
         refreshCard(app);
-        RstarQuickTileService.requestTileUpdate(app);
     }
 
     /** 暂停/恢复：只挡新识别，不碰草稿、账本与「+」手工记账。 */
@@ -82,7 +78,6 @@ public final class AutoStateBridge {
         }
         DiagLog.line(app, paused ? "auto paused" : "auto resumed");
         refreshCard(app);
-        RstarQuickTileService.requestTileUpdate(app);
     }
 
     public static void clearPause(Context ctx) {
@@ -120,7 +115,6 @@ public final class AutoStateBridge {
         }
         // 即使镜像没变也刷新：权限从被拒改为允许后，需要重新 post 才能让卡片出现。
         refreshCard(app);
-        RstarQuickTileService.requestTileUpdate(app);
     }
 
     /** 重新应用当前状态到卡片；服务未连接时不造卡片。 */
@@ -168,31 +162,6 @@ public final class AutoStateBridge {
     public static void markNotifAsked(Context ctx) {
         if (ctx != null) {
             AutoPrefs.setNotifAsked(ctx.getApplicationContext(), true);
-        }
-    }
-
-    /** Android 13+「添加磁贴」系统弹窗；低版本返回 false，由页面给手动说明。 */
-    public static boolean requestAddTile(Context ctx) {
-        if (Build.VERSION.SDK_INT < 33 || ctx == null) {
-            return false;
-        }
-        try {
-            StatusBarManager sbm = ctx.getSystemService(StatusBarManager.class);
-            if (sbm == null) {
-                return false;
-            }
-            CharSequence label =
-                    ctx.getPackageManager().getApplicationLabel(ctx.getApplicationInfo());
-            sbm.requestAddTileService(
-                    new ComponentName(ctx, RstarQuickTileService.class),
-                    label,
-                    Icon.createWithResource(ctx, com.cxincx.rstar_flutter.R.drawable.ic_tile_rstar),
-                    ctx.getMainExecutor(),
-                    result -> {});
-            return true;
-        } catch (RuntimeException e) {
-            DiagLog.line(ctx, "requestAddTile failed: " + e);
-            return false;
         }
     }
 }
