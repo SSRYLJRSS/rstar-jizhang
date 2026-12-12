@@ -180,19 +180,25 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     let page_fp = rstar_autoparse::dedup_identity(&list);
     // 订单号强身份：写入 details.import_row_key，与 CSV 导入共用唯一索引。
     let order_id = rstar_autoparse::find_strong_order_id(&list);
-    let result = crate::auto::store_draft_with_order(
-        &db_path,
-        &pkg,
-        &page_fp,
-        crate::auto::Channel::A11y,
-        &draft,
-        outcome.account_name.as_deref(),
-        outcome.target_account_name.as_deref(),
-        outcome.category_name.as_deref(),
-        order_id.as_deref(),
-        now,
-        lang,
-    );
+    let result = {
+        // 诊断回调借 env/thiz 写 Java DiagLog；作用域限定在本调用内，
+        // 之后 finish_store 还要再借 env。
+        let mut on_diag = |line: &str| auto_write_diag(&mut env, &thiz, line);
+        crate::auto::store_draft_with_order_diag(
+            &db_path,
+            &pkg,
+            &page_fp,
+            crate::auto::Channel::A11y,
+            &draft,
+            outcome.account_name.as_deref(),
+            outcome.target_account_name.as_deref(),
+            outcome.category_name.as_deref(),
+            order_id.as_deref(),
+            now,
+            lang,
+            &mut on_diag,
+        )
+    };
     finish_store(&mut env, &thiz, &list, now, result, lang)
 }
 
@@ -411,6 +417,28 @@ fn service_external_files_dir(
         None
     } else {
         Some(std::path::PathBuf::from(s))
+    }
+}
+
+/// 把一行解析诊断交给 Java `AutoEventPipeline.diagResolution(Context, String)`。
+///
+/// 不新增 JNI 符号：仍是 `nativeOnEvent` 内部对已有 Java 类的静态调用；失败
+/// 只记 Rust 日志，绝不影响入账。
+fn auto_write_diag(env: &mut JNIEnv<'_>, thiz: &JObject<'_>, msg: &str) {
+    let line = match env.new_string(msg) {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("自动记账诊断字符串构造失败: {e}");
+            return;
+        }
+    };
+    if let Err(e) = env.call_static_method(
+        "com/cxincx/rstar/AutoEventPipeline",
+        "diagResolution",
+        "(Landroid/content/Context;Ljava/lang/String;)V",
+        &[JValue::Object(thiz), JValue::Object(&line)],
+    ) {
+        log::warn!("自动记账诊断写入失败: {e}");
     }
 }
 

@@ -24,16 +24,16 @@ pub const WECHAT_ACTIVITIES: &[&str] = &[
     "com.tencent.mm.plugin.wallet.balance.ui.WalletBalanceResultUI",
 ];
 
-/// 微信红包详情页 activity。
+/// 是否微信红包相关 activity（详情页与打开/领取过渡页）。
 ///
-/// `LuckyMoneyNewDetailUI` 是 2026-12-12 真机实测（收/发共用）；其余两个按
-/// 「等价文本页」兼容——页面必须同时给出 [`RedPacket`] 的强标记才会记账，
-/// 因此未实测的 activity 也不会仅凭名字命中。
-pub const LUCKY_MONEY_DETAIL_ACTIVITIES: &[&str] = &[
-    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
-    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyDetailUI",
-    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBusiDetailUI",
-];
+/// 实测详情页是 `LuckyMoneyNewDetailUI`（收/发共用），`LuckyMoneyDetailUI` /
+/// `LuckyMoneyBusiDetailUI` 按等价文本页兼容；这些名字都落在同一前缀下。
+/// 活动缓存可能滞后一步：详情页的内容事件带着上一个红包 activity（如
+/// `LuckyMoneyNewReceiveUI`）派发。若只认详情 activity，这类事件会落到通用
+/// 收入分支，把封面图的 `图片` 当备注再记一笔。
+pub fn is_lucky_money_activity(activity: &str) -> bool {
+    activity.starts_with("com.tencent.mm.plugin.luckymoney.")
+}
 
 /// 微信红包详情页识别结果。
 ///
@@ -59,12 +59,13 @@ pub enum RedPacket {
     NotRecordable,
 }
 
-/// 识别微信红包详情页（仅 [`LUCKY_MONEY_DETAIL_ACTIVITIES`]）。
+/// 识别微信红包页（任意 `luckymoney` activity，见 [`is_lucky_money_activity`]）。
 ///
-/// 返回 `None` 表示不是红包详情页，调用方继续走原有页面规则；
-/// 返回 `Some(NotRecordable)` 表示「确实是红包详情页，但这一页不该记账」。
+/// 返回 `None` 表示不是红包页，调用方继续走原有页面规则；
+/// 返回 `Some(NotRecordable)` 表示「确实是红包页，但这一页不该记账」。
+/// 方向只由页面强标记决定，activity 只负责把红包页与通用规则隔离开。
 pub fn classify_red_packet(activity: &str, texts: &[String]) -> Option<RedPacket> {
-    if !LUCKY_MONEY_DETAIL_ACTIVITIES.contains(&activity) {
+    if !is_lucky_money_activity(activity) {
         return None;
     }
     // 过期/退回页：不记收入、也不重复记支出（本轮不做自动冲正）。
@@ -302,14 +303,8 @@ fn activity_kind(activity: &str, texts: &[String]) -> Option<PageKind> {
     if activity.contains("Remittance") {
         return Some(PageKind::TransferSuccess);
     }
-    if activity.contains("LuckyMoney") {
-        // 红包详情页已在 classify 的红包分支处理（含收/发方向）；这里只兜底
-        // 未拆分的领红包页——没有金额节点，上游不会产草稿。
-        if has_any(texts, &["已发出", "发出红包", "红包金额"]) {
-            return Some(PageKind::PaySuccess);
-        }
-        return Some(PageKind::ReceiveSuccess);
-    }
+    // 红包页不在这里判定：`classify` 已先交给 `classify_red_packet`，任何
+    // luckymoney activity 都只能走红包分支，绝不回落到通用收入。
     if activity.contains("PaylistAAUI") {
         return Some(PageKind::ReceiveSuccess);
     }
@@ -632,15 +627,67 @@ mod tests {
         assert_eq!(find_amount(&t), Some((1, "100.00".to_string())));
     }
 
+    /// 红包页只认红包强标记：通用分支不再把「已存入零钱 + 带符号金额」记成收入。
     #[test]
-    fn lucky_money_receive_is_income() {
+    fn lucky_money_page_without_red_packet_evidence_is_not_recorded() {
         let t = v(&["¥8.88", "已存入零钱"]);
         let (page, ok) = classify(
             "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
             &t,
         );
-        assert_eq!(page, PageKind::ReceiveSuccess);
-        assert!(ok);
+        assert_eq!(page, PageKind::Unknown);
+        assert!(!ok);
+    }
+
+    /// 红包页的活动缓存可能停在上一个 luckymoney activity：详情树仍必须走红包分支。
+    #[test]
+    fn stale_lucky_money_activity_still_classifies_as_red_packet() {
+        let t = v(&[
+            "图片",
+            "返回",
+            "更多",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+        ]);
+        for act in [
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBeforeDetailUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBusiReceiveUI",
+        ] {
+            let rp = classify_red_packet(act, &t);
+            assert!(
+                matches!(
+                    rp,
+                    Some(RedPacket::Receive {
+                        amount_cents: 1,
+                        ..
+                    })
+                ),
+                "act={act} rp={rp:?}"
+            );
+            let (page, ok) = classify(act, &t);
+            assert_eq!(page, PageKind::ReceiveSuccess, "act={act}");
+            assert!(ok, "act={act}");
+        }
+    }
+
+    /// 已知的红包详情页必须都被「红包 activity」前缀覆盖。
+    #[test]
+    fn detail_activities_are_covered_by_prefix() {
+        for act in [
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyDetailUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBusiDetailUI",
+        ] {
+            assert!(is_lucky_money_activity(act), "act={act}");
+        }
+        assert!(!is_lucky_money_activity(
+            "com.tencent.mm.plugin.wallet_index.ui.WalletBrandUI"
+        ));
     }
 
     #[test]

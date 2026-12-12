@@ -17,3 +17,9 @@
     void notifyAdded(java.lang.String, java.lang.String);
     native <methods>;
 }
+
+# 自动记账诊断：Rust 按字符串调用 AutoEventPipeline.diagResolution(Context, String)
+# 写 rstar_diag.log。类名与方法名都要保留，否则开启 R8 后解析诊断静默失效。
+-keep class com.cxincx.rstar.AutoEventPipeline {
+    static void diagResolution(android.content.Context, java.lang.String);
+}
