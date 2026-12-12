@@ -78,7 +78,11 @@ impl From<rstar_storage::xxjz_import::PreflightError> for BridgeError {
 
 /// 取全局连接执行 `f`；未打开报错，互斥锁中毒（历史 panic）丢弃守卫继续用连接
 /// （rusqlite 连接无线程亲和，panic 后状态仍可用）。
+///
+/// 先过恢复门读锁：恢复临界区内立即返回错误，绝不阻塞在恢复函数持有的
+/// `CONN` 上，也不会读到换库中途的半套库。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
+    let _recovery = crate::recovery_gate::try_read()?;
     let guard = CONN.lock().unwrap_or_else(|poisoned| {
         eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
         poisoned.into_inner()
@@ -301,6 +305,9 @@ pub struct DetailDto {
 /// `dir` 传 Flutter 应用 files 目录（path_provider）；WP-11 固定打开默认账本 id=1
 /// （多账本切换属 WP-13）。
 pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
+    // 持读锁跑完整个启动流程：恢复中直接返回错误，也不让恢复在
+    // 「启动收敛 → 开库 → 装连接」途中插入换库。
+    let _recovery = crate::recovery_gate::try_read()?;
     let path = std::path::Path::new(&dir).join("ledger.db");
     // 快路径：同一路径且连接仍在 → 直接返回当前账本信息。
     // `ensureDb()` 在每个页面 reload 前都会调用本函数；旧实现每次都 open + migrate +
@@ -9069,6 +9076,12 @@ pub fn create_backup(
     now_ms: i64,
     app_version: String,
 ) -> Result<BackupFileDto, BridgeError> {
+    // 恢复中不生成快照：连接可能正被换库，快照会读到半套状态。
+    if crate::recovery_gate::is_active() {
+        return Err(BridgeError {
+            message: "恢复进行中，请稍后".into(),
+        });
+    }
     let dir = std::path::PathBuf::from(dir);
     with_conn(|conn| {
         let info = rstar_storage::backup::create_snapshot(conn, &dir, now_ms, &app_version)?;
@@ -9084,6 +9097,32 @@ pub fn list_backups(dir: String) -> Result<Vec<BackupFileDto>, BridgeError> {
             .into_iter()
             .map(backup_dto)
             .collect())
+    })
+}
+
+/// 换库前预写 db-epoch：最多 3 次短退避；全失败则本次不开始恢复。
+///
+/// 预写在换库之前，所以不存在「库已换、epoch 没更新」的窗口；预写成功后
+/// 提交失败（回滚旧库）只会让下一轮同步多做一次 rebase/只上传，方向安全。
+fn bump_db_epoch_before_restore(
+    db_path: &std::path::Path,
+    reason: &str,
+    now_ms: i64,
+) -> Result<i64, BridgeError> {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        match rstar_storage::photo_sync::bump_db_epoch(db_path, reason, now_ms) {
+            Ok(epoch) => return Ok(epoch),
+            Err(e) => {
+                last = e.to_string();
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    Err(BridgeError {
+        message: format!("无法更新同步纪元，本次未恢复：{last}"),
     })
 }
 
@@ -9107,6 +9146,8 @@ pub fn restore_backup(
             message: "未提供备份目录".into(),
         });
     }
+    // 写锁从安全副本之前持有到换库/复验完成；释放后才回到全局连接。
+    let gate = crate::recovery_gate::enter("db_restore")?;
     // 安全副本固定写新目录（列表第一个），不写旧品牌只读目录。
     let safety_dir = roots[0].clone();
     let db_path = {
@@ -9117,6 +9158,9 @@ pub fn restore_backup(
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
+    // `.db` 恢复即使不改 CURRENT，也可能把账本引用换回旧版本：
+    // 换库前预写 epoch，保证下一轮同步必然 rebase（首轮只上传、旧待删队列作废）。
+    bump_db_epoch_before_restore(&db_path, "db_restore", now_ms)?;
     let result = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
@@ -9133,10 +9177,7 @@ pub fn restore_backup(
         )
     };
     result.map_err(BridgeError::from)?;
-    // `.db` 恢复即使不改 CURRENT，也可能把账本引用换回旧版本：
-    // 强制同步侧 rebase（首轮只上传、旧待删队列作废）。
-    rstar_storage::photo_sync::bump_db_epoch(&db_path, "db_restore", now_ms)
-        .map_err(BridgeError::from)?;
+    drop(gate);
     with_conn(app_info_of)
 }
 
@@ -9292,6 +9333,12 @@ pub fn create_rstar_backup(
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
+    // 恢复中不打包：库与照片代正在整组替换，包会是不一致的一组。
+    if crate::recovery_gate::is_active() {
+        return Err(BridgeError {
+            message: "恢复进行中，请稍后".into(),
+        });
+    }
     let (db_path, _staging, photo_root) = rstar_paths()?;
     with_conn(|conn| {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -9381,6 +9428,10 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
             message: "主库路径缺少父目录".into(),
         })?
         .join("rstar-restore-safety");
+    // 写锁覆盖 epoch 预写 + 整组交换；释放后才回到全局连接。
+    let gate = crate::recovery_gate::enter("rstar_restore")?;
+    // 包恢复整组替换库与照片代：换库前预写 epoch，失败则不开始恢复。
+    bump_db_epoch_before_restore(&db_path, "rstar_restore", now_ms)?;
     {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
@@ -9396,9 +9447,7 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
             open_db_file,
         )?;
     }
-    // 包恢复整组替换库与照片代，同样必须让同步侧 rebase。
-    rstar_storage::photo_sync::bump_db_epoch(&db_path, "rstar_restore", now_ms)
-        .map_err(BridgeError::from)?;
+    drop(gate);
     with_conn(app_info_of)
 }
 
@@ -11540,6 +11589,12 @@ pub fn photo_snapshot_scan(
     db_path: String,
     photo_root: String,
 ) -> Result<PhotoScanDto, BridgeError> {
+    // 恢复中照片代正在整组切换：扫描会拿到半旧半新的引用集，直接拒绝。
+    if crate::recovery_gate::is_active() {
+        return Err(BridgeError {
+            message: "恢复进行中，请稍后".into(),
+        });
+    }
     let scan = rstar_storage::photo_sync::scan_snapshot(
         std::path::Path::new(&db_path),
         std::path::Path::new(&photo_root),
@@ -11658,6 +11713,11 @@ pub fn commit_ledger_restore(
             message: "主库路径缺少父目录".into(),
         })?
         .join("rstar-restore-safety");
+    // 写锁覆盖 epoch 预写 + 整组交换；释放后才把结果交回 Dart。
+    let gate = crate::recovery_gate::enter("db_restore")?;
+    // 配对恢复同样是一次换库：换库前预写 epoch，失败则不开始恢复。
+    // DTO 回填的就是这次预写的值，提交后不再 bump，避免 DTO 与落盘不一致。
+    let epoch = bump_db_epoch_before_restore(&db_path, "db_restore", now_ms)?;
     let outcome = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
@@ -11674,8 +11734,7 @@ pub fn commit_ledger_restore(
             open_db_file,
         )?
     };
-    // 配对恢复同样是一次换库：强制同步侧 rebase，首轮只上传。
-    let epoch = rstar_storage::photo_sync::bump_db_epoch(&db_path, "db_restore", now_ms)?;
+    drop(gate);
     Ok(LedgerRestoreDto {
         safety_copy: outcome
             .restore
@@ -11703,6 +11762,23 @@ mod tests {
         let conn = open_memory().unwrap();
         seed::seed_default_data(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn recovery_gate_rejects_second_entry_and_db_calls() {
+        // 恢复门是进程级 static：本用例与 auto 的门用例串行，避免互相干扰。
+        let _serial = crate::recovery_gate::test_serial();
+        let gate = crate::recovery_gate::enter("test").unwrap();
+        assert!(crate::recovery_gate::is_active());
+        // 第二个恢复被拒。
+        assert!(crate::recovery_gate::enter("second").is_err());
+        // 恢复中的普通连接调用立即失败，而不是阻塞。
+        let err = with_conn(|_| Ok(1)).unwrap_err();
+        assert!(err.message.contains("恢复进行中"));
+        drop(gate);
+        assert!(!crate::recovery_gate::is_active());
+        // 恢复结束后读锁可用。
+        assert!(crate::recovery_gate::try_read().is_ok());
     }
 
     #[test]

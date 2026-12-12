@@ -12,6 +12,7 @@ import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
+import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
@@ -211,6 +212,12 @@ CloudRestoreCandidate _candidate() => const CloudRestoreCandidate(
 );
 
 void main() {
+  setUp(() {
+    // 恢复门与真实照片同步是进程级单例；用例之间清空，避免跨用例排队。
+    RecoveryCoordinator.instance.resetForTest();
+    PhotoSyncService.instance.resetForTest();
+  });
+
   testWidgets('首次开启照片同步：说明只弹一次', (tester) async {
     final sync = _FakeSync(
       ValueNotifier<PhotoSyncStatus>(

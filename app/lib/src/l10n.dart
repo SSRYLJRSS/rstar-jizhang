@@ -1290,26 +1290,8 @@ abstract class RstarStrings {
   /// 恢复失败。
   String get backupRestoreFailed;
 
-  /// `.rstar` 加密备份标题。
-  String get rstarBackupTitle;
-
-  /// `.rstar` 说明。
-  String get rstarBackupHint;
-
   /// 创建加密备份。
   String get rstarCreate;
-
-  /// 加密备份空态。
-  String get rstarEmpty;
-
-  /// 立即备份方式选择标题。
-  String get backupModeTitle;
-
-  /// 加密备份方式说明。
-  String get backupModePasswordHint;
-
-  /// 不加密方式说明。
-  String get backupModePlainHint;
 
   /// 不加密。
   String get backupPlain;
@@ -1382,6 +1364,136 @@ abstract class RstarStrings {
 
   /// 预检字段：提示。
   String get rstarPreviewWarnings;
+
+  // ---- 备份密码 / 统一记录（ADR-0070） ----
+  /// 备份密码行标题。
+  String get backupPasswordTitle;
+
+  /// 未设置密码：自动备份为未加密包。
+  String get backupPasswordNotSet;
+
+  /// 已设置密码（本机保存，可查看）。
+  String get backupPasswordSetOnDevice;
+
+  /// 设置密码。
+  String get backupPasswordSetAction;
+
+  /// 查看密码。
+  String get backupPasswordViewAction;
+
+  /// 清除密码。
+  String get backupPasswordClearAction;
+
+  /// 清除密码确认。
+  String get backupPasswordClearConfirm;
+
+  /// 密码硬提示（抄下密码/无法找回/旧包仍可恢复）。
+  String get backupPasswordHardHint;
+
+  /// 复制密码。
+  String get backupPasswordCopy;
+
+  /// 已复制。
+  String get backupPasswordCopied;
+
+  /// 密码已失效，请重新设置。
+  String get backupPasswordInvalidHint;
+
+  /// 设置备份密码弹窗标题。
+  String get backupPasswordSetTitle;
+
+  /// 查看备份密码弹窗标题。
+  String get backupPasswordViewTitle;
+
+  /// 设置密码必勾选：我已抄下密码。
+  String get backupPasswordConfirmCopied;
+
+  /// 已设置密码时立即备份的加密动作。
+  String get backupEncryptAction;
+
+  /// 备份密码已保存。
+  String get backupPasswordSaved;
+
+  /// 备份密码已清除。
+  String get backupPasswordCleared;
+
+  /// 自动备份加密说明。
+  String get backupAutoEncryptedHint;
+
+  /// 云端最新备份标题。
+  String get cloudLatestTitle;
+
+  /// 立即上传最新备份。
+  String get cloudUploadLatest;
+
+  /// 统一上传管线说明。
+  String get cloudUploadLatestHint;
+
+  /// 包含加密备份包开关。
+  String get cloudIncludeBundle;
+
+  /// 包含加密备份包说明。
+  String get cloudIncludeBundleHint;
+
+  /// 云端保留分池说明。
+  String get cloudKeepSplitHint;
+
+  /// 未设置密码时没有加密包可传。
+  String get cloudIncludeBundleSkip;
+
+  /// 最新加密包的实际日期。
+  String cloudLatestBundleAt(String when);
+
+  /// 退出账号。
+  String get cloudLogout;
+
+  /// 退出账号说明。
+  String get cloudLogoutHint;
+
+  /// 退出账号确认正文。
+  String get cloudLogoutConfirmBody;
+
+  /// 退出账号确认按钮。
+  String get cloudLogoutConfirm;
+
+  /// 记录来源：本机。
+  String get cloudRecordLocal;
+
+  /// 记录来源：云盘。
+  String get cloudRecordCloud;
+
+  /// 记录类型：仅账本。
+  String get cloudRecordLedgerOnly;
+
+  /// 记录类型：加密包，需要密码。
+  String get cloudRecordEncrypted;
+
+  /// 记录类型：备份包（无法低成本探测是否加密）。
+  String get backupRecordBundle;
+
+  /// 记录类型：未加密包。
+  String get backupRecordPlainBundle;
+
+  /// 记录类型：数据库快照。
+  String get backupRecordDbSnapshot;
+
+  /// 主页恢复云端 `.db`：只恢复账本，照片去云页配对恢复。
+  String get cloudDbHomeRestoreHint;
+
+  /// 云端恢复密码框：密码只保存在原手机。
+  String get cloudRestorePasswordHint;
+
+  /// 记录来源：旧目录。
+  String get cloudRecordLegacy;
+
+  /// 云端 `.db` 无 meta。
+  String get cloudRecordNoMeta;
+
+  /// 正在读取云端备份。
+  String get cloudReading;
+
+  /// 云端读取超时。
+  String get cloudReadTimeout;
 
   // ---- 从小星记账移植数据（I3） ----
   /// 入口标题。
@@ -1498,9 +1610,6 @@ abstract class RstarStrings {
   /// 连接阿里云盘。
   String get backupCloudConnect;
 
-  /// 上传当前备份到云盘。
-  String get backupCloudUploadNow;
-
   /// 从云端恢复。
   String get backupCloudRestore;
 
@@ -1510,35 +1619,14 @@ abstract class RstarStrings {
   /// 云端备份空态。
   String get backupCloudEmpty;
 
-  /// 断开云盘连接。
-  String get backupCloudDisconnect;
-
   /// 自动上传开关。
   String get backupCloudAuto;
-
-  /// 应用 client_id 输入标题。
-  String get backupCloudClientId;
-  String get backupCloudClientIdRequired;
-
-  /// 应用 client_secret 输入标题。
-  String get backupCloudClientSecret;
-
-  /// client_secret 可空说明。
-  String get backupCloudSecretOptional;
 
   /// 云盘授权：应用凭据已内置的提示。
   String get backupCloudBuiltinHint;
 
-  /// 打开授权页。
-  String get backupCloudOpenAuth;
-
-  /// 粘贴授权码。
-  String get backupCloudPasteCode;
   String get backupCloudWaitingAuth;
   String get backupCloudAuthTimeout;
-
-  /// 授权码输入提示。
-  String get backupCloudCodeHint;
 
   /// 云盘已连接。
   String get backupCloudConnected;
@@ -1556,9 +1644,6 @@ abstract class RstarStrings {
 
   /// 自动上传说明（轻量未加密快照）。
   String get backupCloudAutoHint;
-
-  /// 手动上传备份包。
-  String get backupCloudUploadBundle;
 
   /// 导出 CSV。
   String get exportCsvTitle;
@@ -2382,6 +2467,15 @@ abstract class RstarStrings {
 
   /// 云盘：重新登录按钮。
   String get alipanReconnect;
+
+  /// 云盘：网络不可用（自动上传暂时失败）。
+  String get cloudOffline;
+
+  /// 备份密码不可用（Keystore 失效/密文缺失）：自动备份暂停，不降级明文。
+  String get backupPasswordUnavailable;
+
+  /// `.db` 恢复预检：引用/缺失照片数；缺失不阻断但必须显式提示「仅账本」。
+  String backupDbPhotoPrecheck(int referenced, int missing);
 
   // ---- 云盘照片同步（ADR-0068） ----
   /// 照片同步分组标题。
@@ -4254,19 +4348,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupRestoreFailed => '恢复失败';
   @override
-  String get rstarBackupTitle => '备份包（.rstar）';
-  @override
-  String get rstarBackupHint => '默认备份格式；可加密也可不加密，换设备后整库恢复，照片按代切换';
-  @override
   String get rstarCreate => '设置密码并备份';
-  @override
-  String get rstarEmpty => '暂无 .rstar 备份';
-  @override
-  String get backupModeTitle => '如何保存这份备份？';
-  @override
-  String get backupModePasswordHint => '生成后需要密码才能打开，恢复或上传云盘时会再问一次';
-  @override
-  String get backupModePlainHint => '不设密码，适合只放在本机的临时备份';
   @override
   String get backupPlain => '不加密';
   @override
@@ -4316,6 +4398,95 @@ class RstarStringsZh extends RstarStrings {
   String get rstarPreviewTarget => '当前库';
   @override
   String get rstarPreviewWarnings => '提示';
+  @override
+  String get backupPasswordTitle => '备份密码';
+  @override
+  String get backupPasswordNotSet => '未设置：自动备份为未加密包';
+  @override
+  String get backupPasswordSetOnDevice => '已设置（本机保存，可查看）';
+  @override
+  String get backupPasswordSetAction => '设置';
+  @override
+  String get backupPasswordViewAction => '查看';
+  @override
+  String get backupPasswordClearAction => '清除';
+  @override
+  String get backupPasswordClearConfirm => '清除后，自动备份回到未加密包；已生成的加密备份仍需要原密码才能打开。';
+  @override
+  String get backupPasswordHardHint =>
+      '清除应用数据或卸载前，请先抄下备份密码；忘记密码无法找回，云端加密备份将无法打开。旧的无密码备份仍可恢复。';
+  @override
+  String get backupPasswordCopy => '复制';
+  @override
+  String get backupPasswordCopied => '已复制';
+  @override
+  String get backupPasswordInvalidHint => '备份密码已失效，请重新设置';
+  @override
+  String get backupPasswordSetTitle => '设置备份密码';
+  @override
+  String get backupPasswordViewTitle => '查看备份密码';
+  @override
+  String get backupPasswordConfirmCopied => '我已抄下密码；忘记密码无法找回，清除应用数据或卸载前必须先抄下';
+  @override
+  String get backupEncryptAction => '加密备份';
+  @override
+  String get backupPasswordSaved => '备份密码已保存';
+  @override
+  String get backupPasswordCleared => '已清除备份密码';
+  @override
+  String get backupAutoEncryptedHint => '设置密码后自动备份为加密包；未设置密码时为未加密包（后台无法输入密码）。';
+  @override
+  String get cloudLatestTitle => '云端最新备份';
+  @override
+  String get cloudUploadLatest => '立即上传最新备份';
+  @override
+  String get cloudUploadLatestHint =>
+      '会生成一份最新数据库快照并上传；开启「包含加密备份包」时一并上传最新的加密备份包。';
+  @override
+  String get cloudIncludeBundle => '包含加密备份包';
+  @override
+  String get cloudIncludeBundleHint => '只上传你设置过密码后生成的加密包；未设置密码时跳过。';
+  @override
+  String get cloudKeepSplitHint => '数据库快照与加密备份包分别保留';
+  @override
+  String get cloudIncludeBundleSkip => '未设置备份密码，没有加密包可上传。';
+  @override
+  String cloudLatestBundleAt(String when) => '最新加密包：$when';
+  @override
+  String get cloudLogout => '退出账号';
+  @override
+  String get cloudLogoutHint => '清除本机登录信息；云端备份不会被删除';
+  @override
+  String get cloudLogoutConfirmBody =>
+      '将清除本机保存的阿里云盘登录信息；云端的备份不会被删除。下次使用需要重新登录。';
+  @override
+  String get cloudLogoutConfirm => '退出账号';
+  @override
+  String get cloudRecordLocal => '本机';
+  @override
+  String get cloudRecordCloud => '云盘';
+  @override
+  String get cloudRecordLedgerOnly => '仅账本';
+  @override
+  String get cloudRecordEncrypted => '加密 · 需要密码';
+  @override
+  String get backupRecordBundle => '备份包';
+  @override
+  String get backupRecordPlainBundle => '未加密包';
+  @override
+  String get backupRecordDbSnapshot => '数据库快照';
+  @override
+  String get cloudDbHomeRestoreHint => '这里只恢复账本；需要一并恢复照片，请在阿里云盘页使用「配对恢复」。';
+  @override
+  String get cloudRestorePasswordHint => '密码只保存在原手机；换机后需手动输入。忘记密码无法找回。';
+  @override
+  String get cloudRecordLegacy => '旧目录';
+  @override
+  String get cloudRecordNoMeta => '无 meta';
+  @override
+  String get cloudReading => '正在读取云端备份…';
+  @override
+  String get cloudReadTimeout => '云端读取超时';
   @override
   String get xxjzImportTitle => '从小星记账移植数据';
   @override
@@ -4397,38 +4568,19 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupCloudConnect => '连接阿里云盘';
   @override
-  String get backupCloudUploadNow => '上传到云盘';
-  @override
   String get backupCloudRestore => '从云端恢复';
   @override
   String get backupCloudList => '云端备份';
   @override
   String get backupCloudEmpty => '云端暂无备份';
   @override
-  String get backupCloudDisconnect => '断开连接';
-  @override
   String get backupCloudAuto => '自动上传';
   @override
-  String get backupCloudClientId => 'client_id';
-  @override
-  String get backupCloudClientIdRequired => '请先填写 client_id';
-  @override
-  String get backupCloudClientSecret => 'client_secret';
-  @override
-  String get backupCloudSecretOptional => 'secret 可留空（PKCE 授权通常不需要）';
-  @override
   String get backupCloudBuiltinHint => '应用凭据已内置，点击下方按钮登录阿里云盘完成授权即可';
-  @override
-  String get backupCloudOpenAuth => '打开授权页';
-  @override
-  @override
-  String get backupCloudPasteCode => '粘贴授权码';
   @override
   String get backupCloudWaitingAuth => '请在 R星记账 内完成阿里云盘登录授权，完成后会自动返回';
   @override
   String get backupCloudAuthTimeout => '授权超时，请重试';
-  @override
-  String get backupCloudCodeHint => '授权完成后浏览器会显示授权码，复制后粘贴到这里';
   @override
   String get backupCloudConnected => '已连接';
   @override
@@ -4442,9 +4594,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupCloudUploadDaily => '每日一次';
   @override
-  String get backupCloudUploadBundle => '上传备份包';
-  @override
-  String get backupCloudAutoHint => '自动上传的是未加密数据库快照（不含照片）；需要加密包请手动上传 .rstar';
+  String get backupCloudAutoHint => '按下面的节奏自动上传数据库快照；开启「包含加密备份包」时一并上传最新的加密包。';
   @override
   String get exportCsvTitle => '导出 CSV';
   @override
@@ -5056,6 +5206,13 @@ class RstarStringsZh extends RstarStrings {
   String get alipanNeedsReauthHint => '登录状态已失效，自动同步已暂停；重新登录后恢复。';
   @override
   String get alipanReconnect => '重新登录';
+  @override
+  String get cloudOffline => '网络不可用';
+  @override
+  String get backupPasswordUnavailable => '备份密码不可用，请重新设置';
+  @override
+  String backupDbPhotoPrecheck(int referenced, int missing) =>
+      '引用 $referenced 张照片，缺失 $missing 张；仅恢复账本，缺失照片不会自动补齐。';
   @override
   String get photoSyncTitle => '照片同步';
   @override
@@ -6891,23 +7048,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupRestoreFailed => 'Restore failed';
   @override
-  String get rstarBackupTitle => 'Backup package (.rstar)';
-  @override
-  String get rstarBackupHint =>
-      'Default backup format; optionally password-protected. Restores the whole '
-      'ledger and photo generation on a new device';
-  @override
   String get rstarCreate => 'Set a password and back up';
-  @override
-  String get rstarEmpty => 'No .rstar backups yet';
-  @override
-  String get backupModeTitle => 'How should this backup be saved?';
-  @override
-  String get backupModePasswordHint =>
-      'A password is required to open it later, including restore and cloud upload';
-  @override
-  String get backupModePlainHint =>
-      'No password; use it only for a temporary on-device copy';
   @override
   String get backupPlain => 'No password';
   @override
@@ -6962,6 +7103,116 @@ class RstarStringsEn extends RstarStrings {
   String get rstarPreviewTarget => 'Current library';
   @override
   String get rstarPreviewWarnings => 'Notes';
+  @override
+  String get backupPasswordTitle => 'Backup password';
+  @override
+  String get backupPasswordNotSet =>
+      'Not set: automatic backups are unencrypted';
+  @override
+  String get backupPasswordSetOnDevice =>
+      'Set (stored on this device, viewable)';
+  @override
+  String get backupPasswordSetAction => 'Set';
+  @override
+  String get backupPasswordViewAction => 'View';
+  @override
+  String get backupPasswordClearAction => 'Clear';
+  @override
+  String get backupPasswordClearConfirm =>
+      'After clearing, automatic backups return to unencrypted packages; '
+      'existing encrypted backups still need the old password.';
+  @override
+  String get backupPasswordHardHint =>
+      'Write the backup password down before clearing app data or uninstalling. '
+      'A forgotten password cannot be recovered and encrypted cloud backups '
+      'cannot be opened. Older unencrypted backups remain restorable.';
+  @override
+  String get backupPasswordCopy => 'Copy';
+  @override
+  String get backupPasswordCopied => 'Copied';
+  @override
+  String get backupPasswordInvalidHint =>
+      'The backup password is no longer valid. Please set it again.';
+  @override
+  String get backupPasswordSetTitle => 'Set backup password';
+  @override
+  String get backupPasswordViewTitle => 'View backup password';
+  @override
+  String get backupPasswordConfirmCopied =>
+      'I have written the password down; a forgotten password cannot be '
+      'recovered, and I must copy it before clearing app data or uninstalling';
+  @override
+  String get backupEncryptAction => 'Encrypted backup';
+  @override
+  String get backupPasswordSaved => 'Backup password saved';
+  @override
+  String get backupPasswordCleared => 'Backup password cleared';
+  @override
+  String get backupAutoEncryptedHint =>
+      'With a password set, automatic backups are encrypted; without one they '
+      'are unencrypted (the background cannot prompt for a password).';
+  @override
+  String get cloudLatestTitle => 'Latest cloud backup';
+  @override
+  String get cloudUploadLatest => 'Upload latest backup now';
+  @override
+  String get cloudUploadLatestHint =>
+      'Creates and uploads a fresh database snapshot; when "Include encrypted '
+      'backup package" is on, the latest encrypted package is uploaded too.';
+  @override
+  String get cloudIncludeBundle => 'Include encrypted backup package';
+  @override
+  String get cloudIncludeBundleHint =>
+      'Only uploads encrypted packages created after you set a password; '
+      'skipped when no password is set.';
+  @override
+  String get cloudKeepSplitHint =>
+      'Snapshots and encrypted packages are kept separately';
+  @override
+  String get cloudIncludeBundleSkip =>
+      'No backup password is set, so there is no encrypted package to upload.';
+  @override
+  String cloudLatestBundleAt(String when) => 'Latest encrypted package: $when';
+  @override
+  String get cloudLogout => 'Sign out';
+  @override
+  String get cloudLogoutHint =>
+      'Clears local sign-in data; cloud backups are not deleted';
+  @override
+  String get cloudLogoutConfirmBody =>
+      'This clears the Alipan sign-in saved on this device. Cloud backups are '
+      'not deleted. You will need to sign in again next time.';
+  @override
+  String get cloudLogoutConfirm => 'Sign out';
+  @override
+  String get cloudRecordLocal => 'Local';
+  @override
+  String get cloudRecordCloud => 'Cloud';
+  @override
+  String get cloudRecordLedgerOnly => 'Ledger only';
+  @override
+  String get cloudRecordEncrypted => 'Encrypted · password required';
+  @override
+  String get backupRecordBundle => 'Backup package';
+  @override
+  String get backupRecordPlainBundle => 'Unencrypted package';
+  @override
+  String get backupRecordDbSnapshot => 'Database snapshot';
+  @override
+  String get cloudDbHomeRestoreHint =>
+      'This restores only the ledger; use "Paired restore" on the Aliyun Drive page to restore photos as well.';
+  @override
+  String get cloudRestorePasswordHint =>
+      'The password is stored only on the original phone; enter it manually '
+      'after switching devices. A forgotten password cannot be recovered.';
+  @override
+  String get cloudRecordLegacy => 'Legacy folder';
+  @override
+  String get cloudRecordNoMeta => 'No meta';
+  @override
+  String get cloudReading => 'Reading cloud backups…';
+  @override
+  String get cloudReadTimeout => 'Cloud read timed out';
   @override
   String get xxjzImportTitle => 'Migrate from Xiaoxing Ledger';
   @override
@@ -7049,42 +7300,21 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudConnect => 'Connect Aliyun Drive';
   @override
-  String get backupCloudUploadNow => 'Upload to cloud';
-  @override
   String get backupCloudRestore => 'Restore from cloud';
   @override
   String get backupCloudList => 'Cloud backups';
   @override
   String get backupCloudEmpty => 'No cloud backups';
   @override
-  String get backupCloudDisconnect => 'Disconnect';
-  @override
   String get backupCloudAuto => 'Auto upload';
-  @override
-  String get backupCloudClientId => 'client_id';
-  @override
-  String get backupCloudClientIdRequired => 'Enter client_id first';
-  @override
-  String get backupCloudClientSecret => 'client_secret';
-  @override
-  String get backupCloudSecretOptional =>
-      'secret optional (usually not needed for PKCE)';
   @override
   String get backupCloudBuiltinHint =>
       'App credentials are built in — just sign in to Aliyun Drive to authorize.';
-  @override
-  String get backupCloudOpenAuth => 'Open authorization page';
-  @override
-  @override
-  String get backupCloudPasteCode => 'Paste authorization code';
   @override
   String get backupCloudWaitingAuth =>
       'Sign in to Aliyun Drive in the page that just opened; you will return here automatically';
   @override
   String get backupCloudAuthTimeout => 'Authorization timed out, please retry';
-  @override
-  String get backupCloudCodeHint =>
-      'After authorizing, the browser shows a code. Copy and paste it here';
   @override
   String get backupCloudConnected => 'Connected';
   @override
@@ -7098,10 +7328,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudUploadDaily => 'Once a day';
   @override
-  String get backupCloudUploadBundle => 'Upload a backup package';
-  @override
   String get backupCloudAutoHint =>
-      'Auto upload sends an unencrypted database snapshot (no photos); upload a .rstar manually for an encrypted package';
+      'Uploads database snapshots on the cadence below; when "Include encrypted backup package" is on, the latest encrypted package goes too.';
   @override
   String get exportCsvTitle => 'Export CSV';
   @override
@@ -7762,6 +7990,15 @@ class RstarStringsEn extends RstarStrings {
       'Your sign-in expired; auto sync is paused until you sign in again.';
   @override
   String get alipanReconnect => 'Sign in again';
+  @override
+  String get cloudOffline => 'Network unavailable';
+  @override
+  String get backupPasswordUnavailable =>
+      'Backup password unavailable. Please set it again.';
+  @override
+  String backupDbPhotoPrecheck(int referenced, int missing) =>
+      'References $referenced photos, $missing missing; only the ledger is '
+      'restored and missing photos will not be filled automatically.';
   @override
   String get photoSyncTitle => 'Photo sync';
   @override

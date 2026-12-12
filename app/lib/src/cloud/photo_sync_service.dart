@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../db.dart';
 import '../format.dart';
+import '../l10n.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import 'alipan.dart';
@@ -150,6 +151,7 @@ class PhotoSyncService implements PhotoSyncController {
   int _failures = 0;
   int _nextAttemptMs = 0;
   Timer? _debounce;
+  bool _restorePaused = false;
 
   @override
   ValueListenable<PhotoSyncStatus> get status => _status;
@@ -230,10 +232,38 @@ class PhotoSyncService implements PhotoSyncController {
     await refresh();
   }
 
+  /// 恢复前暂停照片同步：停止去抖、让当前轮在每个文件之间中止，等它退出。
+  ///
+  /// 不写 manifest、不进入删除，避免恢复刚写好的 rebase 被旧快照覆盖。
+  Future<void> pauseForRestore() async {
+    _restorePaused = true;
+    _debounce?.cancel();
+    // 当前网络请求最长可能等系统超时；设一个上界，避免恢复被单次卡死无限拖住。
+    // 即便超时返回，Rust 恢复门仍会挡住并发的 native 照片扫描。
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (_running && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  /// 恢复结束，恢复照片同步调度。
+  void resumeAfterRestore() {
+    _restorePaused = false;
+  }
+
+  /// 测试隔离：清掉暂停/运行标志与去抖定时器。
+  @visibleForTesting
+  void resetForTest() {
+    _restorePaused = false;
+    _running = false;
+    _debounce?.cancel();
+    _debounce = null;
+  }
+
   @override
   void onBookkeepingSaved() {
     // 开关关闭时不挂 5 分钟定时器：既省电，也避免测试/后台留下无意义 Timer。
-    if (!_last.enabled) return;
+    if (!_last.enabled || _restorePaused) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(minutes: 5), () {
       unawaited(_maybeSync());
@@ -253,7 +283,7 @@ class PhotoSyncService implements PhotoSyncController {
   }
 
   Future<void> _maybeSync() async {
-    if (_running) return;
+    if (_running || _restorePaused) return;
     await refresh();
     if (!_status.value.enabled) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -265,10 +295,26 @@ class PhotoSyncService implements PhotoSyncController {
       connected = false;
     }
     if (!connected) {
+      var reauth = false;
+      try {
+        reauth = await AlipanClient.needsReauth();
+      } catch (_) {
+        // 状态不可读时按普通离线处理。
+      }
       try {
         await setConfig(key: kPhotoSyncPendingKey, value: '1');
       } catch (_) {}
-      _emit(_status.value.copyWith(offlineQueued: true));
+      // 登录失效与离线是两种出口：前者要引导重新登录，而不是排队重试。
+      _emit(
+        _status.value.copyWith(
+          offlineQueued: !reauth,
+          lastError: reauth
+              ? RstarStrings.fromTag(
+                  PlatformDispatcher.instance.locale.languageCode,
+                ).alipanNeedsReauth
+              : '',
+        ),
+      );
       return;
     }
     await syncNow();
@@ -276,7 +322,8 @@ class PhotoSyncService implements PhotoSyncController {
 
   @override
   Future<PhotoSyncResult?> syncNow({PhotoDeleteConfirm? confirmDeletes}) async {
-    if (_running) return null;
+    // 恢复中不启动新一轮：换库/换代期间的快照与索引会互相覆盖。
+    if (_running || _restorePaused) return null;
     _running = true;
     _emit(
       _status.value.copyWith(
@@ -313,6 +360,7 @@ class PhotoSyncService implements PhotoSyncController {
         store: store,
         cloud: AlipanCloud(),
         config: const PhotoSyncConfig(),
+        shouldAbort: () => _restorePaused,
       );
       final result = await engine.run(
         snapshot: snapshot,

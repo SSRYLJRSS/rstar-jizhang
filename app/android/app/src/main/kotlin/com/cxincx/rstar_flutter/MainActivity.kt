@@ -410,6 +410,31 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    // P0：恢复临界区标志。原生事件路径可据此延后重试；强制门在 Rust。
+                    "setRecoveryInProgress" -> {
+                        sRecoveryInProgress =
+                            call.argument<Boolean>("inProgress") == true
+                        result.success(null)
+                    }
+                    // ADR-0070：备份密码（Keystore 包裹 + SharedPreferences 密文）。
+                    "backupPasswordStatus" ->
+                        result.success(
+                            BackupPasswordStore.status(applicationContext)
+                        )
+                    "setBackupPassword" -> {
+                        val pwd = call.argument<String>("password") ?: ""
+                        result.success(
+                            BackupPasswordStore.setPassword(applicationContext, pwd)
+                        )
+                    }
+                    "getBackupPassword" ->
+                        result.success(
+                            BackupPasswordStore.getPassword(applicationContext)
+                        )
+                    "clearBackupPassword" ->
+                        result.success(
+                            BackupPasswordStore.clearPassword(applicationContext)
+                        )
                     else -> result.notImplemented()
                 }
             }
@@ -766,6 +791,11 @@ class MainActivity : FlutterActivity() {
 
         @Volatile
         private var sPendingAuthState: String? = null
+
+        /** 恢复临界区标志（进程内；只用于减少自动记账事件丢失，不替代 Rust 门）。 */
+        @Volatile
+        var sRecoveryInProgress: Boolean = false
+            private set
 
         /**
          * 阿里云盘授权回调（由 [AlipanAuthActivity] 调用）。

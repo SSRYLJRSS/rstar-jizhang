@@ -6,6 +6,8 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 
 /// SAF 选文件结果：`path != null` 成功；`cancelled` 用户取消；否则带错误码。
@@ -33,6 +35,16 @@ class PlatformChannel {
   static const MethodChannel _channel = MethodChannel(
     'com.cxincx.rstar_flutter/platform',
   );
+
+  /// 测试可强制视为原生可用（配合 mock MethodChannel handler）。
+  @visibleForTesting
+  static bool? debugForceNative;
+
+  /// 原生通道只在 Android 目标存在；宿主测试（Windows/Linux）直接返回兜底值，
+  /// 避免未注册通道的调用悬空。
+  static bool get _nativeAvailable =>
+      debugForceNative ??
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
   /// 本应用的无障碍服务是否已启用（读系统设置）。
   static Future<bool> isAccessibilityEnabled() async {
@@ -488,6 +500,79 @@ class PlatformChannel {
       return PickedFile(errorCode: e.code);
     } on MissingPluginException {
       return const PickedFile(errorCode: 'unavailable');
+    }
+  }
+
+  /// 标记恢复临界区状态（Android 侧用于让无障碍/通知事件延后重试）。
+  ///
+  /// 这是纯系统胶水标志，不是 FRB 契约；失败静默——Rust 侧的恢复门才是
+  /// 强制门，这里只用于减少自动记账事件的丢失。
+  static void setRecoveryInProgress(bool inProgress) {
+    if (!_nativeAvailable) return;
+    // 尽力而为：不等待原生回执，恢复流程不被平台通道拖住；强制门在 Rust。
+    unawaited(
+      _channel
+          .invokeMethod<void>('setRecoveryInProgress', <String, Object?>{
+            'inProgress': inProgress,
+          })
+          .catchError((Object _) {
+            // 原生不可用不影响恢复本身。
+          }),
+    );
+  }
+
+  /// 读取备份密码存储状态：`has` = 可解密；`error` 非空 = 密码不可用。
+  static Future<({bool has, String error})> backupPasswordStatus() async {
+    if (!_nativeAvailable) return (has: false, error: 'unavailable');
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'backupPasswordStatus',
+      );
+      return (has: raw?['has'] == true, error: raw?['error']?.toString() ?? '');
+    } on PlatformException catch (e) {
+      return (has: false, error: e.code);
+    } on MissingPluginException {
+      return (has: false, error: 'unavailable');
+    }
+  }
+
+  /// 保存备份密码（原生用 Keystore 包裹后存 SharedPreferences）。
+  static Future<bool> setBackupPassword(String password) async {
+    if (!_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setBackupPassword',
+            <String, Object?>{'password': password},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 取回备份密码明文（仅查看/自动备份调用瞬间）。
+  static Future<String?> getBackupPassword() async {
+    if (!_nativeAvailable) return null;
+    try {
+      return await _channel.invokeMethod<String>('getBackupPassword');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 清除备份密码（删除 prefs 密文与 Keystore 别名）。
+  static Future<bool> clearBackupPassword() async {
+    if (!_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('clearBackupPassword') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
     }
   }
 

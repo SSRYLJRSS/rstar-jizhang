@@ -931,6 +931,11 @@ fn store_once(
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
     // 短连接：服务事件频率低，用完即关，规避 rusqlite Connection 跨线程（WP-09 §1）
+    // 恢复临界区内拒绝收敛/开库：此时 rename/装候选还没完成，把进行中的恢复
+    // 当启动收敛会把 rollback 搬回、删掉候选，破坏回滚链。
+    if crate::recovery_gate::is_active() {
+        return Err(StorageError::Invalid("恢复进行中，请稍后".into()));
+    }
     // 先收敛可能中断的普通恢复，避免在缺主文件时把它当空库。
     rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
@@ -1392,6 +1397,10 @@ pub fn confirm_draft(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
+    // 恢复临界区内不开库/不收敛（换库 window 里的短连接会写丢或破坏回滚链）。
+    if crate::recovery_gate::is_active() {
+        return Err(StorageError::Invalid("恢复进行中，请稍后".into()));
+    }
     rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
     confirm_draft_on(
@@ -2097,6 +2106,33 @@ mod tests {
             note: note.to_string(),
             source: "auto:test".into(),
         }
+    }
+
+    #[test]
+    fn store_once_refuses_while_recovery_gate_active() {
+        let _serial = crate::recovery_gate::test_serial();
+        let gate = crate::recovery_gate::enter("test").unwrap();
+        let dir = std::env::temp_dir().join(format!("rstar-recovery-gate-{}", std::process::id()));
+        let db_path = dir.join("ledger.db");
+        let _ = std::fs::remove_file(&db_path);
+        let err = store_once(
+            &db_path,
+            "com.example.pay",
+            "fp-1",
+            Channel::A11y,
+            &expense_draft("恢复中"),
+            None,
+            None,
+            None,
+            None,
+            1_760_000_000_000,
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("恢复进行中"));
+        // 被门拒绝时连库文件都不应创建（没有执行启动收敛/开库）。
+        assert!(!db_path.exists());
+        drop(gate);
     }
 
     #[test]

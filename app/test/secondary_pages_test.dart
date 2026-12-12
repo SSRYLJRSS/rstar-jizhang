@@ -5,7 +5,8 @@
 // - 关于页版本读取失败显示不可用；
 // - 回收站彻底删除先确认，并明确对象与不可恢复后果；
 // - 备份失败（首次加载失败 / 上次自动备份失败）都给出可用的重试入口；
-// - 云盘登录状态与本地备份状态分区呈现，不用云朵图标暗示已同步。
+// - 首页首屏本地先出，云端失败只影响云入口与云端记录；
+// - 云页只保留账号、最新云端备份与上传设置，不再重复本地备份状态。
 //
 // 全部使用合成数据，不触发真实备份、恢复或上传。
 
@@ -13,7 +14,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
+import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/about_page.dart';
@@ -99,7 +103,39 @@ BackupFileDto _longNameFile() => const BackupFileDto(
   legacy: false,
 );
 
+/// 本地快照默认搭档：云端摘要不联网、立即返回。
+CloudSummary _noCloud() => const CloudSummary();
+
+class _FakePasswordStore implements BackupPasswordStore {
+  _FakePasswordStore(this.password);
+
+  String? password;
+  int clears = 0;
+
+  @override
+  Future<BackupPasswordStatus> status() async =>
+      BackupPasswordStatus(has: password != null);
+
+  @override
+  Future<bool> setPassword(String value) async {
+    password = value;
+    return true;
+  }
+
+  @override
+  Future<String?> getPassword() async => password;
+
+  @override
+  Future<bool> clearPassword() async {
+    password = null;
+    clears++;
+    return true;
+  }
+}
+
 void main() {
+  setUp(RecoveryCoordinator.instance.resetForTest);
+
   group('占位页', () {
     testWidgets('showUnfinished=false 不承诺后续版本，也不渲染功能实现', (tester) async {
       await tester.pumpWidget(
@@ -196,7 +232,12 @@ void main() {
     testWidgets('加载完成前不显示「从未备份」', (tester) async {
       final gate = Completer<BackupSnapshot>();
       await tester.pumpWidget(
-        _app(BackupPage(loadSnapshot: () => gate.future)),
+        _app(
+          BackupPage(
+            loadSnapshot: () => gate.future,
+            loadCloud: () async => _noCloud(),
+          ),
+        ),
       );
       await tester.pump();
 
@@ -223,6 +264,7 @@ void main() {
         _app(
           BackupPage(
             loadSnapshot: () async => throw StateError('storage offline'),
+            loadCloud: () async => _noCloud(),
           ),
         ),
       );
@@ -248,6 +290,7 @@ void main() {
               lastMs: 0,
               lastError: 'disk full',
             ),
+            loadCloud: () async => _noCloud(),
           ),
         ),
       );
@@ -265,9 +308,10 @@ void main() {
 
     // 回归：备份记录空态里的「立即备份」必须真正接线到创建流程，不能是只
     // 存在于空态里的死按钮（真机曾出现点击无反应）。
-    testWidgets('备份记录空态的立即备份可打开方式选择并创建', (tester) async {
+    testWidgets('备份记录空态的立即备份确认后创建（无密码）', (tester) async {
       _tallSurface(tester);
       var created = 0;
+      String? captured = 'unset';
       await tester.pumpWidget(
         _app(
           BackupPage(
@@ -280,8 +324,10 @@ void main() {
               keep: 5,
               lastMs: 0,
             ),
-            createBackup: () async {
+            loadCloud: () async => _noCloud(),
+            createBackup: ({String? password}) async {
               created++;
+              captured = password;
             },
           ),
         ),
@@ -298,11 +344,8 @@ void main() {
       await tester.tap(emptyAction);
       await tester.pumpAndSettle();
 
-      // 先进入「如何保存」选择，而不是直接无反应。
-      expect(find.text('How should this backup be saved?'), findsOneWidget);
-      await tester.tap(find.text('No password'));
-      await tester.pumpAndSettle();
-      expect(find.text('Back up now'), findsWidgets);
+      // 无密码时不再有「如何保存」选择，直接确认不加密。
+      expect(find.textContaining('unencrypted .rstar'), findsOneWidget);
       await tester.tap(
         find.descendant(
           of: find.byType(AlertDialog),
@@ -311,6 +354,98 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(created, 1);
+      expect(captured, isNull);
+    });
+
+    testWidgets('设置密码：未勾选不能保存，勾选后写入密码门面', (tester) async {
+      _tallSurface(tester);
+      final store = _FakePasswordStore(null);
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => const BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '',
+              files: <BackupFileDto>[],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 0,
+            ),
+            loadCloud: () async => _noCloud(),
+            passwordStore: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('backup-password-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('Set backup password'), findsOneWidget);
+
+      final save = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Save'),
+      );
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+
+      await tester.enterText(find.byType(TextField).at(0), 'pwd12345');
+      await tester.enterText(find.byType(TextField).at(1), 'pwd12345');
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(store.password, 'pwd12345');
+    });
+
+    testWidgets('已设置密码时立即备份使用已保存密码', (tester) async {
+      _tallSurface(tester);
+      final store = _FakePasswordStore('pwd12345');
+      String? captured;
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '',
+              files: const <BackupFileDto>[],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 0,
+              hasPassword: store.password != null,
+            ),
+            loadCloud: () async => _noCloud(),
+            passwordStore: store,
+            createBackup: ({String? password}) async {
+              captured = password;
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Set (stored on this device, viewable)'),
+        findsOneWidget,
+      );
+      final action = find.descendant(
+        of: find.byType(EmptyState),
+        matching: find.widgetWithText(FilledButton, 'Back up now'),
+      );
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('automatic backups are encrypted'),
+        findsWidgets,
+      );
+      await tester.tap(find.text('Encrypted backup'));
+      await tester.pumpAndSettle();
+      expect(captured, 'pwd12345');
     });
 
     // 回归：旧版本启动时自动备份与 open_db 抢跑，把「数据库未打开」写进
@@ -330,6 +465,7 @@ void main() {
               lastMs: 0,
               lastError: '数据库未打开：请先调用 open_db',
             ),
+            loadCloud: () async => _noCloud(),
           ),
         ),
       );
@@ -356,6 +492,7 @@ void main() {
               lastMs: 0,
               lastError: 'disk full',
             ),
+            loadCloud: () async => _noCloud(),
           ),
         ),
       );
@@ -363,6 +500,79 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('disk full'), findsOneWidget);
+    });
+
+    testWidgets('云端读取失败时本地记录仍立即可见', (tester) async {
+      _tallSurface(tester);
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '',
+              files: <BackupFileDto>[_localFile()],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 1764000000000,
+            ),
+            loadCloud: () async => throw StateError('cloud offline'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 本地记录与云端错误互不影响：记录仍在，错误单独成条并可重试。
+      expect(find.textContaining('Aliyun Drive'), findsWidgets);
+      expect(find.textContaining('cloud offline'), findsWidgets);
+      expect(
+        find.byKey(const Key('backup-record-restore-latest')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('最新记录行有恢复按钮；旧目录行不提供删除', (tester) async {
+      _tallSurface(tester);
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '/tmp/legacy',
+              files: <BackupFileDto>[_localFile()],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 1764000000000,
+              bundles: const <RstarFileInfo>[
+                RstarFileInfo(
+                  path: '/tmp/legacy/rstar-20200101-000000.rstar',
+                  name: 'rstar-20200101-000000.rstar',
+                  sizeBytes: 128,
+                  createdMs: 1577836800000,
+                  encrypted: true,
+                ),
+              ],
+            ),
+            loadCloud: () async => _noCloud(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('backup-record-restore-latest')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Legacy folder'), findsOneWidget);
+
+      // 旧目录行只有恢复，没有删除。
+      final menus = find.byType(PopupMenuButton<String>);
+      expect(menus, findsOneWidget);
+      await tester.tap(menus);
+      await tester.pumpAndSettle();
+      expect(find.text('Restore'), findsWidgets);
+      expect(find.text('Delete'), findsNothing);
     });
   });
 
@@ -393,18 +603,15 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      // 本地备份状态独立成组
-      expect(find.text('Local backup status'), findsOneWidget);
-      expect(find.text('Last backup'), findsOneWidget);
-      expect(find.text('1 file'), findsOneWidget);
-      // 云盘状态只写「已连接」，不出现 cloud-done 这类同步暗示
-      expect(find.text('Drive account'), findsOneWidget);
+      // 云盘页不再重复本地备份状态；账号与最新云端备份分区呈现。
+      expect(find.text('Local backup status'), findsNothing);
+      expect(find.text('Drive account'), findsWidgets);
       expect(find.text('Connected'), findsOneWidget);
       expect(find.text('Latest cloud backup'), findsOneWidget);
       expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
     });
 
-    testWidgets('未连接时本地备份状态仍可见', (tester) async {
+    testWidgets('未连接时不展示本地备份状态，只留连接入口', (tester) async {
       _tallSurface(tester);
       await tester.pumpWidget(
         _app(
@@ -424,8 +631,33 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Not connected'), findsOneWidget);
-      expect(find.text('Local backup status'), findsOneWidget);
-      expect(find.text('Never'), findsOneWidget);
+      expect(find.text('Local backup status'), findsNothing);
+      expect(find.text('Latest cloud backup'), findsNothing);
+    });
+
+    testWidgets('未设置密码时包含加密包显示跳过说明', (tester) async {
+      _tallSurface(tester);
+      await tester.pumpWidget(
+        _app(
+          CloudPage(
+            loadSnapshot: () async => const CloudSnapshot(
+              connected: true,
+              files: <AlipanFile>[],
+              auto: true,
+              keep: 5,
+              localFiles: <BackupFileDto>[],
+              localLastMs: 0,
+              hasPassword: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('no encrypted package to upload'),
+        findsOneWidget,
+      );
     });
   });
 
@@ -468,7 +700,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('备份长文件名与失败原因不横向溢出', (tester) async {
+    testWidgets('备份记录与失败原因不横向溢出', (tester) async {
       _narrowSurface(tester);
       await tester.pumpWidget(
         _app(
@@ -483,6 +715,7 @@ void main() {
               lastMs: 1764000000000,
               lastError: 'the backup directory is not writable at the moment',
             ),
+            loadCloud: () async => _noCloud(),
           ),
         ),
       );
