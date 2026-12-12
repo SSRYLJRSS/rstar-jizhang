@@ -24,9 +24,9 @@ use crate::repo::Account;
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
     EntryRow, ImportPlan, MappedRow, MemberShare, PreflightError, ReimburseState, SheetKind,
-    TransferRow,
+    TransferRow, WorkbookPlan,
 };
-use crate::xxjz_import::preflight::inspect_xls;
+use crate::xxjz_import::preflight::{inspect_workbook_with_options, PreflightOptions};
 use crate::StorageError;
 
 /// 小星导入默认的 `import_batches.source`。
@@ -142,7 +142,14 @@ pub fn import_xls(
     source_file_name: &str,
     now_ms: i64,
 ) -> Result<CommitReport, CommitError> {
-    let plan = inspect_xls(xls_bytes, image_zip)?;
+    // 图片 ZIP 可选：缺图不阻止账务导入，缺图行按无图片处理。
+    let workbook = inspect_workbook_with_options(
+        xls_bytes,
+        image_zip,
+        PreflightOptions {
+            allow_missing_images: true,
+        },
+    )?;
     let options = CommitOptions {
         photo_root: photo_root.to_path_buf(),
         source_file_name: source_file_name.to_string(),
@@ -151,7 +158,7 @@ pub fn import_xls(
         now_ms,
         expected_photo_generation: None,
     };
-    commit_plan(conn, &plan, image_zip, &options)
+    commit_workbook(conn, &workbook, image_zip, &options)
 }
 
 /// 把一份已预检的 [`ImportPlan`] 写入数据库。
@@ -164,13 +171,115 @@ pub fn commit_plan(
     image_zip: Option<&[u8]>,
     options: &CommitOptions,
 ) -> Result<CommitReport, CommitError> {
+    commit_books(conn, std::slice::from_ref(plan), image_zip, options)
+}
+
+/// 把整本工作簿的预检结果写入数据库：每本账本各建一本，所有账本同一事务。
+pub fn commit_workbook(
+    conn: &Connection,
+    workbook: &WorkbookPlan,
+    image_zip: Option<&[u8]>,
+    options: &CommitOptions,
+) -> Result<CommitReport, CommitError> {
+    commit_books(conn, &workbook.books, image_zip, options)
+}
+
+fn commit_books(
+    conn: &Connection,
+    plans: &[ImportPlan],
+    image_zip: Option<&[u8]>,
+    options: &CommitOptions,
+) -> Result<CommitReport, CommitError> {
     let mut photos = PhotoBatch::new(options.photo_root.clone());
     photos.forced_generation = options.expected_photo_generation.clone();
-    let outcome = commit_inner(conn, plan, image_zip, options, &mut photos);
+    let outcome = commit_books_inner(conn, plans, image_zip, options, &mut photos);
     if outcome.is_err() {
         photos.cleanup();
     }
     outcome
+}
+
+fn commit_books_inner(
+    conn: &Connection,
+    plans: &[ImportPlan],
+    image_zip: Option<&[u8]>,
+    options: &CommitOptions,
+    photos: &mut PhotoBatch,
+) -> Result<CommitReport, CommitError> {
+    let plans: Vec<&ImportPlan> = plans.iter().filter(|plan| !plan.rows.is_empty()).collect();
+    if plans.is_empty() {
+        return Err(CommitError::Invalid("没有可导入的数据".to_string()));
+    }
+    if !options.source.starts_with("xxjz-") {
+        return Err(CommitError::Invalid(format!(
+            "批次来源「{}」必须以 xxjz- 开头",
+            options.source
+        )));
+    }
+    let fingerprint = options.source_fingerprint.trim().to_string();
+    if fingerprint.is_empty() {
+        return Err(CommitError::Invalid("源文件指纹为空".to_string()));
+    }
+    if let Some(expected) = &options.expected_photo_generation {
+        let actual = read_current_generation(&options.photo_root)?;
+        if &actual != expected {
+            return Err(CommitError::Image(format!(
+                "照片代已切换（预检 {expected}，当前 {actual}），请重新预检"
+            )));
+        }
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    let mut reports = Vec::with_capacity(plans.len());
+    for plan in plans {
+        reports.push(commit_one_book(
+            &tx,
+            plan,
+            image_zip,
+            options,
+            &fingerprint,
+            photos,
+        )?);
+    }
+    tx.commit()?;
+    Ok(merge_reports(reports))
+}
+
+fn merge_reports(mut reports: Vec<CommitReport>) -> CommitReport {
+    if reports.len() == 1 {
+        if let Some(report) = reports.pop() {
+            return report;
+        }
+    }
+    let count = reports.len();
+    let first = &reports[0];
+    let mut merged = CommitReport {
+        book_id: first.book_id,
+        batch_id: first.batch_id,
+        requested_book_name: format!("共 {count} 本账本"),
+        book_name: format!("共 {count} 本账本"),
+        same_name_existing: first.same_name_existing,
+        name_adjusted: first.name_adjusted,
+        imported: 0,
+        skipped: 0,
+        amount_sum_cents: 0,
+        source_fingerprint: first.source_fingerprint.clone(),
+        photo_generation: first.photo_generation.clone(),
+        photos_copied: 0,
+        photos_reused: 0,
+        photos_renamed: 0,
+        missing_images: 0,
+    };
+    for report in &reports {
+        merged.imported += report.imported;
+        merged.skipped += report.skipped;
+        merged.amount_sum_cents += report.amount_sum_cents;
+        merged.photos_copied += report.photos_copied;
+        merged.photos_reused += report.photos_reused;
+        merged.photos_renamed += report.photos_renamed;
+        merged.missing_images += report.missing_images;
+    }
+    merged
 }
 
 /// 按 `(book_id, batch_id)` 撤销一次小星导入。
@@ -303,11 +412,12 @@ pub fn undo_xxjz_sheet_import(
     Ok(report)
 }
 
-fn commit_inner(
-    conn: &Connection,
+fn commit_one_book(
+    tx: &Connection,
     plan: &ImportPlan,
     image_zip: Option<&[u8]>,
     options: &CommitOptions,
+    fingerprint: &str,
     photos: &mut PhotoBatch,
 ) -> Result<CommitReport, CommitError> {
     let requested_name = plan.book_name.trim();
@@ -316,16 +426,6 @@ fn commit_inner(
     }
     if plan.rows.is_empty() {
         return Err(CommitError::Invalid("没有可导入的数据".to_string()));
-    }
-    if !options.source.starts_with("xxjz-") {
-        return Err(CommitError::Invalid(format!(
-            "批次来源「{}」必须以 xxjz- 开头",
-            options.source
-        )));
-    }
-    let fingerprint = options.source_fingerprint.trim();
-    if fingerprint.is_empty() {
-        return Err(CommitError::Invalid("源文件指纹为空".to_string()));
     }
     for row in &plan.rows {
         if row.book().trim() != requested_name {
@@ -336,40 +436,31 @@ fn commit_inner(
         }
     }
 
-    if let Some(expected) = &options.expected_photo_generation {
-        let actual = read_current_generation(&options.photo_root)?;
-        if &actual != expected {
-            return Err(CommitError::Image(format!(
-                "照片代已切换（预检 {expected}，当前 {actual}），请重新预检"
-            )));
-        }
-    }
-
     let mut index = match image_zip {
         Some(bytes) => Some(ImageIndex::open(bytes).map_err(CommitError::Image)?),
         None => None,
     };
 
-    let tx = conn.unchecked_transaction()?;
-    let target = choose_book_target(&tx, requested_name, None)?;
+    photos.begin_book();
+    let target = choose_book_target(tx, requested_name, None)?;
     let same_name_existing = target.same_name_existing;
     let book_name = target.book_name;
     let name_adjusted = book_name != requested_name;
     let book_id = match target.book_id {
         Some(id) => id,
-        None => BookRepo::new(&tx).insert(&Book {
+        None => BookRepo::new(tx).insert(&Book {
             name: book_name.clone(),
             currency_id: 0,
             month_start: 1,
-            sort: next_book_sort(&tx)?,
+            sort: next_book_sort(tx)?,
             ..Default::default()
         })?,
     };
 
-    let batch_id = insert_batch(&tx, book_id, plan.rows.len(), options)?;
-    let (account_ids, accounts) = create_accounts(&tx, book_id, plan)?;
-    let member_ids = create_members(&tx, book_id, plan)?;
-    let tag_ids = create_tags(&tx, book_id, plan)?;
+    let batch_id = insert_batch(tx, book_id, plan.rows.len(), options)?;
+    let (account_ids, accounts) = create_accounts(tx, book_id, plan)?;
+    let member_ids = create_members(tx, book_id, plan)?;
+    let tag_ids = create_tags(tx, book_id, plan)?;
     let mut catalog = Catalog::default();
 
     let mut expected = Vec::with_capacity(plan.rows.len());
@@ -378,7 +469,7 @@ fn commit_inner(
 
     {
         let mut ctx = InsertCtx {
-            conn: &tx,
+            conn: tx,
             book_id,
             batch_id,
             account_ids: &account_ids,
@@ -401,19 +492,19 @@ fn commit_inner(
                 MappedRow::Expense(entry) => {
                     let (id, detail) = ctx.insert_entry(sheet, entry, img_json)?;
                     expected.push(detail);
-                    link_tags(&tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(&tx, id, &entry.members, &member_ids)?;
+                    link_tags(tx, id, &entry.tags, &tag_ids)?;
+                    set_member_shares(tx, id, &entry.members, &member_ids)?;
                 }
                 MappedRow::Income(entry) => {
                     let (id, detail) = ctx.insert_entry(sheet, entry, img_json)?;
                     expected.push(detail);
-                    link_tags(&tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(&tx, id, &entry.members, &member_ids)?;
+                    link_tags(tx, id, &entry.tags, &tag_ids)?;
+                    set_member_shares(tx, id, &entry.members, &member_ids)?;
                 }
                 MappedRow::Transfer(entry) => {
                     let (id, detail) = ctx.insert_transfer(entry, img_json)?;
                     expected.push(detail);
-                    link_tags(&tx, id, &entry.tags, &tag_ids)?;
+                    link_tags(tx, id, &entry.tags, &tag_ids)?;
                 }
             }
         }
@@ -428,7 +519,7 @@ fn commit_inner(
         rusqlite::params![imported_i64, batch_id, book_id],
     )?;
 
-    let configs = ConfigRepo::new(&tx);
+    let configs = ConfigRepo::new(tx);
     configs.set(&batch_fp_key(batch_id), fingerprint)?;
     let amount_sum_cents = sum_rows(&plan.rows)?;
     configs.set_i64(&batch_sum_key(batch_id), amount_sum_cents)?;
@@ -437,16 +528,15 @@ fn commit_inner(
     }
     configs.set(&format!("import_fp:{book_id}:{fingerprint}"), "1")?;
 
-    let account_repo = AccountRepo::new(&tx);
+    let account_repo = AccountRepo::new(tx);
     for account_id in &accounts {
         account_repo.recalc_balance(*account_id)?;
     }
-    replay_balances(&tx, Some(book_id))?;
-    verify_rows(&tx, book_id, batch_id, &expected)?;
-    verify_account_totals(&tx, book_id, batch_id, &plan.rows)?;
-    verify_totals(&tx, book_id, batch_id, &plan.rows, amount_sum_cents)?;
+    replay_balances(tx, Some(book_id))?;
+    verify_rows(tx, book_id, batch_id, &expected)?;
+    verify_account_totals(tx, book_id, batch_id, &plan.rows)?;
+    verify_totals(tx, book_id, batch_id, &plan.rows, amount_sum_cents)?;
 
-    tx.commit()?;
     Ok(CommitReport {
         book_id,
         batch_id,
@@ -754,6 +844,9 @@ struct NewDetail {
     account_id: Option<i64>,
     target_account_id: Option<i64>,
     preferential_cents: i64,
+    refund_account_id: Option<i64>,
+    refund_amount_cents: Option<i64>,
+    not_include: bool,
     shop_name: Option<String>,
     remark: Option<String>,
     img_json: Option<String>,
@@ -771,6 +864,9 @@ struct ExpectedDetail {
     category_id: Option<i64>,
     img_json: Option<String>,
     preferential_cents: i64,
+    refund_account_id: Option<i64>,
+    refund_amount_cents: Option<i64>,
+    not_include: bool,
     bx_state: i32,
     is_reimburse: bool,
     import_batch_id: i64,
@@ -826,6 +922,16 @@ impl InsertCtx<'_> {
         )?;
         let bx_state = reimburse_state(entry.reimbursement);
         let member_amount_json = build_member_json(&entry.members, self.member_ids)?;
+        let refund_account_id = match entry.refund_account.as_deref().map(str::trim) {
+            Some(name) if entry.refund_cents > 0 && !name.is_empty() => Some(
+                *self
+                    .account_ids
+                    .get(name)
+                    .ok_or_else(|| CommitError::Invalid(format!("退款账户「{name}」未创建")))?,
+            ),
+            _ => None,
+        };
+        let refund_amount_cents = (entry.refund_cents > 0).then_some(entry.refund_cents);
         let new = NewDetail {
             detail_type: expected_type,
             time_ms: entry.time_ms,
@@ -835,6 +941,9 @@ impl InsertCtx<'_> {
             account_id: Some(account_id),
             target_account_id: None,
             preferential_cents: entry.preferential_cents,
+            refund_account_id,
+            refund_amount_cents,
+            not_include: entry.not_include,
             shop_name: entry.shop.clone(),
             remark: entry.remark.clone(),
             img_json,
@@ -881,6 +990,9 @@ impl InsertCtx<'_> {
             account_id: Some(account_id),
             target_account_id: Some(target_account_id),
             preferential_cents: 0,
+            refund_account_id: None,
+            refund_amount_cents: None,
+            not_include: false,
             shop_name: None,
             remark: entry.remark.clone(),
             img_json,
@@ -909,6 +1021,9 @@ impl InsertCtx<'_> {
             category_id: new.category_id,
             account_id: new.account_id,
             target_account_id: new.target_account_id,
+            refund_account_id: new.refund_account_id,
+            refund_amount_cents: new.refund_amount_cents,
+            not_include: new.not_include,
             shop_name: new.shop_name,
             remark: new.remark,
             img_json: new.img_json.clone(),
@@ -934,6 +1049,9 @@ impl InsertCtx<'_> {
             category_id: detail.category_id,
             img_json: detail.img_json,
             preferential_cents: detail.preferential_cents,
+            refund_account_id: detail.refund_account_id,
+            refund_amount_cents: detail.refund_amount_cents,
+            not_include: detail.not_include,
             bx_state: detail.bx_state,
             is_reimburse: detail.is_reimburse,
             import_batch_id: self.batch_id,
@@ -1031,7 +1149,17 @@ fn link_tags(
 
 fn row_account_names(row: &MappedRow) -> Vec<&str> {
     match row {
-        MappedRow::Expense(entry) | MappedRow::Income(entry) => vec![entry.account.as_str()],
+        MappedRow::Expense(entry) | MappedRow::Income(entry) => {
+            let mut names = vec![entry.account.as_str()];
+            if entry.refund_cents > 0 {
+                if let Some(name) = entry.refund_account.as_deref().map(str::trim) {
+                    if !name.is_empty() && name != entry.account.trim() {
+                        names.push(name);
+                    }
+                }
+            }
+            names
+        }
         MappedRow::Transfer(entry) => {
             vec![entry.from_account.as_str(), entry.to_account.as_str()]
         }
@@ -1063,7 +1191,8 @@ fn verify_rows(
 ) -> Result<(), CommitError> {
     let mut stmt = conn.prepare(
         "SELECT detail_type, from_src, time_ms, amount_cents, account_id, target_account_id,
-                category_id, img_json, preferential_cents, bx_state, is_reimburse,
+                category_id, img_json, preferential_cents, refund_account_id,
+                refund_amount_cents, not_include, bx_state, is_reimburse,
                 import_batch_id, import_row_key
          FROM details
          WHERE book_id = ?1 AND import_batch_id = ?2 AND deleted = 0
@@ -1085,10 +1214,13 @@ fn verify_rows(
             category_id: row.get(6)?,
             img_json: row.get(7)?,
             preferential_cents: row.get(8)?,
-            bx_state: row.get(9)?,
-            is_reimburse: row.get(10)?,
-            import_batch_id: row.get(11)?,
-            import_row_key: row.get(12)?,
+            refund_account_id: row.get(9)?,
+            refund_amount_cents: row.get(10)?,
+            not_include: row.get(11)?,
+            bx_state: row.get(12)?,
+            is_reimburse: row.get(13)?,
+            import_batch_id: row.get(14)?,
+            import_row_key: row.get(15)?,
         };
         if got.detail_type != want.detail_type
             || got.from_src != want.from_src
@@ -1099,6 +1231,9 @@ fn verify_rows(
             || got.category_id != want.category_id
             || got.img_json != want.img_json
             || got.preferential_cents != want.preferential_cents
+            || got.refund_account_id != want.refund_account_id
+            || got.refund_amount_cents != want.refund_amount_cents
+            || got.not_include != want.not_include
             || got.bx_state != want.bx_state
             || got.is_reimburse != want.is_reimburse
             || got.import_batch_id != want.import_batch_id
@@ -1293,7 +1428,7 @@ struct PhotoBatch {
     generation: Option<String>,
     dir: Option<PathBuf>,
     created: Vec<PathBuf>,
-    created_dir: bool,
+    created_dirs: Vec<PathBuf>,
     copied: usize,
     reused: usize,
     renamed: usize,
@@ -1313,11 +1448,16 @@ impl PhotoBatch {
             generation: None,
             dir: None,
             created: Vec::new(),
-            created_dir: false,
+            created_dirs: Vec::new(),
             copied: 0,
             reused: 0,
             renamed: 0,
         }
+    }
+
+    /// 开始写入下一本账本：目录缓存失效，已建目录仍保留在清理列表。
+    fn begin_book(&mut self) {
+        self.dir = None;
     }
 
     fn ensure_dir(&mut self, book_id: i64) -> Result<(), CommitError> {
@@ -1348,7 +1488,7 @@ impl PhotoBatch {
             }
         } else {
             fs::create_dir_all(&book_dir)?;
-            self.created_dir = true;
+            self.created_dirs.push(book_dir.clone());
         }
         self.generation = Some(generation);
         self.dir = Some(book_dir);
@@ -1404,10 +1544,8 @@ impl PhotoBatch {
         for path in self.created.iter().rev() {
             let _ = fs::remove_file(path);
         }
-        if self.created_dir {
-            if let Some(dir) = &self.dir {
-                let _ = fs::remove_dir(dir);
-            }
+        for dir in self.created_dirs.iter().rev() {
+            let _ = fs::remove_dir(dir);
         }
     }
 }
@@ -1470,9 +1608,9 @@ fn resolve_row_images(
                 row_missing = true;
             }
             ResolveOutcome::Conflict => {
-                return Err(CommitError::Image(format!(
-                    "图片「{name}」在 ZIP 内同名不同内容"
-                )))
+                // 同名不同内容无法判定归属：该行按缺图处理，账务仍照常写入。
+                *missing_refs += 1;
+                row_missing = true;
             }
         }
     }
@@ -1641,6 +1779,9 @@ mod tests {
             account: account.to_string(),
             currency: "人民币".to_string(),
             preferential_cents: 0,
+            refund_cents: 0,
+            refund_account: None,
+            not_include: false,
             shop: None,
             remark: Some("合成备注".to_string()),
             tags: vec!["测试标签".to_string()],
@@ -1658,6 +1799,7 @@ mod tests {
             book_name: book.to_string(),
             rows,
             summary: ImportSummary::default(),
+            ..Default::default()
         }
     }
 
@@ -1678,6 +1820,41 @@ mod tests {
 
     fn count(conn: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> i64 {
         conn.query_row(sql, params, |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn commit_workbook_imports_each_book_in_one_transaction() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("multi-book");
+        let workbook = WorkbookPlan {
+            books: vec![
+                plan(
+                    "账本甲",
+                    vec![MappedRow::Expense(entry("账本甲", "现金", 100, 2))],
+                ),
+                plan(
+                    "账本乙",
+                    vec![MappedRow::Expense(entry("账本乙", "银行卡", 200, 2))],
+                ),
+            ],
+            ..Default::default()
+        };
+        let report = commit_workbook(&conn, &workbook, None, &options(&root)).unwrap();
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.amount_sum_cents, 300);
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM books WHERE deleted = 0", &[]),
+            3
+        );
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM details", &[]), 2);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM books WHERE name IN ('账本甲', '账本乙')",
+                &[],
+            ),
+            2
+        );
     }
 
     #[test]

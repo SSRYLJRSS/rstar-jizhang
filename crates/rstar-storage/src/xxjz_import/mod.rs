@@ -15,14 +15,19 @@ pub mod preflight;
 pub mod xls_read;
 
 pub use commit::{
-    commit_plan, import_xls, source_fingerprint, suggest_book_name, undo_xxjz_sheet_import,
-    CommitError, CommitOptions, CommitReport, UndoReport, SOURCE_CSV, SOURCE_XLS,
+    commit_plan, commit_workbook, import_xls, source_fingerprint, suggest_book_name,
+    undo_xxjz_sheet_import, CommitError, CommitOptions, CommitReport, UndoReport, SOURCE_CSV,
+    SOURCE_XLS,
 };
 pub use model::{
     AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
-    PreflightError, ReimburseState, SheetKind, TransferRow,
+    PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow, WorkbookPlan,
 };
 pub use preflight::{
-    build_plan, build_plan_with_options, inspect_xls, inspect_xls_with_options, PreflightOptions,
+    build_plan, build_plan_with_options, build_workbook_plan_with_options,
+    inspect_workbook_with_options, inspect_xls, inspect_xls_with_options, PreflightOptions,
 };
-pub use xls_read::{parse_xls_bytes, parse_xls_file, Cell, Sheet, XlsError};
+pub use xls_read::{
+    parse_xls_bytes, parse_xls_bytes_report, parse_xls_file, parse_xls_file_report, Cell,
+    ParsedWorkbook, Sheet, XlsError, XlsWarning,
+};

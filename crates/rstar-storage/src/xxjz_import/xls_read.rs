@@ -3,8 +3,10 @@
 //! 目标：吃下小星记账导出的六表 `.xls`，输出 [`Sheet`]（表名 + 行列单元格）。
 //! 只做解析层：不写数据库、不碰 bridge、不引入任何第三方依赖。
 //!
-//! 严格性优先：遇到不认识的记录、加密文件、非 BIFF8、非法结构，一律返回带
-//! 记录号/偏移/行列的明确错误，绝不静默跳过或错列。记账导入宁可拒绝也不能错行。
+//! 容错策略：只有加密（`FILEPASS`）、非 BIFF8、结构损坏或单元格数据本身非法
+//! 才拒绝；其余未知/未支持的记录（合并单元格、定义名、批注、绘图等）跳过并
+//! 记一条 [`XlsWarning`]，继续解析其余表，绝不因为一处无害记录丢掉整本账。
+//! 真正承载单元格值的记录仍严格校验，避免错行。
 //!
 //! 数值以 `f64` 原样带出（Excel 单元格的存储类型）；金额的定点换算留给导入层，
 //! 解析层不做舍入。
@@ -58,7 +60,7 @@ const BOF_WORKSHEET: u16 = 0x0010;
 
 /// 工作簿全局区可以安全忽略的元数据记录（不承载单元格值/布局）。
 ///
-/// 只列已知且不影响数据读取的记录；其余一律报错，避免新结构被静默丢弃。
+/// 这些是已知、无需告警的元数据；未列出的记录一律跳过并记入 [`XlsWarning`]。
 const GLOBAL_METADATA: &[u16] = &[
     0x000C, // CALCMODE
     0x000D, // CALCCOUNT
@@ -97,8 +99,8 @@ const GLOBAL_METADATA: &[u16] = &[
 
 /// 工作表内可以安全忽略的布局/外观元数据记录（不承载单元格值）。
 ///
-/// 合并单元格、条件格式、数据校验、超链接等会影响语义的结构**不**在此列，
-/// 遇到时按不支持报错。
+/// 这些是已知、无需告警的元数据；未列出的记录（合并单元格、条件格式、数据
+/// 校验、超链接等）跳过并记入 [`XlsWarning`]，不影响已读出的单元格值。
 const SHEET_METADATA: &[u16] = &[
     0x000C, // CALCMODE
     0x000D, // CALCCOUNT
@@ -219,16 +221,60 @@ pub struct Sheet {
     pub rows: Vec<Vec<Cell>>,
 }
 
-/// 解析 `.xls` 文件（只读）。
-pub fn parse_xls_file(path: &Path) -> Result<Vec<Sheet>, XlsError> {
-    let bytes = std::fs::read(path)?;
-    parse_xls_bytes(&bytes)
+/// 解析时被跳过的一条无害记录（按工作表和记录号聚合）。
+///
+/// 用于预检详情：告诉用户文件里有哪些结构被忽略，而不是整批失败。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XlsWarning {
+    /// BIFF 记录号。
+    pub record_id: u16,
+    /// 所在区域（工作簿全局区或工作表名）。
+    pub sheet: String,
+    /// 该表内同号记录出现次数。
+    pub count: usize,
+    /// 第一条记录的字节偏移。
+    pub first_offset: usize,
 }
 
-/// 解析 `.xls` 字节内容（只读，不信任扩展名）。
-pub fn parse_xls_bytes(bytes: &[u8]) -> Result<Vec<Sheet>, XlsError> {
+impl XlsWarning {
+    /// 人读说明，供预检警告列表展示。
+    pub fn describe(&self) -> String {
+        format!(
+            "已跳过无害记录 0x{:04X} ×{}（{}，首条偏移 0x{:X}）",
+            self.record_id, self.count, self.sheet, self.first_offset
+        )
+    }
+}
+
+/// 一次解析的完整结果：工作表与跳过的无害记录。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParsedWorkbook {
+    /// 解析出的工作表。
+    pub sheets: Vec<Sheet>,
+    /// 解析过程中跳过的无害记录（按表/记录号聚合）。
+    pub warnings: Vec<XlsWarning>,
+}
+
+/// 解析 `.xls` 文件（只读），同时返回跳过的无害记录。
+pub fn parse_xls_file_report(path: &Path) -> Result<ParsedWorkbook, XlsError> {
+    let bytes = std::fs::read(path)?;
+    parse_xls_bytes_report(&bytes)
+}
+
+/// 解析 `.xls` 字节内容（只读，不信任扩展名），同时返回跳过的无害记录。
+pub fn parse_xls_bytes_report(bytes: &[u8]) -> Result<ParsedWorkbook, XlsError> {
     let stream = cfb_workbook_stream(bytes)?;
     parse_workbook_stream(&stream)
+}
+
+/// 解析 `.xls` 文件（只读），忽略跳过的无害记录。
+pub fn parse_xls_file(path: &Path) -> Result<Vec<Sheet>, XlsError> {
+    Ok(parse_xls_file_report(path)?.sheets)
+}
+
+/// 解析 `.xls` 字节内容（只读，不信任扩展名），忽略跳过的无害记录。
+pub fn parse_xls_bytes(bytes: &[u8]) -> Result<Vec<Sheet>, XlsError> {
+    Ok(parse_xls_bytes_report(bytes)?.sheets)
 }
 
 fn cfb(msg: impl Into<String>) -> XlsError {
@@ -257,6 +303,47 @@ fn cell_error(
         col,
         reason: reason.into(),
     }
+}
+
+impl XlsError {
+    /// 给缺少表名的结构错误补上「第几张表、表名」，便于用户回报问题。
+    fn in_sheet(self, index: usize, name: &str) -> Self {
+        match self {
+            XlsError::Biff { offset, reason } => XlsError::Biff {
+                offset,
+                reason: format!("第 {index} 张表「{name}」: {reason}"),
+            },
+            other => other,
+        }
+    }
+
+    /// 给全局区错误补上区域名。
+    fn in_region(self, region: &str) -> Self {
+        match self {
+            XlsError::Biff { offset, reason } => XlsError::Biff {
+                offset,
+                reason: format!("{region}: {reason}"),
+            },
+            other => other,
+        }
+    }
+}
+
+/// 聚合一条被跳过的记录：同一张表、同一记录号只保留一行警告。
+fn note_skipped(warnings: &mut Vec<XlsWarning>, id: u16, sheet: &str, offset: usize) {
+    if let Some(existing) = warnings
+        .iter_mut()
+        .find(|w| w.record_id == id && w.sheet == sheet)
+    {
+        existing.count += 1;
+        return;
+    }
+    warnings.push(XlsWarning {
+        record_id: id,
+        sheet: sheet.to_string(),
+        count: 1,
+        first_offset: offset,
+    });
 }
 
 // ---------- 基础读取 ----------
@@ -686,6 +773,8 @@ fn parse_bof_kind(rec: &Record<'_>) -> Result<u16, XlsError> {
 struct SheetMeta {
     name: String,
     offset: usize,
+    /// BOUNDSHEET 中的类型字节；0 = 普通工作表。
+    kind: u8,
 }
 
 fn parse_boundsheet(rec: &Record<'_>) -> Result<SheetMeta, XlsError> {
@@ -718,20 +807,13 @@ fn parse_boundsheet(rec: &Record<'_>) -> Result<SheetMeta, XlsError> {
     } else {
         decode_compressed(name_bytes)
     };
-    if kind != 0 {
-        return Err(XlsError::UnsupportedSheet {
-            sheet: name,
-            kind,
-            offset: rec.offset,
-        });
-    }
     if name.is_empty() {
         return Err(biff(rec.offset, "BOUNDSHEET 名称为空"));
     }
-    Ok(SheetMeta { name, offset })
+    Ok(SheetMeta { name, offset, kind })
 }
 
-fn parse_workbook_stream(stream: &[u8]) -> Result<Vec<Sheet>, XlsError> {
+fn parse_workbook_stream(stream: &[u8]) -> Result<ParsedWorkbook, XlsError> {
     let mut cur = RecordCursor::new(stream, 0);
     let first = cur.next()?.ok_or_else(|| biff(0, "工作簿流为空"))?;
     if first.id != REC_BOF {
@@ -746,6 +828,7 @@ fn parse_workbook_stream(stream: &[u8]) -> Result<Vec<Sheet>, XlsError> {
     }
 
     let mut metas: Vec<SheetMeta> = Vec::new();
+    let mut warnings: Vec<XlsWarning> = Vec::new();
     let mut sst: Vec<String> = Vec::new();
     let mut have_sst = false;
     loop {
@@ -756,29 +839,30 @@ fn parse_workbook_stream(stream: &[u8]) -> Result<Vec<Sheet>, XlsError> {
             REC_EOF => break,
             REC_BOF => return Err(biff(rec.offset, "工作簿全局区出现嵌套 BOF")),
             REC_FILEPASS => return Err(XlsError::Encrypted),
-            REC_BOUNDSHEET => metas.push(parse_boundsheet(&rec)?),
+            REC_BOUNDSHEET => {
+                let meta = parse_boundsheet(&rec)?;
+                if meta.kind == 0 {
+                    metas.push(meta);
+                } else {
+                    warnings.push(XlsWarning {
+                        record_id: rec.id,
+                        sheet: format!("工作表「{}」", meta.name),
+                        count: 1,
+                        first_offset: rec.offset,
+                    });
+                }
+            }
             REC_SST => {
                 if have_sst {
                     return Err(biff(rec.offset, "重复的 SST 记录"));
                 }
-                sst = parse_sst(rec.payload, &mut cur)?;
+                sst = parse_sst(rec.payload, &mut cur)
+                    .map_err(|error| error.in_region("工作簿全局区 SST"))?;
                 have_sst = true;
             }
-            REC_CONTINUE => {
-                return Err(biff(
-                    rec.offset,
-                    "意外的 CONTINUE 记录（前面没有可续接的 SST）",
-                ));
-            }
+            REC_CONTINUE => note_skipped(&mut warnings, rec.id, "工作簿全局区", rec.offset),
             id if GLOBAL_METADATA.contains(&id) => {}
-            id => {
-                return Err(XlsError::UnsupportedRecord {
-                    id,
-                    sheet: "工作簿全局区".to_string(),
-                    offset: rec.offset,
-                    reason: "未知/未支持的工作簿记录".to_string(),
-                });
-            }
+            id => note_skipped(&mut warnings, id, "工作簿全局区", rec.offset),
         }
     }
     let globals_end = cur.pos;
@@ -791,10 +875,12 @@ fn parse_workbook_stream(stream: &[u8]) -> Result<Vec<Sheet>, XlsError> {
     }
 
     let mut sheets = Vec::with_capacity(metas.len());
-    for meta in &metas {
-        sheets.push(parse_sheet(meta, stream, globals_end, &sst)?);
+    for (index, meta) in metas.iter().enumerate() {
+        let sheet = parse_sheet(meta, stream, globals_end, &sst, &mut warnings)
+            .map_err(|error| error.in_sheet(index + 1, &meta.name))?;
+        sheets.push(sheet);
     }
-    Ok(sheets)
+    Ok(ParsedWorkbook { sheets, warnings })
 }
 
 // ---------- SST ----------
@@ -1197,6 +1283,7 @@ fn parse_sheet(
     stream: &[u8],
     globals_end: usize,
     sst: &[String],
+    warnings: &mut Vec<XlsWarning>,
 ) -> Result<Sheet, XlsError> {
     if meta.offset < globals_end || meta.offset >= stream.len() {
         return Err(biff(
@@ -1246,7 +1333,7 @@ fn parse_sheet(
         match rec.id {
             REC_EOF => break,
             REC_BOF => return Err(biff(rec.offset, "工作表内出现嵌套 BOF")),
-            REC_CONTINUE => return Err(biff(rec.offset, "意外的 CONTINUE 记录")),
+            REC_CONTINUE => note_skipped(warnings, rec.id, &meta.name, rec.offset),
             REC_LABELSST => {
                 if rec.payload.len() != 10 {
                     return Err(biff(rec.offset, "LABELSST 记录长度不为 10"));
@@ -1405,9 +1492,7 @@ fn parse_sheet(
                     FormulaValue::TextPending => pending_formula = Some((row, col)),
                 }
             }
-            REC_STRING => {
-                return Err(biff(rec.offset, "STRING 记录没有前置公式"));
-            }
+            REC_STRING => note_skipped(warnings, rec.id, &meta.name, rec.offset),
             REC_BOOLERR => {
                 if rec.payload.len() != 8 && rec.payload.len() != 9 {
                     return Err(biff(rec.offset, "BOOLERR 记录长度非法"));
@@ -1440,14 +1525,7 @@ fn parse_sheet(
                 builder.set_cell(row, col, Cell::Number(number), &meta.name, &rec)?;
             }
             id if SHEET_METADATA.contains(&id) => {}
-            id => {
-                return Err(XlsError::UnsupportedRecord {
-                    id,
-                    sheet: meta.name.clone(),
-                    offset: rec.offset,
-                    reason: "未知/未支持的工作表记录".to_string(),
-                });
-            }
+            id => note_skipped(warnings, id, &meta.name, rec.offset),
         }
     }
     if pending_formula.is_some() {
@@ -1847,7 +1925,7 @@ mod tests {
             &[("S", sheet)],
             &[rec(REC_SST, &first), rec(REC_CONTINUE, &cont)],
         );
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         assert_eq!(
             sheets[0].rows,
             vec![vec![
@@ -1875,7 +1953,7 @@ mod tests {
             &[("S", sheet)],
             &[rec(REC_SST, &first), rec(REC_CONTINUE, &cont)],
         );
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         assert_eq!(sheets[0].rows[0][0], Cell::Text("AB".to_string()));
     }
 
@@ -1889,7 +1967,7 @@ mod tests {
             rk(0, 4, int_rk(-5)),
         ]);
         let wb = build_workbook(&[("S", sheet)], &[]);
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         assert_eq!(sheets[0].rows[0][0], Cell::Number(1234.0));
         assert_eq!(sheets[0].rows[0][1], Cell::Number(1.5));
         assert_eq!(sheets[0].rows[0][2], Cell::Number(12.34));
@@ -1904,7 +1982,7 @@ mod tests {
             number(0, 5, 9.0),
         ]);
         let wb = build_workbook(&[("S", sheet)], &[]);
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         let row = &sheets[0].rows[0];
         assert_eq!(row.len(), 6);
         assert_eq!(row[0], Cell::Empty);
@@ -1919,7 +1997,7 @@ mod tests {
     fn mulblank_keeps_alignment() {
         let sheet = sheet_stream(&[mulblank(0, 0, 3), label(0, 4, "x"), blank(1, 4)]);
         let wb = build_workbook(&[("S", sheet)], &[]);
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         let rows = &sheets[0].rows;
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), 5);
@@ -1941,7 +2019,7 @@ mod tests {
             boolerr(3, 0, 1, 0),
         ]);
         let wb = build_workbook(&[("S", sheet)], &[]);
-        let sheets = parse_workbook_stream(&wb).unwrap();
+        let sheets = parse_workbook_stream(&wb).unwrap().sheets;
         let rows = &sheets[0].rows;
         assert_eq!(rows[0][0], Cell::Number(42.5));
         assert_eq!(rows[1][0], Cell::Text("cached".to_string()));
@@ -1981,22 +2059,59 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_record() {
+    fn skips_unknown_global_record_with_warning() {
         let stream = [bof(BOF_GLOBALS), rec(0x1234, &[]), eof()].concat();
-        match parse_workbook_stream(&stream) {
-            Err(XlsError::UnsupportedRecord { id, .. }) => assert_eq!(id, 0x1234),
-            other => panic!("unexpected: {other:?}"),
-        }
+        let parsed = parse_workbook_stream(&stream).unwrap();
+        assert!(parsed.sheets.is_empty());
+        assert_eq!(parsed.warnings.len(), 1);
+        assert_eq!(parsed.warnings[0].record_id, 0x1234);
+        assert_eq!(parsed.warnings[0].sheet, "工作簿全局区");
+        assert_eq!(parsed.warnings[0].count, 1);
     }
 
     #[test]
-    fn rejects_merged_cells_in_sheet() {
-        let sheet = sheet_stream(&[rec(0x00E5, &[0u8; 8])]);
+    fn skips_merged_cells_with_warning_and_keeps_cells() {
+        let sheet = sheet_stream(&[
+            number(0, 0, 1.0),
+            rec(0x00E5, &[0u8; 8]),
+            number(0, 1, 2.0),
+            rec(0x00E5, &[0u8; 8]),
+        ]);
         let wb = build_workbook(&[("S", sheet)], &[]);
-        match parse_workbook_stream(&wb) {
-            Err(XlsError::UnsupportedRecord { id, .. }) => assert_eq!(id, 0x00E5),
-            other => panic!("unexpected: {other:?}"),
-        }
+        let parsed = parse_workbook_stream(&wb).unwrap();
+        assert_eq!(parsed.sheets[0].rows[0][0], Cell::Number(1.0));
+        assert_eq!(parsed.sheets[0].rows[0][1], Cell::Number(2.0));
+        assert_eq!(parsed.warnings.len(), 1);
+        assert_eq!(parsed.warnings[0].record_id, 0x00E5);
+        assert_eq!(parsed.warnings[0].sheet, "S");
+        assert_eq!(parsed.warnings[0].count, 2);
+    }
+
+    #[test]
+    fn skips_non_worksheet_boundsheet_with_warning() {
+        let mut chart = Vec::new();
+        chart.extend_from_slice(&0u32.to_le_bytes());
+        chart.push(0);
+        chart.push(2); // 图表工作表
+        chart.push(1);
+        chart.push(0);
+        chart.push(b'C');
+        let worksheet = sheet_stream(&[number(0, 0, 7.0)]);
+        let sheet_offset = 20 + boundsheet_len("S") + 4 + chart.len() + 4;
+        let wb = [
+            bof(BOF_GLOBALS),
+            boundsheet("S", sheet_offset),
+            rec(REC_BOUNDSHEET, &chart),
+            eof(),
+            worksheet,
+        ]
+        .concat();
+        let parsed = parse_workbook_stream(&wb).unwrap();
+        assert_eq!(parsed.sheets.len(), 1);
+        assert_eq!(parsed.sheets[0].rows[0][0], Cell::Number(7.0));
+        assert_eq!(parsed.warnings.len(), 1);
+        assert_eq!(parsed.warnings[0].record_id, REC_BOUNDSHEET);
+        assert!(parsed.warnings[0].sheet.contains('C'));
     }
 
     #[test]
@@ -2007,5 +2122,150 @@ mod tests {
             parse_workbook_stream(&wb),
             Err(XlsError::Cell { .. })
         ));
+    }
+
+    fn mixed_row(row: u16, cells: &[Cell]) -> Vec<Vec<u8>> {
+        cells
+            .iter()
+            .enumerate()
+            .filter_map(|(col, cell)| match cell {
+                Cell::Text(text) if !text.is_empty() => Some(label(row, col as u16, text)),
+                Cell::Number(value) => Some(number(row, col as u16, *value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn header_cells(names: &[&str]) -> Vec<Cell> {
+        names
+            .iter()
+            .map(|name| Cell::Text((*name).to_string()))
+            .collect()
+    }
+
+    /// 合成六表 BIFF8：含 MERGEDCELLS、DEFINEDNAME、带样式的空表、借贷 2 行、
+    /// 无图片 ZIP。断言预检仍能通过并给出正确计数。
+    #[test]
+    fn tolerant_preflight_skips_harmless_records_and_unsupported_sheets() {
+        let expense_header = [
+            "账本",
+            "支出日期",
+            "支出大类",
+            "支出小类",
+            "支出金额",
+            "支出账户",
+            "币种",
+            "角色",
+            "图片名（测试）",
+        ];
+        let income_header = [
+            "账本",
+            "收入日期",
+            "收入大类",
+            "收入小类",
+            "收入金额",
+            "收入账户",
+            "币种",
+        ];
+        let transfer_header = ["账本", "转账日期", "金额", "币种", "转出账户", "转入账户"];
+        let borrow_header = [
+            "账本",
+            "借贷日期",
+            "借贷类别",
+            "金额",
+            "币种",
+            "借贷对象",
+            "账户",
+        ];
+
+        let mut expense_records = mixed_row(0, &header_cells(&expense_header));
+        expense_records.push(rec(0x00E5, &[0u8; 8])); // MERGEDCELLS
+        expense_records.extend(mixed_row(
+            1,
+            &[
+                Cell::Text("测试账本".into()),
+                Cell::Text("2026-12-11 11:26:33".into()),
+                Cell::Text("餐饮".into()),
+                Cell::Text("午餐".into()),
+                Cell::Number(8.46),
+                Cell::Text("现金".into()),
+                Cell::Text("人民币".into()),
+                Cell::Text("自己：8.46".into()),
+                Cell::Text("a.jpg".into()),
+            ],
+        ));
+        let expense = sheet_stream(&expense_records);
+        let income = sheet_stream(&mixed_row(0, &header_cells(&income_header)));
+        let transfer = sheet_stream(&mixed_row(0, &header_cells(&transfer_header)));
+
+        let mut borrow_records = mixed_row(0, &header_cells(&borrow_header));
+        for row in 1..=2u16 {
+            borrow_records.extend(mixed_row(
+                row,
+                &[
+                    Cell::Text("测试账本".into()),
+                    Cell::Text("2026-12-11 12:00:00".into()),
+                    Cell::Text("借入".into()),
+                    Cell::Number(100.0),
+                    Cell::Text("人民币".into()),
+                    Cell::Text("朋友".into()),
+                    Cell::Text("现金".into()),
+                ],
+            ));
+        }
+        let borrow = sheet_stream(&borrow_records);
+
+        // 只有表头 + 带样式的空白单元格：不应被计为数据行。
+        let mut payable_records = mixed_row(0, &header_cells(&income_header));
+        payable_records.push(blank(1, 0));
+        let payable = sheet_stream(&payable_records);
+        let receivable = sheet_stream(&mixed_row(0, &header_cells(&income_header)));
+
+        let wb = build_workbook(
+            &[
+                ("支出", expense),
+                ("收入", income),
+                ("转账", transfer),
+                ("借贷", borrow),
+                ("应付款", payable),
+                ("应收款", receivable),
+            ],
+            &[rec(0x0018, &[0u8; 4])], // DEFINEDNAME：无害记录
+        );
+        let bytes = build_cfb_standard(&wb);
+
+        let parsed = parse_xls_bytes_report(&bytes).unwrap();
+        assert_eq!(parsed.sheets.len(), 6);
+        assert!(parsed
+            .warnings
+            .iter()
+            .any(|warning| warning.record_id == 0x00E5));
+        assert!(parsed
+            .warnings
+            .iter()
+            .any(|warning| warning.record_id == 0x0018));
+
+        let plan = crate::xxjz_import::preflight::inspect_xls_with_options(
+            &bytes,
+            None,
+            crate::xxjz_import::preflight::PreflightOptions {
+                allow_missing_images: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.book_name, "测试账本");
+        assert_eq!(plan.rows.len(), 1);
+        assert_eq!(plan.summary.expense_count, 1);
+        assert_eq!(plan.summary.expense_total_cents, 846);
+        assert_eq!(plan.summary.images.refs, 1);
+        assert_eq!(plan.summary.images.entries, 0);
+        assert_eq!(plan.summary.images.missing, 1);
+        assert_eq!(plan.skipped_sheets.len(), 1);
+        assert_eq!(plan.skipped_sheets[0].name, "借贷");
+        assert_eq!(plan.skipped_sheets[0].data_rows, 2);
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("跳过 借贷 2 行")));
     }
 }

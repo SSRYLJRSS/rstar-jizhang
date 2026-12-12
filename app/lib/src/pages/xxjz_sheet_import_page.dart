@@ -10,11 +10,11 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../amount.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
@@ -365,16 +365,22 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
                 _divider(theme),
                 _InfoRow(
                   label: s.xxjzSheetImages,
-                  value: s.xxjzSheetImageSummary(
-                    preview.imageRefs.toInt(),
-                    _missing,
-                  ),
+                  value: preview.imageRefs == 0 && preview.imageEntries == 0
+                      ? s.xxjzSheetImageNone
+                      : s.xxjzSheetImageSummary(
+                          preview.imageRefs.toInt(),
+                          _missing,
+                        ),
                 ),
                 _divider(theme),
                 _InfoRow(label: s.xxjzSheetTimeZone, value: ''),
               ],
             ),
           ),
+          for (final warning in preview.warnings) ...<Widget>[
+            const SizedBox(height: Tokens.s12),
+            _MessageCard(message: warning),
+          ],
           if (_missing > 0) ...<Widget>[
             const SizedBox(height: Tokens.s16),
             _MessageCard(message: s.xxjzSheetMissingWarning(_missing)),
@@ -668,29 +674,11 @@ Widget _divider(ThemeData theme) => Divider(
 );
 
 String _inspectErrorText(Object error, RstarStrings s) {
-  final text = error.toString().toLowerCase();
-  if (text.contains('图片') ||
-      text.contains('zip') ||
-      text.contains('image') ||
-      text.contains('basename')) {
-    return s.xxjzSheetInspectImageWrong;
-  }
-  if (text.contains('金额') || text.contains('amount')) {
-    return s.xxjzSheetInspectAmountWrong;
-  }
-  if (text.contains('日期') ||
-      text.contains('时间') ||
-      text.contains('date') ||
-      text.contains('time')) {
-    return s.xxjzSheetInspectDateWrong;
-  }
-  if (text.contains('.xls') ||
-      text.contains('表结构') ||
-      text.contains('工作簿') ||
-      text.contains('sheet')) {
-    return s.xxjzSheetInspectFileWrong;
-  }
-  return s.xxjzSheetInspectFailed;
+  // 直接展示 bridge 的具体原因（哪张表/记录/行），不再退化成一句笼统提示。
+  final detail = errorText(error).trim();
+  return detail.isEmpty
+      ? s.xxjzSheetInspectFailed
+      : '${s.xxjzSheetInspectFailed}：$detail';
 }
 
 String _commitErrorText(Object error, RstarStrings s) {

@@ -5,14 +5,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::xxjz_import::amount::{parse_amount_cell, parse_text_cents};
-use crate::xxjz_import::datetime::parse_local_datetime_utc8;
+use crate::xxjz_import::amount::parse_amount_cell_lenient;
+use crate::xxjz_import::datetime::{parse_excel_serial_utc8, parse_local_datetime_utc8};
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
     AccountTotal, EntryRow, ImageReport, ImportPlan, ImportSummary, MappedRow, MemberShare,
-    PreflightError, ReimburseState, SheetKind, TransferRow,
+    PreflightError, ReimburseState, SheetKind, SkippedRow, SkippedSheet, TransferRow, WorkbookPlan,
 };
-use crate::xxjz_import::xls_read::{parse_xls_bytes, Cell, Sheet};
+use crate::xxjz_import::xls_read::{parse_xls_bytes_report, Cell, Sheet, XlsWarning};
 
 /// 单次预检的数据行上限。
 const MAX_ROWS: usize = 200_000;
@@ -89,17 +89,11 @@ const TRANSFER_COLUMNS: &[&str] = &[
     "关联标记",
 ];
 
-type RejectCheck = (&'static str, &'static str);
-
-const EXPENSE_REJECT: &[RejectCheck] = &[
-    ("退款", "refund_not_empty"),
-    ("退款账户", "refund_account_not_empty"),
-    ("收支统计设置", "stats_setting_not_empty"),
-    ("预算统计设置", "budget_setting_not_empty"),
-    ("关联标记", "link_marker_not_empty"),
-];
-const INCOME_REJECT: &[RejectCheck] = EXPENSE_REJECT;
-const TRANSFER_REJECT: &[RejectCheck] = &[("关联标记", "link_marker_not_empty")];
+/// 本次不导入、但有值时只告警不拒绝的列。
+///
+/// 退款金额、退款账户与「收支统计设置」已映射到目标模型；这里剩下无法还原的
+/// 预算口径与关联标记，有数据时仍然导入整行，只为用户列出被忽略的列。
+const IGNORED_COLUMNS: &[&str] = &["预算统计设置", "关联标记"];
 
 static EMPTY_CELL: Cell = Cell::Empty;
 
@@ -124,8 +118,17 @@ pub fn inspect_xls_with_options(
     image_zip: Option<&[u8]>,
     options: PreflightOptions,
 ) -> Result<ImportPlan, PreflightError> {
-    let sheets = parse_xls_bytes(bytes)?;
-    build_plan_with_options(&sheets, image_zip, options)
+    inspect_workbook_with_options(bytes, image_zip, options).and_then(workbook_into_single)
+}
+
+/// 从 `.xls` 字节做整本预检：支持文件中含多本账本。
+pub fn inspect_workbook_with_options(
+    bytes: &[u8],
+    image_zip: Option<&[u8]>,
+    options: PreflightOptions,
+) -> Result<WorkbookPlan, PreflightError> {
+    let parsed = parse_xls_bytes_report(bytes)?;
+    build_workbook_plan_inner(&parsed.sheets, &parsed.warnings, image_zip, options)
 }
 
 /// 对已解析的六表做只读预检（缺图默认拒绝）。
@@ -142,53 +145,115 @@ pub fn build_plan_with_options(
     image_zip: Option<&[u8]>,
     options: PreflightOptions,
 ) -> Result<ImportPlan, PreflightError> {
+    build_workbook_plan_with_options(sheets, image_zip, options).and_then(workbook_into_single)
+}
+
+/// 对已解析的工作表做整本预检：支持文件中含多本账本。
+pub fn build_workbook_plan_with_options(
+    sheets: &[Sheet],
+    image_zip: Option<&[u8]>,
+    options: PreflightOptions,
+) -> Result<WorkbookPlan, PreflightError> {
+    build_workbook_plan_inner(sheets, &[], image_zip, options)
+}
+
+fn workbook_into_single(workbook: WorkbookPlan) -> Result<ImportPlan, PreflightError> {
+    if workbook.books.len() > 1 {
+        return Err(batch(
+            "multiple_books",
+            "工作簿",
+            format!(
+                "源中有 {} 个不同账本，需按账本分别导出",
+                workbook.books.len()
+            ),
+        ));
+    }
+    let images = workbook.images;
+    let mut plan = workbook.books.into_iter().next().unwrap_or_default();
+    plan.summary.images = images;
+    plan.warnings = workbook.warnings;
+    plan.skipped_sheets = workbook.skipped_sheets;
+    plan.skipped_rows = workbook.skipped_rows;
+    Ok(plan)
+}
+
+fn build_workbook_plan_inner(
+    sheets: &[Sheet],
+    parse_warnings: &[XlsWarning],
+    image_zip: Option<&[u8]>,
+    options: PreflightOptions,
+) -> Result<WorkbookPlan, PreflightError> {
+    let mut warnings: Vec<String> = Vec::new();
+    for warning in parse_warnings {
+        push_unique(&mut warnings, warning.describe());
+    }
+
+    // 借贷/应付款/应收款以及任何自定义表都不导入：有数据就跳过并报数，
+    // 由用户在预览里确认，而不是因为一张未支持的表丢掉整本账。
+    let mut skipped_sheets = Vec::new();
     for sheet in sheets {
-        if SheetKind::from_name(&sheet.name).is_none() && has_any_content(sheet) {
-            return Err(batch(
-                "unknown_sheet_data",
-                sheet.name.as_str(),
-                "未知工作表含数据行",
-            ));
+        let kind = SheetKind::from_name(&sheet.name);
+        if matches!(
+            kind,
+            Some(SheetKind::Expense | SheetKind::Income | SheetKind::Transfer)
+        ) {
+            continue;
+        }
+        let data_rows = data_row_count(sheet);
+        if data_rows > 0 {
+            skipped_sheets.push(SkippedSheet {
+                name: sheet.name.clone(),
+                data_rows,
+            });
+        } else if kind.is_none() {
+            // 多出来的未知表即使为空也列出名字，方便用户确认没导错文件。
+            push_unique(
+                &mut warnings,
+                format!("未识别工作表「{}」已跳过（0 行）。", sheet.name),
+            );
         }
     }
+    if !skipped_sheets.is_empty() {
+        let detail: Vec<String> = skipped_sheets
+            .iter()
+            .map(|sheet| format!("跳过 {} {} 行", sheet.name, sheet.data_rows))
+            .collect();
+        warnings.push(format!("{}。", detail.join("、")));
+    }
+
     for kind in SheetKind::ALL {
         if find_sheet(sheets, kind).is_none() {
-            return Err(batch(
-                "missing_sheet",
-                "工作簿",
-                format!("缺少工作表「{}」", kind.name()),
-            ));
-        }
-    }
-    for kind in [SheetKind::Borrow, SheetKind::Payable, SheetKind::Receivable] {
-        let sheet = find_sheet(sheets, kind).ok_or_else(|| {
-            batch(
-                "missing_sheet",
-                "工作簿",
-                format!("缺少工作表「{}」", kind.name()),
-            )
-        })?;
-        if let Some(row) = first_data_row(sheet) {
-            let code = kind.reject_code().unwrap_or("unsupported_sheet");
-            return Err(batch(
-                code,
-                sheet.name.as_str(),
-                format!("第 {row} 行有数据；本卡不导入该表"),
-            ));
+            push_unique(
+                &mut warnings,
+                format!("未找到工作表「{}」，该表数据不会导入。", kind.name()),
+            );
         }
     }
 
     let mut rows = Vec::new();
-    let mut books = Vec::new();
+    let mut skipped_rows: Vec<SkippedRow> = Vec::new();
     for kind in [SheetKind::Expense, SheetKind::Income, SheetKind::Transfer] {
-        let sheet = find_sheet(sheets, kind).ok_or_else(|| {
-            batch(
-                "missing_sheet",
-                "工作簿",
-                format!("缺少工作表「{}」", kind.name()),
-            )
-        })?;
-        rows.extend(map_sheet(kind, sheet, &mut books)?);
+        let Some(sheet) = find_sheet(sheets, kind) else {
+            continue;
+        };
+        match map_sheet(kind, sheet, &mut skipped_rows, &mut warnings) {
+            Ok(mapped) => rows.extend(mapped),
+            Err(error) => {
+                // 表头结构不匹配：跳过整张表并说明原因，不因此丢掉其他表。
+                let data_rows = data_row_count(sheet);
+                skipped_sheets.push(SkippedSheet {
+                    name: sheet.name.clone(),
+                    data_rows,
+                });
+                push_unique(
+                    &mut warnings,
+                    format!(
+                        "跳过工作表「{}」：{error}（{data_rows} 行未导入）。",
+                        sheet.name
+                    ),
+                );
+            }
+        }
         if rows.len() > MAX_ROWS {
             return Err(batch(
                 "too_many_rows",
@@ -198,24 +263,63 @@ pub fn build_plan_with_options(
         }
     }
 
-    let book_name = match books.len() {
-        0 => String::new(),
-        1 => books.remove(0),
-        count => {
-            return Err(batch(
-                "multiple_books",
-                "工作簿",
-                format!("源中有 {count} 个不同账本，需按账本分别导出"),
-            ))
+    if !skipped_rows.is_empty() {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for skipped in &skipped_rows {
+            *counts.entry(skipped.sheet.as_str()).or_insert(0) += 1;
         }
-    };
+        let per_sheet: Vec<String> = counts
+            .iter()
+            .map(|(sheet, count)| format!("{sheet} {count} 行"))
+            .collect();
+        let first = &skipped_rows[0];
+        push_unique(
+            &mut warnings,
+            format!(
+                "跳过 {} 行无法映射的数据（{}）；首个原因：第 {} 行「{}」: {}",
+                skipped_rows.len(),
+                per_sheet.join("、"),
+                first.row,
+                first.sheet,
+                first.reason
+            ),
+        );
+    }
+
     let image_report = resolve_images(&rows, image_zip, options.allow_missing_images)?;
-    let summary = summarize(&book_name, &rows, image_report)?;
-    Ok(ImportPlan {
-        book_name,
-        rows,
-        summary,
+
+    let mut books: Vec<ImportPlan> = Vec::new();
+    for row in rows {
+        let name = row.book().trim().to_string();
+        let index = match books.iter().position(|book| book.book_name == name) {
+            Some(index) => index,
+            None => {
+                books.push(ImportPlan {
+                    book_name: name,
+                    ..Default::default()
+                });
+                books.len() - 1
+            }
+        };
+        books[index].rows.push(row);
+    }
+    for book in &mut books {
+        book.summary = summarize(&book.book_name, &book.rows, ImageReport::default())?;
+    }
+
+    Ok(WorkbookPlan {
+        books,
+        images: image_report,
+        warnings,
+        skipped_sheets,
+        skipped_rows,
     })
+}
+
+fn push_unique(warnings: &mut Vec<String>, message: String) {
+    if !warnings.iter().any(|existing| existing == &message) {
+        warnings.push(message);
+    }
 }
 
 fn find_sheet(sheets: &[Sheet], kind: SheetKind) -> Option<&Sheet> {
@@ -224,27 +328,22 @@ fn find_sheet(sheets: &[Sheet], kind: SheetKind) -> Option<&Sheet> {
         .find(|sheet| SheetKind::from_name(&sheet.name) == Some(kind))
 }
 
-fn has_any_content(sheet: &Sheet) -> bool {
-    sheet
-        .rows
-        .iter()
-        .any(|row| row.iter().any(|cell| !is_blank(cell)))
-}
-
-fn first_data_row(sheet: &Sheet) -> Option<usize> {
-    let first = sheet.rows.first()?;
-    let header_like = first.iter().any(|cell| match cell {
+fn looks_like_header(row: &[Cell]) -> bool {
+    row.iter().any(|cell| match cell {
         Cell::Text(text) => is_known_header(text.trim()),
         _ => false,
-    });
-    let start = if header_like { 1 } else { 0 };
+    })
+}
+
+/// 非空数据行数；首行像已知表头时不计入。
+fn data_row_count(sheet: &Sheet) -> usize {
+    let start = usize::from(sheet.rows.first().is_some_and(|row| looks_like_header(row)));
     sheet
         .rows
         .iter()
-        .enumerate()
         .skip(start)
-        .find(|(_, row)| row.iter().any(|cell| !is_blank(cell)))
-        .map(|(index, _)| index + 1)
+        .filter(|row| row.iter().any(|cell| !is_blank(cell)))
+        .count()
 }
 
 fn is_known_header(name: &str) -> bool {
@@ -275,13 +374,14 @@ fn required_columns(kind: SheetKind) -> &'static [&'static str] {
 fn map_sheet(
     kind: SheetKind,
     sheet: &Sheet,
-    books: &mut Vec<String>,
+    skipped_rows: &mut Vec<SkippedRow>,
+    warnings: &mut Vec<String>,
 ) -> Result<Vec<MappedRow>, PreflightError> {
     if sheet.rows.is_empty() {
         return Ok(Vec::new());
     }
     let table = Table::new(kind, sheet)?;
-    table.check_unknown_columns()?;
+    table.warn_ignored_columns(warnings);
     let mut rows = Vec::new();
     for (index, row) in sheet.rows.iter().enumerate().skip(1) {
         if row.iter().all(is_blank) {
@@ -289,16 +389,29 @@ fn map_sheet(
         }
         let source_row = index + 1;
         let mapped = match kind {
-            SheetKind::Expense => MappedRow::Expense(map_entry(&table, row, source_row, 0, books)?),
-            SheetKind::Income => MappedRow::Income(map_entry(&table, row, source_row, 1, books)?),
-            SheetKind::Transfer => {
-                MappedRow::Transfer(map_transfer(&table, row, source_row, books)?)
+            SheetKind::Expense => {
+                map_entry(&table, row, source_row, 0, warnings).map(MappedRow::Expense)
             }
+            SheetKind::Income => {
+                map_entry(&table, row, source_row, 1, warnings).map(MappedRow::Income)
+            }
+            SheetKind::Transfer => map_transfer(&table, row, source_row).map(MappedRow::Transfer),
             _ => {
                 return Err(batch("internal", "工作簿", "内部错误"));
             }
         };
-        rows.push(mapped);
+        match mapped {
+            Ok(mapped) => rows.push(mapped),
+            Err(PreflightError::Row { row, reason, .. }) => {
+                // 单行无法映射时跳过该行并保留原因，不拖垮整张表。
+                skipped_rows.push(SkippedRow {
+                    sheet: sheet.name.clone(),
+                    row,
+                    reason,
+                });
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(rows)
 }
@@ -375,25 +488,46 @@ impl<'a> Table<'a> {
         self.columns.get(name).copied()
     }
 
-    fn check_unknown_columns(&self) -> Result<(), PreflightError> {
+    /// 未知列与未导入的已知列有值时只告警，不拒绝整批。
+    fn warn_ignored_columns(&self, warnings: &mut Vec<String>) {
+        let mut parts = Vec::new();
         for (col, header) in &self.unknown {
-            for (index, row) in self.sheet.rows.iter().enumerate().skip(1) {
-                if !is_blank(cell_at(row, Some(*col))) {
-                    let label = if header.is_empty() {
-                        format!("第 {} 列（空表头）", col + 1)
-                    } else {
-                        format!("未知列「{header}」")
-                    };
-                    return Err(batch(
-                        "unknown_column_data",
-                        self.sheet.name.as_str(),
-                        format!("第 {} 行 {label} 有数据", index + 1),
-                    ));
+            let count = non_blank_count(self.sheet, *col);
+            if count > 0 {
+                let label = if header.is_empty() {
+                    format!("第 {} 列（空表头）", col + 1)
+                } else {
+                    format!("未知列「{header}」")
+                };
+                parts.push(format!("{label} {count} 行"));
+            }
+        }
+        for name in IGNORED_COLUMNS {
+            if let Some(col) = self.col(name) {
+                let count = non_blank_count(self.sheet, col);
+                if count > 0 {
+                    parts.push(format!("「{name}」{count} 行"));
                 }
             }
         }
-        Ok(())
+        if !parts.is_empty() {
+            warnings.push(format!(
+                "工作表「{}」有未导入的列/值：{}；账务仍按原金额导入。",
+                self.sheet.name,
+                parts.join("、")
+            ));
+        }
     }
+}
+
+/// 某列在数据区的非空行数（不含表头）。
+fn non_blank_count(sheet: &Sheet, col: usize) -> usize {
+    sheet
+        .rows
+        .iter()
+        .skip(1)
+        .filter(|row| !is_blank(cell_at(row, Some(col))))
+        .count()
 }
 
 fn map_entry(
@@ -401,7 +535,7 @@ fn map_entry(
     row: &[Cell],
     source_row: usize,
     detail_type: i32,
-    books: &mut Vec<String>,
+    warnings: &mut Vec<String>,
 ) -> Result<EntryRow, PreflightError> {
     let sheet = table.sheet.name.as_str();
     let date_name = if detail_type == 0 {
@@ -429,19 +563,14 @@ fn map_entry(
     } else {
         "收入账户"
     };
-    let reject = if detail_type == 0 {
-        EXPENSE_REJECT
-    } else {
-        INCOME_REJECT
-    };
 
     let book = required_text(row, table.col("账本"), "账本")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
-    push_book(books, &book);
     let time_ms = date_cell(row, table.col(date_name), date_name)
         .map_err(|reason| row_error(sheet, source_row, reason))?;
-    let amount_cents = parse_amount_cell(cell_at(row, table.col(amount_name)), false, amount_name)
-        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let amount_cents =
+        parse_amount_cell_lenient(cell_at(row, table.col(amount_name)), false, amount_name)
+            .map_err(|reason| row_error(sheet, source_row, reason))?;
     let group = required_text(row, table.col(group_name), group_name)
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let category = required_text(row, table.col(category_name), category_name)
@@ -449,9 +578,8 @@ fn map_entry(
     let account = required_text(row, table.col(account_name), account_name)
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let currency = currency_cell(row, table.col("币种"), sheet, source_row)?;
-    reject_columns(table, row, source_row, reject)?;
     let preferential_cents = if detail_type == 0 {
-        parse_amount_cell(cell_at(row, table.col("优惠")), true, "优惠")
+        parse_amount_cell_lenient(cell_at(row, table.col("优惠")), true, "优惠")
             .map_err(|reason| row_error(sheet, source_row, reason))?
     } else {
         0
@@ -462,12 +590,50 @@ fn map_entry(
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let tags = tags_cell(row, table.col("标签"), sheet, source_row)?;
     let images = images_cell(row, table.image_col, sheet, source_row)?;
-    let reimbursement = reimburse_cell(cell_at(row, table.col("报销")))
+    let reimbursement = match reimburse_cell(cell_at(row, table.col("报销"))) {
+        Ok(state) => state,
+        Err(reason) => {
+            // 未识别的报销文案（例如收入表的「报销款」）不阻断导入，按非报销处理。
+            push_unique(
+                warnings,
+                format!("工作表「{sheet}」报销列有未识别状态：{reason}，按非报销处理。"),
+            );
+            ReimburseState::None
+        }
+    };
+    let mut refund_cents = parse_amount_cell_lenient(cell_at(row, table.col("退款")), true, "退款")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
+    if refund_cents > amount_cents {
+        push_unique(
+            warnings,
+            format!(
+                "工作表「{sheet}」第 {source_row} 行退款 {refund_cents} 分大于金额 {amount_cents} 分，已忽略退款。"
+            ),
+        );
+        refund_cents = 0;
+    }
+    let refund_account = optional_text(row, table.col("退款账户"), "退款账户")
+        .map_err(|reason| row_error(sheet, source_row, reason))?;
+    let not_include = match optional_text(row, table.col("收支统计设置"), "收支统计设置")
+        .map_err(|reason| row_error(sheet, source_row, reason))?
+    {
+        None => false,
+        Some(text) if text == "不计入收支" => true,
+        Some(text) => {
+            push_unique(
+                warnings,
+                format!(
+                    "工作表「{sheet}」第 {source_row} 行收支统计设置「{text}」未识别，按计入收支处理。"
+                ),
+            );
+            false
+        }
+    };
+    // 角色分摊按退款后的净额合计（源导出即如此）。
     let members = match optional_text(row, table.col("角色"), "角色")
         .map_err(|reason| row_error(sheet, source_row, reason))?
     {
-        Some(text) => parse_role(&text, amount_cents)
+        Some(text) => parse_role(&text, amount_cents - refund_cents)
             .map_err(|reason| row_error(sheet, source_row, reason))?,
         None => Vec::new(),
     };
@@ -482,6 +648,9 @@ fn map_entry(
         account,
         currency,
         preferential_cents,
+        refund_cents,
+        refund_account,
+        not_include,
         shop,
         remark,
         tags,
@@ -495,22 +664,19 @@ fn map_transfer(
     table: &Table<'_>,
     row: &[Cell],
     source_row: usize,
-    books: &mut Vec<String>,
 ) -> Result<TransferRow, PreflightError> {
     let sheet = table.sheet.name.as_str();
     let book = required_text(row, table.col("账本"), "账本")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
-    push_book(books, &book);
     let time_ms = date_cell(row, table.col("转账日期"), "转账日期")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
-    let amount_cents = parse_amount_cell(cell_at(row, table.col("金额")), false, "金额")
+    let amount_cents = parse_amount_cell_lenient(cell_at(row, table.col("金额")), false, "金额")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let from_account = required_text(row, table.col("转出账户"), "转出账户")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let to_account = required_text(row, table.col("转入账户"), "转入账户")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let currency = currency_cell(row, table.col("币种"), sheet, source_row)?;
-    reject_columns(table, row, source_row, TRANSFER_REJECT)?;
     let category = optional_text(row, table.col("转账类别"), "转账类别")
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     let remark = optional_raw_text(row, table.col("备注"), "备注")
@@ -532,32 +698,6 @@ fn map_transfer(
     })
 }
 
-fn push_book(books: &mut Vec<String>, book: &str) {
-    if !books.iter().any(|existing| existing == book) {
-        books.push(book.to_string());
-    }
-}
-
-fn reject_columns(
-    table: &Table<'_>,
-    row: &[Cell],
-    source_row: usize,
-    checks: &[RejectCheck],
-) -> Result<(), PreflightError> {
-    for (header, code) in checks {
-        if let Some(col) = table.col(header) {
-            if !is_blank(cell_at(row, Some(col))) {
-                return Err(batch(
-                    code,
-                    table.sheet.name.as_str(),
-                    format!("第 {source_row} 行「{header}」非空"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn currency_cell(
     row: &[Cell],
     col: Option<usize>,
@@ -569,10 +709,10 @@ fn currency_cell(
     if text == "人民币" || text.eq_ignore_ascii_case("CNY") || text.eq_ignore_ascii_case("RMB") {
         Ok("人民币".to_string())
     } else {
-        Err(batch(
-            "currency_not_rmb",
+        Err(row_error(
             sheet,
-            format!("第 {source_row} 行币种「{text}」不是人民币"),
+            source_row,
+            format!("币种「{text}」不是人民币（只支持人民币）"),
         ))
     }
 }
@@ -592,8 +732,12 @@ fn parse_role(text: &str, amount_cents: i64) -> Result<Vec<MemberShare>, String>
         if name.is_empty() {
             return Err(format!("角色段「{segment}」缺少成员名"));
         }
-        let cents = parse_text_cents(amount_text.trim(), true)
-            .map_err(|reason| format!("角色金额「{}」: {reason}", amount_text.trim()))?;
+        let cents = parse_amount_cell_lenient(
+            &Cell::Text(amount_text.trim().to_string()),
+            true,
+            "角色金额",
+        )
+        .map_err(|reason| format!("角色金额「{}」: {reason}", amount_text.trim()))?;
         total = total
             .checked_add(cents)
             .ok_or_else(|| "角色金额合计溢出".to_string())?;
@@ -721,6 +865,7 @@ fn resolve_images(
     let mut hashes: HashSet<[u8; 32]> = HashSet::new();
     let mut missing = 0usize;
     let mut conflicts = 0usize;
+    let mut conflict_refs = 0usize;
     let mut conflicting_names: HashSet<&str> = HashSet::new();
     for name in &references {
         unique_names.insert(name);
@@ -740,18 +885,23 @@ fn resolve_images(
             }
             ResolveOutcome::Missing => missing += 1,
             ResolveOutcome::Conflict => {
+                conflict_refs += 1;
                 if conflicting_names.insert(name) {
                     conflicts += 1;
                 }
             }
         }
     }
-    if conflicts > 0 {
+    if conflicts > 0 && !allow_missing {
         return Err(batch(
             "image_name_conflict",
             "图片包",
             format!("{conflicts} 个图片 basename 同名不同内容"),
         ));
+    }
+    if allow_missing {
+        // 同名不同内容无法替用户猜，按缺图处理：该行不带图片，但账务照常导入。
+        missing += conflict_refs;
     }
     if missing > 0 && !allow_missing {
         return Err(batch(
@@ -880,7 +1030,17 @@ fn optional_text(row: &[Cell], col: Option<usize>, name: &str) -> Result<Option<
                 Ok(Some(text.to_string()))
             }
         }
-        Cell::Number(_) => Err(format!("{name}必须是文本")),
+        Cell::Number(value) if value.is_finite() => Ok(Some(number_text(*value))),
+        Cell::Number(_) => Err(format!("{name}不是有限数值")),
+    }
+}
+
+/// 数值单元格当文本读取时的显示形式：整数值不带小数尾。
+fn number_text(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 9_000_000_000_000_000.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
     }
 }
 
@@ -898,7 +1058,8 @@ fn optional_raw_text(
                 Ok(Some(text.clone()))
             }
         }
-        Cell::Number(_) => Err(format!("{name}必须是文本")),
+        Cell::Number(value) if value.is_finite() => Ok(Some(number_text(*value))),
+        Cell::Number(_) => Err(format!("{name}不是有限数值")),
     }
 }
 
@@ -906,7 +1067,8 @@ fn date_cell(row: &[Cell], col: Option<usize>, name: &str) -> Result<i64, String
     match cell_at(row, col) {
         Cell::Text(text) => parse_local_datetime_utc8(text.trim())
             .map_err(|reason| format!("{name}「{}」: {reason}", text.trim())),
-        Cell::Number(_) => Err(format!("{name}是不支持的数值日期单元格")),
+        Cell::Number(value) => parse_excel_serial_utc8(*value)
+            .map_err(|reason| format!("{name}数值「{value}」: {reason}")),
         Cell::Empty => Err(format!("{name}不能为空")),
     }
 }
@@ -1218,7 +1380,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_required_column() {
+    fn skips_sheet_with_missing_required_column() {
         let header = [
             "账本",
             "支出日期",
@@ -1229,17 +1391,17 @@ mod tests {
         ];
         let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
         sheets[0] = sheet("支出", &header, Vec::new());
-        match build_plan(&sheets, None) {
-            Err(PreflightError::Sheet { sheet, reason }) => {
-                assert_eq!(sheet, "支出");
-                assert!(reason.contains("支出金额"), "{reason}");
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_sheets[0].name, "支出");
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("缺少必需列") && warning.contains("支出金额")));
     }
 
     #[test]
-    fn rejects_duplicate_header() {
+    fn skips_sheet_with_duplicate_header() {
         let header = [
             "账本",
             "账本",
@@ -1252,14 +1414,17 @@ mod tests {
         ];
         let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
         sheets[0] = sheet("支出", &header, Vec::new());
-        assert!(matches!(
-            build_plan(&sheets, None),
-            Err(PreflightError::Sheet { .. })
-        ));
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_sheets[0].name, "支出");
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("表头「账本」重复")));
     }
 
     #[test]
-    fn rejects_unknown_column_with_data() {
+    fn ignores_unknown_column_with_data_and_warns() {
         let mut header = EXPENSE_HEADER.to_vec();
         header.push("神秘列");
         let data = row(
@@ -1278,43 +1443,77 @@ mod tests {
         );
         let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
         sheets[0] = sheet("支出", &header, vec![data]);
-        match build_plan(&sheets, None) {
-            Err(PreflightError::Batch { code, .. }) => assert_eq!(code, "unknown_column_data"),
-            other => panic!("unexpected: {other:?}"),
-        }
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.expense_count, 1);
+        assert_eq!(plan.summary.expense_total_cents, 846);
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("未知列「神秘列」") && warning.contains("1 行")));
     }
 
     #[test]
-    fn rejects_borrow_payable_and_receivable_with_data() {
-        for (index, code) in [
-            (3usize, "borrow_not_empty"),
-            (4, "payable_not_empty"),
-            (5, "receivable_not_empty"),
-        ] {
-            let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
-            let header = match index {
-                3 => BORROW_HEADER,
-                4 => EXPENSE_HEADER,
-                _ => INCOME_HEADER,
-            };
-            sheets[index] = sheet(
-                sheets[index].name.as_str(),
-                header,
-                vec![row(header, &[("账本", text("测试账本"))])],
-            );
-            match build_plan(&sheets, None) {
-                Err(PreflightError::Batch { code: actual, .. }) => assert_eq!(actual, code),
-                other => panic!("unexpected: {other:?}"),
-            }
-        }
+    fn skips_borrow_payable_and_receivable_with_data() {
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets[3] = sheet(
+            "借贷",
+            BORROW_HEADER,
+            vec![
+                row(BORROW_HEADER, &[("账本", text("测试账本"))]),
+                row(BORROW_HEADER, &[("账本", text("测试账本"))]),
+            ],
+        );
+        sheets[4] = sheet(
+            "应付款",
+            EXPENSE_HEADER,
+            vec![row(EXPENSE_HEADER, &[("账本", text("测试账本"))])],
+        );
+        sheets[5] = sheet(
+            "应收款",
+            INCOME_HEADER,
+            vec![row(INCOME_HEADER, &[("账本", text("测试账本"))])],
+        );
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_sheets.len(), 3);
+        assert_eq!(plan.skipped_sheets[0].name, "借贷");
+        assert_eq!(plan.skipped_sheets[0].data_rows, 2);
+        assert_eq!(plan.skipped_sheets[1].name, "应付款");
+        assert_eq!(plan.skipped_sheets[1].data_rows, 1);
+        assert_eq!(plan.skipped_sheets[2].name, "应收款");
+        assert_eq!(plan.skipped_sheets[2].data_rows, 1);
+        let warning = plan
+            .warnings
+            .iter()
+            .find(|warning| warning.contains("跳过 借贷 2 行"));
+        assert!(
+            warning.is_some_and(|warning| warning.contains("应付款 1 行")),
+            "缺少跳过表提示: {:?}",
+            plan.warnings
+        );
     }
 
     #[test]
-    fn rejects_multiple_source_books() {
+    fn skips_unknown_sheet_with_data_instead_of_rejecting() {
+        let mut sheets = workbook(Vec::new(), Vec::new(), Vec::new());
+        sheets.push(sheet(
+            "说明",
+            &["账本", "备注"],
+            vec![row(&["账本", "备注"], &[("账本", text("测试账本"))])],
+        ));
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.skipped_sheets.len(), 1);
+        assert_eq!(plan.skipped_sheets[0].name, "说明");
+        assert_eq!(plan.skipped_sheets[0].data_rows, 1);
+    }
+
+    #[test]
+    fn single_book_api_rejects_but_workbook_plan_groups_multiple_books() {
         let sheets = workbook(
             vec![
                 expense_row("账本甲", num(8.46), "自己：8.46"),
-                expense_row("账本乙", num(8.46), "自己：8.46"),
+                expense_row("账本乙", num(9.00), "自己：9.00"),
+                expense_row("账本甲", num(1.00), "自己：1.00"),
             ],
             Vec::new(),
             Vec::new(),
@@ -1323,10 +1522,26 @@ mod tests {
             Err(PreflightError::Batch { code, .. }) => assert_eq!(code, "multiple_books"),
             other => panic!("unexpected: {other:?}"),
         }
+
+        let workbook = build_workbook_plan_with_options(
+            &sheets,
+            None,
+            PreflightOptions {
+                allow_missing_images: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(workbook.books.len(), 2);
+        assert_eq!(workbook.books[0].book_name, "账本甲");
+        assert_eq!(workbook.books[0].rows.len(), 2);
+        assert_eq!(workbook.books[0].summary.expense_total_cents, 946);
+        assert_eq!(workbook.books[1].book_name, "账本乙");
+        assert_eq!(workbook.books[1].rows.len(), 1);
+        assert_eq!(workbook.books[1].summary.expense_total_cents, 900);
     }
 
     #[test]
-    fn rejects_non_rmb_currency_and_unsupported_columns() {
+    fn skips_non_rmb_currency_rows_and_ignores_unsupported_columns() {
         let sheets = workbook(
             vec![row(
                 EXPENSE_HEADER,
@@ -1344,10 +1559,10 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-        match build_plan(&sheets, None) {
-            Err(PreflightError::Batch { code, .. }) => assert_eq!(code, "currency_not_rmb"),
-            other => panic!("unexpected: {other:?}"),
-        }
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert!(plan.skipped_rows[0].reason.contains("币种「美元」"));
 
         let sheets = workbook(
             vec![row(
@@ -1360,17 +1575,40 @@ mod tests {
                     ("支出金额", num(8.46)),
                     ("支出账户", text("现金")),
                     ("币种", text("人民币")),
-                    ("角色", text("自己：8.46")),
-                    ("退款", text("是")),
+                    ("角色", text("自己：7.46")),
+                    ("退款", text("1.00")),
+                    ("退款账户", text("银行卡")),
+                    ("收支统计设置", text("不计入收支")),
+                    ("预算统计设置", text("不计入预算")),
+                    ("关联标记", text("L1")),
                 ],
             )],
             Vec::new(),
             Vec::new(),
         );
-        match build_plan(&sheets, None) {
-            Err(PreflightError::Batch { code, .. }) => assert_eq!(code, "refund_not_empty"),
-            other => panic!("unexpected: {other:?}"),
-        }
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.summary.expense_count, 1);
+        assert_eq!(plan.summary.expense_total_cents, 846);
+        let MappedRow::Expense(entry) = &plan.rows[0] else {
+            panic!("expected expense");
+        };
+        assert_eq!(entry.refund_cents, 100);
+        assert_eq!(entry.refund_account.as_deref(), Some("银行卡"));
+        assert!(entry.not_include);
+        assert_eq!(entry.members[0].amount_cents, 746);
+        let warning = plan
+            .warnings
+            .iter()
+            .find(|warning| warning.contains("未导入的列/值"));
+        assert!(
+            warning.is_some_and(|warning| {
+                warning.contains("「预算统计设置」1 行")
+                    && warning.contains("「关联标记」1 行")
+                    && !warning.contains("「退款」")
+            }),
+            "缺少未导入列提示: {:?}",
+            plan.warnings
+        );
     }
 
     #[test]
@@ -1508,10 +1746,10 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-        assert!(matches!(
-            build_plan(&sheets, None),
-            Err(PreflightError::Row { .. })
-        ));
+        let plan = build_plan(&sheets, None).unwrap();
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert!(plan.skipped_rows[0].reason.contains("角色金额合计"));
     }
 
     #[test]
@@ -1568,7 +1806,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_numeric_dates_and_unknown_reimburse_states() {
+    fn accepts_numeric_dates_and_unknown_reimburse_states() {
         let mut expense = expense_row("测试账本", num(8.46), "自己：8.46");
         let date_col = EXPENSE_HEADER
             .iter()
@@ -1576,10 +1814,9 @@ mod tests {
             .unwrap();
         expense[date_col] = num(46_000.0);
         let sheets = workbook(vec![expense], Vec::new(), Vec::new());
-        assert!(matches!(
-            build_plan(&sheets, None),
-            Err(PreflightError::Row { .. })
-        ));
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.rows.len(), 1);
+        assert!(plan.skipped_rows.is_empty());
 
         let mut expense = expense_row("测试账本", num(8.46), "自己：8.46");
         let bx_col = EXPENSE_HEADER
@@ -1588,10 +1825,12 @@ mod tests {
             .unwrap();
         expense[bx_col] = text("部分报销");
         let sheets = workbook(vec![expense], Vec::new(), Vec::new());
-        assert!(matches!(
-            build_plan(&sheets, None),
-            Err(PreflightError::Row { .. })
-        ));
+        let plan = build_plan(&sheets, None).unwrap();
+        assert_eq!(plan.rows.len(), 1);
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("未识别状态") && warning.contains("部分报销")));
     }
 
     #[test]

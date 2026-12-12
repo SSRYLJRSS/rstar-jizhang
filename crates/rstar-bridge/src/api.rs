@@ -9879,7 +9879,7 @@ pub struct XxjzSheetUndoDto {
 }
 
 struct XxjzSheetTicketState {
-    plan: rstar_storage::xxjz_import::ImportPlan,
+    workbook: rstar_storage::xxjz_import::WorkbookPlan,
     image_zip: Option<Vec<u8>>,
     photo_root: std::path::PathBuf,
     photo_generation: String,
@@ -9954,6 +9954,55 @@ fn xxjz_sheet_i64(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
+/// 合并每本账本的汇总，供预览页展示跨账本总数。
+fn xxjz_sheet_merge_summaries(
+    workbook: &rstar_storage::xxjz_import::WorkbookPlan,
+) -> rstar_storage::xxjz_import::ImportSummary {
+    let mut out = rstar_storage::xxjz_import::ImportSummary::default();
+    let mut accounts: std::collections::BTreeMap<String, (usize, i64)> =
+        std::collections::BTreeMap::new();
+    for book in &workbook.books {
+        let summary = &book.summary;
+        out.expense_count += summary.expense_count;
+        out.expense_total_cents = out.expense_total_cents.saturating_add(summary.expense_total_cents);
+        out.income_count += summary.income_count;
+        out.income_total_cents = out.income_total_cents.saturating_add(summary.income_total_cents);
+        out.transfer_count += summary.transfer_count;
+        out.transfer_total_cents = out.transfer_total_cents.saturating_add(summary.transfer_total_cents);
+        out.preferential_count += summary.preferential_count;
+        out.preferential_total_cents = out.preferential_total_cents.saturating_add(summary.preferential_total_cents);
+        out.date_min_ms = match (out.date_min_ms, summary.date_min_ms) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        out.date_max_ms = match (out.date_max_ms, summary.date_max_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        for total in &summary.accounts {
+            let entry = accounts.entry(total.account.clone()).or_insert((0, 0));
+            entry.0 += total.count;
+            entry.1 = entry.1.saturating_add(total.total_cents);
+        }
+    }
+    out.book_name = match workbook.books.len() {
+        0 => String::new(),
+        1 => workbook.books[0].book_name.clone(),
+        count => format!("共 {count} 本账本"),
+    };
+    out.accounts = accounts
+        .into_iter()
+        .map(
+            |(account, (count, total_cents))| rstar_storage::xxjz_import::AccountTotal {
+                account,
+                count,
+                total_cents,
+            },
+        )
+        .collect();
+    out
+}
+
 /// 预检六表导入：解析 `.xls`、核对图片 ZIP、返回汇总与一次性票据。
 ///
 /// `xls_bytes`/`image_zip` 走字节，不落盘；`photo_root` 是应用私有照片根
@@ -9974,33 +10023,72 @@ pub fn inspect_xxjz_sheet_import(
     let photo_root = xxjz_sheet_photo_root(&photo_root)?;
     let photo_generation = xxjz_sheet_generation(&photo_root)?;
     let source_fingerprint = rstar_storage::xxjz_import::source_fingerprint(&xls_bytes);
-    let plan = rstar_storage::xxjz_import::inspect_xls_with_options(
+    let workbook = rstar_storage::xxjz_import::inspect_workbook_with_options(
         &xls_bytes,
         image_zip.as_deref(),
         rstar_storage::xxjz_import::PreflightOptions {
             allow_missing_images,
         },
     )?;
-    if plan.rows.is_empty() {
+    if workbook.rows_total() == 0 {
+        let detail = workbook
+            .warnings
+            .first()
+            .map(String::as_str)
+            .unwrap_or("没有可导入的支出/收入/转账行");
         return Err(BridgeError {
-            message: "没有可导入的数据".into(),
+            message: format!("没有可导入的数据：{detail}"),
         });
     }
-    let (suggested_book_name, same_name_existing) =
-        with_conn(|conn| rstar_storage::xxjz_import::suggest_book_name(conn, &plan.book_name))?;
-
-    let summary = &plan.summary;
-    let missing = xxjz_sheet_i64(summary.images.missing);
-    let mut warnings = Vec::new();
-    if same_name_existing {
-        if suggested_book_name == plan.book_name {
-            warnings.push(format!("同名空账本已存在，将复用「{suggested_book_name}」"));
-        } else {
-            warnings.push(format!("同名账本已存在，将新建「{suggested_book_name}」"));
+    let summary = xxjz_sheet_merge_summaries(&workbook);
+    let book_count = workbook.books.len();
+    let missing = xxjz_sheet_i64(workbook.images.missing);
+    // 解析期跳过的无害记录、跳过的表/行与未找到的表，原样带给预览页。
+    let mut warnings = workbook.warnings.clone();
+    let suggested_book_name = if book_count == 1 {
+        let (suggested, same_name_existing) = with_conn(|conn| {
+            rstar_storage::xxjz_import::suggest_book_name(conn, &workbook.books[0].book_name)
+        })?;
+        if same_name_existing {
+            if suggested == workbook.books[0].book_name {
+                warnings.push(format!("同名空账本已存在，将复用「{suggested}」"));
+            } else {
+                warnings.push(format!("同名账本已存在，将新建「{suggested}」"));
+            }
         }
+        suggested
+    } else {
+        let mut details = Vec::with_capacity(book_count);
+        for book in &workbook.books {
+            let (suggested, _) = with_conn(|conn| {
+                rstar_storage::xxjz_import::suggest_book_name(conn, &book.book_name)
+            })?;
+            details.push(format!(
+                "{} {} 行 → 「{suggested}」",
+                book.book_name,
+                book.rows.len()
+            ));
+        }
+        warnings.push(format!(
+            "将导入 {book_count} 本账本：{}",
+            details.join("、")
+        ));
+        format!("共 {book_count} 本账本")
+    };
+    let same_name_existing = false;
+    let requested_book_name = if book_count == 1 {
+        workbook.books[0].book_name.clone()
+    } else {
+        format!("共 {book_count} 本账本")
+    };
+    if image_zip.is_none() && workbook.images.refs == 0 {
+        warnings.push("未提供图片 ZIP：图片 0 张".to_string());
     }
-    if missing > 0 {
-        warnings.push(format!("{missing} 个图片引用缺失，提交后这些行将不带图片"));
+    if workbook.images.same_name_conflicts > 0 {
+        warnings.push(format!(
+            "{} 个图片名在 ZIP 内同名不同内容，相关行将不带图片。",
+            workbook.images.same_name_conflicts
+        ));
     }
     let ticket = xxjz_sheet_nonce(now_ms);
     let preview = XxjzSheetPreviewDto {
@@ -10008,10 +10096,10 @@ pub fn inspect_xxjz_sheet_import(
         source_file_name: source_file_name.clone(),
         source_fingerprint: source_fingerprint.clone(),
         photo_generation: photo_generation.clone(),
-        requested_book_name: plan.book_name.clone(),
+        requested_book_name,
         suggested_book_name,
         same_name_existing,
-        rows_total: xxjz_sheet_i64(plan.rows.len()),
+        rows_total: xxjz_sheet_i64(workbook.rows_total()),
         expense_count: xxjz_sheet_i64(summary.expense_count),
         expense_total_cents: summary.expense_total_cents,
         income_count: xxjz_sheet_i64(summary.income_count),
@@ -10031,12 +10119,12 @@ pub fn inspect_xxjz_sheet_import(
                 total_cents: total.total_cents,
             })
             .collect(),
-        image_entries: xxjz_sheet_i64(summary.images.entries),
-        image_refs: xxjz_sheet_i64(summary.images.refs),
-        image_unique_contents: xxjz_sheet_i64(summary.images.unique_contents),
+        image_entries: xxjz_sheet_i64(workbook.images.entries),
+        image_refs: xxjz_sheet_i64(workbook.images.refs),
+        image_unique_contents: xxjz_sheet_i64(workbook.images.unique_contents),
         missing_images: missing,
-        image_same_name_conflicts: xxjz_sheet_i64(summary.images.same_name_conflicts),
-        image_unreferenced: xxjz_sheet_i64(summary.images.unreferenced),
+        image_same_name_conflicts: xxjz_sheet_i64(workbook.images.same_name_conflicts),
+        image_unreferenced: xxjz_sheet_i64(workbook.images.unreferenced),
         allow_missing_images,
         warnings,
     };
@@ -10048,7 +10136,7 @@ pub fn inspect_xxjz_sheet_import(
         tickets.push((
             ticket,
             XxjzSheetTicketState {
-                plan,
+                workbook,
                 image_zip,
                 photo_root,
                 photo_generation,
@@ -10108,9 +10196,9 @@ pub fn commit_xxjz_sheet_import(
         let conn = guard.as_ref().ok_or(BridgeError {
             message: "数据库未打开：请先调用 open_db".into(),
         })?;
-        rstar_storage::xxjz_import::commit_plan(
+        rstar_storage::xxjz_import::commit_workbook(
             conn,
-            &state.plan,
+            &state.workbook,
             state.image_zip.as_deref(),
             &options,
         )?
@@ -10123,7 +10211,12 @@ pub fn commit_xxjz_sheet_import(
             report.missing_images
         ));
     }
-    if report.name_adjusted {
+    if state.workbook.books.len() > 1 {
+        warnings.push(format!(
+            "已导入 {} 本账本；撤销需逐本进行。",
+            state.workbook.books.len()
+        ));
+    } else if report.name_adjusted {
         warnings.push(format!(
             "源账本名「{}」已存在，已新建「{}」",
             report.requested_book_name, report.book_name

@@ -30,6 +30,8 @@ XxjzSheetPreviewDto _preview({
   bool sameName = true,
   int refs = 0,
   int missing = 0,
+  List<String> warnings = const <String>[],
+  int entries = -1,
 }) => XxjzSheetPreviewDto(
   ticket: 'ticket-1',
   sourceFileName: 'synthetic.xls',
@@ -52,14 +54,14 @@ XxjzSheetPreviewDto _preview({
   accountTotals: const <XxjzSheetAccountTotalDto>[
     XxjzSheetAccountTotalDto(account: '现金', count: 2, totalCents: 1346),
   ],
-  imageEntries: refs,
+  imageEntries: entries >= 0 ? entries : refs,
   imageRefs: refs,
   imageUniqueContents: refs,
   missingImages: missing,
   imageSameNameConflicts: 0,
   imageUnreferenced: 0,
   allowMissingImages: true,
-  warnings: const <String>[],
+  warnings: warnings,
 );
 
 XxjzSheetCommitDto _commit() => const XxjzSheetCommitDto(
@@ -181,6 +183,30 @@ void main() {
     expect(find.text('3 references, 0 missing'), findsOneWidget);
     expect(find.text('Times are interpreted as UTC+8'), findsOneWidget);
     expect(find.text('Start import'), findsOneWidget);
+  });
+
+  testWidgets('预览页显示跳过表与未提供图片提示', (tester) async {
+    _tallSurface(tester);
+    final service = _FakeService(
+      preview: _preview(
+        sameName: false,
+        entries: 0,
+        warnings: const <String>['跳过 借贷 217 行、跳过 应收款 2 行。'],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        XxjzSheetPreviewPage(
+          preview: service.previewResult,
+          photoRoot: '/tmp/rstar-photos',
+          service: service,
+          nowMs: () => 1000,
+        ),
+      ),
+    );
+
+    expect(find.text('跳过 借贷 217 行、跳过 应收款 2 行。'), findsOneWidget);
+    expect(find.text('No images (none provided)'), findsOneWidget);
   });
 
   testWidgets('同名空账本提示复用而不是新建 (2)', (tester) async {

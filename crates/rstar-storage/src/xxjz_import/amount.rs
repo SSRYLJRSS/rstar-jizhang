@@ -53,6 +53,26 @@ pub fn parse_amount_cell(cell: &Cell, allow_zero: bool, what: &str) -> Result<i6
     }
 }
 
+/// 容错解析金额单元格：先去掉货币符号、千分位与空白，再走严格十进制。
+///
+/// 只用于导入外部表格；内部运算仍用 [`parse_amount_cell`] 的严格口径。
+pub fn parse_amount_cell_lenient(cell: &Cell, allow_zero: bool, what: &str) -> Result<i64, String> {
+    match cell {
+        Cell::Text(text) => {
+            let cleaned: String = text
+                .trim()
+                .chars()
+                .filter(|ch| {
+                    !ch.is_whitespace() && !matches!(ch, ',' | '，' | '¥' | '￥' | '$' | '€' | '£')
+                })
+                .collect();
+            let cleaned = cleaned.strip_suffix('元').unwrap_or(&cleaned);
+            parse_amount_cell(&Cell::Text(cleaned.to_string()), allow_zero, what)
+        }
+        other => parse_amount_cell(other, allow_zero, what),
+    }
+}
+
 /// 严格十进制文本 → 分：只接受数字与至多一个小数点、至多两位小数。
 pub fn parse_text_cents(text: &str, allow_zero: bool) -> Result<i64, String> {
     let text = text.trim();
@@ -226,5 +246,27 @@ mod tests {
         assert!(parse_amount_cell(&text("0"), false, "金额").is_err());
         assert_eq!(parse_amount_cell(&Cell::Empty, true, "优惠").unwrap(), 0);
         assert_eq!(parse_amount_cell(&text("0"), true, "优惠").unwrap(), 0);
+    }
+
+    #[test]
+    fn lenient_amount_accepts_currency_symbols_and_thousands() {
+        assert_eq!(
+            parse_amount_cell_lenient(&text("¥1,234.56"), false, "金额").unwrap(),
+            123_456
+        );
+        assert_eq!(
+            parse_amount_cell_lenient(&text("￥ 8.46 元"), false, "金额").unwrap(),
+            846
+        );
+        assert_eq!(
+            parse_amount_cell_lenient(&text("1，000"), false, "金额").unwrap(),
+            100_000
+        );
+        assert_eq!(
+            parse_amount_cell_lenient(&Cell::Number(8.46), false, "金额").unwrap(),
+            846
+        );
+        assert!(parse_amount_cell_lenient(&text("¥"), false, "金额").is_err());
+        assert!(parse_amount_cell_lenient(&text("-1.00"), false, "金额").is_err());
     }
 }

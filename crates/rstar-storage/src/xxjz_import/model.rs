@@ -112,6 +112,12 @@ pub struct EntryRow {
     pub currency: String,
     /// 优惠，分；不参与余额与统计。
     pub preferential_cents: i64,
+    /// 退款金额，分；统计与预算按 `金额 - 退款` 计算。
+    pub refund_cents: i64,
+    /// 退款账户显示名；未提供时为空。
+    pub refund_account: Option<String>,
+    /// 不计入收支统计（源「收支统计设置」= 不计入收支）。
+    pub not_include: bool,
     /// 商家显示名。
     pub shop: Option<String>,
     /// 备注原文。
@@ -274,8 +280,50 @@ pub struct ImportSummary {
     pub images: ImageReport,
 }
 
+/// 预检发现但本次不导入的一张表。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedSheet {
+    /// 源工作表名（借贷/应付款/应收款或未知表）。
+    pub name: String,
+    /// 非空数据行数（不含识别出的表头）。
+    pub data_rows: usize,
+}
+
+/// 映射失败而被跳过的一行（不静默丢弃）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedRow {
+    /// 源工作表名。
+    pub sheet: String,
+    /// 源行号（1 起，表头为第 1 行）。
+    pub row: usize,
+    /// 具体原因。
+    pub reason: String,
+}
+
+/// 解析一整本 `.xls` 的预检结果（可含多本账本）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorkbookPlan {
+    /// 按源文件出现顺序排列的每本账本。
+    pub books: Vec<ImportPlan>,
+    /// 图片包核对结果（整份文件一次）。
+    pub images: ImageReport,
+    /// 预检提示（无害记录、跳过表/行、未找到表等）。
+    pub warnings: Vec<String>,
+    /// 有数据但本次未导入的表。
+    pub skipped_sheets: Vec<SkippedSheet>,
+    /// 映射失败被跳过的行（保留首个样例原因）。
+    pub skipped_rows: Vec<SkippedRow>,
+}
+
+impl WorkbookPlan {
+    /// 所有账本的映射行总数。
+    pub fn rows_total(&self) -> usize {
+        self.books.iter().map(|book| book.rows.len()).sum()
+    }
+}
+
 /// 只读预检结果。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportPlan {
     /// 源账本名；无数据行为空。
     pub book_name: String,
@@ -283,6 +331,12 @@ pub struct ImportPlan {
     pub rows: Vec<MappedRow>,
     /// 汇总。
     pub summary: ImportSummary,
+    /// 预检提示（无害记录被跳过、未支持表被跳过等），按出现顺序去重。
+    pub warnings: Vec<String>,
+    /// 有数据但本次未导入的表。
+    pub skipped_sheets: Vec<SkippedSheet>,
+    /// 映射失败被跳过的行。
+    pub skipped_rows: Vec<SkippedRow>,
 }
 
 /// 预检错误。

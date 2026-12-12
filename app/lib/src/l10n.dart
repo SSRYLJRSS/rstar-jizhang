@@ -1725,6 +1725,9 @@ abstract class RstarStrings {
   /// 图片引用/缺图数。
   String xxjzSheetImageSummary(int refs, int missing);
 
+  /// 未提供图片 ZIP 且源文件没有图片引用。
+  String get xxjzSheetImageNone;
+
   /// 时间口径。
   String get xxjzSheetTimeZone;
 
@@ -4529,6 +4532,8 @@ class RstarStringsZh extends RstarStrings {
   String xxjzSheetImageSummary(int refs, int missing) =>
       '引用 $refs 张，缺图 $missing 张';
   @override
+  String get xxjzSheetImageNone => '图片 0 张（未提供）';
+  @override
   String get xxjzSheetTimeZone => '时间口径：按 UTC+8 解释';
   @override
   String xxjzSheetMissingWarning(int missing) =>
@@ -4544,7 +4549,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get xxjzSheetReadFailed => '读取文件失败';
   @override
-  String get xxjzSheetInspectFailed => '预检失败，请确认文件是小星导出的 .xls';
+  String get xxjzSheetInspectFailed => '预检失败';
   @override
   String get xxjzSheetInspectFileWrong => '文件不是小星的六表格式';
   @override
@@ -7163,6 +7168,8 @@ class RstarStringsEn extends RstarStrings {
   String xxjzSheetImageSummary(int refs, int missing) =>
       '$refs references, $missing missing';
   @override
+  String get xxjzSheetImageNone => 'No images (none provided)';
+  @override
   String get xxjzSheetTimeZone => 'Times are interpreted as UTC+8';
   @override
   String xxjzSheetMissingWarning(int missing) =>
@@ -7178,8 +7185,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get xxjzSheetReadFailed => 'Could not read the file';
   @override
-  String get xxjzSheetInspectFailed =>
-      'Preview failed. Make sure this is the .xls exported by Little Star.';
+  String get xxjzSheetInspectFailed => 'Preview failed.';
   @override
   String get xxjzSheetInspectFileWrong =>
       'The file is not the Little Star six-sheet workbook.';
