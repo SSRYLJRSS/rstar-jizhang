@@ -567,6 +567,42 @@ pub fn store_draft_with_order(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
+    store_draft_with_order_diag(
+        db_path,
+        package,
+        page_fp,
+        channel,
+        draft,
+        account_name,
+        target_name,
+        category_name,
+        order_id,
+        now_ms,
+        lang,
+        &mut |_| {},
+    )
+}
+
+/// 与 [`store_draft_with_order`] 相同，额外把「写入分支」的解析结果交给 `on_diag`。
+///
+/// 只在事件被抢占（真正会写草稿/明细）时回调一行，重复/禁用事件不写；回调由
+/// Android 侧转进 `rstar_diag.log`，用于在真机上区分「分类名没传进来」还是
+/// 「传进来了但账本里匹配不到」。
+#[allow(clippy::too_many_arguments)]
+pub fn store_draft_with_order_diag(
+    db_path: &Path,
+    package: &str,
+    page_fp: &str,
+    channel: Channel,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    order_id: Option<&str>,
+    now_ms: TimestampMs,
+    lang: Lang,
+    on_diag: &mut dyn FnMut(&str),
+) -> Result<StoreResult, StorageError> {
     match store_once(
         db_path,
         package,
@@ -579,6 +615,7 @@ pub fn store_draft_with_order(
         order_id,
         now_ms,
         lang,
+        &mut *on_diag,
     ) {
         Ok(v) => Ok(v),
         Err(e) if is_lock_conflict(&e) => {
@@ -595,6 +632,7 @@ pub fn store_draft_with_order(
                 order_id,
                 now_ms,
                 lang,
+                &mut *on_diag,
             )
         }
         Err(e) => Err(e),
@@ -853,6 +891,75 @@ fn claim_red_packet(conn: &Connection, key: &str, now_ms: i64) -> Result<bool, S
     }
 }
 
+/// 诊断字段：去掉空白，空值写 `-`（一行内可读，不含昵称/页面原文）。
+fn diag_field(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() {
+        return "-".to_string();
+    }
+    t.chars()
+        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .collect()
+}
+
+/// 写入分支诊断行：账本 + 分类名/匹配结果 + 账户名/匹配结果。
+///
+/// 用与真实入库同一套解析函数（不改语义）；查询失败只降级成 `error`，
+/// 绝不因为诊断把入账弄失败。
+fn write_diag_line(
+    conn: &Connection,
+    package: &str,
+    cfg: &AutoConfig,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    category_name: Option<&str>,
+) -> String {
+    let kind = bill_kind_code(draft.kind);
+    let cat = category_name.map(str::trim).unwrap_or("");
+    let cat_match = if cat.is_empty() {
+        "none".to_string()
+    } else {
+        match CategoryRepo::new(conn).resolve_category(cfg.book_id, kind, cat, None) {
+            Ok(CategoryMatch::One(c)) => format!("one:{}", c.id),
+            Ok(CategoryMatch::Ambiguous) => "ambiguous".to_string(),
+            Ok(CategoryMatch::None) => "none".to_string(),
+            Err(e) => {
+                log::warn!("自动记账分类诊断失败: {e}");
+                "error".to_string()
+            }
+        }
+    };
+    let acct = account_name.map(str::trim).unwrap_or("");
+    let amatch = match AccountRepo::new(conn).list_by_book(cfg.book_id) {
+        Ok(accounts) => {
+            let hit = (!acct.is_empty())
+                .then(|| resolve_account(conn, &accounts, package, acct, 0))
+                .flatten();
+            if let Some(id) = hit {
+                id.to_string()
+            } else if cfg.default_account_id > 0
+                && accounts.iter().any(|a| a.id == cfg.default_account_id)
+            {
+                format!("default:{}", cfg.default_account_id)
+            } else {
+                "none".to_string()
+            }
+        }
+        Err(e) => {
+            log::warn!("自动记账账户诊断失败: {e}");
+            "error".to_string()
+        }
+    };
+    format!(
+        "auto book={} cat={} match={} acct={} amatch={}",
+        cfg.book_id,
+        diag_field(cat),
+        cat_match,
+        diag_field(acct),
+        amatch
+    )
+}
+
 /// 清理过期事件/确认记录（避免 configs 无限增长）。
 fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError> {
     let repo = ConfigRepo::new(conn);
@@ -1007,6 +1114,7 @@ fn store_once(
     order_id: Option<&str>,
     now_ms: TimestampMs,
     lang: Lang,
+    on_diag: &mut dyn FnMut(&str),
 ) -> Result<StoreResult, StorageError> {
     // 短连接：服务事件频率低，用完即关，规避 rusqlite Connection 跨线程（WP-09 §1）
     // 先收敛可能中断的普通恢复，避免在缺主文件时把它当空库。
@@ -1087,6 +1195,16 @@ fn store_once(
     if !claimed {
         return Ok(StoreResult::Duplicate);
     }
+    // 只在真正要写草稿/明细的分支写一行：分类/账户名是否已传到入库层、
+    // 在当前账本里能否匹配。真机据此区分「字段没传进来」与「账本匹配不到」。
+    on_diag(&write_diag_line(
+        &tx,
+        package,
+        &cfg,
+        draft,
+        account_name,
+        category_name,
+    ));
     // 同额短窗口提示：不拦截（可能是两笔真实同额消费），只把「可能重复」写进备注。
     // 红包已用 auto_rp 5 分钟键按「方向+金额+对方」去重，收发同额是正常场景；
     // 再追加「同额账单，请核对是否重复」只会误导。
@@ -4453,6 +4571,187 @@ mod tests {
         assert!(matches!(m, CategoryMatch::One(_)), "{m:?}");
     }
 
+    /// 端到端：与 `nativeOnEvent` 同一条链（parse → DraftBill → AutoDraft 编码/
+    /// 解码 → store_draft_with_order），断言草稿行里分类/账户没有在传递中丢失。
+    #[test]
+    fn red_packet_parse_to_draft_row_end_to_end() {
+        const RP_DETAIL: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
+        let db = temp_db("rp_e2e_draft");
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn).set(CONFIG_AUTO_MODE, "").unwrap();
+        }
+        let cases: [(&[&str], i32, &str, &str); 2] = [
+            (
+                &[
+                    "图片",
+                    "返回",
+                    "更多",
+                    "<发送者>的红包",
+                    "恭喜发财，大吉大利",
+                    "0.01",
+                    "元",
+                    "已存入零钱，可直接提现",
+                    "回复表情到聊天",
+                ],
+                1,
+                "红包",
+                "微信零钱",
+            ),
+            (
+                &[
+                    "图片",
+                    "返回",
+                    "更多",
+                    "封面由个人制作",
+                    "<自己的>红包",
+                    "恭喜发财，大吉大利",
+                    "1个红包共0.01元",
+                    "<接收者>",
+                    "0.01元",
+                    "18:01",
+                ],
+                0,
+                "礼金红包",
+                "",
+            ),
+        ];
+        let now = 1_760_000_000_000;
+        for (i, (raw, kind, category, _account)) in cases.iter().enumerate() {
+            let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
+            let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+                package: "com.tencent.mm",
+                activity: RP_DETAIL,
+                texts: &texts,
+                now_ms: now + i as i64 * 1_000,
+                hour: 18,
+                extra_ali_activities: &[],
+            });
+            assert_eq!(
+                out.category_name.as_deref(),
+                Some(*category),
+                "ParseOutcome 应带分类名"
+            );
+            let draft = out.draft.expect("红包页应产草稿");
+            assert_eq!(draft.kind == BillKind::Income, *kind == 1);
+            let r = store_draft_with_order(
+                &db,
+                "com.tencent.mm",
+                "rp-e2e",
+                Channel::A11y,
+                &draft,
+                out.account_name.as_deref(),
+                out.target_account_name.as_deref(),
+                out.category_name.as_deref(),
+                None,
+                now + i as i64 * 1_000,
+                Lang::Zh,
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
+        }
+        let conn = rstar_storage::open(&db).unwrap();
+        let drafts = list_drafts(&conn).unwrap();
+        assert_eq!(drafts.len(), 2);
+        for (_, kind, category, account) in cases.iter() {
+            let d = drafts.iter().find(|d| d.kind == *kind).expect("方向缺失");
+            assert_eq!(d.category_name, *category, "kind={kind}");
+            assert_eq!(d.account_name, *account, "kind={kind}");
+        }
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 写入分支诊断行：真机据此看出「分类名到没到入库层、账本匹配到没有」。
+    #[test]
+    fn red_packet_write_emits_resolution_diag() {
+        let db = temp_db("rp_diag");
+        let now = 1_760_000_000_000;
+        let draft = rp_draft(BillKind::Income, 1, "<发送者>的红包");
+        let mut lines: Vec<String> = Vec::new();
+        let r = store_draft_with_order_diag(
+            &db,
+            "com.tencent.mm",
+            "rp-diag",
+            Channel::A11y,
+            &draft,
+            Some("微信零钱"),
+            None,
+            Some("红包"),
+            None,
+            now,
+            Lang::Zh,
+            &mut |line| lines.push(line.to_string()),
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("auto book="))
+            .expect("写入分支应写一行诊断");
+        assert!(line.contains("cat=红包"), "{line}");
+        assert!(line.contains("match=one:"), "{line}");
+        assert!(line.contains("acct=微信零钱"), "{line}");
+        assert!(line.contains("amatch=none"), "{line}");
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 端到端（直接入账）：同一链路在 save 模式下必须把分类解析成 id。
+    #[test]
+    fn red_packet_parse_to_detail_row_end_to_end() {
+        const RP_DETAIL: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
+        let db = temp_db("rp_e2e_save"); // temp_db 默认 auto_mode=save
+        let now = 1_760_000_000_000;
+        let raw = [
+            "图片",
+            "返回",
+            "更多",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+            "回复表情到聊天",
+        ];
+        let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
+        let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+            package: "com.tencent.mm",
+            activity: RP_DETAIL,
+            texts: &texts,
+            now_ms: now,
+            hour: 18,
+            extra_ali_activities: &[],
+        });
+        let draft = out.draft.expect("红包页应产草稿");
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "rp-e2e",
+            Channel::A11y,
+            &draft,
+            out.account_name.as_deref(),
+            out.target_account_name.as_deref(),
+            out.category_name.as_deref(),
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
+        let conn = rstar_storage::open(&db).unwrap();
+        let list = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(list.len(), 1);
+        let d = &list[0];
+        let cat_id = d.category_id.expect("分类必须解析成 id");
+        let cat = CategoryRepo::new(&conn).get_category(cat_id).unwrap();
+        assert_eq!(cat.name, "红包");
+        assert_eq!(cat.group_id, d.group_id.expect("组 id 必须一起写入"));
+        // 日常账本没有「微信零钱」账户，且未配置默认账户 → 留空符合预期。
+        assert_eq!(d.account_id, None);
+        let _ = std::fs::remove_file(&db);
+    }
+
     /// 收发红包都走现有 `auto_mode`：草稿模式下两条都进草稿箱，不直接入账。
     #[test]
     fn red_packet_both_directions_follow_draft_mode() {
@@ -4587,7 +4886,9 @@ mod tests {
     /// 对照：非红包的同额自动明细仍保留「同额」提示（本修复只针对红包来源）。
     #[test]
     fn non_red_packet_still_gets_same_amount_hint() {
-        let db = temp_db("same_amount_hint");
+        // 多条同额提示用例并行跑在同一进程；共用库名会互相删库/改配置，
+        // 表现为随机失败，故各自用独立库名。
+        let db = temp_db("non_rp_same_amount_hint");
         let now = 1_760_000_000_000;
         let first = expense_draft("甲店");
         let mut second = expense_draft("乙店");

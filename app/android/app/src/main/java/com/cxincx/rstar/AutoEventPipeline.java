@@ -430,6 +430,20 @@ final class AutoEventPipeline {
         DiagLog.line(svc, msg);
     }
 
+    /**
+     * Rust 入库分支的诊断回调（只由 nativeOnEvent 调用）。
+     *
+     * <p>只含账本 id、分类/账户名与命中 id，不含昵称或页面原文；写入与
+     * `logDiag` 相同的 logcat 标签和 rstar_diag.log，不改变已有行格式。
+     */
+    static void diagResolution(android.content.Context ctx, String msg) {
+        if (msg == null) {
+            return;
+        }
+        Log.i(TAG, msg);
+        DiagLog.line(ctx, msg);
+    }
+
     private static void recycle(AccessibilityNodeInfo n) {
         if (n == null) {
             return;
