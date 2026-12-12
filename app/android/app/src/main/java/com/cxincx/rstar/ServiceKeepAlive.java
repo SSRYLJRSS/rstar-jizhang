@@ -107,6 +107,12 @@ final class ServiceKeepAlive {
             // 图标行，卡片明显高于相邻系统通知；图标改由自定义布局自己绘制。
             String title = svc.getString(titleRes(state));
             String desc = svc.getString(descRes(state));
+            // AOSP 折叠行右侧叠系统展开箭头，会盖住第三列「+」；非 MIUI 用末端
+            // 多 48dp 的独立布局让位。MIUI 仍用原布局，加号贴右不变（ADR-0069）。
+            int collapsedLayout =
+                    isMiui()
+                            ? R.layout.notification_quick_collapsed
+                            : R.layout.notification_quick_collapsed_aosp;
             NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
             b.setContentTitle(title)
                     .setContentText(desc)
@@ -115,8 +121,7 @@ final class ServiceKeepAlive {
                     .setShowWhen(false)
                     .setPriority(NotificationCompat.PRIORITY_MIN)
                     .setCustomContentView(
-                            quickViews(
-                                    svc, R.layout.notification_quick_collapsed, true, state))
+                            quickViews(svc, collapsedLayout, true, state))
                     .setCustomBigContentView(
                             quickViews(
                                     svc, R.layout.notification_quick_expanded, false, state));
@@ -219,7 +224,8 @@ final class ServiceKeepAlive {
             float widthDp = svc.getResources().getDisplayMetrics().widthPixels / density - 32f;
             if (!isMiui()) {
                 // AOSP SystemUI 把自定义内容放在标准通知内容列里（左侧约 48dp 的图标列），
-                // 再按整卡宽度设置会把右侧「+」裁掉；MIUI 不保留该列，维持整卡宽度。
+                // 再按整卡宽度设置会把右侧「+」裁掉或压到展开箭头下；MIUI 不保留该列，
+                // 维持整卡宽度。折叠态同样要减，否则 320dp 屏「+」会被箭头盖住。
                 widthDp -= 48f;
             }
             // 第三个参数是 TypedValue 单位，不是 MeasureSpec；传错会导致通知被拒并杀进程。
@@ -233,7 +239,13 @@ final class ServiceKeepAlive {
         views.setImageViewIcon(
                 R.id.quick_notify_icon,
                 Icon.createWithResource(svc.getPackageName(), R.mipmap.ic_launcher));
-        String title = svc.getString(titleRes(state));
+        // 非 MIUI 折叠态要同时扣内容列与末端让位，320dp 屏标题只剩约 78dp：
+        // 暂停时用短文案，完整「点此恢复」留在展开态说明行；contentTitle 仍用
+        // 完整标题供 TalkBack。
+        String title = svc.getString(
+                collapsed && state == CardState.PAUSED
+                        ? R.string.auto_card_paused_short
+                        : titleRes(state));
         String desc = svc.getString(descRes(state));
         views.setTextViewText(R.id.quick_notify_title, title);
         views.setTextColor(

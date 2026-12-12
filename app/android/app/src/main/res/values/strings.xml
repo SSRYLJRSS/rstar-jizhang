@@ -17,6 +17,7 @@
     <string name="auto_card_off_title">自动记账已关闭</string>
     <string name="auto_card_off_text">通知栏记账仍可用；打开应用可重新开启自动记账</string>
     <string name="auto_card_paused_title">已暂停·点此恢复</string>
+    <string name="auto_card_paused_short">已暂停</string>
     <string name="auto_card_paused_text">自动记账已暂停，点标题恢复；手动记账仍可用</string>
     <string name="auto_pause_cd">暂停自动记账</string>
     <string name="auto_resume_cd">恢复自动记账</string>

@@ -15,6 +15,7 @@
     <string name="auto_card_off_title">Auto bookkeeping is off</string>
     <string name="auto_card_off_text">The notification card still works; open the app to turn auto bookkeeping back on</string>
     <string name="auto_card_paused_title">Paused · tap to resume</string>
+    <string name="auto_card_paused_short">Paused</string>
     <string name="auto_card_paused_text">Auto bookkeeping is paused; tap the title to resume. Manual entry still works</string>
     <string name="auto_pause_cd">Pause auto bookkeeping</string>
     <string name="auto_resume_cd">Resume auto bookkeeping</string>

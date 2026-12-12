@@ -8,7 +8,10 @@
      sp 随系统字体缩放，start/end 与水平 LinearLayout 自动处理 RTL。MIUI 以 AT_MOST
      测量自定义 RemoteViews，match_parent 会退化成 wrap 并被居中；宽度由
      ServiceKeepAlive 对根布局强制设定（API 31+）。点击分区：左图标打开 App，中间
-     标题暂停/恢复（仅运行/暂停态），加号 32×32dp 快速记账；说明行与空白不点击。 -->
+     标题暂停/恢复（仅运行/暂停态），加号 32×32dp 快速记账；说明行与空白不点击。
+     ADR-0069：本文件用于 MIUI/HyperOS，加号贴右不变；AOSP 折叠行右侧被系统
+     展开箭头占住，非 MIUI 改用 notification_quick_collapsed_aosp.xml（末端
+     多 48dp 让位），两套折叠布局由 ServiceKeepAlive 按 isMiui() 选择。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"

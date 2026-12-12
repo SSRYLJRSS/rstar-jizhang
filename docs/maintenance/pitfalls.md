@@ -50,6 +50,14 @@ flutter build apk --release
 - AOSP SystemUI 会把自定义内容再放进标准通知的内容列（左侧约 48dp），只减卡片
   左右各 16dp 仍会把右侧「+」裁掉；`ServiceKeepAlive` 在非 MIUI 上额外减 48dp。
   MIUI/HyperOS 不保留该列，按整卡宽度设置。换 ROM 后要重新截图核对三个热区。
+- AOSP 把 `IMPORTANCE_MIN` 通知收进「静音」区，折叠行右侧叠的是系统展开箭头，
+  会盖住自定义布局最右侧的第三列；非 MIUI 改用独立的
+  `notification_quick_collapsed_aosp.xml`（`paddingEnd` 70dp，比 MIUI 版多 48dp）
+  把「+」左移，MIUI 仍用 `notification_quick_collapsed.xml`、加号贴右。非 MIUI
+  折叠态宽度仍按内容列再减 48dp；320dp 屏标题只剩约 78dp，暂停文案用短版
+  「已暂停」/「Paused」，完整句子放展开态说明行，运行态长标题在该宽度会省略。
+  注意 RemoteViews 不允许 `android.widget.Space`，运行时 `setViewVisibility`
+  也不保证占位生效，因此用两套布局而不是动态占位。
 - 通知的 `android.title` 取的是 `setContentTitle`，不是 RemoteViews 里的
   TextView。改卡片文案时两处必须同步，否则 `dumpsys notification` 与 TalkBack
   读到的还是旧标题。
