@@ -111,7 +111,10 @@ fn photo_sync_db_path() -> Option<std::path::PathBuf> {
     }
     DB_PATH
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        })
         .clone()
 }
 
@@ -305,13 +308,19 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
     {
         let same_path = DB_PATH
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|poisoned| {
+                eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+                poisoned.into_inner()
+            })
             .as_ref()
             .is_some_and(|p| p == &path);
         if same_path {
             let has_conn = CONN
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(|poisoned| {
+                    eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+                    poisoned.into_inner()
+                })
                 .is_some();
             if has_conn {
                 return with_conn(app_info_of);
@@ -342,12 +351,16 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
         message: format!("建账种子写入失败: {e}"),
     })?;
     {
-        let mut path_guard = DB_PATH
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut path_guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         *path_guard = Some(path);
     }
-    let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     *guard = Some(conn);
     drop(guard);
     with_conn(app_info_of)
@@ -9097,14 +9110,18 @@ pub fn restore_backup(
     // 安全副本固定写新目录（列表第一个），不写旧品牌只读目录。
     let safety_dir = roots[0].clone();
     let db_path = {
-        let g = DB_PATH
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
     let result = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         rstar_storage::backup::restore_snapshot_with(
             &mut guard,
             &db_path,
@@ -9176,9 +9193,10 @@ pub struct RstarRestorePreviewDto {
 fn rstar_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError>
 {
     let db_path = {
-        let g = DB_PATH
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
@@ -9364,7 +9382,10 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
         })?
         .join("rstar-restore-safety");
     {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         rstar_storage::restore_bundle::commit_restore(
             &mut guard,
             &db_path,
@@ -9504,9 +9525,10 @@ fn xxjz_paths() -> Result<
     BridgeError,
 > {
     let db_path = {
-        let g = DB_PATH
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
@@ -9602,15 +9624,19 @@ pub fn inspect_xxjz_import(
     };
 
     // 同一时间只保留一个来源会话：另选来源会丢弃前一次的暂存。
-    let mut tickets = XXJZ_TICKETS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut tickets = XXJZ_TICKETS.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] XXJZ_TICKETS mutex poisoned，恢复导入票据（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     for (_, t) in tickets.drain(..) {
         rstar_storage::importer::session::discard_session(&t.session);
     }
 
     let session = {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let target = guard.as_ref();
         rstar_storage::importer::session::begin_session(
             &archive,
@@ -9646,9 +9672,10 @@ pub fn reprepare_xxjz_import(
     active_book_id: i64,
 ) -> Result<XxjzPreviewDto, BridgeError> {
     let (_, _, state_dir, _) = xxjz_paths()?;
-    let mut tickets = XXJZ_TICKETS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut tickets = XXJZ_TICKETS.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] XXJZ_TICKETS mutex poisoned，恢复导入票据（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     let idx = tickets
         .iter()
         .position(|(t, _)| *t == ticket)
@@ -9662,7 +9689,10 @@ pub fn reprepare_xxjz_import(
         None
     };
     {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let target = guard.as_ref();
         rstar_storage::importer::session::reprepare_session(
             &mut state.session,
@@ -9684,9 +9714,10 @@ pub fn reprepare_xxjz_import(
 pub fn commit_xxjz_import(ticket: String, now_ms: i64) -> Result<XxjzCommitDto, BridgeError> {
     let (db_path, _staging, state_dir, safety_dir) = xxjz_paths()?;
     let state = {
-        let mut tickets = XXJZ_TICKETS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tickets = XXJZ_TICKETS.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] XXJZ_TICKETS mutex poisoned，恢复导入票据（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let idx = tickets
             .iter()
             .position(|(t, _)| *t == ticket)
@@ -9704,7 +9735,10 @@ pub fn commit_xxjz_import(ticket: String, now_ms: i64) -> Result<XxjzCommitDto, 
     }
 
     let report = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let result = rstar_storage::importer::session::commit_session(
             &mut guard,
             &db_path,
@@ -9748,9 +9782,10 @@ pub fn commit_xxjz_import(ticket: String, now_ms: i64) -> Result<XxjzCommitDto, 
 
 /// 取消导入预检（删除暂存与票据；不改目标库）。
 pub fn cancel_xxjz_import(ticket: String) -> Result<(), BridgeError> {
-    let mut tickets = XXJZ_TICKETS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut tickets = XXJZ_TICKETS.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] XXJZ_TICKETS mutex poisoned，恢复导入票据（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     if let Some(idx) = tickets.iter().position(|(t, _)| *t == ticket) {
         let (_, state) = tickets.remove(idx);
         rstar_storage::importer::session::discard_session(&state.session);
@@ -10148,9 +10183,12 @@ pub fn inspect_xxjz_sheet_import(
         warnings,
     };
     {
-        let mut tickets = XXJZ_SHEET_TICKETS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tickets = XXJZ_SHEET_TICKETS.lock().unwrap_or_else(|poisoned| {
+            eprintln!(
+                "[rstar] XXJZ_SHEET_TICKETS mutex poisoned，恢复六表票据（上一个持有者 panic）"
+            );
+            poisoned.into_inner()
+        });
         tickets.clear();
         tickets.push((
             ticket,
@@ -10176,9 +10214,12 @@ pub fn commit_xxjz_sheet_import(
     now_ms: i64,
 ) -> Result<XxjzSheetCommitDto, BridgeError> {
     let state = {
-        let mut tickets = XXJZ_SHEET_TICKETS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tickets = XXJZ_SHEET_TICKETS.lock().unwrap_or_else(|poisoned| {
+            eprintln!(
+                "[rstar] XXJZ_SHEET_TICKETS mutex poisoned，恢复六表票据（上一个持有者 panic）"
+            );
+            poisoned.into_inner()
+        });
         let idx = tickets
             .iter()
             .position(|(t, _)| *t == ticket)
@@ -10211,7 +10252,10 @@ pub fn commit_xxjz_sheet_import(
         expected_photo_generation: Some(state.photo_generation.clone()),
     };
     let report = {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let conn = guard.as_ref().ok_or(BridgeError {
             message: "数据库未打开：请先调用 open_db".into(),
         })?;
@@ -10271,9 +10315,10 @@ pub fn commit_xxjz_sheet_import(
 
 /// 取消六表导入预检（丢弃票据；不改数据库）。
 pub fn cancel_xxjz_sheet_import(ticket: String) -> Result<(), BridgeError> {
-    let mut tickets = XXJZ_SHEET_TICKETS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut tickets = XXJZ_SHEET_TICKETS.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] XXJZ_SHEET_TICKETS mutex poisoned，恢复六表票据（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
     if let Some(idx) = tickets.iter().position(|(t, _)| *t == ticket) {
         tickets.remove(idx);
     }
@@ -10290,7 +10335,10 @@ pub fn undo_xxjz_sheet_import(
 ) -> Result<XxjzSheetUndoDto, BridgeError> {
     let photo_root = xxjz_sheet_photo_root(&photo_root)?;
     let report = {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         let conn = guard.as_ref().ok_or(BridgeError {
             message: "数据库未打开：请先调用 open_db".into(),
         })?;
@@ -11611,7 +11659,10 @@ pub fn commit_ledger_restore(
         })?
         .join("rstar-restore-safety");
     let outcome = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
         rstar_storage::restore_bundle::commit_ledger_restore(
             &mut guard,
             &db_path,
