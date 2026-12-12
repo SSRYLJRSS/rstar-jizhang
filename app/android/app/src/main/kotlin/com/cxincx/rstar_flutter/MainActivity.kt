@@ -271,6 +271,77 @@ class MainActivity : FlutterActivity() {
                         val pkg = call.argument<String>("package")
                         result.success(pkg != null && isInstalled(pkg))
                     }
+                    // ADR-0069：通知栏入口/暂停/自动镜像与权限/渠道只读状态。
+                    "autoNativeState" -> result.success(
+                        com.cxincx.rstar.AutoStateBridge.nativeState(applicationContext)
+                    )
+                    "notificationState" -> result.success(
+                        com.cxincx.rstar.AutoStateBridge.notificationState(applicationContext)
+                    )
+                    "setAutoEntryEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        com.cxincx.rstar.AutoStateBridge.setEntryEnabled(
+                            applicationContext,
+                            enabled
+                        )
+                        result.success(true)
+                    }
+                    "setAutoPaused" -> {
+                        val paused = call.argument<Boolean>("paused") ?: false
+                        com.cxincx.rstar.AutoStateBridge.setPaused(
+                            applicationContext,
+                            paused
+                        )
+                        result.success(true)
+                    }
+                    "clearAutoPause" -> {
+                        com.cxincx.rstar.AutoStateBridge.clearPause(applicationContext)
+                        result.success(true)
+                    }
+                    "setAutoEnabledMirror" -> {
+                        val value = (call.argument<Number>("value") ?: -1).toInt()
+                        com.cxincx.rstar.AutoStateBridge.setAutoEnabledMirror(
+                            applicationContext,
+                            value
+                        )
+                        result.success(true)
+                    }
+                    "openNotificationSettings" -> {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            )
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "requestAddTile" -> result.success(
+                        com.cxincx.rstar.AutoStateBridge.requestAddTile(applicationContext)
+                    )
+                    // 首次进入设置页/首次启用无障碍后申请一次；notif_asked 防反复弹。
+                    "requestNotificationPermissionOnce" -> {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            checkSelfPermission(
+                                android.Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            com.cxincx.rstar.AutoStateBridge.markNotifAsked(
+                                applicationContext
+                            )
+                            result.success(true)
+                        } else if (
+                            com.cxincx.rstar.AutoStateBridge.notifAsked(applicationContext)
+                        ) {
+                            result.success(false)
+                        } else {
+                            com.cxincx.rstar.AutoStateBridge.markNotifAsked(
+                                applicationContext
+                            )
+                            ensureNotificationPermission(result)
+                        }
+                    }
                     // 自动记账的「已记账」通知在 API 33+ 需要运行时授权；
                     // 拒绝只影响通知，不影响入库本身。
                     "ensureNotificationPermission" -> ensureNotificationPermission(result)

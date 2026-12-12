@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：保活通知展开态。在折叠态单行标题下多一行用途说明，高度按系统多行
-     通知自然增长；比例与折叠态一致（图标 24dp、加号 32dp、左右内边距同源）。
-     文字显式颜色、根布局宽度由 ServiceKeepAlive 与折叠态统一处理。 -->
+<!-- ADR-0066 / ADR-0069：保活通知展开态。在折叠态单行标题下多一行用途说明，高度按
+     系统多行通知自然增长；比例与折叠态一致（图标 28dp、marginEnd 22dp、加号 32dp、
+     左右内边距同源）。文字显式颜色；根布局宽度由 ServiceKeepAlive 统一处理
+     （MIUI 以 AT_MOST 测量，API 31+ 用 setViewLayoutWidth 固定内容宽度，细节见
+     docs/maintenance/pitfalls.md）。点击分区：左图标打开 App，中间标题暂停/恢复
+     （仅运行/暂停态），加号快速记账，说明行不点击。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
@@ -21,10 +24,12 @@
 
         <ImageView
             android:id="@+id/quick_notify_icon"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginEnd="26dp"
-            android:scaleType="centerInside" />
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="22dp"
+            android:scaleType="centerInside"
+            android:clickable="true"
+            android:focusable="true" />
 
         <TextView
             android:id="@+id/quick_notify_title"
@@ -35,7 +40,9 @@
             android:maxLines="1"
             android:ellipsize="end"
             android:textSize="16sp"
-            android:textColor="@color/quick_notify_title" />
+            android:textColor="@color/quick_notify_title"
+            android:clickable="true"
+            android:focusable="true" />
 
         <ImageView
             android:id="@+id/quick_notify_add"

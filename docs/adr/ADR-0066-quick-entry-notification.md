@@ -47,14 +47,16 @@
    （`res/layout/notification_quick_*.xml`）。不使用 `DecoratedCustomViewStyle`：
    MIUI 的装饰模板会在自定义内容外再叠一段图标行，卡片明显高于相邻系统通知；
    应用图标因此画在自定义布局里（同一 `mipmap/ic_launcher` 资源）。折叠态固定
-   36dp 单行（上下 2dp 内边距，图标 24dp、加号 32dp），标题单行 16sp；API 31+ 用
-   `setViewLayoutWidth(..., TypedValue.COMPLEX_UNIT_DIP)` 把根布局撑到卡片宽度，
-   避免 MIUI 以 AT_MOST 测量时内容居中、右侧留空。文字色/按钮底色用显式颜色资源
-   适配深浅色（主题属性在 RemoteViews 里会解析成禁用灰），尺寸用 sp/dp 跟随字体
-   缩放，`start/end` 与水平 `LinearLayout` 自动处理 RTL；加号 `contentDescription`
-   写「快速记账」。保留 id=2、渠道 `auto_keepalive`、`IMPORTANCE_MIN`、
-   `setOngoing(true)`；小图标用品牌批次统一的 `R.drawable.ic_stat_rstar`
-   （与其余自动记账通知一致）。
+   36dp 单行（上下 2dp 内边距，图标 **28dp**、`marginEnd` 22dp、加号 32dp），
+   标题单行 16sp；固定占位 `2+28+22+8+32+22 = 114dp`，标题起点与「+」位置不变。
+   API 31+ 用 `setViewLayoutWidth(..., TypedValue.COMPLEX_UNIT_DIP)` 把根布局
+   撑到卡片宽度，避免 MIUI 以 AT_MOST 测量时内容居中、右侧留空。文字色/按钮
+   底色用显式颜色资源适配深浅色（主题属性在 RemoteViews 里会解析成禁用灰），
+   尺寸用 sp/dp 跟随字体缩放，`start/end` 与水平 `LinearLayout` 自动处理 RTL；
+   加号 `contentDescription` 写「快速记账」。点击分区（左图标打开 App、中间标题
+   暂停/恢复、右侧加号快速记账）由 ADR-0069 定义。保留 id=2、渠道
+   `auto_keepalive`、`IMPORTANCE_MIN`、`setOngoing(true)`；小图标用品牌批次统一
+   的 `R.drawable.ic_stat_rstar`（与其余自动记账通知一致）。
 8. **安全边界**：`QuickEntryReceiver` 在 manifest 中 `exported=false` 且无
    intent-filter，只接受应用自己 `PendingIntent.getBroadcast` 的显式广播；加号**不**
    `startActivity`，全部工作在广播的 `goAsync()` 后台线程/面板 io 线程完成。
@@ -99,9 +101,10 @@
 4. **卡片高度/图标按小星记账参考图收窄**：参考图里小星常驻卡片 166px、同屏普通
    两行通知 204px（比例 0.814），图标约 67px（24dp），文字起点与系统通知对齐。
    据此折叠态根布局固定 36dp、上下各 2dp 内边距，卡片实测 153px vs 系统 188px
-   （比例 0.814）；图标 24dp；左侧 padding 2dp 把图标推到参考位置，图标与标题
-   之间的 marginEnd 相应加大，文字起点保持与系统通知一致（217 vs 214px）。
-   不再使用 `DecoratedCustomViewStyle`（原因见决策 7）。
+   （比例 0.814）；左侧 padding 2dp 把图标推到参考位置，图标与标题之间的
+   marginEnd 相应加大，文字起点保持与系统通知一致（217 vs 214px）。
+   后续 ADR-0069 按 owner 决定把图标放大到 28dp、`marginEnd` 收到 22dp，固定
+   占位 114dp 不变。不再使用 `DecoratedCustomViewStyle`（原因见决策 7）。
 5. **快速面板去掉备注**：只保留金额、支出/收入/转账、分类、账户这些高频字段；
    保存时 remark 固定传空串。自动记账面板的备注字段不受影响。
 

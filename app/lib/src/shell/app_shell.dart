@@ -259,9 +259,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_startupTasks());
   }
 
-  /// 启动序列：账本上下文 → 周期补跑 → 自动备份。
+  /// 启动序列：账本上下文 → 自动镜像同步 → 周期补跑 → 自动备份。
   Future<void> _startupTasks() async {
     await _loadShellState();
+    await _syncAutoMirror();
     await _runDueCycles();
     await _autoBackupTick();
     // 照片同步不阻塞首帧：状态/网络都在后台，结果只进通知器。
@@ -279,6 +280,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_syncAutoMirror());
       unawaited(_runDueCycles().then((_) => _autoBackupTick()));
       unawaited(PhotoSyncService.instance.onAppResume());
       // 自定义每日提醒只在每次同步时排下一次；回前台重排，避免只响一天。
@@ -304,6 +306,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (ok && mounted) await _loadShellState();
     } catch (_) {
       // 静默：失败原因留在备份页
+    }
+  }
+
+  /// 把 Rust 的自动记账真值同步成卡片显示镜像（ADR-0069）。
+  ///
+  /// 启动、回前台、子页返回（含备份恢复）都走这里；Rust 不可用时镜像保持原值
+  /// （通常是未知），卡片不会谎称「运行中」。镜像永不参与门控。
+  Future<void> _syncAutoMirror() async {
+    try {
+      final now = DateTime.now();
+      final settings = await autoSettings(
+        nowMs: now.millisecondsSinceEpoch,
+        utcOffsetMs: now.timeZoneOffset.inMilliseconds,
+      );
+      await PlatformChannel.setAutoEnabledMirror(settings.enabled ? 1 : 0);
+      if (!settings.enabled) await PlatformChannel.clearAutoPause();
+    } catch (_) {
+      // 静默：镜像保持原值/未知；Rust 门控不受影响。
     }
   }
 
@@ -368,6 +388,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _refreshAll() async {
     final previousBookId = _currentBookId;
     await _loadShellState();
+    await _syncAutoMirror();
     if (_currentBookId == previousBookId) {
       await _homeKey.currentState?.reload();
     }

@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：保活通知折叠态。比例参照小星记账的常驻卡片：卡片更矮、图标更小，
-     右侧只留一个加号。远程视图不用 DecoratedCustomViewStyle——MIUI 的装饰模板
-     会在自定义内容外再加一段图标行，卡片比相邻系统通知高出一截；因此图标、标题、
-     加号都画在同一个 36dp 单行里。左右内边距与图标尺寸按参考图换算：图标约 24dp，
-     文字起点保持与系统通知对齐。文字色用显式颜色资源，避免 RemoteViews 解析主题
-     属性时取到发灰的禁用色；sp 随系统字体缩放，start/end 与水平 LinearLayout
-     自动处理 RTL。MIUI 以 AT_MOST 测量自定义 RemoteViews，match_parent 会退化成
-     wrap 并被居中；宽度由 ServiceKeepAlive 对根布局强制设定（API 31+）。加号
-     32×32dp 可见块、圆角 8dp，本身即点击热区。 -->
+<!-- ADR-0066 / ADR-0069：保活通知折叠态。比例参照小星记账的常驻卡片：卡片更矮、
+     图标更小，右侧只留一个加号。远程视图不用 DecoratedCustomViewStyle——MIUI 的
+     装饰模板会在自定义内容外再加一段图标行，卡片比相邻系统通知高出一截；因此图标、
+     标题、加号都画在同一个 36dp 单行里。左右内边距与图标尺寸按参考图换算：图标
+     28dp、marginEnd 22dp（固定占位 2+28+22+8+32+22=114dp，标题起点与「+」位置
+     不变）；文字色用显式颜色资源，避免 RemoteViews 解析主题属性时取到发灰的禁用色；
+     sp 随系统字体缩放，start/end 与水平 LinearLayout 自动处理 RTL。MIUI 以 AT_MOST
+     测量自定义 RemoteViews，match_parent 会退化成 wrap 并被居中；宽度由
+     ServiceKeepAlive 对根布局强制设定（API 31+）。点击分区：左图标打开 App，中间
+     标题暂停/恢复（仅运行/暂停态），加号 32×32dp 快速记账；说明行与空白不点击。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
@@ -21,10 +22,12 @@
 
     <ImageView
         android:id="@+id/quick_notify_icon"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
-        android:layout_marginEnd="26dp"
-        android:scaleType="centerInside" />
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_marginEnd="22dp"
+        android:scaleType="centerInside"
+        android:clickable="true"
+        android:focusable="true" />
 
     <TextView
         android:id="@+id/quick_notify_title"
@@ -35,7 +38,9 @@
         android:maxLines="1"
         android:ellipsize="end"
         android:textSize="16sp"
-        android:textColor="@color/quick_notify_title" />
+        android:textColor="@color/quick_notify_title"
+        android:clickable="true"
+        android:focusable="true" />
 
     <ImageView
         android:id="@+id/quick_notify_add"

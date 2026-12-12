@@ -22,6 +22,10 @@ class AutoPageData {
     required this.accessibilityEnabled,
     this.notificationListenerEnabled = false,
     this.notificationListenerConnected = false,
+    required this.entryEnabled,
+    required this.paused,
+    required this.notificationPermissionGranted,
+    required this.keepaliveChannelEnabled,
   });
 
   /// 设置（含今日/本月/累计计数）。
@@ -50,6 +54,18 @@ class AutoPageData {
 
   /// 已授权的通知监听服务是否已实际连接（系统勾选 ≠ 已绑定）。
   final bool notificationListenerConnected;
+
+  /// 通知栏总开关（入口）是否开启；缺失按开。
+  final bool entryEnabled;
+
+  /// 自动记账是否已暂停（只挡新识别，不影响草稿确认与手工记账）。
+  final bool paused;
+
+  /// Android 13+ 通知权限是否已授予。
+  final bool notificationPermissionGranted;
+
+  /// 「自动记账」卡片渠道是否未被系统关闭。
+  final bool keepaliveChannelEnabled;
 }
 
 /// 自动记账设置页的数据源与写入接口。
@@ -100,6 +116,27 @@ abstract class AutoBookkeepingGateway {
   /// 打开系统「通知使用权限」列表（测试桩默认 false）。
   Future<bool> openNotificationListenerSettings() async => false;
 
+  /// 写通知栏总开关（入口）；轻量路径，不触发整页重载。
+  Future<void> setEntryEnabled(bool enabled);
+
+  /// 暂停/恢复自动记账。
+  Future<void> setPaused(bool paused);
+
+  /// 清除暂停（自动开关从关到开、恢复后）。
+  Future<void> clearPause();
+
+  /// 同步卡片显示镜像（-1 未知 / 0 关 / 1 开）。
+  Future<void> setAutoEnabledMirror(int value);
+
+  /// 首次使用申请通知权限（`notif_asked` 防重复弹）；返回是否已授予。
+  Future<bool> requestNotificationPermissionOnce() async => false;
+
+  /// 跳系统本应用通知设置。
+  Future<bool> openNotificationSettings() async => false;
+
+  /// Android 13+ 请求添加磁贴。
+  Future<bool> requestAddTile() async => false;
+
   /// 让无障碍服务弹出预览面板；返回是否真的展示。
   Future<bool> previewPanel();
 }
@@ -144,6 +181,11 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
       PlatformChannel.isNotificationListenerEnabled(),
       PlatformChannel.isNotificationListenerConnected(),
     ]);
+    // 单一事实源在 Rust：这里只把真实开关同步成卡片显示镜像，并清掉「自动关但
+    // 暂停仍 true」的残留。平台不可用时镜像保持未知，卡片不会谎称运行中。
+    await PlatformChannel.setAutoEnabledMirror(settings.enabled ? 1 : 0);
+    if (!settings.enabled) await PlatformChannel.clearAutoPause();
+    final native = await PlatformChannel.autoNativeState();
     return AutoPageData(
       settings: settings,
       apps: apps,
@@ -154,6 +196,11 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
       accessibilityEnabled: auth[0],
       notificationListenerEnabled: auth[1],
       notificationListenerConnected: auth[2],
+      entryEnabled: native?.entryEnabled ?? true,
+      paused: native?.paused ?? false,
+      notificationPermissionGranted:
+          native?.notificationPermissionGranted ?? true,
+      keepaliveChannelEnabled: native?.keepaliveChannelEnabled ?? true,
     );
   }
 
@@ -226,6 +273,37 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
   @override
   Future<bool> openNotificationListenerSettings() =>
       PlatformChannel.openNotificationListenerSettings();
+
+  @override
+  Future<void> setEntryEnabled(bool enabled) async {
+    await PlatformChannel.setAutoEntryEnabled(enabled);
+  }
+
+  @override
+  Future<void> setPaused(bool paused) async {
+    await PlatformChannel.setAutoPaused(paused);
+  }
+
+  @override
+  Future<void> clearPause() async {
+    await PlatformChannel.clearAutoPause();
+  }
+
+  @override
+  Future<void> setAutoEnabledMirror(int value) async {
+    await PlatformChannel.setAutoEnabledMirror(value);
+  }
+
+  @override
+  Future<bool> requestNotificationPermissionOnce() =>
+      PlatformChannel.requestNotificationPermissionOnce();
+
+  @override
+  Future<bool> openNotificationSettings() =>
+      PlatformChannel.openNotificationSettings();
+
+  @override
+  Future<bool> requestAddTile() => PlatformChannel.requestAddTile();
 
   @override
   Future<bool> previewPanel() async {

@@ -20,7 +20,7 @@ public class RstarAccessibilityService extends AccessibilityService {
     }
 
     /** 当前服务实例（应用进程内唯一；供「预览悬浮窗」静态入口使用）。 */
-    private static volatile RstarAccessibilityService sInstance;
+    static volatile RstarAccessibilityService sInstance;
 
     /** 服务是否已实际连接（仅「系统里已启用」不够，需等系统绑定后才算运行中）。 */
     public static boolean isRunning() {

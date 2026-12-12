@@ -1831,6 +1831,57 @@ abstract class RstarStrings {
   /// 应用内总开关副标题。
   String get autoMasterSwitchSubtitle;
 
+  /// 通知栏总开关（入口）标题。
+  String get autoEntryTitle;
+
+  /// 通知栏总开关副标题：关闭后卡片与快速入口一起消失，自动记账不受影响。
+  String get autoEntrySubtitle;
+
+  /// 自动记账开关标题（第二个开关）。
+  String get autoSwitchTitle;
+
+  /// 自动记账开关副标题。
+  String get autoSwitchSubtitle;
+
+  /// 自动记账状态行标题。
+  String get autoStatusTitle;
+
+  /// 自动记账状态：运行中。
+  String get autoStatusRunning;
+
+  /// 自动记账状态：已暂停。
+  String get autoStatusPaused;
+
+  /// 自动记账状态：已关闭。
+  String get autoStatusOff;
+
+  /// 按钮：暂停自动记账。
+  String get autoStatusPause;
+
+  /// 按钮：恢复自动记账。
+  String get autoStatusResume;
+
+  /// 状态行说明：暂停只挡新识别，已有草稿仍可确认。
+  String get autoStatusHint;
+
+  /// 没有通知权限的警告。
+  String get autoPermissionWarning;
+
+  /// 卡片渠道被关闭的警告。
+  String get autoChannelWarning;
+
+  /// 警告按钮：去系统设置开启。
+  String get autoWarningOpen;
+
+  /// 关闭通知栏总开关后的页面提示（提到磁贴可重新开启）。
+  String get autoEntryOffToast;
+
+  /// 入口为开但无障碍未连接时的提示。
+  String get autoEntryNeedService;
+
+  /// SnackBar 动作：添加「通知栏记账」磁贴。
+  String get autoAddTile;
+
   /// 系统无障碍授权状态标题（独立于应用内总开关）。
   String get autoServiceStateTitle;
 
@@ -4606,6 +4657,40 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoMasterSwitchSubtitle => '关闭后不再识别和记录支付';
   @override
+  String get autoEntryTitle => '通知栏总开关';
+  @override
+  String get autoEntrySubtitle => '关闭后通知栏卡片和快速记账入口一起消失；自动记账不受影响';
+  @override
+  String get autoSwitchTitle => '自动记账';
+  @override
+  String get autoSwitchSubtitle => '关闭后不再识别和记录支付';
+  @override
+  String get autoStatusTitle => '自动记账状态';
+  @override
+  String get autoStatusRunning => '运行中';
+  @override
+  String get autoStatusPaused => '已暂停';
+  @override
+  String get autoStatusOff => '已关闭';
+  @override
+  String get autoStatusPause => '暂停';
+  @override
+  String get autoStatusResume => '恢复';
+  @override
+  String get autoStatusHint => '暂停只停止新的自动识别；已有草稿仍可确认，确认后仍记为自动记账';
+  @override
+  String get autoPermissionWarning => '没有通知权限，通知栏卡片和记账后通知都不会出现';
+  @override
+  String get autoChannelWarning => '「自动记账运行中」通知渠道已被关闭，卡片不会出现';
+  @override
+  String get autoWarningOpen => '去开启';
+  @override
+  String get autoEntryOffToast => '通知栏卡片已关闭。可在系统快捷设置里添加「通知栏记账」磁贴，随时重新开启。';
+  @override
+  String get autoEntryNeedService => '开启无障碍服务后卡片才会出现';
+  @override
+  String get autoAddTile => '添加磁贴';
+  @override
   String get autoServiceStateTitle => '系统无障碍服务';
   @override
   String get autoServiceWaiting => '已授权，等待系统连接服务（返回桌面再进入应用通常即可）';
@@ -7255,6 +7340,47 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoMasterSwitchSubtitle =>
       'When off, payments are no longer detected or recorded';
+  @override
+  String get autoEntryTitle => 'Notification card';
+  @override
+  String get autoEntrySubtitle =>
+      'Turns off the notification card and quick-entry button. Auto bookkeeping is unaffected.';
+  @override
+  String get autoSwitchTitle => 'Auto bookkeeping';
+  @override
+  String get autoSwitchSubtitle =>
+      'When off, payments are no longer detected or recorded';
+  @override
+  String get autoStatusTitle => 'Auto bookkeeping status';
+  @override
+  String get autoStatusRunning => 'Running';
+  @override
+  String get autoStatusPaused => 'Paused';
+  @override
+  String get autoStatusOff => 'Off';
+  @override
+  String get autoStatusPause => 'Pause';
+  @override
+  String get autoStatusResume => 'Resume';
+  @override
+  String get autoStatusHint =>
+      'Pause only stops new detections. Existing drafts can still be confirmed and are saved as auto entries.';
+  @override
+  String get autoPermissionWarning =>
+      'Notification permission is off, so the card and save notifications cannot appear';
+  @override
+  String get autoChannelWarning =>
+      'The auto bookkeeping notification channel is off, so the card cannot appear';
+  @override
+  String get autoWarningOpen => 'Open settings';
+  @override
+  String get autoEntryOffToast =>
+      'Notification card turned off. Add the Notification card tile in Quick Settings to turn it back on anytime.';
+  @override
+  String get autoEntryNeedService =>
+      'The card appears after the accessibility service is enabled';
+  @override
+  String get autoAddTile => 'Add tile';
   @override
   String get autoServiceStateTitle => 'System accessibility service';
   @override

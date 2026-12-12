@@ -34,21 +34,29 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.accessibilityEnabled,
     required this.notificationListenerEnabled,
     required this.notificationListenerConnected,
+    required this.entryEnabled,
+    required this.paused,
+    required this.notificationPermissionGranted,
+    required this.keepaliveChannelEnabled,
     required this.enabled,
     required this.draftMode,
     required this.notify,
     required this.nonRmbBook,
     required this.busy,
     this.error,
+    required this.onToggleEntry,
     required this.onToggleEnabled,
+    required this.onTogglePaused,
     required this.onToggleDraftMode,
     required this.onToggleNotify,
     required this.onToggleApp,
     required this.onOpenAccessibility,
+    required this.onOpenNotificationSettings,
     required this.onOpenDiagnostics,
     required this.onOpenNotificationListener,
     required this.onRefresh,
     required this.onPreview,
+    required this.onAddTile,
     required this.onPickBook,
     required this.onPickAccount,
     required this.onConfirmDraft,
@@ -56,8 +64,11 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onOpenSaved,
   });
 
-  /// 应用内总开关的测试/无障碍定位 key。
-  static const Key masterSwitchKey = Key('auto_master_switch');
+  /// 通知栏总开关（入口）的测试/无障碍定位 key。
+  static const Key entrySwitchKey = Key('auto_entry_switch');
+
+  /// 自动记账开关的测试/无障碍定位 key。
+  static const Key autoSwitchKey = Key('auto_auto_switch');
 
   /// 设置与计数。
   final AutoSettingsDto settings;
@@ -86,7 +97,19 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 已授权的通知监听服务是否已实际连接。
   final bool notificationListenerConnected;
 
-  /// 应用内总开关的当前显示值（含写入中的临时值）。
+  /// 通知栏总开关（入口）当前值。
+  final bool entryEnabled;
+
+  /// 自动记账是否已暂停（只挡新识别）。
+  final bool paused;
+
+  /// Android 13+ 通知权限是否已授予。
+  final bool notificationPermissionGranted;
+
+  /// 卡片渠道是否未被系统关闭。
+  final bool keepaliveChannelEnabled;
+
+  /// 自动记账开关的当前显示值（含写入中的临时值）。
   final bool enabled;
 
   /// 先存草稿的当前显示值。
@@ -104,8 +127,20 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 行内错误提示（写失败、预览失败等）。
   final String? error;
 
-  /// 总开关变更。
+  /// 通知栏总开关变更。
+  final ValueChanged<bool> onToggleEntry;
+
+  /// 自动记账开关变更。
   final ValueChanged<bool> onToggleEnabled;
+
+  /// 暂停/恢复自动记账。
+  final ValueChanged<bool> onTogglePaused;
+
+  /// 去系统设置开启通知权限/渠道。
+  final VoidCallback onOpenNotificationSettings;
+
+  /// 请求添加快捷设置磁贴。
+  final VoidCallback onAddTile;
 
   /// 草稿模式变更。
   final ValueChanged<bool> onToggleDraftMode;
@@ -175,13 +210,20 @@ class AutoBookkeepingView extends StatelessWidget {
           _nonRmbCard(context, s),
           const SizedBox(height: Tokens.s12),
         ],
-        _statusCard(context, s),
+        _switchesCard(context, s),
+        if (!notificationPermissionGranted ||
+            !keepaliveChannelEnabled) ...<Widget>[
+          const SizedBox(height: Tokens.s12),
+          _notificationWarningCard(context, s),
+        ],
+        const SizedBox(height: Tokens.s12),
+        _autoStatusCard(context, s),
+        SectionHeader(s.autoServiceStateTitle),
+        _accessibilityCard(context, s),
+        SectionHeader(s.autoNotifListenerTitle),
+        _notificationListenerCard(context, s),
         const SizedBox(height: Tokens.s12),
         _diagnosticsCard(context, s),
-        if (!accessibilityEnabled) ...<Widget>[
-          const SizedBox(height: Tokens.s12),
-          _serviceHintCard(context, s),
-        ],
         SectionHeader(s.autoStatsTitle),
         _statsCard(context, s),
         SectionHeader(s.autoTargetTitle),
@@ -249,22 +291,20 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  /// 状态卡：应用内总开关与系统无障碍授权两个独立事实。
-  Widget _statusCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  /// 两个开关：通知栏总开关（入口）与自动记账，两个事实独立。
+  Widget _switchesCard(BuildContext context, RstarStrings s) {
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[
           GroupedListTile(
-            icon: Icons.power_settings_new,
-            title: s.autoMasterSwitchTitle,
-            subtitle: s.autoMasterSwitchSubtitle,
+            icon: Icons.notifications_active_outlined,
+            title: s.autoEntryTitle,
+            subtitle: s.autoEntrySubtitle,
             trailing: Switch(
-              key: masterSwitchKey,
-              value: enabled,
-              onChanged: busy ? null : onToggleEnabled,
+              key: entrySwitchKey,
+              value: entryEnabled,
+              onChanged: busy ? null : onToggleEntry,
             ),
           ),
           Divider(
@@ -272,6 +312,113 @@ class AutoBookkeepingView extends StatelessWidget {
             thickness: Tokens.borderWidth,
             color: Tokens.hairlineOf(context),
           ),
+          GroupedListTile(
+            icon: Icons.power_settings_new,
+            title: s.autoSwitchTitle,
+            subtitle: s.autoSwitchSubtitle,
+            trailing: Switch(
+              key: autoSwitchKey,
+              value: enabled,
+              onChanged: busy ? null : onToggleEnabled,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 权限/渠道警告：开关开着却看不到卡片时，把用户引到系统设置。
+  Widget _notificationWarningCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return AppCard(
+      padding: const EdgeInsets.all(Tokens.s12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.error_outline, size: Tokens.iconMd, color: scheme.error),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (!notificationPermissionGranted)
+                  Text(
+                    s.autoPermissionWarning,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                if (!notificationPermissionGranted && !keepaliveChannelEnabled)
+                  const SizedBox(height: Tokens.s4),
+                if (!keepaliveChannelEnabled)
+                  Text(
+                    s.autoChannelWarning,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: busy ? null : onOpenNotificationSettings,
+                    child: Text(s.autoWarningOpen),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 自动记账状态行：运行中 / 已暂停 / 已关闭 + 暂停/恢复。
+  ///
+  /// 自动关时不提供暂停点击，避免出现「自动关但仍可暂停」的未定义状态；
+  /// 状态行与卡片共用同一个 paused，卡片不可见时这里仍是恢复入口。
+  Widget _autoStatusCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusText = !enabled
+        ? s.autoStatusOff
+        : (paused ? s.autoStatusPaused : s.autoStatusRunning);
+    final statusColor = !enabled
+        ? scheme.onSurfaceVariant
+        : (paused ? scheme.tertiary : scheme.primary);
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+      child: GroupedListTile(
+        icon: Icons.play_circle_outline,
+        title: s.autoStatusTitle,
+        subtitle: s.autoStatusHint,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              statusText,
+              style: theme.textTheme.bodyMedium?.copyWith(color: statusColor),
+            ),
+            if (enabled)
+              TextButton(
+                onPressed: busy ? null : () => onTogglePaused(!paused),
+                child: Text(paused ? s.autoStatusResume : s.autoStatusPause),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 系统无障碍授权分组（只读事实；只能跳系统设置）。
+  Widget _accessibilityCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+      child: Column(
+        children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(
               Tokens.s16,
@@ -290,26 +437,13 @@ class AutoBookkeepingView extends StatelessWidget {
                 ),
                 const SizedBox(width: Tokens.s12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        s.autoServiceStateTitle,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: Tokens.s4),
-                      Text(
-                        accessibilityEnabled
-                            ? s.autoServiceOn
-                            : s.autoServiceOff,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: accessibilityEnabled
-                              ? scheme.primary
-                              : scheme.error,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    accessibilityEnabled ? s.autoServiceOn : s.autoServiceOff,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: accessibilityEnabled
+                          ? scheme.primary
+                          : scheme.error,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -320,75 +454,29 @@ class AutoBookkeepingView extends StatelessWidget {
               ],
             ),
           ),
-          Divider(
-            height: Tokens.borderWidth,
-            thickness: Tokens.borderWidth,
-            color: Tokens.hairlineOf(context),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s12,
-              Tokens.s8,
-              Tokens.s12,
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  Icons.notifications_active_outlined,
-                  size: Tokens.iconLg,
-                  color: notificationListenerConnected
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: Tokens.s12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        s.autoNotifListenerTitle,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: Tokens.s4),
-                      Text(
-                        notificationListenerConnected
-                            ? s.autoNotifListenerOn
-                            : notificationListenerEnabled
-                            ? s.autoNotifListenerPending
-                            : s.autoNotifListenerOff,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: notificationListenerConnected
-                              ? scheme.primary
-                              : notificationListenerEnabled
-                              ? scheme.onSurfaceVariant
-                              : scheme.error,
-                        ),
-                      ),
-                    ],
+          if (!accessibilityEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s8,
+                Tokens.s8,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(s.autoServiceHint, style: theme.textTheme.bodySmall),
+                  const SizedBox(height: Tokens.s8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonal(
+                      onPressed: busy ? null : onOpenAccessibility,
+                      child: Text(s.autoGoEnable),
+                    ),
                   ),
-                ),
-                if (!notificationListenerEnabled)
-                  TextButton(
-                    onPressed: busy ? null : onOpenNotificationListener,
-                    child: Text(s.autoNotifGoEnable),
-                  )
-                else if (!notificationListenerConnected)
-                  IconButton(
-                    onPressed: busy ? null : onRefresh,
-                    tooltip: s.refresh,
-                    icon: const Icon(Icons.refresh),
-                  )
-                else
-                  Icon(
-                    Icons.check_circle,
-                    size: Tokens.iconMd,
-                    color: scheme.primary,
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
           if (accessibilityEnabled)
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -414,7 +502,69 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  /// 诊断入口：状态卡之后、说明卡之前，点开后看系统状态与按应用结果。
+  /// 通知监听兜底分组（系统授权只读事实）。
+  Widget _notificationListenerCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s12,
+          Tokens.s8,
+          Tokens.s12,
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              Icons.notifications_active_outlined,
+              size: Tokens.iconLg,
+              color: notificationListenerConnected
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: Tokens.s12),
+            Expanded(
+              child: Text(
+                notificationListenerConnected
+                    ? s.autoNotifListenerOn
+                    : notificationListenerEnabled
+                    ? s.autoNotifListenerPending
+                    : s.autoNotifListenerOff,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: notificationListenerConnected
+                      ? scheme.primary
+                      : notificationListenerEnabled
+                      ? scheme.onSurfaceVariant
+                      : scheme.error,
+                ),
+              ),
+            ),
+            if (!notificationListenerEnabled)
+              TextButton(
+                onPressed: busy ? null : onOpenNotificationListener,
+                child: Text(s.autoNotifGoEnable),
+              )
+            else if (!notificationListenerConnected)
+              IconButton(
+                onPressed: busy ? null : onRefresh,
+                tooltip: s.refresh,
+                icon: const Icon(Icons.refresh),
+              )
+            else
+              Icon(
+                Icons.check_circle,
+                size: Tokens.iconMd,
+                color: scheme.primary,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 诊断入口：系统授权与通知监听分组之后，点开后看系统状态与按应用结果。
   Widget _diagnosticsCard(BuildContext context, RstarStrings s) {
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
@@ -424,35 +574,6 @@ class AutoBookkeepingView extends StatelessWidget {
         subtitle: s.autoDiagEntryHint,
         showChevron: true,
         onTap: busy ? null : onOpenDiagnostics,
-      ),
-    );
-  }
-
-  /// 未开启无障碍时的说明卡（用户手动去系统设置开启）。
-  Widget _serviceHintCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    return AppCard(
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(s.autoServiceHint, style: theme.textTheme.bodyMedium),
-          const SizedBox(height: Tokens.s12),
-          Wrap(
-            spacing: Tokens.s12,
-            runSpacing: Tokens.s8,
-            children: <Widget>[
-              FilledButton.tonal(
-                onPressed: busy ? null : onOpenAccessibility,
-                child: Text(s.autoGoEnable),
-              ),
-              TextButton(
-                onPressed: busy ? null : onRefresh,
-                child: Text(s.refresh),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

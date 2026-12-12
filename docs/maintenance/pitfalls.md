@@ -38,6 +38,22 @@ flutter build apk --release
 `cargo run -p xtask -- dist` 是**旧 egui 版**的流水线（产物 `dist/rstar-rs.apk`），
 与 Flutter 发布无关，不要拿它当发布依据。
 
+### 通知自定义 RemoteViews（MIUI AT_MOST）
+
+- MIUI 用 `AT_MOST` 测量自定义 RemoteViews，`match_parent` / `layout_weight`
+  撑不满，整块内容会被居中、右侧留白。`ServiceKeepAlive.quickViews()` 在
+  API 31+ 用 `setViewLayoutWidth(id, widthDp, TypedValue.COMPLEX_UNIT_DIP)`
+  显式设置根布局宽度（屏宽 − 32dp）；**第三个参数是单位，不是 MeasureSpec**，
+  传错会导致通知被系统拒绝并杀进程。
+- 该 API 只在 API 31+ 存在，低版本不要调用；布局头注释与 ADR-0066 决策第 7 条
+  必须与实现同步（ADR-0069 后为图标 28dp、`marginEnd` 22dp）。
+- AOSP SystemUI 会把自定义内容再放进标准通知的内容列（左侧约 48dp），只减卡片
+  左右各 16dp 仍会把右侧「+」裁掉；`ServiceKeepAlive` 在非 MIUI 上额外减 48dp。
+  MIUI/HyperOS 不保留该列，按整卡宽度设置。换 ROM 后要重新截图核对三个热区。
+- 通知的 `android.title` 取的是 `setContentTitle`，不是 RemoteViews 里的
+  TextView。改卡片文案时两处必须同步，否则 `dumpsys notification` 与 TalkBack
+  读到的还是旧标题。
+
 ## 3. 改过 `crates/rstar-bridge/**` 之后（最高频事故）
 
 Rust 侧改动必须同时刷新三样东西，否则 APK 里是旧符号，启动即崩：

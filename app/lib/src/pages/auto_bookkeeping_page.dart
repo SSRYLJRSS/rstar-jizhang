@@ -48,13 +48,16 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
   String? _actionError;
 
   // 开关写回期间先反映用户的点击，失败时回退到真实值。
+  bool? _entryOverride;
   bool? _enabledOverride;
+  bool? _pausedOverride;
   bool? _draftModeOverride;
   bool? _notifyOverride;
   final Map<String, bool> _appOverrides = <String, bool>{};
   bool? _accessibilityOverride;
   bool? _notificationListenerOverride;
   bool? _notificationConnectedOverride;
+  bool? _notificationPermissionOverride;
 
   @override
   void initState() {
@@ -71,8 +74,8 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 从系统无障碍/通知使用权设置返回时重读真实授权状态（应用内总开关不受影响）。
-    if (state == AppLifecycleState.resumed) _refreshSystemAuth();
+    // 从系统无障碍/通知使用权/通知设置返回时重读真实状态（开关保存值不受影响）。
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
   }
 
   Future<void> _load({bool clearOverrides = false}) async {
@@ -87,6 +90,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         _notificationConnectedOverride = null;
         if (clearOverrides) _clearOverrides();
       });
+      unawaited(_requestNotificationPermissionOnce(data));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -96,14 +100,25 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     }
   }
 
+  /// 首次进入/权限未授予时申请一次；`notif_asked` 在原生侧持久化，避免反复弹。
+  Future<void> _requestNotificationPermissionOnce(AutoPageData data) async {
+    if (data.notificationPermissionGranted) return;
+    final granted = await _gateway.requestNotificationPermissionOnce();
+    if (!mounted) return;
+    if (granted) setState(() => _notificationPermissionOverride = true);
+  }
+
   void _clearOverrides() {
+    _entryOverride = null;
     _enabledOverride = null;
+    _pausedOverride = null;
     _draftModeOverride = null;
     _notifyOverride = null;
     _appOverrides.clear();
     _accessibilityOverride = null;
     _notificationListenerOverride = null;
     _notificationConnectedOverride = null;
+    _notificationPermissionOverride = null;
   }
 
   Future<void> _refreshSystemAuth() async {
@@ -163,24 +178,97 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     }
   }
 
+  /// 通知栏总开关：轻量写路径，native 写成功即成功，不因整页刷新失败而回退。
+  Future<void> _toggleEntry(bool value) async {
+    if (_busy) return;
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _actionError = null;
+      _entryOverride = value;
+    });
+    try {
+      await _gateway.setEntryEnabled(value);
+      if (!mounted) return;
+      if (value) {
+        final running = await _gateway.isAccessibilityRunning();
+        if (!mounted) return;
+        if (!running) _toast(s.autoEntryNeedService);
+      } else {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(s.autoEntryOffToast),
+              action: SnackBarAction(label: s.autoAddTile, onPressed: _addTile),
+            ),
+          );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _entryOverride = null;
+        _actionError = s.autoSaveFailed;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 暂停/恢复：只挡新识别；写失败回退显示。
+  Future<void> _togglePaused(bool paused) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _actionError = null;
+      _pausedOverride = paused;
+    });
+    try {
+      await _gateway.setPaused(paused);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pausedOverride = null;
+        _actionError = stringsOf(context).autoActionFailed;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openNotificationSettings() async {
+    final s = stringsOf(context);
+    final opened = await _gateway.openNotificationSettings();
+    if (!mounted) return;
+    if (!opened) setState(() => _actionError = s.autoActionFailed);
+  }
+
+  /// Android 13+「添加磁贴」；低版本/失败不打断当前操作。
+  void _addTile() {
+    unawaited(_gateway.requestAddTile());
+  }
+
   Future<void> _toggleEnabled(bool value) async {
     final data = _data;
     if (data == null || _busy) return;
     final settings = data.settings;
     setState(() => _enabledOverride = value);
-    final saved = await _write(
-      action: () => _gateway.saveSettings(
-        enabled: value,
-        notify: settings.notify,
-        bookId: settings.bookId.toInt(),
-        defaultAccountId: settings.defaultAccountId.toInt(),
-        disabledApps: settings.disabledApps,
-        draftMode: settings.draftMode,
-      ),
+    await _write(
+      action: () async {
+        await _gateway.saveSettings(
+          enabled: value,
+          notify: settings.notify,
+          bookId: settings.bookId.toInt(),
+          defaultAccountId: settings.defaultAccountId.toInt(),
+          disabledApps: settings.disabledApps,
+          draftMode: settings.draftMode,
+        );
+        // 真值在 Rust；这里同步卡片显示镜像，并清掉暂停（关→开与开→关都清）。
+        await _gateway.setAutoEnabledMirror(value ? 1 : 0);
+        await _gateway.clearPause();
+      },
       revert: () => _enabledOverride = null,
     );
-    // 开启后顺带申请通知权限（Android 13+）：拒绝只影响通知，不影响入库
-    if (saved && value) unawaited(_gateway.ensureNotificationPermission());
   }
 
   Future<void> _toggleDraftMode(bool value) async {
@@ -440,21 +528,31 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         notificationListenerConnected:
             _notificationConnectedOverride ??
             data.notificationListenerConnected,
+        entryEnabled: _entryOverride ?? data.entryEnabled,
+        paused: _pausedOverride ?? data.paused,
+        notificationPermissionGranted:
+            _notificationPermissionOverride ??
+            data.notificationPermissionGranted,
+        keepaliveChannelEnabled: data.keepaliveChannelEnabled,
         enabled: _enabledOverride ?? settings.enabled,
         draftMode: _draftModeOverride ?? settings.draftMode,
         notify: _notifyOverride ?? settings.notify,
         nonRmbBook: _isNonRmbBook(data, settings.bookId.toInt()),
         busy: _busy,
         error: _actionError ?? _loadError,
+        onToggleEntry: _toggleEntry,
         onToggleEnabled: _toggleEnabled,
+        onTogglePaused: _togglePaused,
         onToggleDraftMode: _toggleDraftMode,
         onToggleNotify: _toggleNotify,
         onToggleApp: _toggleApp,
         onOpenAccessibility: _openAccessibility,
+        onOpenNotificationSettings: _openNotificationSettings,
         onOpenDiagnostics: _openDiagnostics,
         onOpenNotificationListener: _openNotificationListener,
         onRefresh: _refresh,
         onPreview: _preview,
+        onAddTile: _addTile,
         onPickBook: _pickBook,
         onPickAccount: _pickAccount,
         onConfirmDraft: _confirmDraft,

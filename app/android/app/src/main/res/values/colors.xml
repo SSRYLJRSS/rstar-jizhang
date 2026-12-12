@@ -6,5 +6,6 @@
     <color name="quick_add_bg">#FFE8EAED</color>
     <color name="quick_add_plus">#FF5F6368</color>
     <color name="quick_notify_title">#FF1F1F1F</color>
+    <color name="quick_notify_title_paused">#FFB26A00</color>
     <color name="quick_notify_desc">#FF5F6368</color>
 </resources>

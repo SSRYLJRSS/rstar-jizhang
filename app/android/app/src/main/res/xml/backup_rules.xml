@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0069：入口/暂停/镜像属于设备本地通知状态，不让系统自动备份带走。
+     API 30 及以下走 fullBackupContent；API 31+ 的文件见 data_extraction_rules.xml。 -->
+<full-backup-content>
+    <exclude
+        domain="sharedpref"
+        path="auto_prefs.xml" />
+</full-backup-content>

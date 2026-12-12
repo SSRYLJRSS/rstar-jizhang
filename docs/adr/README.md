@@ -66,6 +66,7 @@
 | [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准 |
 | [0067](ADR-0067-xxjz-sheet-import.md) | 小星记账六表导入：`from_src=6`、只新建账本、batch+book 撤销、UTC+8、照片前缀 | 已批准 |
 | [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1–4 已实施，真机/真账号验收待授权） |
+| [0069](ADR-0069-notification-entry-split.md) | 通知栏总开关与自动记账拆分：关入口卡片消失、五态卡片、持久暂停、磁贴、28dp 图标、`auto_prefs` 排除系统备份 | 已批准 |
 
 ## 新增 ADR 的最小格式
 

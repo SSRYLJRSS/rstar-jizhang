@@ -53,6 +53,11 @@ final class QuickEntry {
         if (ctx == null) {
             return;
         }
+        if (!AutoPrefs.entryEnabled(ctx)) {
+            // 防御：入口关闭时「+」本不应存在；旧 PendingIntent 迟到也不再拉面板。
+            DiagLog.line(ctx, "quick entry skipped: entry off");
+            return;
+        }
         KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
         if (km != null && km.isKeyguardLocked()) {
             DiagLog.line(ctx, "quick entry skipped: keyguard locked");

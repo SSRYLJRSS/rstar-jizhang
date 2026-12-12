@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0069：云备份与设备迁移都排除 auto_prefs，避免新设备继承旧机的暂停/入口状态。
+      Rust 账务配置（configs.auto_bookkeeping）仍随 .rstar 备份，由镜像同步反映。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="sharedpref"
+            path="auto_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude
+            domain="sharedpref"
+            path="auto_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

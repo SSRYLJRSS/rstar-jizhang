@@ -4,5 +4,6 @@
     <color name="quick_add_bg">#FF3C4043</color>
     <color name="quick_add_plus">#FFE8EAED</color>
     <color name="quick_notify_title">#FFE8EAED</color>
+    <color name="quick_notify_title_paused">#FFFFB74D</color>
     <color name="quick_notify_desc">#FF9AA0A6</color>
 </resources>

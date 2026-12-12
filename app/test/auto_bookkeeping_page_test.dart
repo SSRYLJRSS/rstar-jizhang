@@ -42,6 +42,10 @@ AutoPageData _data({
   bool accessibility = false,
   bool notifEnabled = false,
   bool notifConnected = false,
+  bool entryEnabled = true,
+  bool paused = false,
+  bool permission = true,
+  bool channel = true,
   int defaultAccountId = 0,
   int today = 13,
   int month = 27,
@@ -79,6 +83,10 @@ AutoPageData _data({
   accessibilityEnabled: accessibility,
   notificationListenerEnabled: notifEnabled,
   notificationListenerConnected: notifConnected,
+  entryEnabled: entryEnabled,
+  paused: paused,
+  notificationPermissionGranted: permission,
+  keepaliveChannelEnabled: channel,
 );
 
 AutoDraftDto _draft({
@@ -111,6 +119,13 @@ class _FakeGateway implements AutoBookkeepingGateway {
   int saveCalls = 0;
   bool previewShown = true;
   int openListenerCalls = 0;
+  int entryCalls = 0;
+  int pausedCalls = 0;
+  int clearPauseCalls = 0;
+  int requestNotificationCalls = 0;
+  int openNotificationSettingsCalls = 0;
+  int requestTileCalls = 0;
+  int? mirrorValue;
 
   @override
   Future<bool> isNotificationListenerEnabled() async =>
@@ -163,6 +178,10 @@ class _FakeGateway implements AutoBookkeepingGateway {
       accessibilityEnabled: data.accessibilityEnabled,
       notificationListenerEnabled: data.notificationListenerEnabled,
       notificationListenerConnected: data.notificationListenerConnected,
+      entryEnabled: data.entryEnabled,
+      paused: data.paused,
+      notificationPermissionGranted: data.notificationPermissionGranted,
+      keepaliveChannelEnabled: data.keepaliveChannelEnabled,
     );
   }
 
@@ -189,6 +208,10 @@ class _FakeGateway implements AutoBookkeepingGateway {
       accessibilityEnabled: data.accessibilityEnabled,
       notificationListenerEnabled: data.notificationListenerEnabled,
       notificationListenerConnected: data.notificationListenerConnected,
+      entryEnabled: data.entryEnabled,
+      paused: data.paused,
+      notificationPermissionGranted: data.notificationPermissionGranted,
+      keepaliveChannelEnabled: data.keepaliveChannelEnabled,
     );
   }
 
@@ -207,6 +230,10 @@ class _FakeGateway implements AutoBookkeepingGateway {
       accessibilityEnabled: data.accessibilityEnabled,
       notificationListenerEnabled: data.notificationListenerEnabled,
       notificationListenerConnected: data.notificationListenerConnected,
+      entryEnabled: data.entryEnabled,
+      paused: data.paused,
+      notificationPermissionGranted: data.notificationPermissionGranted,
+      keepaliveChannelEnabled: data.keepaliveChannelEnabled,
     );
   }
 
@@ -234,6 +261,64 @@ class _FakeGateway implements AutoBookkeepingGateway {
   }
 
   int notifyPermissionCalls = 0;
+
+  AutoPageData _with({bool? entryEnabled, bool? paused}) => AutoPageData(
+    settings: data.settings,
+    apps: data.apps,
+    saved: data.saved,
+    drafts: data.drafts,
+    books: data.books,
+    accounts: data.accounts,
+    accessibilityEnabled: data.accessibilityEnabled,
+    notificationListenerEnabled: data.notificationListenerEnabled,
+    notificationListenerConnected: data.notificationListenerConnected,
+    entryEnabled: entryEnabled ?? data.entryEnabled,
+    paused: paused ?? data.paused,
+    notificationPermissionGranted: data.notificationPermissionGranted,
+    keepaliveChannelEnabled: data.keepaliveChannelEnabled,
+  );
+
+  @override
+  Future<void> setEntryEnabled(bool enabled) async {
+    entryCalls++;
+    if (failSave) throw StateError('save failed');
+    data = _with(entryEnabled: enabled);
+  }
+
+  @override
+  Future<void> setPaused(bool paused) async {
+    pausedCalls++;
+    data = _with(paused: paused);
+  }
+
+  @override
+  Future<void> clearPause() async {
+    clearPauseCalls++;
+    data = _with(paused: false);
+  }
+
+  @override
+  Future<void> setAutoEnabledMirror(int value) async {
+    mirrorValue = value;
+  }
+
+  @override
+  Future<bool> requestNotificationPermissionOnce() async {
+    requestNotificationCalls++;
+    return data.notificationPermissionGranted;
+  }
+
+  @override
+  Future<bool> openNotificationSettings() async {
+    openNotificationSettingsCalls++;
+    return true;
+  }
+
+  @override
+  Future<bool> requestAddTile() async {
+    requestTileCalls++;
+    return true;
+  }
 
   @override
   Future<bool> previewPanel() async => previewShown;
@@ -309,7 +394,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final master = tester.widget<Switch>(
-      find.byKey(AutoBookkeepingView.masterSwitchKey),
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
     );
     expect(master.value, isTrue);
     expect(find.text('系统无障碍服务'), findsOneWidget);
@@ -342,34 +427,38 @@ void main() {
     expect(find.text('去授权'), findsNothing);
   });
 
-  // 回归（RP-35）：API 33+ 的通知权限在开启自动记账时申请；
-  // 用户拒绝也只影响通知，开关保持开启。
-  testWidgets('开启总开关时申请通知权限，拒绝不阻断', (tester) async {
+  // ADR-0069：通知权限不再只在打开自动记账时申请；页面加载发现未授予就申请一次。
+  testWidgets('首次加载权限未授予时申请通知权限，拒绝不阻断开关', (tester) async {
     _useTallSurface(tester);
-    final gateway = _FakeGateway(_data(enabled: false));
+    final gateway = _FakeGateway(_data(enabled: false, permission: false));
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(AutoBookkeepingView.masterSwitchKey));
+    expect(gateway.requestNotificationCalls, 1);
+    expect(gateway.notifyPermissionCalls, 0);
+    expect(find.text('没有通知权限，通知栏卡片和记账后通知都不会出现'), findsOneWidget);
+
+    await tester.tap(find.byKey(AutoBookkeepingView.autoSwitchKey));
     await tester.pumpAndSettle();
 
-    expect(gateway.notifyPermissionCalls, 1);
     expect(
       tester
-          .widget<Switch>(find.byKey(AutoBookkeepingView.masterSwitchKey))
+          .widget<Switch>(find.byKey(AutoBookkeepingView.autoSwitchKey))
           .value,
       isTrue,
     );
+    expect(gateway.mirrorValue, 1);
+    expect(gateway.clearPauseCalls, greaterThanOrEqualTo(1));
   });
 
-  testWidgets('总开关关闭、无障碍已授权：服务状态不随总开关变化', (tester) async {
+  testWidgets('自动记账关闭、无障碍已授权：服务状态不随自动开关变化', (tester) async {
     _useTallSurface(tester);
     final gateway = _FakeGateway(_data(enabled: false, accessibility: true));
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
 
     final master = tester.widget<Switch>(
-      find.byKey(AutoBookkeepingView.masterSwitchKey),
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
     );
     expect(master.value, isFalse);
     expect(find.text('无障碍服务已开启'), findsOneWidget);
@@ -397,12 +486,12 @@ void main() {
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(AutoBookkeepingView.masterSwitchKey));
+    await tester.tap(find.byKey(AutoBookkeepingView.autoSwitchKey));
     await tester.pump();
 
     // 写回期间：临时显示新值且禁用重复提交。
     final pending = tester.widget<Switch>(
-      find.byKey(AutoBookkeepingView.masterSwitchKey),
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
     );
     expect(pending.value, isTrue);
     expect(pending.onChanged, isNull);
@@ -413,7 +502,7 @@ void main() {
 
     // 失败后恢复真实状态，并在页面内（非仅 toast）提示。
     final restored = tester.widget<Switch>(
-      find.byKey(AutoBookkeepingView.masterSwitchKey),
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
     );
     expect(restored.value, isFalse);
     expect(restored.onChanged, isNotNull);
@@ -482,8 +571,8 @@ void main() {
           .value,
       isFalse,
     );
-    // 5 个内置应用开关 + 2 个设置开关 + 1 个总开关。
-    expect(find.byType(Switch), findsNWidgets(8));
+    // 5 个内置应用开关 + 2 个设置开关 + 2 个顶部开关。
+    expect(find.byType(Switch), findsNWidgets(9));
 
     // 已保存明细空态（注入空列表，不伪造行）。
     expect(find.text('当前暂无自动识别的数据'), findsOneWidget);
@@ -500,6 +589,10 @@ void main() {
         books: _data().books,
         accounts: _data().accounts,
         accessibilityEnabled: true,
+        entryEnabled: true,
+        paused: false,
+        notificationPermissionGranted: true,
+        keepaliveChannelEnabled: true,
       ),
     );
     await tester.pumpWidget(_app(gateway));
@@ -508,5 +601,82 @@ void main() {
     expect(find.text('交通'), findsOneWidget);
     expect(find.textContaining('现金'), findsWidgets);
     expect(find.textContaining('25.00'), findsOneWidget);
+  });
+
+  // ADR-0069：通知栏总开关与自动记账是两个独立事实。
+  testWidgets('通知栏总开关关闭不改变自动记账开关', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(enabled: false, entryEnabled: true, accessibility: true),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(AutoBookkeepingView.entrySwitchKey));
+    await tester.pumpAndSettle();
+
+    expect(gateway.entryCalls, 1);
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.entrySwitchKey))
+          .value,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Switch>(find.byKey(AutoBookkeepingView.autoSwitchKey))
+          .value,
+      isFalse,
+    );
+    expect(find.textContaining('通知栏卡片已关闭'), findsOneWidget);
+  });
+
+  // ADR-0069：状态行与卡片共用 paused；自动开时给出恢复入口。
+  testWidgets('已暂停时状态行显示恢复，点击后回到运行中', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(enabled: true, paused: true, accessibility: true),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已暂停'), findsOneWidget);
+    expect(find.text('恢复'), findsOneWidget);
+
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.pausedCalls, 1);
+    expect(find.text('运行中'), findsOneWidget);
+    expect(find.text('暂停'), findsOneWidget);
+  });
+
+  // 自动关时不提供暂停，避免「自动关但仍可暂停」的未定义状态。
+  testWidgets('自动记账关闭时状态行不提供暂停', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: false));
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已关闭'), findsOneWidget);
+    expect(find.text('暂停'), findsNothing);
+    expect(find.text('恢复'), findsNothing);
+  });
+
+  // 权限/渠道异常必须可见，并能跳到系统通知设置。
+  testWidgets('权限与渠道异常显示警告并可跳系统设置', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(accessibility: true, permission: false, channel: false),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有通知权限，通知栏卡片和记账后通知都不会出现'), findsOneWidget);
+    expect(find.text('「自动记账运行中」通知渠道已被关闭，卡片不会出现'), findsOneWidget);
+
+    await tester.tap(find.text('去开启'));
+    await tester.pumpAndSettle();
+    expect(gateway.openNotificationSettingsCalls, 1);
   });
 }

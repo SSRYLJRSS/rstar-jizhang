@@ -152,6 +152,11 @@ public class RstarNotificationListener extends NotificationListenerService {
             if (mDestroyed) {
                 return;
             }
+            if (AutoPrefs.paused(this)) {
+                // 暂停与无障碍入口同义：只挡新识别，不调 JNI、不入库，也不影响已有草稿。
+                DiagLog.line(this, "notif paused, skip pkg=" + pkg);
+                return;
+            }
             // 白名单判断本身是 JNI（内存级、无 IO），放在 worker 上执行。
             if (!RstarAccessibilityService.nativeIsWatchedPackage(pkg)) {
                 return;

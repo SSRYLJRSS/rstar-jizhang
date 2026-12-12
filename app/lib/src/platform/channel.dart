@@ -180,6 +180,145 @@ class PlatformChannel {
     }
   }
 
+  /// 通知栏入口/暂停/自动镜像与权限/渠道的本地状态（ADR-0069）。
+  ///
+  /// 平台不可用时返回 null，由调用方按「入口默认开」的回退值处理；
+  /// 自动记账门控真值仍在 Rust，这里的 `autoEnabled` 只是卡片显示镜像（-1 未知）。
+  static Future<AutoNativeState?> autoNativeState() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'autoNativeState',
+      );
+      final map = _asMap(raw);
+      if (map == null) return null;
+      return AutoNativeState(
+        entryEnabled: map['entryEnabled'] != false,
+        paused: map['paused'] == true,
+        autoEnabled: _asInt(map['autoEnabled'], fallback: -1),
+        notificationPermissionGranted:
+            map['notificationPermissionGranted'] != false,
+        keepaliveChannelEnabled: map['keepaliveChannelEnabled'] != false,
+        notifAsked: map['notifAsked'] == true,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 通知权限与卡片渠道的只读状态。
+  static Future<NotificationState?> notificationState() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'notificationState',
+      );
+      final map = _asMap(raw);
+      if (map == null) return null;
+      return NotificationState(
+        permissionGranted: map['permissionGranted'] != false,
+        channelEnabled: map['channelEnabled'] != false,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 写通知栏总开关（入口）；服务未连接时只保存，等系统绑定后出卡片。
+  static Future<bool> setAutoEntryEnabled(bool enabled) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setAutoEntryEnabled',
+            <String, Object?>{'enabled': enabled},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 暂停/恢复自动记账（只挡新识别）。
+  static Future<bool> setAutoPaused(bool paused) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setAutoPaused',
+            <String, Object?>{'paused': paused},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 清除暂停（自动记账从关到开、恢复备份后统一调用）。
+  static Future<bool> clearAutoPause() async {
+    try {
+      return await _channel.invokeMethod<bool>('clearAutoPause') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 同步自动记账显示镜像（-1 未知 / 0 关 / 1 开）；不参与门控。
+  static Future<bool> setAutoEnabledMirror(int value) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setAutoEnabledMirror',
+            <String, Object?>{'value': value},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 跳系统本应用通知设置（权限/渠道警告的「去开启」）。
+  static Future<bool> openNotificationSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openNotificationSettings') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Android 13+ 请求添加「通知栏记账」磁贴；低版本/失败返回 false。
+  static Future<bool> requestAddTile() async {
+    try {
+      return await _channel.invokeMethod<bool>('requestAddTile') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 首次使用申请通知权限；`notif_asked` 由原生侧持久化，避免每次进页面反复弹。
+  static Future<bool> requestNotificationPermissionOnce() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestNotificationPermissionOnce',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 自动记账诊断快照（授权/运行/保活/每包结果码）。
   ///
   /// 只读、不新增权限；平台不可用或读取失败返回 null，由页面显示空态，
@@ -596,6 +735,52 @@ class PlatformChannel {
 
   static Map<Object?, Object?>? _asMap(Object? value) =>
       value is Map ? value : null;
+}
+
+/// 通知栏入口/暂停/自动镜像的本地状态（ADR-0069）。
+class AutoNativeState {
+  /// 创建状态快照。
+  const AutoNativeState({
+    required this.entryEnabled,
+    required this.paused,
+    required this.autoEnabled,
+    required this.notificationPermissionGranted,
+    required this.keepaliveChannelEnabled,
+    required this.notifAsked,
+  });
+
+  /// 通知栏总开关（入口）；缺失按开。
+  final bool entryEnabled;
+
+  /// 自动记账暂停（只挡新识别）。
+  final bool paused;
+
+  /// 自动记账显示镜像：-1 未知 / 0 关 / 1 开。
+  final int autoEnabled;
+
+  /// Android 13+ 通知权限是否已授予。
+  final bool notificationPermissionGranted;
+
+  /// 「自动记账运行中」卡片渠道是否未被关闭。
+  final bool keepaliveChannelEnabled;
+
+  /// 是否已申请过通知权限（防止每次进页面反复弹）。
+  final bool notifAsked;
+}
+
+/// 通知权限与卡片渠道的只读状态。
+class NotificationState {
+  /// 创建状态快照。
+  const NotificationState({
+    required this.permissionGranted,
+    required this.channelEnabled,
+  });
+
+  /// POST_NOTIFICATIONS 是否已授予。
+  final bool permissionGranted;
+
+  /// 卡片渠道是否未被关闭。
+  final bool channelEnabled;
 }
 
 /// 一条待挂起的本地提醒。

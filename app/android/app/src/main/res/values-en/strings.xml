@@ -9,6 +9,26 @@
     <string name="auto_draft_pending_text">Open Rstar to confirm or dismiss (amount hidden)</string>
     <string name="auto_keepalive_title">Auto bookkeeping is running</string>
     <string name="auto_keepalive_text">Only reads payment page text to create entries</string>
+    <!-- ADR-0069: neutral/off/paused card states, click and tile hints -->
+    <string name="auto_card_syncing_title">Notification card is on</string>
+    <string name="auto_card_syncing_text">Syncing auto bookkeeping status</string>
+    <string name="auto_card_off_title">Auto bookkeeping is off</string>
+    <string name="auto_card_off_text">The notification card still works; open the app to turn auto bookkeeping back on</string>
+    <string name="auto_card_paused_title">Paused · tap to resume</string>
+    <string name="auto_card_paused_text">Auto bookkeeping is paused; tap the title to resume. Manual entry still works</string>
+    <string name="auto_pause_cd">Pause auto bookkeeping</string>
+    <string name="auto_resume_cd">Resume auto bookkeeping</string>
+    <string name="auto_pause_toast">Paused</string>
+    <string name="auto_resume_toast">Resumed</string>
+    <string name="tile_label">Notification card</string>
+    <string name="tile_subtitle_no_service">Accessibility is off</string>
+    <string name="tile_subtitle_no_permission">No notification permission</string>
+    <string name="tile_subtitle_channel_off">Notification channel is off</string>
+    <string name="tile_need_service">Enable the accessibility service first</string>
+    <string name="tile_no_permission">No notification permission; the card will not appear</string>
+    <string name="tile_failed">Could not open the card; open the app and try again</string>
+    <string name="tile_on">Notification card is on</string>
+    <string name="tile_off">Notification card is off</string>
     <!-- ADR-0066: quick entry from the persistent notification -->
     <string name="quick_entry_add">Quick entry</string>
     <string name="quick_err_amount">Enter a valid amount</string>

@@ -11,6 +11,26 @@
     <string name="auto_draft_pending_text">打开 R星记账确认或忽略（不显示金额）</string>
     <string name="auto_keepalive_title">自动记账运行中</string>
     <string name="auto_keepalive_text">仅读取支付页面文本生成账单</string>
+    <!-- ADR-0069：卡片五态中的中性/关闭/暂停文案与点击/磁贴提示 -->
+    <string name="auto_card_syncing_title">通知栏记账已开启</string>
+    <string name="auto_card_syncing_text">正在同步自动记账状态</string>
+    <string name="auto_card_off_title">自动记账已关闭</string>
+    <string name="auto_card_off_text">通知栏记账仍可用；打开应用可重新开启自动记账</string>
+    <string name="auto_card_paused_title">已暂停·点此恢复</string>
+    <string name="auto_card_paused_text">自动记账已暂停，点标题恢复；手动记账仍可用</string>
+    <string name="auto_pause_cd">暂停自动记账</string>
+    <string name="auto_resume_cd">恢复自动记账</string>
+    <string name="auto_pause_toast">已暂停</string>
+    <string name="auto_resume_toast">已恢复</string>
+    <string name="tile_label">通知栏记账</string>
+    <string name="tile_subtitle_no_service">无障碍未开启</string>
+    <string name="tile_subtitle_no_permission">没有通知权限</string>
+    <string name="tile_subtitle_channel_off">通知渠道已关闭</string>
+    <string name="tile_need_service">请先开启无障碍服务</string>
+    <string name="tile_no_permission">没有通知权限，卡片不会出现</string>
+    <string name="tile_failed">卡片打开失败，请打开应用重试</string>
+    <string name="tile_on">通知栏卡片已开启</string>
+    <string name="tile_off">通知栏卡片已关闭</string>
     <!-- ADR-0066：常驻通知右侧「+」快速记账 -->
     <string name="quick_entry_add">快速记账</string>
     <string name="quick_err_amount">请输入有效金额</string>

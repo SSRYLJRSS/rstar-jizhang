@@ -52,13 +52,32 @@ final class AutoEventPipeline {
      */
     private static final Map<String, Stat> STATS = new ConcurrentHashMap<>();
 
+    /**
+     * 暂停哨兵：不进入 {@link AutoResult} 0–5 的跨语言契约，也绝不能让支付宝
+     * 缓冲把暂停当成「未识别」重试。
+     */
+    static final int DISPATCH_PAUSED = -1;
+
+    /** 当前连接期间的活动流水线；暂停广播需要在任意线程清掉它的在途缓冲。 */
+    private static volatile AutoEventPipeline sActive;
+
     void start() {
         if (worker != null) {
+            sActive = this;
             return; // onServiceConnected 可能被系统重复回调，复用线程
         }
         thread = new HandlerThread("rstar-auto");
         thread.start();
         worker = new Handler(thread.getLooper());
+        sActive = this;
+    }
+
+    /** 清掉当前流水线的定时器与支付宝 pending（暂停时调用）。 */
+    static void clearActivePending() {
+        AutoEventPipeline p = sActive;
+        if (p != null) {
+            p.clearPending();
+        }
     }
 
     void shutdown() {
@@ -68,6 +87,9 @@ final class AutoEventPipeline {
             w.removeCallbacksAndMessages(null);
         }
         pending.clear();
+        if (sActive == this) {
+            sActive = null;
+        }
         if (thread != null) {
             thread.quitSafely();
             thread = null;
@@ -296,6 +318,11 @@ final class AutoEventPipeline {
             String rootKind,
             int retry,
             long startMs) {
+        if (AutoPrefs.paused(svc)) {
+            // 暂停只挡新识别；返回本地哨兵而不是 NOT_RECOGNIZED，避免支付宝缓冲重试。
+            DiagLog.line(svc, "auto paused, skip pkg=" + pkg);
+            return DISPATCH_PAUSED;
+        }
         long ms = SystemClock.uptimeMillis() - startMs;
         if (texts.isEmpty()) {
             noteResult(pkg, AutoResult.NOT_RECOGNIZED);
