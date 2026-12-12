@@ -16,7 +16,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
-use rstar_autoparse::{fingerprint, is_own_ui, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS};
+use rstar_autoparse::{
+    fingerprint, is_own_ui, is_red_packet_source, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS,
+};
 use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
 use rstar_storage::repo::automap::kind as automap_kind;
@@ -616,6 +618,14 @@ const XCHAN_PREFIX: &str = "auto_xchan:";
 /// 跨通道短窗口（12 秒）：同一笔支付的无障碍事件与系统通知通常相差 < 2 秒，
 /// 12 秒覆盖通知延迟，又不会把随后真实发生的第二笔同额消费误判为重复。
 const XCHAN_TTL_MS: i64 = 12_000;
+/// 红包事件去重键前缀（`auto_rp:v1:{direction}:{amount_cents}:{counterparty}:{package}`）。
+///
+/// 红包详情页没有交易单号，同发送者/同金额/同文案的两个红包页面指纹完全一致；
+/// 通用 7 天事件键会把第二笔静默判成重复，所以红包改用短窗口标记。
+const RP_PREFIX: &str = "auto_rp:v1:";
+/// 红包去重窗口：同一详情页的多次内容事件（领取列表刷新、时间变化）只记一笔。
+/// 窗口外重新打开同一详情页可能再记一笔，属于已知限制。
+const RP_TTL_MS: i64 = 300_000;
 /// 过期键清理的最小间隔；清理失败只记日志，绝不阻断入账。
 const PRUNE_INTERVAL_MS: i64 = 60_000;
 /// 上次清理时间（进程级；0 = 尚未清理）。
@@ -786,6 +796,63 @@ fn claim_event(conn: &Connection, key: &str, value: &str) -> Result<bool, Storag
     }
 }
 
+/// 红包事件键：方向 + 金额 + 对方/备注 + 包名。
+///
+/// 不含页面指纹（红包页没有单号，指纹会随领取列表刷新变化），改用 5 分钟窗口
+/// 合并同一页面的重复事件；备注里的对方名是稳定标识，换成另一人/另一个红包即新键。
+fn red_packet_key(package: &str, draft: &DraftBill) -> String {
+    let direction = if draft.kind == BillKind::Income {
+        "in"
+    } else {
+        "out"
+    };
+    let counterparty: String = draft
+        .note
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '|' || c == ':' || c == '\n' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let counterparty = if counterparty.is_empty() {
+        "-"
+    } else {
+        counterparty.as_str()
+    };
+    format!(
+        "{RP_PREFIX}{direction}:{}:{counterparty}:{package}",
+        draft.amount
+    )
+}
+
+/// 抢占红包事件键：窗口内同键 → false（重复）；窗口外刷新时间戳后放行。
+fn claim_red_packet(conn: &Connection, key: &str, now_ms: i64) -> Result<bool, StorageError> {
+    let repo = ConfigRepo::new(conn);
+    match repo.get(key)? {
+        None => {
+            repo.set(key, &now_ms.to_string())?;
+            Ok(true)
+        }
+        Some(value) => {
+            let first = value
+                .split(':')
+                .next()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            if now_ms.saturating_sub(first) <= RP_TTL_MS {
+                Ok(false)
+            } else {
+                repo.set(key, &now_ms.to_string())?;
+                Ok(true)
+            }
+        }
+    }
+}
+
 /// 清理过期事件/确认记录（避免 configs 无限增长）。
 fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError> {
     let repo = ConfigRepo::new(conn);
@@ -825,6 +892,17 @@ fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError>
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(0);
         if now_ms.saturating_sub(ts) > XCHAN_TTL_MS * 5 {
+            repo.delete(&key)?;
+        }
+    }
+    // 红包标记只有 5 分钟语义；留 2 倍余量，避免 configs 长期堆积。
+    for (key, value) in repo.list_prefix(RP_PREFIX)? {
+        let ts = value
+            .split(':')
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if now_ms.saturating_sub(ts) > RP_TTL_MS * 2 {
             repo.delete(&key)?;
         }
     }
@@ -986,17 +1064,32 @@ fn store_once(
     let account_name = account_owned.as_deref();
     let target_name = target_owned.as_deref();
     // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
-    let key = event_key(package, page_fp, draft, channel == Channel::A11y);
-    if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms, order_id)? {
-        // 一次性消费：删除标记后提交，让紧随其后的真实同额交易不被继续压制。
-        // 同时记下本通道的事件键：通知连接重放/进程重启后同一通知不会再绕过
-        // 12 秒窗口重新入账。
-        ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:xchan"))?;
-        tx.execute("DELETE FROM configs WHERE key = ?1", [&xkey])?;
-        tx.commit()?;
-        return Ok(StoreResult::CrossChannelDuplicate);
+    // 红包事件改走独立短窗口键：页面没有单号，7 天通用键会把「同发送者/同金额/
+    // 同文案」的第二笔红包静默吞掉；也不参与跨通道互斥（红包只有无障碍通道，
+    // 且 0.01 元的真实支付不该被红包标记压掉）。
+    let red_packet = is_red_packet_source(&draft.source);
+    let key = if red_packet {
+        red_packet_key(package, draft)
+    } else {
+        event_key(package, page_fp, draft, channel == Channel::A11y)
+    };
+    if !red_packet {
+        if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms, order_id)? {
+            // 一次性消费：删除标记后提交，让紧随其后的真实同额交易不被继续压制。
+            // 同时记下本通道的事件键：通知连接重放/进程重启后同一通知不会再绕过
+            // 12 秒窗口重新入账。
+            ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:xchan"))?;
+            tx.execute("DELETE FROM configs WHERE key = ?1", [&xkey])?;
+            tx.commit()?;
+            return Ok(StoreResult::CrossChannelDuplicate);
+        }
     }
-    if !claim_event(&tx, &key, &format!("{now_ms}:pending"))? {
+    let claimed = if red_packet {
+        claim_red_packet(&tx, &key, now_ms)?
+    } else {
+        claim_event(&tx, &key, &format!("{now_ms}:pending"))?
+    };
+    if !claimed {
         return Ok(StoreResult::Duplicate);
     }
     // 同额短窗口提示：不拦截（可能是两笔真实同额消费），只把「可能重复」写进备注。
@@ -4358,5 +4451,143 @@ mod tests {
         assert!(json.contains(&format!("\"accountId\":{}", seed::DEFAULT_ACCOUNT_ID)));
         assert!(json.contains("快速记账"));
         assert!(!json.contains("\"amountCents\":2345"));
+    }
+
+    // —— 微信红包：落库策略与 5 分钟去重 ——
+
+    fn rp_draft(kind: BillKind, amount: i64, note: &str) -> DraftBill {
+        DraftBill {
+            kind,
+            amount,
+            category_id: None,
+            account_id: None,
+            target_account_id: None,
+            occurred_at: 1_760_000_000_000,
+            note: note.to_string(),
+            source: if kind == BillKind::Income {
+                rstar_autoparse::RP_SOURCE_IN
+            } else {
+                rstar_autoparse::RP_SOURCE_OUT
+            }
+            .to_string(),
+        }
+    }
+
+    /// 收发红包都走现有 `auto_mode`：草稿模式下两条都进草稿箱，不直接入账。
+    #[test]
+    fn red_packet_both_directions_follow_draft_mode() {
+        let db = temp_db("rp_draft_mode");
+        {
+            let conn = rstar_storage::open(&db).unwrap();
+            ConfigRepo::new(&conn).set(CONFIG_AUTO_MODE, "").unwrap();
+        }
+        let now = 1_760_000_000_000;
+        let recv = rp_draft(BillKind::Income, 1, "<发送者>的红包");
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "rp-recv",
+            Channel::A11y,
+            &recv,
+            Some("微信零钱"),
+            None,
+            Some("红包"),
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
+
+        let send = rp_draft(BillKind::Expense, 1, "微信红包");
+        let r = store_draft_with_order(
+            &db,
+            "com.tencent.mm",
+            "rp-send",
+            Channel::A11y,
+            &send,
+            None,
+            None,
+            Some("礼金红包"),
+            None,
+            now + 1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
+
+        let conn = rstar_storage::open(&db).unwrap();
+        let drafts = list_drafts(&conn).unwrap();
+        assert_eq!(drafts.len(), 2, "收/发红包都应进草稿箱");
+        assert!(drafts.iter().any(|d| d.kind == 1 && d.amount_cents == 1));
+        assert!(drafts.iter().any(|d| d.kind == 0 && d.amount_cents == 1));
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 同一详情页 5 分钟内重复事件只记一笔；超过窗口后可再记一笔。
+    #[test]
+    fn red_packet_dedup_within_five_minutes() {
+        let db = temp_db("rp_dedup");
+        let draft = rp_draft(BillKind::Income, 1, "<发送者>的红包");
+        let now = draft.occurred_at;
+        let store = |at: i64| {
+            store_draft_with_order(
+                &db,
+                "com.tencent.mm",
+                "rp-fp",
+                Channel::A11y,
+                &draft,
+                Some("微信零钱"),
+                None,
+                Some("红包"),
+                None,
+                at,
+                Lang::Zh,
+            )
+            .unwrap()
+        };
+        assert!(matches!(store(now), StoreResult::Stored { .. }));
+        assert!(matches!(store(now + 4 * 60_000), StoreResult::Duplicate));
+        // 窗口外：已知限制，重开同一详情页可能再记一笔。
+        assert!(matches!(
+            store(now + 6 * 60_000),
+            StoreResult::Stored { .. }
+        ));
+        let conn = rstar_storage::open(&db).unwrap();
+        let list = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(list.len(), 2, "5 分钟内 1 笔，窗口外第 2 笔");
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 红包键带对方：同金额但不同发送者的两个红包不会被 5 分钟窗口合并。
+    #[test]
+    fn red_packet_different_counterparties_are_distinct() {
+        let db = temp_db("rp_counterparty");
+        let now = 1_760_000_000_000;
+        let mut a = rp_draft(BillKind::Income, 1, "<甲>的红包");
+        a.occurred_at = now;
+        let mut b = rp_draft(BillKind::Income, 1, "<乙>的红包");
+        b.occurred_at = now;
+        let store = |d: &DraftBill| {
+            store_draft_with_order(
+                &db,
+                "com.tencent.mm",
+                "rp-fp",
+                Channel::A11y,
+                d,
+                Some("微信零钱"),
+                None,
+                Some("红包"),
+                None,
+                now + 1_000,
+                Lang::Zh,
+            )
+            .unwrap()
+        };
+        assert!(matches!(store(&a), StoreResult::Stored { .. }));
+        assert!(matches!(store(&b), StoreResult::Stored { .. }));
+        let _ = std::fs::remove_file(&db);
     }
 }

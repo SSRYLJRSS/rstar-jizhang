@@ -13,6 +13,7 @@ pub const WECHAT_ACTIVITIES: &[&str] = &[
     "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
     "com.tencent.mm.plugin.wallet_index.ui.WalletBrandUI",
     "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyDetailUI",
+    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
     "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
     "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNotHookReceiveUI",
     "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBeforeDetailUI",
@@ -22,6 +23,153 @@ pub const WECHAT_ACTIVITIES: &[&str] = &[
     "com.tencent.mm.plugin.aa.ui.PaylistAAUI",
     "com.tencent.mm.plugin.wallet.balance.ui.WalletBalanceResultUI",
 ];
+
+/// 微信红包详情页 activity。
+///
+/// `LuckyMoneyNewDetailUI` 是 2026-12-12 真机实测（收/发共用）；其余两个按
+/// 「等价文本页」兼容——页面必须同时给出 [`RedPacket`] 的强标记才会记账，
+/// 因此未实测的 activity 也不会仅凭名字命中。
+pub const LUCKY_MONEY_DETAIL_ACTIVITIES: &[&str] = &[
+    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyDetailUI",
+    "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBusiDetailUI",
+];
+
+/// 微信红包详情页识别结果。
+///
+/// 方向只能由页面强标记决定：收发详情页共用 activity、标题都是「X的红包」，
+/// 收发气泡的文本与 id 也相同（2026-12-12 真机证据）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RedPacket {
+    /// 领取后的收款详情：`已存入零钱(通)` + 独立小数金额。
+    Receive {
+        /// 金额（分）。
+        amount_cents: i64,
+        /// `微信零钱通` 或 `微信零钱`。
+        account: String,
+        /// 标题里的发送者（`X的红包` 的 X）；缺失时用固定文案。
+        sender: Option<String>,
+    },
+    /// 自己发出的红包详情：合并句 `N个红包共X元`（群红包即总额）。
+    Send {
+        /// 金额（分）。
+        amount_cents: i64,
+    },
+    /// 红包详情页但证据不足/冲突/已过期：明确不记，也不回落到旧规则。
+    NotRecordable,
+}
+
+/// 识别微信红包详情页（仅 [`LUCKY_MONEY_DETAIL_ACTIVITIES`]）。
+///
+/// 返回 `None` 表示不是红包详情页，调用方继续走原有页面规则；
+/// 返回 `Some(NotRecordable)` 表示「确实是红包详情页，但这一页不该记账」。
+pub fn classify_red_packet(activity: &str, texts: &[String]) -> Option<RedPacket> {
+    if !LUCKY_MONEY_DETAIL_ACTIVITIES.contains(&activity) {
+        return None;
+    }
+    // 过期/退回页：不记收入、也不重复记支出（本轮不做自动冲正）。
+    if has_any(texts, &["已过期", "已退还", "已失效"])
+        || has_contains(texts, "未领取的红包，将于24小时后发起退款")
+    {
+        return Some(RedPacket::NotRecordable);
+    }
+    let save_marker = has_contains(texts, "已存入零钱通") || has_contains(texts, "已存入零钱");
+    let totals = send_totals(texts);
+    // 收发强标记同时出现是异常页：宁可漏记也不猜方向。
+    if save_marker && !totals.is_empty() {
+        return Some(RedPacket::NotRecordable);
+    }
+    if save_marker {
+        // 长串优先：`已存入零钱通` 含 `已存入零钱` 前缀，顺序不能反。
+        let account = if has_contains(texts, "已存入零钱通") {
+            "微信零钱通"
+        } else {
+            "微信零钱"
+        };
+        // 收群红包未验：出现多个独立金额时无法判定头部，按不记处理。
+        let amounts: Vec<i64> = texts.iter().filter_map(|t| bare_cents(t)).collect();
+        return Some(match amounts.as_slice() {
+            [amount_cents] => RedPacket::Receive {
+                amount_cents: *amount_cents,
+                account: account.to_string(),
+                sender: packet_sender(texts),
+            },
+            _ => RedPacket::NotRecordable,
+        });
+    }
+    if !totals.is_empty() {
+        // 多个合并句且总额不一致同样视为异常页。
+        if totals.iter().any(|t| *t != totals[0]) {
+            return Some(RedPacket::NotRecordable);
+        }
+        return Some(RedPacket::Send {
+            amount_cents: totals[0],
+        });
+    }
+    Some(RedPacket::NotRecordable)
+}
+
+/// 微信红包草稿的来源标记前缀（收/发各一个完整值）。
+///
+/// bridge 的 `store_once` 据此走 5 分钟红包去重键，绕过通用 7 天事件键。
+pub const RP_SOURCE_PREFIX: &str = "auto:wechat:redpacket";
+/// 收款红包草稿来源。
+pub const RP_SOURCE_IN: &str = "auto:wechat:redpacket_in";
+/// 发出红包草稿来源。
+pub const RP_SOURCE_OUT: &str = "auto:wechat:redpacket_out";
+
+/// 草稿来源是否红包事件。
+pub fn is_red_packet_source(source: &str) -> bool {
+    source.starts_with(RP_SOURCE_PREFIX)
+}
+
+/// 独立小数金额节点（`^\d+\.\d{2}$`）：收款详情页的金额是单独 TextView。
+fn bare_cents(text: &str) -> Option<i64> {
+    let s = text.trim();
+    let (int_part, frac) = s.split_once('.')?;
+    if int_part.is_empty()
+        || !int_part.chars().all(|c| c.is_ascii_digit())
+        || frac.len() != 2
+        || !frac.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    // 0 元不是有效账单：按缺金额处理，避免占位页产草稿。
+    super::common::parse_amount(s).filter(|v| *v > 0)
+}
+
+/// 合并句 `N个红包共X元` 的总额（分），无则 None。
+///
+/// 金额只从合并句取：领取列表里也有 `0.01元`，群红包取列表会取错人。
+fn group_total(text: &str) -> Option<i64> {
+    let s = text.trim().strip_suffix('元')?;
+    let (count, rest) = s.split_once("个红包共")?;
+    if count.is_empty() || !count.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    match count.parse::<u32>() {
+        Ok(n) if n > 0 => {}
+        _ => return None,
+    }
+    let body = rest.replace(',', "");
+    if body.is_empty() || !body.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    super::common::parse_amount(&body).filter(|v| *v > 0)
+}
+
+/// 所有合并句的总额（保持节点顺序）。
+fn send_totals(texts: &[String]) -> Vec<i64> {
+    texts.iter().filter_map(|t| group_total(t)).collect()
+}
+
+/// 收款详情标题 `X的红包` → `X`。
+fn packet_sender(texts: &[String]) -> Option<String> {
+    texts.iter().find_map(|t| {
+        let name = t.trim().strip_suffix("的红包")?;
+        (!name.is_empty()).then(|| name.to_string())
+    })
+}
 
 /// 零钱通 activity。
 pub fn is_lqt_save_finish(activity: &str) -> bool {
@@ -103,17 +251,8 @@ pub fn is_bill_page(_activity: &str, texts: &[String]) -> bool {
     if super::common::has_payment_failed(texts) || super::common::is_refund_marker(texts) {
         return false;
     }
-    // w3 红包
-    if has_all(texts, &["返回"]) && texts.iter().any(|t| t.contains("的红包")) {
-        if has_all(texts, &["未领取的红包，将于24小时后发起退款"]) {
-            return true;
-        }
-        if (texts.iter().any(|t| t.contains("个红包共")) && texts.iter().any(|t| t.ends_with("元")))
-            || texts.iter().any(|t| t.starts_with("已存入零钱"))
-        {
-            return true;
-        }
-    }
+    // 红包已由 classify 的详情页分支处理（收/发/过期）；旧 w3「含的红包即收入」
+    // 会把发送方详情页和带「返回」的填金额页记成收入，故不再保留兜底。
     // w5 支付成功：必须有钱包结果页 activity 或订单号证据。
     // 旧实现只看文本，聊天里出现「支付成功/完成」也会被当成付款（2026-12-09 审查 S0）。
     if has_all(texts, &["支付成功"])
@@ -156,7 +295,8 @@ fn activity_kind(activity: &str, texts: &[String]) -> Option<PageKind> {
         return Some(PageKind::TransferSuccess);
     }
     if activity.contains("LuckyMoney") {
-        // 红包详情：自己发出的红包仍按支出；收款/存入零钱按收入
+        // 红包详情页已在 classify 的红包分支处理（含收/发方向）；这里只兜底
+        // 未拆分的领红包页——没有金额节点，上游不会产草稿。
         if has_any(texts, &["已发出", "发出红包", "红包金额"]) {
             return Some(PageKind::PaySuccess);
         }
@@ -195,6 +335,15 @@ pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
     {
         return (PageKind::Unknown, false);
     }
+    // 红包详情页必须在 activity_kind/is_bill_page 之前判定：收发共用 activity，
+    // 旧规则会把发送方详情页（标题同样是「X的红包」）记成收入。
+    if let Some(rp) = classify_red_packet(activity, texts) {
+        return match rp {
+            RedPacket::Receive { .. } => (PageKind::ReceiveSuccess, true),
+            RedPacket::Send { .. } => (PageKind::PaySuccess, true),
+            RedPacket::NotRecordable => (PageKind::Unknown, false),
+        };
+    }
     if is_lqt_save_input(activity, texts) || is_lqt_save_finish(activity) {
         return (PageKind::TransferSuccess, true);
     }
@@ -208,9 +357,6 @@ pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
         return (kind, true);
     }
     if is_bill_page(activity, texts) {
-        if texts.iter().any(|t| t.contains("的红包")) {
-            return (PageKind::ReceiveSuccess, true);
-        }
         if texts.first().is_some_and(|t| t.ends_with("发起的群收款")) {
             return (PageKind::ReceiveSuccess, true);
         }
@@ -325,12 +471,73 @@ mod tests {
         assert_eq!(find_account(&t).unwrap(), "零钱");
     }
 
+    /// 收款详情：`已存入零钱` + 独立小数金额 → 收入。
     #[test]
-    fn wechat_red_packet() {
-        let t = v(&["返回", "某某的红包", "¥8.88", "已存入零钱"]);
-        let (page, ok) = classify("com.other.X", &t);
+    fn red_packet_receive_is_income() {
+        let t = v(&[
+            "返回",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+        ]);
+        let (page, ok) = classify(
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+            &t,
+        );
         assert_eq!(page, PageKind::ReceiveSuccess);
         assert!(ok);
+    }
+
+    /// 发送方详情：合并句 `N个红包共X元` → 支出（旧 w3 会把它记成收入）。
+    #[test]
+    fn red_packet_send_detail_is_expense() {
+        let t = v(&[
+            "返回",
+            "<自己的>红包",
+            "1个红包共0.01元",
+            "<接收者>",
+            "0.01元",
+            "18:01",
+        ]);
+        let (page, ok) = classify(
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+            &t,
+        );
+        assert_eq!(page, PageKind::PaySuccess);
+        assert!(ok);
+    }
+
+    /// 过期/退回页：两个方向都不命中，也不回落到旧「的红包即收入」。
+    #[test]
+    fn red_packet_expired_is_unknown() {
+        for extra in ["已过期", "已退还", "已失效"] {
+            let t = v(&["返回", "<对方>的红包", "1个红包共0.01元", extra]);
+            let (page, ok) = classify(
+                "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+                &t,
+            );
+            assert_eq!(page, PageKind::Unknown, "{extra}");
+            assert!(!ok, "{extra}");
+        }
+    }
+
+    /// 详情页缺少强标记（如未领取/填金额页文案）时不记，不能再靠「的红包」兜底。
+    #[test]
+    fn red_packet_detail_without_marker_is_unknown() {
+        let t = v(&[
+            "返回",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "未领取的红包，将于24小时后发起退款",
+        ]);
+        let (page, ok) = classify(
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+            &t,
+        );
+        assert_eq!(page, PageKind::Unknown);
+        assert!(!ok);
     }
 
     #[test]

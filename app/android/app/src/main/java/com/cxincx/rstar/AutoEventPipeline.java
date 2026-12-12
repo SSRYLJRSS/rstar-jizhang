@@ -31,6 +31,8 @@ final class AutoEventPipeline {
     private static final long ALI_FIRST_DELAY_MS = 600;
     private static final long ALI_RETRY_DELAY_MS = 400;
     private static final long ALI_MAX_WAIT_MS = 1800;
+    /** 微信红包详情页的采集深度：金额/状态节点在默认深度之外。 */
+    private static final int RP_MAX_DEPTH = 24;
     private static final Pattern AMOUNT = Pattern.compile("\\d+\\.\\d{2}");
     private static final String[] KEYWORDS = {
         "支付成功", "付款成功", "收款成功", "账单详情", "交易方式",
@@ -195,26 +197,37 @@ final class AutoEventPipeline {
         AccessibilityNodeInfo root = null;
         String rootKind = "none";
         boolean truncated = false;
+        final boolean luckyMoney = isWechatLuckyMoney(pkg, act);
         try {
-            boolean[] usedSource = new boolean[] {false};
-            root = AccessibilityTree.resolve(svc, src, pkg, usedSource);
-            src = null; // 所有权已交给 resolve
-            if (root != null) {
-                rootKind = "ok";
-                truncated = AccessibilityTexts.collect(root, texts, 0);
-            }
-            // 事件源是叶子/局部容器时只采到一两条文本（金额、商户常在兄弟节点），
-            // 再补采活动窗口根并去重合并；源为 null 时 resolve 已用过窗口根，不重复。
-            if (usedSource[0] && texts.size() < 3) {
-                recycle(root);
+            if (luckyMoney) {
+                // 红包详情页的金额/状态在深层，事件源常常只是局部容器（读不到金额），
+                // 直接从活动窗口根按深树采集；不改全局 MAX_DEPTH，避免所有页面指纹失配。
                 root = AccessibilityTree.activeRoot(svc, pkg);
                 if (root != null) {
-                    rootKind = "ok+root";
-                    ArrayList<String> more = new ArrayList<>();
-                    truncated |= AccessibilityTexts.collect(root, more, 0);
-                    for (String s : more) {
-                        if (!texts.contains(s)) {
-                            texts.add(s);
+                    rootKind = "ok+rp";
+                    truncated = AccessibilityTexts.collect(root, texts, 0, RP_MAX_DEPTH);
+                }
+            } else {
+                boolean[] usedSource = new boolean[] {false};
+                root = AccessibilityTree.resolve(svc, src, pkg, usedSource);
+                src = null; // 所有权已交给 resolve
+                if (root != null) {
+                    rootKind = "ok";
+                    truncated = AccessibilityTexts.collect(root, texts, 0);
+                }
+                // 事件源是叶子/局部容器时只采到一两条文本（金额、商户常在兄弟节点），
+                // 再补采活动窗口根并去重合并；源为 null 时 resolve 已用过窗口根，不重复。
+                if (usedSource[0] && texts.size() < 3) {
+                    recycle(root);
+                    root = AccessibilityTree.activeRoot(svc, pkg);
+                    if (root != null) {
+                        rootKind = "ok+root";
+                        ArrayList<String> more = new ArrayList<>();
+                        truncated |= AccessibilityTexts.collect(root, more, 0);
+                        for (String s : more) {
+                            if (!texts.contains(s)) {
+                                texts.add(s);
+                            }
                         }
                     }
                 }
@@ -349,6 +362,13 @@ final class AutoEventPipeline {
      */
     private static boolean isAli(String pkg) {
         return "com.eg.android.AlipayGphone".equals(pkg);
+    }
+
+    /** 微信红包页面：需要更深采集（金额/状态节点在默认深度之外）。 */
+    private static boolean isWechatLuckyMoney(String pkg, String act) {
+        return "com.tencent.mm".equals(pkg)
+                && act != null
+                && act.startsWith("com.tencent.mm.plugin.luckymoney.");
     }
 
     private static String safeClassName(AccessibilityEvent ev) {
