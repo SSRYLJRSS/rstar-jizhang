@@ -463,7 +463,18 @@ void main() {
     );
 
     await tester.tap(find.byKey(photoViewerShareKey));
-    await tester.pumpAndSettle();
+    // File.exists() 是真实 IO，fake-async 的 pumpAndSettle 不驱动它。
+    // 循环 runAsync+pumpAndSettle，见到文案立即退出；上限 20 次（约 1 秒）兜底。
+    for (
+      var i = 0;
+      i < 20 && find.text('Share failed').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+    }
 
     expect(find.text('Share failed'), findsOneWidget);
   });
