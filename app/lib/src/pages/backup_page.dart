@@ -350,87 +350,10 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _setPassword() async {
     final s = stringsOf(context);
-    final first = TextEditingController();
-    final second = TextEditingController();
-    var error = '';
-    var acknowledged = false;
     final password = await showDialog<String>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(s.backupPasswordSetTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                TextField(
-                  controller: first,
-                  obscureText: true,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: s.backupPasswordTitle,
-                    helperText: s.rstarPasswordHint,
-                    errorText: error.isEmpty ? null : error,
-                  ),
-                ),
-                const SizedBox(height: Tokens.s12),
-                TextField(
-                  controller: second,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: s.rstarPasswordConfirm,
-                  ),
-                ),
-                const SizedBox(height: Tokens.s8),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: acknowledged,
-                  onChanged: (value) =>
-                      setLocal(() => acknowledged = value ?? false),
-                  title: Text(
-                    s.backupPasswordConfirmCopied,
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                ),
-                Text(
-                  s.backupPasswordHardHint,
-                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: acknowledged
-                  ? () {
-                      final value = first.text;
-                      if (value.length < kBackupPasswordMinLength) {
-                        setLocal(() => error = s.rstarPasswordTooShort);
-                        return;
-                      }
-                      if (value != second.text) {
-                        setLocal(() => error = s.rstarPasswordMismatch);
-                        return;
-                      }
-                      Navigator.of(ctx).pop(value);
-                    }
-                  : null,
-              child: Text(s.save),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _PasswordDialog(setMode: true),
     );
-    first.dispose();
-    second.dispose();
     if (password == null || !mounted) return;
     try {
       final ok = await _passwords.setPassword(password);
@@ -637,88 +560,6 @@ class _BackupPageState extends State<BackupPage> {
     );
   }
 
-  /// 加密包口令输入弹窗；创建时二次确认。
-  Future<String?> _askRstarPassword(
-    RstarStrings s, {
-    required bool confirm,
-    bool cloudHint = false,
-  }) async {
-    final first = TextEditingController();
-    final second = TextEditingController();
-    var error = '';
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(confirm ? s.rstarPasswordTitle : s.rstarPasswordPrompt),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (cloudHint) ...<Widget>[
-                  Text(
-                    s.cloudRestorePasswordHint,
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: Tokens.s12),
-                ],
-                TextField(
-                  controller: first,
-                  obscureText: true,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: confirm
-                        ? s.rstarPasswordTitle
-                        : s.rstarPasswordPrompt,
-                    helperText: s.rstarPasswordHint,
-                    errorText: error.isEmpty ? null : error,
-                  ),
-                ),
-                if (confirm) ...<Widget>[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: second,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: s.rstarPasswordConfirm,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                final pwd = first.text;
-                if (pwd.length < kBackupPasswordMinLength) {
-                  setLocal(() => error = s.rstarPasswordTooShort);
-                  return;
-                }
-                if (confirm && pwd != second.text) {
-                  setLocal(() => error = s.rstarPasswordMismatch);
-                  return;
-                }
-                Navigator.of(ctx).pop(pwd);
-              },
-              child: Text(confirm ? s.rstarCreate : s.backupRestore),
-            ),
-          ],
-        ),
-      ),
-    );
-    first.dispose();
-    second.dispose();
-    return result;
-  }
-
   // ---- 恢复 ----
 
   /// `.rstar` 预检 + 确认 + 提交换库；返回是否已提交。
@@ -740,10 +581,10 @@ class _BackupPageState extends State<BackupPage> {
     }
     String? password;
     if (encrypted) {
-      password = await _askRstarPassword(
-        s,
-        confirm: false,
-        cloudHint: cloudPasswordHint,
+      if (!mounted) return false;
+      password = await showDialog<String>(
+        context: context,
+        builder: (_) => _PasswordDialog(cloudHint: cloudPasswordHint),
       );
       if (password == null || !mounted) return false;
     }
@@ -1592,6 +1433,124 @@ class _BackupPageState extends State<BackupPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 密码输入/设置弹窗。
+///
+/// 控制器由弹窗自身持有：`showDialog` 的 Future 在路由退场动画结束前就会
+/// 完成，若在调用方立即 dispose，退场中的 TextField 会继续访问已释放的控制器。
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({this.setMode = false, this.cloudHint = false});
+
+  /// 设置密码（两次输入 + 抄下确认）；false = 恢复时输入密码。
+  final bool setMode;
+
+  /// 云端恢复：显示「密码只保存在原手机」提示。
+  final bool cloudHint;
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final TextEditingController _first = TextEditingController();
+  final TextEditingController _second = TextEditingController();
+  String _error = '';
+  bool _acknowledged = false;
+
+  @override
+  void dispose() {
+    _first.dispose();
+    _second.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final s = stringsOf(context);
+    final value = _first.text;
+    if (value.length < kBackupPasswordMinLength) {
+      setState(() => _error = s.rstarPasswordTooShort);
+      return;
+    }
+    if (widget.setMode && value != _second.text) {
+      setState(() => _error = s.rstarPasswordMismatch);
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AlertDialog(
+      title: Text(
+        widget.setMode ? s.backupPasswordSetTitle : s.rstarPasswordPrompt,
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (widget.cloudHint) ...<Widget>[
+              Text(
+                s.cloudRestorePasswordHint,
+                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+              ),
+              const SizedBox(height: Tokens.s12),
+            ],
+            TextField(
+              controller: _first,
+              obscureText: true,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: widget.setMode
+                    ? s.backupPasswordTitle
+                    : s.rstarPasswordPrompt,
+                helperText: s.rstarPasswordHint,
+                errorText: _error.isEmpty ? null : _error,
+              ),
+            ),
+            if (widget.setMode) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              TextField(
+                controller: _second,
+                obscureText: true,
+                decoration: InputDecoration(labelText: s.rstarPasswordConfirm),
+              ),
+              const SizedBox(height: Tokens.s8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _acknowledged,
+                onChanged: (value) =>
+                    setState(() => _acknowledged = value ?? false),
+                title: Text(
+                  s.backupPasswordConfirmCopied,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              Text(
+                s.backupPasswordHardHint,
+                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          onPressed: widget.setMode && !_acknowledged ? null : _submit,
+          child: Text(widget.setMode ? s.save : s.backupRestore),
+        ),
+      ],
     );
   }
 }

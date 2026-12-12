@@ -357,6 +357,49 @@ void main() {
       expect(captured, isNull);
     });
 
+    testWidgets('设置密码：未勾选不能保存，勾选后写入密码门面', (tester) async {
+      _tallSurface(tester);
+      final store = _FakePasswordStore(null);
+      await tester.pumpWidget(
+        _app(
+          BackupPage(
+            loadSnapshot: () async => const BackupSnapshot(
+              dir: '/tmp/backups',
+              legacyDir: '',
+              files: <BackupFileDto>[],
+              auto: false,
+              intervalHours: 24,
+              keep: 5,
+              lastMs: 0,
+            ),
+            loadCloud: () async => _noCloud(),
+            passwordStore: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('backup-password-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('Set backup password'), findsOneWidget);
+
+      final save = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Save'),
+      );
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+
+      await tester.enterText(find.byType(TextField).at(0), 'pwd12345');
+      await tester.enterText(find.byType(TextField).at(1), 'pwd12345');
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(store.password, 'pwd12345');
+    });
+
     testWidgets('已设置密码时立即备份使用已保存密码', (tester) async {
       _tallSurface(tester);
       final store = _FakePasswordStore('pwd12345');
