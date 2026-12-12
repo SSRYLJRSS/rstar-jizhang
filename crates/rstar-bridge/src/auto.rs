@@ -567,20 +567,21 @@ pub fn store_draft_with_order(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
-    store_draft_with_order_diag(
-        db_path,
-        package,
-        page_fp,
-        channel,
-        draft,
-        account_name,
-        target_name,
-        category_name,
-        order_id,
-        now_ms,
-        lang,
-        &mut |_| {},
-    )
+    with_lock_retry(|| {
+        store_once(
+            db_path,
+            package,
+            page_fp,
+            channel,
+            draft,
+            account_name,
+            target_name,
+            category_name,
+            order_id,
+            now_ms,
+            lang,
+        )
+    })
 }
 
 /// 与 [`store_draft_with_order`] 相同，额外把「写入分支」的解析结果交给 `on_diag`。
@@ -603,37 +604,33 @@ pub fn store_draft_with_order_diag(
     lang: Lang,
     on_diag: &mut dyn FnMut(&str),
 ) -> Result<StoreResult, StorageError> {
-    match store_once(
-        db_path,
-        package,
-        page_fp,
-        channel,
-        draft,
-        account_name,
-        target_name,
-        category_name,
-        order_id,
-        now_ms,
-        lang,
-        &mut *on_diag,
-    ) {
+    with_lock_retry(|| {
+        store_once_diag(
+            db_path,
+            package,
+            page_fp,
+            channel,
+            draft,
+            account_name,
+            target_name,
+            category_name,
+            order_id,
+            now_ms,
+            lang,
+            &mut *on_diag,
+        )
+    })
+}
+
+/// 锁冲突重试 1 次（服务事件可能撞上备份/确认等短写事务）。
+fn with_lock_retry<T>(
+    mut attempt: impl FnMut() -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    match attempt() {
         Ok(v) => Ok(v),
         Err(e) if is_lock_conflict(&e) => {
             log::warn!("自动记账入库遇锁冲突，重试 1 次: {e}");
-            store_once(
-                db_path,
-                package,
-                page_fp,
-                channel,
-                draft,
-                account_name,
-                target_name,
-                category_name,
-                order_id,
-                now_ms,
-                lang,
-                &mut *on_diag,
-            )
+            attempt()
         }
         Err(e) => Err(e),
     }
@@ -1101,9 +1098,44 @@ fn same_amount_hint(
     Ok(None)
 }
 
-/// 单次尝试：打开连接 → 门控 → 持久事件去重 → 映射 → 插入 → 余额重算（连接随作用域关闭）。
+/// 单次尝试（无诊断回调）。
+///
+/// 保留原来的 11 参数签名：新增诊断回调若直接加进该函数，会让其它分支已有的
+/// 调用方（如恢复门测试）在合并后编译失败；诊断统一走 [`store_once_diag`]。
 #[allow(clippy::too_many_arguments)]
 fn store_once(
+    db_path: &Path,
+    package: &str,
+    page_fp: &str,
+    channel: Channel,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    order_id: Option<&str>,
+    now_ms: TimestampMs,
+    lang: Lang,
+) -> Result<StoreResult, StorageError> {
+    store_once_diag(
+        db_path,
+        package,
+        page_fp,
+        channel,
+        draft,
+        account_name,
+        target_name,
+        category_name,
+        order_id,
+        now_ms,
+        lang,
+        &mut |_| {},
+    )
+}
+
+/// 单次尝试：打开连接 → 门控 → 持久事件去重 → 映射 → 插入 → 余额重算
+/// （连接随作用域关闭）；`on_diag` 只在真正写入时回调。
+#[allow(clippy::too_many_arguments)]
+fn store_once_diag(
     db_path: &Path,
     package: &str,
     page_fp: &str,
