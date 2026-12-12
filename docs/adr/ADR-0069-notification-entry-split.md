@@ -3,9 +3,9 @@
 - 状态：已批准（2026-12-12 owner 明确「关总开关 = 卡片消失」、图标 28dp）
 - 相关：ADR-0057（无障碍保活）、ADR-0059（通知监听兜底）、
   ADR-0065（JNI 结果码）、ADR-0066（常驻通知「+」）
-- 实施：`AutoPrefs` / `AutoStateBridge` / `RstarQuickTileService`（新类）、
-  `ServiceKeepAlive`、`QuickEntryReceiver`、`AutoEventPipeline`、
-  `RstarNotificationListener`、`MainActivity.kt` 平台通道、自动记账设置页
+- 实施：`AutoPrefs` / `AutoStateBridge`、`ServiceKeepAlive`、`QuickEntryReceiver`、
+  `AutoEventPipeline`、`RstarNotificationListener`、`MainActivity.kt` 平台通道、
+  自动记账设置页
 
 ## 背景
 
@@ -43,8 +43,13 @@ owner 2026-12-12 定下语义：通知栏入口与自动记账拆成两个开关
    `NOT_RECOGNIZED`，避免支付宝缓冲重试），并清空在途 pending；通知监听入口同样
    早退。暂停不影响「+」手工记账、草稿确认、删除、账本切换与备份。设置页状态行
    常驻「已暂停 + 恢复」，卡片不可见时仍有恢复入口。
-7. **快捷设置磁贴是入口/开关，不是保活**：`TileService` 点击切换入口；无障碍
-   未连接时只提示并打开 App，绝不 `startForegroundService`；文案不承诺防回收。
+7. **快捷设置磁贴已取消（2026-12-12 owner 决定）**：初版曾加一个 `TileService`
+   作为入口/开关。复查确认 `TileService` 只在通知栏下拉时被系统临时绑定，点一次
+   即结束，**不能保活**；它实际只是「通知栏总开关」的重复入口，点亮磁贴等于把
+   卡片开回来，与「关卡片省资源」的初衷自相矛盾。磁贴实现类、Manifest 声明、
+   图标与文案全部删除。关闭总开关时改为提示用户把本应用加入系统的省电/后台
+   白名单（设置 → 应用 → R星记账 → 省电策略/自启动），这是唯一的保活建议，
+   也不承诺系统绝不回收。
 8. **通知权限首次使用就申请**：入口默认开也申请；`auto_prefs.notif_asked` 只防
    重复弹。页面显示权限/渠道状态并可跳系统通知设置；被拒时明说「没有通知权限，
    卡片不会出现」，不静默。
@@ -64,16 +69,15 @@ owner 2026-12-12 定下语义：通知栏入口与自动记账拆成两个开关
 10. **系统备份排除 `auto_prefs`**：入口/暂停/镜像是设备本地通知状态，被自动
     备份带到新设备会出现「新设备默认暂停/入口关闭」；API 30 及以下用
     `fullBackupContent`，API 31+ 用 `data_extraction_rules`。
-11. **单点写入**：平台通道、磁贴、接收器都只调用 `AutoStateBridge`；写偏好后由
-    它刷新 id=2 与磁贴。`RstarAccessibilityService` 只把 `sInstance` 改为包内可见，
-    行数仍为 209。
+11. **单点写入**：平台通道、接收器都只调用 `AutoStateBridge`；写偏好后由它刷新
+    id=2 卡片。`RstarAccessibilityService` 只把 `sInstance` 改为包内可见，行数仍为 209。
 
 ## 影响
 
-- Manifest 新增磁贴服务与备份规则；不改包名、schema、bridge 签名、JNI 符号、
-  Rust 代码或依赖。
-- 关闭入口后服务降级为普通绑定服务，系统回收风险上升；这是 owner 选择的代价，
-  磁贴只能重新打开卡片，不能阻止回收。
+- Manifest 新增备份规则（磁贴服务已取消，见改版记录）；不改包名、schema、
+  bridge 签名、JNI 符号、Rust 代码或依赖。
+- 关闭入口后服务降级为普通绑定服务，系统回收风险上升；这是 owner 选择的代价。
+  页面在手动关闭时提示把本应用加入系统省电/后台白名单，但不承诺系统绝不回收。
 - AOSP 折叠态的「+」位置与 MIUI 不同（左移 48dp 避让系统展开箭头）；MIUI/HyperOS
   路径不变（原折叠布局、加号贴右），两套外观都需按各自真机截图验收。
 - 暂停语义是「一直暂停到手动恢复」；已有草稿确认仍按 AUTO 入库，设置页与 ADR
@@ -87,7 +91,18 @@ owner 2026-12-12 定下语义：通知栏入口与自动记账拆成两个开关
 - 暂停 30 分钟后自动恢复：owner 明确选择手动恢复，否决。
 - 整卡 `contentIntent` + 独立暂停按钮：需要额外控件或长按，挤占 36dp 卡片，
   且不符合 owner 划定的三热区，否决。
-- 为磁贴引入新依赖或提升渠道 importance：本轮不新增依赖，磁贴不承诺置顶/保活，
-  渠道仍为 `IMPORTANCE_MIN`，否决。
+- 保留磁贴作为「打开 App」入口或改成开关：`TileService` 不能保活，保留只会让
+  用户误以为有第二个保活手段；改开关又与总开关重复。整类删除，否决保留。
 - 把入口/暂停写进 `.rstar` 备份：需要动 DTO/FRB/JNI，且设备本地状态跨设备无意义，
   一并排除系统自动备份即可，否决。
+
+## 改版记录（owner 反馈）
+
+1. **2026-12-12 取消快捷设置磁贴**：owner 追问后确认 `TileService` 不能保活——
+   它只在通知栏下拉时被系统临时绑定，点击回调结束即释放；磁贴实际只是「通知栏
+   总开关」的快捷方式，点亮它等于把卡片开回来，与「关卡片」自相矛盾。据此整类
+   删除：`RstarQuickTileService`、Manifest 的 `BIND_QUICK_SETTINGS_TILE` 服务声明、
+   磁贴图标 `ic_tile_rstar`、`tile_*` 文案、`requestAddTile` 平台通道与 Dart 侧
+   入口一并移除；`auto_prefs` 没有磁贴专用键。关闭通知栏总开关改为弹窗提示把
+   本应用加入系统省电/后台白名单（中英文 l10n），只在手动关闭时弹出，升级默认开
+   与状态同步不弹。三热区、五态卡片、暂停语义与 Rust 门控真值不变。

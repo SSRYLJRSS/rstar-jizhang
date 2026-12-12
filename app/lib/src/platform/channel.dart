@@ -306,17 +306,6 @@ class PlatformChannel {
     }
   }
 
-  /// Android 13+ 请求添加「通知栏记账」磁贴；低版本/失败返回 false。
-  static Future<bool> requestAddTile() async {
-    try {
-      return await _channel.invokeMethod<bool>('requestAddTile') ?? false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
-
   /// 首次使用申请通知权限；`notif_asked` 由原生侧持久化，避免每次进页面反复弹。
   static Future<bool> requestNotificationPermissionOnce() async {
     try {

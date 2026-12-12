@@ -111,20 +111,6 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-        <!-- ADR-0069：快捷设置磁贴是入口/开关，不是保活；不能替代无障碍系统绑定。 -->
-        <service
-            android:name="com.cxincx.rstar.RstarQuickTileService"
-            android:exported="true"
-            android:label="@string/tile_label"
-            android:icon="@drawable/ic_tile_rstar"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
-        </service>
         <receiver
             android:name=".DailyReminderReceiver"
             android:exported="false">

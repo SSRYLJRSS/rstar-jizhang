@@ -122,6 +122,14 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 
 ## 4. 装机验收（adb）
 
+- **`install -r` 覆盖安装会让 HyperOS 移出无障碍授权**：覆盖安装（`adb install -r`）
+  或应用升级后，HyperOS 可能把本应用从无障碍服务列表移除，卡片完全不出现、
+  自动记账也不工作；这是系统行为，不是应用崩溃。先查
+  `adb shell settings get secure enabled_accessibility_services`，若缺少
+  `com.cxincx.rstar_flutter/com.google.android.accessibility.selecttospeak.SelectToSpeakService`，
+  用 `settings put secure enabled_accessibility_services` 写回（保留已有组件，
+  以 `:` 分隔）并 `settings put secure accessibility_enabled 1`。升级说明与发版
+  检查必须包含这一条。
 - **包名**：`com.cxincx.rstar_flutter`（applicationId 与 namespace 同名）。
   启动：`adb shell monkey -p com.cxincx.rstar_flutter -c android.intent.category.LAUNCHER 1`。
   `am start -n com.cxincx.rstar_flutter/.MainActivity` 同样可用（Manifest 已声明 `.MainActivity`）。

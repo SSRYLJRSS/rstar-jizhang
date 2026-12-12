@@ -124,7 +124,6 @@ class _FakeGateway implements AutoBookkeepingGateway {
   int clearPauseCalls = 0;
   int requestNotificationCalls = 0;
   int openNotificationSettingsCalls = 0;
-  int requestTileCalls = 0;
   int? mirrorValue;
 
   @override
@@ -311,12 +310,6 @@ class _FakeGateway implements AutoBookkeepingGateway {
   @override
   Future<bool> openNotificationSettings() async {
     openNotificationSettingsCalls++;
-    return true;
-  }
-
-  @override
-  Future<bool> requestAddTile() async {
-    requestTileCalls++;
     return true;
   }
 
@@ -612,6 +605,9 @@ void main() {
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
 
+    // 进页面/状态同步不弹提示；只有手动关闭才弹。
+    expect(find.text('通知栏卡片已关闭'), findsNothing);
+
     await tester.tap(find.byKey(AutoBookkeepingView.entrySwitchKey));
     await tester.pumpAndSettle();
 
@@ -628,7 +624,12 @@ void main() {
           .value,
       isFalse,
     );
-    expect(find.textContaining('通知栏卡片已关闭'), findsOneWidget);
+    expect(find.text('通知栏卡片已关闭'), findsOneWidget);
+    expect(find.textContaining('省电策略/自启动'), findsOneWidget);
+
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('通知栏卡片已关闭'), findsNothing);
   });
 
   // ADR-0069：状态行与卡片共用 paused；自动开时给出恢复入口。

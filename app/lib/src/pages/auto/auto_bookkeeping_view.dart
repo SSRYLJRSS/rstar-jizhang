@@ -56,7 +56,6 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onOpenNotificationListener,
     required this.onRefresh,
     required this.onPreview,
-    required this.onAddTile,
     required this.onPickBook,
     required this.onPickAccount,
     required this.onConfirmDraft,
@@ -138,9 +137,6 @@ class AutoBookkeepingView extends StatelessWidget {
 
   /// 去系统设置开启通知权限/渠道。
   final VoidCallback onOpenNotificationSettings;
-
-  /// 请求添加快捷设置磁贴。
-  final VoidCallback onAddTile;
 
   /// 草稿模式变更。
   final ValueChanged<bool> onToggleDraftMode;

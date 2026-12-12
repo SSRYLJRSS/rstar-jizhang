@@ -1958,14 +1958,14 @@ abstract class RstarStrings {
   /// 警告按钮：去系统设置开启。
   String get autoWarningOpen;
 
-  /// 关闭通知栏总开关后的页面提示（提到磁贴可重新开启）。
-  String get autoEntryOffToast;
+  /// 手动关闭通知栏总开关后的弹窗标题。
+  String get autoEntryOffTitle;
+
+  /// 手动关闭通知栏总开关后的弹窗正文：建议加入系统省电/后台白名单。
+  String get autoEntryOffBody;
 
   /// 入口为开但无障碍未连接时的提示。
   String get autoEntryNeedService;
-
-  /// SnackBar 动作：添加「通知栏记账」磁贴。
-  String get autoAddTile;
 
   /// 系统无障碍授权状态标题（独立于应用内总开关）。
   String get autoServiceStateTitle;
@@ -4835,11 +4835,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoWarningOpen => '去开启';
   @override
-  String get autoEntryOffToast => '通知栏卡片已关闭。可在系统快捷设置里添加「通知栏记账」磁贴，随时重新开启。';
+  String get autoEntryOffTitle => '通知栏卡片已关闭';
+  @override
+  String get autoEntryOffBody =>
+      '自动记账仍会继续工作，但系统在内存紧张时可能回收后台服务。'
+      '建议在「设置 → 应用 → R星记账 → 省电策略/自启动」里允许它后台运行。';
   @override
   String get autoEntryNeedService => '开启无障碍服务后卡片才会出现';
-  @override
-  String get autoAddTile => '添加磁贴';
   @override
   String get autoServiceStateTitle => '系统无障碍服务';
   @override
@@ -7602,13 +7604,15 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoWarningOpen => 'Open settings';
   @override
-  String get autoEntryOffToast =>
-      'Notification card turned off. Add the Notification card tile in Quick Settings to turn it back on anytime.';
+  String get autoEntryOffTitle => 'Notification card turned off';
+  @override
+  String get autoEntryOffBody =>
+      'Auto bookkeeping still works, but the system may stop the background '
+      'service when memory is low. To keep it reliable, allow Rstar to run in '
+      'the background under Settings → Apps → Rstar → Battery saver / Autostart.';
   @override
   String get autoEntryNeedService =>
       'The card appears after the accessibility service is enabled';
-  @override
-  String get autoAddTile => 'Add tile';
   @override
   String get autoServiceStateTitle => 'System accessibility service';
   @override
