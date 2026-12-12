@@ -9964,13 +9964,21 @@ fn xxjz_sheet_merge_summaries(
     for book in &workbook.books {
         let summary = &book.summary;
         out.expense_count += summary.expense_count;
-        out.expense_total_cents = out.expense_total_cents.saturating_add(summary.expense_total_cents);
+        out.expense_total_cents = out
+            .expense_total_cents
+            .saturating_add(summary.expense_total_cents);
         out.income_count += summary.income_count;
-        out.income_total_cents = out.income_total_cents.saturating_add(summary.income_total_cents);
+        out.income_total_cents = out
+            .income_total_cents
+            .saturating_add(summary.income_total_cents);
         out.transfer_count += summary.transfer_count;
-        out.transfer_total_cents = out.transfer_total_cents.saturating_add(summary.transfer_total_cents);
+        out.transfer_total_cents = out
+            .transfer_total_cents
+            .saturating_add(summary.transfer_total_cents);
         out.preferential_count += summary.preferential_count;
-        out.preferential_total_cents = out.preferential_total_cents.saturating_add(summary.preferential_total_cents);
+        out.preferential_total_cents = out
+            .preferential_total_cents
+            .saturating_add(summary.preferential_total_cents);
         out.date_min_ms = match (out.date_min_ms, summary.date_min_ms) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

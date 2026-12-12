@@ -307,6 +307,14 @@ fn build_workbook_plan_inner(
         book.summary = summarize(&book.book_name, &book.rows, ImageReport::default())?;
     }
 
+    // 一行总览：预览首屏直接给出「导入多少本、三表笔数与合计、跳过哪些表、缺图几张」，
+    // 与下方逐条明细互补，避免用户在多本/多表时自行汇总。
+    warnings.push(preflight_summary_line(
+        &books,
+        &skipped_sheets,
+        image_report.missing,
+    ));
+
     Ok(WorkbookPlan {
         books,
         images: image_report,
@@ -314,6 +322,53 @@ fn build_workbook_plan_inner(
         skipped_sheets,
         skipped_rows,
     })
+}
+
+/// 汇总整本预检的一行总览；金额以「元.角分」呈现，计数含跨账本合计。
+fn preflight_summary_line(
+    books: &[ImportPlan],
+    skipped_sheets: &[SkippedSheet],
+    missing_images: usize,
+) -> String {
+    let mut expense_count = 0usize;
+    let mut expense_cents = 0i64;
+    let mut income_count = 0usize;
+    let mut income_cents = 0i64;
+    let mut transfer_count = 0usize;
+    let mut transfer_cents = 0i64;
+    for book in books {
+        let summary = &book.summary;
+        expense_count += summary.expense_count;
+        expense_cents = expense_cents.saturating_add(summary.expense_total_cents);
+        income_count += summary.income_count;
+        income_cents = income_cents.saturating_add(summary.income_total_cents);
+        transfer_count += summary.transfer_count;
+        transfer_cents = transfer_cents.saturating_add(summary.transfer_total_cents);
+    }
+    let skipped = |name: &str| -> usize {
+        skipped_sheets
+            .iter()
+            .filter(|sheet| sheet.name == name)
+            .map(|sheet| sheet.data_rows)
+            .sum()
+    };
+    format!(
+        "将导入 {} 本 / 支出 {expense_count} 笔 合计 {} / 收入 {income_count} 笔 合计 {} / 转账 {transfer_count} 笔 合计 {} / 跳过 借贷 {}、应收 {}、应付 {} / 缺图 {missing_images} 张",
+        books.len(),
+        format_cents_yuan(expense_cents),
+        format_cents_yuan(income_cents),
+        format_cents_yuan(transfer_cents),
+        skipped("借贷"),
+        skipped("应收款"),
+        skipped("应付款"),
+    )
+}
+
+/// 分 → 「元.角分」文本；纯整数运算，不经浮点。
+fn format_cents_yuan(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let abs = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", abs / 100, abs % 100)
 }
 
 fn push_unique(warnings: &mut Vec<String>, message: String) {
@@ -1489,6 +1544,13 @@ mod tests {
         assert!(
             warning.is_some_and(|warning| warning.contains("应付款 1 行")),
             "缺少跳过表提示: {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("跳过 借贷 2、应收 1、应付 1")),
+            "缺少一行总览: {:?}",
             plan.warnings
         );
     }
