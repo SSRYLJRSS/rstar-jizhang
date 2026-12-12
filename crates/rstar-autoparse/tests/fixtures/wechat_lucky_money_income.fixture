@@ -1,9 +1,15 @@
-# 微信红包收入
+# 微信红包收入（领取后详情页；金额是独立小数节点，不是 ¥ 前缀文本）
 name: wechat_lucky_money_income
 channel: page
 package: com.tencent.mm
-activity: com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI
+activity: com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI
 expect: income
 amount: 888
-text: ¥8.88
-text: 已存入零钱
+account: 微信零钱
+note: <发送者>的红包
+text: 图片
+text: 返回
+text: <发送者>的红包
+text: 8.88
+text: 元
+text: 已存入零钱，可直接提现

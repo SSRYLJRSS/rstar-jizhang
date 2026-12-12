@@ -175,9 +175,14 @@ fn parse_alipay(input: PageInput<'_>) -> ParseOutcome {
 }
 
 fn parse_wechat(input: PageInput<'_>) -> ParseOutcome {
-    // 红包详情页方向/金额/账户/分类都有自己的强证据，先于通用支付页解析。
-    if let Some(rp) = wechat::classify_red_packet(input.activity, input.texts) {
-        return build_red_packet_outcome(input, rp);
+    // 红包页与通用支付页互斥：红包方向/金额/账户/分类只由红包强标记决定。
+    // 活动缓存可能滞后（详情页带着打开/领取 activity 派发），若只认详情 activity，
+    // 同一页会被通用收入分支再记一笔（备注取到封面图的「图片」）。
+    if wechat::is_lucky_money_activity(input.activity) {
+        return match wechat::classify_red_packet(input.activity, input.texts) {
+            Some(rp) => build_red_packet_outcome(input, rp),
+            None => unknown(),
+        };
     }
     let (page, _) = wechat::classify(input.activity, input.texts);
     if page == PageKind::Unknown {
@@ -1100,6 +1105,66 @@ mod tests {
         assert_eq!(out.account_name.as_deref(), Some("微信零钱"));
         assert_eq!(out.category_name.as_deref(), Some("红包"));
         assert_eq!(d.source, RP_SOURCE_IN);
+    }
+
+    /// 同一红包详情树无论活动缓存停在哪个 luckymoney activity，一次 `parse`
+    /// 只能产出 1 个红包草稿；绝不能再出通用收入分支的「图片」草稿。
+    #[test]
+    fn red_packet_page_has_single_red_packet_outcome() {
+        let acts = [
+            RP_DETAIL,
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBeforeDetailUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyBusiReceiveUI",
+        ];
+        let receive = v(&[
+            "图片",
+            "返回",
+            "更多",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+        ]);
+        let send = v(&[
+            "图片",
+            "返回",
+            "更多",
+            "封面由个人制作",
+            "<自己的>红包",
+            "1个红包共0.01元",
+            "<接收者>",
+            "0.01元",
+            "18:01",
+        ]);
+        for (texts, source, kind) in [
+            (&receive, RP_SOURCE_IN, BillKind::Income),
+            (&send, RP_SOURCE_OUT, BillKind::Expense),
+        ] {
+            for act in acts {
+                let out = parse(input(wechat::PKG_WECHAT, act, texts, 7, 18));
+                let drafts: Vec<_> = out.draft.iter().collect();
+                assert_eq!(drafts.len(), 1, "act={act} 应只产 1 个草稿");
+                assert_eq!(drafts[0].source, source, "act={act}");
+                assert_eq!(drafts[0].kind, kind, "act={act}");
+                assert_eq!(drafts[0].amount, 1, "act={act}");
+            }
+        }
+    }
+
+    /// 证据不足的红包页（只采到封面图与金额）不得回落成通用收入草稿。
+    #[test]
+    fn red_packet_page_without_markers_produces_no_draft() {
+        let t = v(&["图片", "返回", "0.02"]);
+        for act in [
+            RP_DETAIL,
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI",
+        ] {
+            let out = parse(input(wechat::PKG_WECHAT, act, &t, 7, 18));
+            assert_eq!(out.page, PageKind::Unknown, "act={act}");
+            assert!(out.draft.is_none(), "act={act}");
+        }
     }
 
     /// T2：`已存入零钱通` 先于 `已存入零钱` 判断。

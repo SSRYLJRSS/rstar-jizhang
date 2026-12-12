@@ -902,7 +902,7 @@ fn diag_field(s: &str) -> String {
         .collect()
 }
 
-/// 写入分支诊断行：账本 + 分类名/匹配结果 + 账户名/匹配结果。
+/// 写入分支诊断行：账本 + 分类名/匹配结果 + 账户名/匹配结果 + 草稿来源。
 ///
 /// 用与真实入库同一套解析函数（不改语义）；查询失败只降级成 `error`，
 /// 绝不因为诊断把入账弄失败。
@@ -951,12 +951,13 @@ fn write_diag_line(
         }
     };
     format!(
-        "auto book={} cat={} match={} acct={} amatch={}",
+        "auto book={} cat={} match={} acct={} amatch={} src={}",
         cfg.book_id,
         diag_field(cat),
         cat_match,
         diag_field(acct),
-        amatch
+        amatch,
+        diag_field(&draft.source)
     )
 }
 
@@ -4692,6 +4693,10 @@ mod tests {
         assert!(line.contains("match=one:"), "{line}");
         assert!(line.contains("acct=微信零钱"), "{line}");
         assert!(line.contains("amatch=none"), "{line}");
+        assert!(
+            line.contains("src=auto:wechat:redpacket_in"),
+            "诊断行应带来源以便区分分支：{line}"
+        );
         let _ = std::fs::remove_file(&db);
     }
 
@@ -4800,6 +4805,71 @@ mod tests {
         assert_eq!(drafts.len(), 2, "收/发红包都应进草稿箱");
         assert!(drafts.iter().any(|d| d.kind == 1 && d.amount_cents == 1));
         assert!(drafts.iter().any(|d| d.kind == 0 && d.amount_cents == 1));
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// 同一笔红包的两次事件（详情 activity + 滞后的打开 activity）只落 1 条草稿。
+    ///
+    /// 回归：活动缓存滞后时通用分支曾按「已存入零钱」的页面文本再记一笔
+    /// 「未分类 / 图片」收入；两次都必须走红包来源，由红包 5 分钟键归并。
+    #[test]
+    fn red_packet_produces_exactly_one_draft() {
+        const DETAIL: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
+        const STALE: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewReceiveUI";
+        let db = temp_db_draft("rp_one_draft");
+        let now = 1_760_000_000_000;
+        let raw = [
+            "图片",
+            "返回",
+            "更多",
+            "<发送者>的红包",
+            "恭喜发财，大吉大利",
+            "0.01",
+            "元",
+            "已存入零钱，可直接提现",
+        ];
+        let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
+        for (i, activity) in [DETAIL, STALE].iter().enumerate() {
+            let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+                package: "com.tencent.mm",
+                activity,
+                texts: &texts,
+                now_ms: now + i as i64 * 1_000,
+                hour: 18,
+                extra_ali_activities: &[],
+            });
+            let draft = out.draft.expect("红包页应产草稿");
+            assert_eq!(
+                draft.source,
+                rstar_autoparse::RP_SOURCE_IN,
+                "act={activity}"
+            );
+            let r = store_draft_with_order(
+                &db,
+                "com.tencent.mm",
+                "rp-one",
+                Channel::A11y,
+                &draft,
+                out.account_name.as_deref(),
+                out.target_account_name.as_deref(),
+                out.category_name.as_deref(),
+                None,
+                now + i as i64 * 1_000,
+                Lang::Zh,
+            )
+            .unwrap();
+            if i == 0 {
+                assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
+            } else {
+                assert!(matches!(r, StoreResult::Duplicate), "{r:?}");
+            }
+        }
+        let conn = rstar_storage::open(&db).unwrap();
+        let drafts = list_drafts(&conn).unwrap();
+        assert_eq!(drafts.len(), 1, "同一笔红包只应有一条草稿");
+        assert_eq!(drafts[0].category_name, "红包");
+        assert_eq!(drafts[0].note, "<发送者>的红包");
+        assert_eq!(drafts[0].amount_cents, 1);
         let _ = std::fs::remove_file(&db);
     }
 
