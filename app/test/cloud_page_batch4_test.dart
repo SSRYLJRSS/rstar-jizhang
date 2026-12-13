@@ -376,6 +376,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('账本与照片恢复'), findsOneWidget);
+    expect(
+      find.text('从云端取回整本账本（含全部明细）和照片；会整体替换本机账本与照片，恢复前校验哈希与引用集合。'),
+      findsOneWidget,
+    );
+    expect(find.text('恢复'), findsOneWidget);
     expect(find.text('rstar-2026.db'), findsOneWidget);
     expect(find.textContaining('明细 3 笔'), findsOneWidget);
     expect(find.textContaining('照片 2 张'), findsOneWidget);
@@ -384,7 +390,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('photo-restore-db-1')));
     await tester.pumpAndSettle();
-    expect(find.text('确认配对恢复'), findsOneWidget);
+    expect(find.text('确认账本与照片恢复'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(AlertDialog),
@@ -395,10 +401,7 @@ void main() {
     expect(find.textContaining('没有 meta'), findsOneWidget);
 
     await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('配对恢复'),
-      ),
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
     );
     await tester.pumpAndSettle();
     expect(restore.committed, isTrue);
@@ -436,10 +439,7 @@ void main() {
     await tester.tap(find.byKey(const Key('photo-restore-db-1')));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('配对恢复'),
-      ),
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
     );
     await tester.pump();
 

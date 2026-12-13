@@ -4476,7 +4476,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupRecordDbSnapshot => '数据库快照';
   @override
-  String get cloudDbHomeRestoreHint => '这里只恢复账本；需要一并恢复照片，请在阿里云盘页使用「配对恢复」。';
+  String get cloudDbHomeRestoreHint =>
+      '这里只恢复账本（不含照片）；要连同照片一起恢复，请到阿里云盘页用「账本与照片恢复」。';
   @override
   String get cloudRestorePasswordHint => '密码只保存在原手机；换机后需手动输入。忘记密码无法找回。';
   @override
@@ -5261,11 +5262,12 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoSyncDeleteConfirm => '确认删除';
   @override
-  String get photoRestoreTitle => '照片配对恢复';
+  String get photoRestoreTitle => '账本与照片恢复';
   @override
-  String get photoRestoreHint => '账本包与云端照片集合配对恢复；恢复前会校验哈希与引用集合。';
+  String get photoRestoreHint =>
+      '从云端取回整本账本（含全部明细）和照片；会整体替换本机账本与照片，恢复前校验哈希与引用集合。';
   @override
-  String get photoRestoreEmpty => '云端没有可配对恢复的账本';
+  String get photoRestoreEmpty => '云端没有可恢复的账本';
   @override
   String get photoRestoreLoading => '正在读取可恢复账本…';
   @override
@@ -5277,9 +5279,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String photoRestoreSize(String size) => '大小 $size';
   @override
-  String get photoRestoreButton => '配对恢复';
+  String get photoRestoreButton => '恢复';
   @override
-  String get photoRestorePreviewTitle => '确认配对恢复';
+  String get photoRestorePreviewTitle => '确认账本与照片恢复';
   @override
   String photoRestorePreviewBody(
     String name,
@@ -7202,7 +7204,7 @@ class RstarStringsEn extends RstarStrings {
   String get backupRecordDbSnapshot => 'Database snapshot';
   @override
   String get cloudDbHomeRestoreHint =>
-      'This restores only the ledger; use "Paired restore" on the Aliyun Drive page to restore photos as well.';
+      'This restores only the ledger (not photos); to restore photos as well, use "Ledger & photo restore" on the Aliyun Drive page.';
   @override
   String get cloudRestorePasswordHint =>
       'The password is stored only on the original phone; enter it manually '
@@ -8054,12 +8056,12 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoSyncDeleteConfirm => 'Delete';
   @override
-  String get photoRestoreTitle => 'Photo-paired restore';
+  String get photoRestoreTitle => 'Ledger & photo restore';
   @override
   String get photoRestoreHint =>
-      'Restore a ledger together with its cloud photo set; hashes and references are verified first.';
+      'Restore the whole ledger (all entries) and its photos from the cloud; this replaces this device\'s ledger and photos, and hashes and references are verified first.';
   @override
-  String get photoRestoreEmpty => 'No paired ledger backups in the cloud';
+  String get photoRestoreEmpty => 'No restorable ledger in the cloud';
   @override
   String get photoRestoreLoading => 'Loading restorable ledgers…';
   @override
@@ -8073,9 +8075,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String photoRestoreSize(String size) => 'Size $size';
   @override
-  String get photoRestoreButton => 'Paired restore';
+  String get photoRestoreButton => 'Restore';
   @override
-  String get photoRestorePreviewTitle => 'Confirm paired restore';
+  String get photoRestorePreviewTitle => 'Confirm ledger & photo restore';
   @override
   String photoRestorePreviewBody(
     String name,
