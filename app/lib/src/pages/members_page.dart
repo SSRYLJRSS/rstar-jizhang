@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
@@ -47,9 +48,10 @@ class _MembersPageState extends State<MembersPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = userError(e, s, fallback: s.loadFailed);
       });
     }
   }
@@ -105,7 +107,10 @@ class _MembersPageState extends State<MembersPage> {
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) {
+        final s = stringsOf(context);
+        _snack(userError(e, s, fallback: s.msgSaveFailed));
+      }
     }
   }
 
@@ -144,7 +149,7 @@ class _MembersPageState extends State<MembersPage> {
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -171,7 +176,7 @@ class _MembersPageState extends State<MembersPage> {
       await softDeleteMember(id: member.id);
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s, fallback: s.msgDeleteFailed));
     }
   }
 

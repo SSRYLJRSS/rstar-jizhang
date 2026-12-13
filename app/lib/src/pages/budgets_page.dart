@@ -32,6 +32,7 @@ import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'budget_items_view.dart';
@@ -194,8 +195,9 @@ class _BudgetsPageState extends State<BudgetsPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _snapshot = null;
       });
     }
@@ -236,8 +238,9 @@ class _BudgetsPageState extends State<BudgetsPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _itemsError = e.toString();
+        _itemsError = userError(e, s, fallback: s.loadFailed);
         _items = null;
       });
     }
@@ -383,7 +386,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
       );
       if (mounted) await _reloadItems();
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -424,7 +427,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
       );
       if (mounted) await _reloadItems();
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -451,7 +454,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
       await deleteBudgetGroup(id: group.id);
       if (mounted) await _reloadItems();
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -478,7 +481,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
       await deleteBudgetItem(id: row.item.id);
       if (mounted) await _reloadItems();
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -1199,8 +1202,9 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _row = null;
       });
     }
@@ -1269,7 +1273,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
-      _toast('${s.msgDeleteFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgDeleteFailed));
     }
   }
 
@@ -1659,7 +1663,7 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 

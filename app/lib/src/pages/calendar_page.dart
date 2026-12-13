@@ -140,8 +140,9 @@ class _CalendarPageState extends State<CalendarPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _loading = false;
       });
     }

@@ -340,7 +340,9 @@ class _CreatePageState extends State<CreatePage> {
       if (!mounted) return;
       setState(() => _loading = false);
     } catch (e) {
-      _fail(e.toString());
+      if (!mounted) return;
+      final s = stringsOf(context);
+      _fail(userError(e, s, fallback: s.loadFailed));
     }
   }
 
@@ -431,7 +433,9 @@ class _CreatePageState extends State<CreatePage> {
       await _reloadSelectors();
       if (mounted) setState(() {});
     } catch (e) {
-      _fail(e.toString());
+      if (!mounted) return;
+      final s = stringsOf(context);
+      _fail(userError(e, s, fallback: s.loadFailed));
     }
   }
 
@@ -754,7 +758,7 @@ class _CreatePageState extends State<CreatePage> {
       if (picked == null || !mounted) return;
       await _applyTemplate(picked);
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -879,7 +883,7 @@ class _CreatePageState extends State<CreatePage> {
         _refundCents = latest.fold<int>(0, (sum, r) => sum + r.amountCents);
       });
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -2592,7 +2596,7 @@ class _CreatePageState extends State<CreatePage> {
       final path = await pickAndStorePhoto(bookId: info.bookId, camera: camera);
       if (path != null && mounted) setState(() => _photos.add(path));
     } catch (e) {
-      if (mounted) _toast('$e');
+      if (mounted) _toast(userError(e, stringsOf(context)));
     }
   }
 
@@ -2787,7 +2791,7 @@ class _CreatePageState extends State<CreatePage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _locating = false);
-      _toast('$e');
+      _toast(userError(e, stringsOf(context)));
     }
   }
 

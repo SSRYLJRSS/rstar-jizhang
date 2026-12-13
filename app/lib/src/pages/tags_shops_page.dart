@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../db.dart';
 import '../design/components/empty_state.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -78,9 +79,10 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = userError(e, s, fallback: s.loadFailed);
       });
     }
   }
@@ -189,7 +191,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -269,7 +271,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -280,7 +282,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       await softDeleteTag(id: tag.id);
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -291,7 +293,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       await softDeleteShop(id: shop.id);
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -334,7 +336,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -353,7 +355,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
       }
       await _load();
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 

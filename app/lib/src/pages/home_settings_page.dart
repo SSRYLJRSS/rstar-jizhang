@@ -10,6 +10,7 @@ import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../home_prefs.dart';
 import '../home_quick.dart';
 import '../l10n.dart';
@@ -51,9 +52,10 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
         _loading = false;
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
       });
     }
   }
@@ -65,10 +67,11 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
       await (widget.save ?? saveHomePrefs)(normalized);
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text('${stringsOf(context).msgSaveFailed}: $e')),
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
         );
     }
   }

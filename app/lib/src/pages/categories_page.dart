@@ -666,7 +666,7 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 

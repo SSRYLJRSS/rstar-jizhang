@@ -5,7 +5,6 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../amount.dart';
 import '../budget_period.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
@@ -15,6 +14,7 @@ import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -575,8 +575,9 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = '$e';
+        _error = userError(e, s, fallback: s.msgSaveFailed);
         _saving = false;
       });
     }
@@ -1130,8 +1131,9 @@ class _BudgetTransferSheetState extends State<_BudgetTransferSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = '$e';
+        _error = userError(e, s, fallback: s.msgSaveFailed);
         _saving = false;
       });
     }

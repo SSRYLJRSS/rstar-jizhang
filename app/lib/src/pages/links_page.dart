@@ -13,6 +13,7 @@ import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -60,7 +61,8 @@ class _LinksPageState extends State<LinksPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      final s = stringsOf(context);
+      setState(() => _error = userError(e, s, fallback: s.loadFailed));
     }
   }
 
@@ -108,7 +110,7 @@ class _LinksPageState extends State<LinksPage> {
       await createDetailLink(bookId: info.bookId, name: name);
       await _reload();
     } catch (e) {
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -120,7 +122,7 @@ class _LinksPageState extends State<LinksPage> {
       await renameDetailLink(id: link.id, name: name);
       await _reload();
     } catch (e) {
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -148,7 +150,7 @@ class _LinksPageState extends State<LinksPage> {
       await deleteDetailLink(id: link.id);
       await _reload();
     } catch (e) {
-      _toast('${s.msgDeleteFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgDeleteFailed));
     }
   }
 

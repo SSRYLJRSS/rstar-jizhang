@@ -577,8 +577,9 @@ class _ListPageState extends State<ListPage> {
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _month = null;
         _loading = false;
       });
@@ -886,7 +887,9 @@ class _ListPageState extends State<ListPage> {
       setState(() => _busy = false);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('${s.msgDeleteFailed}: $e')));
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgDeleteFailed))),
+        );
       // 可能已删掉其中若干笔：重载以对齐真实数据（选择集在 _reload 里按存活行收敛）
       await _reload();
     }
@@ -911,7 +914,9 @@ class _ListPageState extends State<ListPage> {
       setState(() => _busy = false);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('${s.msgSaveFailed}: $e')));
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+        );
       await _reload();
     }
   }
@@ -1334,7 +1339,9 @@ class _ListPageState extends State<ListPage> {
       if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('$e')));
+          ..showSnackBar(
+            SnackBar(content: Text(userError(e, stringsOf(context)))),
+          );
       }
       return;
     }

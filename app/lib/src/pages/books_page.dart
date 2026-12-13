@@ -33,6 +33,7 @@ import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'books/book_form_sheet.dart';
@@ -90,8 +91,9 @@ class _BooksPageState extends State<BooksPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _books = <BookDto>[];
         _currencies = <CurrencyDto>[];
         _counts = <int, int>{};
@@ -147,7 +149,7 @@ class _BooksPageState extends State<BooksPage> {
       await _reload();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -160,7 +162,7 @@ class _BooksPageState extends State<BooksPage> {
       await switchBook(bookId: b.id);
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
       return;
     }
     if (!mounted) return;
@@ -420,7 +422,7 @@ class _BooksPageState extends State<BooksPage> {
       _toast(s.templatesCopied(count.toInt()));
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 

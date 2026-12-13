@@ -8,9 +8,9 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../amount.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
+import '../../format.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
 
@@ -61,7 +61,7 @@ abstract final class RefundManageSheet {
         await onSave(input);
         await refresh(setSheetState);
       } catch (e) {
-        if (context.mounted) _snack(context, '$e');
+        if (context.mounted) _snack(context, userError(e, s));
       }
     }
 
@@ -92,7 +92,7 @@ abstract final class RefundManageSheet {
         await onDelete(r.id);
         await refresh(setSheetState);
       } catch (e) {
-        if (context.mounted) _snack(context, '$e');
+        if (context.mounted) _snack(context, userError(e, s));
       }
     }
 

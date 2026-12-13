@@ -26,6 +26,7 @@ import '../db.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../reminder_planner.dart';
 import '../pages/accounts_page.dart';
@@ -412,7 +413,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -428,7 +429,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       currencies = await listCurrencies();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.loadFailed}: $e');
+      _toast(userError(e, s, fallback: s.loadFailed));
       return;
     }
     if (!mounted) return;

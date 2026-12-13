@@ -18,6 +18,7 @@ import '../../design/components/grouped_list_tile.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
+import '../../format.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
 
@@ -179,7 +180,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -212,7 +213,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      _toast('${s.msgDeleteFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgDeleteFailed));
     }
   }
 

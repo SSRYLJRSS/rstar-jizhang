@@ -121,8 +121,9 @@ class PairedRestoreSection extends StatelessWidget {
             ),
             const SizedBox(width: Tokens.s8),
             Expanded(
+              // 只展示可读的失败提示：详情串由调用方汇总（可能是原始异常文本）。
               child: Text(
-                '${s.loadFailed}：$error',
+                s.loadFailed,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
                 ),

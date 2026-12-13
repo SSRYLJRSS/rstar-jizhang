@@ -163,6 +163,11 @@ abstract class RstarStrings {
   String get msgSaveFailed; // 保存失败
   String get msgDeleteFailed; // 删除失败
   String get msgShareFailed; // 分享失败
+  // 异常分类文案（format.dart 的 userError 使用；原始异常不直接展示）
+  String get errNetwork; // 网络异常
+  String get errPermission; // 权限不足
+  String get errStorage; // 存储异常
+  String get errGeneric; // 通用操作失败
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -3132,6 +3137,14 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgShareFailed => '分享失败';
   @override
+  String get errNetwork => '网络异常，请检查网络后重试';
+  @override
+  String get errPermission => '权限不足，无法完成此操作';
+  @override
+  String get errStorage => '存储异常，请重试';
+  @override
+  String get errGeneric => '操作失败，请重试';
+  @override
   String get msgSelectCategory => '请选择分类';
 
   // ---- 通用表单（WP-13） ----
@@ -5790,6 +5803,15 @@ class RstarStringsEn extends RstarStrings {
   String get msgDeleteFailed => 'Delete failed';
   @override
   String get msgShareFailed => 'Share failed';
+  @override
+  String get errNetwork =>
+      'Network error. Check your connection and try again.';
+  @override
+  String get errPermission => 'Permission denied.';
+  @override
+  String get errStorage => 'Storage error. Please try again.';
+  @override
+  String get errGeneric => 'Operation failed. Please try again.';
   @override
   String get msgSelectCategory => 'Select a category';
 

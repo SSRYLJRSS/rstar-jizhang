@@ -101,8 +101,9 @@ class _CyclesPageState extends State<CyclesPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _page = null;
       });
     }
@@ -224,7 +225,7 @@ class _CyclesPageState extends State<CyclesPage> {
       await _reload();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: $e');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -1145,7 +1146,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -1623,7 +1624,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -1891,7 +1892,7 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 

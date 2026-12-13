@@ -208,8 +208,9 @@ class _ReimbursePageState extends State<ReimbursePage>
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _loading = false;
         _pendingRows = const <DetailDto>[];
         _doneRows = const <DetailDto>[];
@@ -236,8 +237,9 @@ class _ReimbursePageState extends State<ReimbursePage>
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _loadMoreError = e.toString();
+        _loadMoreError = userError(e, s, fallback: s.loadFailed);
         _loadingMorePending = false;
       });
     }
@@ -262,8 +264,9 @@ class _ReimbursePageState extends State<ReimbursePage>
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _loadMoreError = e.toString();
+        _loadMoreError = userError(e, s, fallback: s.loadFailed);
         _loadingMoreDone = false;
       });
     }
@@ -292,7 +295,9 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('${s.msgSaveFailed}: $e')));
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+        );
     }
   }
 

@@ -28,6 +28,7 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import '../saved_filter_store.dart';
@@ -322,8 +323,9 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _scheduleCount();
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _loading = false;
       });
     }
@@ -794,7 +796,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       await _savedStore.save(_bookId, name, filter);
       if (mounted) _toast(s.filterSaved);
     } catch (e) {
-      if (mounted) _toast('${s.msgSaveFailed}: $e');
+      if (mounted) _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 

@@ -38,6 +38,7 @@ import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -232,8 +233,9 @@ class AccountsPageState extends State<AccountsPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _snapshot = null;
       });
     }
@@ -359,7 +361,7 @@ class AccountsPageState extends State<AccountsPage> {
           await reload();
           if (mounted) _snack(s.undoReconcileDone);
         } catch (e) {
-          if (mounted) _snack('$e');
+          if (mounted) _snack(userError(e, s));
         }
         break;
       case 'checked':
@@ -370,7 +372,7 @@ class AccountsPageState extends State<AccountsPage> {
           );
           await reload();
         } catch (e) {
-          if (mounted) _snack('$e');
+          if (mounted) _snack(userError(e, s));
         }
         break;
       case 'fee':
@@ -433,7 +435,7 @@ class AccountsPageState extends State<AccountsPage> {
         '${s.reconcileDone} · ${s.reconcileDiff} $sign¥${formatCents(diff.abs())}',
       );
     } catch (e) {
-      if (mounted) _snack('$e');
+      if (mounted) _snack(userError(e, s));
     }
   }
 
@@ -1385,7 +1387,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast('${s.msgSaveFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -1418,7 +1420,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      _toast('${s.msgDeleteFailed}: $err');
+      _toast(userError(err, s, fallback: s.msgDeleteFailed));
     }
   }
 
@@ -1788,8 +1790,9 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
       if (fee != null) _loadProgress();
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = '$e';
+        _error = userError(e, s, fallback: s.loadFailed);
         _loading = false;
       });
     }
@@ -1854,8 +1857,9 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = '$e';
+        _error = userError(e, s, fallback: s.msgSaveFailed);
         _saving = false;
       });
     }
@@ -1868,8 +1872,9 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = '$e';
+        _error = userError(e, s, fallback: s.msgDeleteFailed);
         _saving = false;
       });
     }

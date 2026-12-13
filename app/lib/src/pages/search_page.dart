@@ -179,7 +179,8 @@ class _SearchPageState extends State<SearchPage> {
       if (_controller.text.trim().isNotEmpty) await _search();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      final s = stringsOf(context);
+      setState(() => _error = userError(e, s, fallback: s.loadFailed));
     }
   }
 
@@ -286,8 +287,9 @@ class _SearchPageState extends State<SearchPage> {
       });
     } catch (e) {
       if (!mounted || token != _seq) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = e.toString();
+        _error = userError(e, s, fallback: s.loadFailed);
         _searching = false;
       });
     }
@@ -357,8 +359,9 @@ class _SearchPageState extends State<SearchPage> {
       });
     } catch (e) {
       if (!mounted || token != _seq) return;
+      final s = stringsOf(context);
       setState(() {
-        _loadMoreError = e.toString();
+        _loadMoreError = userError(e, s, fallback: s.loadFailed);
         _loadingMore = false;
       });
     }

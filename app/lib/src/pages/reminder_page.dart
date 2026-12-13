@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../platform/channel.dart';
 import '../reminder_planner.dart';
@@ -116,7 +117,9 @@ class _ReminderPageState extends State<ReminderPage> {
       setState(() => _busy = false);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('$e')));
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+        );
     }
   }
 
@@ -139,7 +142,9 @@ class _ReminderPageState extends State<ReminderPage> {
       });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('$e')));
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+        );
     }
   }
 
