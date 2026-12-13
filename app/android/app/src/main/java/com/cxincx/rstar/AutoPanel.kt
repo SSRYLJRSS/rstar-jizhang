@@ -100,6 +100,12 @@ class AutoPanel private constructor(
         service.getSharedPreferences("auto_panel", Context.MODE_PRIVATE)
     }
 
+    /**
+     * 常用顺序快照（key = kind）：面板打开后每个档位只取一次，本次面板内只读。
+     * 点击分类只写偏好，下次打开才重排；否则被点的分类会立刻跳到第一位。
+     */
+    private val commonOrder = HashMap<Int, List<Long>>()
+
     /** 完整分类选择层（null = 未打开）；与主面板同一悬浮窗，不新开窗口。 */
     private var picker: View? = null
 
@@ -202,8 +208,16 @@ class AutoPanel private constructor(
         amountInput = EditText(service).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             isSingleLine = true
-            setText(yuanText(data.optLong("amountCents", 0)))
-            setSelection(text.length)
+            // 金额为 0（快速面板、或金额没解析出来的草稿）时不预填，只给占位提示：
+            // 用户点进来直接输数字，不用先删掉「0.00」。非零草稿金额仍照常预填。
+            val cents = data.optLong("amountCents", 0)
+            if (cents != 0L) {
+                setText(yuanText(cents))
+                setSelection(text.length)
+            } else {
+                hint = yuanText(0)
+                setHintTextColor(theme.textTertiary)
+            }
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(amountColor())
@@ -278,6 +292,9 @@ class AutoPanel private constructor(
         val groupScroll = HorizontalScrollView(service).apply {
             isHorizontalScrollBarEnabled = false
             isFillViewport = true
+            // 一级分组多到一屏放不下：右侧渐隐提示还能横滑（只在可滚动时绘制）。
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(theme.dp(24))
         }
         groupTabs = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         groupScroll.addView(groupTabs)
@@ -474,12 +491,13 @@ class AutoPanel private constructor(
 
         categoryGrid.removeAllViews()
         val quick = quickCats(all, selectedGroup).toMutableList()
-        // 已选分类若不在本组前 12 个，仍需在网格里可见（不改变“最多 12 个”的容量）。
+        // 已选分类若不在本组前 12 个（多是从「全部」跨组选回来的），仍需在网格里可见。
+        // 追加到末尾、挤掉快照里的第 12 个；插到首位会让点击后跳位。
         if (categoryId != 0L && quick.none { it.id == categoryId }) {
             val selectedCat = all.firstOrNull { it.id == categoryId && it.group == selectedGroup }
             if (selectedCat != null) {
-                quick.add(0, selectedCat)
-                if (quick.size > 12) quick.removeAt(quick.size - 1)
+                if (quick.size >= 12) quick.removeAt(quick.size - 1)
+                quick.add(selectedCat)
             }
         }
         for (c in quick) {
@@ -487,7 +505,10 @@ class AutoPanel private constructor(
         }
     }
 
-    /** 应用一次分类选择：更新 categoryId、当前组、常用排序并刷新分类区。 */
+    /**
+     * 应用一次分类选择：更新 categoryId 与当前组并刷新选中态。
+     * 偏好在 [rememberCategory] 里照常写（下次打开生效），但本次网格顺序取自快照，不重排。
+     */
     private fun applyCategory(c: CategoryItem) {
         categoryId = c.id
         selectedGroup = c.group
@@ -506,12 +527,16 @@ class AutoPanel private constructor(
         return out
     }
 
-    /** 当前组快捷小类：常用顺序优先，再按库内顺序，最多 12 个（4×3）。 */
+    /**
+     * 当前组快捷小类：按打开面板时取的常用顺序快照优先，再按库内顺序，最多 12 个（4×3）。
+     * 只读 [commonOrder]，点击分类不会重排本面板的网格。
+     */
     private fun quickCats(all: List<CategoryItem>, group: String?): List<CategoryItem> {
         if (group == null) return emptyList()
         val inGroup = all.filter { it.group == group }
         if (inGroup.isEmpty()) return emptyList()
-        val rank = commonIds(all).withIndex().associate { it.value to it.index }
+        val rank = commonOrder.getOrPut(kind) { commonIds(all) }
+            .withIndex().associate { it.value to it.index }
         val order = inGroup.withIndex().associate { it.value.id to it.index }
         return inGroup
             .sortedWith(
