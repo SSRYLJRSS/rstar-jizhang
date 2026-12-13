@@ -385,7 +385,7 @@ void main() {
       final fields = tester
           .widgetList<TextField>(find.byType(TextField))
           .toList();
-      expect(fields.length, 4); // 名称 + 共享额度组 + 最大额度 + 排序
+      expect(fields.length, 3); // 名称 + 共享额度组 + 最大额度（排序已改为拖动）
       for (final field in fields.skip(1)) {
         expect(field.textAlign, TextAlign.end);
         expect(field.decoration!.filled, isFalse);
@@ -403,6 +403,100 @@ void main() {
       expect(captured!.cardNum, '6222');
       expect(captured!.billingDayMode, 1);
       expect(captured!.repayDayType, 1);
+    });
+  });
+
+  group('账户页 · 拖动排序（ADR-0071）', () {
+    testWidgets('拖动把手改变组内顺序并调用桥接', (tester) async {
+      var accounts = <AccountRowDto>[
+        _account(id: 1, name: 'Alpha', kind: 1, balanceCents: 100, sort: 10),
+        _account(id: 2, name: 'Beta', kind: 1, balanceCents: 200, sort: 20),
+        _account(id: 3, name: 'Gamma', kind: 1, balanceCents: 300, sort: 30),
+      ];
+      List<int>? captured;
+      await tester.pumpWidget(
+        _host(
+          AccountsPage(
+            embedded: true,
+            loadSnapshot: () async => AccountsSnapshot(
+              page: AccountsPageDto(accounts: accounts, netTotalCents: 600),
+              hideAmount: false,
+              collapsed: const <int>{},
+            ),
+            reorderAccounts: (ids) async {
+              captured = ids;
+              final byId = <int, AccountRowDto>{
+                for (final a in accounts) a.id: a,
+              };
+              accounts = <AccountRowDto>[for (final id in ids) byId[id]!];
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ReorderableDragStartListener), findsNWidgets(3));
+
+      // 抓住第三行的「⋮⋮」，向上拖到第一行之上。
+      final handle = find.byKey(accountReorderHandleKey(3));
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -90));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -90));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(captured, isNotNull);
+      expect(captured!.toSet(), <int>{1, 2, 3});
+      expect(
+        captured!.indexOf(3),
+        lessThan(captured!.indexOf(1)),
+        reason: '拖动后 Gamma 应排在 Alpha 之前：$captured',
+      );
+      final gammaTop = tester.getTopLeft(find.byKey(accountRowKey(3))).dy;
+      final alphaTop = tester.getTopLeft(find.byKey(accountRowKey(1))).dy;
+      expect(gammaTop, lessThan(alphaTop), reason: '列表顺序应随拖动改变');
+    });
+
+    testWidgets('有隐藏账户（筛选态）时把手禁用，展开全部后恢复', (tester) async {
+      final accounts = <AccountRowDto>[
+        _account(id: 1, name: 'Visible', kind: 0, balanceCents: 100, sort: 1),
+        _account(
+          id: 2,
+          name: 'Dormant',
+          kind: 0,
+          balanceCents: 0,
+          hideType: 1,
+          sort: 2,
+        ),
+      ];
+      var called = false;
+      await tester.pumpWidget(
+        _host(
+          AccountsPage(
+            embedded: true,
+            loadSnapshot: () async => AccountsSnapshot(
+              page: AccountsPageDto(accounts: accounts, netTotalCents: 100),
+              hideAmount: false,
+              collapsed: const <int>{},
+            ),
+            reorderAccounts: (_) async => called = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 可见账户只有一行；把手仍在，但没有拖动监听（筛选态禁用）。
+      expect(find.byKey(accountReorderHandleKey(1)), findsOneWidget);
+      expect(find.byType(ReorderableDragStartListener), findsNothing);
+      expect(find.byTooltip('Show all accounts to reorder'), findsOneWidget);
+
+      // 显示全部账户后恢复可拖。
+      await tester.tap(find.text('Show zero-balance accounts'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+      expect(called, isFalse);
     });
   });
 

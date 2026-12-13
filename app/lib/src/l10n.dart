@@ -415,6 +415,12 @@ abstract class RstarStrings {
   /// 账户排序。
   String get accountSort;
 
+  /// 拖动排序把手提示。
+  String get accountReorderHandle;
+
+  /// 有筛选时不能拖动排序的提示。
+  String get accountReorderDisabled;
+
   /// 卡有效期。
   String get accountExpireDate;
 
@@ -3440,6 +3446,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get accountSort => '排序';
   @override
+  String get accountReorderHandle => '拖动排序';
+  @override
+  String get accountReorderDisabled => '显示全部账户后才能拖动排序';
+  @override
   String get accountExpireDate => '卡有效期';
   @override
   String get accountExpireDateHint => '用于卡片到期提醒';
@@ -6118,6 +6128,10 @@ class RstarStringsEn extends RstarStrings {
   String get maxLimit => 'Maximum limit';
   @override
   String get accountSort => 'Sort order';
+  @override
+  String get accountReorderHandle => 'Drag to reorder';
+  @override
+  String get accountReorderDisabled => 'Show all accounts to reorder';
   @override
   String get accountExpireDate => 'Card expiry';
   @override

@@ -24,6 +24,7 @@
 // 资产报表：报表页的资产构成属于报表卡（本卡不改其文件）；本页只保证不伪造历史趋势。
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
@@ -102,6 +103,10 @@ Key accountGroupHeaderKey(int index) =>
 /// 账户行 Key（[id] 为账户 id）。
 Key accountRowKey(int id) => ValueKey<String>('account-row-$id');
 
+/// 账户拖动把手 Key（[id] 为账户 id；ADR-0071）。
+Key accountReorderHandleKey(int id) =>
+    ValueKey<String>('account-reorder-handle-$id');
+
 /// 账户 kind → 分组下标（0现金/1储蓄卡/2信用卡/3净资产/4投资/5储值卡/6虚拟/7借款负债）。
 ///
 /// 归并口径见规格 §1：净资产账户 / 储值卡 / 虚拟账户统一进「其他」。
@@ -171,6 +176,7 @@ class AccountsPage extends StatefulWidget {
     this.embedded = false,
     this.loadSnapshot,
     this.saveConfig,
+    this.reorderAccounts,
   });
 
   /// 是否嵌入外壳（无 Scaffold / AppBar / 自带 FAB）。
@@ -181,6 +187,9 @@ class AccountsPage extends StatefulWidget {
 
   /// 展示偏好写入（null = 走 bridge；测试注入记录器）。
   final Future<void> Function(String key, String value)? saveConfig;
+
+  /// 账户拖动排序写入（null = 走 bridge `reorderAccounts`；测试注入记录器）。
+  final Future<void> Function(List<int> accountIds)? reorderAccounts;
 
   @override
   State<AccountsPage> createState() => AccountsPageState();
@@ -298,6 +307,57 @@ class AccountsPageState extends State<AccountsPage> {
       return;
     }
     await setConfig(key: key, value: value);
+  }
+
+  /// 账户拖动排序（ADR-0071）：先本地更新，再持久化；失败时回到库内顺序。
+  ///
+  /// 只调整这批 id 在列表中的相对位置（组内拖动），组外账户的位置不动；
+  /// 持久化交给桥接函数，成功后按库重载，失败重载并提示。
+  Future<void> _reorderAccounts(List<int> accountIds) async {
+    final snapshot = _snapshot;
+    if (snapshot == null || accountIds.length < 2) return;
+    final slotById = <int, int>{
+      for (var i = 0; i < accountIds.length; i++) accountIds[i]: i,
+    };
+    final byId = <int, AccountRowDto>{
+      for (final a in snapshot.page.accounts) a.id: a,
+    };
+    if (accountIds.any((id) => !byId.containsKey(id))) return;
+    final slots = <int>[
+      for (var i = 0; i < snapshot.page.accounts.length; i++)
+        if (slotById.containsKey(snapshot.page.accounts[i].id)) i,
+    ];
+    // 可见集合与这批 id 不一致（快照已过期）时放弃，避免把隐藏账户挤出顺序。
+    if (slots.length != accountIds.length) return;
+    final reordered = <AccountRowDto>[...snapshot.page.accounts];
+    for (var i = 0; i < slots.length; i++) {
+      reordered[slots[i]] = byId[accountIds[i]]!;
+    }
+    setState(() {
+      _snapshot = AccountsSnapshot(
+        page: AccountsPageDto(
+          accounts: reordered,
+          netTotalCents: snapshot.page.netTotalCents,
+        ),
+        sharedLimits: snapshot.sharedLimits,
+        hideAmount: snapshot.hideAmount,
+        collapsed: snapshot.collapsed,
+        info: snapshot.info,
+      );
+    });
+    final s = stringsOf(context);
+    try {
+      final reorder = widget.reorderAccounts;
+      if (reorder != null) {
+        await reorder(accountIds);
+      } else {
+        await reorderAccounts(accountIds: Int64List.fromList(accountIds));
+      }
+      await reload();
+    } catch (e) {
+      await reload();
+      if (mounted) _snack(userError(e, s, fallback: s.msgSaveFailed));
+    }
   }
 
   /// 账户行操作（长按）：编辑 / 对账 / 核对标记 / 年费。
@@ -516,6 +576,7 @@ class AccountsPageState extends State<AccountsPage> {
                     onToggleGroup: _toggleGroup,
                     onEditAccount: (account) => _openForm(account),
                     onLongPressAccount: _openAccountActions,
+                    onReorderAccounts: _reorderAccounts,
                   ),
                 ),
               ),
@@ -578,6 +639,7 @@ class AccountsView extends StatelessWidget {
     required this.onToggleGroup,
     required this.onEditAccount,
     this.onLongPressAccount,
+    this.onReorderAccounts,
     this.showHidden = false,
     this.onToggleShowHidden,
     this.sharedLimits = const <SharedLimitDto>[],
@@ -604,6 +666,9 @@ class AccountsView extends StatelessWidget {
   /// 账户行长按（对账 / 年费 / 核对标记；null = 无操作菜单）。
   final ValueChanged<AccountRowDto>? onLongPressAccount;
 
+  /// 组内拖动排序回调（参数为该组账户 id 的新顺序；null = 不提供拖动把手）。
+  final ValueChanged<List<int>>? onReorderAccounts;
+
   /// 是否显示「余额为零时隐藏」的账户（仅展示层过滤，净资产/组合计不变）。
   final bool showHidden;
 
@@ -621,6 +686,10 @@ class AccountsView extends StatelessWidget {
     final hiddenCount = page.accounts
         .where((a) => a.hideType == 1 && a.balanceCents == 0)
         .length;
+    // 有账户被「余额为零时隐藏」过滤时不可拖动：可见集合不是组内全量，
+    // 按可见项重排会与隐藏账户的 sort 撞车（ADR-0071）。
+    final canReorder =
+        onReorderAccounts != null && (showHidden || hiddenCount == 0);
     // 摘要卡与首个分组、相邻分组之间都用真实 SizedBox(12dp) 分隔，
     // 不用 Stack 固定高度或卡片 margin 近似（v5.2 §2.2 / UI-06 验收）。
     final children = <Widget>[
@@ -692,6 +761,8 @@ class AccountsView extends StatelessWidget {
             onToggle: () => onToggleGroup(groups[i].index),
             onEditAccount: onEditAccount,
             onLongPressAccount: onLongPressAccount,
+            onReorderAccounts: onReorderAccounts,
+            reorderEnabled: canReorder,
           ),
         ],
       if (groups.isEmpty)
@@ -793,6 +864,8 @@ class _GroupCard extends StatelessWidget {
     required this.onToggle,
     required this.onEditAccount,
     this.onLongPressAccount,
+    this.onReorderAccounts,
+    this.reorderEnabled = false,
   });
 
   /// 分组数据。
@@ -813,30 +886,81 @@ class _GroupCard extends StatelessWidget {
   /// 账户行长按（对账 / 年费 / 核对标记）。
   final ValueChanged<AccountRowDto>? onLongPressAccount;
 
+  /// 组内拖动排序回调（null = 不提供把手，保持旧布局）。
+  final ValueChanged<List<int>>? onReorderAccounts;
+
+  /// 当前是否允许拖动（筛选态下为 false，把手只展示不可拖）。
+  final bool reorderEnabled;
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final hairline = Tokens.hairlineOf(context);
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
         children: <Widget>[
           _header(context, s),
-          if (!collapsed)
-            for (var i = 0; i < group.accounts.length; i++) ...<Widget>[
-              if (i > 0)
-                Divider(
-                  height: Tokens.dividerThickness,
-                  thickness: Tokens.dividerThickness,
-                  indent: Tokens.s16,
-                  endIndent: Tokens.s16,
-                  color: hairline,
-                ),
-              _row(context, s, group.accounts[i]),
-            ],
+          if (!collapsed) _body(context, s),
         ],
       ),
     );
+  }
+
+  /// 账户行区域：可拖动时用可重排列表，否则保持普通列（测试/无回调用）。
+  Widget _body(BuildContext context, RstarStrings s) {
+    if (onReorderAccounts == null) {
+      return Column(
+        children: <Widget>[
+          for (var i = 0; i < group.accounts.length; i++) ...<Widget>[
+            if (i > 0) _divider(context),
+            _row(context, s, group.accounts[i]),
+          ],
+        ],
+      );
+    }
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      buildDefaultDragHandles: false,
+      itemCount: group.accounts.length,
+      itemBuilder: (context, i) => _item(context, s, i),
+      // `onReorderItem` 的 newIndex 已按「移除后插入」调整，不要再减 1。
+      onReorderItem: _onReorder,
+    );
+  }
+
+  Widget _divider(BuildContext context) => Divider(
+    height: Tokens.dividerThickness,
+    thickness: Tokens.dividerThickness,
+    indent: Tokens.s16,
+    endIndent: Tokens.s16,
+    color: Tokens.hairlineOf(context),
+  );
+
+  /// 可重排列表项：分隔线随行移动，行本身保留原点击 / 长按行为。
+  Widget _item(BuildContext context, RstarStrings s, int index) {
+    final a = group.accounts[index];
+    return Column(
+      key: ValueKey<String>('account-reorder-item-${a.id}'),
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (index > 0) _divider(context),
+        _row(context, s, a, dragIndex: index),
+      ],
+    );
+  }
+
+  /// 组内重排：把该组 id 的新顺序交给上层持久化。
+  void _onReorder(int oldIndex, int newIndex) {
+    final callback = onReorderAccounts;
+    if (callback == null) return;
+    final ids = <int>[for (final a in group.accounts) a.id];
+    if (oldIndex < 0 || oldIndex >= ids.length) return;
+    if (newIndex < 0 || newIndex >= ids.length) return;
+    final moved = ids.removeAt(oldIndex);
+    ids.insert(newIndex, moved);
+    callback(ids);
   }
 
   /// 组头：左名称、右合计（整行可点，折叠箭头只是折叠状态的指示）。
@@ -901,7 +1025,15 @@ class _GroupCard extends StatelessWidget {
   }
 
   /// 账户行：稳定圆标 + 名称 / 类型副行 + 余额（负余额用支出色）。
-  Widget _row(BuildContext context, RstarStrings s, AccountRowDto a) {
+  ///
+  /// [dragIndex] 非空且有排序回调时，行尾追加「⋮⋮」拖动把手；按下把手才开始
+  /// 拖动，行长按仍归动作菜单。
+  Widget _row(
+    BuildContext context,
+    RstarStrings s,
+    AccountRowDto a, {
+    int? dragIndex,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Material(
@@ -965,10 +1097,50 @@ class _GroupCard extends StatelessWidget {
                     size: MoneySize.body,
                     textAlign: TextAlign.right,
                   ),
+                if (dragIndex != null && onReorderAccounts != null)
+                  _dragHandle(context, s, dragIndex, a.id),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// 「⋮⋮」拖动把手。筛选态下只展示、不可拖（禁用提示走新文案）。
+  Widget _dragHandle(
+    BuildContext context,
+    RstarStrings s,
+    int index,
+    int accountId,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final handle = SizedBox(
+      key: accountReorderHandleKey(accountId),
+      width: Tokens.s32,
+      height: Tokens.s32,
+      child: Center(
+        child: Icon(
+          Icons.drag_indicator,
+          size: Tokens.iconMd,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    if (!reorderEnabled) {
+      return Padding(
+        padding: const EdgeInsets.only(left: Tokens.s4),
+        child: Tooltip(
+          message: s.accountReorderDisabled,
+          child: Opacity(opacity: 0.38, child: handle),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: Tokens.s4),
+      child: Tooltip(
+        message: s.accountReorderHandle,
+        child: ReorderableDragStartListener(index: index, child: handle),
       ),
     );
   }
@@ -1218,11 +1390,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   int _repayDayType = 0;
   int _hideType = 0;
 
-  /// v7 账户扩展：卡号 / 共享额度组 / 最大额度 / 排序 / 到期 / 账单日归属。
+  /// v7 账户扩展：卡号 / 共享额度组 / 最大额度 / 到期 / 账单日归属。
   final TextEditingController _cardNum = TextEditingController();
   final TextEditingController _sharedGroup = TextEditingController();
   final TextEditingController _maxLimitText = TextEditingController();
-  final TextEditingController _sortText = TextEditingController();
   DateTime? _expireDate;
   int _billingDayMode = 0;
 
@@ -1265,7 +1436,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       _maxLimitText.text = e.maxLimitCents > 0
           ? (e.maxLimitCents / 100).toStringAsFixed(2)
           : '';
-      _sortText.text = e.sort > 0 ? '${e.sort}' : '';
       _expireDate = e.expireDateMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(e.expireDateMs)
           : null;
@@ -1281,7 +1451,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     _cardNum.dispose();
     _sharedGroup.dispose();
     _maxLimitText.dispose();
-    _sortText.dispose();
     super.dispose();
   }
 
@@ -1373,7 +1542,8 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
         sharedLimitGroup: _sharedGroup.text.trim(),
         billingDayMode: _billingDayMode,
-        sort: int.tryParse(_sortText.text.trim()) ?? 0,
+        // 排序由列表拖动维护（ADR-0071）：0 = 新建接队尾 / 编辑保持原值。
+        sort: 0,
         currencyId: e?.currencyId ?? 0,
       );
       final save = widget.save;
@@ -1618,25 +1788,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                           hint: '0.00',
                           suffix: s.yuan,
                         ),
-                      ),
-                    ),
-                  ),
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
-                  ),
-                  ListTile(
-                    title: Text(s.accountSort),
-                    trailing: SizedBox(
-                      width: 100,
-                      child: TextField(
-                        controller: _sortText,
-                        textAlign: TextAlign.end,
-                        keyboardType: TextInputType.number,
-                        decoration: cardTrailingInputDecoration(hint: '--'),
                       ),
                     ),
                   ),

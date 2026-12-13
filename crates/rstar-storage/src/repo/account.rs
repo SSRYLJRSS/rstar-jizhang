@@ -1,6 +1,6 @@
 //! 账户仓储（原 AccountEntity）+ 余额实时重算 SQL（调研报告 §4）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::Connection;
 
@@ -538,6 +538,68 @@ impl<'a> AccountRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 按给定 id 顺序重写一批账户的 `sort`（ADR-0071，只动顺序字段）。
+    ///
+    /// 整批先校验后写入：id 不得重复，必须存在、未软删、同属一个账本；任一不满足
+    /// 即整批拒绝，不写任何一行。组内原有 `sort` 值升序取出后按新顺序重新分配，
+    /// 组外账户不动；原有值并列时从最小值起按 1 递增重编号，保证
+    /// `ORDER BY sort, id` 能表达新顺序（并列会让 `id` 兜底掩盖拖动结果）。
+    ///
+    /// 不读取、不重算余额：`sort` 不属于任何账务口径。
+    pub fn reorder(&self, account_ids: &[i64]) -> Result<(), StorageError> {
+        if account_ids.is_empty() {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(account_ids.len());
+        let mut rows = Vec::with_capacity(account_ids.len());
+        let mut book_id: Option<i64> = None;
+        for &id in account_ids {
+            if !seen.insert(id) {
+                return Err(StorageError::Invalid(format!("排序账户 id 重复: {id}")));
+            }
+            let account = self.get(id)?;
+            if account.deleted {
+                return Err(StorageError::Invalid(format!("已删除账户不能排序: {id}")));
+            }
+            match book_id {
+                Some(book) if book != account.book_id => {
+                    return Err(StorageError::Invalid("排序账户不属于同一账本".into()));
+                }
+                None => book_id = Some(account.book_id),
+                _ => {}
+            }
+            rows.push(account);
+        }
+        let mut slots: Vec<i64> = rows.iter().map(|a| a.sort).collect();
+        slots.sort_unstable();
+        if slots.windows(2).any(|w| w[0] == w[1]) {
+            let base = slots[0];
+            for (i, slot) in slots.iter_mut().enumerate() {
+                *slot = base.saturating_add(i as i64);
+            }
+        }
+        // 全部校验通过后才开始写入；中途失败整批回滚。
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        for (&id, &sort) in account_ids.iter().zip(slots.iter()) {
+            conn.execute(
+                "UPDATE accounts SET sort = ?1 WHERE id = ?2",
+                rusqlite::params![sort, id],
+            )?;
+        }
+        if let Some(t) = tx {
+            t.commit()?;
+        }
+        Ok(())
+    }
+
     /// 标记/取消账户已核对（v6；只改标记，不碰余额）。
     pub fn set_checked(&self, id: i64, checked: bool) -> Result<(), StorageError> {
         let n = self.conn.execute(
@@ -878,5 +940,138 @@ mod tests {
             delta, 0,
             "双账户借贷两端合计变化={delta}（a {before_a}→{after_a}，b {before_b}→{after_b}）"
         );
+    }
+
+    /// 测试用账户：指定分组、排序、余额。
+    fn account_of(repo: &AccountRepo<'_>, name: &str, kind: i32, sort: i64) -> i64 {
+        repo.insert(&Account {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            name: name.into(),
+            kind,
+            balance_cents: 10_000,
+            opening_balance_cents: 10_000,
+            sort,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    /// ADR-0071：重排后组内按新 sort 返回；只动 sort，余额 / 期初 / 条数 / 组外账户不变。
+    #[test]
+    fn reorder_rewrites_only_sort_within_batch() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        // 同一分组（kind=4 投资）三个账户，另有别组账户夹在中间。
+        let a = account_of(&repo, "A", 4, 10);
+        let b = account_of(&repo, "B", 4, 20);
+        let c = account_of(&repo, "C", 4, 30);
+        let other = account_of(&repo, "Other", 2, 15);
+
+        let before: Vec<(i64, i64, i64, i64)> = repo
+            .list_by_book(crate::seed::DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .map(|x| (x.id, x.sort, x.balance_cents, x.opening_balance_cents))
+            .collect();
+        let net_before: i64 = repo
+            .list_by_book(crate::seed::DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .filter(|x| x.include_in_net)
+            .map(|x| x.balance_cents)
+            .sum();
+
+        repo.reorder(&[c, a, b]).unwrap();
+
+        let after = repo.list_by_book(crate::seed::DEFAULT_BOOK_ID).unwrap();
+        let group_order: Vec<i64> = after.iter().filter(|x| x.kind == 4).map(|x| x.id).collect();
+        assert_eq!(group_order, vec![c, a, b], "组内应按新顺序返回");
+        let group_slots: Vec<i64> = after
+            .iter()
+            .filter(|x| x.kind == 4)
+            .map(|x| x.sort)
+            .collect();
+        assert_eq!(group_slots, vec![10, 20, 30], "它们原有的 sort 值集合不变");
+
+        // 组外账户的 sort 与余额不动。
+        let other_after = repo.get(other).unwrap();
+        assert_eq!(other_after.sort, 15);
+        // 条数、每行金额与期初、净资产合计不变。
+        assert_eq!(after.len(), before.len());
+        for (id, _sort, balance, opening) in before {
+            let now = repo.get(id).unwrap();
+            assert_eq!(now.balance_cents, balance, "账户 {id} 余额被改动");
+            assert_eq!(now.opening_balance_cents, opening, "账户 {id} 期初被改动");
+        }
+        let net_after: i64 = after
+            .iter()
+            .filter(|x| x.include_in_net)
+            .map(|x| x.balance_cents)
+            .sum();
+        assert_eq!(net_after, net_before, "净资产合计不变");
+    }
+
+    /// ADR-0071：历史数据 sort 并列时按 1 递增重编号，保证 `ORDER BY sort, id` 表达新顺序。
+    #[test]
+    fn reorder_resolves_tied_sort_values() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let d = account_of(&repo, "D", 5, 7);
+        let e = account_of(&repo, "E", 5, 7);
+
+        repo.reorder(&[e, d]).unwrap();
+
+        let rows: Vec<(i64, i64)> = repo
+            .list_by_book(crate::seed::DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .filter(|x| x.kind == 5)
+            .map(|x| (x.id, x.sort))
+            .collect();
+        assert_eq!(rows, vec![(e, 7), (d, 8)]);
+    }
+
+    /// ADR-0071：非法批次（重复 / 不存在 / 已删 / 跨账本）整批拒绝，原顺序不变。
+    #[test]
+    fn reorder_rejects_invalid_batch_without_writing() {
+        let conn = seeded_conn();
+        let repo = AccountRepo::new(&conn);
+        let a = account_of(&repo, "A", 4, 10);
+        let b = account_of(&repo, "B", 4, 20);
+        let other_book = crate::seed::DEFAULT_BOOK_ID + 1;
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id) VALUES (?1, 'Second', 0)",
+            [other_book],
+        )
+        .unwrap();
+        let foreign = repo
+            .insert(&Account {
+                book_id: other_book,
+                name: "Foreign".into(),
+                kind: 4,
+                sort: 30,
+                ..Default::default()
+            })
+            .unwrap();
+
+        assert!(repo.reorder(&[a, a]).is_err(), "重复 id 应拒绝");
+        assert!(repo.reorder(&[a, 999_999]).is_err(), "不存在的 id 应拒绝");
+        repo.soft_delete(b).unwrap();
+        assert!(repo.reorder(&[a, b]).is_err(), "已删除账户应拒绝");
+        repo.restore(b).unwrap();
+        assert!(repo.reorder(&[a, foreign]).is_err(), "跨账本批次应拒绝");
+
+        // 以上任一次拒绝都不得改动任何一行。
+        assert_eq!(repo.get(a).unwrap().sort, 10);
+        assert_eq!(repo.get(b).unwrap().sort, 20);
+        assert_eq!(repo.get(foreign).unwrap().sort, 30);
+        let order: Vec<i64> = repo
+            .list_by_book(crate::seed::DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .filter(|x| x.kind == 4)
+            .map(|x| x.id)
+            .collect();
+        assert_eq!(order, vec![a, b], "原顺序应保持不变");
     }
 }

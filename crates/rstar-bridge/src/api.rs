@@ -4469,6 +4469,19 @@ fn save_account_full_on(conn: &Connection, input: AccountSaveInput) -> Result<i6
     }
 }
 
+/// 账户拖动排序（ADR-0071）：按给定 id 顺序重写这一组账户的 `sort`。
+///
+/// 只动顺序字段，不读取/重算余额。id 必须存在、未删除、同属一个账本且不重复，
+/// 任一不满足即整批拒绝、不部分写入；组外账户的 `sort` 与相对顺序不变。
+pub fn reorder_accounts(account_ids: Vec<i64>) -> Result<(), BridgeError> {
+    with_conn(|conn| reorder_accounts_on(conn, account_ids))
+}
+
+/// 连接级 [`reorder_accounts`]。
+fn reorder_accounts_on(conn: &Connection, account_ids: Vec<i64>) -> Result<(), StorageError> {
+    AccountRepo::new(conn).reorder(&account_ids)
+}
+
 /// 软删账户（调用方 UI 负责两击确认；不重算余额，历史明细保留——同旧 UI 语义）。
 pub fn soft_delete_account(id: i64) -> Result<(), BridgeError> {
     with_conn(|conn| soft_delete_account_on(conn, id))
