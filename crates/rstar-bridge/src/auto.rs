@@ -2360,7 +2360,6 @@ mod tests {
 
     #[test]
     fn store_once_refuses_while_recovery_gate_active() {
-        let _serial = crate::recovery_gate::test_serial();
         let gate = crate::recovery_gate::enter("test").unwrap();
         let dir = std::env::temp_dir().join(format!("rstar-recovery-gate-{}", std::process::id()));
         let db_path = dir.join("ledger.db");

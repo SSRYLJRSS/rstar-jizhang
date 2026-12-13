@@ -11766,8 +11766,7 @@ mod tests {
 
     #[test]
     fn recovery_gate_rejects_second_entry_and_db_calls() {
-        // 恢复门是进程级 static：本用例与 auto 的门用例串行，避免互相干扰。
-        let _serial = crate::recovery_gate::test_serial();
+        // 恢复门在测试构建中按线程隔离，本用例只动自己线程的门。
         let gate = crate::recovery_gate::enter("test").unwrap();
         assert!(crate::recovery_gate::is_active());
         // 第二个恢复被拒。
