@@ -155,6 +155,14 @@ void main() {
     });
   });
 
+  group('外壳悬浮球', () {
+    test('「记一笔」只在首页显示', () {
+      expect(shellFabVisible(0), isTrue);
+      expect(shellFabVisible(1), isFalse);
+      expect(shellFabVisible(2), isFalse);
+    });
+  });
+
   group('抽屉', () {
     testWidgets('无账本名/本月结余/渐变头部，已实装入口仍在', (tester) async {
       final routes = <String>[];

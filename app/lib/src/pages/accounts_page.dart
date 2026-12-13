@@ -29,6 +29,7 @@ import 'package:material_ui/material_ui.dart';
 import '../amount.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/key_pad.dart';
@@ -113,15 +114,18 @@ int _groupOfKind(int kind) => switch (kind) {
 };
 
 /// 账户 kind → 账户行图标（圆标底色取 [Tokens.categoryColor]）。
+///
+/// 统一用线性图标：旧代码里信用卡 / 净资产 / 投资 / 储值 / 虚拟 / 负债是实心，
+/// 与现金 / 储蓄卡的线性图标混用，圆标里视觉重量不一致。
 IconData _kindIcon(int kind) => switch (kind) {
   0 => Icons.payments_outlined,
   1 => Icons.account_balance_outlined,
-  2 => Icons.credit_card,
-  3 => Icons.savings,
-  4 => Icons.trending_up,
-  5 => Icons.card_giftcard,
-  6 => Icons.smartphone,
-  _ => Icons.money_off,
+  2 => Icons.credit_card_outlined,
+  3 => Icons.savings_outlined,
+  4 => Icons.trending_up_outlined,
+  5 => Icons.card_giftcard_outlined,
+  6 => Icons.smartphone_outlined,
+  _ => Icons.money_off_outlined,
 };
 
 /// 账户页一次加载的真实快照（展示层与数据加载解耦，测试可注入合成数据）。
@@ -157,7 +161,8 @@ class AccountsSnapshot {
 /// 账户 Tab 页面。
 ///
 /// [embedded] 为 true 时（外壳「账户」Tab）不自带 Scaffold / AppBar：
-/// 顶栏（☰ / 账户▾ / ⊕ / ◔）与 FAB 归外壳所有，本页只渲染内容。
+/// 顶栏（☰ / 账本名▾ / ⊕）归外壳所有；外壳在该 Tab 不显示全局「记一笔」悬浮球，
+/// 本页只渲染内容（非嵌入态才有自己的 `+` FAB）。
 class AccountsPage extends StatefulWidget {
   /// 创建账户页。
   const AccountsPage({
@@ -456,7 +461,7 @@ class AccountsPageState extends State<AccountsPage> {
         duration: Tokens.sheetDuration,
         curve: Tokens.pageCurve,
       ),
-      builder: (_) => _AccountFormSheet(bookId: info.bookId, edit: edit),
+      builder: (_) => AccountFormSheet(bookId: info.bookId, edit: edit),
     );
     if (saved == true && mounted) await reload();
   }
@@ -1174,19 +1179,30 @@ class _CoverTotal extends StatelessWidget {
 
 /// 新建 / 编辑账户表单（底部 Sheet，外观与记一笔页同一套组件：
 /// AppCard 分组 + PillTabs 类型选择 + KeyPad 金额键盘 + PickerSheet 外壳）。
-class _AccountFormSheet extends StatefulWidget {
-  const _AccountFormSheet({required this.bookId, this.edit});
+class AccountFormSheet extends StatefulWidget {
+  const AccountFormSheet({
+    super.key,
+    required this.bookId,
+    this.edit,
+    this.save,
+  });
 
   final int bookId;
 
   /// 编辑目标（null = 新建）。
   final AccountRowDto? edit;
 
+  /// 保存注入（null = 走 bridge `saveAccountFull`）。
+  ///
+  /// 测试用它捕获表单实际回传的 [AccountSaveInput]，尤其是三个已无 UI 的隐藏字段
+  /// （卡号 / 账单日归属 / 还款日类型）是否原样带上。
+  final Future<void> Function(AccountSaveInput input)? save;
+
   @override
-  State<_AccountFormSheet> createState() => _AccountFormSheetState();
+  State<AccountFormSheet> createState() => _AccountFormSheetState();
 }
 
-class _AccountFormSheetState extends State<_AccountFormSheet> {
+class _AccountFormSheetState extends State<AccountFormSheet> {
   final TextEditingController _name = TextEditingController();
   final AmountInput _balance = AmountInput();
   final AmountInput _limit = AmountInput();
@@ -1221,6 +1237,12 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
 
   /// 本表单是否有可编辑金额（决定是否显示键盘）。
   bool get _hasAmountEditor => _canEditBalance || _canEditLimit;
+
+  /// 是否给键盘提供 ±：仅新建时编辑「初始余额」，且类型不是现金 / 储蓄卡。
+  ///
+  /// 信用额度行不提供：负额度会被 bridge 的 `limit_for_kind` 静默变成「无额度」。
+  bool get _canToggleSign =>
+      _canEditBalance && _activeField == 0 && _kind != 0 && _kind != 1;
 
   AmountInput get _activeInput => _activeField == 0 ? _balance : _limit;
 
@@ -1294,10 +1316,17 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
   }
 
   /// 切换账户类型：非信用卡时把键盘焦点收回初始余额。
+  ///
+  /// 现金 / 储蓄卡不接受负余额（± 在此隐藏）；从其它类型切过来时把已输入的
+  /// 负号收回，避免隐藏状态把负数带进保存。
   void _selectKind(int kind) => setState(() {
     _kind = kind;
     if (!_canEditLimit) _activeField = 0;
+    if ((kind == 0 || kind == 1) && _balance.negative) _balance.toggleSign();
   });
+
+  /// 切换初始余额正负号。
+  void _toggleBalanceSign() => setState(_balance.toggleSign);
 
   void _pushDigit(int d) {
     if (_activeInput.pushDigit(d)) setState(() {});
@@ -1322,29 +1351,35 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
     setState(() => _saving = true);
     try {
       final e = widget.edit;
-      await saveAccountFull(
-        input: AccountSaveInput(
-          id: e?.id ?? 0,
-          bookId: widget.bookId,
-          name: name,
-          kind: _kind,
-          initialBalanceCents: e == null ? _balance.cents : 0,
-          limitCents: _limitCents,
-          includeInNet: _includeInNet,
-          billingDate: _billingDate,
-          repayDate: _repayDate,
-          repayDayType: _repayDayType,
-          hideType: _hideType,
-          maxLimitCents: _parseCentsText(_maxLimitText.text) ?? 0,
-          cardNum: _cardNum.text.trim(),
-          icon: e?.icon ?? '',
-          expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
-          sharedLimitGroup: _sharedGroup.text.trim(),
-          billingDayMode: _billingDayMode,
-          sort: int.tryParse(_sortText.text.trim()) ?? 0,
-          currencyId: e?.currencyId ?? 0,
-        ),
+      // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）的 UI 已删除，但仍然原样回传：
+      // bridge 对后两者是无条件覆盖，漏传就会把用户已存的值清零。
+      final input = AccountSaveInput(
+        id: e?.id ?? 0,
+        bookId: widget.bookId,
+        name: name,
+        kind: _kind,
+        initialBalanceCents: e == null ? _balance.cents : 0,
+        limitCents: _limitCents,
+        includeInNet: _includeInNet,
+        billingDate: _billingDate,
+        repayDate: _repayDate,
+        repayDayType: _repayDayType,
+        hideType: _hideType,
+        maxLimitCents: _parseCentsText(_maxLimitText.text) ?? 0,
+        cardNum: _cardNum.text.trim(),
+        icon: e?.icon ?? '',
+        expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
+        sharedLimitGroup: _sharedGroup.text.trim(),
+        billingDayMode: _billingDayMode,
+        sort: int.tryParse(_sortText.text.trim()) ?? 0,
+        currencyId: e?.currencyId ?? 0,
       );
+      final save = widget.save;
+      if (save != null) {
+        await save(input);
+      } else {
+        await saveAccountFull(input: input);
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (err) {
@@ -1420,10 +1455,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
               child: TextField(
                 controller: _name,
                 textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
             SectionHeader(
@@ -1470,6 +1502,8 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                 onDigit: _pushDigit,
                 onDot: _pushDot,
                 onBackspace: _pushBackspace,
+                // 只有初始余额行、非现金 / 储蓄卡时才有 ±；其余情况仍是计算器键。
+                onToggleSign: _canToggleSign ? _toggleBalanceSign : null,
                 againLabel: s.keyAgain,
                 saveLabel: s.save,
                 enabled: !_saving,
@@ -1527,22 +1561,6 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                       endIndent: Tokens.s16,
                       color: scheme.outlineVariant,
                     ),
-                    SwitchListTile(
-                      title: Text(s.repayDayTypeLabel),
-                      subtitle: Text(
-                        _repayDayType == 0 ? s.repayFixedDay : s.repayDelayed,
-                      ),
-                      value: _repayDayType == 1,
-                      onChanged: (v) =>
-                          setState(() => _repayDayType = v ? 1 : 0),
-                    ),
-                    Divider(
-                      height: Tokens.dividerThickness,
-                      thickness: Tokens.dividerThickness,
-                      indent: Tokens.s16,
-                      endIndent: Tokens.s16,
-                      color: scheme.outlineVariant,
-                    ),
                     _dayRow(
                       s.dueDate,
                       _repayDate,
@@ -1566,37 +1584,14 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
               child: Column(
                 children: <Widget>[
                   ListTile(
-                    title: Text(s.accountCardNum),
-                    trailing: SizedBox(
-                      width: 180,
-                      child: TextField(
-                        controller: _cardNum,
-                        textAlign: TextAlign.end,
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          hintText: '****',
-                        ),
-                      ),
-                    ),
-                  ),
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
-                  ),
-                  ListTile(
                     title: Text(s.sharedLimitGroup),
+                    subtitle: Text(s.sharedLimitHint),
                     trailing: SizedBox(
                       width: 180,
                       child: TextField(
                         controller: _sharedGroup,
                         textAlign: TextAlign.end,
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          hintText: '--',
-                        ),
+                        decoration: cardTrailingInputDecoration(hint: '--'),
                       ),
                     ),
                   ),
@@ -1617,10 +1612,9 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        decoration: InputDecoration(
-                          border: InputBorder.none,
-                          hintText: '0.00',
-                          suffixText: s.yuan,
+                        decoration: cardTrailingInputDecoration(
+                          hint: '0.00',
+                          suffix: s.yuan,
                         ),
                       ),
                     ),
@@ -1640,10 +1634,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                         controller: _sortText,
                         textAlign: TextAlign.end,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          hintText: '--',
-                        ),
+                        decoration: cardTrailingInputDecoration(hint: '--'),
                       ),
                     ),
                   ),
@@ -1657,29 +1648,10 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                   ListTile(
                     title: Text(s.accountExpireDate),
                     subtitle: Text(
-                      _expireDate == null
-                          ? s.notSet
-                          : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}',
+                      '${s.accountExpireDateHint} · '
+                      '${_expireDate == null ? s.notSet : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}'}',
                     ),
                     onTap: _pickExpireDate,
-                  ),
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
-                  ),
-                  SwitchListTile(
-                    title: Text(s.billingDayModeThis),
-                    subtitle: Text(
-                      _billingDayMode == 0
-                          ? s.billingDayModeThis
-                          : s.billingDayModeNext,
-                    ),
-                    value: _billingDayMode == 1,
-                    onChanged: (v) =>
-                        setState(() => _billingDayMode = v ? 1 : 0),
                   ),
                 ],
               ),

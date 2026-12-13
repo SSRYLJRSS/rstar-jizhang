@@ -15,13 +15,27 @@ const int maxAmountLen = 13;
 class AmountInput {
   String _buf = '';
 
+  /// 是否处于负号状态。只有 [toggleSign] 会打开；空缓冲时不产生数值。
+  bool _negative = false;
+
   AmountInput();
 
-  /// 清空。
-  void clear() => _buf = '';
+  /// 清空（连同负号一起复位）。
+  void clear() {
+    _buf = '';
+    _negative = false;
+  }
 
-  /// 是否为空（未输入任何有效数字）。
+  /// 是否为空（未输入任何有效数字；只按了 ± 仍算空）。
   bool get isEmpty => _buf.isEmpty;
+
+  /// 当前是否带负号。
+  bool get negative => _negative;
+
+  /// 切换正负号。空缓冲时只记录状态，不影响 [cents] / [display]。
+  void toggleSign() {
+    _negative = !_negative;
+  }
 
   /// 按下一个数字键（0-9），返回是否改变了状态。
   bool pushDigit(int d) {
@@ -65,7 +79,7 @@ class AmountInput {
     return _buf.length - idx - 1;
   }
 
-  /// 当前金额（分）。空状态返回 0。
+  /// 当前金额（分）。空状态返回 0（负号不影响空状态）。
   int get cents {
     if (_buf.isEmpty) return 0;
     final dot = _buf.indexOf('.');
@@ -78,12 +92,15 @@ class AmountInput {
     }
     // 长度已上限（10 位整数），理论不溢出；防御性饱和对齐 Rust saturating_mul
     final scaled = intCents * 100;
-    if (scaled ~/ 100 != intCents) return 9223372036854775807; // i64::MAX
-    return scaled + fracCents;
+    if (scaled ~/ 100 != intCents) {
+      return _negative ? -9223372036854775807 : 9223372036854775807;
+    }
+    final value = scaled + fracCents;
+    return _negative ? -value : value;
   }
 
-  /// 输入框回显文本（原样回显用户输入；空时显示 `0`）。
-  String get display => _buf.isEmpty ? '0' : _buf;
+  /// 输入框回显文本（原样回显用户输入；空时显示 `0`；负号前置）。
+  String get display => _buf.isEmpty ? '0' : (_negative ? '-$_buf' : _buf);
 }
 
 /// 分 → 元文案（固定两位小数）：`12345` → `"123.45"`，`-7` → `"-0.07"`，`0` → `"0.00"`。

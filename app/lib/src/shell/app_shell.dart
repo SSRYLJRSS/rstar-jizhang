@@ -77,6 +77,12 @@ Future<void> switchBookAndRefresh({
   await refresh();
 }
 
+/// 「记一笔」悬浮球是否显示：仅首页（逻辑 Tab 0）。
+///
+/// 账户 Tab 顶栏已有「新建账户」，报表 Tab 没有全局记账入口；两页都不再显示
+/// 全局悬浮球，避免与页内动作重复并遮住底部内容。
+bool shellFabVisible(int tabIndex) => tabIndex == 0;
+
 /// 首页顶栏账本名下拉：账本名 + 向下 chevron，最小触控高度 48dp。
 ///
 /// 菜单顺序：现有账本（当前项 check，其他可切换）→「管理账本」→「新增账本」。
@@ -117,7 +123,7 @@ class HomeBookMenu extends StatelessWidget {
     final scheme = theme.colorScheme;
     return PopupMenuButton<int>(
       key: homeBookMenuKey,
-      tooltip: s.selectBook,
+      tooltip: s.manageBooks,
       position: PopupMenuPosition.under,
       onSelected: (int value) {
         if (value == _bookMenuManage) {
@@ -359,8 +365,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// 报表顶栏：☰ + 上一期 / 居中日期 / 下一期（无齿轮、无额外不对称按钮）。
-
   /// 切换 Tab：目标 Tab 重新拉一次数据（别的 Tab 里可能改过数据）。
   void _selectTab(int index) {
     setState(() => _index = index);
@@ -479,9 +483,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             index: position < 0 ? 0 : position,
             children: <Widget>[for (final key in navKeys) _pageOf(key)],
           ),
-          // 「记一笔」仅在首页 / 账户出现（规格 §1）。原版是 56dp 圆角方块 + 单个「＋」，
-          // 不带文字（带两行文字会变高、压住流水，实测不符）。
-          floatingActionButton: _index == _tabReport
+          // 「记一笔」仅在首页出现（规格 §1；账户 / 报表各有自己的页内动作）。
+          // 原版是 56dp 圆角方块 + 单个「＋」，不带文字（带两行文字会变高、压住流水，实测不符）。
+          floatingActionButton: !shellFabVisible(_index)
               ? null
               : FloatingActionButton(
                   onPressed: () => _push('/create'),
@@ -562,8 +566,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     };
   }
 
-  /// 顶栏：首页 = ☰ + 账本名▾（下拉切换/管理/新增）+ 🔍 + ☁；账户 = ☰ + 账户▾ + ⊕ + ◔；
-  /// 报表 = ☰ + ‹ 2026-11 › + 选择账本（原版三个 Tab 顶栏各不相同）。
+  /// 顶栏：首页 = ☰ + 账本名▾（下拉切换/管理/新增）+ 🔍 + ☁；
+  /// 账户 = ☰ + 账本名▾ + ⊕（资产报表入口与底部导航重复，已删除）；
+  /// 报表 = ☰ + 报表 · 预设▾（原版三个 Tab 顶栏各不相同）。
   PreferredSizeWidget _buildAppBar(RstarStrings s) {
     if (_index == _tabReport) return _reportAppBar(s);
     if (_index == _tabAccount) return _accountAppBar(s);
@@ -616,7 +621,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// 账户 Tab 顶栏：☰ + 「账户」▾ + ⊕ 新增账户 + ◔ 资产报表（原版同款）。
+  /// 账户 Tab 顶栏：☰ + 账本名▾（与首页同一菜单）+ ⊕ 新建账户。
+  ///
+  /// 账本名 ▾ 直接复用 [HomeBookMenu]：标题显示当前账本并可切换，不再用固定的
+  /// 「账户」文案冒充可点入口；资产报表图标已删除（底部导航同义）。
   PreferredSizeWidget _accountAppBar(RstarStrings s) {
     return AppBar(
       leading: IconButton(
@@ -625,33 +633,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       titleSpacing: 0,
-      title: InkWell(
-        onTap: () => _push('/books'),
-        borderRadius: Tokens.br8,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s8,
-            vertical: Tokens.s4,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(s.tabAccount, style: Theme.of(context).textTheme.titleLarge),
-              const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-            ],
-          ),
-        ),
+      title: HomeBookMenu(
+        bookName: _bookName.isEmpty ? s.appName : _bookName,
+        books: _books,
+        currentBookId: _currentBookId,
+        onSelectBook: _switchToBook,
+        onManageBooks: () => _push('/books'),
+        onAddBook: _openAddBook,
       ),
       actions: <Widget>[
         IconButton(
           icon: const Icon(Icons.add_circle_outline),
           tooltip: s.newAccount,
           onPressed: () => _accountsKey.currentState?.openCreate(),
-        ),
-        IconButton(
-          icon: const Icon(Icons.pie_chart_outline),
-          tooltip: s.accountReport,
-          onPressed: () => _selectTab(_tabReport),
         ),
       ],
     );

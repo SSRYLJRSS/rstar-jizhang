@@ -19,6 +19,7 @@ import '../tokens.dart';
 /// - [onDot]：小数点回调；
 /// - [onBackspace]：退格回调（右列上）；
 /// - [onCalculator]：计算器回调（左下 🧮；null 时按键置灰）；
+/// - [onToggleSign]：正负号回调（非 null 时左下角显示 ±，取代计算器键）；
 /// - [onSaveAndAgain]：再记回调（右列中；null 时置灰）；
 /// - [onSave]：保存回调（右列下，主色大块；null 时置灰）；
 /// - [againLabel] / [saveLabel]：右列文案（调用方从 l10n 传入）；
@@ -33,6 +34,7 @@ class KeyPad extends StatelessWidget {
     this.onDot,
     this.onBackspace,
     this.onCalculator,
+    this.onToggleSign,
     this.onSaveAndAgain,
     this.onSave,
     this.enabled = true,
@@ -49,6 +51,9 @@ class KeyPad extends StatelessWidget {
 
   /// 计算器回调。
   final VoidCallback? onCalculator;
+
+  /// 正负号回调（非 null 时左下角显示 ±）。
+  final VoidCallback? onToggleSign;
 
   /// 再记回调。
   final VoidCallback? onSaveAndAgain;
@@ -92,10 +97,15 @@ class KeyPad extends StatelessWidget {
                     child: Row(
                       children: <Widget>[
                         Expanded(
-                          child: _Key(
-                            icon: Icons.calculate_outlined,
-                            onTap: enabled ? onCalculator : null,
-                          ),
+                          child: onToggleSign != null
+                              ? _Key(
+                                  label: '±',
+                                  onTap: enabled ? onToggleSign : null,
+                                )
+                              : _Key(
+                                  icon: Icons.calculate_outlined,
+                                  onTap: enabled ? onCalculator : null,
+                                ),
                         ),
                         const SizedBox(width: Tokens.s4),
                         Expanded(

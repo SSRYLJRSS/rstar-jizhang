@@ -13,6 +13,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
@@ -31,6 +32,9 @@ AccountRowDto _account({
   int repayDayType = 0,
   int hideType = 0,
   int sort = 0,
+  String cardNum = '',
+  int billingDayMode = 0,
+  String sharedLimitGroup = '',
 }) => AccountRowDto(
   id: id,
   name: name,
@@ -38,11 +42,11 @@ AccountRowDto _account({
   balanceCents: balanceCents,
   limitCents: limitCents,
   maxLimitCents: 0,
-  cardNum: '',
+  cardNum: cardNum,
   icon: '',
   expireDateMs: 0,
-  sharedLimitGroup: '',
-  billingDayMode: 0,
+  sharedLimitGroup: sharedLimitGroup,
+  billingDayMode: billingDayMode,
   includeInNet: includeInNet,
   billingDate: billingDate,
   repayDate: repayDate,
@@ -113,6 +117,36 @@ Future<void> _pump(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(_host(child));
+  await tester.pumpAndSettle();
+}
+
+/// 从一条真实路由里打开 Sheet：保存成功后表单会 `pop`，直接作为根路由会破坏导航。
+Future<void> _pumpSheet(WidgetTester tester, Widget sheet) async {
+  tester.view.physicalSize = const Size(400, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildLightTheme(),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) => sheet,
+              ),
+              child: const Text('open-sheet'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open-sheet'));
   await tester.pumpAndSettle();
 }
 
@@ -278,6 +312,97 @@ void main() {
         find.text('Credit card · Billing day 5 · Due date 25'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('账户表单 · 卡内输入框与隐藏字段', () {
+    testWidgets('键盘传 onToggleSign 时左下角是 ±，不传时仍是计算器键', (tester) async {
+      await tester.pumpWidget(
+        _host(KeyPad(onDigit: (_) {}, againLabel: 'Again', saveLabel: 'Save')),
+      );
+      expect(find.byIcon(Icons.calculate_outlined), findsOneWidget);
+      expect(find.text('±'), findsNothing);
+
+      await tester.pumpWidget(
+        _host(
+          KeyPad(
+            onDigit: (_) {},
+            againLabel: 'Again',
+            saveLabel: 'Save',
+            onToggleSign: () {},
+          ),
+        ),
+      );
+      expect(find.text('±'), findsOneWidget);
+      expect(find.byIcon(Icons.calculate_outlined), findsNothing);
+    });
+
+    testWidgets('新建表单：名称框关闭主题灰底，± 只给非现金类型的初始余额行', (tester) async {
+      await _pumpSheet(tester, const AccountFormSheet(bookId: 1));
+      final nameField = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .first;
+      expect(nameField.decoration!.filled, isFalse);
+      expect(nameField.decoration!.border, InputBorder.none);
+
+      // 默认类型是现金，没有 ±。
+      expect(find.text('±'), findsNothing);
+      await tester.tap(find.text('Credit card'));
+      await tester.pumpAndSettle();
+      expect(find.text('±'), findsOneWidget);
+
+      // 切到信用额度行：负额度会被 bridge 静默变成「无额度」，因此不提供 ±。
+      await tester.tap(find.text('Credit limit'));
+      await tester.pumpAndSettle();
+      expect(find.text('±'), findsNothing);
+      await tester.tap(find.text('Initial balance'));
+      await tester.pumpAndSettle();
+      expect(find.text('±'), findsOneWidget);
+    });
+
+    testWidgets('编辑表单：尾部输入框右对齐无内缩，三个隐藏字段原值回传', (tester) async {
+      final edit = _account(
+        id: 7,
+        name: 'Old card',
+        kind: 3,
+        balanceCents: 0,
+        cardNum: '6222',
+        billingDayMode: 1,
+        repayDayType: 1,
+        sort: 9,
+        sharedLimitGroup: 'family',
+      );
+      AccountSaveInput? captured;
+      await _pumpSheet(
+        tester,
+        AccountFormSheet(
+          bookId: 1,
+          edit: edit,
+          save: (input) async => captured = input,
+        ),
+      );
+
+      final fields = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .toList();
+      expect(fields.length, 4); // 名称 + 共享额度组 + 最大额度 + 排序
+      for (final field in fields.skip(1)) {
+        expect(field.textAlign, TextAlign.end);
+        expect(field.decoration!.filled, isFalse);
+        expect(field.decoration!.contentPadding, EdgeInsets.zero);
+      }
+
+      await tester.enterText(find.byType(TextField).first, 'Renamed');
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(captured, isNotNull);
+      expect(captured!.name, 'Renamed');
+      // 卡号 / 账单日归属 / 还款日类型已无 UI，但必须把原值带回去，否则会被 bridge 清零。
+      expect(captured!.cardNum, '6222');
+      expect(captured!.billingDayMode, 1);
+      expect(captured!.repayDayType, 1);
     });
   });
 

@@ -176,9 +176,6 @@ abstract class RstarStrings {
   // ---- 账户页 ----
   String get netAssets; // 净资产
   String get newAccount; // 新建账户
-
-  /// 资产报表（账户 Tab 顶栏动作）
-  String get accountReport;
   String get editAccount; // 编辑账户
   String get accountKind; // 账户类型
   String get initialBalance; // 初始余额
@@ -401,6 +398,9 @@ abstract class RstarStrings {
 
   /// 共享额度组。
   String get sharedLimitGroup;
+
+  /// 共享额度组说明（与最大额度同用）。
+  String get sharedLimitHint;
   String get sharedLimits;
   String sharedLimitCount(int count);
 
@@ -412,6 +412,9 @@ abstract class RstarStrings {
 
   /// 卡有效期。
   String get accountExpireDate;
+
+  /// 卡有效期说明。
+  String get accountExpireDateHint;
 
   /// 账单日归属：当天归本期 / 归下期。
   String get billingDayModeThis;
@@ -3135,8 +3138,6 @@ class RstarStringsZh extends RstarStrings {
   String get newAccount => '新建账户';
 
   @override
-  String get accountReport => '资产报表';
-  @override
   String get editAccount => '编辑账户';
   @override
   String get accountKind => '账户类型';
@@ -3399,6 +3400,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get sharedLimitGroup => '共享额度组';
   @override
+  String get sharedLimitHint => '同一额度组的多张卡共用一个总额度';
+  @override
   String get sharedLimits => '共享额度';
   @override
   String sharedLimitCount(int count) => '$count 个账户共用';
@@ -3408,6 +3411,8 @@ class RstarStringsZh extends RstarStrings {
   String get accountSort => '排序';
   @override
   String get accountExpireDate => '卡有效期';
+  @override
+  String get accountExpireDateHint => '用于卡片到期提醒';
   @override
   String get billingDayModeThis => '账单日当天归本期';
   @override
@@ -5778,8 +5783,6 @@ class RstarStringsEn extends RstarStrings {
   String get newAccount => 'New account';
 
   @override
-  String get accountReport => 'Asset report';
-  @override
   String get editAccount => 'Edit account';
   @override
   String get accountKind => 'Account type';
@@ -6052,6 +6055,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get sharedLimitGroup => 'Shared limit group';
   @override
+  String get sharedLimitHint =>
+      'Cards in the same group share one credit limit';
+  @override
   String get sharedLimits => 'Shared limits';
   @override
   String sharedLimitCount(int count) => 'Shared by $count accounts';
@@ -6061,6 +6067,8 @@ class RstarStringsEn extends RstarStrings {
   String get accountSort => 'Sort order';
   @override
   String get accountExpireDate => 'Card expiry';
+  @override
+  String get accountExpireDateHint => 'Used for card expiry reminders';
   @override
   String get billingDayModeThis => 'Statement day counts in current period';
   @override

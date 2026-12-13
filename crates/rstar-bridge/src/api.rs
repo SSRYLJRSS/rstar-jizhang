@@ -17901,6 +17901,84 @@ mod tests {
         .is_err());
     }
 
+    /// C11 数据处置：卡号 / 账单日归属 / 还款日类型已无 UI，但表单仍原值回传。
+    ///
+    /// `save_account_full_on` 对 `billing_day_mode` / `repay_day_type` 是无条件覆盖，
+    /// 回传漏了就会被清零；卡号是条件覆盖，空值不会清掉旧值。这条测试把两个方向
+    /// 都钉住：原值回传不变、不回传时后两者清零而卡号保留。
+    #[test]
+    fn account_full_save_hidden_fields_roundtrip() {
+        let conn = seeded();
+        let id = save_account_full_on(
+            &conn,
+            AccountSaveInput {
+                id: 0,
+                book_id: DEFAULT_BOOK_ID,
+                name: "旧卡".into(),
+                kind: 2,
+                limit_cents: 50_000,
+                card_num: "6222".into(),
+                billing_day_mode: 1,
+                repay_day_type: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let read = |conn: &Connection| {
+            list_accounts_full_on(conn, DEFAULT_BOOK_ID)
+                .unwrap()
+                .accounts
+                .into_iter()
+                .find(|a| a.id == id)
+                .unwrap()
+        };
+
+        let created = read(&conn);
+        assert_eq!(created.card_num, "6222");
+        assert_eq!(created.billing_day_mode, 1);
+        assert_eq!(created.repay_day_type, 1);
+
+        // 只改名称、三个隐藏字段原样回传：值不变。
+        save_account_full_on(
+            &conn,
+            AccountSaveInput {
+                id,
+                book_id: DEFAULT_BOOK_ID,
+                name: "旧卡改名".into(),
+                kind: 2,
+                limit_cents: 50_000,
+                card_num: "6222".into(),
+                billing_day_mode: 1,
+                repay_day_type: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let kept = read(&conn);
+        assert_eq!(kept.name, "旧卡改名");
+        assert_eq!(kept.card_num, "6222");
+        assert_eq!(kept.billing_day_mode, 1);
+        assert_eq!(kept.repay_day_type, 1);
+
+        // 不回传（默认 0 / 空串）：账单日归属与还款日类型被清零；卡号条件覆盖，保留。
+        save_account_full_on(
+            &conn,
+            AccountSaveInput {
+                id,
+                book_id: DEFAULT_BOOK_ID,
+                name: "旧卡改名".into(),
+                kind: 2,
+                limit_cents: 50_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cleared = read(&conn);
+        assert_eq!(cleared.card_num, "6222");
+        assert_eq!(cleared.billing_day_mode, 0);
+        assert_eq!(cleared.repay_day_type, 0);
+    }
+
     /// v6：关联分组可建、可加/移除明细、汇总正确；删除解绑但保留明细。
     #[test]
     fn detail_links_roundtrip_and_summary() {

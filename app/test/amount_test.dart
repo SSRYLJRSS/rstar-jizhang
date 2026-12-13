@@ -91,6 +91,40 @@ void main() {
     expect(a.cents, 125);
   });
 
+  test('± 切换：空缓冲不产生数值，非空时取负（toggle_sign）', () {
+    final a = AmountInput();
+    expect(a.negative, false);
+    a.toggleSign();
+    expect(a.negative, true);
+    expect(a.isEmpty, true);
+    expect(a.cents, 0);
+    expect(a.display, '0');
+    // 只按符号再输入：整个金额为负。
+    a.pushDigit(1);
+    a.pushDigit(2);
+    expect(a.display, '-12');
+    expect(a.cents, -1200);
+    // 再切一次恢复正数；符号不破坏缓冲。
+    a.toggleSign();
+    expect(a.negative, false);
+    expect(a.display, '12');
+    expect(a.cents, 1200);
+  });
+
+  test('± 再按一次取消；小数与负号共存；clear 复位符号', () {
+    final a = AmountInput();
+    for (final k in ['1', '.', '2', '5']) {
+      pushKey(a, k);
+    }
+    a.toggleSign();
+    expect(a.display, '-1.25');
+    expect(a.cents, -125);
+    a.clear();
+    expect(a.isEmpty, true);
+    expect(a.negative, false);
+    expect(a.cents, 0);
+  });
+
   test('编辑回填：分 → 按键序列 → 状态机（对齐 push_cents）', () {
     final a = AmountInput();
     prefillCents(a, 1234);

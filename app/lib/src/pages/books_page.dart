@@ -436,7 +436,7 @@ class _BooksPageState extends State<BooksPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.selectBook),
+        title: Text(s.manageBooks),
         actions: <Widget>[
           IconButton(
             icon: const Icon(Icons.copy_all_outlined),
