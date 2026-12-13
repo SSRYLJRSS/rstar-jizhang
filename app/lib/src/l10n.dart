@@ -942,6 +942,12 @@ abstract class RstarStrings {
   /// 分类编辑 Sheet 的颜色字段标签。
   String get categoryColor;
 
+  /// 分类图标「未设置」选项（按分类名自动匹配图标）。
+  String get categoryIconAuto;
+
+  /// 分类图标「未设置」选项的提示。
+  String get categoryIconAutoHint;
+
   /// 分类编辑 Sheet 标题（新建走已有 [newCategory]）。
   String get editCategory;
 
@@ -3941,6 +3947,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get categoryColor => '颜色';
   @override
+  String get categoryIconAuto => '未设置（按分类名自动匹配）';
+  @override
+  String get categoryIconAutoHint => '未设置时按分类名匹配图标';
+  @override
   String get editCategory => '编辑分类';
   @override
   String get editGroup => '编辑分组';
@@ -6625,6 +6635,11 @@ class RstarStringsEn extends RstarStrings {
   String get categoryIcon => 'Icon';
   @override
   String get categoryColor => 'Color';
+  @override
+  String get categoryIconAuto => 'Not set (auto by category name)';
+  @override
+  String get categoryIconAutoHint =>
+      'When not set, the icon matches the category name';
   @override
   String get editCategory => 'Edit category';
   @override

@@ -42,7 +42,6 @@ import 'create/attr_chip.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/calculator_sheet.dart';
 import 'create/category_copy.dart';
-import 'create/category_icon.dart';
 import 'create/category_picker.dart';
 import 'create/combo_account_sheet.dart';
 import 'create/create_data_source.dart';
@@ -1698,7 +1697,7 @@ class _CreatePageState extends State<CreatePage> {
     }
     final name = cat?.name ?? s.uncategorized;
     final style = _catStyles[selected ?? 0];
-    final icon = style?.icon ?? categoryIconFor(cat?.name ?? s.uncategorized);
+    final icon = categoryIconOf(style, cat?.name ?? s.uncategorized);
     final color = style?.color ?? Tokens.categoryColor(selected ?? 0);
     return InkWell(
       onTap: _pickCategory,

@@ -16,7 +16,6 @@ import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../category_style.dart';
 import '../../rust/api.dart';
-import 'category_icon.dart';
 
 /// 分类选择结果（二级分类 + 所属一级组）。
 class CategoryChoice {
@@ -115,7 +114,7 @@ class _CategoryPickerBodyState extends State<_CategoryPickerBody> {
       leadingOf: (CategoryDto c) {
         final style = widget.styles[c.id.toInt()];
         return CategoryAvatar(
-          icon: style?.icon ?? categoryIconFor(c.name),
+          icon: categoryIconOf(style, c.name),
           color: style?.color ?? Tokens.categoryColor(c.id.toInt()),
         );
       },

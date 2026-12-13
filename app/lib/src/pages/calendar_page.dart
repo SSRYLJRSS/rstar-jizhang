@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tyme/tyme.dart';
 
 import '../calendar.dart';
+import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
@@ -53,13 +54,24 @@ typedef CalendarMonthLoader = Future<MonthDetailDto> Function({
 /// 日历页。
 class CalendarPage extends StatefulWidget {
   /// 创建日历页。
-  const CalendarPage({super.key, this.initialInfo, this.loadMonth, this.now});
+  const CalendarPage({
+    super.key,
+    this.initialInfo,
+    this.loadMonth,
+    this.loadStyles,
+    this.now,
+  });
 
   /// 已取到的应用信息（null = 走 `ensureDb`）。
   final AppInfo? initialInfo;
 
   /// 月数据读取（null = bridge `dayGroupsWindow`）。
   final CalendarMonthLoader? loadMonth;
+
+  /// 分类样式读取（null = bridge `listCategoryStyles`）。
+  ///
+  /// 只注入 [loadMonth] 的宿主测试不传本参数时不触发桥接，避免加载动态库。
+  final CategoryStyleLoader? loadStyles;
 
   /// 固定「今天」（仅测试用；null = 设备当前时间）。
   final DateTime? now;
@@ -72,6 +84,9 @@ class _CalendarPageState extends State<CalendarPage> {
   AppInfo? _info;
   TimeWindow? _window;
   MonthDetailDto? _month;
+
+  /// 分类样式（分类 id → 图标/颜色）；加载失败时为空，明细只按分类名取图标。
+  Map<int, CategoryStyle> _catStyles = <int, CategoryStyle>{};
   DateTime? _selected;
   bool _loading = true;
   String? _error;
@@ -112,11 +127,13 @@ class _CalendarPageState extends State<CalendarPage> {
       final holidays = widget.loadMonth != null
           ? const <String, bool>{}
           : await HolidayService.loadYear(startLocal.year);
+      final styles = await _loadStyles(info.bookId);
       if (!mounted) return;
       setState(() {
         _info = info;
         _window = target;
         _month = month;
+        _catStyles = styles;
         _holidays = holidays;
         _selected = _initialSelection(target, month);
         _loading = false;
@@ -127,6 +144,21 @@ class _CalendarPageState extends State<CalendarPage> {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  /// 读取分类样式；失败只退化为按分类名取图标，不进入整页错误态。
+  Future<Map<int, CategoryStyle>> _loadStyles(int bookId) async {
+    try {
+      final injected = widget.loadStyles;
+      if (injected != null) {
+        return parseCategoryStyles(await injected(bookId));
+      }
+      // 只注入月数据的宿主测试不碰桥接与动态库。
+      if (widget.loadMonth != null) return const <int, CategoryStyle>{};
+      return parseCategoryStyles(await listCategoryStyles(bookId: bookId));
+    } catch (_) {
+      return const <int, CategoryStyle>{};
     }
   }
 
@@ -412,13 +444,12 @@ class _CalendarPageState extends State<CalendarPage> {
     if (detail.remark.isNotEmpty) meta.add(detail.remark);
     if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
+    final style = _catStyles[detail.categoryId.toInt()];
     final photos = parsePhotoPaths(detail.imgJson);
     return DetailRow(
       avatar: CategoryAvatar(
-        icon: detail.detailType == 1
-            ? Icons.arrow_downward
-            : Icons.receipt_long_outlined,
-        color: Tokens.categoryColor(colorId),
+        icon: categoryIconOf(style, detail.categoryName),
+        color: style?.color ?? Tokens.categoryColor(colorId),
         size: Tokens.avatarMd,
       ),
       title: detail.categoryName.isEmpty

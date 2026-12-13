@@ -43,7 +43,6 @@ import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
-import 'create/category_icon.dart';
 
 /// 排序档（Dart 侧排序，默认时间倒序；金额档为大额在前）。
 enum DetailSort {
@@ -2334,7 +2333,7 @@ class DetailListRow extends StatelessWidget {
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
     final style = styles[detail.categoryId.toInt()];
     Widget avatar = CategoryAvatar(
-      icon: style?.icon ?? categoryIconFor(detail.categoryName),
+      icon: categoryIconOf(style, detail.categoryName),
       color: style?.color ?? Tokens.categoryColor(colorId),
       size: Tokens.avatarMd,
     );

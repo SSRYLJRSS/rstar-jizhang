@@ -18,11 +18,13 @@
 //
 // 已知历史：早期 bridge 未暴露 `categories.icon/color`，样式暂存在 configs；
 // 现由 `list_category_styles` / `set_category_style` 真实落库，并在首次进入时
-// 把旧 configs 条目迁移到分类表（迁移后清空旧键）。记账页/明细页仍按分类名取图标。
+// 把旧 configs 条目迁移到分类表（迁移后清空旧键）。图标显示与记账页/明细页共用
+// `category_style.dart` 的同一套解析。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
@@ -64,8 +66,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 已折叠的一级组 id（默认全部展开，仅本页状态）。
   final Set<int> _collapsed = <int>{};
 
-  /// 二级分类样式覆盖：分类 id → (图标下标, 颜色下标)。
-  Map<int, (int, int)> _styles = <int, (int, int)>{};
+  /// 二级分类样式覆盖：分类 id → 共享解析结果（含原始 icon/color 文本）。
+  Map<int, CategoryStyle> _styles = <int, CategoryStyle>{};
 
   /// 首次/切档加载中（避免把「还没取到」显示成空分类）。
   bool _loading = true;
@@ -90,7 +92,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
         storageType: _detailType,
       );
       final styles = await listCategoryStyles(bookId: info.bookId);
-      var mapped = _parseDbStyles(styles);
+      var mapped = parseCategoryStyles(styles);
       mapped = await _migrateLegacyStyles(info.bookId, mapped);
       if (!mounted) return;
       setState(() {
@@ -110,39 +112,6 @@ class _CategoriesPageState extends State<CategoriesPage> {
     }
   }
 
-  /// 数据库样式 → 页面映射（图标下标、调色板下标；-1 = 未设置/不匹配走兜底）。
-  Map<int, (int, int)> _parseDbStyles(List<CategoryStyleDto> styles) {
-    final out = <int, (int, int)>{};
-    for (final style in styles) {
-      final id = style.id.toInt();
-      if (id <= 0 || (style.icon.isEmpty && style.color.isEmpty)) continue;
-      out[id] = (_iconIndexFrom(style.icon), _paletteIndexFrom(style.color));
-    }
-    return out;
-  }
-
-  /// 图标标识 → 图标下标：支持本应用下标、导入数据的 `iw7c_123` 资源名。
-  int _iconIndexFrom(String raw) {
-    final direct = int.tryParse(raw.trim());
-    if (direct != null) return direct.abs() % categoryIconChoices.length;
-    final digits = RegExp(r'(\d+)$').firstMatch(raw.trim())?.group(1);
-    final parsed = digits == null ? null : int.tryParse(digits);
-    return parsed == null ? 0 : parsed.abs() % categoryIconChoices.length;
-  }
-
-  /// 颜色文本 → 调色板下标（`#RRGGBB`/`#AARRGGBB`；不匹配返回 -1 走 id 兜底）。
-  int _paletteIndexFrom(String raw) {
-    final text = raw.trim().replaceFirst('#', '');
-    if (text.isEmpty) return -1;
-    final parsed = int.tryParse(text, radix: 16);
-    if (parsed == null) return -1;
-    final argb = text.length <= 6 ? 0xFF000000 | parsed : parsed;
-    for (var i = 0; i < Tokens.categoryPalette.length; i++) {
-      if (Tokens.categoryPalette[i].toARGB32() == argb) return i;
-    }
-    return -1;
-  }
-
   /// 调色板下标 → 持久化 `#AARRGGBB`。
   String _hexOf(int paletteIndex) {
     final color =
@@ -151,21 +120,30 @@ class _CategoriesPageState extends State<CategoriesPage> {
   }
 
   /// 兼容早期「样式存 configs」的本地数据：仅对数据库里尚无样式的分类补写一次。
-  Future<Map<int, (int, int)>> _migrateLegacyStyles(
+  Future<Map<int, CategoryStyle>> _migrateLegacyStyles(
     int bookId,
-    Map<int, (int, int)> mapped,
+    Map<int, CategoryStyle> mapped,
   ) async {
     if (mapped.isNotEmpty) return mapped;
     try {
       final legacy = _parseStyles(await getConfig(key: categoryStyleKey));
       if (legacy.isEmpty) return mapped;
       for (final entry in legacy.entries) {
+        final iconText = '${entry.value.$1}';
+        final colorText = _hexOf(entry.value.$2);
         await setCategoryStyle(
           categoryId: entry.key,
-          icon: '${entry.value.$1}',
-          color: _hexOf(entry.value.$2),
+          icon: iconText,
+          color: colorText,
         );
-        mapped[entry.key] = entry.value;
+        mapped[entry.key] = CategoryStyle(
+          icon:
+              categoryIconChoices[entry.value.$1 % categoryIconChoices.length],
+          color: Tokens
+              .categoryPalette[entry.value.$2 % Tokens.categoryPalette.length],
+          iconText: iconText,
+          colorText: colorText,
+        );
       }
       await setConfig(key: categoryStyleKey, value: '');
     } catch (_) {
@@ -208,21 +186,13 @@ class _CategoriesPageState extends State<CategoriesPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// 分类图标（有落库样式用样式下标，否则按分类名取）。
-  IconData _iconOf(CategoryDto c) {
-    final style = _styles[c.id.toInt()];
-    if (style == null || style.$1 < 0) return categoryIconFor(c.name);
-    return categoryIconChoices[style.$1 % categoryIconChoices.length];
-  }
+  /// 分类图标（与首页 / 流水 / 记一笔 / 日历同一个共享解析）。
+  IconData _iconOf(CategoryDto c) =>
+      categoryIconOf(_styles[c.id.toInt()], c.name);
 
   /// 分类颜色（有落库样式用样式颜色，否则按 id 轮转令牌调色板）。
-  Color _colorOf(CategoryDto c) {
-    final style = _styles[c.id.toInt()];
-    if (style == null || style.$2 < 0) {
-      return Tokens.categoryColor(c.id.toInt());
-    }
-    return Tokens.categoryPalette[style.$2 % Tokens.categoryPalette.length];
-  }
+  Color _colorOf(CategoryDto c) =>
+      _styles[c.id.toInt()]?.color ?? Tokens.categoryColor(c.id.toInt());
 
   /// 组内二级分类排序下标（用于判断上移/下移是否可用）。
   int _categoryIndex(CategoryGroupTreeDto g, CategoryDto c) =>
@@ -284,18 +254,22 @@ class _CategoriesPageState extends State<CategoriesPage> {
     final style = edit == null ? null : _styles[edit.id.toInt()];
     final paletteFallback =
         (edit?.id.toInt() ?? 0) % Tokens.categoryPalette.length;
-    final initialIcon = style == null || style.$1 < 0 ? 0 : style.$1;
-    final initialColor = style == null || style.$2 < 0
-        ? paletteFallback
-        : style.$2;
-    final result = await _showSheet<({String name, int icon, int color})>(
-      builder: (_) => _CategoryFormSheet(
-        edit: edit,
-        initialName: edit?.name ?? '',
-        initialIcon: initialIcon,
-        initialColor: initialColor,
-      ),
-    );
+    final initialIcon = style == null
+        ? null
+        : categoryIconIndexFrom(style.iconText);
+    final initialColor =
+        (style == null ? null : categoryPaletteIndexFrom(style.colorText)) ??
+        paletteFallback;
+    final result =
+        await _showSheet<({String name, String iconText, int color})>(
+          builder: (_) => _CategoryFormSheet(
+            edit: edit,
+            initialName: edit?.name ?? '',
+            initialIcon: initialIcon,
+            initialIconText: style?.iconText ?? '',
+            initialColor: initialColor,
+          ),
+        );
     if (result == null || !mounted) return;
     await _run(() async {
       final int id;
@@ -311,10 +285,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
       }
       await setCategoryStyle(
         categoryId: id,
-        icon: '${result.icon}',
+        icon: result.iconText,
         color: _hexOf(result.color),
       );
-      _styles[id] = (result.icon, result.color);
     });
   }
 
@@ -741,18 +714,24 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
   }
 }
 
-/// 二级分类表单：名称 + 图标网格 + 色彩盘（样式由调用页写 configs）。
+/// 二级分类表单：名称 + 图标网格 + 色彩盘（样式由调用页写分类表）。
 class _CategoryFormSheet extends StatefulWidget {
   const _CategoryFormSheet({
     required this.edit,
     required this.initialName,
     required this.initialIcon,
+    required this.initialIconText,
     required this.initialColor,
   });
 
   final CategoryDto? edit;
   final String initialName;
-  final int initialIcon;
+
+  /// 初始图标下标（null = 未设置，按分类名自动匹配）。
+  final int? initialIcon;
+
+  /// 落库的原始 icon 文本（未动图标时原样写回）。
+  final String initialIconText;
   final int initialColor;
 
   @override
@@ -763,7 +742,10 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   late final TextEditingController _name = TextEditingController(
     text: widget.initialName,
   );
-  late int _icon = widget.initialIcon % categoryIconChoices.length;
+  late int? _icon = widget.initialIcon;
+
+  /// 用户是否主动改过图标；没改过就原样写回落库文本，避免固化种子名。
+  bool _iconTouched = false;
   late int _color = widget.initialColor % Tokens.categoryPalette.length;
 
   bool get _isEdit => widget.edit != null;
@@ -787,7 +769,12 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   void _save() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    Navigator.of(context).pop((name: name, icon: _icon, color: _color));
+    final iconText = categoryIconTextForSave(
+      iconTouched: _iconTouched,
+      icon: _icon,
+      originalIconText: widget.initialIconText,
+    );
+    Navigator.of(context).pop((name: name, iconText: iconText, color: _color));
   }
 
   @override
@@ -829,6 +816,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
                 spacing: Tokens.s8,
                 runSpacing: Tokens.s8,
                 children: <Widget>[
+                  _iconAutoChoice(color, s),
                   for (var i = 0; i < categoryIconChoices.length; i++)
                     _iconChoice(i, color),
                 ],
@@ -857,15 +845,46 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   }
 
   /// 图标候选格（选中：五彩底 + 主色描边；未选：中性底）。
-  Widget _iconChoice(int index, Color color) {
+  Widget _iconChoice(int index, Color color) => _iconCell(
+    icon: categoryIconChoices[index],
+    selected: index == _icon,
+    color: color,
+    onTap: () => setState(() {
+      _icon = index;
+      _iconTouched = true;
+    }),
+  );
+
+  /// 「未设置」格：保存后按分类名自动匹配图标。
+  Widget _iconAutoChoice(Color color, RstarStrings s) => Tooltip(
+    message: s.categoryIconAutoHint,
+    child: _iconCell(
+      icon: Icons.auto_awesome_outlined,
+      selected: _icon == null,
+      color: color,
+      semanticsLabel: s.categoryIconAuto,
+      onTap: () => setState(() {
+        _icon = null;
+        _iconTouched = true;
+      }),
+    ),
+  );
+
+  Widget _iconCell({
+    required IconData icon,
+    required bool selected,
+    required Color color,
+    required VoidCallback onTap,
+    String? semanticsLabel,
+  }) {
     final scheme = Theme.of(context).colorScheme;
-    final selected = index == _icon;
     return Semantics(
       selected: selected,
       button: true,
+      label: semanticsLabel,
       child: InkWell(
         borderRadius: Tokens.br12,
-        onTap: () => setState(() => _icon = index),
+        onTap: onTap,
         child: Container(
           width: Tokens.avatarLg,
           height: Tokens.avatarLg,
@@ -880,7 +899,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
             ),
           ),
           child: Icon(
-            categoryIconChoices[index],
+            icon,
             size: Tokens.iconMd,
             color: selected ? color : scheme.onSurfaceVariant,
           ),

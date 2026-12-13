@@ -54,20 +54,6 @@ const Key homeEmptyStateKey = ValueKey<String>('home-empty-state');
 /// 「全部明细」链接行 Key（测试定位）。
 const Key homeAllDetailsKey = ValueKey<String>('home-all-details');
 
-/// 明细圆标图标池（分类图标字段尚未接入；此处按分类 id 轮转占位）。
-const List<IconData> _detailIcons = <IconData>[
-  Icons.restaurant_outlined,
-  Icons.local_cafe_outlined,
-  Icons.shopping_bag_outlined,
-  Icons.directions_bus_outlined,
-  Icons.home_outlined,
-  Icons.phone_iphone_outlined,
-  Icons.medical_services_outlined,
-  Icons.sports_esports_outlined,
-  Icons.payments_outlined,
-  Icons.card_giftcard_outlined,
-];
-
 /// 首页一次加载的真实快照（展示层与数据加载解耦，测试可注入合成数据）。
 class HomeSnapshot {
   /// 创建快照。
@@ -619,7 +605,7 @@ class HomePageState extends State<HomePage> {
     final photos = parsePhotoPaths(detail.imgJson);
     return DetailRow(
       avatar: CategoryAvatar(
-        icon: style?.icon ?? _detailIcons[colorId.abs() % _detailIcons.length],
+        icon: categoryIconOf(style, detail.categoryName),
         color: style?.color ?? Tokens.categoryColor(colorId),
         size: Tokens.avatarMd,
       ),

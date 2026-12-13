@@ -7,8 +7,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_avatar.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
+import 'package:rstar_flutter/src/pages/create/category_icon.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 const AppInfo _info = AppInfo(
@@ -76,7 +78,7 @@ DayGroupDto _day(int day, int expense, List<DetailDto> rows) => DayGroupDto(
   rows: rows,
 );
 
-MonthDetailDto _march() => MonthDetailDto(
+MonthDetailDto _march({String name = 'Lunch'}) => MonthDetailDto(
   year: 2026,
   month: 3,
   monthStartMs: DateTime(2026, 3, 1).millisecondsSinceEpoch,
@@ -89,7 +91,7 @@ MonthDetailDto _march() => MonthDetailDto(
       _detail(
         1,
         timeMs: DateTime(2026, 3, 15, 12).millisecondsSinceEpoch,
-        name: 'Lunch',
+        name: name,
       ),
     ]),
     _day(3, 500, <DetailDto>[
@@ -197,5 +199,60 @@ void main() {
     expect(calls.length, 2);
     expect(calls.last, DateTime(2026, 2, 1).millisecondsSinceEpoch);
     expect(find.text('No entries on this day'), findsOneWidget);
+  });
+
+  testWidgets('日历：注入分类样式时明细行用落库图标', (tester) async {
+    tallView(tester);
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          loadMonth: ({
+            required int bookId,
+            required int startMs,
+            required int endMs,
+            required int year,
+            required int month,
+            required int utcOffsetMs,
+          }) async => _march(),
+          loadStyles: (int bookId) async => <CategoryStyleDto>[
+            const CategoryStyleDto(id: 1, icon: '3', color: ''),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final avatar = tester.widget<CategoryAvatar>(find.byType(CategoryAvatar));
+    expect(avatar.icon, categoryIconChoices[3]);
+  });
+
+  testWidgets('日历：样式加载失败只退化为按分类名取图标', (tester) async {
+    tallView(tester);
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          loadMonth: ({
+            required int bookId,
+            required int startMs,
+            required int endMs,
+            required int year,
+            required int month,
+            required int utcOffsetMs,
+          }) async => _march(name: '午餐'),
+          loadStyles: (int bookId) async => throw StateError('style failed'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 整页不进入错误态，明细仍展示；图标按分类名匹配。
+    expect(find.text('午餐'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    final avatar = tester.widget<CategoryAvatar>(find.byType(CategoryAvatar));
+    expect(avatar.icon, Icons.rice_bowl_outlined);
   });
 }
