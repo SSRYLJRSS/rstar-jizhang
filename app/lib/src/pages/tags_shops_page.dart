@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
+import '../design/components/empty_state.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
@@ -433,7 +434,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
 
   Widget _tagList(RstarStrings s) {
     if (_tags.isEmpty) {
-      return Center(child: Text(s.tagsEmpty));
+      return EmptyState(message: s.tagsEmpty);
     }
     final groupNames = <int, String>{for (final g in _tagGroups) g.id: g.name};
     return ListView.builder(
@@ -475,7 +476,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
 
   Widget _shopList(RstarStrings s) {
     if (_shops.isEmpty) {
-      return Center(child: Text(s.shopsEmpty));
+      return EmptyState(message: s.shopsEmpty);
     }
     return ListView.builder(
       itemCount: _shops.length,
@@ -520,7 +521,7 @@ class _TagsShopsPageState extends State<TagsShopsPage>
               .map((g) => (id: g.id, name: g.name))
               .toList(growable: false);
     if (groups.isEmpty) {
-      return Center(child: Text(s.msgNoTemplates));
+      return EmptyState(message: s.groupsEmpty);
     }
     return ListView.builder(
       itemCount: groups.length,

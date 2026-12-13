@@ -675,11 +675,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(s.tabReport, style: Theme.of(context).textTheme.titleLarge),
-              Text(
-                ' · $label',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+              // 320dp 下加了右侧「+」后标题必须可收缩，否则 Row 溢出。
+              Flexible(
+                child: Text(
+                  s.tabReport,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              Flexible(
+                child: Text(
+                  ' · $label',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
               const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
@@ -687,6 +699,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         ),
       ),
+      actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.add),
+          tooltip: s.settingsReportCustomTitle,
+          onPressed: () => _push('/report-custom'),
+        ),
+      ],
     );
   }
 }

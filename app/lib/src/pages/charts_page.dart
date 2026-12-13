@@ -1653,7 +1653,7 @@ class ChartsPageState extends State<ChartsPage> {
               if (monthMode)
                 PillTabs(
                   padding: EdgeInsets.zero,
-                  items: const <String>['6', '12'],
+                  items: <String>[s.reportMonths6Short, s.reportMonths12Short],
                   selectedIndex: _prefs.trendMonths == 12 ? 1 : 0,
                   onChanged: (index) => _applyPreference(
                     _prefs.copyWith(trendMonths: index == 1 ? 12 : 6),

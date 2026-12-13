@@ -32,6 +32,10 @@ class CategoryChoice {
 /// 分类选择器：`CategoryPickerSheet.show(context: ..., tree: ..., ...)`。
 abstract final class CategoryPickerSheet {
   /// 打开分类选择器，返回选中的二级分类（取消返回 null）。
+  ///
+  /// [manageLabel] / [onManage] 同时传入时，顶栏右侧出现「管理分类」：点击先关闭
+  /// 选择器，再由调用方跳转分类管理页；返回后由调用方重载分类树并重新打开选择器
+  /// （本 sheet 的列表是构造时的快照，不会自己刷新）。
   static Future<CategoryChoice?> show({
     required BuildContext context,
     required List<CategoryGroupTreeDto> tree,
@@ -39,11 +43,25 @@ abstract final class CategoryPickerSheet {
     required int categoryId,
     required String title,
     Map<int, CategoryStyle> styles = const <int, CategoryStyle>{},
+    String? manageLabel,
+    VoidCallback? onManage,
   }) {
     return PickerSheet.show<CategoryChoice>(
       context: context,
       title: title,
       scrollable: false,
+      actions: <Widget>[
+        if (manageLabel != null && onManage != null)
+          Builder(
+            builder: (sheetContext) => TextButton(
+              onPressed: () {
+                Navigator.of(sheetContext).pop();
+                onManage();
+              },
+              child: Text(manageLabel),
+            ),
+          ),
+      ],
       child: _CategoryPickerBody(
         tree: tree,
         styles: styles,

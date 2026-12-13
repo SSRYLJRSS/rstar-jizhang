@@ -49,7 +49,7 @@ Widget _app(Widget home, {ReportPreferencesSource? customSource}) =>
 void main() {
   testWidgets('设置页含自定义报表入口并进入真实页面', (tester) async {
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
-    expect(find.text('自定义报表'), findsOneWidget);
+    // 入口在首屏之下，先滚到可见（ListView 惰性构建，不能直接断言）。
     await tester.scrollUntilVisible(
       find.text('自定义报表'),
       200,

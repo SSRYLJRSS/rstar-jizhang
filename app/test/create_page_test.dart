@@ -234,6 +234,10 @@ class _FakeCreateDataSource implements CreateDataSource {
   RefundSaveInput? lastRefundSave;
   final List<int> deletedRefundIds = <int>[];
 
+  /// 分类管理返回后模拟「新建了分类」：覆盖分类树与组内二级分类。
+  List<CategoryGroupTreeDto>? treeOverride;
+  Map<int, List<CategoryDto>>? catsByGroupOverride;
+
   @override
   Future<AppInfo> openDatabase() async => _appInfo;
 
@@ -277,11 +281,16 @@ class _FakeCreateDataSource implements CreateDataSource {
   Future<List<CategoryGroupTreeDto>> loadCategoryTree(
     int bookId,
     int storageType,
-  ) async => _treeByType[storageType] ?? const <CategoryGroupTreeDto>[];
+  ) async =>
+      treeOverride ??
+      _treeByType[storageType] ??
+      const <CategoryGroupTreeDto>[];
 
   @override
   Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) async =>
-      _catsByGroup[groupId] ?? const <CategoryDto>[];
+      catsByGroupOverride?[groupId] ??
+      _catsByGroup[groupId] ??
+      const <CategoryDto>[];
 
   @override
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) async =>
@@ -417,11 +426,18 @@ Future<void> _pumpPage(
   WidgetTester tester,
   _FakeCreateDataSource source, {
   int? editId,
+  Future<void> Function()? openCategories,
 }) async {
   await tester.binding.setSurfaceSize(const Size(393, 852));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
-    _host(CreatePage(editId: editId, dataSource: source)),
+    _host(
+      CreatePage(
+        editId: editId,
+        dataSource: source,
+        openCategories: openCategories,
+      ),
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -561,6 +577,53 @@ void main() {
     await tester.pumpAndSettle();
     // 选择后立即返回同一分类（分类行 + 常用网格都会显示该名称）
     expect(find.text('地铁'), findsWidgets);
+  });
+
+  testWidgets('选择器「管理分类」返回后重载并重开，新建分类可选', (WidgetTester tester) async {
+    var opened = 0;
+    final source = _FakeCreateDataSource();
+    Future<void> openCategories() async {
+      opened += 1;
+      // 模拟在分类管理页新建了「夜宵」：返回时数据源已含新分类。
+      final food = <CategoryDto>[..._foodCats, _cat(106, 10, '夜宵')];
+      source.treeOverride = <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 10,
+          name: '餐饮',
+          detailType: 0,
+          categories: food,
+        ),
+        CategoryGroupTreeDto(
+          id: 11,
+          name: '交通',
+          detailType: 0,
+          categories: _trafficCats,
+        ),
+      ];
+      source.catsByGroupOverride = <int, List<CategoryDto>>{
+        10: food,
+        11: _trafficCats,
+      };
+    }
+
+    await _pumpPage(tester, source, openCategories: openCategories);
+    await _openAllCategories(tester);
+
+    await tester.tap(find.text('管理分类'));
+    await tester.pumpAndSettle();
+
+    expect(opened, 1);
+    // 返回后选择器已重开，新建分类出现在当前组内（页面常用网格里也有一份）。
+    expect(find.byKey(DualPanePicker.itemListKey), findsOneWidget);
+    final newCategoryInPicker = find.descendant(
+      of: find.byKey(DualPanePicker.itemListKey),
+      matching: find.text('夜宵'),
+    );
+    expect(newCategoryInPicker, findsOneWidget);
+
+    await tester.tap(newCategoryInPicker);
+    await tester.pumpAndSettle();
+    expect(find.text('夜宵'), findsWidgets);
   });
 
   testWidgets('搜索无结果显示提示，清除后恢复双列', (WidgetTester tester) async {

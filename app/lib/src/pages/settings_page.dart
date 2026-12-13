@@ -1,4 +1,4 @@
-// 设置首屏（WP-21a）：大标题「设置」+ 入口卡片（release 9 项，debug 另加 3 项）。
+// 设置首屏（WP-21a）：大标题「设置」+ 入口卡片（debug 另多几项未实装占位）。
 //
 // 对照 `build-cache/orig-ui/28-settings.png` / `.txt`（bounds 以 .txt 为准）：
 // 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
@@ -76,6 +76,13 @@ class SettingsPage extends StatelessWidget {
             title: s.settingsBooksTitle,
             subtitle: s.settingsBooksSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/books'),
+          ),
+          _entry(
+            icon: Icons.category_outlined,
+            iconColor: iconColor,
+            title: s.categoryManage,
+            subtitle: s.settingsCategoriesSubtitle,
+            onTap: () => Navigator.of(context).pushNamed('/categories'),
           ),
           _entry(
             icon: Icons.sell_outlined,

@@ -67,6 +67,7 @@ class CreatePage extends StatefulWidget {
     this.initialKind,
     this.initialPaid,
     this.categoryCopier,
+    this.openCategories,
   });
 
   /// 编辑目标明细 id（null = 新建模式）。
@@ -83,6 +84,9 @@ class CreatePage extends StatefulWidget {
 
   /// 跨账本复制分类（null = 走 bridge；测试注入固定结果）。
   final CategoryCopier? categoryCopier;
+
+  /// 打开分类管理页（null = push `/categories`；测试注入以便断言返回后的重载）。
+  final Future<void> Function()? openCategories;
 
   @override
   State<CreatePage> createState() => _CreatePageState();
@@ -606,6 +610,8 @@ class _CreatePageState extends State<CreatePage> {
         groupId: _selectedGroup ?? 0,
         categoryId: _selectedCategory ?? 0,
         title: _kindName(s),
+        manageLabel: s.manageCategories,
+        onManage: _manageCategoriesFromPicker,
       ),
     );
     if (choice == null || !mounted) return;
@@ -1797,11 +1803,32 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
+  /// 打开分类管理页（测试可注入 [CreatePage.openCategories] 替代路由）。
+  Future<void> _pushCategories() async {
+    final open = widget.openCategories;
+    if (open != null) {
+      await open();
+      return;
+    }
+    await Navigator.of(context).pushNamed('/categories');
+  }
+
   /// 打开分类管理；返回后重载分类树（新建的分类立即可选）。
   Future<void> _openCategories() async {
-    await Navigator.of(context).pushNamed('/categories');
+    await _pushCategories();
     if (!mounted) return;
     await _reloadSelectors();
+  }
+
+  /// 选择器里点「管理分类」：编辑页返回后重载分类树并重新打开选择器。
+  ///
+  /// 选择器内部的 `_groups` 是构造时的快照，必须重载后重开才能看到新分类。
+  Future<void> _manageCategoriesFromPicker() async {
+    await _pushCategories();
+    if (!mounted) return;
+    await _reloadSelectors();
+    if (!mounted) return;
+    await _pickCategory();
   }
 
   /// 默认复制通道：读来源账本分类树，写入当前账本（支出/收入/借贷三档）。

@@ -556,7 +556,7 @@ abstract class RstarStrings {
   String get payAccount; // 付款账户
   String get receiveAccount; // 收款账户
   String get unselected; // 未选择（借贷对方）
-  String get noMember; // 无成员（角色 chip）
+  String get noMember; // 无成员（成员 chip）
   String get noTag; // 无标签
   String get noShop; // 无商家
   String get noDiscount; // 无优惠
@@ -615,7 +615,7 @@ abstract class RstarStrings {
   String get addGroup; // 新建分组
   String get groupName; // 分组名
   String get ungrouped; // 未分组
-  String get memberPickerTitle; // 成员（角色选择器标题）
+  String get memberPickerTitle; // 成员（成员选择器标题）
   String get manageMembers; // 成员管理
   String get addMember; // 新建成员
   String get defaultMember; // 默认成员（自己）
@@ -638,6 +638,7 @@ abstract class RstarStrings {
   String get msgNoTemplates; // 暂无模板
   String get tagsEmpty; // 暂无标签
   String get shopsEmpty; // 暂无商家
+  String get groupsEmpty; // 暂无分组（标签 / 商家分组列表空态）
   String get membersEmpty; // 暂无成员
   String get refundTitle; // 退款
   String get addRefund; // 新增退款
@@ -670,7 +671,7 @@ abstract class RstarStrings {
   String get emptyMonthDetails; // 本月还没有记录
   String get monthPickerTitle; // 选择月份（明细页 🗓）
   String get searchHint; // 请输入关键字（搜索框占位）
-  String get searchTip; // 可输入金额、类别、标签、商家和备注
+  String get searchTip; // 可输入金额、分类、标签、商家和备注
   String get searchTipFilter; // 点击右上角漏斗可进行高级筛选
   String get searchFilterTitle; // 高级筛选
   String get searchNoResult; // 没有找到相关记录
@@ -694,10 +695,10 @@ abstract class RstarStrings {
   String get attrExcludeBudget; // 不计入收支（属性筛选项）
   String get attrReimbursed; // 已报销（属性筛选项）
   String get filterBook; // 账本（筛选项）
-  String get filterCategory; // 类别（筛选项）
+  String get filterCategory; // 分类（筛选项）
   String get filterAccount; // 账户（筛选项）
   String get filterTag; // 标签（筛选项）
-  String get filterMember; // 角色（筛选项）
+  String get filterMember; // 成员（筛选项）
   String get filterShop; // 商家（筛选项）
   String get filterCurrency; // 币种（筛选项）
   String get filterBx; // 报销（筛选项）
@@ -838,7 +839,7 @@ abstract class RstarStrings {
   /// 报表维度页签：大类（一级分类）。
   String get dimCategory;
 
-  /// 收入卡维度页签：类别（原版收入卡首档文案）。
+  /// 收入卡维度页签：分类（原版收入卡首档文案）。
   String get dimType;
 
   /// 环形图中心：总支出。
@@ -924,8 +925,11 @@ abstract class RstarStrings {
   /// 切换账本成功提示（随后返回上一页，外壳重载数据）。
   String get msgBookSwitched;
 
-  /// 分类管理页标题（原版「类别管理」）。
+  /// 分类管理页标题（术语统一为「分类」，原版叫「类别」）。
   String get categoryManage;
+
+  /// 记一笔分类选择器右上角的「管理分类」动作。
+  String get manageCategories;
 
   /// 一级组行尾的二级分类数量。
   String categoryCount(int count);
@@ -1064,7 +1068,8 @@ abstract class RstarStrings {
 
   // ---- 设置 + 主题与显示（WP-21a；规格 07-spec-settings-admin §1/§1.1） ----
   String get settingsBooksTitle; // 账本管理（设置首屏卡片 1）
-  String get settingsBooksSubtitle; // 收支类别、标签等数据管理
+  String get settingsBooksSubtitle; // 账本名称、图标与排序
+  String get settingsCategoriesSubtitle; // 分类组与二级分类的维护入口
   String get settingsThemeTitle; // 主题与显示（卡片 2）
   String get settingsThemeSubtitle; // 界面外观、功能显示等选项
   String get settingsCreateTitle; // 记账设置（卡片 3）
@@ -2227,7 +2232,7 @@ abstract class RstarStrings {
   /// 维度：标签。
   String get dimTag;
 
-  /// 维度：角色/成员。
+  /// 维度：成员。
   String get dimMember;
 
   /// 维度：账户。
@@ -2254,7 +2259,7 @@ abstract class RstarStrings {
   /// 字典缺失的历史 id 桶（不暴露 id）。
   String get reportUnknownItem;
 
-  /// 标签/角色多归属口径说明。
+  /// 标签/成员多归属口径说明。
   String get reportMultiAttribution;
 
   /// Top5 之外的合并桶。
@@ -2834,6 +2839,12 @@ abstract class RstarStrings {
 
   /// 趋势范围：最近 12 个账单月。
   String get reportMonths12;
+
+  /// 趋势胶囊：近 6 个月（比 [reportMonths6] 短，用于图表右上角）。
+  String get reportMonths6Short;
+
+  /// 趋势胶囊：近 12 个月（比 [reportMonths12] 短，用于图表右上角）。
+  String get reportMonths12Short;
 
   /// 构成视图标题。
   String get reportBreakdownView;
@@ -3693,6 +3704,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get shopsEmpty => '暂无商家；新建后可在记一笔中选择';
   @override
+  String get groupsEmpty => '还没有分组；新建后会显示在这里';
+  @override
   String get membersEmpty => '暂无成员；新建后可在记一笔中用于分摊或借贷';
   @override
   String get refundTitle => '退款';
@@ -3763,7 +3776,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get dimCategory => '大类';
   @override
-  String get dimType => '类别';
+  String get dimType => '分类';
   @override
   String get totalExpense => '总支出';
   @override
@@ -3807,7 +3820,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get searchHint => '搜索金额、分类、备注';
   @override
-  String get searchTip => '可输入金额、类别、标签、商家和备注';
+  String get searchTip => '可输入金额、分类、标签、商家和备注';
   @override
   String get searchTipFilter => '点击右上角漏斗可进行高级筛选';
   @override
@@ -3855,13 +3868,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get filterBook => '账本';
   @override
-  String get filterCategory => '类别';
+  String get filterCategory => '分类';
   @override
   String get filterAccount => '账户';
   @override
   String get filterTag => '标签';
   @override
-  String get filterMember => '角色';
+  String get filterMember => '成员';
   @override
   String get filterShop => '商家';
   @override
@@ -3935,7 +3948,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgBookSwitched => '已切换账本';
   @override
-  String get categoryManage => '类别管理';
+  String get categoryManage => '分类管理';
+  @override
+  String get manageCategories => '管理分类';
   @override
   String categoryCount(int count) => '$count 个分类';
   @override
@@ -4097,7 +4112,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get settingsBooksTitle => '账本管理';
   @override
-  String get settingsBooksSubtitle => '收支类别、标签等数据管理';
+  String get settingsBooksSubtitle => '账本的名称、图标与排序';
+  @override
+  String get settingsCategoriesSubtitle => '分类组与二级分类的增删改、排序与图标';
   @override
   String get settingsThemeTitle => '主题与显示';
   @override
@@ -5051,7 +5068,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get dimTag => '标签';
   @override
-  String get dimMember => '角色';
+  String get dimMember => '成员';
   @override
   String get dimAccount => '账户';
   @override
@@ -5069,7 +5086,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get reportUnknownItem => '已删除或未知项';
   @override
-  String get reportMultiAttribution => '标签与角色按多归属统计，单笔可计入多个桶';
+  String get reportMultiAttribution => '标签与成员按多归属统计，单笔可计入多个桶';
   @override
   String get reportOther => '其他';
   @override
@@ -5482,6 +5499,10 @@ class RstarStringsZh extends RstarStrings {
   String get reportMonths6 => '最近 6 个账单月';
   @override
   String get reportMonths12 => '最近 12 个账单月';
+  @override
+  String get reportMonths6Short => '近6个月';
+  @override
+  String get reportMonths12Short => '近12个月';
   @override
   String get reportBreakdownView => '构成视图';
   @override
@@ -6364,6 +6385,8 @@ class RstarStringsEn extends RstarStrings {
   String get shopsEmpty =>
       'No merchants yet; new merchants can be picked when recording';
   @override
+  String get groupsEmpty => 'No groups yet; new groups will show up here';
+  @override
   String get membersEmpty =>
       'No members yet; new members can be used for splits or loans when recording';
   @override
@@ -6622,6 +6645,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get categoryManage => 'Category management';
   @override
+  String get manageCategories => 'Manage categories';
+  @override
   String categoryCount(int count) => '$count categories';
   @override
   String get msgDeleteGroupWarn =>
@@ -6790,7 +6815,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get settingsBooksTitle => 'Books';
   @override
-  String get settingsBooksSubtitle => 'Categories, tags and data management';
+  String get settingsBooksSubtitle => 'Book names, icons and order';
+  @override
+  String get settingsCategoriesSubtitle =>
+      'Add, rename, reorder and style category groups and subcategories';
   @override
   String get settingsThemeTitle => 'Theme & display';
   @override
@@ -8292,6 +8320,10 @@ class RstarStringsEn extends RstarStrings {
   String get reportMonths6 => 'Last 6 billing months';
   @override
   String get reportMonths12 => 'Last 12 billing months';
+  @override
+  String get reportMonths6Short => '6 mo';
+  @override
+  String get reportMonths12Short => '12 mo';
   @override
   String get reportBreakdownView => 'Breakdown view';
   @override
