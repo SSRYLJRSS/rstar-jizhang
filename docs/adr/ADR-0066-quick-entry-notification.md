@@ -47,8 +47,9 @@
    （`res/layout/notification_quick_*.xml`）。不使用 `DecoratedCustomViewStyle`：
    MIUI 的装饰模板会在自定义内容外再叠一段图标行，卡片明显高于相邻系统通知；
    应用图标因此画在自定义布局里（同一 `mipmap/ic_launcher` 资源）。折叠态固定
-   36dp 单行（上下 2dp 内边距，图标 **28dp**、`marginEnd` 22dp、加号 32dp），
-   标题单行 16sp；固定占位 `2+28+22+8+32+22 = 114dp`，标题起点与「+」位置不变。
+   36dp 单行（上下 2dp 内边距，图标 **28dp**、`marginEnd` 22dp、加号视图与点击热区
+   32dp，底色 2dp inset 后可见块 28dp 与图标等宽），标题单行 16sp；固定占位
+   `2+28+22+8+32+22 = 114dp`，标题起点与「+」位置不变。
    API 31+ 用 `setViewLayoutWidth(..., TypedValue.COMPLEX_UNIT_DIP)` 把根布局
    撑到卡片宽度，避免 MIUI 以 AT_MOST 测量时内容居中、右侧留空。文字色/按钮
    底色用显式颜色资源适配深浅色（主题属性在 RemoteViews 里会解析成禁用灰），
@@ -94,10 +95,11 @@
    重复教用户点哪里。
 2. **加号靠最右**：折叠/展开两态都把加号放到行末、可见块距卡片右缘约 16dp、
    垂直居中，标题区占满剩余宽度。
-3. **加号改为灰色小圆角按钮**：32×32dp 可见块、圆角 8dp，居中一个 16dp 加号；
-   浅色 `#E8EAED` 底 + `#5F6368` 图标，深色 `#3C4043` 底 + `#E8EAED` 图标
-   （`values-night/colors.xml`）。视图即可见块，本身即点击热区；用 shape +
-   vector 实现，不用文字或 emoji 冒充。
+3. **加号改为灰色小圆角按钮**：视图与点击热区 32×32dp、圆角 8dp，居中一个
+   16dp 加号；浅色 `#E8EAED` 底 + `#5F6368` 图标，深色 `#3C4043` 底 + `#E8EAED`
+   图标（`values-night/colors.xml`）。用 shape + vector 实现，不用文字或 emoji
+   冒充。（2026-12-13 起底色外包 2dp inset，可见块 28dp，见第 6 条；视图与热区
+   仍 32dp。）
 4. **卡片高度/图标按小星记账参考图收窄**：参考图里小星常驻卡片 166px、同屏普通
    两行通知 204px（比例 0.814），图标约 67px（24dp），文字起点与系统通知对齐。
    据此折叠态根布局固定 36dp、上下各 2dp 内边距，卡片实测 153px vs 系统 188px
@@ -107,6 +109,12 @@
    占位 114dp 不变。不再使用 `DecoratedCustomViewStyle`（原因见决策 7）。
 5. **快速面板去掉备注**：只保留金额、支出/收入/转账、分类、账户这些高频字段；
    保存时 remark 固定传空串。自动记账面板的备注字段不受影响。
+6. **左右可见块等大（2026-12-13 owner 反馈）**：左侧自适应图标视图 28dp、可见
+   内容约 28dp，而加号底色原为 32dp 可见块。加号视图与点击热区保持 32×32dp，
+   `bg_notification_quick_add.xml` 的 shape 外包 2dp `<inset>`，可见块收为
+   28×28dp，与左侧图标等宽；`marginStart` 8dp、`paddingEnd`（22 / 70）、固定占位
+   114dp、标题起点与「+」布局位置均不变。`ServiceKeepAlive` 的宽度计算不涉及
+   底色，无需改动。
 
 行为契约不变：PendingIntent 显式广播、`QuickEntryReceiver`、`exported=false`、
 通知 id/渠道/`ongoing`、MANUAL 入库与失败结果码均与初版一致。

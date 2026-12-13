@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：通知加号按钮底色。视图 32×32dp 即可见块（参考图里小星记账的
-     右侧按钮约 24–32dp），圆角 8dp；颜色由 values/ 与 values-night/ 的同名
+<!-- ADR-0066 / ADR-0069：通知加号按钮底色。视图与点击热区保持 32×32dp，
+     底色 shape 外包 2dp inset，可见块收成 28×28dp，与左侧 28dp 自适应图标
+     等宽；圆角 8dp 作用在可见块上。颜色由 values/ 与 values-night/ 的同名
      color 资源区分深浅色。 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/quick_add_bg" />
-    <corners android:radius="8dp" />
-</shape>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="2dp"
+    android:insetTop="2dp"
+    android:insetRight="2dp"
+    android:insetBottom="2dp">
+    <shape android:shape="rectangle">
+        <solid android:color="@color/quick_add_bg" />
+        <corners android:radius="8dp" />
+    </shape>
+</inset>
