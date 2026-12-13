@@ -68,6 +68,7 @@
 | [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1–4 已实施，真机/真账号验收待授权） |
 | [0069](ADR-0069-notification-entry-split.md) | 通知栏总开关与自动记账拆分：关入口卡片消失、五态卡片、持久暂停、磁贴已取消（关开关提示省电白名单）、28dp 图标、`auto_prefs` 排除系统备份 | 已批准 |
 | [0070](ADR-0070-backup-password-keystore.md) | 备份密码持久化：Android Keystore 包裹 + SharedPreferences 密文；自动备份加密、包含加密包 | 已批准（实现已落地，真机验收待授权） |
+| [0071](ADR-0071-account-reorder.md) | 账户拖动排序：桥接 `reorder_accounts` 只重分配组内 `sort`，整批校验同账本/存在/未删/不重复 | 生效（已实施，`afc48fb`） |
 
 ## 新增 ADR 的最小格式
 
