@@ -540,7 +540,7 @@ class LedgerRestoreService {
     PhotoRestoreProgressCallback? onProgress,
   }) async {
     if (!ledgerFile.name.endsWith('.db')) {
-      throw const LedgerRestoreException('配对恢复只接受 .db 账本');
+      throw const LedgerRestoreException('账本与照片恢复只接受 .db 账本');
     }
     void emit(
       String phase,
