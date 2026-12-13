@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/card_input.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
@@ -269,10 +270,9 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                                 controller: _remarkCtrl,
                                 textInputAction: TextInputAction.done,
                                 onSubmitted: (_) => _addRemark(),
-                                decoration: InputDecoration(
-                                  labelText: s.addRemark,
-                                  isDense: true,
-                                ),
+                                decoration: cardInputDecoration(
+                                  label: s.addRemark,
+                                ).copyWith(isDense: true),
                               ),
                             ),
                             const SizedBox(width: Tokens.s8),

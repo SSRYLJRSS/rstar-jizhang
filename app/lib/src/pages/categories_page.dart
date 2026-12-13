@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -356,9 +357,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
                           child: ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(
+                              Tokens.s16,
                               Tokens.s8,
-                              Tokens.s8,
-                              Tokens.s8,
+                              Tokens.s16,
                               Tokens.s32,
                             ),
                             children: <Widget>[
@@ -696,10 +697,7 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
                 controller: _name,
                 autofocus: true,
                 textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
             const SizedBox(height: Tokens.s16),
@@ -804,10 +802,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
                 controller: _name,
                 autofocus: true,
                 textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
             SectionHeader(s.categoryIcon),

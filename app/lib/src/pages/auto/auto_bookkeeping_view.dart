@@ -183,19 +183,14 @@ class AutoBookkeepingView extends StatelessWidget {
     final theme = Theme.of(context);
     return ListView(
       padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
         Tokens.s8,
-        Tokens.s8,
-        Tokens.s8,
+        Tokens.s16,
         Tokens.s32,
       ),
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s8,
-            Tokens.s8,
-            Tokens.s8,
-            Tokens.s16,
-          ),
+          padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
           child: Text(s.autoTitle, style: theme.textTheme.headlineLarge),
         ),
         if (error != null) ...<Widget>[

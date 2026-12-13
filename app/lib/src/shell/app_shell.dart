@@ -543,7 +543,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         });
       },
     ),
-    _ => HomePage(key: _homeKey, bookId: _currentBookId),
+    _ => HomePage(
+      key: _homeKey,
+      bookId: _currentBookId,
+      onSwitchTab: (route) {
+        if (route == '/accounts') {
+          _selectTab(_tabAccount);
+        } else if (route == '/charts') {
+          _selectTab(_tabReport);
+        }
+      },
+    ),
   };
 
   /// 导航键 → 底部导航项（图标 / 文案与原版一致）。

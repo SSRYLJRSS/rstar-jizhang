@@ -14,6 +14,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/app_card.dart';
+import '../../design/components/card_input.dart';
 import '../../design/components/grouped_list_tile.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/components/section_header.dart';
@@ -244,10 +245,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
               child: TextField(
                 controller: _name,
                 textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
             SectionHeader(s.currency),

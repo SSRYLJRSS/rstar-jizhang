@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../budget_period.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
+import '../design/components/card_input.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
@@ -621,7 +622,7 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
           AppCard(
             child: TextField(
               controller: _name,
-              decoration: InputDecoration(labelText: s.budgetName),
+              decoration: cardInputDecoration(label: s.budgetName),
             ),
           ),
           const SizedBox(height: Tokens.s12),
@@ -645,8 +646,8 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
                     padding: const EdgeInsets.only(top: Tokens.s8),
                     child: TextField(
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: s.budgetCustomDays,
+                      decoration: cardInputDecoration(
+                        label: s.budgetCustomDays,
                       ),
                       controller: _periodNumText,
                       onChanged: (v) =>
@@ -664,7 +665,7 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              decoration: InputDecoration(labelText: s.budgetAmount),
+              decoration: cardInputDecoration(label: s.budgetAmount),
               onChanged: (_) => setState(() {}),
             ),
           ),
@@ -1094,7 +1095,7 @@ class _BudgetTransferSheetState extends State<_BudgetTransferSheet> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              decoration: InputDecoration(labelText: s.budgetAmount),
+              decoration: cardInputDecoration(label: s.budgetAmount),
             ),
           ),
           if (_error != null) ...<Widget>[

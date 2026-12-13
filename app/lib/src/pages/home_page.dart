@@ -93,6 +93,7 @@ class HomePage extends StatefulWidget {
     this.loadSnapshot,
     this.loadStyles,
     this.loadPrefs,
+    this.onSwitchTab,
   });
 
   /// 当前账本 id（外壳传入；0 = 尚未加载）。
@@ -106,6 +107,11 @@ class HomePage extends StatefulWidget {
 
   /// 首页展示偏好加载器（null = 生产走 bridge；注入快照时默认不碰库）。
   final Future<HomePrefs> Function()? loadPrefs;
+
+  /// 切换外壳 Tab（参数为快捷入口路由）；null = 直接 push 子页。
+  ///
+  /// 账户 / 报表已有常驻底部 Tab，快捷入口切 Tab 才不会再叠一层独立页面。
+  final ValueChanged<String>? onSwitchTab;
 
   @override
   State<HomePage> createState() => HomePageState();
@@ -259,8 +265,13 @@ class HomePageState extends State<HomePage> {
     if (saved == true && mounted) await reload();
   }
 
-  /// push 子页；返回后刷新（子页可能改了明细/账户/预算）。
+  /// 打开快捷入口：账户 / 报表切外壳 Tab，其余 push 子页并刷新。
   Future<void> _open(String route) async {
+    final switchTab = widget.onSwitchTab;
+    if (switchTab != null && (route == '/accounts' || route == '/charts')) {
+      switchTab(route);
+      return;
+    }
     await Navigator.of(context).pushNamed(route);
     if (mounted) await reload();
   }

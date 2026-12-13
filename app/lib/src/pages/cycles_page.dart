@@ -21,6 +21,7 @@ import '../amount.dart';
 import '../cycles.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -1227,10 +1228,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
               child: TextField(
                 controller: _name,
                 textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
             SectionHeader(s.detailTypeLabel),
@@ -1328,10 +1326,9 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                 child: TextField(
                   controller: _numText,
                   keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    hintText: 'N',
-                    border: InputBorder.none,
-                    suffixText: s.periodDay,
+                  decoration: cardInputDecoration(
+                    hint: 'N',
+                    suffix: s.periodDay,
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
@@ -1409,10 +1406,9 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                 child: TextField(
                   controller: _countText,
                   keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    hintText: '1',
-                    border: InputBorder.none,
-                    suffixText: s.cycleExecuteCount,
+                  decoration: cardInputDecoration(
+                    hint: '1',
+                    suffix: s.cycleExecuteCount,
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
@@ -1489,10 +1485,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _remark,
-                decoration: InputDecoration(
-                  hintText: s.remarkHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.remarkHint),
               ),
             ),
             const SizedBox(height: Tokens.s16),
@@ -1668,10 +1661,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _name,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
                 onChanged: (_) => setState(() {}),
               ),
             ),
@@ -1692,11 +1682,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: InputDecoration(
-                  hintText: '0.00',
-                  border: InputBorder.none,
-                  suffixText: s.yuan,
-                ),
+                decoration: cardInputDecoration(hint: '0.00', suffix: s.yuan),
                 onChanged: (_) => setState(() {}),
               ),
             ),
@@ -1706,10 +1692,9 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
               child: TextField(
                 controller: _periods,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  hintText: '6',
-                  border: InputBorder.none,
-                  suffixText: s.installmentPeriods,
+                decoration: cardInputDecoration(
+                  hint: '6',
+                  suffix: s.installmentPeriods,
                 ),
                 onChanged: (_) => setState(() {}),
               ),
@@ -1942,10 +1927,7 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _name,
-                decoration: InputDecoration(
-                  hintText: s.nameHint,
-                  border: InputBorder.none,
-                ),
+                decoration: cardInputDecoration(hint: s.nameHint),
                 onChanged: (_) => setState(() {}),
               ),
             ),
@@ -1957,11 +1939,7 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: InputDecoration(
-                  hintText: '0.00',
-                  border: InputBorder.none,
-                  suffixText: s.yuan,
-                ),
+                decoration: cardInputDecoration(hint: '0.00', suffix: s.yuan),
                 onChanged: (_) => setState(() {}),
               ),
             ),

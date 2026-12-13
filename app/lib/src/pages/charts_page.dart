@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../calendar.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
+import '../design/components/card_input.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/pill_tabs.dart';
@@ -1909,10 +1910,7 @@ class ChartsPageState extends State<ChartsPage> {
             minLines: 2,
             maxLines: 5,
             enabled: _noteLoaded,
-            decoration: InputDecoration(
-              hintText: s.reportMonthNoteHint,
-              border: InputBorder.none,
-            ),
+            decoration: cardInputDecoration(hint: s.reportMonthNoteHint),
           ),
           Align(
             alignment: Alignment.centerRight,

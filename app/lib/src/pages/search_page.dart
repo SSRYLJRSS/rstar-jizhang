@@ -22,6 +22,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
+import '../design/components/card_input.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -549,9 +550,7 @@ class _SearchPageState extends State<SearchPage> {
           onChanged: _onChanged,
           onSubmitted: (_) => _submit(),
           style: theme.textTheme.titleMedium,
-          decoration: InputDecoration(
-            border: InputBorder.none,
-            hintText: s.searchHint,
+          decoration: cardInputDecoration(hint: s.searchHint).copyWith(
             suffixIcon: _controller.text.isEmpty
                 ? null
                 : IconButton(

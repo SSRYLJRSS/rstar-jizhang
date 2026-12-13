@@ -1531,9 +1531,9 @@ class _ListPageState extends State<ListPage> {
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
           Tokens.s8,
-          Tokens.s8,
-          Tokens.s8,
+          Tokens.s16,
           Tokens.s32,
         ),
         children: <Widget>[

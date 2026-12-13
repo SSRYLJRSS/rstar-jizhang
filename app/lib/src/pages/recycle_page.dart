@@ -160,17 +160,17 @@ class _RecyclePageState extends State<RecyclePage> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
                   Tokens.s8,
-                  Tokens.s8,
-                  Tokens.s8,
+                  Tokens.s16,
                   Tokens.s32,
                 ),
                 children: <Widget>[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
+                      0,
                       Tokens.s8,
-                      Tokens.s8,
-                      Tokens.s8,
+                      0,
                       Tokens.s12,
                     ),
                     child: Text(

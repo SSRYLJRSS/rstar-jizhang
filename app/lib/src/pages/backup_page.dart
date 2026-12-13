@@ -1088,19 +1088,14 @@ class _BackupPageState extends State<BackupPage> {
       appBar: AppBar(),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
           Tokens.s8,
-          Tokens.s8,
-          Tokens.s8,
+          Tokens.s16,
           Tokens.s32,
         ),
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s8,
-              Tokens.s8,
-              Tokens.s8,
-              Tokens.s16,
-            ),
+            padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
             child: Text(s.drawerBackup, style: theme.textTheme.headlineLarge),
           ),
           // 刷新失败但已有数据：保留旧数据，失败原因单独标出并可重试

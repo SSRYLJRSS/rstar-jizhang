@@ -890,9 +890,9 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     if (_loading) return const Center(child: CircularProgressIndicator());
     return ListView(
       padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
         Tokens.s8,
-        Tokens.s8,
-        Tokens.s8,
+        Tokens.s16,
         Tokens.s24,
       ),
       children: <Widget>[
