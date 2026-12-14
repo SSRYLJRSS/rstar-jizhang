@@ -81,14 +81,21 @@ fn stamp(now_ms: i64) -> String {
 /// 设备授权/会话键：不进可导出快照，恢复时也不采纳外来值。
 ///
 /// 这些键代表「这台设备的一次授权」；跨设备复制既无意义也泄露凭据。
-/// `alipan_auto`/`alipan_keep` 等偏好不在其中，随库迁移。
+/// 当前登录态以单键 token 包为准，必须与旧分键、drive/folder 一起保留或
+/// 剔除，否则本机恢复后会掉登录。`alipan_auto`/`alipan_keep` 等偏好不在
+/// 其中，随库迁移。
 const CLOUD_CREDENTIAL_KEYS: &[&str] = &[
+    "alipan_token_bundle",
     "alipan_access_token",
     "alipan_refresh_token",
+    "alipan_expires_ms",
+    "alipan_needs_reauth",
+    "alipan_drive_id",
+    "alipan_folder_id",
+    "alipan_client_id",
+    "alipan_client_secret",
     "alipan_auth_state",
     "alipan_code_verifier",
-    "alipan_expires_ms",
-    "alipan_client_secret",
 ];
 
 /// 清掉库内设备授权（只动 `configs`，不影响业务数据）。
@@ -1410,31 +1417,32 @@ mod tests {
 
     /// R1b 审 B11 反例：可导出快照（也是云上传候选）不应携带云凭据。
     ///
-    /// 现状（锁定反例）：`create_snapshot` 走整库 `VACUUM INTO`，`configs` 中的
-    /// `alipan_*` 凭据原样进入便携副本。修复属备份格式卡，本用例先固定行为。
+    /// 当前登录态以单键 token 包为准；drive/folder 与旧分键同属设备会话，
+    /// 便携快照一律不带。
     #[test]
     fn r1b_b11_snapshot_excludes_cloud_credentials() {
         let conn = seeded_conn();
-        ConfigRepo::new(&conn)
-            .set("alipan_access_token", "SENTINEL_R1B11")
-            .unwrap();
+        let repo = ConfigRepo::new(&conn);
+        for key in CLOUD_CREDENTIAL_KEYS {
+            repo.set(key, "SENTINEL_R1B11").unwrap();
+        }
         let dir = temp_dir("r1b11_portable");
         let info = create_snapshot(&conn, &dir, 1_764_000_000_000, "t").unwrap();
         let snap = Connection::open(&info.path).unwrap();
-        let leaked: Option<String> = snap
-            .query_row(
-                "SELECT value FROM configs WHERE key = 'alipan_access_token'",
-                [],
-                |r| r.get(0),
-            )
-            .ok();
-        let source_kept = ConfigRepo::new(&conn).get("alipan_access_token").unwrap();
         let mut leaked_msgs = Vec::new();
-        if leaked.is_some() {
-            leaked_msgs.push("便携快照仍含 alipan_access_token".to_string());
-        }
-        if source_kept.as_deref() != Some("SENTINEL_R1B11") {
-            leaked_msgs.push(format!("源会话凭据被改动：{source_kept:?}"));
+        for key in CLOUD_CREDENTIAL_KEYS {
+            let leaked: Option<String> = snap
+                .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                    r.get(0)
+                })
+                .ok();
+            if leaked.is_some() {
+                leaked_msgs.push(format!("便携快照仍含 {key}"));
+            }
+            let source_kept = repo.get(key).unwrap();
+            if source_kept.as_deref() != Some("SENTINEL_R1B11") {
+                leaked_msgs.push(format!("源会话凭据被改动：{key}={source_kept:?}"));
+            }
         }
         drop(snap);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1442,27 +1450,39 @@ mod tests {
     }
 
     /// R1b 审 B11 反例：恢复便携快照不应采纳其中的外来授权。
+    ///
+    /// 用当前登录态真正依赖的 `alipan_token_bundle` 构造反例：本机已连接时
+    /// 恢复后必须回填本机包，外来包里的授权不能生效。
     #[test]
     fn r1b_b11_restore_does_not_adopt_foreign_credentials() {
         let src_dir = temp_dir("r1b11_src");
         let src_path = src_dir.join("ledger.db");
         let src = crate::open(&src_path).unwrap();
         seed::seed_default_data(&src).unwrap();
-        ConfigRepo::new(&src)
-            .set("alipan_refresh_token", "FOREIGN_R1B11")
-            .unwrap();
         let bak_dir = src_dir.join("backups");
         std::fs::create_dir_all(&bak_dir).unwrap();
         let info = create_snapshot(&src, &bak_dir, 1_764_000_000_000, "t").unwrap();
         drop(src);
+        // 旧版本/外来包可能夹带授权：直接写进候选，验证恢复时被清除。
+        {
+            let cand = Connection::open(&info.path).unwrap();
+            let repo = ConfigRepo::new(&cand);
+            repo.set("alipan_token_bundle", "{\"refresh\":\"FOREIGN_R1B11\"}")
+                .unwrap();
+            repo.set("alipan_drive_id", "FOREIGN_DRIVE").unwrap();
+            cand.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
 
         let dst_dir = temp_dir("r1b11_dst");
         let dst_path = dst_dir.join("ledger.db");
         let dst = crate::open(&dst_path).unwrap();
         seed::seed_default_data(&dst).unwrap();
-        ConfigRepo::new(&dst)
-            .set("alipan_refresh_token", "LOCAL_R1B11")
+        let dst_repo = ConfigRepo::new(&dst);
+        dst_repo
+            .set("alipan_token_bundle", "{\"refresh\":\"LOCAL_R1B11\"}")
             .unwrap();
+        dst_repo.set("alipan_drive_id", "LOCAL_DRIVE").unwrap();
         let safety_dir = dst_dir.join("safety");
         std::fs::create_dir_all(&safety_dir).unwrap();
         let mut slot = Some(dst);
@@ -1476,15 +1496,109 @@ mod tests {
             crate::open,
         )
         .unwrap();
-        let token = ConfigRepo::new(slot.as_ref().unwrap())
-            .get("alipan_refresh_token")
-            .unwrap();
+        let repo = ConfigRepo::new(slot.as_ref().unwrap());
+        let bundle = repo.get("alipan_token_bundle").unwrap();
+        let drive = repo.get("alipan_drive_id").unwrap();
         let _ = std::fs::remove_dir_all(&src_dir);
         let _ = std::fs::remove_dir_all(&dst_dir);
+        assert_eq!(
+            bundle.as_deref(),
+            Some("{\"refresh\":\"LOCAL_R1B11\"}"),
+            "本机 token 包必须在恢复后回填"
+        );
         assert_ne!(
-            token.as_deref(),
-            Some("FOREIGN_R1B11"),
+            bundle.as_deref(),
+            Some("{\"refresh\":\"FOREIGN_R1B11\"}"),
             "B11 恢复反例：当前会话被外来云授权覆盖"
         );
+        assert_eq!(drive.as_deref(), Some("LOCAL_DRIVE"), "本机 drive 必须保留");
+    }
+
+    /// 恢复前未连接：不写回任何云凭据，恢复后仍保持未连接。
+    #[test]
+    fn restore_without_local_session_writes_no_credentials() {
+        let (dir, db) = file_db("restore_no_creds", "main");
+        let mut slot = Some(crate::open(&db).unwrap());
+        let cand_src = seeded_conn();
+        let cand = snapshot_of(&cand_src, &dir, "cand");
+        // 候选里夹带外来授权：未连接的本机恢复后也不能采纳。
+        {
+            let cand_conn = Connection::open(&cand).unwrap();
+            let repo = ConfigRepo::new(&cand_conn);
+            repo.set("alipan_token_bundle", "{\"refresh\":\"FOREIGN_NO_LOCAL\"}")
+                .unwrap();
+            repo.set("alipan_drive_id", "FOREIGN_DRIVE").unwrap();
+            cand_conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        restore_snapshot_with_safety(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_002_000,
+            crate::open,
+        )
+        .unwrap();
+        let conn = slot.as_ref().unwrap();
+        for key in CLOUD_CREDENTIAL_KEYS {
+            let got: Option<String> = conn
+                .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                    r.get(0)
+                })
+                .ok();
+            assert!(got.is_none(), "未连接时不应写回 {key}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 恢复失败：已回滚，不向当前库回填或覆盖任何云凭据。
+    #[test]
+    fn restore_failure_keeps_local_cloud_session() {
+        let (dir, db) = file_db("restore_fail_creds", "main");
+        {
+            let conn = crate::open(&db).unwrap();
+            let repo = ConfigRepo::new(&conn);
+            repo.set("alipan_token_bundle", "{\"refresh\":\"LOCAL_FAIL\"}")
+                .unwrap();
+            repo.set("alipan_drive_id", "LOCAL_FAIL_DRIVE").unwrap();
+        }
+        let mut slot = Some(crate::open(&db).unwrap());
+        let cand_src = seeded_conn();
+        let cand = snapshot_of(&cand_src, &dir, "cand");
+        let calls = std::cell::Cell::new(0);
+        let reopen = |p: &Path| -> Result<Connection, StorageError> {
+            let n = calls.get();
+            calls.set(n + 1);
+            if n == 0 {
+                Err(StorageError::Invalid("INJECTED_REOPEN_FAIL".into()))
+            } else {
+                crate::open(p)
+            }
+        };
+        let err = restore_snapshot_with_safety(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir),
+            &cand,
+            &dir,
+            1_764_000_003_000,
+            reopen,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("已回滚"), "{err}");
+        let repo = ConfigRepo::new(slot.as_ref().unwrap());
+        assert_eq!(
+            repo.get("alipan_token_bundle").unwrap().as_deref(),
+            Some("{\"refresh\":\"LOCAL_FAIL\"}"),
+            "恢复失败不得丢失本机 token 包"
+        );
+        assert_eq!(
+            repo.get("alipan_drive_id").unwrap().as_deref(),
+            Some("LOCAL_FAIL_DRIVE")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

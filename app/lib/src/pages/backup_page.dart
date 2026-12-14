@@ -346,6 +346,21 @@ class _BackupPageState extends State<BackupPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 恢复前探测本机云端登录态；失败按未连接处理，避免误称登录态已保留。
+  Future<bool> _cloudConnectedBeforeRestore() async {
+    try {
+      return await AlipanClient.connected();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 恢复成功提示按恢复前登录态分支：已连接说明登录态保留，未连接明确要重连。
+  String _restoreDoneMessage(RstarStrings s, bool wasCloudConnected) =>
+      wasCloudConnected
+      ? s.backupRestoreCloudKept
+      : s.backupRestoreCloudRelogin;
+
   // ---- 备份密码 ----
 
   Future<void> _setPassword() async {
@@ -745,6 +760,7 @@ class _BackupPageState extends State<BackupPage> {
     final name = picked.name.isEmpty ? path.split('/').last : picked.name;
     final lower = path.toLowerCase();
     setState(() => _busy = true);
+    final wasCloudConnected = await _cloudConnectedBeforeRestore();
     try {
       if (lower.endsWith('.rstar')) {
         final done = await _commitRstarFromPath(path: path, name: name);
@@ -766,7 +782,7 @@ class _BackupPageState extends State<BackupPage> {
         return;
       }
       await _refreshAll();
-      _toast(s.backupRestoreDone);
+      _toast(_restoreDoneMessage(s, wasCloudConnected));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -777,6 +793,7 @@ class _BackupPageState extends State<BackupPage> {
     if (snap == null || _busy) return;
     final s = stringsOf(context);
     setState(() => _busy = true);
+    final wasCloudConnected = await _cloudConnectedBeforeRestore();
     try {
       if (record.isCloud) {
         if (!await _restoreCloud(record)) return;
@@ -799,7 +816,7 @@ class _BackupPageState extends State<BackupPage> {
         if (!done) return;
       }
       await _refreshAll();
-      _toast(s.backupRestoreDone);
+      _toast(_restoreDoneMessage(s, wasCloudConnected));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

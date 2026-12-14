@@ -1741,4 +1741,58 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.missing_photo_keys, vec!["book_1/miss.jpg"]);
     }
+
+    /// `.rstar` 包恢复同样只认本机会话：恢复后单键 token 包与 drive 必须回填。
+    #[test]
+    fn commit_restore_keeps_local_cloud_session() {
+        let dir = TempDir::new("keep-session");
+        let (db, photos, safety, mut slot) = setup_a(dir.path());
+        {
+            let conn = slot.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value)
+                 VALUES ('alipan_token_bundle', ?1)",
+                ["{\"refresh\":\"LOCAL_BUNDLE\"}"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value)
+                 VALUES ('alipan_drive_id', 'LOCAL_DRIVE')",
+                [],
+            )
+            .unwrap();
+        }
+        let b_db = dir.path().join("b.db");
+        make_db(&b_db, 9, 2500, 0);
+        let pkg = build_package(dir.path(), &b_db, &[]);
+        let preview =
+            inspect_bundle(&pkg, Some(PW), &dir.path().join("stage"), slot.as_ref(), 40).unwrap();
+        commit_restore(
+            &mut slot,
+            &db,
+            &photos,
+            &safety,
+            &preview.ticket,
+            41,
+            reopen,
+        )
+        .unwrap();
+        let conn = slot.as_ref().unwrap();
+        let bundle: String = conn
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'alipan_token_bundle'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let drive: String = conn
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'alipan_drive_id'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bundle, "{\"refresh\":\"LOCAL_BUNDLE\"}");
+        assert_eq!(drive, "LOCAL_DRIVE");
+    }
 }

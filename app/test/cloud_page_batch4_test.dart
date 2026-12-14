@@ -216,7 +216,14 @@ void main() {
     // 恢复门与真实照片同步是进程级单例；用例之间清空，避免跨用例排队。
     RecoveryCoordinator.instance.resetForTest();
     PhotoSyncService.instance.resetForTest();
+    // 恢复提示按恢复前登录态分支；默认视为已连接。
+    AlipanClient.debugConfigs = <String, String>{
+      kAlipanTokenBundle:
+          '{"access":"a","refresh":"r","expires_ms":0,"needs_reauth":false}',
+    };
   });
+
+  tearDown(() => AlipanClient.resetAuthDebugForTest());
 
   testWidgets('首次开启照片同步：说明只弹一次', (tester) async {
     final sync = _FakeSync(
@@ -406,7 +413,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(restore.committed, isTrue);
     expect(restore.allowMissing, isFalse);
-    expect(find.text('恢复完成，已重建同步索引'), findsOneWidget);
+    expect(find.text('已恢复，云端登录态已保留'), findsOneWidget);
   });
 
   testWidgets('恢复中显示进度；缺图需显式确认才提交', (tester) async {
@@ -457,7 +464,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(restore.committed, isTrue);
     expect(restore.allowMissing, isTrue);
-    expect(find.text('恢复完成，已重建同步索引'), findsOneWidget);
+    expect(find.text('已恢复，云端登录态已保留'), findsOneWidget);
+  });
+
+  testWidgets('恢复前未连接：成功提示要求重新连接而非谎称登录态已保留', (tester) async {
+    AlipanClient.debugConfigs = <String, String>{};
+    final sync = _FakeSync(
+      ValueNotifier<PhotoSyncStatus>(const PhotoSyncStatus()),
+    );
+    final preview = _preview();
+    final restore = _FakeRestore(
+      candidates: <CloudRestoreCandidate>[_candidate()],
+      preview: preview,
+      result: _result(preview),
+    );
+    _enlarge(tester);
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => _connected(),
+          photoSync: sync,
+          photoRestore: restore,
+          afterRestore: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('恢复')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(restore.committed, isTrue);
+    expect(find.text('已恢复；已退出阿里云盘，请到云端备份重新连接'), findsOneWidget);
+    expect(find.text('已恢复，云端登录态已保留'), findsNothing);
   });
 
   testWidgets('登录失效：显示重新登录并隐藏照片同步入口', (tester) async {

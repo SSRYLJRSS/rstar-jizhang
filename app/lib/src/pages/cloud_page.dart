@@ -221,6 +221,15 @@ class _CloudPageState extends State<CloudPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 恢复前探测本机云端登录态；失败按未连接处理，避免误称登录态已保留。
+  Future<bool> _cloudConnectedBeforeRestore() async {
+    try {
+      return await AlipanClient.connected();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<CloudSnapshot> _loadFromBridge() async {
     // 历史遗留的待交换码一律丢弃：每次连接都走一次全新的授权会话，
     // 避免旧 code 配新 verifier 导致 InvalidCode（授权只有一次机会）。
@@ -666,6 +675,7 @@ class _CloudPageState extends State<CloudPage> {
       _restoringName = candidate.ledger.name;
       _restoreProgress = null;
     });
+    final wasCloudConnected = await _cloudConnectedBeforeRestore();
     LedgerRestorePreview? preview;
     try {
       // 下载/校验/预览在门外；只有提交换库进入恢复临界区。
@@ -728,7 +738,11 @@ class _CloudPageState extends State<CloudPage> {
         await _photoRestore.commit(prepared, allowMissing: allowMissing);
         await (widget.afterRestore ?? _afterRestore)();
       });
-      _toast(s.photoRestoreDone);
+      _toast(
+        wasCloudConnected
+            ? s.backupRestoreCloudKept
+            : s.backupRestoreCloudRelogin,
+      );
     } catch (e) {
       if (preview != null) {
         try {

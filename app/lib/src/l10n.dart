@@ -1309,6 +1309,12 @@ abstract class RstarStrings {
   /// 恢复完成。
   String get backupRestoreDone;
 
+  /// 恢复完成且本机原有的云端登录态已写回。
+  String get backupRestoreCloudKept;
+
+  /// 恢复完成但本机未连接云端，需要重新连接。
+  String get backupRestoreCloudRelogin;
+
   /// 备份失败。
   String get backupFailed;
 
@@ -4399,6 +4405,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupRestoreDone => '已恢复，数据已刷新';
   @override
+  String get backupRestoreCloudKept => '已恢复，云端登录态已保留';
+  @override
+  String get backupRestoreCloudRelogin => '已恢复；已退出阿里云盘，请到云端备份重新连接';
+  @override
   String get backupFailed => '备份失败';
   @override
   String get backupRestoreFailed => '恢复失败';
@@ -7134,6 +7144,11 @@ class RstarStringsEn extends RstarStrings {
   String get backupDone => 'Backup complete';
   @override
   String get backupRestoreDone => 'Restored. Data reloaded';
+  @override
+  String get backupRestoreCloudKept => 'Restored. Cloud sign-in preserved';
+  @override
+  String get backupRestoreCloudRelogin =>
+      'Restored. Signed out of Aliyun Drive; reconnect from Cloud backup';
   @override
   String get backupFailed => 'Backup failed';
   @override
