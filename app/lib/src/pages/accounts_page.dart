@@ -1803,7 +1803,8 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                   ),
                   onTap: widget.onSetChecked == null ? null : _runToggleChecked,
                 ),
-                if (_kind == _kindCreditCard) ...<Widget>[
+                // 年费规则属于已存账户：按落库类型展示，不跟随表单里未保存的类型切换。
+                if (widget.edit!.kind == _kindCreditCard) ...<Widget>[
                   _formDivider(scheme),
                   ListTile(
                     key: const ValueKey<String>('accountForm.annualFee'),
