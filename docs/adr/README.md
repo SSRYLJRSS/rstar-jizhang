@@ -69,6 +69,8 @@
 | [0069](ADR-0069-notification-entry-split.md) | 通知栏总开关与自动记账拆分：关入口卡片消失、五态卡片、持久暂停、磁贴已取消（关开关提示省电白名单）、28dp 图标、`auto_prefs` 排除系统备份 | 已批准 |
 | [0070](ADR-0070-backup-password-keystore.md) | 备份密码持久化：Android Keystore 包裹 + SharedPreferences 密文；自动备份加密、包含加密包 | 已批准（实现已落地，真机验收待授权） |
 | [0071](ADR-0071-account-reorder.md) | 账户拖动排序：桥接 `reorder_accounts` 只重分配组内 `sort`，整批校验同账本/存在/未删/不重复 | 生效（已实施，`afc48fb`） |
+| [0072](ADR-0072-category-reorder.md) | 分类拖动排序：桥接 `reorder_categories` / `reorder_groups`，同父全量覆盖、整批拒绝、0..N 重编号；新建查重与队尾排序 | 已批准（底层已实施，前端接线另批） |
+| [0073](ADR-0073-panel-category-create.md) | 悬浮面板内新建分类：`QuickEntry` JNI 复用 `insert_group_on` / `insert_category_on`，返回 id/错误码 | 已批准（JNI 已实施，面板接线另批） |
 
 ## 新增 ADR 的最小格式
 

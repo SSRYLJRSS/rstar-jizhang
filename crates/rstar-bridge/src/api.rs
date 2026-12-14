@@ -4590,8 +4590,17 @@ pub fn insert_group(book_id: i64, detail_type: i64, name: String) -> Result<i64,
     with_conn(|conn| insert_group_on(conn, book_id, detail_type, name))
 }
 
-/// 连接级 [`insert_group`]。
-fn insert_group_on(
+/// 新建分类时名称非法的错误文本（ADR-0073：JNI 侧按文本映射结果码）。
+pub(crate) const CATEGORY_NAME_EMPTY: &str = "分类名不能为空";
+
+/// 新建/改名分类时同一范围内已有同名的错误文本（ADR-0073）。
+pub(crate) const CATEGORY_NAME_DUPLICATE: &str = "已有同名分类";
+
+/// 连接级 [`insert_group`]（面板 JNI 复用，ADR-0073）。
+///
+/// 同一 `book_id + detail_type` 下已有同名未删一级分类时拒绝（ADR-0072）；
+/// 导入链路的 find-or-create 走 `CategoryRepo` 而非本函数，不受查重影响。
+pub(crate) fn insert_group_on(
     conn: &Connection,
     book_id: i64,
     detail_type: i64,
@@ -4599,12 +4608,15 @@ fn insert_group_on(
 ) -> Result<i64, StorageError> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err(StorageError::Invalid("分类名不能为空".into()));
+        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
     let dt = i32::try_from(detail_type)
         .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
     let repo = CategoryRepo::new(conn);
-    let sort = repo.list_groups(book_id, dt)?.len() as i64;
+    if repo.group_name_exists(book_id, dt, &name, None)? {
+        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+    }
+    let sort = repo.next_group_sort(book_id, dt)?;
     repo.insert_group(&CategoryGroup {
         book_id,
         detail_type: dt,
@@ -4619,8 +4631,13 @@ pub fn insert_category(book_id: i64, group_id: i64, name: String) -> Result<i64,
     with_conn(|conn| insert_category_on(conn, book_id, group_id, name))
 }
 
-/// 连接级 [`insert_category`]。
-fn insert_category_on(
+/// 连接级 [`insert_category`]（面板 JNI 复用，ADR-0073）。
+///
+/// 同一 `book_id + detail_type`（可见性以一级组为准）下已有同名未删二级分类时
+/// 拒绝（ADR-0072）；`sort` 与 `common_sort` 都写队尾值，避免在
+/// `move_category` 重编号过的组里新分类跳到最前。导入链路的 find-or-create 走
+/// `CategoryRepo` 而非本函数，不受查重影响。
+pub(crate) fn insert_category_on(
     conn: &Connection,
     book_id: i64,
     group_id: i64,
@@ -4628,17 +4645,21 @@ fn insert_category_on(
 ) -> Result<i64, StorageError> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err(StorageError::Invalid("分类名不能为空".into()));
+        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
     let repo = CategoryRepo::new(conn);
     let parent = repo.get_group(group_id)?;
-    let sort = repo.list_categories_by_group(group_id)?.len() as i64;
+    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, None)? {
+        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+    }
+    let sort = repo.next_category_sort(group_id)?;
     repo.insert_category(&Category {
         book_id,
         detail_type: parent.detail_type,
         group_id,
         name,
         sort,
+        common_sort: sort,
         ..Default::default()
     })
 }
@@ -4649,13 +4670,19 @@ pub fn rename_group(id: i64, name: String) -> Result<(), BridgeError> {
 }
 
 /// 连接级 [`rename_group`]。
+///
+/// 同一 `book_id + detail_type` 下已有同名未删一级分类时拒绝；排除自身，
+/// 因此只调整首尾空白（`trim` 后与原名相同）时仍可保存（ADR-0072）。
 fn rename_group_on(conn: &Connection, id: i64, name: String) -> Result<(), StorageError> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err(StorageError::Invalid("分类名不能为空".into()));
+        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
     let repo = CategoryRepo::new(conn);
     let mut g = repo.get_group(id)?;
+    if repo.group_name_exists(g.book_id, g.detail_type, &name, Some(id))? {
+        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+    }
     g.name = name;
     repo.update_group(&g)
 }
@@ -4666,13 +4693,20 @@ pub fn rename_category(id: i64, name: String) -> Result<(), BridgeError> {
 }
 
 /// 连接级 [`rename_category`]。
+///
+/// 同一 `book_id + detail_type`（可见性以一级组为准）下已有同名未删二级分类时
+/// 拒绝；排除自身（ADR-0072）。
 fn rename_category_on(conn: &Connection, id: i64, name: String) -> Result<(), StorageError> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err(StorageError::Invalid("分类名不能为空".into()));
+        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
     let repo = CategoryRepo::new(conn);
     let mut c = repo.get_category(id)?;
+    let parent = repo.get_group(c.group_id)?;
+    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, Some(id))? {
+        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+    }
     c.name = name;
     repo.update_category(&c)
 }
@@ -4756,6 +4790,36 @@ fn move_category_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageE
         repo.update_category(&c)?;
     }
     Ok(())
+}
+
+/// 一级分类整批重排（ADR-0072）：按 `group_ids` 的顺序重写同一
+/// `book_id + detail_type` 下全部一级组的 `sort`。
+///
+/// `group_ids` 必须恰好覆盖该范围内全部未删一级组；重复、不存在、已软删、
+/// 跨账本/类型、少传或多传都整批拒绝，不部分写入。只改 `sort`，组外与金额
+/// 明细不动；全部写入同一事务。
+pub fn reorder_groups(group_ids: Vec<i64>) -> Result<(), BridgeError> {
+    with_conn(|conn| reorder_groups_on(conn, &group_ids))
+}
+
+/// 连接级 [`reorder_groups`]。
+fn reorder_groups_on(conn: &Connection, group_ids: &[i64]) -> Result<(), StorageError> {
+    CategoryRepo::new(conn).reorder_groups(group_ids)
+}
+
+/// 二级分类整批重排（ADR-0072）：按 `category_ids` 的顺序重写同一一级组下
+/// 全部二级分类的 `sort` 与 `common_sort`。
+///
+/// `category_ids` 必须恰好覆盖该组全部未删二级分类；重复、不存在、已软删、
+/// 跨组、少传或多传都整批拒绝，不部分写入。读取顺序是
+/// `common_sort, sort, id`，两个字段同步重编号 0..N；使用次数与组外顺序不动。
+pub fn reorder_categories(category_ids: Vec<i64>) -> Result<(), BridgeError> {
+    with_conn(|conn| reorder_categories_on(conn, &category_ids))
+}
+
+/// 连接级 [`reorder_categories`]。
+fn reorder_categories_on(conn: &Connection, category_ids: &[i64]) -> Result<(), StorageError> {
+    CategoryRepo::new(conn).reorder_categories(category_ids)
 }
 
 /// 软删一级分类（repo 级联软删其下全部二级分类；调用方 UI 负责两击确认）。
@@ -13512,6 +13576,114 @@ mod tests {
             assert_eq!(cats2[0].common_sort, 0);
             assert_eq!(cats2[1].sort, 1);
         }
+    }
+
+    /// ADR-0072：二级分类整批重排后，列表顺序与新顺序一致，两个排序字段同步。
+    #[test]
+    fn reorder_categories_roundtrips_through_bridge() {
+        let conn = seeded();
+        let gid = insert_group_on(&conn, DEFAULT_BOOK_ID, 0, "排序组".into()).unwrap();
+        let a = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "甲".into()).unwrap();
+        let b = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "乙".into()).unwrap();
+        let c = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "丙".into()).unwrap();
+        assert_eq!(
+            CategoryRepo::new(&conn)
+                .list_categories_by_group(gid)
+                .unwrap()
+                .iter()
+                .map(|x| x.id)
+                .collect::<Vec<_>>(),
+            vec![a, b, c]
+        );
+
+        reorder_categories_on(&conn, &[c, a, b]).unwrap();
+
+        let cats = CategoryRepo::new(&conn)
+            .list_categories_by_group(gid)
+            .unwrap();
+        assert_eq!(cats.iter().map(|x| x.id).collect::<Vec<_>>(), vec![c, a, b]);
+        for (pos, cat) in cats.iter().enumerate() {
+            assert_eq!(cat.sort, pos as i64);
+            assert_eq!(cat.common_sort, pos as i64);
+        }
+    }
+
+    /// ADR-0072：一级组整批重排按给定顺序落库；跨类型批次整批拒绝。
+    #[test]
+    fn reorder_groups_roundtrips_and_rejects_cross_type() {
+        let conn = seeded();
+        let mut ids: Vec<i64> = list_category_tree_on(&conn, DEFAULT_BOOK_ID, 0)
+            .unwrap()
+            .iter()
+            .map(|g| g.id)
+            .collect();
+        ids.reverse();
+        reorder_groups_on(&conn, &ids).unwrap();
+        assert_eq!(
+            list_category_tree_on(&conn, DEFAULT_BOOK_ID, 0)
+                .unwrap()
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+
+        let income = list_category_tree_on(&conn, DEFAULT_BOOK_ID, 1).unwrap()[0].id;
+        assert!(reorder_groups_on(&conn, &[ids[0], income]).is_err());
+    }
+
+    /// ADR-0072 回归：先 `move_category` 把 `common_sort` 重编号，再新建分类，
+    /// 新分类必须在最后（修 `common_sort` 默认 0 导致跳到最前的隐患）。
+    #[test]
+    fn inserted_category_lands_last_after_move() {
+        let conn = seeded();
+        let tree = list_category_tree_on(&conn, DEFAULT_BOOK_ID, 0).unwrap();
+        let group = tree
+            .iter()
+            .find(|g| g.categories.len() >= 2)
+            .expect("种子数据应有至少两个二级分类的组")
+            .clone();
+        // 第 1 项下移一次 → 整组 sort/common_sort 重编号 0..N。
+        move_category_on(&conn, group.categories[0].id, false).unwrap();
+
+        let new_id = insert_category_on(&conn, DEFAULT_BOOK_ID, group.id, "新尾项".into()).unwrap();
+
+        let cats = CategoryRepo::new(&conn)
+            .list_categories_by_group(group.id)
+            .unwrap();
+        assert_eq!(cats.last().unwrap().id, new_id);
+        let new = CategoryRepo::new(&conn).get_category(new_id).unwrap();
+        assert_eq!(new.sort, new.common_sort);
+    }
+
+    /// ADR-0072/0073：新建与改名在同一 `book_id + detail_type` 内查重（trim 后比较），
+    /// 跨组也算重名；未删同名才拦，改名排除自身。
+    #[test]
+    fn category_names_are_unique_per_type() {
+        let conn = seeded();
+        let gid = insert_group_on(&conn, DEFAULT_BOOK_ID, 0, "查重组".into()).unwrap();
+        let a = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "同名".into()).unwrap();
+        let b = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "另一个".into()).unwrap();
+
+        // 新建：trim 后同名拒绝。
+        let err = insert_category_on(&conn, DEFAULT_BOOK_ID, gid, "  同名 ".into()).unwrap_err();
+        assert!(err.to_string().contains(CATEGORY_NAME_DUPLICATE));
+        // 同类型另一个组也算重名。
+        let other_group = insert_group_on(&conn, DEFAULT_BOOK_ID, 0, "另一组".into()).unwrap();
+        let err =
+            insert_category_on(&conn, DEFAULT_BOOK_ID, other_group, "同名".into()).unwrap_err();
+        assert!(err.to_string().contains(CATEGORY_NAME_DUPLICATE));
+        // 改名撞名拒绝；改回自身原名允许。
+        assert!(rename_category_on(&conn, b, "同名".into()).is_err());
+        rename_category_on(&conn, a, "同名".into()).unwrap();
+
+        // 一级组：同类型重名拒绝，跨类型允许。
+        let err = insert_group_on(&conn, DEFAULT_BOOK_ID, 0, " 查重组 ".into()).unwrap_err();
+        assert!(err.to_string().contains(CATEGORY_NAME_DUPLICATE));
+        insert_group_on(&conn, DEFAULT_BOOK_ID, 1, "查重组".into()).unwrap();
+        let g2 = insert_group_on(&conn, DEFAULT_BOOK_ID, 0, "查重组二".into()).unwrap();
+        assert!(rename_group_on(&conn, g2, "查重组".into()).is_err());
+        rename_group_on(&conn, g2, "查重组二".into()).unwrap();
     }
 
     #[test]

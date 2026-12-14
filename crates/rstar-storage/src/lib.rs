@@ -91,3 +91,32 @@ pub(crate) mod testutil {
         conn
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    /// ADR-0073：面板/自动记账的短连接也走 [`super::open`]，必须带 5 秒忙等待；
+    /// 否则与主应用同时写库会立刻报 `database is locked`。
+    #[test]
+    fn open_sets_busy_timeout() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "rstar-busy-timeout-{}-{unique}.db",
+            std::process::id()
+        ));
+        {
+            let conn = super::open(&path).unwrap();
+            let timeout: i64 = conn
+                .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(timeout, 5000);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+}
