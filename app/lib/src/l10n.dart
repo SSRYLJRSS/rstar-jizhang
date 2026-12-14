@@ -1345,6 +1345,9 @@ abstract class RstarStrings {
   /// 从文件恢复失败（非备份文件）。
   String get backupFromFileInvalid;
 
+  /// 从文件恢复失败（读取/复制所选文件失败）。
+  String get backupFromFileUnreadable;
+
   /// 设置备份口令标题。
   String get rstarPasswordTitle;
 
@@ -4430,6 +4433,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupFromFileInvalid => '所选文件不是可识别的备份';
   @override
+  String get backupFromFileUnreadable => '无法读取所选文件';
+  @override
   String get rstarPasswordTitle => '设置备份口令';
   @override
   String get rstarPasswordHint => '至少 8 个字符；请自行保存，丢失无法找回';
@@ -7172,6 +7177,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupFromFileInvalid =>
       'The selected file is not a recognized backup';
+  @override
+  String get backupFromFileUnreadable => 'Could not read the selected file';
   @override
   String get rstarPasswordTitle => 'Set backup password';
   @override

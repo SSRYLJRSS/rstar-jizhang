@@ -13,7 +13,12 @@ import 'package:flutter/services.dart';
 /// SAF 选文件结果：`path != null` 成功；`cancelled` 用户取消；否则带错误码。
 class PickedFile {
   /// 创建结果。
-  const PickedFile({this.path, this.name = '', this.errorCode = ''});
+  const PickedFile({
+    this.path,
+    this.name = '',
+    this.errorCode = '',
+    this.cacheCopy = false,
+  });
 
   /// 应用 cache 内的副本路径（成功时）。
   final String? path;
@@ -21,8 +26,11 @@ class PickedFile {
   /// 原文件名（仅展示；不参与路径拼接）。
   final String name;
 
-  /// 平台错误码（empty_stream/too_large/empty_file/copy_failed/unavailable）。
+  /// 平台错误码（empty_stream/too_large/empty_file/not_readable/copy_failed/unavailable）。
   final String errorCode;
+
+  /// 是否为原生复制出的临时副本（用完由调用方删除；真实路径不删）。
+  final bool cacheCopy;
 
   /// 用户取消（既无路径也无错误）。
   bool get cancelled => path == null && errorCode.isEmpty;
@@ -481,6 +489,7 @@ class PlatformChannel {
         return PickedFile(
           path: raw['path']?.toString(),
           name: raw['name']?.toString() ?? '',
+          cacheCopy: raw['cached'] == true,
         );
       }
       // 兼容旧通道返回值（纯路径）。

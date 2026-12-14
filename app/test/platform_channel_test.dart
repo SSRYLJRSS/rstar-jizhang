@@ -41,4 +41,34 @@ void main() {
 
     expect(await PlatformChannel.openUrl('https://example.com/'), isTrue);
   });
+
+  test('pickFile 透传 cache 副本标记与显示名', () async {
+    final binaryMessenger = messenger();
+    Map<String, Object?>? payload;
+    binaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'pickFile') return null;
+      return payload;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    payload = <String, Object?>{
+      'path': '/cache/picked-1-0.rstar',
+      'name': 'rstar-20261214-032018.rstar',
+      'cached': true,
+    };
+    final copied = await PlatformChannel.pickFile();
+    expect(copied.path, '/cache/picked-1-0.rstar');
+    expect(copied.name, 'rstar-20261214-032018.rstar');
+    expect(copied.cacheCopy, isTrue);
+    expect(copied.errorCode, isEmpty);
+
+    payload = <String, Object?>{
+      'path': '/sdcard/Download/rstar-backup.db',
+      'name': 'rstar-backup.db',
+      'cached': false,
+    };
+    final real = await PlatformChannel.pickFile();
+    expect(real.path, '/sdcard/Download/rstar-backup.db');
+    expect(real.cacheCopy, isFalse);
+  });
 }

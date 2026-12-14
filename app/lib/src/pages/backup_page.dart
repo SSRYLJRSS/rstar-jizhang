@@ -151,6 +151,29 @@ typedef CloudSummaryLoader = Future<CloudSummary> Function();
 /// 立即备份（由页面传入密码；null = 明文包）。
 typedef BackupCreator = Future<void> Function({String? password});
 
+/// 从文件恢复时按扩展名区分的备份类型。
+enum PickedBackupKind {
+  /// `.rstar` 备份包（可能加密）。
+  rstar,
+
+  /// 旧版 `.db` 账本备份。
+  db,
+
+  /// 扩展名无法识别。
+  unknown,
+}
+
+/// 按路径扩展名判断备份类型（大小写不敏感）。
+///
+/// 原生选文件会把 SAF 内容复制到 cache 并保留显示名扩展名；这里只认
+/// `.rstar`/`.db`，其余仍按不可识别处理。
+PickedBackupKind pickedBackupKind(String path) {
+  final lower = path.toLowerCase();
+  if (lower.endsWith('.rstar')) return PickedBackupKind.rstar;
+  if (lower.endsWith('.db')) return PickedBackupKind.db;
+  return PickedBackupKind.unknown;
+}
+
 /// 数据备份与恢复页。
 class BackupPage extends StatefulWidget {
   /// 创建备份页。
@@ -160,6 +183,7 @@ class BackupPage extends StatefulWidget {
     this.loadCloud,
     this.createBackup,
     this.passwordStore,
+    this.pickFile,
   });
 
   /// 本地快照读取（null = 生产实现）。
@@ -173,6 +197,9 @@ class BackupPage extends StatefulWidget {
 
   /// 备份密码门面（null = `BackupPasswords.store`；测试注入）。
   final BackupPasswordStore? passwordStore;
+
+  /// 文件选择（null = `PlatformChannel.pickFile`；测试注入）。
+  final Future<PickedFile> Function()? pickFile;
 
   @override
   State<BackupPage> createState() => _BackupPageState();
@@ -749,23 +776,28 @@ class _BackupPageState extends State<BackupPage> {
     final snap = _snap;
     if (snap == null || _busy) return;
     final s = stringsOf(context);
-    final picked = await PlatformChannel.pickFile();
+    final picked = await (widget.pickFile ?? PlatformChannel.pickFile)();
     if (!mounted) return;
     if (picked.cancelled) return;
-    if (picked.path == null) {
+    if (picked.errorCode.isNotEmpty) {
+      // 原生复制失败/空文件/超限：给出可行动原因，不笼统说「不是备份」。
+      _toast('${s.backupFromFileUnreadable}（${picked.errorCode}）');
+      return;
+    }
+    final path = picked.path;
+    if (path == null) {
       _toast(s.backupFromFileInvalid);
       return;
     }
-    final path = picked.path!;
     final name = picked.name.isEmpty ? path.split('/').last : picked.name;
-    final lower = path.toLowerCase();
+    final kind = pickedBackupKind(path);
     setState(() => _busy = true);
     final wasCloudConnected = await _cloudConnectedBeforeRestore();
     try {
-      if (lower.endsWith('.rstar')) {
+      if (kind == PickedBackupKind.rstar) {
         final done = await _commitRstarFromPath(path: path, name: name);
         if (!done) return;
-      } else if (lower.endsWith('.db')) {
+      } else if (kind == PickedBackupKind.db) {
         // restore_backup 只接受备份根目录内的文件：先复制进私有备份目录
         final importName =
             'rstar-import-${DateTime.now().millisecondsSinceEpoch}.db';
@@ -784,6 +816,15 @@ class _BackupPageState extends State<BackupPage> {
       await _refreshAll();
       _toast(_restoreDoneMessage(s, wasCloudConnected));
     } finally {
+      // SAF 副本只服务本次恢复（成功/失败都删）；真实路径不删。
+      if (picked.cacheCopy) {
+        try {
+          final copy = File(path);
+          if (await copy.exists()) await copy.delete();
+        } catch (_) {
+          // 清理失败不改变恢复结果，系统缓存机制会兜底。
+        }
+      }
       if (mounted) setState(() => _busy = false);
     }
   }

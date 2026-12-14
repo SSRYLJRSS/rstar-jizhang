@@ -588,55 +588,76 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
                 return
             }
-            try {
-                // SAF 副本：固定受控文件名（不用 provider 的显示名拼路径），
-                // 流式限额复制；空流/超限/空间不足分别返回错误码。
-                val dest = File(
-                    cacheDir,
-                    "picked-${System.currentTimeMillis()}-${pickSeq++}.bin"
-                )
-                try {
-                    contentResolver.openInputStream(uri).use { input ->
-                        if (input == null) {
-                            throw CopyError("empty_stream", "无法读取所选文件")
-                        }
-                        var total = 0L
-                        FileOutputStream(dest).use { output ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                total += n
-                                if (total > MAX_PICK_BYTES) {
-                                    throw CopyError("too_large", "所选文件超过 2 GB")
-                                }
-                                output.write(buf, 0, n)
-                            }
-                            output.flush()
-                            output.fd.sync()
-                        }
-                        if (total == 0L) {
-                            throw CopyError("empty_file", "所选文件为空")
-                        }
-                    }
-                } catch (e: CopyError) {
-                    dest.delete()
-                    result.error(e.code, e.message, null)
-                    return
-                } catch (e: Exception) {
-                    dest.delete()
-                    result.error("copy_failed", e.message, null)
-                    return
-                }
-                result.success(
-                    mapOf(
-                        "path" to dest.absolutePath,
-                        "name" to displayName(uri)
+            // 真实路径（file:// 选择器）：原样返回，不复制、不删除。
+            // 显示名直接取文件名（file:// 查询 provider 拿不到 DISPLAY_NAME）。
+            if (uri.scheme == "file") {
+                val file = uri.path?.let { File(it) }
+                val name = file?.name ?: displayName(uri)
+                if (file == null || !file.isFile || !file.canRead()) {
+                    result.error("not_readable", "无法读取所选文件", null)
+                } else if (file.length() == 0L) {
+                    result.error("empty_file", "所选文件为空", null)
+                } else if (file.length() > MAX_PICK_BYTES) {
+                    result.error("too_large", "所选文件超过 512 MB", null)
+                } else {
+                    result.success(
+                        mapOf(
+                            "path" to file.absolutePath,
+                            "name" to name,
+                            "cached" to false
+                        )
                     )
-                )
-            } catch (e: Exception) {
-                result.error("copy_failed", e.message, null)
+                }
+                return
             }
+            // SAF 副本：路径由本类固定生成（不用 provider 的显示名拼路径），
+            // 只保留显示名的扩展名——恢复流程按扩展名区分 .rstar 与 .db。
+            // 流式限额复制；空流/超限/空间不足分别返回错误码。
+            val name = displayName(uri)
+            val dest = File(
+                cacheDir,
+                "picked-${System.currentTimeMillis()}-${pickSeq++}${safeExtension(name)}"
+            )
+            try {
+                contentResolver.openInputStream(uri).use { input ->
+                    if (input == null) {
+                        throw CopyError("empty_stream", "无法读取所选文件")
+                    }
+                    var total = 0L
+                    FileOutputStream(dest).use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_PICK_BYTES) {
+                                throw CopyError("too_large", "所选文件超过 512 MB")
+                            }
+                            output.write(buf, 0, n)
+                        }
+                        output.flush()
+                        output.fd.sync()
+                    }
+                    if (total == 0L) {
+                        throw CopyError("empty_file", "所选文件为空")
+                    }
+                }
+            } catch (e: CopyError) {
+                dest.delete()
+                result.error(e.code, e.message, null)
+                return
+            } catch (e: Exception) {
+                dest.delete()
+                result.error("copy_failed", e.message, null)
+                return
+            }
+            result.success(
+                mapOf(
+                    "path" to dest.absolutePath,
+                    "name" to name,
+                    "cached" to true
+                )
+            )
         } else if (requestCode == REQ_SAVE) {
             val result = pendingSave ?: return
             pendingSave = null
@@ -701,6 +722,21 @@ class MainActivity : FlutterActivity() {
             ?.trim()
             ?.take(120)
         return if (name.isNullOrBlank()) "import.bin" else name
+    }
+
+    /**
+     * 缓存副本的扩展名：取显示名末段，只接受 1..16 位 ASCII 字母数字。
+     *
+     * 恢复流程按扩展名判断 `.rstar`/`.db`；其余情况返回空串（无扩展名），
+     * 由调用方按不可识别处理，绝不把显示名整段拼进路径。
+     */
+    private fun safeExtension(name: String): String {
+        val dot = name.lastIndexOf('.')
+        if (dot < 0 || dot == name.length - 1) return ""
+        val ext = name.substring(dot + 1).lowercase()
+        if (ext.length > 16) return ""
+        if (ext.any { it !in 'a'..'z' && it !in '0'..'9' }) return ""
+        return ".$ext"
     }
 
     /**
@@ -774,8 +810,8 @@ class MainActivity : FlutterActivity() {
         const val REQ_SAVE = 1002
         const val REQ_NOTIF = 1003
 
-        /** 单次选文件复制上限（与 Rust 侧归档上限一致）。 */
-        private const val MAX_PICK_BYTES = 2L * 1024 * 1024 * 1024
+        /** 单次选文件复制上限：超过即判失败，避免把缓存写满。 */
+        private const val MAX_PICK_BYTES = 512L * 1024 * 1024
 
         @Volatile
         private var sChannel: MethodChannel? = null
