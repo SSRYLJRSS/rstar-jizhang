@@ -19,7 +19,8 @@ enum KeyPadMode {
   /// 记账页基准键盘：数字区 + 退格 / 再记 / 保存。
   full,
 
-  /// 表单内嵌键盘：数字区 + 退格 + 收起条，保存由表单固定页脚承担。
+  /// 表单内嵌键盘：数字区 + 右列「退格 / 确认」两格；确认只收起键盘，
+  /// 保存由表单固定页脚承担。
   compact,
 }
 
@@ -127,8 +128,8 @@ class AmountKeyPad extends StatelessWidget {
 /// - [againLabel] / [saveLabel]：右列文案（调用方从 l10n 传入）；
 /// - [enabled]：整体禁用（保存中）；
 /// - [mode]：[KeyPadMode.full] 为记账页基准外观，[KeyPadMode.compact] 只保留
-///   数字、退格与收起条，保存改由表单固定页脚承担；
-/// - [onCollapse]：紧凑档的收起回调；非 null 时顶部显示 44dp 收起条。
+///   数字、退格与「确认」格，确认只收起键盘，保存改由表单固定页脚承担；
+/// - [onCollapse]：紧凑档「确认」格的收起回调；省缺时该格置灰。
 class KeyPad extends StatelessWidget {
   /// 创建数字键盘。
   const KeyPad({
@@ -185,9 +186,6 @@ class KeyPad extends StatelessWidget {
 
   /// 键盘总高（4 行键 + 3 道 4dp 间隙）。
   static const double _totalHeight = Tokens.keyHeight * 4 + Tokens.s4 * 3;
-
-  /// 收起条高。
-  static const double _collapseHeight = 44;
 
   @override
   Widget build(BuildContext context) {
@@ -248,72 +246,53 @@ class KeyPad extends StatelessWidget {
     );
   }
 
-  /// 紧凑档：收起条 + 数字区 + 仅退格的右列（无再记 / 保存）。
+  /// 紧凑档：数字区 + 右列「退格 / 确认」两格。
+  ///
+  /// 「确认」只收起键盘、不提交表单：保存仍由表单固定页脚承担。两格各占右列
+  /// 一半高度（均远超 48dp 热区），中间留 4dp 间隙。
   Widget _buildCompact(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(Tokens.s4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (onCollapse != null) ...<Widget>[
-            SizedBox(
-              height: _collapseHeight,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: onCollapse,
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down,
-                    size: Tokens.iconLg,
-                  ),
-                  label: Text(stringsOf(context).hideKeyboard),
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(
-                      Tokens.touchTarget,
-                      Tokens.touchTarget,
-                    ),
-                    textStyle: const TextStyle(fontSize: Tokens.fontLabel),
-                  ),
-                ),
+      child: SizedBox(
+        height: _totalHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: AmountKeyPad(
+                onDigit: onDigit,
+                onDot: onDot,
+                onCalculator: onCalculator,
+                onToggleSign: onToggleSign,
+                enabled: enabled,
               ),
             ),
-            const SizedBox(height: Tokens.s4),
-          ],
-          SizedBox(
-            height: _totalHeight,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(
-                  child: AmountKeyPad(
-                    onDigit: onDigit,
-                    onDot: onDot,
-                    onCalculator: onCalculator,
-                    onToggleSign: onToggleSign,
-                    enabled: enabled,
+            const SizedBox(width: Tokens.s4),
+            SizedBox(
+              width: Tokens.keypadSaveWidth,
+              child: Column(
+                children: <Widget>[
+                  Expanded(
+                    child: _Key(
+                      icon: Icons.backspace_outlined,
+                      raised: true,
+                      onTap: enabled ? onBackspace : null,
+                    ),
                   ),
-                ),
-                const SizedBox(width: Tokens.s4),
-                SizedBox(
-                  width: Tokens.keypadSaveWidth,
-                  child: Column(
-                    children: <Widget>[
-                      SizedBox(
-                        height: Tokens.keyHeight,
-                        child: _Key(
-                          icon: Icons.backspace_outlined,
-                          raised: true,
-                          onTap: enabled ? onBackspace : null,
-                        ),
-                      ),
-                      const Spacer(),
-                    ],
+                  const SizedBox(height: Tokens.s4),
+                  Expanded(
+                    child: _Key(
+                      label: stringsOf(context).confirm,
+                      size: Tokens.fontBody,
+                      primary: true,
+                      onTap: enabled ? onCollapse : null,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

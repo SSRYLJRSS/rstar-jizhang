@@ -12,6 +12,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -316,6 +317,54 @@ void main() {
   });
 
   group('账户表单 · 卡内输入框与隐藏字段', () {
+    testWidgets('紧凑键盘右列是等高的删除 / 确认两格，确认只收起键盘', (tester) async {
+      var collapsed = 0;
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 393,
+            height: 300,
+            child: KeyPad(
+              mode: KeyPadMode.compact,
+              onDigit: (_) {},
+              onBackspace: () {},
+              againLabel: 'Again',
+              saveLabel: 'Save',
+              onCollapse: () => collapsed++,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+      final deleteKey = find.ancestor(
+        of: find.byIcon(Icons.backspace_outlined),
+        matching: find.byType(InkWell),
+      );
+      final confirmKey = find.ancestor(
+        of: find.text('Confirm'),
+        matching: find.byType(InkWell),
+      );
+      expect(deleteKey, findsOneWidget);
+      expect(confirmKey, findsOneWidget);
+
+      final deleteRect = tester.getRect(deleteKey);
+      final confirmRect = tester.getRect(confirmKey);
+      expect(deleteRect.width, confirmRect.width);
+      expect(deleteRect.height, confirmRect.height);
+      expect(confirmRect.height, greaterThanOrEqualTo(Tokens.touchTarget));
+      expect(
+        confirmRect.top - deleteRect.bottom,
+        closeTo(Tokens.s4, 0.01),
+        reason: '两格中间 4dp 间隙',
+      );
+
+      // 确认格只收起键盘，不触发保存。
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+      expect(collapsed, 1);
+    });
+
     testWidgets('键盘传 onToggleSign 时左下角是 ±，不传时仍是计算器键', (tester) async {
       await tester.pumpWidget(
         _host(KeyPad(onDigit: (_) {}, againLabel: 'Again', saveLabel: 'Save')),
@@ -417,8 +466,63 @@ void main() {
     });
   });
 
+  group('账户页 · 行手势', () {
+    testWidgets('单击账户行进入属性表单', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          AccountsPage(
+            embedded: true,
+            loadSnapshot: () async => const AccountsSnapshot(
+              page: AccountsPageDto(
+                accounts: <AccountRowDto>[
+                  AccountRowDto(
+                    id: 1,
+                    name: 'Cash wallet',
+                    kind: 0,
+                    balanceCents: 10000,
+                    limitCents: 0,
+                    maxLimitCents: 0,
+                    cardNum: '',
+                    icon: '',
+                    expireDateMs: 0,
+                    sharedLimitGroup: '',
+                    billingDayMode: 0,
+                    includeInNet: true,
+                    billingDate: 0,
+                    repayDate: 0,
+                    repayDayType: 0,
+                    hideType: 0,
+                    sort: 0,
+                    currencyId: 0,
+                    checked: false,
+                  ),
+                ],
+                netTotalCents: 10000,
+              ),
+              hideAmount: false,
+              collapsed: <int>{},
+              info: AppInfo(
+                bookId: 1,
+                bookName: 'Test book',
+                currencyId: 0,
+                monthStart: 1,
+              ),
+            ),
+            reorderAccounts: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(accountRowKey(1)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit account'), findsOneWidget);
+    });
+  });
+
   group('账户页 · 拖动排序（ADR-0071）', () {
-    testWidgets('拖动把手改变组内顺序并调用桥接', (tester) async {
+    testWidgets('长按账户行拖动改变组内顺序并调用桥接', (tester) async {
       var accounts = <AccountRowDto>[
         _account(id: 1, name: 'Alpha', kind: 1, balanceCents: 100, sort: 10),
         _account(id: 2, name: 'Beta', kind: 1, balanceCents: 200, sort: 20),
@@ -445,12 +549,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(ReorderableDragStartListener), findsNWidgets(3));
+      expect(
+        find.byType(DelayedReorderableDragStartListener),
+        findsNWidgets(3),
+      );
 
-      // 抓住第三行的「⋮⋮」，向上拖到第一行之上。
-      final handle = find.byKey(accountReorderHandleKey(3));
-      final gesture = await tester.startGesture(tester.getCenter(handle));
-      await tester.pump();
+      // 长按第三行约 300ms 后向上拖到第一行之上。
+      final row = find.byKey(accountRowKey(3));
+      final gesture = await tester.startGesture(tester.getCenter(row));
+      await tester.pump(const Duration(milliseconds: 350));
       await gesture.moveBy(const Offset(0, -90));
       await tester.pump();
       await gesture.moveBy(const Offset(0, -90));
@@ -470,7 +577,7 @@ void main() {
       expect(gammaTop, lessThan(alphaTop), reason: '列表顺序应随拖动改变');
     });
 
-    testWidgets('有隐藏账户（筛选态）时把手禁用，展开全部后恢复', (tester) async {
+    testWidgets('有隐藏账户（筛选态）时禁止拖动，展开全部后恢复', (tester) async {
       final accounts = <AccountRowDto>[
         _account(id: 1, name: 'Visible', kind: 0, balanceCents: 100, sort: 1),
         _account(
@@ -498,15 +605,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 可见账户只有一行；把手仍在，但没有拖动监听（筛选态禁用）。
-      expect(find.byKey(accountReorderHandleKey(1)), findsOneWidget);
-      expect(find.byType(ReorderableDragStartListener), findsNothing);
-      expect(find.byTooltip('Show all accounts to reorder'), findsOneWidget);
+      // 可见账户只有一行；筛选态不提供拖动监听。
+      expect(find.byType(DelayedReorderableDragStartListener), findsNothing);
 
       // 显示全部账户后恢复可拖。
       await tester.tap(find.text('Show zero-balance accounts'));
       await tester.pumpAndSettle();
-      expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+      expect(
+        find.byType(DelayedReorderableDragStartListener),
+        findsNWidgets(2),
+      );
       expect(called, isFalse);
     });
   });

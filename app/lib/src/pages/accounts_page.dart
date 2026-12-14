@@ -32,6 +32,7 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/delayed_drag_start_listener.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/key_pad.dart';
 import '../design/components/money_text.dart';
@@ -102,10 +103,6 @@ Key accountGroupHeaderKey(int index) =>
 
 /// 账户行 Key（[id] 为账户 id）。
 Key accountRowKey(int id) => ValueKey<String>('account-row-$id');
-
-/// 账户拖动把手 Key（[id] 为账户 id；ADR-0071）。
-Key accountReorderHandleKey(int id) =>
-    ValueKey<String>('account-reorder-handle-$id');
 
 /// 账户 kind → 分组下标（0现金/1储蓄卡/2信用卡/3净资产/4投资/5储值卡/6虚拟/7借款负债）。
 ///
@@ -1026,8 +1023,8 @@ class _GroupCard extends StatelessWidget {
 
   /// 账户行：稳定圆标 + 名称 / 类型副行 + 余额（负余额用支出色）。
   ///
-  /// [dragIndex] 非空且有排序回调时，行尾追加「⋮⋮」拖动把手；按下把手才开始
-  /// 拖动，行长按仍归动作菜单。
+  /// 单击进属性（编辑表单）；可拖动时长按约 300ms 开始组内排序。筛选态
+  /// （有隐藏账户）不能拖动，此时长按仍打开动作菜单（对账 / 核对 / 年费）。
   Widget _row(
     BuildContext context,
     RstarStrings s,
@@ -1036,12 +1033,14 @@ class _GroupCard extends StatelessWidget {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Material(
+    final canDrag =
+        dragIndex != null && onReorderAccounts != null && reorderEnabled;
+    Widget row = Material(
       type: MaterialType.transparency,
       child: InkWell(
         key: accountRowKey(a.id),
         onTap: () => onEditAccount(a),
-        onLongPress: onLongPressAccount == null
+        onLongPress: canDrag || onLongPressAccount == null
             ? null
             : () => onLongPressAccount!(a),
         child: ConstrainedBox(
@@ -1097,52 +1096,14 @@ class _GroupCard extends StatelessWidget {
                     size: MoneySize.body,
                     textAlign: TextAlign.right,
                   ),
-                if (dragIndex != null && onReorderAccounts != null)
-                  _dragHandle(context, s, dragIndex, a.id),
               ],
             ),
           ),
         ),
       ),
     );
-  }
-
-  /// 「⋮⋮」拖动把手。筛选态下只展示、不可拖（禁用提示走新文案）。
-  Widget _dragHandle(
-    BuildContext context,
-    RstarStrings s,
-    int index,
-    int accountId,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final handle = SizedBox(
-      key: accountReorderHandleKey(accountId),
-      width: Tokens.s32,
-      height: Tokens.s32,
-      child: Center(
-        child: Icon(
-          Icons.drag_indicator,
-          size: Tokens.iconMd,
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
-    );
-    if (!reorderEnabled) {
-      return Padding(
-        padding: const EdgeInsets.only(left: Tokens.s4),
-        child: Tooltip(
-          message: s.accountReorderDisabled,
-          child: Opacity(opacity: 0.38, child: handle),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(left: Tokens.s4),
-      child: Tooltip(
-        message: s.accountReorderHandle,
-        child: ReorderableDragStartListener(index: index, child: handle),
-      ),
-    );
+    if (!canDrag) return row;
+    return DelayedReorderableDragStartListener(index: dragIndex, child: row);
   }
 
   /// 账户副行：信用卡仅在真实额度 > 0 时显示「已用 / 额度」，

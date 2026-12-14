@@ -128,6 +128,7 @@ abstract class RstarStrings {
   String get kindTransfer; // 转账
   String get kindLoan; // 借贷
   String get save; // 保存
+  String get confirm; // 确认（键盘收起格 / 记账页主按钮）
   String get groupLabel; // 分类（一级组行）
   String get categoryLabel; // 分类（二级网格）
   String get accountLabel; // 账户
@@ -200,6 +201,7 @@ abstract class RstarStrings {
   String get newGroup; // 新建一级分类
   String get newCategory; // 新建二级分类
   String get rename; // 改名
+  String get properties; // 属性（二级分类菜单）
   String get moveUp; // 上移
   String get moveDown; // 下移
   String get stepDown; // 数值步进：减少
@@ -3097,6 +3099,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get save => '保存';
   @override
+  String get confirm => '确认';
+  @override
   String get groupLabel => '分类';
   @override
   String get categoryLabel => '二级分类';
@@ -3227,6 +3231,8 @@ class RstarStringsZh extends RstarStrings {
   String get newCategory => '新建二级分类';
   @override
   String get rename => '改名';
+  @override
+  String get properties => '属性';
   @override
   String get moveUp => '上移';
   @override
@@ -5780,6 +5786,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get save => 'Save';
   @override
+  String get confirm => 'Confirm';
+  @override
   String get groupLabel => 'Group';
   @override
   String get categoryLabel => 'Category';
@@ -5912,6 +5920,8 @@ class RstarStringsEn extends RstarStrings {
   String get newCategory => 'New subcategory';
   @override
   String get rename => 'Rename';
+  @override
+  String get properties => 'Properties';
   @override
   String get moveUp => 'Up';
   @override

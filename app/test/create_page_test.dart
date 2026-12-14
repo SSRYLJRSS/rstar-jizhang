@@ -627,6 +627,18 @@ void main() {
     expect(find.text('地铁'), findsWidgets);
   });
 
+  testWidgets('分类选择器「+」菜单两项：新建一级 / 在当前一级下新建二级', (WidgetTester tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+    await _openAllCategories(tester);
+
+    await tester.tap(find.byKey(const ValueKey<String>('categoryPicker.add')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('新建一级分类'), findsOneWidget);
+    expect(find.textContaining('下新建二级分类'), findsOneWidget);
+  });
+
   testWidgets('选择器「管理分类」返回后重载并重开，新建分类可选', (WidgetTester tester) async {
     var opened = 0;
     final source = _FakeCreateDataSource();
@@ -724,7 +736,7 @@ void main() {
     await _pumpPage(tester, source);
 
     await _enterAmount(tester, '12');
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
 
     expect(find.text('保存失败'), findsOneWidget);
     expect(find.text('12'), findsOneWidget);
@@ -762,7 +774,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
     final input = source.lastSave;
     expect(input, isNotNull);
     expect(input!.editId, 0);
@@ -782,7 +794,7 @@ void main() {
     await _pumpPage(tester, source, editId: 5);
 
     expect(find.text('12.34'), findsOneWidget);
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
 
     final input = source.lastSave;
     expect(input, isNotNull);
@@ -805,7 +817,7 @@ void main() {
       await tester.pump();
     }
     await _enterAmount(tester, '10');
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
 
     // 前置校验拦下：不调用保存命令、显示合计不符、输入与账户都保留。
     expect(source.saveCount, 0);
@@ -835,7 +847,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
 
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
     final input = source.lastSave;
     expect(input, isNotNull);
     expect(input!.memberShares, isNotNull);
@@ -868,7 +880,7 @@ void main() {
 
     // 账户行显示组合摘要；页面保存整组提交。
     expect(find.textContaining('组合 · '), findsOneWidget);
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
 
     final combo = source.lastComboSave;
     expect(combo, isNotNull);
@@ -924,7 +936,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
 
     final combo = source.lastComboSave;
     expect(combo, isNotNull);
@@ -1057,7 +1069,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('手续费 ¥0.50'), findsOneWidget);
 
-    await _tapVisible(tester, find.text('保存'));
+    await _tapVisible(tester, find.text('确认'));
     final input = source.lastSave;
     expect(input, isNotNull);
     expect(input!.preferentialCents, 100);

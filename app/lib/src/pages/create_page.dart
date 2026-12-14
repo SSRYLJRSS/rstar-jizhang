@@ -1423,7 +1423,8 @@ class _CreatePageState extends State<CreatePage> {
                   if (!_sheetOpen)
                     KeyPad(
                       againLabel: s.keyAgain,
-                      saveLabel: s.save,
+                      // 记账页右下主按钮文案用「确认」，不代表「保存」语义。
+                      saveLabel: s.confirm,
                       enabled: !_saving,
                       onDigit: _pushDigit,
                       onDot: _pushDot,

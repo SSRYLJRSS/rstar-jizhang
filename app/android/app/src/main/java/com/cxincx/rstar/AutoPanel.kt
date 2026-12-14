@@ -522,7 +522,14 @@ class AutoPanel private constructor(
         val out = ArrayList<CategoryItem>(arr.length())
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
-            out.add(CategoryItem(c.optLong("id"), c.optString("name"), c.optString("groupName")))
+            out.add(
+                CategoryItem(
+                    c.optLong("id"),
+                    c.optString("name"),
+                    c.optString("groupName"),
+                    c.optLong("groupId"),
+                ),
+            )
         }
         return out
     }
@@ -627,6 +634,8 @@ class AutoPanel private constructor(
             all,
             categoryId,
             selectedGroup,
+            bookId,
+            kind,
         ) { item ->
             applyCategory(item)
             closePicker()

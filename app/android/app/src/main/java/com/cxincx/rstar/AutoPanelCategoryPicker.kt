@@ -19,8 +19,13 @@ import android.widget.TextView
 import com.cxincx.rstar_flutter.R
 import org.json.JSONObject
 
-/** 悬浮窗分类项：id / 名称 / 一级组名（来自 panel_json 的 `categories`，Kotlin 不自造 id）。 */
-internal data class CategoryItem(val id: Long, val name: String, val group: String)
+/** 悬浮窗分类项：id / 名称 / 一级组名与组 id（来自 panel_json 的 `categories`，Kotlin 不自造 id）。 */
+internal data class CategoryItem(
+    val id: Long,
+    val name: String,
+    val group: String,
+    val groupId: Long,
+)
 
 /**
  * 完整分类选择器（UI-12 / 02 §9.3；B1 视觉）。
@@ -31,20 +36,30 @@ internal data class CategoryItem(val id: Long, val name: String, val group: Stri
  *
  * 视觉与 Flutter 分类选择器同一套令牌：左列选中 accentSoft + 12dp 圆角 + 主色竖条；
  * 右列 44dp 数量组头 + 48dp 分类行与 1px 发丝线，选中 accentSoft + 对勾。
+ *
+ * 搜索行右侧框外「+」新建一级 / 二级分类（ADR-0073）：成功后只更新本选择器的内存
+ * 列表并选中新项，不重建面板；失败在面板内显示原因。面板这里仍不放属性 / 删除。
  */
 internal class CategoryPicker(
     private val context: Context,
     private val theme: AutoPanelTheme,
     private val labels: JSONObject,
-    private val items: List<CategoryItem>,
+    items: List<CategoryItem>,
     initialCategoryId: Long,
     initialGroup: String?,
+    private val bookId: Long,
+    private val detailType: Int,
     private val onPicked: (CategoryItem) -> Unit,
 ) {
-    private val groups: List<String> = items.map { it.group }.distinct()
+    /** 本选择器自己的内存分类列表（新建成功后直接追加，不重建面板）。 */
+    private val categories: MutableList<CategoryItem> = items.toMutableList()
+    private val groups: MutableList<String> =
+        items.map { it.group }.distinct().toMutableList()
     private var selectedId: Long = initialCategoryId
     private var currentGroup: String =
         initialGroup?.takeIf { it in groups } ?: groups.firstOrNull().orEmpty()
+    private var currentGroupId: Long =
+        items.firstOrNull { it.group == currentGroup }?.groupId ?: 0L
 
     private lateinit var leftPane: ScrollView
     private lateinit var leftList: LinearLayout
@@ -53,6 +68,24 @@ internal class CategoryPicker(
     private lateinit var columns: LinearLayout
     private lateinit var query: EditText
     private lateinit var clearButton: TextView
+
+    /** 新建入口的宿主视图（后台 JNI 完成后 post 回主线程）。 */
+    private lateinit var host: View
+
+    /** 「+」菜单 / 名称输入区 / 错误提示。 */
+    private lateinit var addMenu: LinearLayout
+    private lateinit var addMenuGroup: TextView
+    private lateinit var addMenuCategory: TextView
+    private lateinit var namePanel: LinearLayout
+    private lateinit var nameInput: EditText
+    private lateinit var nameError: TextView
+    private lateinit var nameConfirm: TextView
+    private var creatingGroup = true
+    private var creating = false
+
+    /** 连库路径与 AutoPanel 保存走同一份（Rust 侧再校验账本 / 父子归属）。 */
+    private val dbPath: String
+        get() = java.io.File(context.filesDir, "ledger.db").absolutePath
 
     /** 构建整层视图；`onClose` 用于返回箭头与遮罩点击。 */
     fun build(onClose: () -> Unit): View {
@@ -98,8 +131,9 @@ internal class CategoryPicker(
             LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = theme.dp(2) },
         )
         sheet.addView(header)
+        host = sheet
 
-        sheet.addView(buildSearchRow(), LinearLayout.LayoutParams(-1, -2).apply {
+        sheet.addView(buildSearchArea(), LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = theme.dp(4)
         })
 
@@ -149,16 +183,22 @@ internal class CategoryPicker(
         return dim
     }
 
-    /** 搜索行：左放大镜 + 输入框 + 有字时右侧清除（48dp 热区）。 */
-    private fun buildSearchRow(): View {
+    /** 搜索区：框内搜索（左放大镜 / 有字清除）+ 框外右侧「+」（48dp）+ 新建下拉与名称输入。 */
+    private fun buildSearchArea(): View {
+        val area = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
         val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val box = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = theme.rounded(theme.fill, 12)
             minimumHeight = theme.dp(48)
             setPadding(theme.dp(12), 0, 0, 0)
         }
-        row.addView(
+        box.addView(
             TextView(context).apply {
                 text = "⌕"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
@@ -177,7 +217,7 @@ internal class CategoryPicker(
             inputType = InputType.TYPE_CLASS_TEXT
             maxLines = 1
         }
-        row.addView(query, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(query, LinearLayout.LayoutParams(0, -2, 1f))
         clearButton = TextView(context).apply {
             text = "✕"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -189,9 +229,209 @@ internal class CategoryPicker(
                 query.requestFocus()
             }
         }
-        row.addView(clearButton, LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)))
-        return row
+        box.addView(clearButton, LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)))
+        row.addView(box, LinearLayout.LayoutParams(0, -2, 1f))
+
+        row.addView(
+            TextView(context).apply {
+                text = "+"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTextColor(theme.accent)
+                gravity = Gravity.CENTER
+                isClickable = true
+                contentDescription = pick("新建分类", "New category")
+                setOnClickListener {
+                    if (addMenu.visibility == View.VISIBLE) hideAddUi() else showAddMenu()
+                }
+            },
+            LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)).apply {
+                marginStart = theme.dp(8)
+            },
+        )
+        area.addView(row, LinearLayout.LayoutParams(-1, -2))
+
+        // 下拉菜单：新建一级 / 在当前一级下新建二级；没选一级时第二项置灰。
+        addMenu = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = theme.rounded(theme.fill, 12)
+            visibility = View.GONE
+            setPadding(theme.dp(4), theme.dp(4), theme.dp(4), theme.dp(4))
+        }
+        addMenuGroup = addMenuItem { startCreate(group = true) }
+        addMenuCategory = addMenuItem { startCreate(group = false) }
+        addMenu.addView(addMenuGroup, LinearLayout.LayoutParams(-1, theme.dp(48)))
+        addMenu.addView(addMenuCategory, LinearLayout.LayoutParams(-1, theme.dp(48)))
+        area.addView(addMenu, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = theme.dp(4)
+        })
+
+        // 名称输入：输入框 + 取消 / 确定；错误在面板内红字显示。
+        namePanel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val inputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        nameInput = EditText(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(theme.textPrimary)
+            setHintTextColor(theme.textTertiary)
+            inputType = InputType.TYPE_CLASS_TEXT
+            maxLines = 1
+        }
+        inputRow.addView(nameInput, LinearLayout.LayoutParams(0, -2, 1f))
+        inputRow.addView(
+            textAction(pick("取消", "Cancel")) { hideAddUi() },
+            LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)),
+        )
+        nameConfirm = textAction(pick("确定", "OK")) { submitCreate() }
+        inputRow.addView(nameConfirm, LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)))
+        namePanel.addView(inputRow, LinearLayout.LayoutParams(-1, -2))
+        nameError = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            // 固定错误红：支出色会随「收支配色互换」偏好变绿，不能当错误色。
+            setTextColor(0xFFB3261E.toInt())
+            visibility = View.GONE
+            setPadding(theme.dp(4), theme.dp(2), theme.dp(4), 0)
+        }
+        namePanel.addView(nameError, LinearLayout.LayoutParams(-1, -2))
+        area.addView(namePanel, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = theme.dp(4)
+        })
+
+        return area
     }
+
+    /** 菜单项：48dp 高、主文字色；点击由调用方决定。 */
+    private fun addMenuItem(onClick: () -> Unit): TextView = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(theme.textPrimary)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(theme.dp(12), 0, theme.dp(12), 0)
+        isClickable = true
+        setOnClickListener { if (isEnabled) onClick() }
+    }
+
+    /** 48dp 热区的文字按钮（取消 / 确定）。 */
+    private fun textAction(text: String, onClick: () -> Unit): TextView = TextView(context).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(theme.accent)
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun showAddMenu() {
+        addMenuGroup.text = pick("新建一级分类", "New group")
+        addMenuCategory.text = if (currentGroup.isEmpty()) {
+            pick("新建二级分类", "New subcategory")
+        } else {
+            pick("在「$currentGroup」下新建二级分类", "New subcategory under \"$currentGroup\"")
+        }
+        addMenuCategory.isEnabled = currentGroup.isNotEmpty()
+        addMenuCategory.alpha = if (currentGroup.isEmpty()) 0.38f else 1f
+        namePanel.visibility = View.GONE
+        addMenu.visibility = View.VISIBLE
+    }
+
+    /** 收起「+」派生的菜单 / 名称输入，清除错误。 */
+    private fun hideAddUi() {
+        addMenu.visibility = View.GONE
+        namePanel.visibility = View.GONE
+        nameError.visibility = View.GONE
+    }
+
+    private fun startCreate(group: Boolean) {
+        if (!group && currentGroup.isEmpty()) return
+        creatingGroup = group
+        addMenu.visibility = View.GONE
+        nameError.visibility = View.GONE
+        nameInput.setText("")
+        nameInput.hint = if (group) {
+            pick("一级分类名称", "Group name")
+        } else {
+            pick("二级分类名称", "Subcategory name")
+        }
+        namePanel.visibility = View.VISIBLE
+        nameInput.requestFocus()
+    }
+
+    private fun submitCreate() {
+        if (creating) return
+        val name = nameInput.text.toString().trim()
+        if (name.isEmpty()) {
+            showNameError(pick("请输入名称", "Enter a name"))
+            return
+        }
+        if (!creatingGroup && currentGroupId <= 0L) {
+            showNameError(pick("当前一级分类已失效", "Current group is unavailable"))
+            return
+        }
+        creating = true
+        nameConfirm.isEnabled = false
+        val group = creatingGroup
+        val parentId = currentGroupId
+        val path = dbPath
+        val type = detailType
+        Thread {
+            val result = try {
+                if (group) {
+                    QuickEntry.nativeCreateGroup(path, bookId, type, name)
+                } else {
+                    QuickEntry.nativeCreateCategory(path, bookId, parentId, name)
+                }
+            } catch (_: Throwable) {
+                QuickEntry.CAT_ERR_STORAGE
+            }
+            host.post { onCreated(group, name, result) }
+        }.start()
+    }
+
+    /** JNI 返回：正值是新 id；负值按 QuickEntry.CAT_ERR_* 提示，留在面板内不丢输入。 */
+    private fun onCreated(group: Boolean, name: String, result: Long) {
+        creating = false
+        nameConfirm.isEnabled = true
+        if (result <= 0L) {
+            showNameError(categoryErrorText(result))
+            return
+        }
+        hideAddUi()
+        // 清空搜索，避免新项被当前关键字过滤掉。
+        if (query.text.isNotEmpty()) query.setText("")
+        if (group) {
+            if (groups.none { it == name }) groups.add(name)
+            currentGroup = name
+            currentGroupId = result
+            renderGroups()
+            renderRight("")
+        } else {
+            categories.add(CategoryItem(result, name, currentGroup, currentGroupId))
+            selectedId = result
+            renderRight("")
+        }
+    }
+
+    private fun showNameError(message: String) {
+        nameError.text = message
+        nameError.visibility = View.VISIBLE
+    }
+
+    private fun categoryErrorText(code: Long): String = when (code) {
+        QuickEntry.CAT_ERR_NAME -> pick("名称不能为空", "Name cannot be empty")
+        QuickEntry.CAT_ERR_DUPLICATE ->
+            pick("同名分类已存在", "A category with this name already exists")
+        QuickEntry.CAT_ERR_PARENT ->
+            pick("当前一级分类已失效", "Current group is unavailable")
+        else -> pick("创建失败", "Create failed")
+    }
+
+    /** 面板文案跟随系统语言（面板标签来自 Rust，这里只有新增入口需要本地判断）。 */
+    private fun pick(zh: String, en: String): String =
+        if (java.util.Locale.getDefault().language.startsWith("zh")) zh else en
 
     /** 双列高度：屏幕 55%，且整层（标题+搜索+双列）不超出屏幕。 */
     private fun columnHeightFor(screenH: Int): Int {
@@ -233,6 +473,8 @@ internal class CategoryPicker(
                 setOnClickListener {
                     if (currentGroup != g) {
                         currentGroup = g
+                        currentGroupId =
+                            categories.firstOrNull { it.group == g }?.groupId ?: 0L
                         val hadQuery = query.text.isNotEmpty()
                         // 从搜索态点组：清空搜索（watcher 会恢复右侧当前组），再刷新左列高亮
                         if (hadQuery) query.setText("")
@@ -278,10 +520,10 @@ internal class CategoryPicker(
         rightList.removeAllViews()
         val needle = rawQuery.trim().lowercase()
         if (needle.isEmpty()) {
-            val inGroup = items.filter { it.group == currentGroup }
+            val inGroup = categories.filter { it.group == currentGroup }
             rightList.addView(countHeader(inGroup.size))
-            // 全部分类为空：整块空态（不放假「+」）。
-            if (items.isEmpty()) {
+            // 全部分类为空：整块空态（新建走搜索行右侧「+」）。
+            if (categories.isEmpty()) {
                 rightList.addView(emptyState(context.getString(R.string.auto_panel_empty_type), null))
                 return
             }
@@ -295,7 +537,7 @@ internal class CategoryPicker(
             return
         }
         // 搜索：跨全部大类，显示「大类 / 小类」。
-        val shown = items.filter {
+        val shown = categories.filter {
             it.name.lowercase().contains(needle) || it.group.lowercase().contains(needle)
         }
         if (shown.isEmpty()) {

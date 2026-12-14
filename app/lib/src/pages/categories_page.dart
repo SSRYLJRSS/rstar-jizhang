@@ -5,18 +5,20 @@
 //
 // 保留的原功能（bridge 调用与业务口径一律不变）：
 // - 树一次取全 `list_category_tree(book_id, storage_type)`（5 档与本页 PillTabs 下标一致）；
-// - 一级组：`insert_group` / `rename_group` / `move_group`（整段重编号在 Rust 侧）/
+// - 一级组：`insert_group` / `rename_group` / `reorder_groups` /
 //   `soft_delete_group`（repo 级联软删其下二级分类）；
-// - 二级分类：`insert_category` / `rename_category` / `move_category` / `soft_delete_category`；
+// - 二级分类：`insert_category` / `rename_category` / `reorder_categories` /
+//   `soft_delete_category`；
 // - 所有删除走软删（回收站可恢复），删除前弹确认并明确「历史明细保留、分类不再可选」。
 //
 // 新视觉（C）：
 // - 顶部搜索框（左放大镜、有字清除）+ 右侧「+」菜单（新建一级 / 二级）；
-// - 主体双列：左列一级组（120dp，选中浅底 + 主色竖条，拖动排序、长按改名），
-//   右列 44dp 数量组头 + 当前组二级分类（48dp 行 + 发丝线 + 行尾 ⋮，
-//   拖动排序、点按编辑），空组居中提示并可直接新建；
-// - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单；
-// - 不再默认全展开成长列表（双列结构天然如此）；上移/下移仍保留在 ⋮ 菜单。
+// - 主体双列：左列一级组（120dp，选中浅底 + 主色竖条；普通滑动滚动，
+//   长按约 300ms 拖动排序，双击改名），右列 44dp 数量组头 + 当前组二级分类
+//   （48dp 行 + 发丝线 + 行尾 ⋮；单击无动作，长按约 300ms 拖动排序，
+//   ⋮ 只留「属性 / 删除」），空组居中提示并可直接新建；
+// - 拖动排序按新顺序整批落库（一次调用、一个事务），失败回滚并提示；
+// - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单。
 //
 // 已知历史：早期 bridge 未暴露 `categories.icon/color`，样式暂存在 configs；
 // 现由 `list_category_styles` / `set_category_style` 真实落库，并在首次进入时
@@ -24,6 +26,7 @@
 // `category_style.dart` 的同一套解析。
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../category_style.dart';
@@ -31,6 +34,7 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/delayed_drag_start_listener.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
@@ -47,16 +51,25 @@ const String categoryStyleKey = 'category_styles';
 /// 5 档账单类型下标（与 `rstar_core::detail_type` 常量一致）。
 const List<int> _typeIndexes = <int>[0, 1, 2, 3, 4];
 
+/// 分类页数据加载器（测试注入合成树；null = 走 bridge）。
+typedef CategoriesPageLoader =
+    Future<({AppInfo info, List<CategoryGroupTreeDto> tree})> Function(
+      int detailType,
+    );
+
 /// 分类管理页。
 class CategoriesPage extends StatefulWidget {
   /// 创建分类管理页。
   ///
   /// [initialDetailType] 由记账页传入（0 支出 / 1 收入 / 2 转账 / 3 借贷 / 4 系统）；
   /// 只影响这一次进入的落点，不改变默认 tab。
-  const CategoriesPage({super.key, this.initialDetailType});
+  const CategoriesPage({super.key, this.initialDetailType, this.load});
 
   /// 进入时定位的账单类型（null = 支出）。
   final int? initialDetailType;
+
+  /// 数据加载器（null = 走 bridge；测试注入合成树，不触碰真实库）。
+  final CategoriesPageLoader? load;
 
   @override
   State<CategoriesPage> createState() => _CategoriesPageState();
@@ -111,14 +124,24 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 拉当前分档的分类树 + 样式（进入页面 / 切档 / 增删改排序后）。
   Future<void> _reload() async {
     try {
-      final info = await ensureDb();
-      final tree = await listCategoryTree(
-        bookId: info.bookId,
-        storageType: _detailType,
-      );
-      final styles = await listCategoryStyles(bookId: info.bookId);
-      var mapped = parseCategoryStyles(styles);
-      mapped = await _migrateLegacyStyles(info.bookId, mapped);
+      final AppInfo info;
+      final List<CategoryGroupTreeDto> tree;
+      var mapped = _styles;
+      final injected = widget.load;
+      if (injected != null) {
+        final data = await injected(_detailType);
+        info = data.info;
+        tree = data.tree;
+      } else {
+        info = await ensureDb();
+        tree = await listCategoryTree(
+          bookId: info.bookId,
+          storageType: _detailType,
+        );
+        final styles = await listCategoryStyles(bookId: info.bookId);
+        mapped = parseCategoryStyles(styles);
+        mapped = await _migrateLegacyStyles(info.bookId, mapped);
+      }
       if (!mounted) return;
       setState(() {
         _info = info;
@@ -223,10 +246,6 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 分类颜色（有落库样式用样式颜色，否则按 id 轮转令牌调色板）。
   Color _colorOf(CategoryDto c) =>
       _styles[c.id.toInt()]?.color ?? Tokens.categoryColor(c.id.toInt());
-
-  /// 组内二级分类排序下标（用于判断上移/下移是否可用）。
-  int _categoryIndex(CategoryGroupTreeDto g, CategoryDto c) =>
-      g.categories.indexWhere((x) => x.id == c.id);
 
   CategoryGroupTreeDto? get _selectedGroup {
     final id = _selectedGroupId;
@@ -365,7 +384,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
         title: Text(s.categoryManage),
         actions: <Widget>[
           // 右列组头只显示数量（一级组名在左列，避免重复）。
-          // 组的新建走搜索行「+」，改名走长按，排序走拖动；这里只保留删除。
+          // 组的新建走搜索行「+」，改名走左列双击，排序走长按拖动；这里只保留删除。
           PopupMenuButton<String>(
             key: const ValueKey<String>('categories.groupMenu'),
             icon: const Icon(Icons.more_vert),
@@ -587,8 +606,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 左列：一级分类（120dp；选中浅底 + 主色竖条 + 主色 w600）。
   ///
-  /// 交互：拖动 = 排序（落库走现有单步 `moveGroup`）；长按 = 改名；
-  /// 短按 = 选中该组。
+  /// 交互：普通上下滑动 = 滚动；长按约 300ms = 拖动排序（整批 `reorderGroups`）；
+  /// 短按 = 选中该组；双击 = 改名。
   Widget _groupColumn(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     return ReorderableListView.builder(
@@ -600,14 +619,14 @@ class _CategoriesPageState extends State<CategoriesPage> {
       itemBuilder: (BuildContext context, int index) {
         final group = _tree[index];
         final selected = group.id == (_selectedGroup ?? _tree.first).id;
-        return ReorderableDragStartListener(
+        return DelayedReorderableDragStartListener(
           key: ValueKey<String>('categories.group-${group.id}'),
           index: index,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
               onTap: () => setState(() => _selectedGroupId = group.id.toInt()),
-              onLongPress: () => _openGroupForm(edit: group),
+              onDoubleTap: () => _openGroupForm(edit: group),
               child: Container(
                 constraints: const BoxConstraints(
                   minHeight: Tokens.touchTarget,
@@ -657,8 +676,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 右列：组头 + 分类行（48dp）+ 发丝线；空组显示新建入口。
   ///
-  /// 交互与左列一致：拖动 = 组内排序（单步 `moveCategory` 落库），长按 = 改名，
-  /// 短按 = 打开编辑表单；行尾 ⋮ 保留删除与上移/下移备选。
+  /// 交互：单击无动作；长按约 300ms = 组内拖动排序（整批 `reorderCategories`）；
+  /// 行尾 ⋮ 只留「属性 / 删除」，删除前二次确认。
   Widget _itemPane(CategoryGroupTreeDto group, RstarStrings s) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -679,7 +698,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                         _reorderCategories(group, oldIndex, newIndex),
                     itemBuilder: (BuildContext context, int index) {
                       final c = group.categories[index];
-                      return ReorderableDragStartListener(
+                      return DelayedReorderableDragStartListener(
                         key: ValueKey<String>('categories.item-${c.id}'),
                         index: index,
                         child: Column(
@@ -735,10 +754,13 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  /// 拖动一级分组：先乐观更新本地顺序，再按方向逐级调用单步 `moveGroup`。
+  /// 拖动一级分组：先乐观更新本地顺序，再按新顺序整批调用 `reorderGroups`。
+  ///
+  /// 一次调用、一个事务；失败时恢复拖动前的树并提示可读错误。
   Future<void> _reorderGroups(int oldIndex, int newIndex) async {
     // onReorderItem 已经按「移除后」修正过 newIndex，不再手动减一。
     if (newIndex == oldIndex) return;
+    final before = _tree;
     final list = List<CategoryGroupTreeDto>.of(_tree);
     final moved = list.removeAt(oldIndex);
     list.insert(newIndex, moved);
@@ -747,21 +769,20 @@ class _CategoriesPageState extends State<CategoriesPage> {
       // 选中态按 id 保存，不随位置变化。
       _selectedGroupId ??= moved.id.toInt();
     });
-    final up = newIndex < oldIndex;
-    final steps = (newIndex - oldIndex).abs();
     try {
-      for (var i = 0; i < steps; i++) {
-        await moveGroup(id: moved.id, up: up);
-      }
-      await _reload();
+      await reorderGroups(
+        groupIds: Int64List.fromList(<int>[for (final g in list) g.id.toInt()]),
+      );
     } catch (e) {
       if (!mounted) return;
+      setState(() => _tree = before);
       _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
-      await _reload();
     }
   }
 
-  /// 拖动二级分类：只在本组内重排，落库同样逐级调用单步 `moveCategory`。
+  /// 拖动二级分类：只在本组内重排，按新顺序整批调用 `reorderCategories`。
+  ///
+  /// 一次调用、一个事务；失败时恢复拖动前的树并提示可读错误。
   Future<void> _reorderCategories(
     CategoryGroupTreeDto group,
     int oldIndex,
@@ -771,6 +792,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
     if (newIndex == oldIndex) return;
     final groupIndex = _tree.indexWhere((g) => g.id == group.id);
     if (groupIndex < 0) return;
+    final before = _tree;
     final cats = List<CategoryDto>.of(group.categories);
     final moved = cats.removeAt(oldIndex);
     cats.insert(newIndex, moved);
@@ -782,17 +804,16 @@ class _CategoriesPageState extends State<CategoriesPage> {
       categories: cats,
     );
     setState(() => _tree = tree);
-    final up = newIndex < oldIndex;
-    final steps = (newIndex - oldIndex).abs();
     try {
-      for (var i = 0; i < steps; i++) {
-        await moveCategory(id: moved.id, up: up);
-      }
-      await _reload();
+      await reorderCategories(
+        categoryIds: Int64List.fromList(<int>[
+          for (final c in cats) c.id.toInt(),
+        ]),
+      );
     } catch (e) {
       if (!mounted) return;
+      setState(() => _tree = before);
       _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
-      await _reload();
     }
   }
 
@@ -825,65 +846,50 @@ class _CategoriesPageState extends State<CategoriesPage> {
   }
 
   /// 二级分类行：40dp 圆标 + 名称 + 行尾 ⋮（48dp 热区）。
+  ///
+  /// 行本身不绑定点击 / 长按：单击无动作，长按交给外层拖动监听。
   Widget _categoryRow(CategoryGroupTreeDto g, CategoryDto c, RstarStrings s) {
     final theme = Theme.of(context);
-    final index = _categoryIndex(g, c);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
       child: Material(
         type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => _openCategoryForm(g, edit: c),
-          // 长按改名；拖动由外层 ReorderableDragStartListener 接管。
-          onLongPress: () => _openCategoryForm(g, edit: c),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s4, 0),
-            child: Row(
-              children: <Widget>[
-                CategoryAvatar(icon: _iconOf(c), color: _colorOf(c)),
-                const SizedBox(width: Tokens.s12),
-                Expanded(
-                  child: Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s4, 0),
+          child: Row(
+            children: <Widget>[
+              CategoryAvatar(icon: _iconOf(c), color: _colorOf(c)),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Text(
+                  c.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+              PopupMenuButton<String>(
+                key: ValueKey<String>('categories.itemMenu-${c.id}'),
+                icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
+                tooltip: s.properties,
+                onSelected: (value) => switch (value) {
+                  'properties' => _openCategoryForm(g, edit: c),
+                  'delete' => _confirmThen(
+                    title: s.delete,
+                    message: s.msgDeleteCategoryWarn,
+                    action: () => softDeleteCategory(id: c.id),
                   ),
-                ),
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
-                  tooltip: s.edit,
-                  onSelected: (value) => switch (value) {
-                    'rename' => _openCategoryForm(g, edit: c),
-                    'up' => _run(() => moveCategory(id: c.id, up: true)),
-                    'down' => _run(() => moveCategory(id: c.id, up: false)),
-                    'delete' => _confirmThen(
-                      title: s.delete,
-                      message: s.msgDeleteCategoryWarn,
-                      action: () => softDeleteCategory(id: c.id),
-                    ),
-                    _ => null,
-                  },
-                  itemBuilder: (_) => <PopupMenuEntry<String>>[
-                    PopupMenuItem<String>(
-                      value: 'rename',
-                      child: Text(s.rename),
-                    ),
-                    if (index > 0)
-                      PopupMenuItem<String>(value: 'up', child: Text(s.moveUp)),
-                    if (index >= 0 && index < g.categories.length - 1)
-                      PopupMenuItem<String>(
-                        value: 'down',
-                        child: Text(s.moveDown),
-                      ),
-                    PopupMenuItem<String>(
-                      value: 'delete',
-                      child: Text(s.delete),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  _ => null,
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(
+                    value: 'properties',
+                    child: Text(s.properties),
+                  ),
+                  PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
+                ],
+              ),
+            ],
           ),
         ),
       ),

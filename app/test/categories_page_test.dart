@@ -1,0 +1,219 @@
+// 分类管理页回归：左列双击改名 / 长按拖动，右列单击无动作 / 长按拖动，
+// ⋮ 菜单只留「属性 / 删除」，拖动按整批 reorderGroups / reorderCategories 落库。
+//
+// 全部使用合成树与 RustLib 桩，不打开数据库、不调用真实 bridge。
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/pages/categories_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/rust/frb_generated.dart';
+
+class _FakeApi implements RustLibApi {
+  _FakeApi({
+    required this.tree,
+    this.onReorderGroups,
+    this.onReorderCategories,
+    this.onDeleteCategory,
+  });
+
+  final List<CategoryGroupTreeDto> tree;
+  final void Function(List<int>)? onReorderGroups;
+  final void Function(List<int>)? onReorderCategories;
+  final void Function(int)? onDeleteCategory;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    switch (invocation.memberName) {
+      case #crateApiListCategoryTree:
+        return Future<List<CategoryGroupTreeDto>>.value(tree);
+      case #crateApiListCategoryStyles:
+        return Future<List<CategoryStyleDto>>.value(<CategoryStyleDto>[]);
+      case #crateApiGetConfig:
+        return Future<String>.value('');
+      case #crateApiSetConfig:
+        return Future<void>.value();
+      case #crateApiReorderGroups:
+        final ids = invocation.namedArguments[#groupIds]! as Int64List;
+        onReorderGroups?.call(ids.map((e) => e.toInt()).toList());
+        return Future<void>.value();
+      case #crateApiReorderCategories:
+        final ids = invocation.namedArguments[#categoryIds]! as Int64List;
+        onReorderCategories?.call(ids.map((e) => e.toInt()).toList());
+        return Future<void>.value();
+      case #crateApiSoftDeleteCategory:
+        final id = invocation.namedArguments[#id]! as int;
+        onDeleteCategory?.call(id.toInt());
+        return Future<void>.value();
+      default:
+        return Future<void>.value();
+    }
+  }
+}
+
+List<CategoryGroupTreeDto> _tree() => <CategoryGroupTreeDto>[
+  CategoryGroupTreeDto(
+    id: 10,
+    name: 'Food',
+    detailType: 0,
+    categories: <CategoryDto>[
+      CategoryDto(id: 100, groupId: 10, name: 'Lunch'),
+      CategoryDto(id: 101, groupId: 10, name: 'Dinner'),
+    ],
+  ),
+  CategoryGroupTreeDto(
+    id: 11,
+    name: 'Transport',
+    detailType: 0,
+    categories: <CategoryDto>[CategoryDto(id: 200, groupId: 11, name: 'Metro')],
+  ),
+];
+
+void main() {
+  tearDown(RustLib.dispose);
+
+  Future<void> pumpPage(WidgetTester tester, _FakeApi api) async {
+    RustLib.initMock(api: api);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: CategoriesPage(
+          // 直接注入合成树，避免 ensureDb 的真实文件 IO 在 fake async 区挂起。
+          load: (_) async => (
+            info: const AppInfo(
+              bookId: 1,
+              bookName: 'Test book',
+              currencyId: 0,
+              monthStart: 1,
+            ),
+            tree: _tree(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('一级组双击打开改名表单', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+
+    await tester.tap(find.text('Food'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.text('Food'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit group'), findsOneWidget);
+  });
+
+  testWidgets('二级分类单击不打开编辑表单', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+
+    await tester.tap(find.text('Lunch'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit category'), findsNothing);
+  });
+
+  testWidgets('二级分类 ⋮ 菜单只有属性与删除', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.itemMenu-100')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Properties'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+    expect(find.text('Up'), findsNothing);
+    expect(find.text('Down'), findsNothing);
+    expect(find.text('Rename'), findsNothing);
+  });
+
+  testWidgets('删除二级分类先弹确认，确认后才软删', (tester) async {
+    final deleted = <int>[];
+    await pumpPage(
+      tester,
+      _FakeApi(tree: _tree(), onDeleteCategory: deleted.add),
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.itemMenu-100')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    // 弹窗标题与确认按钮都是「Delete」。
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Delete'), findsNWidgets(2));
+    expect(deleted, isEmpty, reason: '弹窗未确认前不得删除');
+
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(deleted, <int>[100]);
+  });
+
+  testWidgets('二级分类长按拖动只调用一次 reorderCategories', (tester) async {
+    final orderCalls = <List<int>>[];
+    await pumpPage(
+      tester,
+      _FakeApi(tree: _tree(), onReorderCategories: orderCalls.add),
+    );
+
+    final item = find.byKey(const ValueKey<String>('categories.item-100'));
+    final gesture = await tester.startGesture(tester.getCenter(item));
+    await tester.pump(const Duration(milliseconds: 400));
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(orderCalls, hasLength(1));
+    expect(orderCalls.single, <int>[101, 100]);
+  });
+
+  testWidgets('一级组长按拖动只调用一次 reorderGroups', (tester) async {
+    final orderCalls = <List<int>>[];
+    await pumpPage(
+      tester,
+      _FakeApi(tree: _tree(), onReorderGroups: orderCalls.add),
+    );
+
+    final group = find.byKey(const ValueKey<String>('categories.group-10'));
+    final gesture = await tester.startGesture(tester.getCenter(group));
+    await tester.pump(const Duration(milliseconds: 400));
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(orderCalls, hasLength(1));
+    expect(orderCalls.single, <int>[11, 10]);
+  });
+
+  testWidgets('左列与右列都用 300ms 延迟拖动监听', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+
+    final listeners = tester
+        .widgetList<DelayedReorderableDragStartListener>(
+          find.byType(DelayedReorderableDragStartListener),
+        )
+        .toList();
+    expect(listeners, hasLength(4)); // 两个一级组 + 当前组两个二级分类
+    for (final listener in listeners) {
+      expect(listener.delay, const Duration(milliseconds: 300));
+    }
+  });
+}
