@@ -3,6 +3,7 @@ package com.cxincx.rstar
 import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Typeface
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -46,21 +47,10 @@ class AutoPanel private constructor(
 
     private lateinit var root: FrameLayout
     private lateinit var panel: LinearLayout
-    private lateinit var amountInput: TextView
+    private lateinit var amountInput: EditText
     private lateinit var remarkInput: EditText
     private lateinit var scroll: ScrollView
     private lateinit var body: LinearLayout
-
-    /** 中部内容槽：键盘与滚动内容互斥占用，底部动作区始终在槽外。 */
-    private lateinit var contentSlot: FrameLayout
-    private lateinit var tabBar: LinearLayout
-
-    /** 自绘金额键盘（null / 未展开 = 显示内容）。 */
-    private var keypad: AmountKeyPadView? = null
-    private var keypadOpen = false
-
-    /** 展开键盘前的中部槽高度：收起后原样恢复，面板总高不跳。 */
-    private var slotHeightBeforeKeypad = 0
 
     private lateinit var categorySection: LinearLayout
     private lateinit var categoryHeader: TextView
@@ -208,25 +198,22 @@ class AutoPanel private constructor(
         panel.addView(header)
     }
 
-    /**
-     * 金额：只读大字（32sp 粗体右对齐）。点一下展开自绘键盘，再点一下收起；
-     * 不再唤起系统 IME（键盘与输入法互斥）。
-     */
+    /** 金额：浅色输入表面 + 32sp，文字与边框之间留白；点它弹系统数字键盘。 */
     private fun buildAmount() {
         val surface = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             background = theme.rounded(theme.fill, 16)
             setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10))
         }
-        amountInput = TextView(service).apply {
+        amountInput = EditText(service).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             isSingleLine = true
-            isClickable = true
-            isFocusable = false
             // 金额为 0（快速面板、或金额没解析出来的草稿）时不预填，只给占位提示：
             // 用户点进来直接输数字，不用先删掉「0.00」。非零草稿金额仍照常预填。
             val cents = data.optLong("amountCents", 0)
             if (cents != 0L) {
                 setText(yuanText(cents))
+                setSelection(text.length)
             } else {
                 hint = yuanText(0)
                 setHintTextColor(theme.textTertiary)
@@ -237,7 +224,6 @@ class AutoPanel private constructor(
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             background = null
             setPadding(0, theme.dp(2), 0, theme.dp(2))
-            setOnClickListener { toggleKeypad() }
         }
         surface.addView(amountInput, LinearLayout.LayoutParams(0, -2, 1f))
         panel.addView(
@@ -253,7 +239,6 @@ class AutoPanel private constructor(
             background = theme.rounded(theme.fill, 12)
             setPadding(theme.dp(3), theme.dp(3), theme.dp(3), theme.dp(3))
         }
-        tabBar = bar
         listOf(
             labels.optString("expense") to 0,
             labels.optString("income") to 1,
@@ -365,8 +350,6 @@ class AutoPanel private constructor(
             background = theme.rounded(theme.fill, 12)
             setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9))
             maxLines = 3
-            // 自绘键盘与系统 IME 互斥：备注聚焦前先收起键盘。
-            setOnFocusChangeListener { _, hasFocus -> if (hasFocus) closeKeypad() }
         }
         if (!quick) {
             body.addView(
@@ -379,16 +362,10 @@ class AutoPanel private constructor(
             )
         }
 
-        // 中部内容槽：滚动内容与自绘键盘互斥占用，高度不超过 55% 屏幕；
-        // 布局后按实际内容收缩（applyScrollHeight）。底部动作区在槽外，永不被键盘遮挡。
-        contentSlot = FrameLayout(service).apply {
-            addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        }
+        // 中间内容独立滚动，高度不超过 55% 屏幕；布局后按实际内容收缩（applyScrollHeight）。
         panel.addView(
-            contentSlot,
-            LinearLayout.LayoutParams(-1, maxScrollHeight()).apply {
-                topMargin = theme.dp(2)
-            },
+            scroll,
+            LinearLayout.LayoutParams(-1, maxScrollHeight()).apply { topMargin = theme.dp(2) },
         )
     }
 
@@ -433,8 +410,6 @@ class AutoPanel private constructor(
     // ---- 状态 ----
 
     private fun selectKind(k: Int) {
-        // 切档时收起自绘键盘，避免键盘目标与当前档位不一致。
-        closeKeypad()
         kind = k
         tabViews.forEachIndexed { i, v ->
             val selected = i == k
@@ -644,8 +619,6 @@ class AutoPanel private constructor(
     /** 打开左组右项、可跨类搜索的完整选择器；不新开窗口，主面板输入保持原样。 */
     private fun openPicker() {
         if (picker != null || saving) return
-        // 打开分类选择器前收起金额键盘，两层不叠加。
-        closeKeypad()
         val all = cats(kind)
         val view = CategoryPicker(
             service,
@@ -797,8 +770,6 @@ class AutoPanel private constructor(
 
     private fun setSaving(on: Boolean) {
         saving = on
-        // 保存中收起键盘（同时阻止继续输入）。
-        if (on) closeKeypad()
         for (b in actionButtons) {
             b.isEnabled = !on
             b.alpha = if (on) 0.55f else 1f
@@ -818,104 +789,20 @@ class AutoPanel private constructor(
      * 少量内容时按实际高度收缩，避免大片空白。旋转后由 [RootLayout.onSizeChanged] 重算。
      */
     private fun applyScrollHeight() {
-        if (!this::contentSlot.isInitialized || keypadOpen) return
+        if (!this::scroll.isInitialized) return
         val screenH = if (root.isLaidOut && root.height > 0) root.height
         else service.resources.displayMetrics.heightPixels
-        val chrome = if (panel.height > 0 && contentSlot.height > 0)
-            panel.height - contentSlot.height
+        val chrome = if (panel.height > 0 && scroll.height > 0) panel.height - scroll.height
         else theme.dp(200)
         val maxByChrome = (screenH - chrome - theme.dp(4)).coerceAtLeast(theme.dp(96))
         val maxH = minOf((screenH * 0.55f).toInt(), maxByChrome)
         val contentH = body.measuredHeight
         val target = if (contentH in 1 until maxH) contentH else maxH
-        val lp = contentSlot.layoutParams ?: return
+        val lp = scroll.layoutParams ?: return
         if (lp.height != target) {
             lp.height = target
-            contentSlot.layoutParams = lp
+            scroll.layoutParams = lp
         }
-    }
-
-    // ---- 自绘金额键盘 ----
-
-    /** 点金额：展开 / 收起自绘键盘（保存中忽略）。 */
-    private fun toggleKeypad() {
-        if (saving) return
-        if (keypadOpen) closeKeypad() else openKeypad()
-    }
-
-    private fun openKeypad() {
-        if (keypadOpen || saving) return
-        // 金额只读：弹键盘前先让备注等系统输入法收起，两者不叠加。
-        hideIme()
-        val screenH = if (root.isLaidOut && root.height > 0) root.height
-        else service.resources.displayMetrics.heightPixels
-        slotHeightBeforeKeypad = if (contentSlot.height > 0) contentSlot.height
-        else maxScrollHeight()
-        // 超小屏：键盘覆盖金额以下区域（先让开页签），底部动作区仍固定可见。
-        if (screenH < theme.dp(520)) tabBar.visibility = View.GONE
-        val keyDp = when {
-            slotHeightBeforeKeypad >= theme.dp(236) -> 56
-            slotHeightBeforeKeypad >= theme.dp(212) -> 48
-            else -> 44
-        }
-        val pad = AmountKeyPadView(
-            service,
-            theme,
-            keyDp,
-            onDigit = { appendDigit(it) },
-            onDot = { appendDot() },
-            onBackspace = { backspace() },
-            onCollapse = { closeKeypad() },
-        )
-        // 内容区比键盘矮时按键盘自然高度撑开，避免按键被裁。
-        if (pad.totalHeight > slotHeightBeforeKeypad) {
-            val lp = contentSlot.layoutParams
-            lp.height = pad.totalHeight
-            contentSlot.layoutParams = lp
-        }
-        scroll.visibility = View.GONE
-        contentSlot.removeAllViews()
-        contentSlot.addView(
-            pad,
-            FrameLayout.LayoutParams(-1, pad.totalHeight, Gravity.TOP),
-        )
-        keypad = pad
-        keypadOpen = true
-    }
-
-    private fun closeKeypad() {
-        if (!keypadOpen) return
-        keypadOpen = false
-        keypad = null
-        contentSlot.removeAllViews()
-        contentSlot.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        scroll.visibility = View.VISIBLE
-        if (this::tabBar.isInitialized) tabBar.visibility = View.VISIBLE
-        // 恢复展开前的高度：内容回来，面板总高与展开前一致。
-        if (slotHeightBeforeKeypad > 0) {
-            val lp = contentSlot.layoutParams
-            if (lp.height != slotHeightBeforeKeypad) {
-                lp.height = slotHeightBeforeKeypad
-                contentSlot.layoutParams = lp
-            }
-        }
-    }
-
-    private fun appendDigit(d: Int) {
-        val cur = amountInput.text.toString()
-        if (cur.length >= 12) return
-        amountInput.text = if (cur == "0") d.toString() else cur + d
-    }
-
-    private fun appendDot() {
-        val cur = amountInput.text.toString()
-        if (cur.contains('.')) return
-        amountInput.text = if (cur.isEmpty()) "0." else "$cur."
-    }
-
-    private fun backspace() {
-        val cur = amountInput.text.toString()
-        if (cur.isNotEmpty()) amountInput.text = cur.substring(0, cur.length - 1)
     }
 
     // ---- 小工具 ----
@@ -936,8 +823,7 @@ class AutoPanel private constructor(
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
                     when {
-                        keypadOpen -> closeKeypad() // 先收自绘键盘
-                        hideIme() -> Unit // 再收系统输入法，保留面板与输入
+                        hideIme() -> Unit // 先收起输入法，保留面板与输入
                         picker != null -> closePicker()
                         saving -> Unit // 保存中忽略，等结果返回
                         else -> dismiss() // 遮罩/返回关闭：不删草稿
