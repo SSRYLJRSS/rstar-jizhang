@@ -18,7 +18,6 @@ import 'package:material_ui/material_ui.dart'
         WidgetsBinding,
         WidgetsBindingObserver;
 
-import '../cloud/recovery_coordinator.dart';
 import '../l10n.dart';
 import '../platform/channel.dart';
 import 'update_checker.dart';
@@ -205,7 +204,6 @@ class UpdateFlow with WidgetsBindingObserver {
     if (version.isEmpty || version == state.skippedVersion) return;
     // 最近一次是失败尝试时先不展示旧缓存，等下一次成功检查刷新。
     if (state.lastAttemptMs > state.lastCheckMs) return;
-    if (RecoveryCoordinator.instance.inProgress) return;
     pendingPrompt.value = UpdateAvailable(
       version: version,
       tag: state.knownAvailableTag.isEmpty
