@@ -5,10 +5,19 @@
 // path_provider 方法通道指向临时根：不联网、不碰生产默认路径。
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
+import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
+import 'package:rstar_flutter/src/cloud/photo_sync.dart';
+import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/cloud_page.dart';
+import 'package:rstar_flutter/src/pages/widgets/upload_settings_card.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
@@ -18,6 +27,83 @@ const MethodChannel _pathProviderChannel = MethodChannel(
 
 const String _snapshotName = 'rstar-20260101-000000.db';
 const String _bundleName = 'rstar-20260101-000000.rstar';
+
+Widget _app(Widget home) => MaterialApp(
+  locale: const Locale('zh'),
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  home: home,
+);
+
+CloudSnapshot _cloudSnap({
+  bool includeBundle = false,
+  bool hasPassword = true,
+}) => CloudSnapshot(
+  // 上传设置卡只在已连接时渲染；这里只测配置写入，云端列表留空。
+  connected: true,
+  files: const <AlipanFile>[],
+  auto: false,
+  keep: 5,
+  localFiles: const <BackupFileDto>[],
+  localLastMs: 0,
+  includeBundle: includeBundle,
+  hasPassword: hasPassword,
+);
+
+/// 云盘页需要的同步控制器；本测试不涉及照片同步。
+class _FakeSync implements PhotoSyncController {
+  final ValueNotifier<PhotoSyncStatus> _status = ValueNotifier<PhotoSyncStatus>(
+    const PhotoSyncStatus(),
+  );
+
+  @override
+  ValueListenable<PhotoSyncStatus> get status => _status;
+
+  @override
+  Future<PhotoSyncStatus> refresh() async => _status.value;
+
+  @override
+  Future<void> setEnabled(bool enabled) async {}
+
+  @override
+  Future<void> markExplained() async {}
+
+  @override
+  Future<PhotoSyncResult?> syncNow({
+    PhotoDeleteConfirm? confirmDeletes,
+  }) async => PhotoSyncResult();
+
+  @override
+  void onBookkeepingSaved() {}
+
+  @override
+  Future<void> onStartup() async {}
+
+  @override
+  Future<void> onAppResume() async {}
+}
+
+/// 云盘页需要的恢复控制器；本测试不涉及恢复。
+class _FakeRestore implements PhotoRestoreController {
+  @override
+  Future<List<CloudRestoreCandidate>> listCandidates() async =>
+      const <CloudRestoreCandidate>[];
+
+  @override
+  Future<LedgerRestorePreview> prepare(
+    CloudFile ledger, {
+    PhotoRestoreProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<LedgerRestoreResult> commit(
+    LedgerRestorePreview preview, {
+    required bool allowMissing,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> cancel(LedgerRestorePreview preview) async {}
+}
 
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
@@ -180,5 +266,130 @@ void main() {
     expect(outcome.snapshotName, _snapshotName);
     expect(outcome.bundleName, isNull);
     expect(transport.created, <String>[_snapshotName]);
+    expect(transport.created.where((name) => name.endsWith('.rstar')), isEmpty);
+  });
+
+  test('键未写入：默认关闭，只传 .db 快照，不出现 .rstar', () async {
+    await File('${backupDir.path}/$_bundleName').writeAsBytes(<int>[9]);
+    // 不写 kCloudIncludeBundleKey：未写入必须按「关」处理。
+    expect(configs.containsKey(kCloudIncludeBundleKey), isFalse);
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.snapshotName, _snapshotName);
+    expect(outcome.bundleName, isNull);
+    expect(transport.created, <String>[_snapshotName]);
+    expect(transport.created.where((name) => name.endsWith('.rstar')), isEmpty);
+  });
+
+  testWidgets('云盘页切换开关：写入配置 1，再切回 0', (tester) async {
+    // 卡片在列表下段，默认视口未构建；放大视口让整页布局出来。
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => _cloudSnap(),
+          photoSync: _FakeSync(),
+          photoRestore: _FakeRestore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final toggle = find.byKey(const Key('cloud-include-bundle'));
+    expect(toggle, findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(configs[kCloudIncludeBundleKey], '1');
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(configs[kCloudIncludeBundleKey], '0');
+  });
+
+  group('上传设置卡「包含加密备份包」', () {
+    UploadSettingsCard card({
+      required bool hasPassword,
+      required bool includeBundle,
+      required bool enabled,
+      int latestBundleMs = 0,
+      ValueChanged<bool>? onInclude,
+    }) => UploadSettingsCard(
+      auto: false,
+      uploadMode: kAlipanUploadInstant,
+      keep: 5,
+      includeBundle: includeBundle,
+      hasPassword: hasPassword,
+      latestBundleMs: latestBundleMs,
+      enabled: enabled,
+      onAutoChanged: (_) {},
+      onPickUploadMode: () {},
+      onPickKeep: () {},
+      onIncludeBundleChanged: onInclude ?? (_) {},
+    );
+
+    Widget host(UploadSettingsCard card) =>
+        _app(Scaffold(body: SingleChildScrollView(child: card)));
+
+    testWidgets('无密码：明示没有加密包可上传，开关为关', (tester) async {
+      // ADR-0070 要求无密码时「跳过并在 UI 明示」；可操作性由 enabled 决定
+      // （见下一条），与是否有密码无直接关联。
+      final s = RstarStrings.fromTag('zh');
+      await tester.pumpWidget(
+        host(card(hasPassword: false, includeBundle: false, enabled: true)),
+      );
+
+      expect(find.text(s.cloudIncludeBundleSkip), findsOneWidget);
+      final sw = tester.widget<Switch>(
+        find.byKey(const Key('cloud-include-bundle')),
+      );
+      expect(sw.value, isFalse);
+    });
+
+    testWidgets('有密码：开关可操作，展示最新加密包时间', (tester) async {
+      final s = RstarStrings.fromTag('zh');
+      var toggled = true;
+      await tester.pumpWidget(
+        host(
+          card(
+            hasPassword: true,
+            includeBundle: true,
+            enabled: true,
+            latestBundleMs: 1764000000000,
+            onInclude: (value) => toggled = value,
+          ),
+        ),
+      );
+
+      expect(find.text(s.cloudIncludeBundleSkip), findsNothing);
+      expect(find.textContaining(s.cloudLatestBundleAt('')), findsOneWidget);
+      final sw = tester.widget<Switch>(
+        find.byKey(const Key('cloud-include-bundle')),
+      );
+      expect(sw.value, isTrue);
+      expect(sw.onChanged, isNotNull);
+
+      await tester.tap(find.byKey(const Key('cloud-include-bundle')));
+      await tester.pump();
+      expect(toggled, isFalse);
+    });
+
+    testWidgets('enabled=false：开关不可操作', (tester) async {
+      await tester.pumpWidget(
+        host(card(hasPassword: true, includeBundle: false, enabled: false)),
+      );
+
+      final sw = tester.widget<Switch>(
+        find.byKey(const Key('cloud-include-bundle')),
+      );
+      expect(sw.onChanged, isNull);
+    });
   });
 }
