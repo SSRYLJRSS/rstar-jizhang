@@ -31,6 +31,16 @@ final class QuickEntry {
     static final int ERR_STORAGE = 6;
     static final int ERR_PARAM = 7;
 
+    /**
+     * 面板新建分类结果码（ADR-0073）：返回值为正即新分类 id，负值为下列错误码。
+     *
+     * <p>数值是跨语言契约，与 Rust {@code auto_jni::category_result} 逐值一致。
+     */
+    static final long CAT_ERR_NAME = -1;
+    static final long CAT_ERR_DUPLICATE = -2;
+    static final long CAT_ERR_PARENT = -3;
+    static final long CAT_ERR_STORAGE = -4;
+
     private QuickEntry() {}
 
     /**
@@ -47,6 +57,24 @@ final class QuickEntry {
             long accountId,
             long targetAccountId,
             String remark);
+
+    /**
+     * 面板内新建一级分类（ADR-0073）。
+     *
+     * @return 新分类 id（&gt;0），或 {@link #CAT_ERR_NAME}/{@link #CAT_ERR_DUPLICATE}/
+     *         {@link #CAT_ERR_PARENT}/{@link #CAT_ERR_STORAGE}。
+     */
+    static native long nativeCreateGroup(
+            String dbPath, long bookId, int detailType, String name);
+
+    /**
+     * 面板内新建二级分类（ADR-0073）。
+     *
+     * @return 新分类 id（&gt;0），或 {@link #CAT_ERR_NAME}/{@link #CAT_ERR_DUPLICATE}/
+     *         {@link #CAT_ERR_PARENT}/{@link #CAT_ERR_STORAGE}。
+     */
+    static native long nativeCreateCategory(
+            String dbPath, long bookId, long groupId, String name);
 
     /** 通知栏「+」入口：锁屏不弹；服务未连接/面板拒绝只记日志。 */
     static void request(Context ctx) {

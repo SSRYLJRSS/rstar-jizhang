@@ -658,6 +658,101 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
     }
 }
 
+/// 面板新建分类的结果码（负值；正值为新分类 id），与 Java
+/// `QuickEntry.CAT_ERR_*` 逐值一致（跨语言契约，改值前先改 ADR-0073）。
+mod category_result {
+    pub const EMPTY_NAME: i64 = -1;
+    pub const DUPLICATE_NAME: i64 = -2;
+    pub const PARENT: i64 = -3;
+    pub const STORAGE: i64 = -4;
+}
+
+/// 把分类写入错误映射为面板结果码。
+fn category_error_code(e: &rstar_storage::StorageError) -> i64 {
+    match e {
+        rstar_storage::StorageError::NotFound(..) => category_result::PARENT,
+        rstar_storage::StorageError::Invalid(msg) if msg == crate::api::CATEGORY_NAME_EMPTY => {
+            category_result::EMPTY_NAME
+        }
+        rstar_storage::StorageError::Invalid(msg) if msg == crate::api::CATEGORY_NAME_DUPLICATE => {
+            category_result::DUPLICATE_NAME
+        }
+        // 非法账单类型等参数问题按父级无效处理，便于 Java 侧统一提示。
+        rstar_storage::StorageError::Invalid(_) => category_result::PARENT,
+        _ => category_result::STORAGE,
+    }
+}
+
+/// JNI 导出：悬浮面板内新建一级分类（ADR-0073）。
+///
+/// 挂在 `QuickEntry` 而非 `RstarAccessibilityService`（后者行数只减不增）。
+/// `dbPath` 由 Java 侧传入（面板不是 Android 组件拿不到 Context），Rust 侧复用
+/// 主应用的新建路径（同名查重、队尾排序），返回新 id 或负的结果码。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateGroup<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    book_id: jlong,
+    detail_type: jint,
+    name: JString<'local>,
+) -> jlong {
+    let path = jstring_to_string(&mut env, &db_path);
+    if path.is_empty() {
+        log::error!("面板新建一级分类缺少账本路径");
+        return category_result::STORAGE;
+    }
+    let name = jstring_to_string(&mut env, &name);
+    match rstar_storage::open(std::path::Path::new(&path)) {
+        Ok(conn) => match crate::api::insert_group_on(&conn, book_id, i64::from(detail_type), name)
+        {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("面板新建一级分类失败 book={book_id} type={detail_type}: {e}");
+                category_error_code(&e)
+            }
+        },
+        Err(e) => {
+            log::error!("面板新建一级分类打开账本失败: {e}");
+            category_result::STORAGE
+        }
+    }
+}
+
+/// JNI 导出：悬浮面板内新建二级分类（ADR-0073）。
+///
+/// 与 [`Java_com_cxincx_rstar_QuickEntry_nativeCreateGroup`] 同一条路径；返回
+/// 新 id 或负的结果码。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateCategory<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    book_id: jlong,
+    group_id: jlong,
+    name: JString<'local>,
+) -> jlong {
+    let path = jstring_to_string(&mut env, &db_path);
+    if path.is_empty() {
+        log::error!("面板新建二级分类缺少账本路径");
+        return category_result::STORAGE;
+    }
+    let name = jstring_to_string(&mut env, &name);
+    match rstar_storage::open(std::path::Path::new(&path)) {
+        Ok(conn) => match crate::api::insert_category_on(&conn, book_id, group_id, name) {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("面板新建二级分类失败 book={book_id} group={group_id}: {e}");
+                category_error_code(&e)
+            }
+        },
+        Err(e) => {
+            log::error!("面板新建二级分类打开账本失败: {e}");
+            category_result::STORAGE
+        }
+    }
+}
+
 /// JNI 导出：悬浮窗「取消」——删除草稿。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeDiscardDraft<

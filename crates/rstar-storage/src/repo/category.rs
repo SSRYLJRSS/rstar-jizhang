@@ -1,5 +1,7 @@
 //! 分类仓储：一级分类（原 TypeEntity）+ 二级分类（原 ItemTypeEntity）。
 
+use std::collections::HashSet;
+
 use rusqlite::Connection;
 
 use crate::repo::{map_no_row, not_found};
@@ -417,6 +419,222 @@ impl<'a> CategoryRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// 某账本某账单类型下是否已有同名的未删一级分类（名称 `trim()` 后比较）。
+    ///
+    /// `exclude_id` 供改名时排除自身；只查未删行——回收站里的同名分类不会被
+    /// `resolve_category` 命中，不应阻止新建（ADR-0072）。
+    pub fn group_name_exists(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        let name = name.trim();
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name FROM type_groups
+             WHERE book_id = ?1 AND detail_type = ?2 AND deleted = 0",
+        )?;
+        let rows = stmt.query_map([book_id, i64::from(detail_type)], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, existing) = row?;
+            if Some(id) == exclude_id {
+                continue;
+            }
+            if existing.trim() == name {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 某账本某账单类型下是否已有同名的未删二级分类（名称 `trim()` 后比较）。
+    ///
+    /// 可见性以一级组所属账本/类型为准（与 [`Self::resolve_category`] 一致），
+    /// 因此按 `type_groups` 联查，而不是只看 `categories.book_id`（导入数据的
+    /// 分类行可能与组不一致）。`exclude_id` 供改名时排除自身。
+    pub fn category_name_exists(
+        &self,
+        book_id: i64,
+        detail_type: i32,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> Result<bool, StorageError> {
+        let name = name.trim();
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.name FROM categories c
+             JOIN type_groups g ON g.id = c.group_id
+             WHERE g.book_id = ?1 AND g.detail_type = ?2
+               AND c.deleted = 0 AND g.deleted = 0",
+        )?;
+        let rows = stmt.query_map([book_id, i64::from(detail_type)], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, existing) = row?;
+            if Some(id) == exclude_id {
+                continue;
+            }
+            if existing.trim() == name {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 某账本某类型下一级组可用的队尾 `sort`（全体行含回收站，取最大值 + 1）。
+    pub fn next_group_sort(&self, book_id: i64, detail_type: i32) -> Result<i64, StorageError> {
+        let tail = self.conn.query_row(
+            "SELECT COALESCE(MAX(sort), -1) + 1 FROM type_groups
+             WHERE book_id = ?1 AND detail_type = ?2",
+            [book_id, i64::from(detail_type)],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok(tail)
+    }
+
+    /// 某一级组下二级分类可用的队尾排序值（`sort` 与 `common_sort` 同值）。
+    ///
+    /// 取 `sort` 与 `common_sort` 两个最大值中的较大者 + 1：`move_category` 会把
+    /// 两者同步重编号，新建必须同时写到队尾，否则 `common_sort` 默认 0 会让新分类
+    /// 排到被重编号过的组最前面（ADR-0072）。
+    pub fn next_category_sort(&self, group_id: i64) -> Result<i64, StorageError> {
+        let (sort_tail, common_tail) = self.conn.query_row(
+            "SELECT COALESCE(MAX(sort), -1) + 1, COALESCE(MAX(common_sort), -1) + 1
+             FROM categories WHERE group_id = ?1",
+            [group_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        Ok(sort_tail.max(common_tail))
+    }
+
+    /// 重排同一 `book_id + detail_type` 下的一级组（ADR-0072）。
+    ///
+    /// `group_ids` 必须恰好是该范围内**全部未删一级组**的目标顺序：重复、不存在、
+    /// 已软删、跨类型/账本、少传或多传都整批拒绝，不写任何一行。校验全部通过后
+    /// 在同一事务里把 `sort` 重编号 0..N，组外顺序与其他字段不动。
+    pub fn reorder_groups(&self, group_ids: &[i64]) -> Result<(), StorageError> {
+        if group_ids.is_empty() {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(group_ids.len());
+        let mut scope: Option<(i64, i32)> = None;
+        for &id in group_ids {
+            if !seen.insert(id) {
+                return Err(StorageError::Invalid(format!("排序一级分类 id 重复: {id}")));
+            }
+            let group = self.get_group(id)?;
+            if group.deleted {
+                return Err(StorageError::Invalid(format!(
+                    "已删除一级分类不能排序: {id}"
+                )));
+            }
+            let current = (group.book_id, group.detail_type);
+            match scope {
+                Some(expected) if expected != current => {
+                    return Err(StorageError::Invalid(
+                        "排序一级分类不属于同一账本/账单类型".into(),
+                    ));
+                }
+                None => scope = Some(current),
+                _ => {}
+            }
+        }
+        let Some((book_id, detail_type)) = scope else {
+            return Ok(());
+        };
+        let current = self.list_groups(book_id, detail_type)?;
+        if !covers_all(group_ids, current.iter().map(|g| g.id)) {
+            return Err(StorageError::Invalid(
+                "排序一级分类必须覆盖该账本/类型下全部未删一级分类".into(),
+            ));
+        }
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        for (sort, &id) in group_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE type_groups SET sort = ?1 WHERE id = ?2",
+                rusqlite::params![sort as i64, id],
+            )?;
+        }
+        if let Some(t) = tx {
+            t.commit()?;
+        }
+        Ok(())
+    }
+
+    /// 重排同一一级组内的二级分类（ADR-0072）。
+    ///
+    /// `category_ids` 必须恰好是该组下**全部未删二级分类**的目标顺序：重复、
+    /// 不存在、已软删、跨组、少传或多传都整批拒绝，不写任何一行。校验全部通过后
+    /// 在同一事务里把 `sort` 与 `common_sort` 同步重编号 0..N——读取顺序是
+    /// `common_sort, sort, id`，只改一个字段顺序不会生效。金额/明细/使用次数与
+    /// 组外顺序不动。
+    pub fn reorder_categories(&self, category_ids: &[i64]) -> Result<(), StorageError> {
+        if category_ids.is_empty() {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(category_ids.len());
+        let mut group_id: Option<i64> = None;
+        for &id in category_ids {
+            if !seen.insert(id) {
+                return Err(StorageError::Invalid(format!("排序二级分类 id 重复: {id}")));
+            }
+            let category = self.get_category(id)?;
+            if category.deleted {
+                return Err(StorageError::Invalid(format!(
+                    "已删除二级分类不能排序: {id}"
+                )));
+            }
+            match group_id {
+                Some(expected) if expected != category.group_id => {
+                    return Err(StorageError::Invalid(
+                        "排序二级分类不属于同一一级分类".into(),
+                    ));
+                }
+                None => group_id = Some(category.group_id),
+                _ => {}
+            }
+        }
+        let Some(group_id) = group_id else {
+            return Ok(());
+        };
+        let current = self.list_categories_by_group(group_id)?;
+        if !covers_all(category_ids, current.iter().map(|c| c.id)) {
+            return Err(StorageError::Invalid(
+                "排序二级分类必须覆盖该组全部未删二级分类".into(),
+            ));
+        }
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        for (sort, &id) in category_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE categories SET sort = ?1, common_sort = ?1 WHERE id = ?2",
+                rusqlite::params![sort as i64, id],
+            )?;
+        }
+        if let Some(t) = tx {
+            t.commit()?;
+        }
+        Ok(())
+    }
+
     /// 按名称解析二级分类（RP-03/RP-22 共享语义）。
     ///
     /// 归属以一级组为准（`g.book_id + g.detail_type`）：分类管理页与记账页都按
@@ -488,6 +706,12 @@ impl<'a> CategoryRepo<'a> {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// `ids` 是否与 `existing` 恰好是同一集合（重排批次必须覆盖父下全部未删子项）。
+fn covers_all(ids: &[i64], existing: impl Iterator<Item = i64>) -> bool {
+    let existing: HashSet<i64> = existing.collect();
+    ids.len() == existing.len() && ids.iter().all(|id| existing.contains(id))
 }
 
 #[cfg(test)]
@@ -926,5 +1150,164 @@ mod tests {
         conn.execute_batch("DROP TRIGGER r1b_b4a_block_category_delete")
             .unwrap();
         assert!(leaked.is_empty(), "B4a 分类 purge 反例：{leaked:#?}");
+    }
+
+    /// 在指定组内插一条二级分类（合成数据；`sort`/`common_sort` 同值）。
+    fn add_category(conn: &Connection, group_id: i64, name: &str) -> i64 {
+        CategoryRepo::new(conn)
+            .insert_category(&Category {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                detail_type: 0,
+                group_id,
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    /// ADR-0072：组内合法重排后顺序按目标排列，`sort`/`common_sort` 同步重编号，
+    /// 使用次数与组外分类不受影响。
+    #[test]
+    fn reorder_categories_renumbers_within_group() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let (gid, first) = insert_pair(&conn);
+        let second = add_category(&conn, gid, "乙");
+        let third = add_category(&conn, gid, "丙");
+        let (_other_gid, other) = insert_pair(&conn);
+        conn.execute("UPDATE categories SET use_count = 7 WHERE id = ?1", [first])
+            .unwrap();
+
+        repo.reorder_categories(&[third, second, first]).unwrap();
+
+        let order: Vec<i64> = repo
+            .list_categories_by_group(gid)
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(order, vec![third, second, first]);
+        for (pos, id) in [third, second, first].iter().enumerate() {
+            let row = repo.get_category(*id).unwrap();
+            assert_eq!(row.sort, pos as i64);
+            assert_eq!(row.common_sort, pos as i64);
+        }
+        assert_eq!(repo.get_category(first).unwrap().use_count, 7);
+        let untouched = repo.get_category(other).unwrap();
+        assert_eq!((untouched.sort, untouched.common_sort), (0, 0));
+    }
+
+    /// 跨组 id 必须整批拒绝，且两组顺序都保持原样。
+    #[test]
+    fn reorder_categories_rejects_cross_group_without_writing() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let (gid_a, cat_a) = insert_pair(&conn);
+        let (gid_b, cat_b) = insert_pair(&conn);
+
+        let err = repo.reorder_categories(&[cat_a, cat_b]).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("同一一级分类")));
+        assert_eq!(repo.list_categories_by_group(gid_a).unwrap()[0].id, cat_a);
+        assert_eq!(repo.list_categories_by_group(gid_b).unwrap()[0].id, cat_b);
+    }
+
+    /// 含软删 id 的批次整批拒绝（回收站里的分类不能参与排序）。
+    #[test]
+    fn reorder_categories_rejects_soft_deleted_id() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let (gid, alive) = insert_pair(&conn);
+        let deleted = add_category(&conn, gid, "已删");
+        repo.soft_delete_category(deleted).unwrap();
+
+        let err = repo.reorder_categories(&[alive, deleted]).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("已删除二级分类")));
+        assert_eq!(repo.list_categories_by_group(gid).unwrap()[0].id, alive);
+    }
+
+    /// 重复 id 整批拒绝。
+    #[test]
+    fn reorder_categories_rejects_duplicate_ids() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let (_gid, cat) = insert_pair(&conn);
+        let err = repo.reorder_categories(&[cat, cat]).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("id 重复")));
+    }
+
+    /// 少传（不覆盖全组）整批拒绝，避免未传分类与目标顺序交错。
+    #[test]
+    fn reorder_categories_rejects_incomplete_batch() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let (gid, first) = insert_pair(&conn);
+        let _second = add_category(&conn, gid, "乙");
+        let err = repo.reorder_categories(&[first]).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("必须覆盖")));
+    }
+
+    /// ADR-0072：一级组在 `book_id + detail_type` 内整批重排并重编号 0..N。
+    #[test]
+    fn reorder_groups_renumbers_within_book_type() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let mut ids: Vec<i64> = repo
+            .list_groups(crate::seed::DEFAULT_BOOK_ID, 0)
+            .unwrap()
+            .iter()
+            .map(|g| g.id)
+            .collect();
+        assert!(ids.len() > 1);
+        ids.reverse();
+
+        repo.reorder_groups(&ids).unwrap();
+
+        let groups = repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 0).unwrap();
+        assert_eq!(groups.iter().map(|g| g.id).collect::<Vec<_>>(), ids);
+        for (pos, g) in groups.iter().enumerate() {
+            assert_eq!(g.sort, pos as i64);
+        }
+    }
+
+    /// 跨账单类型的一批 id 整批拒绝（一级组只在同一 `book_id + detail_type` 内重排）。
+    #[test]
+    fn reorder_groups_rejects_cross_type() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let expense = repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 0).unwrap()[0].id;
+        let income = repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 1).unwrap()[0].id;
+        let err = repo.reorder_groups(&[expense, income]).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("同一账本/账单类型")));
+    }
+
+    /// 软删一级组或重复 id 的批次拒绝（含组时其余组顺序不变）。
+    #[test]
+    fn reorder_groups_rejects_soft_deleted_and_duplicate() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let mut ids: Vec<i64> = repo
+            .list_groups(crate::seed::DEFAULT_BOOK_ID, 0)
+            .unwrap()
+            .iter()
+            .map(|g| g.id)
+            .collect();
+        let before: Vec<i64> = ids.clone();
+        let deleted = ids[0];
+        repo.soft_delete_group(deleted).unwrap();
+        let err = repo.reorder_groups(&ids).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("已删除一级分类")));
+        assert_eq!(
+            repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 0)
+                .unwrap()
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>(),
+            before[1..].to_vec()
+        );
+        // 重复 id
+        ids.remove(0);
+        let dup = vec![ids[0], ids[0]];
+        let err = repo.reorder_groups(&dup).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("id 重复")));
     }
 }
