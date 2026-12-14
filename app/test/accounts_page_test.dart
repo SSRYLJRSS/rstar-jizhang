@@ -36,6 +36,7 @@ AccountRowDto _account({
   String cardNum = '',
   int billingDayMode = 0,
   String sharedLimitGroup = '',
+  bool checked = false,
 }) => AccountRowDto(
   id: id,
   name: name,
@@ -55,7 +56,7 @@ AccountRowDto _account({
   hideType: hideType,
   sort: sort,
   currencyId: 0,
-  checked: false,
+  checked: checked,
 );
 
 /// 现金 1,000.00 + 信用 -200.00（额度 5,000.00），净资产 800.00。
@@ -518,6 +519,73 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Edit account'), findsOneWidget);
+    });
+
+    testWidgets('对账 / 核对 / 年费在属性表单里，行长按不再弹菜单', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          AccountsPage(
+            embedded: true,
+            loadSnapshot: () async => AccountsSnapshot(
+              page: AccountsPageDto(
+                accounts: <AccountRowDto>[
+                  _account(
+                    id: 2,
+                    name: 'Card',
+                    kind: 2,
+                    balanceCents: 0,
+                    checked: true,
+                  ),
+                ],
+                netTotalCents: 0,
+              ),
+              hideAmount: false,
+              collapsed: const <int>{},
+              info: const AppInfo(
+                bookId: 1,
+                bookName: 'Test book',
+                currencyId: 0,
+                monthStart: 1,
+              ),
+            ),
+            reorderAccounts: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(accountRowKey(2)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit account'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('accountForm.reconcile')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('accountForm.undoReconcile')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('accountForm.markChecked')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('accountForm.annualFee')),
+        findsOneWidget,
+      );
+      // 已核对状态在属性里可见，并可直接撤销。
+      expect(find.text('Unmark checked'), findsOneWidget);
+      expect(find.text('Undo reconciliation'), findsOneWidget);
+
+      // 关闭属性表单后，长按账户行只用于拖动，不再弹动作菜单。
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit account'), findsNothing);
+
+      await tester.longPress(find.byKey(accountRowKey(2)));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
     });
   });
 

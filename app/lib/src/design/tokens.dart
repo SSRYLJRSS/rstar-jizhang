@@ -186,6 +186,12 @@ abstract final class Tokens {
   /// 48dp（缩略图与紧凑触点）。
   static const double s48 = 48;
 
+  /// 选中竖线宽度（分类双列左栏）。
+  static const double selectionBarWidth = 3;
+
+  /// 选中竖线高度（分类双列左栏）。
+  static const double selectionBarHeight = 24;
+
   /// 64dp（大缩略图与展示块）。
   static const double s64 = 64;
 

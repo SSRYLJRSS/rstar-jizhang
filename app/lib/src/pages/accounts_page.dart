@@ -357,95 +357,50 @@ class AccountsPageState extends State<AccountsPage> {
     }
   }
 
-  /// 账户行操作（长按）：编辑 / 对账 / 核对标记 / 年费。
-  Future<void> _openAccountActions(AccountRowDto account) async {
+  /// 撤销最近一次对账（成功返回 true；失败提示后返回 false）。
+  Future<bool> _undoReconcile(AccountRowDto account) async {
     final s = stringsOf(context);
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: Text(s.edit),
-              onTap: () => Navigator.of(sheetContext).pop('edit'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.fact_check_outlined),
-              title: Text(s.accountReconcile),
-              onTap: () => Navigator.of(sheetContext).pop('reconcile'),
-            ),
-            if (account.checked)
-              ListTile(
-                leading: const Icon(Icons.undo),
-                title: Text(s.undoReconcile),
-                onTap: () => Navigator.of(sheetContext).pop('undoReconcile'),
-              ),
-            ListTile(
-              leading: Icon(
-                account.checked
-                    ? Icons.check_box_outlined
-                    : Icons.check_box_outline_blank,
-              ),
-              title: Text(
-                account.checked ? s.accountMarkUnchecked : s.accountMarkChecked,
-              ),
-              onTap: () => Navigator.of(sheetContext).pop('checked'),
-            ),
-            if (account.kind == _kindCreditCard)
-              ListTile(
-                leading: const Icon(Icons.credit_score_outlined),
-                title: Text(s.annualFee),
-                onTap: () => Navigator.of(sheetContext).pop('fee'),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'edit':
-        await _openForm(account);
-        break;
-      case 'reconcile':
-        await _reconcile(account);
-        break;
-      case 'undoReconcile':
-        try {
-          await undoReconcile(accountId: account.id);
-          await reload();
-          if (mounted) _snack(s.undoReconcileDone);
-        } catch (e) {
-          if (mounted) _snack(userError(e, s));
-        }
-        break;
-      case 'checked':
-        try {
-          await setAccountChecked(
-            accountId: account.id,
-            checked: !account.checked,
-          );
-          await reload();
-        } catch (e) {
-          if (mounted) _snack(userError(e, s));
-        }
-        break;
-      case 'fee':
-        final saved = await showModalBottomSheet<bool>(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          builder: (_) => _CreditFeeSheet(account: account),
-        );
-        if (saved == true && mounted) await reload();
-        break;
+    try {
+      await undoReconcile(accountId: account.id);
+      await reload();
+      if (mounted) _snack(s.undoReconcileDone);
+      return true;
+    } catch (e) {
+      if (mounted) _snack(userError(e, s));
+      return false;
     }
   }
 
-  /// 对账：输入实际余额，保存差额并在页面提示。
-  Future<void> _reconcile(AccountRowDto account) async {
+  /// 设置账户核对标记（成功返回 true）。
+  Future<bool> _setAccountChecked(AccountRowDto account, bool checked) async {
+    final s = stringsOf(context);
+    try {
+      await setAccountChecked(accountId: account.id, checked: checked);
+      await reload();
+      return true;
+    } catch (e) {
+      if (mounted) _snack(userError(e, s));
+      return false;
+    }
+  }
+
+  /// 打开信用卡年费规则 Sheet（保存后重载并返回 true）。
+  Future<bool> _openAnnualFee(AccountRowDto account) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _CreditFeeSheet(account: account),
+    );
+    if (saved == true && mounted) {
+      await reload();
+      return true;
+    }
+    return false;
+  }
+
+  /// 对账：输入实际余额，保存差额并在页面提示（成功返回 true）。
+  Future<bool> _reconcile(AccountRowDto account) async {
     final s = stringsOf(context);
     final controller = TextEditingController(
       text: formatCents(account.balanceCents),
@@ -478,7 +433,7 @@ class AccountsPageState extends State<AccountsPage> {
       ),
     );
     controller.dispose();
-    if (!mounted || actual == null) return;
+    if (!mounted || actual == null) return false;
     try {
       final diff = await reconcileAccountV2(
         accountId: account.id,
@@ -486,13 +441,15 @@ class AccountsPageState extends State<AccountsPage> {
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
       await reload();
-      if (!mounted) return;
+      if (!mounted) return false;
       final sign = diff >= 0 ? '+' : '-';
       _snack(
         '${s.reconcileDone} · ${s.reconcileDiff} $sign¥${formatCents(diff.abs())}',
       );
+      return true;
     } catch (e) {
       if (mounted) _snack(userError(e, s));
+      return false;
     }
   }
 
@@ -520,7 +477,16 @@ class AccountsPageState extends State<AccountsPage> {
         duration: Tokens.sheetDuration,
         curve: Tokens.pageCurve,
       ),
-      builder: (_) => AccountFormSheet(bookId: info.bookId, edit: edit),
+      builder: (_) => AccountFormSheet(
+        bookId: info.bookId,
+        edit: edit,
+        onReconcile: edit == null ? null : () => _reconcile(edit),
+        onUndoReconcile: edit == null ? null : () => _undoReconcile(edit),
+        onSetChecked: edit == null
+            ? null
+            : (checked) => _setAccountChecked(edit, checked),
+        onAnnualFee: edit == null ? null : () => _openAnnualFee(edit),
+      ),
     );
     if (saved == true && mounted) await reload();
   }
@@ -572,7 +538,6 @@ class AccountsPageState extends State<AccountsPage> {
                     onToggleHide: _toggleHide,
                     onToggleGroup: _toggleGroup,
                     onEditAccount: (account) => _openForm(account),
-                    onLongPressAccount: _openAccountActions,
                     onReorderAccounts: _reorderAccounts,
                   ),
                 ),
@@ -635,7 +600,6 @@ class AccountsView extends StatelessWidget {
     required this.onToggleHide,
     required this.onToggleGroup,
     required this.onEditAccount,
-    this.onLongPressAccount,
     this.onReorderAccounts,
     this.showHidden = false,
     this.onToggleShowHidden,
@@ -659,9 +623,6 @@ class AccountsView extends StatelessWidget {
 
   /// 账户行点击（编辑）。
   final ValueChanged<AccountRowDto> onEditAccount;
-
-  /// 账户行长按（对账 / 年费 / 核对标记；null = 无操作菜单）。
-  final ValueChanged<AccountRowDto>? onLongPressAccount;
 
   /// 组内拖动排序回调（参数为该组账户 id 的新顺序；null = 不提供拖动把手）。
   final ValueChanged<List<int>>? onReorderAccounts;
@@ -757,7 +718,6 @@ class AccountsView extends StatelessWidget {
             hideAmount: hideAmount,
             onToggle: () => onToggleGroup(groups[i].index),
             onEditAccount: onEditAccount,
-            onLongPressAccount: onLongPressAccount,
             onReorderAccounts: onReorderAccounts,
             reorderEnabled: canReorder,
           ),
@@ -860,7 +820,6 @@ class _GroupCard extends StatelessWidget {
     required this.hideAmount,
     required this.onToggle,
     required this.onEditAccount,
-    this.onLongPressAccount,
     this.onReorderAccounts,
     this.reorderEnabled = false,
   });
@@ -879,9 +838,6 @@ class _GroupCard extends StatelessWidget {
 
   /// 账户行点击（编辑）。
   final ValueChanged<AccountRowDto> onEditAccount;
-
-  /// 账户行长按（对账 / 年费 / 核对标记）。
-  final ValueChanged<AccountRowDto>? onLongPressAccount;
 
   /// 组内拖动排序回调（null = 不提供把手，保持旧布局）。
   final ValueChanged<List<int>>? onReorderAccounts;
@@ -1023,8 +979,8 @@ class _GroupCard extends StatelessWidget {
 
   /// 账户行：稳定圆标 + 名称 / 类型副行 + 余额（负余额用支出色）。
   ///
-  /// 单击进属性（编辑表单）；可拖动时长按约 300ms 开始组内排序。筛选态
-  /// （有隐藏账户）不能拖动，此时长按仍打开动作菜单（对账 / 核对 / 年费）。
+  /// 单击进属性（编辑表单）；可拖动时长按约 300ms 开始组内排序。
+  /// 对账 / 核对 / 年费入口都在属性表单里，行本身不再挂长按菜单。
   Widget _row(
     BuildContext context,
     RstarStrings s,
@@ -1040,9 +996,6 @@ class _GroupCard extends StatelessWidget {
       child: InkWell(
         key: accountRowKey(a.id),
         onTap: () => onEditAccount(a),
-        onLongPress: canDrag || onLongPressAccount == null
-            ? null
-            : () => onLongPressAccount!(a),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(
@@ -1320,6 +1273,10 @@ class AccountFormSheet extends StatefulWidget {
     required this.bookId,
     this.edit,
     this.save,
+    this.onReconcile,
+    this.onUndoReconcile,
+    this.onSetChecked,
+    this.onAnnualFee,
   });
 
   final int bookId;
@@ -1332,6 +1289,18 @@ class AccountFormSheet extends StatefulWidget {
   /// 测试用它捕获表单实际回传的 [AccountSaveInput]，尤其是三个已无 UI 的隐藏字段
   /// （卡号 / 账单日归属 / 还款日类型）是否原样带上。
   final Future<void> Function(AccountSaveInput input)? save;
+
+  /// 对账入口（打开实际余额输入并落差额；成功返回 true）。
+  final Future<bool> Function()? onReconcile;
+
+  /// 撤销最近一次对账（成功返回 true）。
+  final Future<bool> Function()? onUndoReconcile;
+
+  /// 设置核对标记（参数为目标状态；成功返回 true）。
+  final Future<bool> Function(bool checked)? onSetChecked;
+
+  /// 信用卡年费规则入口（保存成功返回 true）。
+  final Future<bool> Function()? onAnnualFee;
 
   @override
   State<AccountFormSheet> createState() => _AccountFormSheetState();
@@ -1350,6 +1319,9 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   int _repayDate = 0;
   int _repayDayType = 0;
   int _hideType = 0;
+
+  /// 本地核对标记：属性里对账 / 撤销 / 手动切换后立即反映，不等重开表单。
+  late bool _checked;
 
   /// v7 账户扩展：卡号 / 共享额度组 / 最大额度 / 到期 / 账单日归属。
   final TextEditingController _cardNum = TextEditingController();
@@ -1395,6 +1367,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   void initState() {
     super.initState();
     final e = widget.edit;
+    _checked = e?.checked ?? false;
     if (e != null) {
       _name.text = e.name;
       _kind = e.kind;
@@ -1486,6 +1459,33 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
 
   void _pushBackspace() {
     if (_activeInput.pushBackspace()) setState(() {});
+  }
+
+  /// 属性内对账：成功后对账行立刻显示「已核对」。
+  Future<void> _runReconcile() async {
+    final action = widget.onReconcile;
+    if (action == null) return;
+    if (await action() && mounted) setState(() => _checked = true);
+  }
+
+  /// 属性内撤销对账：成功即清除核对标记。
+  Future<void> _runUndoReconcile() async {
+    final action = widget.onUndoReconcile;
+    if (action == null) return;
+    if (await action() && mounted) setState(() => _checked = false);
+  }
+
+  /// 属性内切换「已核对」标记（只改标记，不动余额）。
+  Future<void> _runToggleChecked() async {
+    final action = widget.onSetChecked;
+    if (action == null) return;
+    final next = !_checked;
+    if (await action(next) && mounted) setState(() => _checked = next);
+  }
+
+  /// 属性内打开信用卡年费规则 Sheet。
+  Future<void> _runAnnualFee() async {
+    await widget.onAnnualFee?.call();
   }
 
   /// 保存：新增/编辑统一走 save_account_full（新增含初始余额；编辑不改余额）。
@@ -1644,7 +1644,16 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     );
   }
 
-  /// 滚动区字段（名称 / 类型 / 金额 / 开关 / 信用卡日期 / 扩展信息）。
+  /// 表单内行间分隔线（左右与字段对齐）。
+  Widget _formDivider(ColorScheme scheme) => Divider(
+    height: Tokens.dividerThickness,
+    thickness: Tokens.dividerThickness,
+    indent: Tokens.s16,
+    endIndent: Tokens.s16,
+    color: scheme.outlineVariant,
+  );
+
+  /// 滚动区字段（名称 / 类型 / 金额 / 账户操作 / 开关 / 信用卡日期 / 扩展信息）。
   Widget _buildFields(
     BuildContext context,
     RstarStrings s,
@@ -1739,6 +1748,71 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
+            ),
+          ),
+        ],
+        if (_isEdit) ...<Widget>[
+          SectionHeader(
+            s.accountActions,
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s4,
+              Tokens.s8,
+            ),
+          ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  key: const ValueKey<String>('accountForm.reconcile'),
+                  leading: const Icon(Icons.fact_check_outlined),
+                  title: Text(s.accountReconcile),
+                  subtitle: _checked ? Text(s.accountChecked) : null,
+                  trailing: _checked
+                      ? Icon(
+                          Icons.check_circle,
+                          size: Tokens.iconMd,
+                          color: scheme.primary,
+                        )
+                      : null,
+                  onTap: widget.onReconcile == null ? null : _runReconcile,
+                ),
+                if (_checked) ...<Widget>[
+                  _formDivider(scheme),
+                  ListTile(
+                    key: const ValueKey<String>('accountForm.undoReconcile'),
+                    leading: const Icon(Icons.undo),
+                    title: Text(s.undoReconcile),
+                    onTap: widget.onUndoReconcile == null
+                        ? null
+                        : _runUndoReconcile,
+                  ),
+                ],
+                _formDivider(scheme),
+                ListTile(
+                  key: const ValueKey<String>('accountForm.markChecked'),
+                  leading: Icon(
+                    _checked
+                        ? Icons.check_box_outlined
+                        : Icons.check_box_outline_blank,
+                  ),
+                  title: Text(
+                    _checked ? s.accountMarkUnchecked : s.accountMarkChecked,
+                  ),
+                  onTap: widget.onSetChecked == null ? null : _runToggleChecked,
+                ),
+                if (_kind == _kindCreditCard) ...<Widget>[
+                  _formDivider(scheme),
+                  ListTile(
+                    key: const ValueKey<String>('accountForm.annualFee'),
+                    leading: const Icon(Icons.credit_score_outlined),
+                    title: Text(s.annualFee),
+                    onTap: widget.onAnnualFee == null ? null : _runAnnualFee,
+                  ),
+                ],
+              ],
             ),
           ),
         ],

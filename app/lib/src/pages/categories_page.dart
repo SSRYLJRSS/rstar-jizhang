@@ -604,7 +604,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  /// 左列：一级分类（120dp；选中浅底 + 主色竖条 + 主色 w600）。
+  /// 左列：一级分类（120dp；行间发丝线；选中 8dp 圆角浅底 + 常占位主色竖线 + w600）。
   ///
   /// 交互：普通上下滑动 = 滚动；长按约 300ms = 拖动排序（整批 `reorderGroups`）；
   /// 短按 = 选中该组；双击 = 改名。
@@ -622,52 +622,76 @@ class _CategoriesPageState extends State<CategoriesPage> {
         return DelayedReorderableDragStartListener(
           key: ValueKey<String>('categories.group-${group.id}'),
           index: index,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () => setState(() => _selectedGroupId = group.id.toInt()),
-              onDoubleTap: () => _openGroupForm(edit: group),
-              child: Container(
-                constraints: const BoxConstraints(
-                  minHeight: Tokens.touchTarget,
-                ),
-                color: selected ? Tokens.fillOf(context) : Tokens.transparent,
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      width: Tokens.s4,
-                      height: Tokens.s20,
-                      decoration: BoxDecoration(
-                        color: selected ? scheme.primary : Tokens.transparent,
-                        borderRadius: Tokens.brFull,
-                      ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: Tokens.br8,
+                  onTap: () =>
+                      setState(() => _selectedGroupId = group.id.toInt()),
+                  onDoubleTap: () => _openGroupForm(edit: group),
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: Tokens.touchTarget,
                     ),
-                    const SizedBox(width: Tokens.s8),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: Tokens.s12,
-                          horizontal: Tokens.s4,
-                        ),
-                        child: Text(
-                          group.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: Tokens.fontLabel,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: selected ? scheme.primary : scheme.onSurface,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? Tokens.fillOf(context)
+                          : Tokens.transparent,
+                      borderRadius: Tokens.br8,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        // 竖线始终占位：未选中时透明，避免文字左右跳动。
+                        Container(
+                          width: Tokens.selectionBarWidth,
+                          height: Tokens.selectionBarHeight,
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? scheme.primary
+                                : Tokens.transparent,
+                            borderRadius: Tokens.brFull,
                           ),
                         ),
-                      ),
+                        const SizedBox(width: Tokens.s8),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: Tokens.s12,
+                              horizontal: Tokens.s4,
+                            ),
+                            child: Text(
+                              group.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: Tokens.fontLabel,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s8),
+                      ],
                     ),
-                    const SizedBox(width: Tokens.s8),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              if (index < _tree.length - 1)
+                Container(
+                  height: Tokens.borderWidth,
+                  margin: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                  color: Tokens.hairlineOf(context),
+                ),
+            ],
           ),
         );
       },
