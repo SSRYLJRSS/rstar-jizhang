@@ -942,6 +942,9 @@ abstract class RstarStrings {
   /// 记一笔分类选择器右上角的「管理分类」动作。
   String get manageCategories;
 
+  /// 分类管理右列组头：当前一级组下的二级分类数量（组名已由左列展示）。
+  String categoryCount(int count);
+
   /// 删除一级组的确认说明（提示影响历史明细 + 可回收站恢复）。
   String get msgDeleteGroupWarn;
 
@@ -3990,6 +3993,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get manageCategories => '管理分类';
   @override
+  String categoryCount(int count) => '$count 个分类';
+  @override
   String get msgDeleteGroupWarn => '删除后该分组与其下分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
   @override
   String get msgDeleteCategoryWarn => '删除后该分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
@@ -6707,6 +6712,8 @@ class RstarStringsEn extends RstarStrings {
   String get categoryManage => 'Category management';
   @override
   String get manageCategories => 'Manage categories';
+  @override
+  String categoryCount(int count) => '$count categories';
   @override
   String get msgDeleteGroupWarn =>
       'The group and its categories will no longer appear when recording. '

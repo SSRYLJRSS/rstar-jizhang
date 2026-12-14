@@ -34,6 +34,7 @@
     <string name="quick_err_storage">保存失败，请重试</string>
     <!-- 悬浮面板自绘金额键盘与「全部分类」视觉 -->
     <string name="auto_panel_collapse">收起 ⌄</string>
+    <string name="auto_panel_category_count">%1$d 个分类</string>
     <string name="auto_panel_no_match">没有匹配分类</string>
     <string name="auto_panel_clear_search">清除搜索</string>
     <string name="auto_panel_search">搜索分类</string>

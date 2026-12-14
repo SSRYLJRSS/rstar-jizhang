@@ -13,8 +13,8 @@
 // 新视觉（C）：
 // - 顶部搜索框（左放大镜、有字清除）+ 右侧「+」菜单（新建一级 / 二级）；
 // - 主体双列：左列一级组（120dp，选中浅底 + 主色竖条，拖动排序、长按改名），
-//   右列当前组二级分类（48dp 行 + 发丝线 + 行尾 ⋮，拖动排序、点按编辑），
-//   空组居中提示并可直接新建；
+//   右列 44dp 数量组头 + 当前组二级分类（48dp 行 + 发丝线 + 行尾 ⋮，
+//   拖动排序、点按编辑），空组居中提示并可直接新建；
 // - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单；
 // - 不再默认全展开成长列表（双列结构天然如此）；上移/下移仍保留在 ⋮ 菜单。
 //
@@ -364,7 +364,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
       appBar: AppBar(
         title: Text(s.categoryManage),
         actions: <Widget>[
-          // 右列不再放组头行（一级组名在左列，也不再展示数量）。
+          // 右列组头只显示数量（一级组名在左列，避免重复）。
           // 组的新建走搜索行「+」，改名走长按，排序走拖动；这里只保留删除。
           PopupMenuButton<String>(
             key: const ValueKey<String>('categories.groupMenu'),
@@ -655,45 +655,83 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  /// 右列：分类行（48dp）+ 发丝线；空组显示新建入口。
+  /// 右列：组头 + 分类行（48dp）+ 发丝线；空组显示新建入口。
   ///
   /// 交互与左列一致：拖动 = 组内排序（单步 `moveCategory` 落库），长按 = 改名，
   /// 短按 = 打开编辑表单；行尾 ⋮ 保留删除与上移/下移备选。
   Widget _itemPane(CategoryGroupTreeDto group, RstarStrings s) {
-    if (group.categories.isEmpty) return _emptyGroup(group, s);
-    return RefreshIndicator(
-      onRefresh: _reload,
-      child: ReorderableListView.builder(
-        key: const ValueKey<String>('categories.itemList'),
-        physics: const AlwaysScrollableScrollPhysics(),
-        buildDefaultDragHandles: false,
-        padding: EdgeInsets.zero,
-        itemCount: group.categories.length,
-        onReorderItem: (int oldIndex, int newIndex) =>
-            _reorderCategories(group, oldIndex, newIndex),
-        itemBuilder: (BuildContext context, int index) {
-          final c = group.categories[index];
-          return ReorderableDragStartListener(
-            key: ValueKey<String>('categories.item-${c.id}'),
-            index: index,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _categoryRow(group, c, s),
-                if (index < group.categories.length - 1)
-                  Container(
-                    height: Tokens.borderWidth,
-                    margin: const EdgeInsets.only(
-                      left: Tokens.s16,
-                      right: Tokens.s12,
-                    ),
-                    color: Tokens.hairlineOf(context),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _itemHeader(group.categories.length, s),
+        Expanded(
+          child: group.categories.isEmpty
+              ? _emptyGroup(group, s)
+              : RefreshIndicator(
+                  onRefresh: _reload,
+                  child: ReorderableListView.builder(
+                    key: const ValueKey<String>('categories.itemList'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    padding: EdgeInsets.zero,
+                    itemCount: group.categories.length,
+                    onReorderItem: (int oldIndex, int newIndex) =>
+                        _reorderCategories(group, oldIndex, newIndex),
+                    itemBuilder: (BuildContext context, int index) {
+                      final c = group.categories[index];
+                      return ReorderableDragStartListener(
+                        key: ValueKey<String>('categories.item-${c.id}'),
+                        index: index,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            _categoryRow(group, c, s),
+                            if (index < group.categories.length - 1)
+                              Container(
+                                height: Tokens.borderWidth,
+                                margin: const EdgeInsets.only(
+                                  left: Tokens.s16,
+                                  right: Tokens.s12,
+                                ),
+                                color: Tokens.hairlineOf(context),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-              ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 右列组头：只留数量；一级组名已在左列，重复展示反而增加噪音。
+  Widget _itemHeader(int count, RstarStrings s) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.categoryCount(count),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: Tokens.textTertiaryOf(context),
+                ),
+              ),
             ),
-          );
-        },
-      ),
+          ),
+        ),
+        Container(
+          height: Tokens.borderWidth,
+          color: Tokens.hairlineOf(context),
+        ),
+      ],
     );
   }
 

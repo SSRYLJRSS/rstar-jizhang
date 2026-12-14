@@ -30,7 +30,7 @@ internal data class CategoryItem(val id: Long, val name: String, val group: Stri
  * 因此返回/选择后主面板的金额、类型、账户、备注等输入原样保留。
  *
  * 视觉与 Flutter 分类选择器同一套令牌：左列选中 accentSoft + 12dp 圆角 + 主色竖条；
- * 右列直接铺 48dp 分类行与 1px 发丝线，选中 accentSoft + 对勾。
+ * 右列 44dp 数量组头 + 48dp 分类行与 1px 发丝线，选中 accentSoft + 对勾。
  */
 internal class CategoryPicker(
     private val context: Context,
@@ -278,12 +278,13 @@ internal class CategoryPicker(
         rightList.removeAllViews()
         val needle = rawQuery.trim().lowercase()
         if (needle.isEmpty()) {
+            val inGroup = items.filter { it.group == currentGroup }
+            rightList.addView(countHeader(inGroup.size))
             // 全部分类为空：整块空态（不放假「+」）。
             if (items.isEmpty()) {
                 rightList.addView(emptyState(context.getString(R.string.auto_panel_empty_type), null))
                 return
             }
-            val inGroup = items.filter { it.group == currentGroup }
             if (inGroup.isEmpty()) {
                 rightList.addView(emptyState(context.getString(R.string.auto_panel_group_empty), null))
             } else {
@@ -307,6 +308,26 @@ internal class CategoryPicker(
             return
         }
         for (c in shown) addItemRow(c, showPath = true)
+    }
+
+    /** 右列组头：只留当前一级组的分类数量；组名已在左列，重复展示反而增加噪音。 */
+    private fun countHeader(count: Int): View {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(
+            TextView(context).apply {
+                text = context.getString(R.string.auto_panel_category_count, count)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(theme.textTertiary)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(theme.dp(16), 0, theme.dp(12), 0)
+            },
+            LinearLayout.LayoutParams(-1, theme.dp(44)),
+        )
+        box.addView(
+            View(context).apply { setBackgroundColor(theme.hairline) },
+            LinearLayout.LayoutParams(-1, theme.dp(1)),
+        )
+        return box
     }
 
     private fun addItemRow(c: CategoryItem, showPath: Boolean) {

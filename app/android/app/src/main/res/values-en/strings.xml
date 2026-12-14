@@ -32,6 +32,7 @@
     <string name="quick_err_storage">Save failed; try again</string>
     <!-- Floating panel amount keypad and "All categories" visuals -->
     <string name="auto_panel_collapse">Collapse ⌄</string>
+    <string name="auto_panel_category_count">%1$d categories</string>
     <string name="auto_panel_no_match">No matching categories</string>
     <string name="auto_panel_clear_search">Clear search</string>
     <string name="auto_panel_search">Search categories</string>
