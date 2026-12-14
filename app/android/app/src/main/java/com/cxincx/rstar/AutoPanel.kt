@@ -76,6 +76,13 @@ class AutoPanel private constructor(
     private var saving = false
 
     /**
+     * 中部内容高度是否已在本次显示内定下：定高后切档、分类/账户增减只滚动或留白，
+     * 不再改 scroll 高度；否则面板会随内容伸缩，且矮下去后回不到原高度。
+     * 只有窗口尺寸真正变化（旋转、分屏）才重置，允许重新定一次。
+     */
+    private var scrollHeightLocked = false
+
+    /**
      * 保存/取消要走 JNI 读 SQLite，不能占主线程（通知监听持锁时最长 5 秒 busy_timeout）。
      * 面板自己的单线程就够：同一时刻只有一个保存动作。
      */
@@ -122,7 +129,6 @@ class AutoPanel private constructor(
         )
         params.gravity = Gravity.BOTTOM
         wm.addView(root, params)
-        root.post { applyScrollHeight() }
         return this
     }
 
@@ -266,7 +272,7 @@ class AutoPanel private constructor(
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         body = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        // 内容随类型切换/旋转增减时重算滚动高度：内容少则收缩，超出 55% 才滚动。
+        // 首次布局按内容定高；定高后内容再变（切档、分类/账户增减）也不动滚动区高度。
         body.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top != oldBottom - oldTop) applyScrollHeight()
         }
@@ -362,7 +368,7 @@ class AutoPanel private constructor(
             )
         }
 
-        // 中间内容独立滚动，高度不超过 55% 屏幕；布局后按实际内容收缩（applyScrollHeight）。
+        // 中间内容独立滚动，高度不超过 55% 屏幕；面板每次显示后首次布局按内容定高一次。
         panel.addView(
             scroll,
             LinearLayout.LayoutParams(-1, maxScrollHeight()).apply { topMargin = theme.dp(2) },
@@ -796,16 +802,22 @@ class AutoPanel private constructor(
     }
 
     /**
-     * 中部内容不超过 55% 屏幕；同时保证面板总高不超出屏幕（横屏/大字体时先压内容区），
-     * 少量内容时按实际高度收缩，避免大片空白。旋转后由 [RootLayout.onSizeChanged] 重算。
+     * 中部内容区定高：每次显示后只在首次布局算一次，内容少按内容、多则封顶滚动；
+     * 上限为 min(55% 屏幕, 屏幕高 - 固定区高 - 4dp)，下限 dp(96)。旋转等窗口尺寸
+     * 真变化时由 [RootLayout.onSizeChanged] 解锁重算一次。
+     *
+     * 固定区高必须由滚动区以外的子视图实测高度求和，不能拿 panel.height - scroll.height
+     * 反推：panel 高度本身由 scroll 决定，面板一旦被窗口高度压过一次，反推值就偏小，
+     * 上限随之变小，之后每次重算只会更矮，永远回不到原高度。
      */
     private fun applyScrollHeight() {
-        if (!this::scroll.isInitialized) return
+        if (!this::scroll.isInitialized || !this::body.isInitialized) return
+        if (scrollHeightLocked) return
+        // 首次布局前 body 还没有实测内容高度，此时算出来的是上限而不是内容。
+        if (!body.isLaidOut) return
         val screenH = if (root.isLaidOut && root.height > 0) root.height
         else service.resources.displayMetrics.heightPixels
-        val chrome = if (panel.height > 0 && scroll.height > 0) panel.height - scroll.height
-        else theme.dp(200)
-        val maxByChrome = (screenH - chrome - theme.dp(4)).coerceAtLeast(theme.dp(96))
+        val maxByChrome = (screenH - chromeHeight() - theme.dp(4)).coerceAtLeast(theme.dp(96))
         val maxH = minOf((screenH * 0.55f).toInt(), maxByChrome)
         val contentH = body.measuredHeight
         val target = if (contentH in 1 until maxH) contentH else maxH
@@ -814,6 +826,21 @@ class AutoPanel private constructor(
             lp.height = target
             scroll.layoutParams = lp
         }
+        scrollHeightLocked = true
+    }
+
+    /** 滚动区以外的固定高度：面板内边距 + 其它可见子视图（含滚动区自身的外边距）实测高度之和。 */
+    private fun chromeHeight(): Int {
+        var h = panel.paddingTop + panel.paddingBottom
+        for (i in 0 until panel.childCount) {
+            val child = panel.getChildAt(i)
+            if (child === scroll || child.visibility == View.GONE) continue
+            val lp = child.layoutParams as? LinearLayout.LayoutParams
+            h += child.measuredHeight + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0)
+        }
+        val lp = scroll.layoutParams as? LinearLayout.LayoutParams
+        if (lp != null) h += lp.topMargin + lp.bottomMargin
+        return h
     }
 
     // ---- 小工具 ----
@@ -828,7 +855,7 @@ class AutoPanel private constructor(
         return true
     }
 
-    /** 根视图：拦截返回键（先收键盘，再关选择器，最后关面板），并在旋转/尺寸变化后重算滚动高度。 */
+    /** 根视图：拦截返回键（先收键盘，再关选择器，最后关面板），窗口尺寸真变化时允许重新定高。 */
     private inner class RootLayout(context: Context) : FrameLayout(context) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -847,7 +874,12 @@ class AutoPanel private constructor(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            post { applyScrollHeight() }
+            // 只有宽或高真的变了（旋转、分屏）才解锁重算；首次布局 0 → 实际尺寸也在这里解锁一次，
+            // 与首次定高幂等（已定高时直接跳过）。
+            if (w != oldw || h != oldh) {
+                scrollHeightLocked = false
+                post { applyScrollHeight() }
+            }
         }
     }
 
