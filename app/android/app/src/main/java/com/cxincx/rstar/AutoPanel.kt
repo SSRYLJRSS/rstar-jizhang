@@ -528,6 +528,8 @@ class AutoPanel private constructor(
                     c.optString("name"),
                     c.optString("groupName"),
                     c.optLong("groupId"),
+                    c.optString("icon"),
+                    c.optString("color"),
                 ),
             )
         }

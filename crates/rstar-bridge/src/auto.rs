@@ -2161,11 +2161,14 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
                 }
                 first = false;
                 cats_json.push_str(&format!(
-                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\"}}",
+                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\",\
+                      \"icon\":\"{}\",\"color\":\"{}\"}}",
                     c.id,
                     json_escape(&c.name),
                     c.group_id,
-                    json_escape(&g.name)
+                    json_escape(&g.name),
+                    json_escape(c.icon.as_deref().unwrap_or("")),
+                    json_escape(c.color.as_deref().unwrap_or("")),
                 ));
             }
         }
@@ -2271,11 +2274,14 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
                 }
                 first = false;
                 cats_json.push_str(&format!(
-                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\"}}",
+                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\",\
+                      \"icon\":\"{}\",\"color\":\"{}\"}}",
                     c.id,
                     json_escape(&c.name),
                     c.group_id,
-                    json_escape(&g.name)
+                    json_escape(&g.name),
+                    json_escape(c.icon.as_deref().unwrap_or("")),
+                    json_escape(c.color.as_deref().unwrap_or("")),
                 ));
             }
         }
@@ -4607,6 +4613,26 @@ mod tests {
         assert!(json.contains(&format!("\"accountId\":{}", seed::DEFAULT_ACCOUNT_ID)));
         assert!(json.contains("快速记账"));
         assert!(!json.contains("\"amountCents\":2345"));
+    }
+
+    /// 分类样式：`panel_json` 的分类项带库内 icon/color 原文，供原生圆标按
+    /// Flutter 同一套规则解析；种子分类 icon 落库为分类名本身、color 为空串。
+    #[test]
+    fn panel_json_categories_carry_icon_and_color() {
+        let conn = seeded();
+        let repo = CategoryRepo::new(&conn);
+        let cat = repo
+            .find_category_by_name(seed::DEFAULT_BOOK_ID, "早餐")
+            .unwrap()
+            .expect("种子分类应存在");
+        let json = panel_json(&conn, 0, Lang::Zh).unwrap();
+        assert!(json.contains("\"icon\":\"早餐\",\"color\":\"\""), "{json}");
+        repo.set_style(cat.id, "3", "#FFE9839B").unwrap();
+        let json = panel_json(&conn, 0, Lang::Zh).unwrap();
+        assert!(
+            json.contains("\"icon\":\"3\",\"color\":\"#FFE9839B\""),
+            "{json}"
+        );
     }
 
     // —— 微信红包：落库策略与 5 分钟去重 ——
