@@ -7,7 +7,9 @@
 //   调用 `PickerSheet.show(..., scrollable: false)`，由本组件自行建立滚动区域；
 // - 搜索跨全部一级分组，由调用方过滤后经 [DualPanePicker.searchResults] 提供；
 //   结果行显示「一级分组 / 条目」路径；搜索为空恢复双列；
-// - 选中态 = 对勾 + 加粗 + 单蓝强调（不只靠颜色）；
+// - 选中态 = 8dp 圆角浅底 + 对勾 + 加粗 + 单蓝强调（不只靠颜色）；
+//   左栏另有一根常占位的 3×24dp 主色竖线，未选中时透明，文字不左右跳动；
+// - 左右两栏行间都有 1px 发丝线（左栏左右内缩 16dp，右栏左 16dp / 右 12dp）；
 // - 所有可点行不小于 [Tokens.touchTarget]（48dp），长名称单行省略。
 library;
 
@@ -514,7 +516,19 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
       itemBuilder: (BuildContext context, int index) {
         final group = widget.groups[index];
         final selected = group.id == _activeGroupId;
-        return _buildGroupTile(context, group, selected);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _buildGroupTile(context, group, selected),
+            if (index < widget.groups.length - 1)
+              Container(
+                height: Tokens.borderWidth,
+                margin: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                color: Tokens.hairlineOf(context),
+              ),
+          ],
+        );
       },
     );
   }
@@ -531,16 +545,20 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
+          borderRadius: Tokens.br8,
           onTap: () => _selectGroup(group),
           child: Container(
             constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-            color: selected ? Tokens.fillOf(context) : Tokens.transparent,
+            decoration: BoxDecoration(
+              color: selected ? Tokens.fillOf(context) : Tokens.transparent,
+              borderRadius: Tokens.br8,
+            ),
             child: Row(
               children: <Widget>[
-                // 选中竖条：形状差异，不只靠颜色
+                // 竖线始终占位：未选中时透明，避免文字左右跳动。
                 Container(
-                  width: Tokens.s4,
-                  height: Tokens.s24,
+                  width: Tokens.selectionBarWidth,
+                  height: Tokens.selectionBarHeight,
                   decoration: BoxDecoration(
                     color: selected ? scheme.primary : Tokens.transparent,
                     borderRadius: Tokens.brFull,
@@ -591,7 +609,7 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
         final item = items[index];
         final title = widget.titleOf(item);
         final selected = widget.idOf(item) == widget.selectedId;
-        return _buildRow(
+        final row = _buildRow(
           context,
           selected: selected,
           leading: widget.leadingOf?.call(item),
@@ -612,6 +630,22 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
             if (owner != null) widget.onSelected(owner, item);
           },
         );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            row,
+            if (index < items.length - 1)
+              Container(
+                height: Tokens.borderWidth,
+                margin: const EdgeInsets.only(
+                  left: Tokens.s16,
+                  right: Tokens.s12,
+                ),
+                color: Tokens.hairlineOf(context),
+              ),
+          ],
+        );
       },
     );
   }
@@ -630,9 +664,14 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
+          borderRadius: Tokens.br8,
           onTap: onTap,
-          child: ConstrainedBox(
+          child: Container(
             constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+            decoration: BoxDecoration(
+              color: selected ? Tokens.fillOf(context) : Tokens.transparent,
+              borderRadius: Tokens.br8,
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: Tokens.s16,
