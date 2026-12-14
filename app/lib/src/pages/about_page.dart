@@ -6,13 +6,10 @@
 // 许可内容全部来自真实来源：开源许可用 Flutter 许可页（随包注册的各组件许可），
 // Material 图标的授权声明为 Apache License 2.0，不自造许可条目。
 //
-// 更新检查只做查询：拿到结果后由用户点「去下载」在浏览器打开 Release 页，
+// 更新检查只做查询：拿到结果后由用户点「打开下载页」在浏览器打开 Release 页，
 // 应用内不下载、不安装（owner 决策）。
 
-import 'dart:async';
-
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/components/app_card.dart';
@@ -22,6 +19,7 @@ import '../design/tokens.dart';
 import '../l10n.dart';
 import '../platform/channel.dart';
 import '../update/update_checker.dart';
+import '../update/update_dialogs.dart';
 import '../update/update_flow.dart';
 
 /// 版本信息读取函数（测试可注入）。
@@ -48,6 +46,8 @@ class AboutPage extends StatefulWidget {
     this.openUrl,
     this.onSkipVersion,
     this.updateResult,
+    this.autoCheck,
+    this.onAutoCheckChanged,
   });
 
   /// 版本读取（null = `PlatformChannel.appVersion()`）。
@@ -64,6 +64,12 @@ class AboutPage extends StatefulWidget {
 
   /// 结果通知源（null = 全局 [UpdateFlow]）。
   final ValueListenable<UpdateResult?>? updateResult;
+
+  /// 「自动检查更新」开关值（null = 全局 [UpdateFlow]）。
+  final ValueListenable<bool>? autoCheck;
+
+  /// 切换自动检查（null = 全局 [UpdateFlow]）。
+  final Future<void> Function(bool enabled)? onAutoCheckChanged;
 
   @override
   State<AboutPage> createState() => _AboutPageState();
@@ -111,9 +117,16 @@ class _AboutPageState extends State<AboutPage> {
     switch (outcome) {
       case UpdateAvailable():
         await _showAvailable(outcome);
-      case UpToDate():
+      case UpToDate(:final skippedVersion):
+        final s = stringsOf(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(stringsOf(context).updateUpToDate)),
+          SnackBar(
+            content: Text(
+              skippedVersion == null
+                  ? s.updateUpToDate
+                  : s.updateIgnoredVersion('v$skippedVersion'),
+            ),
+          ),
         );
       case UpdateUnknown():
         await _showUnknown(outcome);
@@ -124,7 +137,10 @@ class _AboutPageState extends State<AboutPage> {
     if (_checkingUpdate) return s.updateChecking;
     return switch (result) {
       UpdateAvailable(:final version) => s.updateNewVersion('v$version'),
-      UpToDate() => s.updateUpToDate,
+      UpToDate(:final skippedVersion) =>
+        skippedVersion == null
+            ? s.updateUpToDate
+            : s.updateIgnoredVersion('v$skippedVersion'),
       UpdateUnknown(:final reason) => s.updateLastCheck(
         updateReasonText(s, reason),
       ),
@@ -133,64 +149,25 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Future<void> _showAvailable(UpdateAvailable result) async {
-    final s = stringsOf(context);
-    final notes = sanitizeReleaseNotes(result.notes ?? '');
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final theme = Theme.of(dialogContext);
-        return AlertDialog(
-          title: Text(s.updateAvailableTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(s.updateVersionLine('v${result.version}')),
-                if (result.sizeBytes != null) ...<Widget>[
-                  const SizedBox(height: Tokens.s4),
-                  Text(s.updateSizeLine(formatUpdateSize(result.sizeBytes!))),
-                ],
-                if (notes.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: Tokens.s12),
-                  Text(s.updateNotesTitle, style: theme.textTheme.titleSmall),
-                  const SizedBox(height: Tokens.s4),
-                  Text(notes),
-                ],
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                unawaited(_skipVersion(result.version));
-              },
-              child: Text(s.updateSkipVersion),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(s.updateLater),
-            ),
-            TextButton(
-              onPressed: () async {
-                final opened = await _openReleasePage(kReleasePageUrl);
-                if (!dialogContext.mounted) return;
-                // 无论是否打开成功都先关掉结果弹窗；失败时再用独立的
-                // 可复制链接弹窗说明，避免提示被长说明挤到视口之外。
-                Navigator.of(dialogContext).pop();
-                if (!opened && mounted) await _showOpenFailed();
-              },
-              child: Text(
-                result.sizeBytes == null
-                    ? s.updateViewRelease
-                    : s.updateDownload,
-              ),
-            ),
-          ],
-        );
-      },
-    );
+    final action = await showUpdateAvailableDialog(context, result);
+    if (!mounted) return;
+    switch (action) {
+      case UpdateAvailableAction.ignore:
+        await _skipVersion(result.version);
+        break;
+      case UpdateAvailableAction.open:
+        await _openDownload();
+        break;
+      case UpdateAvailableAction.later:
+      case null:
+        break;
+    }
+  }
+
+  /// 打开下载页；失败时给可复制链接，不假装成功。
+  Future<void> _openDownload() async {
+    final opened = await _openReleasePage(kReleasePageUrl);
+    if (!opened && mounted) await showUpdateOpenFailedDialog(context);
   }
 
   Future<void> _showUnknown(UpdateUnknown result) async {
@@ -209,57 +186,11 @@ class _AboutPageState extends State<AboutPage> {
             onPressed: () async {
               Navigator.of(dialogContext).pop();
               final opened = await _openReleasePage(kReleasePageUrl);
-              if (!opened && mounted) await _showOpenFailed();
+              if (!opened && mounted) {
+                await showUpdateOpenFailedDialog(context);
+              }
             },
             child: Text(s.updateViewRelease),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 浏览器打不开时展示可复制链接；不假装成功。
-  Future<void> _showOpenFailed() async {
-    final s = stringsOf(context);
-    final messenger = ScaffoldMessenger.of(context);
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.updateOpenFailedTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(s.updateOpenFailed),
-            const SizedBox(height: Tokens.s8),
-            SelectableText(kReleasePageUrl),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () async {
-              var copied = true;
-              try {
-                await Clipboard.setData(
-                  const ClipboardData(text: kReleasePageUrl),
-                );
-              } catch (_) {
-                // 剪贴板不可用时仍保留可选文本，不阻断关闭。
-                copied = false;
-              }
-              if (!dialogContext.mounted) return;
-              Navigator.of(dialogContext).pop();
-              if (copied && mounted) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text(s.updateLinkCopied)),
-                );
-              }
-            },
-            child: Text(s.updateCopyLink),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(s.close),
           ),
         ],
       ),
@@ -271,7 +202,17 @@ class _AboutPageState extends State<AboutPage> {
       await (widget.onSkipVersion ?? UpdateFlow.instance.skipVersion)(version);
       if (mounted) setState(() => _lastResult = null);
     } catch (_) {
-      // 跳过状态写失败不弹错：下次检查最多再提示一次。
+      // 忽略状态写失败不弹错：下次检查最多再提示一次。
+    }
+  }
+
+  Future<void> _setAutoCheck(bool enabled) async {
+    try {
+      await (widget.onAutoCheckChanged ?? UpdateFlow.instance.setAutoCheck)(
+        enabled,
+      );
+    } catch (_) {
+      // 开关写失败不弹错：界面按未改变处理（通知器没有变）。
     }
   }
 
@@ -367,20 +308,47 @@ class _AboutPageState extends State<AboutPage> {
             ),
           ),
           const SizedBox(height: Tokens.s8),
-          ValueListenableBuilder<UpdateResult?>(
-            valueListenable: widget.updateResult ?? UpdateFlow.instance.result,
-            builder: (BuildContext context, UpdateResult? external, _) =>
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: GroupedListTile(
-                    icon: Icons.system_update_alt,
-                    iconColor: neutral,
-                    title: s.updateCheckTitle,
-                    subtitle: _updateSubtitle(s, _lastResult ?? external),
-                    showChevron: true,
-                    onTap: _checkingUpdate ? null : _checkForUpdate,
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.autoCheck ?? UpdateFlow.instance.autoCheck,
+            builder: (BuildContext context, bool enabled, _) => AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  ValueListenableBuilder<UpdateResult?>(
+                    valueListenable:
+                        widget.updateResult ?? UpdateFlow.instance.result,
+                    builder:
+                        (BuildContext context, UpdateResult? external, _) =>
+                            GroupedListTile(
+                              icon: Icons.system_update_alt,
+                              iconColor: neutral,
+                              title: s.updateCheckTitle,
+                              subtitle: _updateSubtitle(
+                                s,
+                                _lastResult ?? external,
+                              ),
+                              showChevron: true,
+                              onTap: _checkingUpdate ? null : _checkForUpdate,
+                            ),
                   ),
-                ),
+                  _divider(),
+                  SwitchListTile(
+                    title: Text(s.updateAutoCheckTitle),
+                    subtitle: Text(s.updateAutoCheckSubtitle),
+                    value: enabled,
+                    onChanged: _setAutoCheck,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: Tokens.s8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+            child: Text(
+              s.updateAutoCheckBoundary,
+              style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+            ),
           ),
           const SizedBox(height: Tokens.s24),
           SectionHeader(s.aboutPrivacyTitle),
@@ -467,12 +435,4 @@ class _AboutPageState extends State<AboutPage> {
     endIndent: Tokens.s16,
     color: Theme.of(context).colorScheme.outlineVariant,
   );
-}
-
-/// 安装包大小文案（纯展示换算，不参与金额/账务口径）。
-String formatUpdateSize(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  final kb = bytes / 1024;
-  if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
-  return '${(kb / 1024).toStringAsFixed(1)} MB';
 }

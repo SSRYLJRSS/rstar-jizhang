@@ -2733,11 +2733,26 @@ abstract class RstarStrings {
   /// 查看 Release 页按钮（资产缺失或无法确定时）。
   String get updateViewRelease;
 
-  /// 稍后。
+  /// 下次提醒。
   String get updateLater;
 
-  /// 跳过此版本。
+  /// 忽略此版本。
   String get updateSkipVersion;
+
+  /// 弹窗正文：更新不会自动安装。
+  String get updateNotAutoInstalled;
+
+  /// 关于页「自动检查更新」开关标题。
+  String get updateAutoCheckTitle;
+
+  /// 关于页「自动检查更新」开关副标题（检查点）。
+  String get updateAutoCheckSubtitle;
+
+  /// 关于页开关下方的能力边界说明。
+  String get updateAutoCheckBoundary;
+
+  /// 手动检查命中已忽略版本时的文案。
+  String updateIgnoredVersion(String version);
 
   /// 浏览器打不开时的可复制链接提示。
   String get updateOpenFailed;
@@ -4247,7 +4262,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get aboutPrivacyBody =>
       '账本数据仅保存在本机应用目录；备份、导入导出与云同步都由你主动触发。'
-      '应用仅在打开关于页或启动后查询最新版本号，不发送账本内容、账户、金额或设备标识。';
+      '应用打开时会查询最新版本号（启动、回到前台或检查点），'
+      '不发送账本内容、账户、金额或设备标识。';
   @override
   String get settingsSaveFailed => '保存失败';
   @override
@@ -4369,7 +4385,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoPrivacyBody =>
       '自动记账只在本机读取支付页面的文字和支付通知的标题/正文，写入本机账本，账本内容不上传。'
-      '仅在打开关于页或启动后查询最新版本号，不发送账本内容、账户、金额或设备标识；锁屏通知不显示金额。';
+      '应用打开时会查询最新版本号（启动、回到前台或检查点），'
+      '不发送账本内容、账户、金额或设备标识；锁屏通知不显示金额。';
   @override
   String get autoAppAlipay => '支付宝';
   @override
@@ -5461,13 +5478,25 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get updateUpToDate => '已是最新版本';
   @override
-  String get updateDownload => '去下载';
+  String get updateDownload => '打开下载页';
   @override
   String get updateViewRelease => '查看 Release 页';
   @override
-  String get updateLater => '稍后';
+  String get updateLater => '下次提醒';
   @override
-  String get updateSkipVersion => '跳过此版本';
+  String get updateSkipVersion => '忽略此版本';
+  @override
+  String get updateNotAutoInstalled => '更新不会自动安装，你可以稍后再处理。';
+  @override
+  String get updateAutoCheckTitle => '自动检查更新';
+  @override
+  String get updateAutoCheckSubtitle => '每天 09:00 与 16:00 检查；仅在应用打开时';
+  @override
+  String get updateAutoCheckBoundary =>
+      '自动检查只在应用打开时进行（每天 09:00 与 16:00 两个检查点）；'
+      '错过的检查会在下次打开时补查。';
+  @override
+  String updateIgnoredVersion(String version) => '已忽略 $version';
   @override
   String get updateOpenFailed => '未能打开浏览器，可复制以下链接：';
   @override
@@ -6984,9 +7013,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get aboutPrivacyBody =>
       'Ledger data stays in this app local directory. Backup, import/export '
-      'and cloud sync are always started by you. The app only queries the '
-      'latest version number after launch or when you open About; it does not '
-      'send ledger contents, accounts, amounts or device identifiers.';
+      'and cloud sync are always started by you. The app queries the latest '
+      'version number while it is open (launch, returning to foreground or a '
+      'checkpoint); it does not send ledger contents, accounts, amounts or '
+      'device identifiers.';
   @override
   String get settingsSaveFailed => 'Save failed';
   @override
@@ -7115,8 +7145,9 @@ class RstarStringsEn extends RstarStrings {
   String get autoPrivacyBody =>
       'Auto bookkeeping reads payment page text and payment notification titles/bodies on '
       'this device and writes to the local ledger only; ledger contents are never uploaded. '
-      'The app only queries the latest version number after launch or when you open About, '
-      'and does not send ledger contents, accounts, amounts or device identifiers. '
+      'The app queries the latest version number while it is open (launch, returning '
+      'to foreground or a checkpoint), and does not send ledger contents, accounts, '
+      'amounts or device identifiers. '
       'Lock-screen notifications hide amounts.';
   @override
   String get autoAppAlipay => 'Alipay';
@@ -8309,13 +8340,27 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get updateUpToDate => 'You are on the latest version';
   @override
-  String get updateDownload => 'Download';
+  String get updateDownload => 'Open download page';
   @override
   String get updateViewRelease => 'View release page';
   @override
-  String get updateLater => 'Later';
+  String get updateLater => 'Remind me later';
   @override
-  String get updateSkipVersion => 'Skip this version';
+  String get updateSkipVersion => 'Ignore this version';
+  @override
+  String get updateNotAutoInstalled =>
+      'Updates are never installed automatically; you can keep using the app as is.';
+  @override
+  String get updateAutoCheckTitle => 'Automatically check for updates';
+  @override
+  String get updateAutoCheckSubtitle =>
+      'Checks at 09:00 and 16:00; only while the app is open';
+  @override
+  String get updateAutoCheckBoundary =>
+      'Automatic checks run only while the app is open (checkpoints at 09:00 and 16:00); '
+      'a missed check runs the next time you open the app.';
+  @override
+  String updateIgnoredVersion(String version) => 'Ignored $version';
   @override
   String get updateOpenFailed => 'Could not open the browser. Copy this link:';
   @override

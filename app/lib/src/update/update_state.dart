@@ -28,6 +28,7 @@ class UpdateState {
     this.lastCheckMs = 0,
     this.lastAttemptMs = 0,
     this.skippedVersion = '',
+    this.pendingPromptVersion = '',
     this.autoCheck = true,
     this.etag,
     this.knownAvailableTag = '',
@@ -41,8 +42,15 @@ class UpdateState {
   /// 最近一次确定失败的 UTC 毫秒。
   final int lastAttemptMs;
 
-  /// 用户选择「跳过此版本」的版本号（`X.Y.Z`）；空串表示没有。
+  /// 用户选择「忽略此版本」的版本号（`X.Y.Z`）；空串表示没有。
   final String skippedVersion;
+
+  /// 等待展示的自动提示版本号（`X.Y.Z`）；空串表示没有。
+  ///
+  /// 自动检查拿到新版本时写入，提示真正展示或用户选择任一动作后清空；
+  /// 这样即使检查成功时正被别的弹窗/子页挡住、随后进程被杀，下次打开也能补提示，
+  /// 而不是等到下一个检查点。
+  final String pendingPromptVersion;
 
   /// 是否允许自动检查（默认开启）。
   final bool autoCheck;
@@ -62,6 +70,40 @@ class UpdateState {
   /// 缓存的 Release 说明原文；保存时按 [kMaxKnownAvailableNotesChars] 截断。
   final String? knownAvailableNotes;
 
+  /// 复制并覆盖字段。
+  ///
+  /// [resetKnownAvailable] 用于「新版本缓存整体替换/清空」：置位时三个
+  /// `knownAvailable*` 字段以本次入参为准（不传即清空），否则沿用原值。
+  /// 这样新增字段时只需在一处维护，避免三个写状态的方法各构造一次而漏字段。
+  UpdateState copyWith({
+    int? lastCheckMs,
+    int? lastAttemptMs,
+    String? skippedVersion,
+    String? pendingPromptVersion,
+    bool? autoCheck,
+    String? etag,
+    String? knownAvailableTag,
+    int? knownAvailableSizeBytes,
+    String? knownAvailableNotes,
+    bool resetKnownAvailable = false,
+  }) => UpdateState(
+    lastCheckMs: lastCheckMs ?? this.lastCheckMs,
+    lastAttemptMs: lastAttemptMs ?? this.lastAttemptMs,
+    skippedVersion: skippedVersion ?? this.skippedVersion,
+    pendingPromptVersion: pendingPromptVersion ?? this.pendingPromptVersion,
+    autoCheck: autoCheck ?? this.autoCheck,
+    etag: etag ?? this.etag,
+    knownAvailableTag: resetKnownAvailable
+        ? (knownAvailableTag ?? '')
+        : (knownAvailableTag ?? this.knownAvailableTag),
+    knownAvailableSizeBytes: resetKnownAvailable
+        ? knownAvailableSizeBytes
+        : (knownAvailableSizeBytes ?? this.knownAvailableSizeBytes),
+    knownAvailableNotes: resetKnownAvailable
+        ? knownAvailableNotes
+        : (knownAvailableNotes ?? this.knownAvailableNotes),
+  );
+
   /// 宽容解析：字段缺失/类型不对都回落默认值，坏 JSON 由调用方兜底。
   static UpdateState fromJson(Object? raw) {
     if (raw is! Map) return const UpdateState();
@@ -72,6 +114,7 @@ class UpdateState {
     }
 
     final skipped = raw['skipped_version'];
+    final pending = raw['pending_prompt_version'];
     final etag = raw['etag'];
     final auto = raw['auto_check'];
     final knownTag = raw['known_available_tag'];
@@ -84,6 +127,7 @@ class UpdateState {
       lastCheckMs: asInt(raw['last_check_ms']),
       lastAttemptMs: asInt(raw['last_attempt_ms']),
       skippedVersion: skipped is String ? skipped : '',
+      pendingPromptVersion: pending is String ? pending : '',
       autoCheck: auto is bool ? auto : true,
       etag: etag is String && etag.isNotEmpty ? etag : null,
       knownAvailableTag: knownTag is String ? knownTag : '',
@@ -99,6 +143,7 @@ class UpdateState {
     'last_check_ms': lastCheckMs,
     'last_attempt_ms': lastAttemptMs,
     'skipped_version': skippedVersion,
+    'pending_prompt_version': pendingPromptVersion,
     'auto_check': autoCheck,
     'etag': etag,
     'known_available_tag': knownAvailableTag,

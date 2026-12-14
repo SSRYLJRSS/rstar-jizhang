@@ -48,6 +48,7 @@ import 'src/rust/frb_generated.dart';
 import 'src/shell/app_shell.dart';
 import 'src/theme_controller.dart';
 import 'src/update/update_flow.dart';
+import 'src/update/update_prompt_host.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -56,8 +57,9 @@ Future<void> main() async {
   // 预热照片路径缓存：缩略图首帧即可同步解析；失败不阻塞启动。
   await refreshPhotoPathCacheFromPlatform();
   runApp(const RstarApp());
-  // 自动检查更新：首帧后延迟触发、全进程一次，结果只进 ValueNotifier（不弹框）。
-  UpdateFlow.instance.scheduleAutoCheck();
+  // 自动检查更新：启动、回前台与前台检查点触发；有新版本时由根级宿主弹提示，
+  // 失败静默（只在应用打开时检查，见 update_flow.dart 顶部说明）。
+  UpdateFlow.instance.start();
 }
 
 /// 应用根：Material 3 + 深浅色跟随系统（对照 FlClash 观感，ADR-0016）。
@@ -142,7 +144,7 @@ class _RstarAppState extends State<RstarApp> {
           locale: const Locale('zh'),
           routes: {
             // '/' = 应用外壳（WP-17 / ADR-0017 D1）：抽屉 + 顶栏 + 三 Tab + FAB
-            '/': (ctx) => const AppShell(),
+            '/': (ctx) => const UpdatePromptHost(child: AppShell()),
             // 记一笔：新建 / 编辑双模式，arguments = 明细 id（可空）
             '/create': (ctx) => CreatePage(
               editId: ModalRoute.of(ctx)?.settings.arguments as int?,

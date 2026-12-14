@@ -71,6 +71,7 @@
 | [0071](ADR-0071-account-reorder.md) | 账户拖动排序：桥接 `reorder_accounts` 只重分配组内 `sort`，整批校验同账本/存在/未删/不重复 | 生效（已实施，`afc48fb`） |
 | [0072](ADR-0072-category-reorder.md) | 分类拖动排序：桥接 `reorder_categories` / `reorder_groups`，同父全量覆盖、整批拒绝、0..N 重编号；新建查重与队尾排序 | 已批准（底层已实施，前端接线另批） |
 | [0073](ADR-0073-panel-category-create.md) | 悬浮面板内新建分类：`QuickEntry` JNI 复用 `insert_group_on` / `insert_category_on`，返回 id/错误码 | 已批准（JNI 已实施，面板接线另批） |
+| [0074](ADR-0074-update-checkpoints.md) | 更新检查点：09:00/16:00 本地检查、漏检补最近一个、失败不推进、F6 详情失败仍提示、根级弹窗与自动开关 | 已批准（已实施） |
 
 ## 新增 ADR 的最小格式
 

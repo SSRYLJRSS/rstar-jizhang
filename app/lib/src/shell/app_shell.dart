@@ -36,6 +36,7 @@ import '../pages/charts_page.dart';
 import '../pages/home_page.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
+import '../update/update_flow.dart';
 
 /// 抽屉宽 320dp（规格 §1.2）。
 const double _drawerWidth = 320;
@@ -259,8 +260,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _reportTitle = '';
     _reportPresetLabel = '';
     WidgetsBinding.instance.addObserver(this);
-    // 日期/时间/时区改变（应用存活期间）→ 同一补跑处理器。
-    PlatformChannel.onSystemDateChanged = () => unawaited(_runDueCycles());
+    // 日期/时间/时区改变（应用存活期间）→ 同一补跑处理器；更新检查同步重排
+    // 检查点，时钟回拨/前跳后按新时间补查。
+    PlatformChannel.onSystemDateChanged = () {
+      unawaited(_runDueCycles());
+      UpdateFlow.instance.onSystemTimeChanged();
+    };
     // 顺序：先建/开库并落地账本上下文，再补跑到期周期，最后检查自动备份
     // （备份读配置依赖已打开的库；并行会撞上「数据库未打开」）。
     unawaited(_startupTasks());

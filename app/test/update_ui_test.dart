@@ -39,6 +39,8 @@ Future<void> _pumpAbout(
   Future<bool> Function(String url)? opener,
   Future<void> Function(String version)? skipper,
   ValueListenable<UpdateResult?>? source,
+  ValueListenable<bool>? autoCheck,
+  Future<void> Function(bool enabled)? onAutoCheckChanged,
 }) async {
   _tallSurface(tester);
   await tester.pumpWidget(
@@ -49,6 +51,8 @@ Future<void> _pumpAbout(
         openUrl: opener,
         onSkipVersion: skipper,
         updateResult: source ?? ValueNotifier<UpdateResult?>(null),
+        autoCheck: autoCheck ?? ValueNotifier<bool>(true),
+        onAutoCheckChanged: onAutoCheckChanged,
       ),
     ),
   );
@@ -88,7 +92,7 @@ void main() {
       expect(find.text('Package size: 1.0 MB'), findsOneWidget);
       expect(find.text('Fixed a crash'), findsOneWidget);
 
-      await tester.tap(find.text('Download'));
+      await tester.tap(find.text('Open download page'));
       await tester.pumpAndSettle();
 
       expect(opened, <String>[kReleasePageUrl]);
@@ -149,7 +153,7 @@ void main() {
 
       await tester.tap(find.text('Check for updates'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Download'));
+      await tester.tap(find.text('Open download page'));
       await tester.pumpAndSettle();
 
       // 结果弹窗关闭，独立的失败弹窗展示链接并给出复制入口。
@@ -197,7 +201,7 @@ void main() {
 
       await tester.tap(find.text('Check for updates'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Download'));
+      await tester.tap(find.text('Open download page'));
       await tester.pumpAndSettle();
 
       expect(find.text('Cannot open the browser'), findsOneWidget);
@@ -244,6 +248,80 @@ void main() {
       await tester.tap(find.text('View release page'));
       await tester.pumpAndSettle();
       expect(opened, <String>[kReleasePageUrl]);
+    });
+
+    testWidgets('弹窗三按钮与「不会自动安装」正文（英文）', (tester) async {
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => const UpdateAvailable(
+          version: '1.2.0',
+          tag: 'v1.2.0',
+          sizeBytes: 1024,
+        ),
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ignore this version'), findsOneWidget);
+      expect(find.text('Remind me later'), findsOneWidget);
+      expect(find.text('Open download page'), findsOneWidget);
+      expect(
+        find.text(
+          'Updates are never installed automatically; '
+          'you can keep using the app as is.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('已忽略版本：手动检查显示被忽略的版本号而不是「已是最新」', (tester) async {
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async =>
+            const UpToDate(skippedVersion: '1.2.0'),
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Ignored v1.2.0'), findsWidgets);
+      expect(find.text('You are on the latest version'), findsNothing);
+    });
+
+    testWidgets('自动检查开关展示当前值并可切换', (tester) async {
+      final enabled = ValueNotifier<bool>(true);
+      addTearDown(enabled.dispose);
+      final changes = <bool>[];
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => null,
+        autoCheck: enabled,
+        onAutoCheckChanged: (bool value) async {
+          changes.add(value);
+          enabled.value = value;
+        },
+      );
+
+      expect(find.text('Automatically check for updates'), findsOneWidget);
+      expect(
+        find.text('Checks at 09:00 and 16:00; only while the app is open'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Automatic checks run only while the app is open '
+          '(checkpoints at 09:00 and 16:00); a missed check runs the next '
+          'time you open the app.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(changes, <bool>[false]);
+      expect(enabled.value, isFalse);
     });
   });
 

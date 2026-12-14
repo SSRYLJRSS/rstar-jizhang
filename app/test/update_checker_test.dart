@@ -87,6 +87,13 @@ _FakeTransport _happy({
   return api ?? _apiOk(_releaseJson());
 });
 
+/// 探针不可用、只能靠 API 发现 tag 的传输层（用于验证 API 失败原因）。
+_FakeTransport _probeFailed(UpdateHttpResponse api) =>
+    _FakeTransport((Uri uri, _, _) async {
+      if (_isProbe(uri)) return const UpdateHttpResponse(statusCode: 404);
+      return api;
+    });
+
 UpdateAvailable _available(UpdateResult? result) {
   expect(result, isA<UpdateAvailable>());
   return result! as UpdateAvailable;
@@ -113,12 +120,15 @@ void main() {
     UpdateTransport transport, {
     String? localVersion = '1.1.0',
     int nowMs = _baseMs,
+    DateTime? nowLocal,
   }) => UpdateChecker(
     transport: transport,
     stateStore: store,
     localVersionName: () async => localVersion,
-    now: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+    now: () => nowLocal ?? DateTime.fromMillisecondsSinceEpoch(nowMs),
   );
+
+  int msOf(DateTime local) => local.millisecondsSinceEpoch;
 
   group('版本解析与比较', () {
     test('本地 versionName 按点分数字段解析（段数不固定）', () {
@@ -368,11 +378,12 @@ void main() {
       expect(result, isNot(isA<UpdateAvailable>()));
     });
 
-    test('用户跳过的版本不再提示', () async {
+    test('用户忽略的版本不再提示，结果带上被忽略的版本号', () async {
       await store.save(const UpdateState(skippedVersion: '1.2.0'));
       final transport = _happy();
       final result = await checkerFor(transport).check(manual: true);
       expect(result, isA<UpToDate>());
+      expect((result! as UpToDate).skippedVersion, '1.2.0');
       expect(transport.calls, 1);
     });
   });
@@ -567,44 +578,44 @@ void main() {
       expect(state.knownAvailableNotes, isNull);
     });
 
-    test('403 且 x-ratelimit-remaining=0 → 限流', () async {
-      final transport = _happy(
-        api: const UpdateHttpResponse(
+    test('探针不可用 + 403 且 x-ratelimit-remaining=0 → 限流', () async {
+      final transport = _probeFailed(
+        const UpdateHttpResponse(
           statusCode: 403,
           headers: <String, String>{'x-ratelimit-remaining': '0'},
         ),
       );
-      final result = await checkerFor(transport).check();
+      final result = await checkerFor(transport).check(manual: true);
       expect(
         (result! as UpdateUnknown).reason,
         UpdateUnknownReason.rateLimited,
       );
     });
 
-    test('403 非限流 → 响应异常', () async {
-      final transport = _happy(
-        api: const UpdateHttpResponse(
+    test('探针不可用 + 403 非限流 → 响应异常', () async {
+      final transport = _probeFailed(
+        const UpdateHttpResponse(
           statusCode: 403,
           headers: <String, String>{'x-ratelimit-remaining': '12'},
         ),
       );
-      final result = await checkerFor(transport).check();
+      final result = await checkerFor(transport).check(manual: true);
       expect(
         (result! as UpdateUnknown).reason,
         UpdateUnknownReason.badResponse,
       );
     });
 
-    test('429 → 限流', () async {
-      final transport = _happy(api: const UpdateHttpResponse(statusCode: 429));
-      final result = await checkerFor(transport).check();
+    test('探针不可用 + 429 → 限流', () async {
+      final transport = _probeFailed(const UpdateHttpResponse(statusCode: 429));
+      final result = await checkerFor(transport).check(manual: true);
       expect(
         (result! as UpdateUnknown).reason,
         UpdateUnknownReason.rateLimited,
       );
     });
 
-    test('200 但 Content-Type 非 JSON 或首字符不是 { → 响应异常', () async {
+    test('探针不可用 + API 内容非 JSON → 响应异常', () async {
       final responses = <UpdateHttpResponse>[
         _apiOk(_releaseJson(), contentType: 'text/html'),
         const UpdateHttpResponse(
@@ -614,7 +625,7 @@ void main() {
         ),
       ];
       for (final api in responses) {
-        final transport = _happy(api: api);
+        final transport = _probeFailed(api);
         final result = await checkerFor(transport).check(manual: true);
         expect(
           (result! as UpdateUnknown).reason,
@@ -623,24 +634,24 @@ void main() {
       }
     });
 
-    test('200 但 JSON 结构坏 → 响应异常', () async {
-      final transport = _happy(
-        api: const UpdateHttpResponse(
+    test('探针不可用 + API JSON 结构坏 → 响应异常', () async {
+      final transport = _probeFailed(
+        const UpdateHttpResponse(
           statusCode: 200,
           headers: <String, String>{'content-type': 'application/json'},
           body: '{not json',
         ),
       );
-      final result = await checkerFor(transport).check();
+      final result = await checkerFor(transport).check(manual: true);
       expect(
         (result! as UpdateUnknown).reason,
         UpdateUnknownReason.badResponse,
       );
     });
 
-    test('API 5xx → 响应异常', () async {
-      final transport = _happy(api: const UpdateHttpResponse(statusCode: 500));
-      final result = await checkerFor(transport).check();
+    test('探针不可用 + API 5xx → 响应异常', () async {
+      final transport = _probeFailed(const UpdateHttpResponse(statusCode: 500));
+      final result = await checkerFor(transport).check(manual: true);
       expect(
         (result! as UpdateUnknown).reason,
         UpdateUnknownReason.badResponse,
@@ -651,6 +662,111 @@ void main() {
       final transport = _happy(api: _apiOk(_releaseJson(), etag: '"v1"'));
       await checkerFor(transport).check();
       expect((await store.load()).etag, '"v1"');
+    });
+  });
+
+  group('探针成功、详情失败', () {
+    test('详情 API 失败仍返回有新版本，并推进检查点', () async {
+      final now = DateTime(2026, 12, 14, 10);
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        throw const SocketException('api blocked');
+      });
+      final available = _available(
+        await checkerFor(transport, nowLocal: now).check(),
+      );
+      expect(available.version, '1.2.0');
+      expect(available.sizeBytes, isNull);
+      expect(available.notes, isNull);
+      final state = await store.load();
+      expect(state.lastCheckMs, msOf(now));
+      expect(state.pendingPromptVersion, '1.2.0');
+    });
+
+    test('详情失败但有同 tag 缓存 → 沿用大小与说明', () async {
+      await store.save(
+        const UpdateState(
+          knownAvailableTag: _tag,
+          knownAvailableSizeBytes: 12345,
+          knownAvailableNotes: 'Fixes',
+        ),
+      );
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        if (_isProbe(uri)) return _redirect('https://github.com$_tagPath');
+        throw const SocketException('api blocked');
+      });
+      final available = _available(
+        await checkerFor(transport).check(manual: true),
+      );
+      expect(available.sizeBytes, 12345);
+      expect(available.notes, 'Fixes');
+    });
+  });
+
+  group('待投递提示与忽略', () {
+    test('自动检查到新版本写 pending_prompt_version', () async {
+      await checkerFor(_happy()).check();
+      expect((await store.load()).pendingPromptVersion, '1.2.0');
+    });
+
+    test('自动检查已是最新清空 pending', () async {
+      await store.save(const UpdateState(pendingPromptVersion: '1.1.0'));
+      await checkerFor(_happy(), localVersion: '1.3.0').check();
+      expect((await store.load()).pendingPromptVersion, '');
+    });
+
+    test('手动检查不写 pending（由关于页自己展示）', () async {
+      await checkerFor(_happy()).check(manual: true);
+      expect((await store.load()).pendingPromptVersion, '');
+    });
+
+    test('手动检查开始时清掉旧的 pending', () async {
+      await store.save(const UpdateState(pendingPromptVersion: '1.0.0'));
+      await checkerFor(_happy()).check(manual: true);
+      expect((await store.load()).pendingPromptVersion, '');
+    });
+
+    test('忽略版本清空 pending，并让手动检查给出被忽略的版本号', () async {
+      final checker = checkerFor(_happy());
+      await checker.skipVersion('1.2.0');
+      expect((await store.load()).pendingPromptVersion, '');
+
+      final result = await checkerFor(_happy()).check(manual: true);
+      expect(result, isA<UpToDate>());
+      expect((result! as UpToDate).skippedVersion, '1.2.0');
+    });
+
+    test('忽略后出现更高版本重新提示', () async {
+      await store.save(const UpdateState(skippedVersion: '1.1.0'));
+      final transport = _happy();
+      final result = await checkerFor(transport).check(manual: true);
+      expect(_available(result).version, '1.2.0');
+    });
+
+    test('clearPendingPrompt 只清提示，不动 last_check_ms', () async {
+      await store.save(
+        UpdateState(
+          lastCheckMs: msOf(DateTime(2026, 12, 14, 10)),
+          pendingPromptVersion: '1.2.0',
+        ),
+      );
+      await checkerFor(_happy()).clearPendingPrompt();
+      final state = await store.load();
+      expect(state.pendingPromptVersion, '');
+      expect(state.lastCheckMs, msOf(DateTime(2026, 12, 14, 10)));
+    });
+
+    test('setAutoCheck 关闭清 pending，开启保留开关值', () async {
+      await store.save(const UpdateState(pendingPromptVersion: '1.2.0'));
+      final checker = checkerFor(_happy());
+      await checker.setAutoCheck(false);
+      var state = await store.load();
+      expect(state.autoCheck, isFalse);
+      expect(state.pendingPromptVersion, '');
+
+      await checker.setAutoCheck(true);
+      state = await store.load();
+      expect(state.autoCheck, isTrue);
     });
   });
 
@@ -686,45 +802,132 @@ void main() {
     });
   });
 
-  group('节流与时钟', () {
-    test('自动检查在 24h 窗口内直接跳过（不建连）', () async {
-      await store.save(const UpdateState(lastCheckMs: _baseMs - 3600000));
+  group('检查点节流与时钟', () {
+    test('同一检查点内再打开不查（15:00 / 09:05 已查）', () async {
+      final now = DateTime(2026, 12, 14, 15);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 14, 9, 5))),
+      );
       final transport = _happy();
-      final result = await checkerFor(transport).check();
+      final result = await checkerFor(transport, nowLocal: now).check();
       expect(result, isNull);
       expect(transport.calls, 0);
     });
 
-    test('超过 24h 后自动检查重新联网', () async {
-      await store.save(const UpdateState(lastCheckMs: _baseMs - 25 * 3600000));
-      final transport = _happy();
-      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
-    });
-
-    test('手动检查绕过节流', () async {
-      await store.save(const UpdateState(lastCheckMs: _baseMs - 3600000));
+    test('16:05 打开补查 16:00 检查点', () async {
+      final now = DateTime(2026, 12, 14, 16, 5);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 14, 9, 5))),
+      );
       final transport = _happy();
       expect(
-        await checkerFor(transport).check(manual: true),
+        await checkerFor(transport, nowLocal: now).check(),
+        isA<UpdateAvailable>(),
+      );
+      expect(transport.calls, 2);
+    });
+
+    test('21:00 两个点都错过只补最近一个（只查一轮）', () async {
+      final now = DateTime(2026, 12, 14, 21);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 13, 16, 5))),
+      );
+      final transport = _happy();
+      expect(
+        await checkerFor(transport, nowLocal: now).check(),
+        isA<UpdateAvailable>(),
+      );
+      expect(transport.calls, 2);
+      expect((await store.load()).lastCheckMs, msOf(now));
+    });
+
+    test('午夜 00:30：昨天 09:05 查过 → 补昨天 16:00', () async {
+      final now = DateTime(2026, 12, 14, 0, 30);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 13, 9, 5))),
+      );
+      final transport = _happy();
+      expect(
+        await checkerFor(transport, nowLocal: now).check(),
+        isA<UpdateAvailable>(),
+      );
+      expect((await store.load()).lastCheckMs, msOf(now));
+    });
+
+    test('午夜 00:30：昨天 16:05 查过 → 不查', () async {
+      final now = DateTime(2026, 12, 14, 0, 30);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 13, 16, 5))),
+      );
+      final transport = _happy();
+      expect(await checkerFor(transport, nowLocal: now).check(), isNull);
+      expect(transport.calls, 0);
+    });
+
+    test('手动检查绕过检查点', () async {
+      final now = DateTime(2026, 12, 14, 10);
+      await store.save(
+        UpdateState(lastCheckMs: msOf(DateTime(2026, 12, 14, 9, 5))),
+      );
+      final transport = _happy();
+      expect(
+        await checkerFor(transport, nowLocal: now).check(manual: true),
         isA<UpdateAvailable>(),
       );
     });
 
-    test('确定失败后 10 分钟内自动路径不再重试', () async {
-      await store.save(const UpdateState(lastAttemptMs: _baseMs - 60000));
+    test('手动成功推进检查点，随后自动路径不再查', () async {
+      final now = DateTime(2026, 12, 14, 9, 30);
       final transport = _happy();
-      expect(await checkerFor(transport).check(), isNull);
+      final checker = checkerFor(transport, nowLocal: now);
+      expect(await checker.check(manual: true), isA<UpdateAvailable>());
+      expect((await store.load()).lastCheckMs, msOf(now));
+
+      final autoTransport = _happy();
+      expect(
+        await checkerFor(
+          autoTransport,
+          nowLocal: DateTime(2026, 12, 14, 15),
+        ).check(),
+        isNull,
+      );
+      expect(autoTransport.calls, 0);
+    });
+
+    test('确定失败后 10 分钟内自动路径不再重试', () async {
+      final now = DateTime(2026, 12, 14, 10);
+      await store.save(
+        UpdateState(lastAttemptMs: msOf(DateTime(2026, 12, 14, 9, 59))),
+      );
+      final transport = _happy();
+      expect(await checkerFor(transport, nowLocal: now).check(), isNull);
       expect(transport.calls, 0);
 
       final laterTransport = _happy();
-      final later = checkerFor(laterTransport, nowMs: _baseMs + 11 * 60 * 1000);
+      final later = checkerFor(
+        laterTransport,
+        nowLocal: DateTime(2026, 12, 14, 10, 11),
+      );
       expect(await later.check(), isA<UpdateAvailable>());
     });
 
-    test('时钟回拨（时间戳在未来）视为过期立即重查', () async {
-      await store.save(const UpdateState(lastCheckMs: _baseMs + 3600000));
+    test('时钟回拨超过 1 小时视为记录不可信，补查一次', () async {
+      final now = DateTime(2026, 12, 14, 10);
+      await store.save(UpdateState(lastCheckMs: msOf(now) + 2 * 3600000));
       final transport = _happy();
-      expect(await checkerFor(transport).check(), isA<UpdateAvailable>());
+      expect(
+        await checkerFor(transport, nowLocal: now).check(),
+        isA<UpdateAvailable>(),
+      );
+      expect((await store.load()).lastCheckMs, msOf(now));
+    });
+
+    test('时钟回拨小于容差：按检查点比较，不来回重查', () async {
+      final now = DateTime(2026, 12, 14, 10);
+      await store.save(UpdateState(lastCheckMs: msOf(now) + 10 * 60000));
+      final transport = _happy();
+      expect(await checkerFor(transport, nowLocal: now).check(), isNull);
+      expect(transport.calls, 0);
     });
 
     test('auto_check=false 时自动路径不检查，手动仍可用', () async {
@@ -791,6 +994,24 @@ void main() {
       final state = await store.load();
       expect(state.lastCheckMs, 123);
       expect(state.lastAttemptMs, _baseMs);
+    });
+
+    test('旧 JSON 没有 pending 字段也能读（回落空串）', () {
+      final state = UpdateState.fromJson(<String, Object?>{
+        'last_check_ms': 123,
+      });
+      expect(state.lastCheckMs, 123);
+      expect(state.pendingPromptVersion, '');
+    });
+
+    test('pending_prompt_version 往返持久化，坏类型回落空串', () async {
+      await store.save(const UpdateState(pendingPromptVersion: '1.2.0'));
+      expect((await store.load()).pendingPromptVersion, '1.2.0');
+      expect(
+        UpdateState.fromJson(<String, Object?>{'pending_prompt_version': 3})
+            .pendingPromptVersion,
+        '',
+      );
     });
 
     test('状态文件损坏回落默认值，不抛异常', () async {

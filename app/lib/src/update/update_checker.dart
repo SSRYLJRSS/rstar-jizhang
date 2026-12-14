@@ -7,8 +7,9 @@
 // 仓库页，且下载入口始终是常量 `kReleasePageUrl`。远端 tag 只用于展示与
 // 比对版本，绝不参与拼接下载 URL。
 //
-// 失败一律归并为 [UpdateUnknown]：检查更新是附加动作，任何异常都不能冒到 UI
-// 或阻塞记账。
+// 探针阶段的失败归并为 [UpdateUnknown]；探针已确认更高 tag 后，详情 API 失败
+// 按「有新版本、大小/说明未知」处理，不把已确认的更新降级掉。检查更新是附加
+// 动作，任何异常都不能冒到 UI 或阻塞记账。
 library;
 
 import 'dart:async';
@@ -16,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../platform/channel.dart';
+import 'update_schedule.dart';
 import 'update_state.dart';
 
 /// 仓库 slug（唯一可信来源）。
@@ -50,9 +52,6 @@ const Duration kUpdateConnectTimeout = Duration(seconds: 5);
 
 /// 单次请求（含读完 body）的超时。
 const Duration kUpdateRequestTimeout = Duration(seconds: 8);
-
-/// 自动检查的最小间隔（每天最多一次）。
-const Duration kAutoCheckInterval = Duration(hours: 24);
 
 /// 确定失败后的自动重试静默期。
 const Duration kAutoRetryBlock = Duration(minutes: 10);
@@ -194,10 +193,16 @@ class UpdateAvailable extends UpdateResult {
   final String url;
 }
 
-/// 已是最新（含本地版本更高、用户跳过的版本）。
+/// 已是最新（含本地版本更高、用户忽略的版本）。
 class UpToDate extends UpdateResult {
   /// 创建结果。
-  const UpToDate();
+  ///
+  /// [skippedVersion] 非空表示远端版本就是用户忽略过的那个版本；关于页据此
+  /// 显示「已忽略 vX.Y.Z」而不是误报「已是最新」。
+  const UpToDate({this.skippedVersion});
+
+  /// 被用户忽略的远端版本号（`X.Y.Z`）；null 表示确实已是最新。
+  final String? skippedVersion;
 }
 
 /// 无法确定（网络/限流/异常响应/本地版本不可解析）。
@@ -458,7 +463,8 @@ class UpdateChecker {
   Future<UpdateResult?> check({bool manual = false}) {
     final pending = _inflight;
     if (pending != null) return pending;
-    final nowMs = _now().millisecondsSinceEpoch;
+    final now = _now();
+    final nowMs = now.millisecondsSinceEpoch;
     if (manual) {
       final delta = nowMs - _lastManualStartMs;
       if (delta >= 0 && delta < kManualCheckDebounce.inMilliseconds) {
@@ -467,36 +473,51 @@ class UpdateChecker {
       _lastManualStartMs = nowMs;
     }
     late final Future<UpdateResult?> run;
-    run = _runCheck(manual, nowMs).whenComplete(() {
+    run = _runCheck(manual, now, nowMs).whenComplete(() {
       if (identical(_inflight, run)) _inflight = null;
     });
     _inflight = run;
     return run;
   }
 
-  /// 记录「跳过此版本」；下次同版本不再提示。
+  /// 读取当前本地状态（自动开关、待投递提示等 UI 需要）。
+  Future<UpdateState> readState() => _store.load();
+
+  /// 记录「忽略此版本」；下次同版本不再提示，并清掉待投递提示。
   Future<void> skipVersion(String version) async {
     final state = await _store.load();
     await _store.save(
-      UpdateState(
-        lastCheckMs: state.lastCheckMs,
-        lastAttemptMs: state.lastAttemptMs,
-        skippedVersion: version,
-        autoCheck: state.autoCheck,
-        etag: state.etag,
-        knownAvailableTag: state.knownAvailableTag,
-        knownAvailableSizeBytes: state.knownAvailableSizeBytes,
-        knownAvailableNotes: state.knownAvailableNotes,
+      state.copyWith(skippedVersion: version, pendingPromptVersion: ''),
+    );
+  }
+
+  /// 保存「自动检查更新」开关；关闭时清掉待投递提示。
+  Future<void> setAutoCheck(bool enabled) async {
+    final state = await _store.load();
+    await _store.save(
+      state.copyWith(
+        autoCheck: enabled,
+        pendingPromptVersion: enabled ? state.pendingPromptVersion : '',
       ),
     );
   }
 
-  Future<UpdateResult?> _runCheck(bool manual, int nowMs) async {
+  /// 清掉待投递的自动提示（展示过或用户已处理）。
+  Future<void> clearPendingPrompt() async {
     final state = await _store.load();
+    if (state.pendingPromptVersion.isEmpty) return;
+    await _store.save(state.copyWith(pendingPromptVersion: ''));
+  }
+
+  Future<UpdateResult?> _runCheck(bool manual, DateTime now, int nowMs) async {
+    var state = await _store.load();
     if (!manual) {
-      if (!state.autoCheck) return null;
-      if (_within(nowMs, state.lastCheckMs, kAutoCheckInterval)) return null;
+      if (!isUpdateCheckDue(state, now.toLocal(), nowMs)) return null;
       if (_within(nowMs, state.lastAttemptMs, kAutoRetryBlock)) return null;
+    } else if (state.pendingPromptVersion.isNotEmpty) {
+      // 手动检查由关于页自己展示结果，旧的自动待投递提示不应再冒出来。
+      state = state.copyWith(pendingPromptVersion: '');
+      await _store.save(state);
     }
 
     final local = parseVersion(await _safeLocalVersion());
@@ -514,20 +535,34 @@ class UpdateChecker {
         return const UpdateUnknown(UpdateUnknownReason.badResponse);
       }
       final versionText = remote.display;
-      if (compareVersions(remote, local) <= 0 ||
-          versionText == state.skippedVersion) {
-        // 已是最新（含用户跳过的版本）：清掉旧的新版本缓存，避免下次 304
-        // 拿旧版本信息误导 UI。
-        await _markSuccess(state, nowMs, replaceKnownAvailable: true);
-        return const UpToDate();
+      final ignored = versionText == state.skippedVersion;
+      if (compareVersions(remote, local) <= 0 || ignored) {
+        // 已是最新（含用户忽略的版本）：清掉旧的新版本缓存，避免下次 304
+        // 拿旧版本信息误导 UI。保留被忽略的版本号，让手动检查能说清楚原因。
+        await _markSuccess(
+          state,
+          nowMs,
+          replaceKnownAvailable: true,
+          pendingPromptVersion: '',
+        );
+        return UpToDate(skippedVersion: ignored ? versionText : null);
       }
 
-      final details = await _fetchRelease(tag, state);
+      // 探针已确认远端 tag 高于本地。详情请求只负责补齐大小与说明；网络或
+      // API 失败时不能把已确认的新版本降级成 Unknown（国内常见探针可用、
+      // 详情 API 被墙），按「有新版本、详情未知」返回，仍可打开 Release 页。
+      _ReleaseDetails? details;
+      try {
+        details = await _fetchRelease(tag, state);
+      } catch (error) {
+        if (_transportFailureReason(error) == null) rethrow;
+        details = null;
+      }
+      final pendingPrompt = manual ? '' : versionText;
       if (details == null) {
         // 304 只代表 API 内容没变，不代表本地已是最新：探针已确认远端 tag
         // 高于本地，必须沿用已知的新版本结论，不能降级成 UpToDate。
-        // 只有可复用缓存时才发条件请求，所以正常不会在无缓存时收到 304；
-        // 这里仍兜底：无缓存也返回有新版本（大小/说明未知），绝不算最新。
+        // 详情请求失败同样落到这里：有同 tag 缓存就沿用，没有就只报版本号。
         final cached = state.knownAvailableTag == tag;
         await _markSuccess(
           state,
@@ -538,6 +573,7 @@ class UpdateChecker {
               ? state.knownAvailableSizeBytes
               : null,
           knownAvailableNotes: cached ? state.knownAvailableNotes : null,
+          pendingPromptVersion: pendingPrompt,
         );
         return UpdateAvailable(
           version: versionText,
@@ -555,6 +591,7 @@ class UpdateChecker {
         knownAvailableTag: tag,
         knownAvailableSizeBytes: details.sizeBytes,
         knownAvailableNotes: details.notes,
+        pendingPromptVersion: pendingPrompt,
       );
       return UpdateAvailable(
         version: versionText,
@@ -753,37 +790,21 @@ class UpdateChecker {
     String knownAvailableTag = '',
     int? knownAvailableSizeBytes,
     String? knownAvailableNotes,
+    required String pendingPromptVersion,
   }) => _store.save(
-    UpdateState(
+    state.copyWith(
       lastCheckMs: nowMs,
-      lastAttemptMs: state.lastAttemptMs,
-      skippedVersion: state.skippedVersion,
-      autoCheck: state.autoCheck,
-      etag: etag ?? state.etag,
-      knownAvailableTag: replaceKnownAvailable
-          ? knownAvailableTag
-          : state.knownAvailableTag,
-      knownAvailableSizeBytes: replaceKnownAvailable
-          ? knownAvailableSizeBytes
-          : state.knownAvailableSizeBytes,
-      knownAvailableNotes: replaceKnownAvailable
-          ? knownAvailableNotes
-          : state.knownAvailableNotes,
+      etag: etag,
+      knownAvailableTag: knownAvailableTag,
+      knownAvailableSizeBytes: knownAvailableSizeBytes,
+      knownAvailableNotes: knownAvailableNotes,
+      resetKnownAvailable: replaceKnownAvailable,
+      pendingPromptVersion: pendingPromptVersion,
     ),
   );
 
-  Future<void> _markFailure(UpdateState state, int nowMs) => _store.save(
-    UpdateState(
-      lastCheckMs: state.lastCheckMs,
-      lastAttemptMs: nowMs,
-      skippedVersion: state.skippedVersion,
-      autoCheck: state.autoCheck,
-      etag: state.etag,
-      knownAvailableTag: state.knownAvailableTag,
-      knownAvailableSizeBytes: state.knownAvailableSizeBytes,
-      knownAvailableNotes: state.knownAvailableNotes,
-    ),
-  );
+  Future<void> _markFailure(UpdateState state, int nowMs) =>
+      _store.save(state.copyWith(lastAttemptMs: nowMs));
 
   static bool _within(int nowMs, int lastMs, Duration window) {
     if (lastMs <= 0) return false;
