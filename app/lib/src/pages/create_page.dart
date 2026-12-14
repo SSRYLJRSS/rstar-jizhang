@@ -602,10 +602,23 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
+  /// 选择器内新建分类后重拉当前档分类树（同时更新记账页的常用分类快照）。
+  Future<List<CategoryGroupTreeDto>> _loadTreeForPicker() async {
+    final info = _info;
+    if (info == null) return _tree;
+    final tree = await widget.dataSource.loadCategoryTree(
+      info.bookId,
+      _detailType,
+    );
+    if (mounted) setState(() => _tree = tree);
+    return tree;
+  }
+
   /// 分类选择器（左组右类）。
   Future<void> _pickCategory() async {
     if (_kind == EntryKind.transfer || _tree.isEmpty) return;
     final s = stringsOf(context);
+    final info = _info;
     final choice = await _withSheet(
       () => CategoryPickerSheet.show(
         context: context,
@@ -616,6 +629,15 @@ class _CreatePageState extends State<CreatePage> {
         title: _kindName(s),
         manageLabel: s.manageCategories,
         onManage: _manageCategoriesFromPicker,
+        loadTree: _loadTreeForPicker,
+        onCreateGroup: info == null
+            ? null
+            : (name) =>
+                  widget.dataSource.insertGroup(info.bookId, _detailType, name),
+        onCreateCategory: info == null
+            ? null
+            : (groupId, name) =>
+                  widget.dataSource.insertCategory(info.bookId, groupId, name),
       ),
     );
     if (choice == null || !mounted) return;
@@ -1814,7 +1836,9 @@ class _CreatePageState extends State<CreatePage> {
       await open();
       return;
     }
-    await Navigator.of(context).pushNamed('/categories');
+    // 带上当前记账类型：从支出进来就落在支出 tab，不用再点一下（D2）。
+    await Navigator.of(context)
+        .pushNamed('/categories', arguments: _detailType);
   }
 
   /// 打开分类管理；返回后重载分类树（新建的分类立即可选）。

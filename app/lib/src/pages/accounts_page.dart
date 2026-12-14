@@ -1397,8 +1397,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   DateTime? _expireDate;
   int _billingDayMode = 0;
 
-  /// 键盘当前编辑的金额字段：0 = 初始余额，1 = 信用额度。
-  int _activeField = 0;
+  /// 键盘当前编辑的金额字段：0 = 初始余额，1 = 信用额度，null = 键盘收起。
+  int? _activeField;
+
+  /// 名称为空的字段级错误（输入变化后立即清除）。
+  String? _nameError;
+
+  /// 表单级错误：校验失败与 bridge 失败都固定在页脚上方显示，不走 SnackBar。
+  String? _formError;
 
   bool get _isEdit => widget.edit != null;
 
@@ -1417,7 +1423,12 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   bool get _canToggleSign =>
       _canEditBalance && _activeField == 0 && _kind != 0 && _kind != 1;
 
-  AmountInput get _activeInput => _activeField == 0 ? _balance : _limit;
+  AmountInput get _activeInput => _activeField == 1 ? _limit : _balance;
+
+  /// 名称输入变化：清掉字段级错误，保存错误保留到下一次点保存。
+  void _onNameChanged() {
+    if (_nameError != null) setState(() => _nameError = null);
+  }
 
   @override
   void initState() {
@@ -1441,12 +1452,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
           : null;
       _billingDayMode = e.billingDayMode;
       if (e.limitCents > 0) prefillCents(_limit, e.limitCents);
-      _activeField = 1;
     }
+    // 进表单不自动弹键盘：点「初始余额 / 信用额度」行才展开（E1）。
+    _name.addListener(_onNameChanged);
   }
 
   @override
   void dispose() {
+    _name.removeListener(_onNameChanged);
     _name.dispose();
     _cardNum.dispose();
     _sharedGroup.dispose();
@@ -1492,7 +1505,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   /// 负号收回，避免隐藏状态把负数带进保存。
   void _selectKind(int kind) => setState(() {
     _kind = kind;
-    if (!_canEditLimit) _activeField = 0;
+    // 切走信用卡后额度行消失：键盘目标落回初始余额；无可编辑金额则收起。
+    if (!_canEditLimit && _activeField == 1) {
+      _activeField = _canEditBalance ? 0 : null;
+    }
     if ((kind == 0 || kind == 1) && _balance.negative) _balance.toggleSign();
   });
 
@@ -1516,10 +1532,18 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final s = stringsOf(context);
     final name = _name.text.trim();
     if (name.isEmpty) {
-      _toast(s.enterName);
+      // 字段下红字 + 页脚上方错误条：弹层里的用户看不到 ScaffoldMessenger。
+      setState(() {
+        _nameError = s.enterName;
+        _formError = s.enterName;
+      });
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _nameError = null;
+      _formError = null;
+    });
     try {
       final e = widget.edit;
       // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）的 UI 已删除，但仍然原样回传：
@@ -1556,8 +1580,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _formError = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
   }
 
@@ -1590,15 +1616,21 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      _toast(userError(err, s, fallback: s.msgDeleteFailed));
+      setState(() {
+        _formError = userError(err, s, fallback: s.msgDeleteFailed);
+      });
     }
   }
 
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  /// 收起自绘键盘（进入文本框 / 点同一金额行时调用）。
+  void _collapseKeypad() {
+    if (_activeField == null) return;
+    setState(() => _activeField = null);
+  }
+
+  /// 进入系统 IME 前先收起自绘键盘：两者互斥，避免叠在一起。
+  void _beforeIme() {
+    if (_activeField != null) setState(() => _activeField = null);
   }
 
   @override
@@ -1606,241 +1638,351 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final s = stringsOf(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final keyboardOpen = _hasAmountEditor && _activeField != null;
     return PickerSheet(
       title: _isEdit ? s.editAccount : s.newAccount,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(Tokens.s8, 0, Tokens.s8, Tokens.s24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            SectionHeader(
-              s.name,
+      // 固定页脚：内容单子滚动，保存按钮与错误条不随滚动移出屏幕。
+      scrollable: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
-                Tokens.s12,
-                Tokens.s4,
                 Tokens.s8,
-              ),
-            ),
-            AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              child: TextField(
-                controller: _name,
-                textInputAction: TextInputAction.done,
-                decoration: cardInputDecoration(hint: s.nameHint),
-              ),
-            ),
-            SectionHeader(
-              s.accountKind,
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
+                0,
+                Tokens.s8,
                 Tokens.s16,
-                Tokens.s4,
-                Tokens.s8,
               ),
+              child: _buildFields(context, s, theme, scheme),
             ),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[
-                  for (var k = 0; k < 8; k++) s.accountKindName(k),
-                ],
-                selectedIndex: _kind,
-                onChanged: _selectKind,
-              ),
-            ),
-            if (_hasAmountEditor) ...<Widget>[
-              // 金额行的标签在行内（初始余额 / 信用额度），不再重复分组标题
-              const SizedBox(height: Tokens.s16),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: <Widget>[
-                    if (_canEditBalance) _amountRow(0, s.initialBalance, s),
-                    if (_canEditBalance && _canEditLimit)
-                      Divider(
-                        height: Tokens.dividerThickness,
-                        thickness: Tokens.dividerThickness,
-                        indent: Tokens.s16,
-                        endIndent: Tokens.s16,
-                        color: scheme.outlineVariant,
-                      ),
-                    if (_canEditLimit) _amountRow(1, s.creditLimit, s),
-                  ],
-                ),
-              ),
-              const SizedBox(height: Tokens.s12),
-              KeyPad(
-                onDigit: _pushDigit,
-                onDot: _pushDot,
-                onBackspace: _pushBackspace,
-                // 只有初始余额行、非现金 / 储蓄卡时才有 ±；其余情况仍是计算器键。
-                onToggleSign: _canToggleSign ? _toggleBalanceSign : null,
-                againLabel: s.keyAgain,
-                saveLabel: s.save,
-                enabled: !_saving,
-                onSave: _saving ? null : _save,
-              ),
-            ] else ...<Widget>[
-              // 编辑态且非信用卡：余额由明细驱动，只提示一句（无金额键盘）
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s4,
-                  Tokens.s16,
-                  Tokens.s4,
-                  0,
-                ),
-                child: Text(
-                  s.balanceByDetails,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: Tokens.s16),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: SwitchListTile(
-                title: Text(s.includeInNet),
-                value: _includeInNet,
-                onChanged: (value) => setState(() => _includeInNet = value),
-              ),
-            ),
-            if (_kind == _kindCreditCard) ...<Widget>[
-              SectionHeader(
-                s.billingDay,
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s4,
-                  Tokens.s16,
-                  Tokens.s4,
-                  Tokens.s8,
-                ),
-              ),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: <Widget>[
-                    _dayRow(
-                      s.billingDay,
-                      _billingDate,
-                      (v) => setState(() => _billingDate = v),
-                    ),
-                    Divider(
-                      height: Tokens.dividerThickness,
-                      thickness: Tokens.dividerThickness,
-                      indent: Tokens.s16,
-                      endIndent: Tokens.s16,
-                      color: scheme.outlineVariant,
-                    ),
-                    _dayRow(
-                      s.dueDate,
-                      _repayDate,
-                      (v) => setState(() => _repayDate = v),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            SectionHeader(
-              s.accountExtra,
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
-                Tokens.s16,
-                Tokens.s4,
-                Tokens.s8,
-              ),
-            ),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: <Widget>[
-                  ListTile(
-                    title: Text(s.sharedLimitGroup),
-                    subtitle: Text(s.sharedLimitHint),
-                    trailing: SizedBox(
-                      width: 180,
-                      child: TextField(
-                        controller: _sharedGroup,
-                        textAlign: TextAlign.end,
-                        decoration: cardTrailingInputDecoration(hint: '--'),
-                      ),
-                    ),
-                  ),
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
-                  ),
-                  ListTile(
-                    title: Text(s.maxLimit),
-                    trailing: SizedBox(
-                      width: 140,
-                      child: TextField(
-                        controller: _maxLimitText,
-                        textAlign: TextAlign.end,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: cardTrailingInputDecoration(
-                          hint: '0.00',
-                          suffix: s.yuan,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Divider(
-                    height: Tokens.dividerThickness,
-                    thickness: Tokens.dividerThickness,
-                    indent: Tokens.s16,
-                    endIndent: Tokens.s16,
-                    color: scheme.outlineVariant,
-                  ),
-                  ListTile(
-                    title: Text(s.accountExpireDate),
-                    subtitle: Text(
-                      '${s.accountExpireDateHint} · '
-                      '${_expireDate == null ? s.notSet : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}'}',
-                    ),
-                    onTap: _pickExpireDate,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Tokens.s12),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: SwitchListTile(
-                title: Text(s.hideWhenZero),
-                value: _hideType == 1,
-                onChanged: (v) => setState(() => _hideType = v ? 1 : 0),
-              ),
-            ),
-            // 有键盘时保存走键盘右列；无键盘时补一个主按钮
-            if (!_hasAmountEditor) ...<Widget>[
-              const SizedBox(height: Tokens.s16),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                child: Text(s.save),
-              ),
-            ],
-            if (_isEdit) ...<Widget>[
-              const SizedBox(height: Tokens.s16),
-              TextButton(
-                style: TextButton.styleFrom(foregroundColor: scheme.error),
-                onPressed: _saving ? null : _delete,
-                child: Text(s.deleteAccount),
-              ),
-            ],
-          ],
-        ),
+          ),
+          AnimatedSize(
+            duration: Tokens.chipDuration,
+            curve: Tokens.chipCurve,
+            alignment: Alignment.bottomCenter,
+            child: keyboardOpen
+                ? KeyPad(
+                    mode: KeyPadMode.compact,
+                    onDigit: _pushDigit,
+                    onDot: _pushDot,
+                    onBackspace: _pushBackspace,
+                    // 只有初始余额行、非现金 / 储蓄卡时才有 ±；其余情况仍是计算器键。
+                    onToggleSign: _canToggleSign ? _toggleBalanceSign : null,
+                    againLabel: s.keyAgain,
+                    saveLabel: s.save,
+                    enabled: !_saving,
+                    onCollapse: _collapseKeypad,
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (_formError != null) _errorBanner(scheme, _formError!),
+          _footer(context, s, scheme),
+        ],
       ),
     );
   }
 
-  /// 金额行（点击成为键盘目标；当前目标用主色强调）。
+  /// 滚动区字段（名称 / 类型 / 金额 / 开关 / 信用卡日期 / 扩展信息）。
+  Widget _buildFields(
+    BuildContext context,
+    RstarStrings s,
+    ThemeData theme,
+    ColorScheme scheme,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SectionHeader(
+          s.name,
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s4,
+            Tokens.s12,
+            Tokens.s4,
+            Tokens.s8,
+          ),
+        ),
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+          child: TextField(
+            controller: _name,
+            textInputAction: TextInputAction.done,
+            onTap: _beforeIme,
+            decoration: cardInputDecoration(hint: s.nameHint),
+          ),
+        ),
+        if (_nameError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s4,
+              Tokens.s4,
+              0,
+            ),
+            child: Text(
+              _nameError!,
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.error,
+              ),
+            ),
+          ),
+        SectionHeader(
+          s.accountKind,
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s4,
+            Tokens.s16,
+            Tokens.s4,
+            Tokens.s8,
+          ),
+        ),
+        AppCard(
+          padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+          child: PillTabs(
+            items: <String>[for (var k = 0; k < 8; k++) s.accountKindName(k)],
+            selectedIndex: _kind,
+            onChanged: _selectKind,
+          ),
+        ),
+        if (_hasAmountEditor) ...<Widget>[
+          // 金额行的标签在行内（初始余额 / 信用额度），不再重复分组标题
+          const SizedBox(height: Tokens.s16),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: <Widget>[
+                if (_canEditBalance) _amountRow(0, s.initialBalance, s),
+                if (_canEditBalance && _canEditLimit)
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: scheme.outlineVariant,
+                  ),
+                if (_canEditLimit) _amountRow(1, s.creditLimit, s),
+              ],
+            ),
+          ),
+        ] else ...<Widget>[
+          // 编辑态且非信用卡：余额由明细驱动，只提示一句（无金额键盘）
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s4,
+              0,
+            ),
+            child: Text(
+              s.balanceByDetails,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: Tokens.s16),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: SwitchListTile(
+            title: Text(s.includeInNet),
+            value: _includeInNet,
+            onChanged: (value) => setState(() => _includeInNet = value),
+          ),
+        ),
+        if (_kind == _kindCreditCard) ...<Widget>[
+          SectionHeader(
+            s.billingDay,
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s4,
+              Tokens.s8,
+            ),
+          ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: <Widget>[
+                _dayRow(
+                  s.billingDay,
+                  _billingDate,
+                  (v) => setState(() => _billingDate = v),
+                ),
+                Divider(
+                  height: Tokens.dividerThickness,
+                  thickness: Tokens.dividerThickness,
+                  indent: Tokens.s16,
+                  endIndent: Tokens.s16,
+                  color: scheme.outlineVariant,
+                ),
+                _dayRow(
+                  s.dueDate,
+                  _repayDate,
+                  (v) => setState(() => _repayDate = v),
+                ),
+              ],
+            ),
+          ),
+        ],
+        SectionHeader(
+          s.accountExtra,
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s4,
+            Tokens.s16,
+            Tokens.s4,
+            Tokens.s8,
+          ),
+        ),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                title: Text(s.sharedLimitGroup),
+                subtitle: Text(s.sharedLimitHint),
+                trailing: SizedBox(
+                  width: 180,
+                  child: TextField(
+                    controller: _sharedGroup,
+                    textAlign: TextAlign.end,
+                    onTap: _beforeIme,
+                    decoration: cardTrailingInputDecoration(hint: '--'),
+                  ),
+                ),
+              ),
+              Divider(
+                height: Tokens.dividerThickness,
+                thickness: Tokens.dividerThickness,
+                indent: Tokens.s16,
+                endIndent: Tokens.s16,
+                color: scheme.outlineVariant,
+              ),
+              ListTile(
+                title: Text(s.maxLimit),
+                trailing: SizedBox(
+                  width: 140,
+                  child: TextField(
+                    controller: _maxLimitText,
+                    textAlign: TextAlign.end,
+                    onTap: _beforeIme,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: cardTrailingInputDecoration(
+                      hint: '0.00',
+                      suffix: s.yuan,
+                    ),
+                  ),
+                ),
+              ),
+              Divider(
+                height: Tokens.dividerThickness,
+                thickness: Tokens.dividerThickness,
+                indent: Tokens.s16,
+                endIndent: Tokens.s16,
+                color: scheme.outlineVariant,
+              ),
+              ListTile(
+                title: Text(s.accountExpireDate),
+                subtitle: Text(
+                  '${s.accountExpireDateHint} · '
+                  '${_expireDate == null ? s.notSet : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}'}',
+                ),
+                onTap: _pickExpireDate,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Tokens.s12),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: SwitchListTile(
+            title: Text(s.hideWhenZero),
+            value: _hideType == 1,
+            onChanged: (v) => setState(() => _hideType = v ? 1 : 0),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 页脚上方常驻错误条（errorContainer 底）：滚动与键盘都不影响可见性。
+  Widget _errorBanner(ColorScheme scheme, String message) {
+    return Container(
+      width: double.infinity,
+      color: scheme.errorContainer,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s8,
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.error_outline,
+            size: Tokens.iconSm,
+            color: scheme.onErrorContainer,
+          ),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.onErrorContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 固定页脚：整宽主按钮 + 编辑态删除（次按钮）。
+  Widget _footer(BuildContext context, RstarStrings s, ColorScheme scheme) {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(
+            color: Tokens.hairlineOf(context),
+            width: Tokens.borderWidth,
+          ),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: Tokens.actionMin,
+            child: FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(s.save),
+            ),
+          ),
+          if (_isEdit) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            SizedBox(
+              height: Tokens.actionMin,
+              child: TextButton(
+                style: TextButton.styleFrom(foregroundColor: scheme.error),
+                onPressed: _saving ? null : _delete,
+                child: Text(s.deleteAccount),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 金额行（点击成为键盘目标；当前目标用主色强调；再点同一行收起）。
   Widget _amountRow(int index, String label, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1849,7 +1991,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: () => setState(() => _activeField = index),
+        onTap: () {
+          // 自绘键盘与系统 IME 互斥：切到金额行前先让文本框失焦。
+          FocusManager.instance.primaryFocus?.unfocus();
+          setState(() {
+            _activeField = active ? null : index;
+          });
+        },
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(

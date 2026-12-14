@@ -942,9 +942,6 @@ abstract class RstarStrings {
   /// 记一笔分类选择器右上角的「管理分类」动作。
   String get manageCategories;
 
-  /// 一级组行尾的二级分类数量。
-  String categoryCount(int count);
-
   /// 删除一级组的确认说明（提示影响历史明细 + 可回收站恢复）。
   String get msgDeleteGroupWarn;
 
@@ -1943,6 +1940,15 @@ abstract class RstarStrings {
 
   /// 清除搜索。
   String get clearSearch;
+
+  /// 当前一级分类下还没有二级分类。
+  String get noCategoriesInGroup;
+
+  /// 新建/改名时同类型下已有同名分类。
+  String get duplicateCategoryName;
+
+  /// 在某个一级分类下新建二级分类（菜单项）。
+  String newCategoryUnder(String group);
 
   /// 应用内总开关标题（独立于系统无障碍授权）。
   String get autoMasterSwitchTitle;
@@ -3984,8 +3990,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get manageCategories => '管理分类';
   @override
-  String categoryCount(int count) => '$count 个分类';
-  @override
   String get msgDeleteGroupWarn => '删除后该分组与其下分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
   @override
   String get msgDeleteCategoryWarn => '删除后该分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
@@ -4872,6 +4876,12 @@ class RstarStringsZh extends RstarStrings {
   String get noMatchingCategory => '没有匹配分类';
   @override
   String get clearSearch => '清除搜索';
+  @override
+  String get noCategoriesInGroup => '还没有分类';
+  @override
+  String get duplicateCategoryName => '已有同名分类';
+  @override
+  String newCategoryUnder(String group) => '在「$group」下新建二级分类';
 
   @override
   String get autoMasterSwitchTitle => '应用内总开关';
@@ -6698,8 +6708,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get manageCategories => 'Manage categories';
   @override
-  String categoryCount(int count) => '$count categories';
-  @override
   String get msgDeleteGroupWarn =>
       'The group and its categories will no longer appear when recording. '
       'Existing entries are kept and can be restored from the recycle bin';
@@ -7675,6 +7683,13 @@ class RstarStringsEn extends RstarStrings {
   String get noMatchingCategory => 'No matching categories';
   @override
   String get clearSearch => 'Clear search';
+  @override
+  String get noCategoriesInGroup => 'No categories yet';
+  @override
+  String get duplicateCategoryName =>
+      'A category with this name already exists';
+  @override
+  String newCategoryUnder(String group) => 'New subcategory under "$group"';
 
   @override
   String get autoMasterSwitchTitle => 'In-app switch';

@@ -1,4 +1,4 @@
-// 数字键盘（WP-16）：记一笔页底部常驻键盘。
+// 数字键盘（WP-16）：记一笔页底部常驻键盘；表单里用 compact 紧凑档。
 //
 // 布局（docs/ui-spec/04-spec-create.md / §A3）：
 //   左 3 列 × 4 行：1 2 3 / 4 5 6 / 7 8 9 / 🧮 0 .
@@ -11,7 +11,109 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n.dart';
 import '../tokens.dart';
+
+/// 键盘形态。
+enum KeyPadMode {
+  /// 记账页基准键盘：数字区 + 退格 / 再记 / 保存。
+  full,
+
+  /// 表单内嵌键盘：数字区 + 退格 + 收起条，保存由表单固定页脚承担。
+  compact,
+}
+
+/// 金额数字区：3 列 × 4 行数字键（1–9、🧮/±、0、小数点），不含右侧动作列。
+///
+/// 拆出来是为了让记账页的 [KeyPad.full] 与账户 / 预算等表单的紧凑键盘共用
+/// 同一套数字网格，避免两处各画一遍导致尺寸漂移。
+class AmountKeyPad extends StatelessWidget {
+  /// 创建数字区。
+  const AmountKeyPad({
+    super.key,
+    required this.onDigit,
+    this.onDot,
+    this.onCalculator,
+    this.onToggleSign,
+    this.enabled = true,
+  });
+
+  /// 数字键回调。
+  final ValueChanged<int> onDigit;
+
+  /// 小数点回调。
+  final VoidCallback? onDot;
+
+  /// 计算器回调。
+  final VoidCallback? onCalculator;
+
+  /// 正负号回调（非 null 时左下角显示 ±，取代计算器键）。
+  final VoidCallback? onToggleSign;
+
+  /// 是否可用。
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final digit = enabled ? onDigit : null;
+    return Column(
+      children: <Widget>[
+        _digitRow(<int>[7, 8, 9], digit),
+        const SizedBox(height: Tokens.s4),
+        _digitRow(<int>[4, 5, 6], digit),
+        const SizedBox(height: Tokens.s4),
+        _digitRow(<int>[1, 2, 3], digit),
+        const SizedBox(height: Tokens.s4),
+        SizedBox(
+          height: Tokens.keyHeight,
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: onToggleSign != null
+                    ? _Key(label: '±', onTap: enabled ? onToggleSign : null)
+                    : _Key(
+                        icon: Icons.calculate_outlined,
+                        onTap: enabled ? onCalculator : null,
+                      ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              Expanded(
+                child: _Key(
+                  label: '0',
+                  onTap: digit == null ? null : () => digit(0),
+                ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              Expanded(
+                child: _Key(label: '.', onTap: enabled ? onDot : null),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 一行三个数字键。
+  Widget _digitRow(List<int> digits, ValueChanged<int>? handler) {
+    return SizedBox(
+      height: Tokens.keyHeight,
+      child: Row(
+        children: <Widget>[
+          for (var i = 0; i < digits.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: Tokens.s4),
+            Expanded(
+              child: _Key(
+                label: '${digits[i]}',
+                onTap: handler == null ? null : () => handler(digits[i]),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 /// 数字键盘：`KeyPad(onDigit: ..., againLabel: '再记', saveLabel: '保存', ...)`。
 ///
@@ -23,7 +125,10 @@ import '../tokens.dart';
 /// - [onSaveAndAgain]：再记回调（右列中；null 时置灰）；
 /// - [onSave]：保存回调（右列下，主色大块；null 时置灰）；
 /// - [againLabel] / [saveLabel]：右列文案（调用方从 l10n 传入）；
-/// - [enabled]：整体禁用（保存中）。
+/// - [enabled]：整体禁用（保存中）；
+/// - [mode]：[KeyPadMode.full] 为记账页基准外观，[KeyPadMode.compact] 只保留
+///   数字、退格与收起条，保存改由表单固定页脚承担；
+/// - [onCollapse]：紧凑档的收起回调；非 null 时顶部显示 44dp 收起条。
 class KeyPad extends StatelessWidget {
   /// 创建数字键盘。
   const KeyPad({
@@ -38,6 +143,8 @@ class KeyPad extends StatelessWidget {
     this.onSaveAndAgain,
     this.onSave,
     this.enabled = true,
+    this.mode = KeyPadMode.full,
+    this.onCollapse,
   });
 
   /// 数字键回调。
@@ -70,12 +177,21 @@ class KeyPad extends StatelessWidget {
   /// 是否整体可用。
   final bool enabled;
 
+  /// 键盘形态。
+  final KeyPadMode mode;
+
+  /// 紧凑档收起回调（非 null 时顶部显示收起条）。
+  final VoidCallback? onCollapse;
+
   /// 键盘总高（4 行键 + 3 道 4dp 间隙）。
   static const double _totalHeight = Tokens.keyHeight * 4 + Tokens.s4 * 3;
 
+  /// 收起条高。
+  static const double _collapseHeight = 44;
+
   @override
   Widget build(BuildContext context) {
-    final digit = enabled ? onDigit : null;
+    if (mode == KeyPadMode.compact) return _buildCompact(context);
     return Padding(
       padding: const EdgeInsets.all(Tokens.s4),
       child: SizedBox(
@@ -84,47 +200,12 @@ class KeyPad extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Expanded(
-              child: Column(
-                children: <Widget>[
-                  _digitRow(<int>[7, 8, 9], digit),
-                  const SizedBox(height: Tokens.s4),
-                  _digitRow(<int>[4, 5, 6], digit),
-                  const SizedBox(height: Tokens.s4),
-                  _digitRow(<int>[1, 2, 3], digit),
-                  const SizedBox(height: Tokens.s4),
-                  SizedBox(
-                    height: Tokens.keyHeight,
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: onToggleSign != null
-                              ? _Key(
-                                  label: '±',
-                                  onTap: enabled ? onToggleSign : null,
-                                )
-                              : _Key(
-                                  icon: Icons.calculate_outlined,
-                                  onTap: enabled ? onCalculator : null,
-                                ),
-                        ),
-                        const SizedBox(width: Tokens.s4),
-                        Expanded(
-                          child: _Key(
-                            label: '0',
-                            onTap: digit == null ? null : () => digit(0),
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s4),
-                        Expanded(
-                          child: _Key(
-                            label: '.',
-                            onTap: enabled ? onDot : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              child: AmountKeyPad(
+                onDigit: onDigit,
+                onDot: onDot,
+                onCalculator: onCalculator,
+                onToggleSign: onToggleSign,
+                enabled: enabled,
               ),
             ),
             const SizedBox(width: Tokens.s4),
@@ -167,21 +248,71 @@ class KeyPad extends StatelessWidget {
     );
   }
 
-  /// 一行三个数字键。
-  Widget _digitRow(List<int> digits, ValueChanged<int>? handler) {
-    return SizedBox(
-      height: Tokens.keyHeight,
-      child: Row(
+  /// 紧凑档：收起条 + 数字区 + 仅退格的右列（无再记 / 保存）。
+  Widget _buildCompact(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(Tokens.s4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          for (var i = 0; i < digits.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(width: Tokens.s4),
-            Expanded(
-              child: _Key(
-                label: '${digits[i]}',
-                onTap: handler == null ? null : () => handler(digits[i]),
+          if (onCollapse != null) ...<Widget>[
+            SizedBox(
+              height: _collapseHeight,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: onCollapse,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down,
+                    size: Tokens.iconLg,
+                  ),
+                  label: Text(stringsOf(context).hideKeyboard),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(
+                      Tokens.touchTarget,
+                      Tokens.touchTarget,
+                    ),
+                    textStyle: const TextStyle(fontSize: Tokens.fontLabel),
+                  ),
+                ),
               ),
             ),
+            const SizedBox(height: Tokens.s4),
           ],
+          SizedBox(
+            height: _totalHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(
+                  child: AmountKeyPad(
+                    onDigit: onDigit,
+                    onDot: onDot,
+                    onCalculator: onCalculator,
+                    onToggleSign: onToggleSign,
+                    enabled: enabled,
+                  ),
+                ),
+                const SizedBox(width: Tokens.s4),
+                SizedBox(
+                  width: Tokens.keypadSaveWidth,
+                  child: Column(
+                    children: <Widget>[
+                      SizedBox(
+                        height: Tokens.keyHeight,
+                        child: _Key(
+                          icon: Icons.backspace_outlined,
+                          raised: true,
+                          onTap: enabled ? onBackspace : null,
+                        ),
+                      ),
+                      const Spacer(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

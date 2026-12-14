@@ -59,6 +59,12 @@ abstract class CreateDataSource {
   /// 某个一级组下的二级分类。
   Future<List<CategoryDto>> loadCategoriesByGroup(int groupId);
 
+  /// 新建一级分类（返回新 id；类型随当前记账档）。
+  Future<int> insertGroup(int bookId, int detailType, String name);
+
+  /// 新建二级分类（返回新 id；类型随父组）。
+  Future<int> insertCategory(int bookId, int groupId, String name);
+
   /// 分类图标/颜色（F3-04；空 icon/color 表示未设置）。
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId);
 
@@ -159,6 +165,22 @@ class BridgeCreateDataSource implements CreateDataSource {
   @override
   Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) =>
       listCategoriesByGroup(groupId: groupId);
+
+  @override
+  Future<int> insertGroup(int bookId, int detailType, String name) async =>
+      (await bridge_api.insertGroup(
+        bookId: bookId,
+        detailType: detailType,
+        name: name,
+      )).toInt();
+
+  @override
+  Future<int> insertCategory(int bookId, int groupId, String name) async =>
+      (await bridge_api.insertCategory(
+        bookId: bookId,
+        groupId: groupId,
+        name: name,
+      )).toInt();
 
   @override
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) =>

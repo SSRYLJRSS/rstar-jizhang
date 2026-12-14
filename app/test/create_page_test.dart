@@ -292,6 +292,54 @@ class _FakeCreateDataSource implements CreateDataSource {
       _catsByGroup[groupId] ??
       const <CategoryDto>[];
 
+  /// 新建分类的合成 id（不触碰真实账本）。
+  int _nextCategoryId = 9000;
+
+  @override
+  Future<int> insertGroup(int bookId, int detailType, String name) async {
+    final id = _nextCategoryId++;
+    final base = List<CategoryGroupTreeDto>.from(
+      treeOverride ?? _treeByType[detailType] ?? const <CategoryGroupTreeDto>[],
+    );
+    base.add(
+      CategoryGroupTreeDto(
+        id: id,
+        name: name,
+        detailType: detailType,
+        categories: const <CategoryDto>[],
+      ),
+    );
+    treeOverride = base;
+    return id;
+  }
+
+  @override
+  Future<int> insertCategory(int bookId, int groupId, String name) async {
+    final id = _nextCategoryId++;
+    final base =
+        treeOverride ??
+        _treeByType.values.firstWhere(
+          (tree) => tree.any((g) => g.id == groupId),
+          orElse: () => const <CategoryGroupTreeDto>[],
+        );
+    treeOverride = <CategoryGroupTreeDto>[
+      for (final g in base)
+        if (g.id == groupId)
+          CategoryGroupTreeDto(
+            id: g.id,
+            name: g.name,
+            detailType: g.detailType,
+            categories: <CategoryDto>[
+              ...g.categories,
+              CategoryDto(id: id, groupId: g.id, name: name),
+            ],
+          )
+        else
+          g,
+    ];
+    return id;
+  }
+
   @override
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) async =>
       const <CategoryStyleDto>[];

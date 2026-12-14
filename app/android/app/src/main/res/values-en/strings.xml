@@ -30,4 +30,11 @@
     <string name="quick_err_transfer">Pick two different accounts for the transfer</string>
     <string name="quick_err_param">Invalid entry parameters</string>
     <string name="quick_err_storage">Save failed; try again</string>
+    <!-- Floating panel amount keypad and "All categories" visuals -->
+    <string name="auto_panel_collapse">Collapse ⌄</string>
+    <string name="auto_panel_no_match">No matching categories</string>
+    <string name="auto_panel_clear_search">Clear search</string>
+    <string name="auto_panel_search">Search categories</string>
+    <string name="auto_panel_empty_type">No categories for this type yet</string>
+    <string name="auto_panel_group_empty">No categories yet</string>
 </resources>

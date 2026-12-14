@@ -89,8 +89,11 @@ class DualPanePicker<T> extends StatefulWidget {
     this.initialGroupId,
     this.leadingOf,
     this.onSearchChanged,
+    this.onGroupSelected,
     this.searchResults,
     this.searchHint,
+    this.searchTrailing,
+    this.emptyGroupBuilder,
     this.emptyResultText,
     this.clearSearchText,
   });
@@ -119,11 +122,24 @@ class DualPanePicker<T> extends StatefulWidget {
   /// 搜索关键字变化回调；非 null 时显示搜索框。
   final ValueChanged<String>? onSearchChanged;
 
+  /// 用户切换左列一级组时的回调（调用方据此知道「当前一级」）。
+  final ValueChanged<DualPaneGroup<T>>? onGroupSelected;
+
   /// 跨组搜索命中（调用方已过滤；null 视为空）。
   final List<DualPaneSearchHit<T>>? searchResults;
 
   /// 搜索框占位文案（缺省取 l10n）。
   final String? searchHint;
+
+  /// 搜索框同一行右侧、框外的动作槽（如「+」新建菜单）；null 时不占位。
+  ///
+  /// 放在框外而不是 suffixIcon：输入时右侧已有清除按钮，两个图标挤在框内
+  /// 容易误触（设计稿 8.1 选 B）。
+  final Widget? searchTrailing;
+
+  /// 当前一级组没有二级分类时右列的替代内容（如空态 + 新建入口）；
+  /// null 时保持空白列表。
+  final Widget Function(DualPaneGroup<T> group)? emptyGroupBuilder;
 
   /// 无结果文案（缺省取 l10n）。
   final String? emptyResultText;
@@ -183,6 +199,16 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
   @override
   void didUpdateWidget(covariant DualPanePicker<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 新建一级分类后调用方会用新 id 作为 initialGroupId 重开数据：
+    // 主动切过去，而不是停在旧组（列表本身由调用方换一份新快照重建）。
+    final requested = widget.initialGroupId;
+    if (requested != null &&
+        requested != oldWidget.initialGroupId &&
+        _hasGroup(requested)) {
+      _activeGroupId = requested;
+      if (_itemScrollController.hasClients) _itemScrollController.jumpTo(0);
+      return;
+    }
     if (!_hasGroup(_activeGroupId)) {
       _activeGroupId = _resolveInitialGroupId();
     }
@@ -239,6 +265,7 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
     if (group.id == _activeGroupId) return;
     setState(() => _activeGroupId = group.id);
     if (_itemScrollController.hasClients) _itemScrollController.jumpTo(0);
+    widget.onGroupSelected?.call(group);
   }
 
   @override
@@ -273,66 +300,85 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
         Tokens.s16,
         Tokens.s8,
       ),
-      child: TextField(
-        key: DualPanePicker.searchFieldKey,
-        controller: _searchController,
-        onChanged: _handleQueryChanged,
-        textInputAction: TextInputAction.search,
-        cursorColor: scheme.primary,
-        style: TextStyle(fontSize: Tokens.fontBody, color: scheme.onSurface),
-        decoration: InputDecoration(
-          hintText: widget.searchHint ?? strings.searchCategoryHint,
-          hintStyle: TextStyle(
-            fontSize: Tokens.fontBody,
-            color: Tokens.textTertiaryOf(context),
-          ),
-          filled: true,
-          fillColor: Tokens.fillOf(context),
-          isDense: true,
-          constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s12,
-            vertical: Tokens.s12,
-          ),
-          prefixIcon: Icon(
-            Icons.search,
-            size: Tokens.iconMd,
-            color: Tokens.textTertiaryOf(context),
-          ),
-          prefixIconConstraints: const BoxConstraints(
-            minWidth: Tokens.touchTarget,
-            minHeight: Tokens.touchTarget,
-          ),
-          suffixIcon: hasQuery
-              ? IconButton(
-                  key: DualPanePicker.clearSearchKey,
-                  icon: const Icon(Icons.close),
-                  iconSize: Tokens.iconMd,
-                  color: Tokens.textSecondaryOf(context),
-                  tooltip: widget.clearSearchText ?? strings.clearSearch,
-                  onPressed: _clearSearch,
-                )
-              : null,
-          suffixIconConstraints: const BoxConstraints(
-            minWidth: Tokens.touchTarget,
-            minHeight: Tokens.touchTarget,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: Tokens.br12,
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: Tokens.br12,
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: Tokens.br12,
-            borderSide: BorderSide(
-              color: scheme.primary,
-              width: Tokens.borderWidth,
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: TextField(
+              key: DualPanePicker.searchFieldKey,
+              controller: _searchController,
+              onChanged: _handleQueryChanged,
+              textInputAction: TextInputAction.search,
+              cursorColor: scheme.primary,
+              style: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: scheme.onSurface,
+              ),
+              decoration: InputDecoration(
+                hintText: widget.searchHint ?? strings.searchCategoryHint,
+                hintStyle: TextStyle(
+                  fontSize: Tokens.fontBody,
+                  color: Tokens.textTertiaryOf(context),
+                ),
+                filled: true,
+                fillColor: Tokens.fillOf(context),
+                isDense: true,
+                constraints: const BoxConstraints(
+                  minHeight: Tokens.touchTarget,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s12,
+                  vertical: Tokens.s12,
+                ),
+                prefixIcon: Icon(
+                  Icons.search,
+                  size: Tokens.iconMd,
+                  color: Tokens.textTertiaryOf(context),
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: Tokens.touchTarget,
+                  minHeight: Tokens.touchTarget,
+                ),
+                suffixIcon: hasQuery
+                    ? IconButton(
+                        key: DualPanePicker.clearSearchKey,
+                        icon: const Icon(Icons.close),
+                        iconSize: Tokens.iconMd,
+                        color: Tokens.textSecondaryOf(context),
+                        tooltip: widget.clearSearchText ?? strings.clearSearch,
+                        onPressed: _clearSearch,
+                      )
+                    : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: Tokens.touchTarget,
+                  minHeight: Tokens.touchTarget,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide(
+                    color: scheme.primary,
+                    width: Tokens.borderWidth,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
+          if (widget.searchTrailing != null) ...<Widget>[
+            const SizedBox(width: Tokens.s8),
+            SizedBox(
+              width: Tokens.touchTarget,
+              height: Tokens.touchTarget,
+              child: widget.searchTrailing,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -532,6 +578,10 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
 
   Widget _buildItemList(BuildContext context, DualPaneGroup<T>? group) {
     final List<T> items = group?.items ?? const <Never>[];
+    final emptyBuilder = widget.emptyGroupBuilder;
+    if (items.isEmpty && group != null && emptyBuilder != null) {
+      return emptyBuilder(group);
+    }
     return ListView.builder(
       key: DualPanePicker.itemListKey,
       controller: _itemScrollController,

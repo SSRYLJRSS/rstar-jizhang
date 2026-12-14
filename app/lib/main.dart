@@ -153,7 +153,9 @@ class _RstarAppState extends State<RstarApp> {
             // 管理页组（WP-13）：账户 / 分类 / 账本 / 图表
             '/charts': (ctx) => const ChartsPage(),
             '/accounts': (ctx) => const AccountsPage(),
-            '/categories': (ctx) => const CategoriesPage(),
+            '/categories': (ctx) => CategoriesPage(
+              initialDetailType: ModalRoute.of(ctx)?.settings.arguments as int?,
+            ),
             '/tags-shops': (ctx) => const TagsShopsPage(),
             '/members': (ctx) => const MembersPage(),
             '/links': (ctx) => const LinksPage(),

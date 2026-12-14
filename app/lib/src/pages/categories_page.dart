@@ -1,5 +1,4 @@
-// 分类管理页（WP-21b 重写）：支出/收入/转账/借贷/系统分档 + 一级组卡片
-// （组名 + 二级分类数 + 组操作菜单）+ 组内二级分类行（图标/颜色 + 行操作菜单）。
+// 分类管理页（WP-21b 重写）：支出/收入/转账/借贷/系统分档 + 搜索 + 双列结构。
 //
 // 规格：`docs/ui-spec/07-spec-settings-admin.md` §2；入口形态对照 `build-cache/orig-ui/29-set-book.*`
 // （「类别管理」分组 + 5 档计数），分类结构沿用原版 `rv_group + rv_item`。
@@ -11,10 +10,13 @@
 // - 二级分类：`insert_category` / `rename_category` / `move_category` / `soft_delete_category`；
 // - 所有删除走软删（回收站可恢复），删除前弹确认并明确「历史明细保留、分类不再可选」。
 //
-// 新视觉：
-// - 顶部胶囊页签（PillTabs）分档；每档一组整宽卡片；
-// - 组头 = 展开箭头 + 组名 + 「N 个分类」+ 组操作菜单；组内二级分类行 = 彩色图标 + 名称 + 操作菜单；
-// - 新增/编辑用 PickerSheet（IME 避让 + 单子滚动），分类表单含图标网格与色彩盘。
+// 新视觉（C）：
+// - 顶部搜索框（左放大镜、有字清除）+ 右侧「+」菜单（新建一级 / 二级）；
+// - 主体双列：左列一级组（120dp，选中浅底 + 主色竖条，拖动排序、长按改名），
+//   右列当前组二级分类（48dp 行 + 发丝线 + 行尾 ⋮，拖动排序、点按编辑），
+//   空组居中提示并可直接新建；
+// - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单；
+// - 不再默认全展开成长列表（双列结构天然如此）；上移/下移仍保留在 ⋮ 菜单。
 //
 // 已知历史：早期 bridge 未暴露 `categories.icon/color`，样式暂存在 configs；
 // 现由 `list_category_styles` / `set_category_style` 真实落库，并在首次进入时
@@ -30,7 +32,6 @@ import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
-import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
@@ -49,7 +50,13 @@ const List<int> _typeIndexes = <int>[0, 1, 2, 3, 4];
 /// 分类管理页。
 class CategoriesPage extends StatefulWidget {
   /// 创建分类管理页。
-  const CategoriesPage({super.key});
+  ///
+  /// [initialDetailType] 由记账页传入（0 支出 / 1 收入 / 2 转账 / 3 借贷 / 4 系统）；
+  /// 只影响这一次进入的落点，不改变默认 tab。
+  const CategoriesPage({super.key, this.initialDetailType});
+
+  /// 进入时定位的账单类型（null = 支出）。
+  final int? initialDetailType;
 
   @override
   State<CategoriesPage> createState() => _CategoriesPageState();
@@ -57,15 +64,19 @@ class CategoriesPage extends StatefulWidget {
 
 class _CategoriesPageState extends State<CategoriesPage> {
   /// 当前分档下标（对应 [_typeIndexes]）。
-  int _typeIndex = 0;
+  late int _typeIndex = _initialTypeIndex();
 
   AppInfo? _info;
 
   /// 当前分档的分类树（组 + 各组二级）。
   List<CategoryGroupTreeDto> _tree = <CategoryGroupTreeDto>[];
 
-  /// 已折叠的一级组 id（默认全部展开，仅本页状态）。
-  final Set<int> _collapsed = <int>{};
+  /// 左列当前选中的一级组 id。
+  int? _selectedGroupId;
+
+  /// 顶部搜索关键字。
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
 
   /// 二级分类样式覆盖：分类 id → 共享解析结果（含原始 icon/color 文本）。
   Map<int, CategoryStyle> _styles = <int, CategoryStyle>{};
@@ -75,10 +86,23 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   String? _error;
 
+  int _initialTypeIndex() {
+    final type = widget.initialDetailType;
+    if (type == null) return 0;
+    final index = _typeIndexes.indexOf(type);
+    return index < 0 ? 0 : index;
+  }
+
   @override
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   /// 当前分档对应的账单类型。
@@ -102,6 +126,11 @@ class _CategoriesPageState extends State<CategoriesPage> {
         _styles = mapped;
         _error = null;
         _loading = false;
+        // 选中的一级组被删 / 切档后不存在时落到第一组。
+        if (_selectedGroupId == null ||
+            !tree.any((g) => g.id == _selectedGroupId)) {
+          _selectedGroupId = tree.isEmpty ? null : tree.first.id.toInt();
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -199,6 +228,24 @@ class _CategoriesPageState extends State<CategoriesPage> {
   int _categoryIndex(CategoryGroupTreeDto g, CategoryDto c) =>
       g.categories.indexWhere((x) => x.id == c.id);
 
+  CategoryGroupTreeDto? get _selectedGroup {
+    final id = _selectedGroupId;
+    if (id == null) return null;
+    for (final g in _tree) {
+      if (g.id == id) return g;
+    }
+    return null;
+  }
+
+  /// 同一档位下已有的一级组名（新建/改名查重用）。
+  Set<String> get _groupNames => <String>{for (final g in _tree) g.name};
+
+  /// 同一档位下已有的二级分类名（跨组，新建/改名查重用）。
+  Set<String> get _categoryNames => <String>{
+    for (final g in _tree)
+      for (final c in g.categories) c.name,
+  };
+
   /// 删除确认（两击语义升级为显式确认：说明影响范围 + 可回收站恢复）。
   Future<void> _confirmThen({
     required String title,
@@ -240,6 +287,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
         bookId: info.bookId,
         detailType: _detailType,
         edit: edit,
+        existingNames: _groupNames,
       ),
     );
     if (saved == true && mounted) await _reload();
@@ -269,6 +317,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
             initialIcon: initialIcon,
             initialIconText: style?.iconText ?? '',
             initialColor: initialColor,
+            existingNames: _categoryNames,
           ),
         );
     if (result == null || !mounted) return;
@@ -315,10 +364,25 @@ class _CategoriesPageState extends State<CategoriesPage> {
       appBar: AppBar(
         title: Text(s.categoryManage),
         actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            tooltip: s.newGroup,
-            onPressed: _info == null ? null : () => _openGroupForm(),
+          // 右列不再放组头行（一级组名在左列，也不再展示数量）。
+          // 组的新建走搜索行「+」，改名走长按，排序走拖动；这里只保留删除。
+          PopupMenuButton<String>(
+            key: const ValueKey<String>('categories.groupMenu'),
+            icon: const Icon(Icons.more_vert),
+            tooltip: s.delete,
+            enabled: _selectedGroup != null,
+            onSelected: (_) {
+              final group = _selectedGroup;
+              if (group == null) return;
+              _confirmThen(
+                title: s.delete,
+                message: s.msgDeleteGroupWarn,
+                action: () => softDeleteGroup(id: group.id),
+              );
+            },
+            itemBuilder: (_) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
+            ],
           ),
         ],
       ),
@@ -326,7 +390,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
           ? _errorBody(s)
           : Column(
               children: <Widget>[
-                // 分档：支出 / 收入 / 转账 / 借贷 / 系统（原版 29-set-book 的 5 档计数）
+                _searchRow(s),
                 Padding(
                   padding: const EdgeInsets.only(top: Tokens.s8),
                   child: PillTabs(
@@ -343,6 +407,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       setState(() {
                         _typeIndex = index;
                         _tree = <CategoryGroupTreeDto>[];
+                        _selectedGroupId = null;
                         _loading = true;
                       });
                       _reload();
@@ -352,43 +417,126 @@ class _CategoriesPageState extends State<CategoriesPage> {
                 Expanded(
                   child: _loading
                       ? const Center(child: CircularProgressIndicator())
-                      : RefreshIndicator(
-                          onRefresh: _reload,
-                          child: ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(
-                              Tokens.s16,
-                              Tokens.s8,
-                              Tokens.s16,
-                              Tokens.s32,
-                            ),
-                            children: <Widget>[
-                              if (_tree.isEmpty)
-                                EmptyState(
-                                  message: s.emptyList,
-                                  illustration: Icon(
-                                    Icons.category_outlined,
-                                    size: Tokens.iconEmpty,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .outline,
-                                  ),
-                                  action: FilledButton.tonal(
-                                    onPressed: _info == null
-                                        ? null
-                                        : () => _openGroupForm(),
-                                    child: Text(s.newGroup),
-                                  ),
-                                )
-                              else
-                                for (var i = 0; i < _tree.length; i++)
-                                  _groupCard(_tree[i], i, s),
-                            ],
-                          ),
-                        ),
+                      : _query.trim().isNotEmpty
+                      ? _searchResults(s)
+                      : _panes(s),
                 ),
               ],
             ),
+    );
+  }
+
+  /// 顶部搜索行：填充底搜索框 + 框外右侧「+」（48dp 热区）。
+  Widget _searchRow(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasQuery = _search.text.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s8, Tokens.s16, 0),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: TextField(
+              key: const ValueKey<String>('categories.search'),
+              controller: _search,
+              onChanged: (value) => setState(() => _query = value),
+              textInputAction: TextInputAction.search,
+              cursorColor: scheme.primary,
+              style: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: scheme.onSurface,
+              ),
+              decoration: InputDecoration(
+                hintText: s.searchCategoryHint,
+                hintStyle: TextStyle(
+                  fontSize: Tokens.fontBody,
+                  color: Tokens.textTertiaryOf(context),
+                ),
+                filled: true,
+                fillColor: Tokens.fillOf(context),
+                isDense: true,
+                constraints: const BoxConstraints(
+                  minHeight: Tokens.touchTarget,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s12,
+                  vertical: Tokens.s12,
+                ),
+                prefixIcon: Icon(
+                  Icons.search,
+                  size: Tokens.iconMd,
+                  color: Tokens.textTertiaryOf(context),
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: Tokens.touchTarget,
+                  minHeight: Tokens.touchTarget,
+                ),
+                suffixIcon: hasQuery
+                    ? IconButton(
+                        key: const ValueKey<String>('categories.searchClear'),
+                        icon: const Icon(Icons.close),
+                        iconSize: Tokens.iconMd,
+                        color: Tokens.textSecondaryOf(context),
+                        tooltip: s.clearSearch,
+                        onPressed: () {
+                          _search.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: Tokens.touchTarget,
+                  minHeight: Tokens.touchTarget,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: Tokens.br12,
+                  borderSide: BorderSide(
+                    color: scheme.primary,
+                    width: Tokens.borderWidth,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: Tokens.s8),
+          PopupMenuButton<String>(
+            key: const ValueKey<String>('categories.add'),
+            icon: Icon(
+              Icons.add,
+              size: Tokens.iconLg,
+              color: Tokens.accentOf(context),
+            ),
+            tooltip: s.newGroup,
+            onSelected: (value) {
+              if (value == 'group') {
+                _openGroupForm();
+              } else if (value == 'category') {
+                final g = _selectedGroup;
+                if (g != null) _openCategoryForm(g);
+              }
+            },
+            itemBuilder: (_) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(value: 'group', child: Text(s.newGroup)),
+              PopupMenuItem<String>(
+                value: 'category',
+                enabled: _selectedGroup != null,
+                child: Text(
+                  _selectedGroup == null
+                      ? s.newCategory
+                      : s.newCategoryUnder(_selectedGroup!.name),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -407,145 +555,261 @@ class _CategoriesPageState extends State<CategoriesPage> {
     ),
   );
 
-  /// 一级组卡片：组头（展开箭头 / 组名 / 分类数 / 操作菜单）+ 二级分类行 + 新增入口。
-  Widget _groupCard(CategoryGroupTreeDto g, int index, RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final collapsed = _collapsed.contains(g.id.toInt());
-    final isFirst = index == 0;
-    final isLast = index == _tree.length - 1;
-    return AppCard(
-      padding: EdgeInsets.zero,
-      margin: const EdgeInsets.only(bottom: Tokens.s12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          InkWell(
-            borderRadius: Tokens.br16,
-            onTap: () => setState(() {
-              final id = g.id.toInt();
-              if (!_collapsed.remove(id)) _collapsed.add(id);
-            }),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s12,
-                Tokens.s4,
-                Tokens.s12,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    collapsed ? Icons.chevron_right : Icons.expand_more,
-                    size: Tokens.iconMd,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: Tokens.s8),
-                  Expanded(
-                    child: Text(
-                      g.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
+  // --------------------------------------------------------------------------
+  // 双列
+  // --------------------------------------------------------------------------
+
+  Widget _panes(RstarStrings s) {
+    if (_tree.isEmpty) {
+      return EmptyState(
+        message: s.emptyList,
+        illustration: Icon(
+          Icons.category_outlined,
+          size: Tokens.iconEmpty,
+          color: Theme.of(context).colorScheme.outline,
+        ),
+        action: FilledButton.tonal(
+          onPressed: _info == null ? null : () => _openGroupForm(),
+          child: Text(s.newGroup),
+        ),
+      );
+    }
+    final group = _selectedGroup ?? _tree.first;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(width: 120, child: _groupColumn(s)),
+        Container(width: Tokens.borderWidth, color: Tokens.hairlineOf(context)),
+        Expanded(child: _itemPane(group, s)),
+      ],
+    );
+  }
+
+  /// 左列：一级分类（120dp；选中浅底 + 主色竖条 + 主色 w600）。
+  ///
+  /// 交互：拖动 = 排序（落库走现有单步 `moveGroup`）；长按 = 改名；
+  /// 短按 = 选中该组。
+  Widget _groupColumn(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return ReorderableListView.builder(
+      key: const ValueKey<String>('categories.groupList'),
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+      buildDefaultDragHandles: false,
+      itemCount: _tree.length,
+      onReorderItem: _reorderGroups,
+      itemBuilder: (BuildContext context, int index) {
+        final group = _tree[index];
+        final selected = group.id == (_selectedGroup ?? _tree.first).id;
+        return ReorderableDragStartListener(
+          key: ValueKey<String>('categories.group-${group.id}'),
+          index: index,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () => setState(() => _selectedGroupId = group.id.toInt()),
+              onLongPress: () => _openGroupForm(edit: group),
+              child: Container(
+                constraints: const BoxConstraints(
+                  minHeight: Tokens.touchTarget,
+                ),
+                color: selected ? Tokens.fillOf(context) : Tokens.transparent,
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      width: Tokens.s4,
+                      height: Tokens.s20,
+                      decoration: BoxDecoration(
+                        color: selected ? scheme.primary : Tokens.transparent,
+                        borderRadius: Tokens.brFull,
+                      ),
                     ),
-                  ),
-                  Text(
-                    s.categoryCount(g.categories.length),
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: scheme.onSurfaceVariant,
+                    const SizedBox(width: Tokens.s8),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: Tokens.s12,
+                          horizontal: Tokens.s4,
+                        ),
+                        child: Text(
+                          group.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontLabel,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: selected ? scheme.primary : scheme.onSurface,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
-                    tooltip: s.edit,
-                    onSelected: (value) => switch (value) {
-                      'rename' => _openGroupForm(edit: g),
-                      'add' => _openCategoryForm(g),
-                      'up' => _run(() => moveGroup(id: g.id, up: true)),
-                      'down' => _run(() => moveGroup(id: g.id, up: false)),
-                      'delete' => _confirmThen(
-                        title: s.delete,
-                        message: s.msgDeleteGroupWarn,
-                        action: () => softDeleteGroup(id: g.id),
-                      ),
-                      _ => null,
-                    },
-                    itemBuilder: (_) => <PopupMenuEntry<String>>[
-                      PopupMenuItem<String>(
-                        value: 'rename',
-                        child: Text(s.rename),
-                      ),
-                      PopupMenuItem<String>(
-                        value: 'add',
-                        child: Text(s.newCategory),
-                      ),
-                      if (!isFirst)
-                        PopupMenuItem<String>(
-                          value: 'up',
-                          child: Text(s.moveUp),
-                        ),
-                      if (!isLast)
-                        PopupMenuItem<String>(
-                          value: 'down',
-                          child: Text(s.moveDown),
-                        ),
-                      PopupMenuItem<String>(
-                        value: 'delete',
-                        child: Text(s.delete),
-                      ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(width: Tokens.s8),
+                  ],
+                ),
               ),
             ),
           ),
-          if (!collapsed) ...<Widget>[
-            _divider(),
-            for (final c in g.categories) ...<Widget>[
-              _categoryRow(g, c, s),
-              _divider(),
-            ],
-            GroupedListTile(
-              icon: Icons.add,
-              iconColor: scheme.onSurfaceVariant,
-              title: s.newCategory,
-              onTap: () => _openCategoryForm(g),
+        );
+      },
+    );
+  }
+
+  /// 右列：分类行（48dp）+ 发丝线；空组显示新建入口。
+  ///
+  /// 交互与左列一致：拖动 = 组内排序（单步 `moveCategory` 落库），长按 = 改名，
+  /// 短按 = 打开编辑表单；行尾 ⋮ 保留删除与上移/下移备选。
+  Widget _itemPane(CategoryGroupTreeDto group, RstarStrings s) {
+    if (group.categories.isEmpty) return _emptyGroup(group, s);
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ReorderableListView.builder(
+        key: const ValueKey<String>('categories.itemList'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        padding: EdgeInsets.zero,
+        itemCount: group.categories.length,
+        onReorderItem: (int oldIndex, int newIndex) =>
+            _reorderCategories(group, oldIndex, newIndex),
+        itemBuilder: (BuildContext context, int index) {
+          final c = group.categories[index];
+          return ReorderableDragStartListener(
+            key: ValueKey<String>('categories.item-${c.id}'),
+            index: index,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _categoryRow(group, c, s),
+                if (index < group.categories.length - 1)
+                  Container(
+                    height: Tokens.borderWidth,
+                    margin: const EdgeInsets.only(
+                      left: Tokens.s16,
+                      right: Tokens.s12,
+                    ),
+                    color: Tokens.hairlineOf(context),
+                  ),
+              ],
             ),
-          ],
-        ],
+          );
+        },
       ),
     );
   }
 
-  /// 二级分类行：正圆分类圆标 + 名称 + 行操作菜单（编辑 / 上移 / 下移 / 删除）。
+  /// 拖动一级分组：先乐观更新本地顺序，再按方向逐级调用单步 `moveGroup`。
+  Future<void> _reorderGroups(int oldIndex, int newIndex) async {
+    // onReorderItem 已经按「移除后」修正过 newIndex，不再手动减一。
+    if (newIndex == oldIndex) return;
+    final list = List<CategoryGroupTreeDto>.of(_tree);
+    final moved = list.removeAt(oldIndex);
+    list.insert(newIndex, moved);
+    setState(() {
+      _tree = list;
+      // 选中态按 id 保存，不随位置变化。
+      _selectedGroupId ??= moved.id.toInt();
+    });
+    final up = newIndex < oldIndex;
+    final steps = (newIndex - oldIndex).abs();
+    try {
+      for (var i = 0; i < steps; i++) {
+        await moveGroup(id: moved.id, up: up);
+      }
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
+      await _reload();
+    }
+  }
+
+  /// 拖动二级分类：只在本组内重排，落库同样逐级调用单步 `moveCategory`。
+  Future<void> _reorderCategories(
+    CategoryGroupTreeDto group,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    // onReorderItem 已经按「移除后」修正过 newIndex，不再手动减一。
+    if (newIndex == oldIndex) return;
+    final groupIndex = _tree.indexWhere((g) => g.id == group.id);
+    if (groupIndex < 0) return;
+    final cats = List<CategoryDto>.of(group.categories);
+    final moved = cats.removeAt(oldIndex);
+    cats.insert(newIndex, moved);
+    final tree = List<CategoryGroupTreeDto>.of(_tree);
+    tree[groupIndex] = CategoryGroupTreeDto(
+      id: group.id,
+      name: group.name,
+      detailType: group.detailType,
+      categories: cats,
+    );
+    setState(() => _tree = tree);
+    final up = newIndex < oldIndex;
+    final steps = (newIndex - oldIndex).abs();
+    try {
+      for (var i = 0; i < steps; i++) {
+        await moveCategory(id: moved.id, up: up);
+      }
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
+      await _reload();
+    }
+  }
+
+  /// 空组：居中「还没有分类」+「新建二级分类」。
+  Widget _emptyGroup(CategoryGroupTreeDto group, RstarStrings s) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(Tokens.s24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              s.noCategoriesInGroup,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: Tokens.textSecondaryOf(context),
+              ),
+            ),
+            const SizedBox(height: Tokens.s12),
+            FilledButton.tonal(
+              key: const ValueKey<String>('categories.emptyCreate'),
+              onPressed: () => _openCategoryForm(group),
+              child: Text(s.newCategory),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 二级分类行：40dp 圆标 + 名称 + 行尾 ⋮（48dp 热区）。
   Widget _categoryRow(CategoryGroupTreeDto g, CategoryDto c, RstarStrings s) {
     final theme = Theme.of(context);
     final index = _categoryIndex(g, c);
-    final color = _colorOf(c);
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+      constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           onTap: () => _openCategoryForm(g, edit: c),
+          // 长按改名；拖动由外层 ReorderableDragStartListener 接管。
+          onLongPress: () => _openCategoryForm(g, edit: c),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s8,
-              Tokens.s4,
-              Tokens.s8,
-            ),
+            padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s4, 0),
             child: Row(
               children: <Widget>[
-                CategoryAvatar(icon: _iconOf(c), color: color),
+                CategoryAvatar(icon: _iconOf(c), color: _colorOf(c)),
                 const SizedBox(width: Tokens.s12),
                 Expanded(
                   child: Text(
                     c.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium,
+                    style: theme.textTheme.bodyMedium,
                   ),
                 ),
                 PopupMenuButton<String>(
@@ -588,25 +852,134 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  Widget _divider() => Divider(
-    height: Tokens.dividerThickness,
-    thickness: Tokens.dividerThickness,
-    indent: Tokens.s16,
-    endIndent: Tokens.s16,
-    color: Theme.of(context).colorScheme.outlineVariant,
-  );
+  // --------------------------------------------------------------------------
+  // 搜索
+  // --------------------------------------------------------------------------
+
+  Widget _searchResults(RstarStrings s) {
+    final keyword = _query.trim().toLowerCase();
+    final hits = <({CategoryGroupTreeDto group, CategoryDto category})>[];
+    for (final g in _tree) {
+      for (final c in g.categories) {
+        if (c.name.toLowerCase().contains(keyword) ||
+            g.name.toLowerCase().contains(keyword)) {
+          hits.add((group: g, category: c));
+        }
+      }
+    }
+    if (hits.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(Tokens.s24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.search_off,
+                size: Tokens.iconLg,
+                color: Tokens.textTertiaryOf(context),
+              ),
+              const SizedBox(height: Tokens.s12),
+              Text(
+                s.noMatchingCategory,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: Tokens.fontBody,
+                  color: Tokens.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(height: Tokens.s8),
+              TextButton(
+                onPressed: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+                child: Text(s.clearSearch),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey<String>('categories.searchResults'),
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+      itemCount: hits.length,
+      itemBuilder: (BuildContext context, int index) {
+        final hit = hits[index];
+        return Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => _openCategoryForm(hit.group, edit: hit.category),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s16,
+                  vertical: Tokens.s8,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    CategoryAvatar(
+                      icon: _iconOf(hit.category),
+                      color: _colorOf(hit.category),
+                    ),
+                    const SizedBox(width: Tokens.s12),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            TextSpan(
+                              text: hit.group.name,
+                              style: TextStyle(
+                                color: Tokens.textSecondaryOf(context),
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' / ',
+                              style: TextStyle(
+                                color: Tokens.textTertiaryOf(context),
+                              ),
+                            ),
+                            TextSpan(
+                              text: hit.category.name,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: Tokens.fontBody),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
-/// 一级组表单（新建 / 编辑共用；名称必填）。
+/// 一级组表单（新建 / 编辑共用；名称必填、同类型不可重名）。
 class _GroupFormSheet extends StatefulWidget {
   const _GroupFormSheet({
     required this.bookId,
     required this.detailType,
+    required this.existingNames,
     this.edit,
   });
 
   final int bookId;
   final int detailType;
+
+  /// 同类型下已有的一级组名（UI 层查重；Rust 侧查重属实施批）。
+  final Set<String> existingNames;
+
   final CategoryGroupTreeDto? edit;
 
   @override
@@ -618,6 +991,7 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
     text: widget.edit?.name ?? '',
   );
   bool _saving = false;
+  String? _error;
 
   bool get _isEdit => widget.edit != null;
 
@@ -634,23 +1008,28 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
     super.dispose();
   }
 
-  void _onNameChanged() => setState(() {});
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  void _onNameChanged() {
+    setState(() {
+      if (_error != null) _error = null;
+    });
   }
 
   Future<void> _save() async {
     final s = stringsOf(context);
     final name = _name.text.trim();
     if (name.isEmpty) {
-      _toast(s.enterName);
+      setState(() => _error = s.enterName);
       return;
     }
-    setState(() => _saving = true);
+    final sameAsSelf = widget.edit?.name == name;
+    if (!sameAsSelf && widget.existingNames.contains(name)) {
+      setState(() => _error = s.duplicateCategoryName);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final e = widget.edit;
       if (e != null) {
@@ -666,15 +1045,17 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _error = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final canSave = _name.text.trim().isNotEmpty && !_saving;
+    final scheme = Theme.of(context).colorScheme;
     return PickerSheet(
       title: _isEdit ? s.editGroup : s.newGroup,
       child: Padding(
@@ -700,10 +1081,29 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
                 decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s4,
+                  Tokens.s4,
+                  Tokens.s4,
+                  0,
+                ),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
             const SizedBox(height: Tokens.s16),
-            FilledButton(
-              onPressed: canSave ? _save : null,
-              child: Text(s.save),
+            SizedBox(
+              height: Tokens.actionMin,
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(s.save),
+              ),
             ),
           ],
         ),
@@ -720,6 +1120,7 @@ class _CategoryFormSheet extends StatefulWidget {
     required this.initialIcon,
     required this.initialIconText,
     required this.initialColor,
+    required this.existingNames,
   });
 
   final CategoryDto? edit;
@@ -731,6 +1132,9 @@ class _CategoryFormSheet extends StatefulWidget {
   /// 落库的原始 icon 文本（未动图标时原样写回）。
   final String initialIconText;
   final int initialColor;
+
+  /// 同类型下已有二级分类名（UI 层查重；Rust 侧查重属实施批）。
+  final Set<String> existingNames;
 
   @override
   State<_CategoryFormSheet> createState() => _CategoryFormSheetState();
@@ -745,6 +1149,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   /// 用户是否主动改过图标；没改过就原样写回落库文本，避免固化种子名。
   bool _iconTouched = false;
   late int _color = widget.initialColor % Tokens.categoryPalette.length;
+  String? _error;
 
   bool get _isEdit => widget.edit != null;
 
@@ -761,12 +1166,25 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
     super.dispose();
   }
 
-  void _onNameChanged() => setState(() {});
+  void _onNameChanged() {
+    setState(() {
+      if (_error != null) _error = null;
+    });
+  }
 
-  /// 回传名称与样式（空名不提交，按钮此时是禁用态）。
+  /// 回传名称与样式；空名 / 同类型重名就地红字，不提交。
   void _save() {
+    final s = stringsOf(context);
     final name = _name.text.trim();
-    if (name.isEmpty) return;
+    if (name.isEmpty) {
+      setState(() => _error = s.enterName);
+      return;
+    }
+    final sameAsSelf = widget.edit?.name == name;
+    if (!sameAsSelf && widget.existingNames.contains(name)) {
+      setState(() => _error = s.duplicateCategoryName);
+      return;
+    }
     final iconText = categoryIconTextForSave(
       iconTouched: _iconTouched,
       icon: _icon,
@@ -778,8 +1196,8 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
     final color = Tokens.categoryPalette[_color];
-    final canSave = _name.text.trim().isNotEmpty;
     return PickerSheet(
       title: _isEdit ? s.editCategory : s.newCategory,
       child: Padding(
@@ -805,6 +1223,22 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
                 decoration: cardInputDecoration(hint: s.nameHint),
               ),
             ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s4,
+                  Tokens.s4,
+                  Tokens.s4,
+                  0,
+                ),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
             SectionHeader(s.categoryIcon),
             AppCard(
               child: Wrap(
@@ -829,9 +1263,9 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
               ),
             ),
             const SizedBox(height: Tokens.s16),
-            FilledButton(
-              onPressed: canSave ? _save : null,
-              child: Text(s.save),
+            SizedBox(
+              height: Tokens.actionMin,
+              child: FilledButton(onPressed: _save, child: Text(s.save)),
             ),
           ],
         ),

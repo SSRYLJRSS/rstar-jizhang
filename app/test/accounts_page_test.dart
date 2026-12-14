@@ -345,9 +345,15 @@ void main() {
       expect(nameField.decoration!.filled, isFalse);
       expect(nameField.decoration!.border, InputBorder.none);
 
-      // 默认类型是现金，没有 ±。
+      // 进表单不弹键盘（_activeField 初始为 null）。
+      expect(find.byType(KeyPad), findsNothing);
       expect(find.text('±'), findsNothing);
+
+      // 切到信用卡：键盘仍未展开；点初始余额才出现。
       await tester.tap(find.text('Credit card'));
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsNothing);
+      await tester.tap(find.text('Initial balance'));
       await tester.pumpAndSettle();
       expect(find.text('±'), findsOneWidget);
 
@@ -358,6 +364,11 @@ void main() {
       await tester.tap(find.text('Initial balance'));
       await tester.pumpAndSettle();
       expect(find.text('±'), findsOneWidget);
+
+      // 再点同一行收起键盘。
+      await tester.tap(find.text('Initial balance'));
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsNothing);
     });
 
     testWidgets('编辑表单：尾部输入框右对齐无内缩，三个隐藏字段原值回传', (tester) async {
