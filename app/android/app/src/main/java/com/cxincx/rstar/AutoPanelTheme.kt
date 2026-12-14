@@ -51,6 +51,42 @@ internal class AutoPanelTheme(
     val accentSoft: Int =
         Color.argb(41, Color.red(accent), Color.green(accent), Color.blue(accent))
 
+    /** 分类色板：与 Flutter `Tokens.categoryPalette` 同值同序。 */
+    private val categoryPalette: IntArray = intArrayOf(
+        0xFFE9839B.toInt(),
+        0xFF7EA6E0.toInt(),
+        0xFF7FC8A9.toInt(),
+        0xFFE5B769.toInt(),
+        0xFF9C8FE0.toInt(),
+        0xFF6FC3CF.toInt(),
+        0xFFE0956B.toInt(),
+        0xFF8FBF6F.toInt(),
+    )
+
+    /**
+     * 分类数据色：落库色命中色板则用之，否则按 id 稳定取色。
+     *
+     * 与 Flutter `category_style.dart` 同口径：`#RRGGBB` 补不透明黑，不匹配色板
+     * （含导入的透明色）时回退 id 取色，避免把无颜色分类画成黑色。
+     */
+    fun categoryColor(raw: String, id: Long): Int {
+        val text = raw.trim().removePrefix("#")
+        if (text.isNotEmpty()) {
+            val parsed = text.toLongOrNull(16)
+            if (parsed != null) {
+                val argb =
+                    if (text.length <= 6) (0xFF000000L or parsed).toInt() else parsed.toInt()
+                if (categoryPalette.contains(argb)) return argb
+            }
+        }
+        val index = (id % categoryPalette.size).toInt()
+        return categoryPalette[if (index < 0) index + categoryPalette.size else index]
+    }
+
+    /** 分类圆标底色：分类色 16%（与 Flutter 浅色 `alphaMedium` 一致）。 */
+    fun categoryTint(color: Int): Int =
+        Color.argb(41, Color.red(color), Color.green(color), Color.blue(color))
+
     private val expenseColor: Int = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
     private val incomeColor: Int = if (dark) 0xFF6FD3B4.toInt() else 0xFF0D7A5F.toInt()
 

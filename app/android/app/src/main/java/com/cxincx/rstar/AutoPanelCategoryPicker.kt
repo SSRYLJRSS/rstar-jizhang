@@ -1,7 +1,9 @@
 package com.cxincx.rstar
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
@@ -19,12 +21,17 @@ import android.widget.TextView
 import com.cxincx.rstar_flutter.R
 import org.json.JSONObject
 
-/** 悬浮窗分类项：id / 名称 / 一级组名与组 id（来自 panel_json 的 `categories`，Kotlin 不自造 id）。 */
+/**
+ * 悬浮窗分类项：id / 名称 / 一级组名与组 id / 样式（来自 panel_json 的 `categories`，
+ * Kotlin 不自造 id）。`icon`/`color` 为库内原始文本，缺失时回退默认圆标。
+ */
 internal data class CategoryItem(
     val id: Long,
     val name: String,
     val group: String,
     val groupId: Long,
+    val icon: String = "",
+    val color: String = "",
 )
 
 /**
@@ -34,8 +41,10 @@ internal data class CategoryItem(
  * 显示「大类 / 小类」。视图挂在 AutoPanel 的同一悬浮窗内（不再新开窗口），
  * 因此返回/选择后主面板的金额、类型、账户、备注等输入原样保留。
  *
- * 视觉与 Flutter 分类选择器同一套令牌：左列选中 accentSoft + 12dp 圆角 + 主色竖条；
- * 右列 44dp 数量组头 + 48dp 分类行与 1px 发丝线，选中 accentSoft + 对勾。
+ * 视觉与 Flutter 分类选择器同一套令牌：左列 48dp 行 + 1px 发丝线（左右内缩 16dp），
+ * 选中 fill 浅底 + 8dp 圆角 + 3×24dp 主色竖条（常占位，未选中透明，文字起点不跳）；
+ * 右列保留 44dp 数量组头，分类行为 48dp + 40dp 圆标（分类色 16% 底、图标 60%），
+ * 行间 1px 发丝线，选中 accentSoft + 20dp 对勾。
  *
  * 搜索行右侧框外「+」新建一级 / 二级分类（ADR-0073）：成功后只更新本选择器的内存
  * 列表并选中新项，不重建面板；失败在面板内显示原因。面板这里仍不放属性 / 删除。
@@ -51,6 +60,9 @@ internal class CategoryPicker(
     private val detailType: Int,
     private val onPicked: (CategoryItem) -> Unit,
 ) {
+    /** 分类图标解析（照搬 Flutter 候选表；字体缺失时回退首字符）。 */
+    private val glyphs = CategoryGlyphs(context)
+
     /** 本选择器自己的内存分类列表（新建成功后直接追加，不重建面板）。 */
     private val categories: MutableList<CategoryItem> = items.toMutableList()
     private val groups: MutableList<String> =
@@ -460,15 +472,14 @@ internal class CategoryPicker(
 
     private fun renderGroups() {
         leftList.removeAllViews()
-        var selectedView: View? = null
-        for (g in groups) {
+        for ((index, g) in groups.withIndex()) {
             val selected = g == currentGroup
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = theme.dp(48)
                 setPadding(theme.dp(8), 0, theme.dp(8), 0)
-                background = if (selected) theme.rounded(theme.accentSoft, 12) else null
+                background = if (selected) theme.rounded(theme.fill, 8) else null
                 isClickable = true
                 setOnClickListener {
                     if (currentGroup != g) {
@@ -483,14 +494,15 @@ internal class CategoryPicker(
                     }
                 }
             }
-            if (selected) {
-                row.addView(
-                    View(context).apply { setBackgroundColor(theme.accent) },
-                    LinearLayout.LayoutParams(theme.dp(4), theme.dp(24)).apply {
-                        marginEnd = theme.dp(8)
-                    },
-                )
-            }
+            // 竖条始终占位：未选中也保留同宽透明条，文字左起点不随选中态左右跳动。
+            row.addView(
+                View(context).apply {
+                    setBackgroundColor(if (selected) theme.accent else Color.TRANSPARENT)
+                },
+                LinearLayout.LayoutParams(theme.dp(3), theme.dp(24)).apply {
+                    marginEnd = theme.dp(8)
+                },
+            )
             row.addView(
                 TextView(context).apply {
                     text = g
@@ -501,19 +513,10 @@ internal class CategoryPicker(
                 },
                 LinearLayout.LayoutParams(0, -2, 1f),
             )
-            leftList.addView(row, LinearLayout.LayoutParams(-1, theme.dp(48)).apply {
-                bottomMargin = theme.dp(2)
-            })
-            if (selected) selectedView = row
+            leftList.addView(row, LinearLayout.LayoutParams(-1, theme.dp(48)))
+            if (index != groups.lastIndex) leftList.addView(leftHairline())
         }
-        // 大量大类时把当前组滚到可见范围
-        val target = selectedView
-        if (target != null) {
-            leftPane.post {
-                val top = maxOf(0, target.top - theme.dp(8))
-                leftPane.scrollTo(0, top)
-            }
-        }
+        // 选中只改样式：不自动滚到选中项，避免列表看起来被「帮你上滑」。
     }
 
     private fun renderRight(rawQuery: String) {
@@ -578,11 +581,15 @@ internal class CategoryPicker(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = theme.dp(48)
-            setPadding(theme.dp(16), theme.dp(8), theme.dp(12), theme.dp(8))
-            background = if (selected) theme.rounded(theme.accentSoft, 12) else null
+            setPadding(theme.dp(16), theme.dp(4), theme.dp(12), theme.dp(4))
+            background = if (selected) theme.rounded(theme.accentSoft, 8) else null
             isClickable = true
             setOnClickListener { onPicked(c) }
         }
+        row.addView(
+            categoryAvatar(c),
+            LinearLayout.LayoutParams(theme.dp(40), theme.dp(40)),
+        )
         val label = TextView(context).apply {
             text = if (showPath) pathText(c, selected) else c.name
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -590,7 +597,9 @@ internal class CategoryPicker(
             if (selected) setTypeface(null, Typeface.BOLD)
             singleLineEllipsize()
         }
-        row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = theme.dp(12)
+        })
         if (selected) {
             row.addView(
                 TextView(context).apply {
@@ -604,8 +613,55 @@ internal class CategoryPicker(
                 },
             )
         }
-        rightList.addView(row, LinearLayout.LayoutParams(-1, -2))
+        rightList.addView(row, LinearLayout.LayoutParams(-1, theme.dp(48)))
         rightList.addView(hairline())
+    }
+
+    /**
+     * 40dp 分类圆标：正圆、分类色 16% 底、图标占 60%。
+     *
+     * 图标优先用 Flutter 打包的 MaterialIcons 字体；字体不可用时回退分类名首字符，
+     * 保证缺图标/未知资源名时仍有可辨识的圆标，不空白、不崩。
+     */
+    private fun categoryAvatar(c: CategoryItem): View {
+        val color = theme.categoryColor(c.color, c.id)
+        val size = theme.dp(40)
+        val box = FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(theme.categoryTint(color))
+            }
+        }
+        val typeface = glyphs.typeface
+        box.addView(
+            TextView(context).apply {
+                text = if (typeface != null) {
+                    String(Character.toChars(glyphs.codePoint(c.icon, c.name)))
+                } else {
+                    c.name.take(1)
+                }
+                setTextColor(color)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                if (typeface != null) {
+                    this.typeface = typeface
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.6f)
+                } else {
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.5f)
+                }
+            },
+            FrameLayout.LayoutParams(size, size, Gravity.CENTER),
+        )
+        return box
+    }
+
+    /** 左列行间发丝线：左右各内缩 16dp（行与行之间，不含首尾）。 */
+    private fun leftHairline(): View = View(context).apply {
+        setBackgroundColor(theme.hairline)
+        layoutParams = LinearLayout.LayoutParams(-1, theme.dp(1)).apply {
+            marginStart = theme.dp(16)
+            marginEnd = theme.dp(16)
+        }
     }
 
     /** 「大类 / 小类」路径：组名次文字色、条目主文字色，选中条目用主色加粗。 */

@@ -12,7 +12,9 @@
 ## 决策
 
 1. **数据**：`panel_json` 的分类项增加 `groupName`（一级组名），Java 侧据此分组展示；
-   分类仍由 Rust 从库中读出，Java 不查库。
+   分类仍由 Rust 从库中读出，Java 不查库。选择器右列的 40dp 圆标另需要库内
+   `icon`/`color` 原文，同样随分类项下发（`""` = 未设置），Java 按 Flutter
+   `category_style.dart` 的规则解析并回退默认圆标。
 2. **面板常用区**：最多 12 个 chips。每个档位的顺序在**面板打开时取一次快照**
    （SharedPreferences `auto_panel/common_<kind>`，CSV id；首次使用回落到库内前 12 个），
    本次面板内只读快照：
