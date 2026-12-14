@@ -11794,6 +11794,50 @@ mod tests {
     }
 
     #[test]
+    fn restore_backup_aborts_before_swap_when_epoch_prewrite_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-epoch-prewrite-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        let db_path = dir.join("ledger.db");
+        *DB_PATH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(db_path.clone());
+        // 让 epoch 目录路径成为普通文件：预写必然失败（不是「文件不存在」）。
+        std::fs::write(dir.join("rstar-photo-sync"), b"occupied").unwrap();
+        // 备份文件故意不存在：若预写没有挡在换库之前，错误会是「备份不存在」。
+        let err = restore_backup(
+            vec![dir.to_string_lossy().to_string()],
+            dir.join("missing.db").to_string_lossy().to_string(),
+            1_700_000_000_000,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("无法更新同步纪元"),
+            "预写失败应先于换库：{}",
+            err.message
+        );
+        // 库、安全副本与换库日志都不应出现。
+        assert!(!db_path.exists());
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "rstar-photo-sync")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "预写失败后不应有恢复产物：{leftovers:?}"
+        );
+    }
+
+    #[test]
     fn seed_only_runs_for_empty_book_table() {
         let empty = open_memory().unwrap();
         seed_if_empty(&empty).unwrap();

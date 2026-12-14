@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:path_provider/path_provider.dart';
 
 import 'cloud/alipan.dart';
@@ -274,7 +276,7 @@ class BackupService {
     await work.create(recursive: true);
     try {
       final snapshot = await createNow(appVersion: appVersion, dir: work.path);
-      final uploaded = await _uploadRefuse(
+      final uploaded = await uploadRefuse(
         File(snapshot.path),
         snapshot.name,
         '.db',
@@ -288,7 +290,7 @@ class BackupService {
         if (latest != null) {
           final previous = await getConfig(key: kCloudLastBundleNameKey);
           if (previous != latest.name) {
-            final bundle = await _uploadRefuse(
+            final bundle = await uploadRefuse(
               File(latest.path),
               latest.name,
               '.rstar',
@@ -321,7 +323,8 @@ class BackupService {
   /// 以 `refuse` 上传；同名同大小视为已上传，同名不同大小用 `-N` 重试。
   ///
   /// 绝不 `auto_rename`：云端名必须等于本地最终名，prune/记录才可复算。
-  static Future<AlipanFile> _uploadRefuse(
+  @visibleForTesting
+  static Future<AlipanFile> uploadRefuse(
     File file,
     String name,
     String extension,

@@ -914,7 +914,7 @@ class AlipanClient {
     final t = token ?? await _token();
     final d = drive ?? await driveId(transport: transport);
     return listFolderWith(
-      transport ?? defaultTransport,
+      transport ?? debugTransport ?? defaultTransport,
       token: t,
       drive: d,
       folder: folderId,
@@ -983,7 +983,7 @@ class AlipanClient {
     final t = token ?? await _token();
     final d = drive ?? await driveId(transport: transport);
     return uploadWithTransport(
-      transport: transport ?? defaultTransport,
+      transport: transport ?? debugTransport ?? defaultTransport,
       token: t,
       drive: d,
       folder: folderId,
@@ -1097,7 +1097,7 @@ class AlipanClient {
     final folder = await ensureFolder(transport: transport, verifyCached: true);
     final all = <AlipanFile>[
       ...await listFolderWith(
-        transport ?? defaultTransport,
+        transport ?? debugTransport ?? defaultTransport,
         token: token,
         drive: drive,
         folder: folder,
@@ -1113,7 +1113,7 @@ class AlipanClient {
     if (legacy != null && legacy.isFolder) {
       try {
         final files = await listFolderWith(
-          transport ?? defaultTransport,
+          transport ?? debugTransport ?? defaultTransport,
           token: token,
           drive: drive,
           folder: legacy.fileId,

@@ -43,9 +43,14 @@ class CloudRestoreTemp {
   }
 
   /// 删除超过 [maxAge] 的残留副本（启动时调用；恢复中不要调用）。
-  static Future<void> cleanStale({Duration maxAge = kRestoreTempMaxAge}) async {
+  ///
+  /// [root] 仅测试注入：跳过 path_provider，直接扫描给定目录。
+  static Future<void> cleanStale({
+    Duration maxAge = kRestoreTempMaxAge,
+    Directory? root,
+  }) async {
     try {
-      final dir = await directory();
+      final dir = root ?? await directory();
       final now = DateTime.now();
       await for (final entry in dir.list(followLinks: false)) {
         if (entry is! File) continue;
