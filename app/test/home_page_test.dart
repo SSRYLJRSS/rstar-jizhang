@@ -143,14 +143,22 @@ Widget _host(Widget child) => MaterialApp(
 
 Future<void> _pump(
   WidgetTester tester,
-  Future<HomeSnapshot> Function() loader,
-) async {
+  Future<HomeSnapshot> Function() loader, {
+  HomeDetailDelete? deleteDetail,
+}) async {
   tester.view.physicalSize = const Size(393, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
-    _host(HomePage(key: UniqueKey(), bookId: 1, loadSnapshot: loader)),
+    _host(
+      HomePage(
+        key: UniqueKey(),
+        bookId: 1,
+        loadSnapshot: loader,
+        deleteDetail: deleteDetail,
+      ),
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -287,6 +295,101 @@ void main() {
         tester.state<HomePageState>(find.byType(HomePage)),
         same(homeState),
       );
+    });
+  });
+
+  group('首页 · 记录长按删除', () {
+    testWidgets('长按 → 确认 → 调用删除并刷新列表与汇总', (tester) async {
+      final calls = <int>[];
+      final deleted = <int>{};
+      var loads = 0;
+      Future<HomeSnapshot> loader() async {
+        loads += 1;
+        return _snapshot(
+          income: 100000,
+          expense: deleted.isEmpty ? 25000 : 1234,
+          days: deleted.isEmpty
+              ? <DayGroupDto>[
+                  _day(28, row: _detail(id: 28, category: '餐饮')),
+                  _day(27, row: _detail(id: 27, category: '虚拟充值')),
+                ]
+              : <DayGroupDto>[_day(27, row: _detail(id: 27, category: '虚拟充值'))],
+        );
+      }
+
+      await _pump(
+        tester,
+        loader,
+        deleteDetail: (id) async {
+          calls.add(id);
+          deleted.add(id);
+        },
+      );
+      expect(find.text('餐饮'), findsOneWidget);
+      expect(find.text('虚拟充值'), findsOneWidget);
+      expect(find.text('750.00'), findsOneWidget);
+      expect(loads, 1);
+
+      await tester.longPress(find.text('餐饮'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除后可在回收站找回'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.pumpAndSettle();
+
+      expect(calls, <int>[28]);
+      expect(loads, 2);
+      expect(find.text('餐饮'), findsNothing);
+      expect(find.text('虚拟充值'), findsOneWidget);
+      expect(find.text('987.66'), findsOneWidget);
+    });
+
+    testWidgets('长按 → 取消不删除、不刷新', (tester) async {
+      final calls = <int>[];
+      var loads = 0;
+      Future<HomeSnapshot> loader() async {
+        loads += 1;
+        return _snapshot(
+          days: <DayGroupDto>[_day(28, row: _detail(id: 28, category: '餐饮'))],
+        );
+      }
+
+      await _pump(tester, loader, deleteDetail: (id) async => calls.add(id));
+      await tester.longPress(find.text('餐饮'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除后可在回收站找回'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+
+      expect(calls, isEmpty);
+      expect(loads, 1);
+      expect(find.text('餐饮'), findsOneWidget);
+      expect(find.text('删除后可在回收站找回'), findsNothing);
+    });
+
+    testWidgets('删除失败提示并刷新对齐真实数据', (tester) async {
+      var loads = 0;
+      Future<HomeSnapshot> loader() async {
+        loads += 1;
+        return _snapshot(
+          days: <DayGroupDto>[_day(28, row: _detail(id: 28, category: '餐饮'))],
+        );
+      }
+
+      await _pump(
+        tester,
+        loader,
+        deleteDetail: (id) async => throw StateError('boom'),
+      );
+      await tester.longPress(find.text('餐饮'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.pumpAndSettle();
+
+      expect(loads, 2);
+      expect(find.text('删除失败'), findsOneWidget);
+      expect(find.text('餐饮'), findsOneWidget);
     });
   });
 

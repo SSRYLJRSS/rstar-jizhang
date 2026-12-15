@@ -11,6 +11,8 @@
 // （[HomePageState.reload] 带 generation 丢弃过期响应），普通 Tab 切换不会因此重建页面。
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
 import '../calendar.dart';
@@ -54,6 +56,9 @@ const Key homeEmptyStateKey = ValueKey<String>('home-empty-state');
 /// 「全部明细」链接行 Key（测试定位）。
 const Key homeAllDetailsKey = ValueKey<String>('home-all-details');
 
+/// 删除首页单条记录（生产走 bridge `softDeleteDetails` 单事务；测试注入记录调用）。
+typedef HomeDetailDelete = Future<void> Function(int id);
+
 /// 首页一次加载的真实快照（展示层与数据加载解耦，测试可注入合成数据）。
 class HomeSnapshot {
   /// 创建快照。
@@ -93,6 +98,7 @@ class HomePage extends StatefulWidget {
     this.loadSnapshot,
     this.loadStyles,
     this.loadPrefs,
+    this.deleteDetail,
     this.onSwitchTab,
   });
 
@@ -107,6 +113,9 @@ class HomePage extends StatefulWidget {
 
   /// 首页展示偏好加载器（null = 生产走 bridge；注入快照时默认不碰库）。
   final Future<HomePrefs> Function()? loadPrefs;
+
+  /// 首页记录长按删除（null = 调用 bridge `softDeleteDetails` 单事务）。
+  final HomeDetailDelete? deleteDetail;
 
   /// 切换外壳 Tab（参数为快捷入口路由）；null = 直接 push 子页。
   ///
@@ -136,6 +145,9 @@ class HomePageState extends State<HomePage> {
 
   String? _error;
   bool _loading = true;
+
+  /// 删除请求进行中（避免重复提交）。
+  bool _deleting = false;
 
   /// 加载代次：快速切账本/刷新时丢弃过期响应。
   int _generation = 0;
@@ -635,7 +647,56 @@ class HomePageState extends State<HomePage> {
       onTap: detailEditable(detail.detailType)
           ? () => _openCreate(detail.id)
           : null,
+      onLongPress: () => _deleteDetail(detail),
     );
+  }
+
+  /// 长按记录后的删除流程：确认弹窗 → 单事务软删 → 刷新首页；取消不改数据。
+  Future<void> _deleteDetail(DetailDto detail) async {
+    if (_deleting) return;
+    final s = stringsOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.delete),
+        content: Text(s.deleteRecycleHint),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final delete = widget.deleteDetail;
+      if (delete != null) {
+        await delete(detail.id.toInt());
+      } else {
+        await softDeleteDetails(
+          ids: Int64List.fromList(<int>[detail.id.toInt()]),
+        );
+      }
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      await reload();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgDeleteFailed))),
+        );
+      // 失败后仍刷新，避免本地列表与库内真实状态不一致。
+      await reload();
+    }
   }
 
   Future<void> _openPhotoViewer(

@@ -31,7 +31,8 @@ import 'money_text.dart';
 /// - [photos]：相对键列表；非空时在主行**下方**整行宽度外显缩略条；
 /// - [compact]：缩略条用紧凑尺寸（48dp；否则 64dp）；
 /// - [onPhotoTap]：点按缩略图回调，参数为该图在 [photos] 中的下标；
-/// - [onTap]：点击回调。
+/// - [onTap]：点击回调；
+/// - [onLongPress]：长按回调。
 class DetailRow extends StatelessWidget {
   /// 创建明细行。
   const DetailRow({
@@ -52,6 +53,7 @@ class DetailRow extends StatelessWidget {
     this.compact = false,
     this.onPhotoTap,
     this.onTap,
+    this.onLongPress,
   });
 
   /// 左侧圆标。
@@ -101,6 +103,9 @@ class DetailRow extends StatelessWidget {
 
   /// 点击回调。
   final VoidCallback? onTap;
+
+  /// 长按回调。
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -240,10 +245,10 @@ class DetailRow extends StatelessWidget {
     if (!enabled) {
       content = Opacity(opacity: Tokens.alphaDisabled, child: content);
     }
-    if (onTap == null) return content;
+    if (onTap == null && onLongPress == null) return content;
     return Material(
       type: MaterialType.transparency,
-      child: InkWell(onTap: onTap, child: content),
+      child: InkWell(onTap: onTap, onLongPress: onLongPress, child: content),
     );
   }
 }
