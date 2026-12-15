@@ -1562,8 +1562,8 @@ class _ListPageState extends State<ListPage> {
               // 紧凑样式组间距也收一档（12 → 8）。
               SizedBox(height: compact ? Tokens.s8 : Tokens.s12),
             ],
-          // 底部留白：FAB（56）+ 边距，避免压住最后一张卡
-          const SizedBox(height: Tokens.fabSize + Tokens.s16),
+          // 底部留白：正常态避开 FAB（56）+ 边距；批量态无 FAB，只留边距。
+          SizedBox(height: _batch ? Tokens.s16 : Tokens.fabSize + Tokens.s16),
         ],
       ),
     );
@@ -1826,16 +1826,90 @@ class _ListPageState extends State<ListPage> {
       if (_tagNames[id.toInt()] != null) _tagNames[id.toInt()]!,
   ];
 
-  /// 批量工具栏：已选 N 笔 · 合计 x.xx ｜ 删除。
+  /// 批量摘要：只统计计入收支的行（支出/收入按扣除退款后的净额），转账不混入。
+  ({int income, int expense, int net}) _batchSummary() {
+    var income = 0;
+    var expense = 0;
+    for (final row in _selectedRows()) {
+      if (!row.countsInRegularStats) continue;
+      final contribution = row.amountCents - row.refundCents;
+      if (row.detailType == 0) {
+        expense += contribution;
+      } else if (row.detailType == 1) {
+        income += contribution;
+      }
+    }
+    return (income: income, expense: expense, net: income - expense);
+  }
+
+  /// 带正负号的金额文本（0 保持 `0.00`，与 [MoneyText] 的显示约定一致）。
+  String _formatSignedMoney(int cents) {
+    if (cents < 0) return '-${formatMoney(-cents)}';
+    if (cents > 0) return '+${formatMoney(cents)}';
+    return formatMoney(0);
+  }
+
+  /// 净额金额文本（负数带 `-`，非负不带 `+`）。
+  String _formatNetMoney(int cents) {
+    if (cents < 0) return '-${formatMoney(-cents)}';
+    return formatMoney(cents);
+  }
+
+  /// 底栏摘要：`已选 N 笔 · 收入 +x.xx · 支出 -y.yy · 净额 z.zz`；空选只显示笔数。
+  Widget _batchSummaryText(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    final base = TextStyle(
+      fontSize: Tokens.fontLabel,
+      color: scheme.onSurfaceVariant,
+    );
+    final List<InlineSpan> spans;
+    if (_selected.isEmpty) {
+      spans = <InlineSpan>[TextSpan(text: s.selectedSummary(0))];
+    } else {
+      final summary = _batchSummary();
+      spans = <InlineSpan>[
+        TextSpan(text: '${s.selectedSummary(_selected.length)} · '),
+        TextSpan(text: '${s.summaryIncome} '),
+        TextSpan(
+          text: _formatSignedMoney(summary.income),
+          style: TextStyle(
+            color: Tokens.incomeOf(context),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const TextSpan(text: ' · '),
+        TextSpan(text: '${s.summaryExpense} '),
+        TextSpan(
+          text: _formatSignedMoney(-summary.expense),
+          style: TextStyle(
+            color: Tokens.expenseOf(context),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const TextSpan(text: ' · '),
+        TextSpan(text: '${s.summaryNet} '),
+        TextSpan(
+          text: _formatNetMoney(summary.net),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ];
+    }
+    return Text.rich(
+      key: const Key('batchSummary'),
+      TextSpan(style: base, children: spans),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  /// 批量底栏：左侧摘要（已选 N 笔 · 收入 · 支出 · 净额）+ 删除 + 更多。
+  ///
+  /// 删除保留独立确认流程，不并进 `_runBatch`；其余批量动作都收进「更多」弹层，
+  /// 避免窄屏底栏被一排图标挤爆。
   Widget _batchBar(RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final total = <int>[
-      for (final group in _month?.days ?? const <DayGroupDto>[])
-        for (final row in group.rows)
-          if (_selected.contains(row.id)) row.amountCents,
-    ].fold<int>(0, (sum, cents) => sum + cents);
+    final scheme = Theme.of(context).colorScheme;
     return Material(
+      key: const Key('batchBar'),
       color: scheme.surfaceContainerHigh,
       child: SafeArea(
         top: false,
@@ -1846,119 +1920,231 @@ class _ListPageState extends State<ListPage> {
           ),
           child: Row(
             children: <Widget>[
-              Expanded(
-                child: Row(
-                  children: <Widget>[
-                    Text(
-                      '${s.selectedSummary(_selected.length)} · '
-                      '${s.totalLabel} ',
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    MoneyText(total, size: MoneySize.label),
-                  ],
-                ),
-              ),
+              Expanded(child: _batchSummaryText(s)),
+              const SizedBox(width: Tokens.s8),
               IconButton(
-                tooltip: s.batchAddTags,
+                key: const Key('batchDelete'),
+                tooltip: s.delete,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.label_outline, size: Tokens.iconMd),
-                onPressed: _selected.isEmpty || _busy ? null : _batchAddTags,
-              ),
-              IconButton(
-                tooltip: s.batchSetRemark,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.edit_note, size: Tokens.iconMd),
-                onPressed: _selected.isEmpty || _busy ? null : _batchSetRemark,
-              ),
-              IconButton(
-                tooltip: s.batchLink,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.link, size: Tokens.iconMd),
-                onPressed: _selected.isEmpty || _busy ? null : _batchAddToLink,
-              ),
-              IconButton(
-                tooltip: s.batchCheck,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(
-                  Icons.check_circle_outline,
-                  size: Tokens.iconMd,
-                ),
-                onPressed: _selected.isEmpty || _busy ? null : _batchCheck,
-              ),
-              PopupMenuButton<String>(
-                tooltip: s.moreActions,
-                enabled: _selected.isNotEmpty && !_busy,
-                onSelected: (value) {
-                  switch (value) {
-                    case 'merge':
-                      _batchMerge();
-                    case 'copy':
-                      _batchCopy();
-                    case 'split':
-                      _batchSplit();
-                    case 'date':
-                      _batchChangeDate();
-                    case 'category':
-                      _batchChangeCategory();
-                    case 'account':
-                      _batchChangeAccount();
-                    case 'copy-book':
-                      _batchTransferToBook(move: false);
-                    case 'move-book':
-                      _batchTransferToBook(move: true);
-                  }
-                },
-                itemBuilder: (_) => <PopupMenuEntry<String>>[
-                  if (_selected.length >= 2)
-                    PopupMenuItem<String>(
-                      value: 'merge',
-                      child: Text(s.batchMerge),
-                    ),
-                  PopupMenuItem<String>(
-                    value: 'copy',
-                    child: Text(s.batchCopy),
-                  ),
-                  if (_selected.length == 1)
-                    PopupMenuItem<String>(
-                      value: 'split',
-                      child: Text(s.batchSplit),
-                    ),
-                  PopupMenuItem<String>(
-                    value: 'date',
-                    child: Text(s.batchChangeDate),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'category',
-                    child: Text(s.batchChangeCategory),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'account',
-                    child: Text(s.batchChangeAccount),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'copy-book',
-                    child: Text(s.copyToBook),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'move-book',
-                    child: Text(s.moveToBook),
-                  ),
-                ],
-              ),
-              TextButton.icon(
-                onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
-                style: TextButton.styleFrom(foregroundColor: scheme.error),
+                style: IconButton.styleFrom(foregroundColor: scheme.error),
                 icon: const Icon(Icons.delete_outline, size: Tokens.iconMd),
-                label: Text(s.delete),
+                onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
+              ),
+              IconButton(
+                key: const Key('batchMore'),
+                tooltip: s.batchMoreTooltip,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.more_horiz, size: Tokens.iconMd),
+                onPressed: _selected.isEmpty || _busy ? null : _openBatchMore,
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// 「更多」底部弹层：全部 12 个批量动作分组呈现，禁用项显示原因。
+  Future<void> _openBatchMore() async {
+    final s = stringsOf(context);
+    if (_selected.isEmpty || _busy) return;
+    final selectedCount = _selected.length;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        final media = MediaQuery.of(sheetContext);
+        final baseEnabled = selectedCount > 0 && !_busy;
+        final mergeEnabled = baseEnabled && selectedCount >= 2;
+        final splitEnabled = baseEnabled && selectedCount == 1;
+        Widget groupTitle(String title) => Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s16,
+            Tokens.s16,
+            Tokens.s8,
+          ),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: Tokens.fontLabel,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: media.size.height * Tokens.sheetMaxHeightRatio,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: Tokens.s16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Tokens.s16,
+                    0,
+                    Tokens.s16,
+                    Tokens.s8,
+                  ),
+                  child: Text(
+                    s.batchActionsTitle,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                groupTitle(s.batchGroupEdit),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'addTags',
+                  icon: Icons.label_outline,
+                  title: s.batchAddTags,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'setRemark',
+                  icon: Icons.edit_note,
+                  title: s.batchSetRemark,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'addToLink',
+                  icon: Icons.link,
+                  title: s.batchLink,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'check',
+                  icon: Icons.check_circle_outline,
+                  title: s.batchCheck,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'date',
+                  icon: Icons.event_outlined,
+                  title: s.batchChangeDate,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'category',
+                  icon: Icons.category_outlined,
+                  title: s.batchChangeCategory,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'account',
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: s.batchChangeAccount,
+                  enabled: baseEnabled,
+                ),
+                groupTitle(s.batchGroupStructure),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'merge',
+                  icon: Icons.merge_type,
+                  title: s.batchMerge,
+                  enabled: mergeEnabled,
+                  disabledReason: s.batchMergeNeedsTwo,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'copy',
+                  icon: Icons.copy_outlined,
+                  title: s.batchCopy,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'split',
+                  icon: Icons.call_split,
+                  title: s.batchSplit,
+                  enabled: splitEnabled,
+                  disabledReason: s.batchSplitNeedsOne,
+                ),
+                groupTitle(s.batchGroupBooks),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'copyBook',
+                  icon: Icons.copy_all_outlined,
+                  title: s.copyToBook,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
+                  action: 'moveBook',
+                  icon: Icons.drive_file_move_outline,
+                  title: s.moveToBook,
+                  enabled: baseEnabled,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    await _dispatchBatchAction(action);
+  }
+
+  /// 弹层关闭后在页面上下文分发到现有批量 handler（避免使用已卸载的 sheet context）。
+  Future<void> _dispatchBatchAction(String action) async {
+    switch (action) {
+      case 'addTags':
+        await _batchAddTags();
+      case 'setRemark':
+        await _batchSetRemark();
+      case 'addToLink':
+        await _batchAddToLink();
+      case 'check':
+        await _batchCheck();
+      case 'date':
+        await _batchChangeDate();
+      case 'category':
+        await _batchChangeCategory();
+      case 'account':
+        await _batchChangeAccount();
+      case 'merge':
+        await _batchMerge();
+      case 'copy':
+        await _batchCopy();
+      case 'split':
+        await _batchSplit();
+      case 'copyBook':
+        await _batchTransferToBook(move: false);
+      case 'moveBook':
+        await _batchTransferToBook(move: true);
+    }
+  }
+
+  /// 弹层内单个动作行：禁用时降低透明度、去掉 onTap 并显示原因。
+  Widget _batchSheetAction(
+    BuildContext sheetContext, {
+    required String action,
+    required IconData icon,
+    required String title,
+    required bool enabled,
+    String? disabledReason,
+  }) {
+    final tile = GroupedListTile(
+      key: Key('batchAction_$action'),
+      icon: icon,
+      title: title,
+      subtitle: enabled ? null : disabledReason,
+      onTap: enabled ? () => Navigator.of(sheetContext).pop(action) : null,
+    );
+    return enabled ? tile : Opacity(opacity: Tokens.alphaDisabled, child: tile);
   }
 }
 

@@ -2160,8 +2160,32 @@ abstract class RstarStrings {
   /// 明细汇总：结余。
   String get summaryBalance;
 
+  /// 批量底栏摘要：净额（收入 − 支出）。
+  String get summaryNet;
+
   /// 顶栏「更多」菜单的无障碍文案。
   String get moreActions;
+
+  /// 批量底栏「更多」按钮的无障碍文案。
+  String get batchMoreTooltip;
+
+  /// 批量「更多」底部弹层标题。
+  String get batchActionsTitle;
+
+  /// 批量弹层分组：编辑。
+  String get batchGroupEdit;
+
+  /// 批量弹层分组：结构与复制。
+  String get batchGroupStructure;
+
+  /// 批量弹层分组：账本。
+  String get batchGroupBooks;
+
+  /// 批量合并至少需要选 2 笔。
+  String get batchMergeNeedsTwo;
+
+  /// 批量拆分仅可选 1 笔。
+  String get batchSplitNeedsOne;
 
   /// 「更多 → 批量管理」。
   String get batchManage;
@@ -5052,7 +5076,23 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get summaryBalance => '结余';
   @override
+  String get summaryNet => '净额';
+  @override
   String get moreActions => '更多';
+  @override
+  String get batchMoreTooltip => '更多';
+  @override
+  String get batchActionsTitle => '批量操作';
+  @override
+  String get batchGroupEdit => '编辑';
+  @override
+  String get batchGroupStructure => '结构与复制';
+  @override
+  String get batchGroupBooks => '账本';
+  @override
+  String get batchMergeNeedsTwo => '至少选 2 笔';
+  @override
+  String get batchSplitNeedsOne => '仅可选 1 笔';
   @override
   String get batchManage => '批量管理';
   @override
@@ -7893,7 +7933,23 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get summaryBalance => 'Balance';
   @override
+  String get summaryNet => 'Net';
+  @override
   String get moreActions => 'More';
+  @override
+  String get batchMoreTooltip => 'More';
+  @override
+  String get batchActionsTitle => 'Batch actions';
+  @override
+  String get batchGroupEdit => 'Edit';
+  @override
+  String get batchGroupStructure => 'Structure & copy';
+  @override
+  String get batchGroupBooks => 'Books';
+  @override
+  String get batchMergeNeedsTwo => 'Select at least 2 entries';
+  @override
+  String get batchSplitNeedsOne => 'Select only 1 entry';
   @override
   String get batchManage => 'Select entries';
   @override

@@ -12,6 +12,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
@@ -127,6 +128,8 @@ MonthDetailDto _month(List<DayGroupDto> days) => MonthDetailDto(
 
 Widget _listHost({
   Object? arguments,
+  Locale locale = const Locale('en'),
+  TextScaler textScaler = TextScaler.noScaling,
   required MonthDetailLoader loadMonth,
   TagListLoader? loadTags,
   DetailDeleteLoader? deleteDetails,
@@ -137,7 +140,14 @@ Widget _listHost({
   BatchAccountLoader? loadAccounts,
   BatchUpdateLoader? updateBatch,
 }) => MaterialApp(
+  locale: locale,
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   theme: buildLightTheme(),
+  builder: (BuildContext context, Widget? child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+    child: child!,
+  ),
   onGenerateRoute: (settings) => MaterialPageRoute<void>(
     settings: RouteSettings(name: '/list', arguments: arguments),
     builder: (context) => ListPage(
@@ -154,6 +164,38 @@ Widget _listHost({
     ),
   ),
 );
+
+MonthDetailLoader _monthLoader(List<DetailDto> rows) =>
+    ({
+      required int bookId,
+      required int startMs,
+      required int endMs,
+      required int year,
+      required int month,
+      required int utcOffsetMs,
+    }) async => MonthDetailDto(
+      year: year,
+      month: month,
+      monthStartMs: startMs,
+      monthEndMs: endMs,
+      expenseCents: 0,
+      incomeCents: 0,
+      transferCents: 0,
+      days: <DayGroupDto>[_day(rows)],
+    );
+
+Future<void> _tapBatchAction(WidgetTester tester, String action) async {
+  final finder = find.byKey(Key('batchAction_$action'));
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _dismissSheet(WidgetTester tester) async {
+  await tester.tapAt(const Offset(4, 4));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   group('filterMonthDetails（完整窗口记录上的过滤与重算）', () {
@@ -517,9 +559,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Delete').last);
+    await tester.tap(find.byKey(const Key('batchDelete')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Delete').last);
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
     await tester.pumpAndSettle();
 
     expect(calls, <List<int>>[
@@ -560,9 +602,9 @@ void main() {
 
     await tester.longPress(find.text('Food').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Delete').last);
+    await tester.tap(find.byKey(const Key('batchDelete')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Delete').last);
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Delete failed'), findsOneWidget);
@@ -611,8 +653,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Add tags'));
+    await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'addTags');
     await tester.tap(find.widgetWithText(FilterChip, 'Work'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
@@ -659,8 +702,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Edit note'));
+    await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'setRemark');
     await tester.enterText(find.byType(TextField), '统一备注');
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
     await tester.pumpAndSettle();
@@ -716,10 +760,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Change category'));
-    await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'category');
     await tester.tap(find.text('Dining'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lunch'));
@@ -776,10 +819,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Change category'));
-    await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'category');
 
     expect(
       find.text('Transfers and loans must be edited one by one'),
@@ -829,10 +871,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Change account'));
-    await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'account');
     await tester.tap(find.text('Bank'));
     await tester.pumpAndSettle();
 
@@ -840,6 +881,375 @@ void main() {
     expect(calls.single.ids.map((id) => id.toInt()).toList(), <int>[1, 2]);
     expect(calls.single.accountId, 4);
     expect(calls.single.categoryId, 0);
+  });
+
+  group('批量态底栏与更多弹层（UI-05）', () {
+    List<DetailDto> summaryRows() => <DetailDto>[
+      // 支出 1.50 退 0.50 → 净支出 1.00。
+      _detail(id: 1, amountCents: 150, refundCents: 50),
+      // 收入 3.50 退 0.50 → 净收入 3.00。
+      _detail(id: 2, detailType: 1, amountCents: 350, refundCents: 50),
+      _detail(id: 3, detailType: 2, amountCents: 500),
+      // 不计入收支，不参与摘要。
+      _detail(
+        id: 4,
+        amountCents: 9999,
+        includeInBudget: false,
+        countsInRegularStats: false,
+      ),
+    ];
+
+    testWidgets('底栏恰一个、无 FAB，退出恢复，两条入口渲染同一结构', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, amountCents: 150, categoryName: 'Food'),
+            _detail(id: 2, amountCents: 250, categoryName: 'Taxi'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchBar')), findsNothing);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
+
+      // 长按入口。
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+      expect(find.byKey(const Key('batchSummary')), findsOneWidget);
+      expect(find.byKey(const Key('batchDelete')), findsOneWidget);
+      expect(find.byKey(const Key('batchMore')), findsOneWidget);
+      expect(find.byType(FloatingActionButton), findsNothing);
+
+      // 退出恢复 FAB。
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchBar')), findsNothing);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
+
+      // 「更多 → 批量管理」入口。
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select entries'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+      expect(find.byKey(const Key('batchSummary')), findsOneWidget);
+      expect(find.byKey(const Key('batchDelete')), findsOneWidget);
+      expect(find.byKey(const Key('batchMore')), findsOneWidget);
+      expect(find.byType(FloatingActionButton), findsNothing);
+      final summary = tester.widget<Text>(
+        find.byKey(const Key('batchSummary')),
+      );
+      expect(summary.textSpan!.toPlainText(), '0 selected');
+    });
+
+    testWidgets('摘要按计入收支与退款净额汇总（英文）', (tester) async {
+      await tester.pumpWidget(
+        _listHost(loadMonth: _monthLoader(summaryRows())),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+
+      final summary = tester.widget<Text>(
+        find.byKey(const Key('batchSummary')),
+      );
+      final text = summary.textSpan!.toPlainText();
+      expect(text, '4 selected · Income +3.00 · Expense -1.00 · Net 2.00');
+      expect(text, isNot(contains('5.00')));
+      expect(text, isNot(contains('99.99')));
+    });
+
+    testWidgets('摘要按计入收支与退款净额汇总（中文）', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          locale: const Locale('zh'),
+          loadMonth: _monthLoader(summaryRows()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+
+      final summary = tester.widget<Text>(
+        find.byKey(const Key('batchSummary')),
+      );
+      final text = summary.textSpan!.toPlainText();
+      expect(text, '已选 4 笔 · 收入 +3.00 · 支出 -1.00 · 净额 2.00');
+      expect(text, isNot(contains('5.00')));
+      expect(text, isNot(contains('99.99')));
+    });
+
+    for (final width in <double>[320, 360]) {
+      testWidgets('${width.toInt()}dp + 1.5x 字号：摘要单行省略，弹层不溢出', (tester) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final start = DateTime(2026, 3, 15).millisecondsSinceEpoch;
+        final end = DateTime(2026, 3, 16).millisecondsSinceEpoch;
+        await tester.pumpWidget(
+          _listHost(
+            arguments: <String, Object>{
+              'bookId': 7,
+              'startMs': start,
+              'endMs': end,
+              'title': '日',
+              'detailType': 0,
+            },
+            locale: const Locale('zh'),
+            textScaler: const TextScaler.linear(1.5),
+            loadMonth: _monthLoader(<DetailDto>[
+              _detail(id: 1, amountCents: 100, categoryName: '餐饮'),
+              _detail(id: 2, amountCents: 200, categoryName: '交通'),
+              _detail(id: 3, amountCents: 300, categoryName: '购物'),
+            ]),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('餐饮'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final summary = tester.widget<Text>(
+          find.byKey(const Key('batchSummary')),
+        );
+        expect(summary.maxLines, 1);
+        expect(summary.overflow, TextOverflow.ellipsis);
+        expect(find.byKey(const Key('batchBar')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('batchMore')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('batchAction_addTags')), findsOneWidget);
+        expect(find.byKey(const Key('batchAction_moveBook')), findsOneWidget);
+      });
+    }
+
+    testWidgets('空选禁用两按钮不弹层；单笔/多笔时合并与拆分禁用并给原因', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, amountCents: 100, categoryName: 'Food'),
+            _detail(id: 2, amountCents: 200, categoryName: 'Taxi'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 更多 → 批量管理（空选进入）：摘要 0 笔，两按钮禁用，不自动弹层。
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select entries'));
+      await tester.pumpAndSettle();
+      final summary = tester.widget<Text>(
+        find.byKey(const Key('batchSummary')),
+      );
+      expect(summary.textSpan!.toPlainText(), '0 selected');
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('batchDelete')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('batchMore'))).onPressed,
+        isNull,
+      );
+      expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('batchMore')), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
+
+      // 长按进入选中 1 笔：合并禁用（至少 2 笔），拆分可用。
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+
+      var merge = tester.widget<GroupedListTile>(
+        find.byKey(const Key('batchAction_merge')),
+      );
+      expect(merge.onTap, isNull);
+      expect(merge.subtitle, 'Select at least 2 entries');
+      var split = tester.widget<GroupedListTile>(
+        find.byKey(const Key('batchAction_split')),
+      );
+      expect(split.onTap, isNotNull);
+      expect(split.subtitle, isNull);
+      await _dismissSheet(tester);
+
+      // 再选一笔：合并可用，拆分禁用（仅可选 1 笔）。
+      await tester.tap(find.text('Taxi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+      merge = tester.widget<GroupedListTile>(
+        find.byKey(const Key('batchAction_merge')),
+      );
+      expect(merge.onTap, isNotNull);
+      expect(merge.subtitle, isNull);
+      split = tester.widget<GroupedListTile>(
+        find.byKey(const Key('batchAction_split')),
+      );
+      expect(split.onTap, isNull);
+      expect(split.subtitle, 'Select only 1 entry');
+    });
+
+    testWidgets('更多弹层 12 个动作齐全，可逐项触发对应对话框或错误提示', (tester) async {
+      final added = <(List<int>, List<int>)>[];
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, amountCents: 100, categoryName: 'Food'),
+          ]),
+          loadTags: (bookId) async => const <TagDto>[
+            TagDto(id: 5, bookId: 1, groupId: 0, name: 'Work', color: ''),
+          ],
+          addTags: (ids, tagIds) async => added.add((ids, tagIds)),
+          setRemark: (ids, remark) async {},
+          loadGroups: (bookId, detailType) async => const <CategoryGroupDto>[
+            CategoryGroupDto(id: 11, name: 'Dining', detailType: 0),
+          ],
+          loadCategories: (groupId) async => const <CategoryDto>[
+            CategoryDto(id: 101, groupId: 11, name: 'Lunch'),
+          ],
+          loadAccounts: (bookId) async => const <AccountDto>[
+            AccountDto(id: 3, name: 'Cash', kind: 0, balanceCents: 0),
+          ],
+          updateBatch: (input) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+
+      for (final action in <String>[
+        'addTags',
+        'setRemark',
+        'addToLink',
+        'check',
+        'date',
+        'category',
+        'account',
+        'merge',
+        'copy',
+        'split',
+        'copyBook',
+        'moveBook',
+      ]) {
+        expect(find.byKey(Key('batchAction_$action')), findsOneWidget);
+      }
+      expect(find.text('Batch actions'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Structure & copy'), findsOneWidget);
+      expect(find.text('Books'), findsOneWidget);
+
+      // addTags：可注入，提交真实选中 id 与标签。
+      await _tapBatchAction(tester, 'addTags');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilterChip, 'Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(added.single.$1, <int>[1]);
+      expect(added.single.$2, <int>[5]);
+
+      Future<void> openMore() async {
+        await tester.tap(find.byKey(const Key('batchMore')));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> expectSnackBarAndWait() async {
+        expect(find.byType(SnackBar), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+
+      // 弹层里的其余动作逐个点开预期对话框/提示。
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      await openMore();
+      await _tapBatchAction(tester, 'setRemark');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+
+      await openMore();
+      await _tapBatchAction(tester, 'addToLink');
+      await expectSnackBarAndWait();
+
+      await openMore();
+      await _tapBatchAction(tester, 'check');
+      await expectSnackBarAndWait();
+
+      await openMore();
+      await _tapBatchAction(tester, 'date');
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(DatePickerDialog))).pop();
+      await tester.pumpAndSettle();
+
+      await openMore();
+      await _tapBatchAction(tester, 'category');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+
+      await openMore();
+      await _tapBatchAction(tester, 'account');
+      expect(find.byType(SimpleDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+      await tester.pumpAndSettle();
+
+      await openMore();
+      await _tapBatchAction(tester, 'copy');
+      await expectSnackBarAndWait();
+
+      await openMore();
+      await _tapBatchAction(tester, 'split');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+
+      await openMore();
+      await _tapBatchAction(tester, 'copyBook');
+      await expectSnackBarAndWait();
+
+      await openMore();
+      await _tapBatchAction(tester, 'moveBook');
+      await expectSnackBarAndWait();
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+    });
+
+    testWidgets('批量合并：选中 2 笔后可打开确认对话框', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, amountCents: 100, categoryName: 'Food'),
+            _detail(id: 2, amountCents: 200, categoryName: 'Taxi'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Taxi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+
+      await _tapBatchAction(tester, 'merge');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('Merge'), findsWidgets);
+    });
   });
 
   group('明细行图片缩略条', () {
