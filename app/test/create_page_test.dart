@@ -17,6 +17,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
@@ -625,6 +626,68 @@ void main() {
     await tester.pumpAndSettle();
     // 选择后立即返回同一分类（分类行 + 常用网格都会显示该名称）
     expect(find.text('地铁'), findsWidgets);
+  });
+
+  testWidgets('完整分类选择器共用直角分组行，左右两列无行间横线', (WidgetTester tester) async {
+    await _pumpPage(tester, _FakeCreateDataSource());
+    await _openAllCategories(tester);
+    final context = tester.element(find.byKey(DualPanePicker.groupListKey));
+    final hairline = Tokens.hairlineOf(context);
+    final hairlineFinder = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Container &&
+          (widget.color == hairline ||
+              (widget.decoration is BoxDecoration &&
+                  (widget.decoration! as BoxDecoration).color == hairline)),
+    );
+
+    expect(find.byType(CategoryGroupTile), findsNWidgets(2));
+    // 选择器内只剩两列之间的竖向分隔（Sheet 顶部的拖拽把手不属于双列）。
+    expect(
+      find.descendant(
+        of: find.byType(DualPanePicker<CategoryDto>),
+        matching: hairlineFinder,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(DualPanePicker.groupListKey),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(DualPanePicker.itemListKey),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+
+    final foodFinder = find.widgetWithText(CategoryGroupTile, '餐饮');
+    expect(tester.widget<CategoryGroupTile>(foodFinder).selected, isTrue);
+    final bg =
+        tester
+                .widgetList<Container>(
+                  find.descendant(
+                    of: foodFinder,
+                    matching: find.byType(Container),
+                  ),
+                )
+                .firstWhere((Container c) => c.decoration is BoxDecoration)
+                .decoration!
+            as BoxDecoration;
+    expect(bg.color, Tokens.fillOf(context));
+    expect(bg.borderRadius, isNull);
+
+    final ink = find
+        .ancestor(of: find.text('餐饮'), matching: find.byType(InkWell))
+        .first;
+    expect(
+      tester.getSize(ink).height,
+      greaterThanOrEqualTo(Tokens.touchTarget),
+    );
   });
 
   testWidgets('分类选择器「+」菜单两项：新建一级 / 在当前一级下新建二级', (WidgetTester tester) async {

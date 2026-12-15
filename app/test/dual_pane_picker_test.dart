@@ -9,9 +9,11 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 
 DualPaneGroup<String> _group(int id, String title, List<String> items) =>
     DualPaneGroup<String>(id: id, title: title, items: items);
@@ -293,7 +295,7 @@ void main() {
       final groupText = tester.widget<Text>(find.text(longGroup));
       final itemText = tester.widget<Text>(find.text(longItem));
       expect(groupText.overflow, TextOverflow.ellipsis);
-      expect(groupText.maxLines, 2);
+      expect(groupText.maxLines, 1);
       expect(itemText.overflow, TextOverflow.ellipsis);
       expect(itemText.maxLines, 1);
       expect(
@@ -320,6 +322,106 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(find.text('早餐'), findsOneWidget);
+    });
+
+    testWidgets('一级组行为直角浅底 + 直角竖条 + 单行 13sp，左右两列无行间横线', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(_PickerHarness(groups: _smallGroups(), selectedId: '早餐')),
+      );
+      final context = tester.element(find.byType(DualPanePicker<String>));
+      final scheme = Theme.of(context).colorScheme;
+      final hairline = Tokens.hairlineOf(context);
+      final hairlineFinder = find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Container &&
+            (widget.color == hairline ||
+                (widget.decoration is BoxDecoration &&
+                    (widget.decoration! as BoxDecoration).color == hairline)),
+      );
+
+      // 只保留两列之间那条竖向发丝线，行间无横线。
+      expect(hairlineFinder, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(DualPanePicker.groupListKey),
+          matching: hairlineFinder,
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(DualPanePicker.itemListKey),
+          matching: hairlineFinder,
+        ),
+        findsNothing,
+      );
+
+      final selectedFinder = find.widgetWithText(CategoryGroupTile, '餐饮');
+      expect(tester.widget<CategoryGroupTile>(selectedFinder).selected, isTrue);
+      final containers = tester
+          .widgetList<Container>(
+            find.descendant(
+              of: selectedFinder,
+              matching: find.byType(Container),
+            ),
+          )
+          .toList();
+      final bg =
+          containers
+                  .firstWhere((Container c) => c.decoration is BoxDecoration)
+                  .decoration!
+              as BoxDecoration;
+      expect(bg.color, Tokens.fillOf(context));
+      expect(bg.borderRadius, isNull);
+      final bar = containers.firstWhere((Container c) {
+        final cs = c.constraints;
+        return cs != null &&
+            cs.minWidth == Tokens.selectionBarWidth &&
+            cs.maxWidth == Tokens.selectionBarWidth &&
+            cs.minHeight == Tokens.selectionBarHeight &&
+            cs.maxHeight == Tokens.selectionBarHeight;
+      });
+      expect(bar.color, scheme.primary);
+      expect(bar.decoration, isNull);
+      final text = tester.widget<Text>(
+        find.descendant(of: selectedFinder, matching: find.text('餐饮')),
+      );
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.style?.fontSize, Tokens.fontLabel);
+      expect(text.style?.fontWeight, FontWeight.w600);
+      expect(text.style?.color, scheme.primary);
+
+      final otherFinder = find.widgetWithText(CategoryGroupTile, '交通');
+      expect(tester.widget<CategoryGroupTile>(otherFinder).selected, isFalse);
+      final otherText = tester.widget<Text>(
+        find.descendant(of: otherFinder, matching: find.text('交通')),
+      );
+      expect(otherText.style?.color, scheme.onSurface);
+      expect(otherText.style?.fontWeight, FontWeight.w400);
+    });
+
+    testWidgets('条目选中底色为 accentSoft，保留 8dp 圆角与对勾', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        _host(_PickerHarness(groups: _smallGroups(), selectedId: '早餐')),
+      );
+      final context = tester.element(find.byType(DualPanePicker<String>));
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      final ink = find
+          .ancestor(of: find.text('早餐'), matching: find.byType(InkWell))
+          .first;
+      final rowContainer = tester.widget<Container>(
+        find.descendant(of: ink, matching: find.byType(Container)).first,
+      );
+      final decoration = rowContainer.decoration! as BoxDecoration;
+      expect(
+        decoration.color,
+        Tokens.accentOf(context).withValues(alpha: Tokens.alphaMedium),
+      );
+      expect(decoration.borderRadius, Tokens.br8);
     });
   });
 

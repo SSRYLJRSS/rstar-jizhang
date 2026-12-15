@@ -13,9 +13,9 @@
 //
 // 新视觉（C）：
 // - 顶部搜索框（左放大镜、有字清除）+ 右侧「+」菜单（新建一级 / 二级）；
-// - 主体双列：左列一级组（120dp，选中浅底 + 主色竖条；普通滑动滚动，
-//   长按约 300ms 拖动排序，双击改名），右列 44dp 数量组头 + 当前组二级分类
-//   （48dp 行 + 发丝线 + 行尾 ⋮；单击无动作，长按约 300ms 拖动排序，
+// - 主体双列：左列一级组（120dp，选中直角浅底 + 直角主色竖条 + 主色加粗；
+//   普通滑动滚动，长按约 300ms 拖动排序，双击改名），右列 44dp 数量组头 +
+//   当前组二级分类（48dp 行 + 行尾 ⋮；单击无动作，长按约 300ms 拖动排序，
 //   ⋮ 只留「属性 / 删除」），空组居中提示并可直接新建；
 // - 拖动排序按新顺序整批落库（一次调用、一个事务），失败回滚并提示；
 // - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单。
@@ -34,6 +34,7 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/category_group_tile.dart';
 import '../design/components/delayed_drag_start_listener.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/picker_sheet.dart';
@@ -604,12 +605,11 @@ class _CategoriesPageState extends State<CategoriesPage> {
     );
   }
 
-  /// 左列：一级分类（120dp；行间发丝线；选中 8dp 圆角浅底 + 常占位主色竖线 + w600）。
+  /// 左列：一级分类（120dp；无行间横线；选中直角浅底 + 常占位直角主色竖线 + w600）。
   ///
   /// 交互：普通上下滑动 = 滚动；长按约 300ms = 拖动排序（整批 `reorderGroups`）；
   /// 短按 = 选中该组；双击 = 改名。
   Widget _groupColumn(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     return ReorderableListView.builder(
       key: const ValueKey<String>('categories.groupList'),
       padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
@@ -622,83 +622,18 @@ class _CategoriesPageState extends State<CategoriesPage> {
         return DelayedReorderableDragStartListener(
           key: ValueKey<String>('categories.group-${group.id}'),
           index: index,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  borderRadius: Tokens.br8,
-                  onTap: () =>
-                      setState(() => _selectedGroupId = group.id.toInt()),
-                  onDoubleTap: () => _openGroupForm(edit: group),
-                  child: Container(
-                    constraints: const BoxConstraints(
-                      minHeight: Tokens.touchTarget,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? Tokens.fillOf(context)
-                          : Tokens.transparent,
-                      borderRadius: Tokens.br8,
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        // 竖线始终占位：未选中时透明，避免文字左右跳动。
-                        Container(
-                          width: Tokens.selectionBarWidth,
-                          height: Tokens.selectionBarHeight,
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? scheme.primary
-                                : Tokens.transparent,
-                            borderRadius: Tokens.brFull,
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s8),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: Tokens.s12,
-                              horizontal: Tokens.s4,
-                            ),
-                            child: Text(
-                              group.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: Tokens.fontLabel,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: selected
-                                    ? scheme.primary
-                                    : scheme.onSurface,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s8),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (index < _tree.length - 1)
-                Container(
-                  height: Tokens.borderWidth,
-                  margin: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-                  color: Tokens.hairlineOf(context),
-                ),
-            ],
+          child: CategoryGroupTile(
+            title: group.name,
+            selected: selected,
+            onTap: () => setState(() => _selectedGroupId = group.id.toInt()),
+            onDoubleTap: () => _openGroupForm(edit: group),
           ),
         );
       },
     );
   }
 
-  /// 右列：组头 + 分类行（48dp）+ 发丝线；空组显示新建入口。
+  /// 右列：组头 + 分类行（48dp）；空组显示新建入口。
   ///
   /// 交互：单击无动作；长按约 300ms = 组内拖动排序（整批 `reorderCategories`）；
   /// 行尾 ⋮ 只留「属性 / 删除」，删除前二次确认。
@@ -725,21 +660,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       return DelayedReorderableDragStartListener(
                         key: ValueKey<String>('categories.item-${c.id}'),
                         index: index,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            _categoryRow(group, c, s),
-                            if (index < group.categories.length - 1)
-                              Container(
-                                height: Tokens.borderWidth,
-                                margin: const EdgeInsets.only(
-                                  left: Tokens.s16,
-                                  right: Tokens.s12,
-                                ),
-                                color: Tokens.hairlineOf(context),
-                              ),
-                          ],
-                        ),
+                        child: _categoryRow(group, c, s),
                       );
                     },
                   ),
@@ -751,30 +672,21 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 右列组头：只留数量；一级组名已在左列，重复展示反而增加噪音。
   Widget _itemHeader(int count, RstarStrings s) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SizedBox(
-          height: 44,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                s.categoryCount(count),
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: Tokens.textTertiaryOf(context),
-                ),
-              ),
+    return SizedBox(
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            s.categoryCount(count),
+            style: TextStyle(
+              fontSize: Tokens.fontCaption,
+              color: Tokens.textTertiaryOf(context),
             ),
           ),
         ),
-        Container(
-          height: Tokens.borderWidth,
-          color: Tokens.hairlineOf(context),
-        ),
-      ],
+      ),
     );
   }
 

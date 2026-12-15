@@ -10,8 +10,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
+import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
@@ -333,6 +336,93 @@ void main() {
     expect(find.text('Tag'), findsOneWidget);
     expect(find.text('Merchant'), findsOneWidget);
     expect(find.text('Member'), findsOneWidget);
+  });
+
+  testWidgets('筛选：分类选择器复用直角分组行，左右两列无行间横线', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        SearchFilterPage(
+          initial: SearchFilterResult(
+            filter: _emptyFilter(),
+            bookId: 1,
+            bookName: 'synthetic',
+          ),
+          loadData: (bookId, bookName) async => const SearchFilterData(
+            tree: <CategoryGroupTreeDto>[
+              CategoryGroupTreeDto(
+                id: 1,
+                name: 'Food',
+                detailType: 0,
+                categories: <CategoryDto>[
+                  CategoryDto(id: 11, groupId: 1, name: 'Breakfast'),
+                ],
+              ),
+              CategoryGroupTreeDto(
+                id: 2,
+                name: 'Transport',
+                detailType: 0,
+                categories: <CategoryDto>[
+                  CategoryDto(id: 21, groupId: 2, name: 'Metro'),
+                ],
+              ),
+            ],
+          ),
+          loadCount: (bookId, filter) async => 0,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Category'));
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byKey(DualPanePicker.groupListKey));
+    final hairline = Tokens.hairlineOf(context);
+    final hairlineFinder = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Container &&
+          (widget.color == hairline ||
+              (widget.decoration is BoxDecoration &&
+                  (widget.decoration! as BoxDecoration).color == hairline)),
+    );
+    expect(find.byType(CategoryGroupTile), findsNWidgets(2));
+    // 选择器内只剩两列之间的竖向分隔（Sheet 顶部的拖拽把手不属于双列）。
+    expect(
+      find.descendant(
+        of: find.byType(DualPanePicker<CategoryDto>),
+        matching: hairlineFinder,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(DualPanePicker.groupListKey),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(DualPanePicker.itemListKey),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+    final foodFinder = find.widgetWithText(CategoryGroupTile, 'Food');
+    expect(tester.widget<CategoryGroupTile>(foodFinder).selected, isTrue);
+    final bg =
+        tester
+                .widgetList<Container>(
+                  find.descendant(
+                    of: foodFinder,
+                    matching: find.byType(Container),
+                  ),
+                )
+                .firstWhere((Container c) => c.decoration is BoxDecoration)
+                .decoration!
+            as BoxDecoration;
+    expect(bg.color, Tokens.fillOf(context));
+    expect(bg.borderRadius, isNull);
   });
 
   testWidgets('搜索历史：提交后留存、空输入展示、可一键清空', (tester) async {

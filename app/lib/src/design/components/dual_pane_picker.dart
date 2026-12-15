@@ -7,9 +7,9 @@
 //   调用 `PickerSheet.show(..., scrollable: false)`，由本组件自行建立滚动区域；
 // - 搜索跨全部一级分组，由调用方过滤后经 [DualPanePicker.searchResults] 提供；
 //   结果行显示「一级分组 / 条目」路径；搜索为空恢复双列；
-// - 选中态 = 8dp 圆角浅底 + 对勾 + 加粗 + 单蓝强调（不只靠颜色）；
-//   左栏另有一根常占位的 3×24dp 主色竖线，未选中时透明，文字不左右跳动；
-// - 左右两栏行间都有 1px 发丝线（左栏左右内缩 16dp，右栏左 16dp / 右 12dp）；
+// - 选中态：条目行为 8dp 圆角 accentSoft 浅底 + 对勾 + 加粗 + 单蓝强调（不只靠颜色）；
+//   左栏一级组行用 [CategoryGroupTile]：直角浅底 + 常占位 3×24dp 直角主色竖线 + 主色加粗；
+// - 两列之间一根 1px 竖向发丝线；行间无横线；
 // - 所有可点行不小于 [Tokens.touchTarget]（48dp），长名称单行省略。
 library;
 
@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n.dart';
 import '../tokens.dart';
+import 'category_group_tile.dart';
 
 /// 双列选择器的一级分组（纯展示数据；[id] 的语义由调用方决定）。
 class DualPaneGroup<T> {
@@ -516,81 +517,12 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
       itemBuilder: (BuildContext context, int index) {
         final group = widget.groups[index];
         final selected = group.id == _activeGroupId;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildGroupTile(context, group, selected),
-            if (index < widget.groups.length - 1)
-              Container(
-                height: Tokens.borderWidth,
-                margin: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-                color: Tokens.hairlineOf(context),
-              ),
-          ],
+        return CategoryGroupTile(
+          title: group.title,
+          selected: selected,
+          onTap: () => _selectGroup(group),
         );
       },
-    );
-  }
-
-  Widget _buildGroupTile(
-    BuildContext context,
-    DualPaneGroup<T> group,
-    bool selected,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: Tokens.br8,
-          onTap: () => _selectGroup(group),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-            decoration: BoxDecoration(
-              color: selected ? Tokens.fillOf(context) : Tokens.transparent,
-              borderRadius: Tokens.br8,
-            ),
-            child: Row(
-              children: <Widget>[
-                // 竖线始终占位：未选中时透明，避免文字左右跳动。
-                Container(
-                  width: Tokens.selectionBarWidth,
-                  height: Tokens.selectionBarHeight,
-                  decoration: BoxDecoration(
-                    color: selected ? scheme.primary : Tokens.transparent,
-                    borderRadius: Tokens.brFull,
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: Tokens.s12,
-                      horizontal: Tokens.s4,
-                    ),
-                    child: Text(
-                      group.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: selected ? scheme.primary : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -609,7 +541,7 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
         final item = items[index];
         final title = widget.titleOf(item);
         final selected = widget.idOf(item) == widget.selectedId;
-        final row = _buildRow(
+        return _buildRow(
           context,
           selected: selected,
           leading: widget.leadingOf?.call(item),
@@ -629,22 +561,6 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
             final owner = group;
             if (owner != null) widget.onSelected(owner, item);
           },
-        );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            row,
-            if (index < items.length - 1)
-              Container(
-                height: Tokens.borderWidth,
-                margin: const EdgeInsets.only(
-                  left: Tokens.s16,
-                  right: Tokens.s12,
-                ),
-                color: Tokens.hairlineOf(context),
-              ),
-          ],
         );
       },
     );
@@ -669,7 +585,10 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
           child: Container(
             constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
             decoration: BoxDecoration(
-              color: selected ? Tokens.fillOf(context) : Tokens.transparent,
+              color: selected
+                  ? Tokens.accentOf(context)
+                        .withValues(alpha: Tokens.alphaMedium)
+                  : Tokens.transparent,
               borderRadius: Tokens.br8,
             ),
             child: Padding(

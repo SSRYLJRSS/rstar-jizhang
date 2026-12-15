@@ -41,10 +41,10 @@ internal data class CategoryItem(
  * 显示「大类 / 小类」。视图挂在 AutoPanel 的同一悬浮窗内（不再新开窗口），
  * 因此返回/选择后主面板的金额、类型、账户、备注等输入原样保留。
  *
- * 视觉与 Flutter 分类选择器同一套令牌：左列 48dp 行 + 1px 发丝线（左右内缩 16dp），
- * 选中 fill 浅底 + 8dp 圆角 + 3×24dp 主色竖条（常占位，未选中透明，文字起点不跳）；
- * 右列保留 44dp 数量组头，分类行为 48dp + 40dp 圆标（分类色 16% 底、图标 60%），
- * 行间 1px 发丝线，选中 accentSoft + 20dp 对勾。
+ * 视觉与 Flutter 分类选择器同一套令牌：左列 48dp 行、无行间横线，选中 fill 直角浅底 +
+ * 3×24dp 直角主色竖条（常占位，未选中透明，文字起点不跳）+ 主色加粗，13sp 单行省略，
+ * 文字水平内缩 4dp；右列保留 44dp 数量组头，分类行为 48dp + 40dp 圆标（分类色 16% 底、
+ * 图标 60%），无行间横线，选中 accentSoft + 8dp 圆角 + 20dp 对勾。
  *
  * 搜索行右侧框外「+」新建一级 / 二级分类（ADR-0073）：成功后只更新本选择器的内存
  * 列表并选中新项，不重建面板；失败在面板内显示原因。面板这里仍不放属性 / 删除。
@@ -472,14 +472,14 @@ internal class CategoryPicker(
 
     private fun renderGroups() {
         leftList.removeAllViews()
-        for ((index, g) in groups.withIndex()) {
+        for (g in groups) {
             val selected = g == currentGroup
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = theme.dp(48)
-                setPadding(theme.dp(8), 0, theme.dp(8), 0)
-                background = if (selected) theme.rounded(theme.fill, 8) else null
+                setPadding(0, 0, theme.dp(8), 0)
+                if (selected) setBackgroundColor(theme.fill)
                 isClickable = true
                 setOnClickListener {
                     if (currentGroup != g) {
@@ -506,15 +506,15 @@ internal class CategoryPicker(
             row.addView(
                 TextView(context).apply {
                     text = g
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTextColor(if (selected) theme.accent else theme.textSecondary)
-                    if (selected) setTypeface(null, Typeface.BOLD)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(if (selected) theme.accent else theme.textPrimary)
+                    setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    setPadding(theme.dp(4), 0, theme.dp(4), 0)
                     singleLineEllipsize()
                 },
                 LinearLayout.LayoutParams(0, -2, 1f),
             )
             leftList.addView(row, LinearLayout.LayoutParams(-1, theme.dp(48)))
-            if (index != groups.lastIndex) leftList.addView(leftHairline())
         }
         // 选中只改样式：不自动滚到选中项，避免列表看起来被「帮你上滑」。
     }
@@ -568,10 +568,6 @@ internal class CategoryPicker(
             },
             LinearLayout.LayoutParams(-1, theme.dp(44)),
         )
-        box.addView(
-            View(context).apply { setBackgroundColor(theme.hairline) },
-            LinearLayout.LayoutParams(-1, theme.dp(1)),
-        )
         return box
     }
 
@@ -614,7 +610,6 @@ internal class CategoryPicker(
             )
         }
         rightList.addView(row, LinearLayout.LayoutParams(-1, theme.dp(48)))
-        rightList.addView(hairline())
     }
 
     /**
@@ -655,15 +650,6 @@ internal class CategoryPicker(
         return box
     }
 
-    /** 左列行间发丝线：左右各内缩 16dp（行与行之间，不含首尾）。 */
-    private fun leftHairline(): View = View(context).apply {
-        setBackgroundColor(theme.hairline)
-        layoutParams = LinearLayout.LayoutParams(-1, theme.dp(1)).apply {
-            marginStart = theme.dp(16)
-            marginEnd = theme.dp(16)
-        }
-    }
-
     /** 「大类 / 小类」路径：组名次文字色、条目主文字色，选中条目用主色加粗。 */
     private fun pathText(c: CategoryItem, selected: Boolean): CharSequence {
         val text = "${c.group} / ${c.name}"
@@ -682,15 +668,6 @@ internal class CategoryPicker(
             span.setSpan(StyleSpan(Typeface.BOLD), groupEnd + 3, text.length, flags)
         }
         return span
-    }
-
-    private fun hairline(): View = View(context).apply {
-        setBackgroundColor(theme.hairline)
-    }.also { view ->
-        view.layoutParams = LinearLayout.LayoutParams(-1, theme.dp(1)).apply {
-            marginStart = theme.dp(16)
-            marginEnd = theme.dp(12)
-        }
     }
 
     /**

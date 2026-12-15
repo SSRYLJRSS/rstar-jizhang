@@ -7,8 +7,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/categories_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
@@ -215,5 +217,110 @@ void main() {
     for (final listener in listeners) {
       expect(listener.delay, const Duration(milliseconds: 300));
     }
+  });
+
+  testWidgets('一级组共用直角分组行，三处无横线且保留两列竖向分隔', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+    final context = tester.element(find.byType(CategoriesPage));
+    final scheme = Theme.of(context).colorScheme;
+    final hairline = Tokens.hairlineOf(context);
+    final hairlineFinder = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Container &&
+          (widget.color == hairline ||
+              (widget.decoration is BoxDecoration &&
+                  (widget.decoration! as BoxDecoration).color == hairline)),
+    );
+
+    expect(find.byType(CategoryGroupTile), findsNWidgets(2));
+    // 仅剩两列之间那条竖向发丝线；左列、右列与数量组头下方均无横线。
+    expect(hairlineFinder, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('categories.groupList')),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('categories.itemList')),
+        matching: hairlineFinder,
+      ),
+      findsNothing,
+    );
+
+    final foodFinder = find.widgetWithText(CategoryGroupTile, 'Food');
+    expect(tester.widget<CategoryGroupTile>(foodFinder).selected, isTrue);
+    final containers = tester
+        .widgetList<Container>(
+          find.descendant(of: foodFinder, matching: find.byType(Container)),
+        )
+        .toList();
+    final bg =
+        containers
+                .firstWhere((Container c) => c.decoration is BoxDecoration)
+                .decoration!
+            as BoxDecoration;
+    expect(bg.color, Tokens.fillOf(context));
+    expect(bg.borderRadius, isNull);
+    final bar = containers.firstWhere((Container c) {
+      final cs = c.constraints;
+      return cs != null &&
+          cs.minWidth == Tokens.selectionBarWidth &&
+          cs.maxWidth == Tokens.selectionBarWidth &&
+          cs.minHeight == Tokens.selectionBarHeight &&
+          cs.maxHeight == Tokens.selectionBarHeight;
+    });
+    expect(bar.color, scheme.primary);
+    expect(bar.decoration, isNull);
+    final foodText = tester.widget<Text>(
+      find.descendant(of: foodFinder, matching: find.text('Food')),
+    );
+    expect(foodText.maxLines, 1);
+    expect(foodText.overflow, TextOverflow.ellipsis);
+    expect(foodText.style?.fontSize, Tokens.fontLabel);
+    expect(foodText.style?.fontWeight, FontWeight.w600);
+    expect(foodText.style?.color, scheme.primary);
+
+    final transportFinder = find.widgetWithText(CategoryGroupTile, 'Transport');
+    expect(tester.widget<CategoryGroupTile>(transportFinder).selected, isFalse);
+    final transportContainers = tester
+        .widgetList<Container>(
+          find.descendant(
+            of: transportFinder,
+            matching: find.byType(Container),
+          ),
+        )
+        .toList();
+    final transportBg =
+        transportContainers
+                .firstWhere((Container c) => c.decoration is BoxDecoration)
+                .decoration!
+            as BoxDecoration;
+    expect(transportBg.color, Tokens.transparent);
+    expect(transportBg.borderRadius, isNull);
+    final transportBar = transportContainers.firstWhere((Container c) {
+      final cs = c.constraints;
+      return cs != null &&
+          cs.minWidth == Tokens.selectionBarWidth &&
+          cs.maxWidth == Tokens.selectionBarWidth &&
+          cs.minHeight == Tokens.selectionBarHeight &&
+          cs.maxHeight == Tokens.selectionBarHeight;
+    });
+    expect(transportBar.color, Tokens.transparent);
+    final transportText = tester.widget<Text>(
+      find.descendant(of: transportFinder, matching: find.text('Transport')),
+    );
+    expect(transportText.style?.color, scheme.onSurface);
+    expect(transportText.style?.fontWeight, FontWeight.w400);
+
+    final ink = find
+        .ancestor(of: find.text('Food'), matching: find.byType(InkWell))
+        .first;
+    expect(
+      tester.getSize(ink).height,
+      greaterThanOrEqualTo(Tokens.touchTarget),
+    );
   });
 }
