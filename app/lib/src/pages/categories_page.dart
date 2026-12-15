@@ -801,7 +801,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
                   c.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: Tokens.fontLabel,
+                  ),
                 ),
               ),
               PopupMenuButton<String>(
@@ -931,7 +933,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: Tokens.fontBody),
+                        style: const TextStyle(fontSize: Tokens.fontLabel),
                       ),
                     ),
                   ],

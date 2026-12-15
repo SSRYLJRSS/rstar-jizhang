@@ -484,7 +484,7 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: Tokens.fontBody),
+      style: const TextStyle(fontSize: Tokens.fontLabel),
     );
   }
 
@@ -550,7 +550,7 @@ class _DualPanePickerState<T> extends State<DualPanePicker<T>> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: Tokens.fontBody,
+              fontSize: Tokens.fontLabel,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               color: selected
                   ? Theme.of(context).colorScheme.primary

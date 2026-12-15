@@ -1,9 +1,10 @@
 // 一级分类分组行（分类管理页左列与双列选择器左列共用）。
 //
-// 规格（owner 2026-12-15 拍板 · 选项 3）：
+// 规格（owner 2026-12-15 拍板 · 选项 3；item 51 在此基础上把一级字号提到 15sp）：
 // - 48dp 最小行高；选中 = 直角浅底（fill）+ 3×24dp 直角主色竖条 + 主色加粗；
 //   未选 = 透明底 + 透明竖条占位 + 主文字色；
-// - 竖条贴行首常占位，文字单行省略（13sp），水平内缩 4dp，避免选中态左右跳动；
+// - 竖条贴行首常占位，文字单行省略（15sp，对齐 Tokens.fontBody 一级正文档），
+//   水平内缩 4dp，避免选中态左右跳动；
 // - 无行间横线；两列之间的竖向分隔由外层布局负责；
 // - 语义：button + selected（分类管理页与选择器同样可读）。
 library;
@@ -71,7 +72,7 @@ class CategoryGroupTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: Tokens.fontLabel,
+                        fontSize: Tokens.fontBody,
                         fontWeight: selected
                             ? FontWeight.w600
                             : FontWeight.w400,

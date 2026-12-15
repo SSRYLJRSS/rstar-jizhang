@@ -42,9 +42,10 @@ internal data class CategoryItem(
  * 因此返回/选择后主面板的金额、类型、账户、备注等输入原样保留。
  *
  * 视觉与 Flutter 分类选择器同一套令牌：左列 48dp 行、无行间横线，选中 fill 直角浅底 +
- * 3×24dp 直角主色竖条（常占位，未选中透明，文字起点不跳）+ 主色加粗，13sp 单行省略，
- * 文字水平内缩 4dp；右列保留 44dp 数量组头，分类行为 48dp + 40dp 圆标（分类色 16% 底、
- * 图标 60%），无行间横线，选中 accentSoft + 8dp 圆角 + 20dp 对勾。
+ * 3×24dp 直角主色竖条（常占位，未选中透明，文字起点不跳）+ 主色加粗，15sp 单行省略
+ * （对齐 Flutter `Tokens.fontBody`），文字水平内缩 4dp；右列保留 44dp 数量组头，
+ * 分类行为 48dp + 40dp 圆标（分类色 16% 底、图标 60%），无行间横线，二级名称 13sp
+ * （对齐 Flutter `Tokens.fontLabel`），选中 accentSoft + 8dp 圆角 + 20dp 对勾。
  *
  * 搜索行右侧框外「+」新建一级 / 二级分类（ADR-0073）：成功后只更新本选择器的内存
  * 列表并选中新项，不重建面板；失败在面板内显示原因。面板这里仍不放属性 / 删除。
@@ -506,7 +507,7 @@ internal class CategoryPicker(
             row.addView(
                 TextView(context).apply {
                     text = g
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     setTextColor(if (selected) theme.accent else theme.textPrimary)
                     setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
                     setPadding(theme.dp(4), 0, theme.dp(4), 0)
@@ -588,7 +589,7 @@ internal class CategoryPicker(
         )
         val label = TextView(context).apply {
             text = if (showPath) pathText(c, selected) else c.name
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(if (selected) theme.accent else theme.textPrimary)
             if (selected) setTypeface(null, Typeface.BOLD)
             singleLineEllipsize()

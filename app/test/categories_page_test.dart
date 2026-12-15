@@ -279,9 +279,13 @@ void main() {
     );
     expect(foodText.maxLines, 1);
     expect(foodText.overflow, TextOverflow.ellipsis);
-    expect(foodText.style?.fontSize, Tokens.fontLabel);
+    expect(foodText.style?.fontSize, Tokens.fontBody);
     expect(foodText.style?.fontWeight, FontWeight.w600);
     expect(foodText.style?.color, scheme.primary);
+
+    // 右列二级分类降为 13sp，与一级 15sp 形成层级。
+    final lunchText = tester.widget<Text>(find.text('Lunch'));
+    expect(lunchText.style?.fontSize, Tokens.fontLabel);
 
     final transportFinder = find.widgetWithText(CategoryGroupTile, 'Transport');
     expect(tester.widget<CategoryGroupTile>(transportFinder).selected, isFalse);
@@ -322,5 +326,23 @@ void main() {
       tester.getSize(ink).height,
       greaterThanOrEqualTo(Tokens.touchTarget),
     );
+  });
+
+  testWidgets('搜索结果「大类 / 小类」路径行为 13sp', (tester) async {
+    await pumpPage(tester, _FakeApi(tree: _tree()));
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('categories.search')),
+      'Lunch',
+    );
+    await tester.pumpAndSettle();
+
+    final pathText = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Text &&
+            (widget.textSpan?.toPlainText() ?? '').contains('Lunch'),
+      ),
+    );
+    expect(pathText.style?.fontSize, Tokens.fontLabel);
   });
 }

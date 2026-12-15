@@ -173,6 +173,14 @@ void main() {
       expect(find.byKey(DualPanePicker.searchResultListKey), findsOneWidget);
       expect(find.textContaining('牛肉面'), findsOneWidget);
       expect(find.textContaining('餐饮'), findsOneWidget);
+      final pathText = tester.widget<Text>(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is Text &&
+              (widget.textSpan?.toPlainText() ?? '').contains('牛肉面'),
+        ),
+      );
+      expect(pathText.style?.fontSize, Tokens.fontLabel);
 
       // 清除搜索 → 恢复双列（保持当前分组）
       await tester.tap(find.byKey(DualPanePicker.clearSearchKey));
@@ -238,6 +246,8 @@ void main() {
       expect(find.byIcon(Icons.check), findsOneWidget);
       final label = tester.widget<Text>(find.text('地铁'));
       expect(label.style?.fontWeight, FontWeight.w600);
+      // 右列二级条目与一级分组形成层级：15sp / 13sp。
+      expect(label.style?.fontSize, Tokens.fontLabel);
 
       await tester.tap(find.text('地铁'));
       await tester.pump();
@@ -324,7 +334,7 @@ void main() {
       expect(find.text('早餐'), findsOneWidget);
     });
 
-    testWidgets('一级组行为直角浅底 + 直角竖条 + 单行 13sp，左右两列无行间横线', (
+    testWidgets('一级组行为直角浅底 + 直角竖条 + 单行 15sp，左右两列无行间横线', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
@@ -390,7 +400,7 @@ void main() {
       );
       expect(text.maxLines, 1);
       expect(text.overflow, TextOverflow.ellipsis);
-      expect(text.style?.fontSize, Tokens.fontLabel);
+      expect(text.style?.fontSize, Tokens.fontBody);
       expect(text.style?.fontWeight, FontWeight.w600);
       expect(text.style?.color, scheme.primary);
 
