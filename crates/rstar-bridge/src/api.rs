@@ -15,7 +15,7 @@
 //! 保持一条连接即可（单 isolate 顺序调用，无并发冲突面）。
 //! 测试绕开全局态：核心逻辑在连接级私有函数（`*_on`），公开函数仅做锁 + 转发。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use rstar_core::{detail_type, source};
@@ -44,11 +44,15 @@ static CONN: Mutex<Option<Connection>> = Mutex::new(None);
 /// 全局数据库文件路径（恢复备份时需要覆盖文件；WP-23b）。
 static DB_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
-/// FFI 层错误（消息串透传给 Dart 弹提示）。
+/// FFI 层错误（诊断串，不直接作为 UI 文案）。
+///
+/// 跨账本转移接口的错误消息以 `TRANSFER_ERR:<code>: ` 开头，Dart 侧按稳定错误码映射
+/// 本地化文案，未知/旧错误回退通用提示；其余接口由 Dart 统一错误文案兜底，原始消息只用于
+/// 调试日志。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct BridgeError {
-    /// 人读错误消息（含存储层错误链文本）
+    /// 人读错误消息（含存储层错误链文本；转移接口带稳定机器前缀）
     pub message: String,
 }
 
@@ -3202,7 +3206,688 @@ fn copy_details_on(conn: &Connection, ids: &[i64], now_ms: i64) -> Result<Vec<i6
     Ok(out)
 }
 
-/// 跨账本复制/迁移输入（名称映射：账户/分类/标签/商家必须同名且唯一）。
+/// 跨账本转移错误的稳定机器前缀；Dart 侧按 `TRANSFER_ERR:<code>:` 解析并映射本地化文案。
+const TRANSFER_ERR_PREFIX: &str = "TRANSFER_ERR:";
+
+/// 构造带稳定 `TRANSFER_ERR:<code>:` 前缀的存储层错误。
+fn transfer_err(code: &str, detail: impl Into<String>) -> StorageError {
+    StorageError::Invalid(format!("{TRANSFER_ERR_PREFIX}{code}: {}", detail.into()))
+}
+
+/// 保证公开转移接口返回的 `BridgeError.message` 以 `TRANSFER_ERR:` 开头。
+///
+/// `StorageError::Invalid` 的 Display 会带「非法数据: 」前缀；这里截取到机器前缀处，
+/// 非转移来源的错误统一归为 `internal`，Dart 侧回退通用本地化文案、不直接展示原文。
+fn ensure_transfer_error_prefix(mut e: BridgeError) -> BridgeError {
+    match e.message.find(TRANSFER_ERR_PREFIX) {
+        Some(0) => e,
+        Some(idx) => {
+            e.message = e.message[idx..].to_string();
+            e
+        }
+        None => BridgeError {
+            message: format!("{TRANSFER_ERR_PREFIX}internal: {}", e.message),
+        },
+    }
+}
+
+/// 一组被展开的组合成员（只读预览用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferComboGroupDto {
+    /// 源组合组 id（组根明细 id）
+    pub group_id: i64,
+    /// 组合组名（源值为空时为空串）
+    pub combo_name: String,
+    /// 组内全部有效成员 id（组根优先，其余按 id 升序）
+    pub member_ids: Vec<i64>,
+    /// 组内成员数（= `member_ids.len()`）
+    pub member_count: i64,
+}
+
+/// 跨账本转移的组合展开预览（只读，不改任何数据）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferComboExpansionDto {
+    /// 展开后的全部明细 id（去重、保持输入顺序；组合成员组根优先、其余按 id 升序）
+    pub detail_ids: Vec<i64>,
+    /// 展开后的总条数（= `detail_ids.len()`）
+    pub total_count: i64,
+    /// 本次展开涉及的有效组合组（按首次出现顺序；悬空/单成员组合不计入）
+    pub groups: Vec<TransferComboGroupDto>,
+}
+
+struct ExpandedTransferRow {
+    detail: Detail,
+    /// 有效组合组的源组 id；悬空/单成员组与普通行为 `None`
+    combo_group_id: Option<i64>,
+    /// 有效组合组内序号（0 = 组根/首片）
+    combo_ordinal: usize,
+    /// 在 `ExpandedTransfer.groups` 中的下标
+    combo_group_index: Option<usize>,
+}
+
+struct ExpandedTransferGroup {
+    group_id: i64,
+    combo_name: String,
+    row_indexes: Vec<usize>,
+}
+
+struct ExpandedTransfer {
+    rows: Vec<ExpandedTransferRow>,
+    groups: Vec<ExpandedTransferGroup>,
+}
+
+/// 把输入 id 去重后按组合组展开：有效组合（≥2 条有效成员）整组加入，组根优先；
+/// 悬空/单成员组按普通行处理。成员跨账本/已删会被拒绝。
+fn expand_transfer_rows(conn: &Connection, ids: &[i64]) -> Result<ExpandedTransfer, StorageError> {
+    use rstar_storage::repo::detail::DetailRepo;
+
+    let mut unique_ids: Vec<i64> = Vec::with_capacity(ids.len());
+    let mut seen_input = HashSet::new();
+    for id in ids {
+        if seen_input.insert(*id) {
+            unique_ids.push(*id);
+        }
+    }
+    let repo = DetailRepo::new(conn);
+    let mut source_rows: Vec<Detail> = Vec::with_capacity(unique_ids.len());
+    for id in &unique_ids {
+        let d = repo
+            .get(*id)
+            .map_err(|_| transfer_err("source_missing", format!("明细不存在: {id}")))?;
+        if d.deleted {
+            return Err(transfer_err("deleted", format!("明细已删除: {id}")));
+        }
+        source_rows.push(d);
+    }
+    if source_rows.is_empty() {
+        return Ok(ExpandedTransfer {
+            rows: Vec::new(),
+            groups: Vec::new(),
+        });
+    }
+    let source_book = source_rows[0].book_id;
+    if let Some(other) = source_rows.iter().find(|d| d.book_id != source_book) {
+        return Err(transfer_err(
+            "mixed_books",
+            format!("请只选择同一账本的明细（混合账本: {}）", other.id),
+        ));
+    }
+    let mut rows: Vec<ExpandedTransferRow> = Vec::new();
+    let mut groups: Vec<ExpandedTransferGroup> = Vec::new();
+    let mut group_index_by_source: HashMap<i64, usize> = HashMap::new();
+    let mut seen_row_ids: HashSet<i64> = HashSet::new();
+    for d in source_rows {
+        if let Some(gid) = d.combo_group_id {
+            let raw_members = repo.list_combo_group(gid)?;
+            // 组根（id == combo_group_id）优先；组根缺失时其余成员按 id 升序。
+            let mut ordered: Vec<Detail> = Vec::with_capacity(raw_members.len());
+            if let Some(root) = raw_members.iter().find(|m| m.id == gid) {
+                ordered.push(root.clone());
+            }
+            for m in &raw_members {
+                if m.id != gid {
+                    ordered.push(m.clone());
+                }
+            }
+            if ordered.len() >= 2 && ordered.iter().any(|m| m.id == d.id) {
+                for m in &ordered {
+                    if m.deleted {
+                        return Err(transfer_err("deleted", format!("明细已删除: {}", m.id)));
+                    }
+                    if m.book_id != source_book {
+                        return Err(transfer_err(
+                            "mixed_books",
+                            format!("组合成员不属于同一账本: {}", m.id),
+                        ));
+                    }
+                }
+                let group_index = match group_index_by_source.get(&gid).copied() {
+                    Some(idx) => idx,
+                    None => {
+                        let idx = groups.len();
+                        let combo_name = ordered
+                            .iter()
+                            .find_map(|m| m.combo_name.clone())
+                            .unwrap_or_default();
+                        groups.push(ExpandedTransferGroup {
+                            group_id: gid,
+                            combo_name,
+                            row_indexes: Vec::new(),
+                        });
+                        group_index_by_source.insert(gid, idx);
+                        idx
+                    }
+                };
+                for (ordinal, m) in ordered.into_iter().enumerate() {
+                    if !seen_row_ids.insert(m.id) {
+                        continue;
+                    }
+                    let row_idx = rows.len();
+                    rows.push(ExpandedTransferRow {
+                        detail: m,
+                        combo_group_id: Some(gid),
+                        combo_ordinal: ordinal,
+                        combo_group_index: Some(group_index),
+                    });
+                    groups[group_index].row_indexes.push(row_idx);
+                }
+                continue;
+            }
+        }
+        if seen_row_ids.insert(d.id) {
+            rows.push(ExpandedTransferRow {
+                detail: d,
+                combo_group_id: None,
+                combo_ordinal: 0,
+                combo_group_index: None,
+            });
+        }
+    }
+    Ok(ExpandedTransfer { rows, groups })
+}
+
+/// 只读预览：把选中的明细 id 按组合组展开为完整成员列表。
+///
+/// 与 [`copy_details_to_book`] / [`move_details_to_book`] 使用同一展开规则：
+/// 有效组合（≥2 条有效成员）整组展开且组根在前；悬空/单成员组合按普通行处理。
+/// 只读、不改任何数据；组合组名与成员 id 供 Dart 在确认前展示整组范围。
+pub fn expand_transfer_combos(ids: Vec<i64>) -> Result<TransferComboExpansionDto, BridgeError> {
+    let result = with_conn(|conn| {
+        if ids.is_empty() {
+            return Ok(TransferComboExpansionDto {
+                detail_ids: Vec::new(),
+                total_count: 0,
+                groups: Vec::new(),
+            });
+        }
+        let expanded = expand_transfer_rows(conn, &ids)?;
+        let detail_ids: Vec<i64> = expanded.rows.iter().map(|r| r.detail.id).collect();
+        let groups = expanded
+            .groups
+            .iter()
+            .map(|g| {
+                let member_ids: Vec<i64> = g
+                    .row_indexes
+                    .iter()
+                    .map(|i| expanded.rows[*i].detail.id)
+                    .collect();
+                TransferComboGroupDto {
+                    group_id: g.group_id,
+                    combo_name: g.combo_name.clone(),
+                    member_count: i64::try_from(member_ids.len()).unwrap_or(i64::MAX),
+                    member_ids,
+                }
+            })
+            .collect();
+        Ok(TransferComboExpansionDto {
+            total_count: i64::try_from(detail_ids.len()).unwrap_or(i64::MAX),
+            detail_ids,
+            groups,
+        })
+    });
+    result.map_err(ensure_transfer_error_prefix)
+}
+
+/// 目标账本名称映射与按需自动创建（全部在调用方事务内执行）。
+struct TransferTargetMaps<'a> {
+    conn: &'a Connection,
+    target_book_id: i64,
+    account_map: HashMap<String, i64>,
+    next_account_sort: i64,
+    shop_map: HashMap<String, i64>,
+    tag_map: HashMap<String, i64>,
+    next_tag_sort: i64,
+    /// `(detail_type, 一级组名, 二级分类名)` → `(目标组 id, 目标分类 id)`
+    category_map: HashMap<(i32, String, String), (i64, i64)>,
+    /// 目标 live 一级组 `(detail_type, 名称)` → id 列表（>1 时仅在需要复用/新建时拒绝）
+    category_groups: HashMap<(i32, String), Vec<i64>>,
+    /// 目标 live 标签组名 → id 列表
+    tag_groups: HashMap<String, Vec<i64>>,
+    /// 目标 live 关联名 → id 列表
+    link_map: HashMap<String, Vec<i64>>,
+}
+
+fn unique_target_name_map(
+    rows: Vec<(String, i64)>,
+    code: &str,
+    label: &str,
+) -> Result<HashMap<String, i64>, StorageError> {
+    let mut map = HashMap::new();
+    for (name, id) in rows {
+        if map.insert(name.clone(), id).is_some() {
+            return Err(transfer_err(
+                code,
+                format!("目标账本存在重名{label}：{name}"),
+            ));
+        }
+    }
+    Ok(map)
+}
+
+impl<'a> TransferTargetMaps<'a> {
+    fn new(conn: &'a Connection, target_book_id: i64) -> Result<Self, StorageError> {
+        let account_map = unique_target_name_map(
+            AccountRepo::new(conn)
+                .list_by_book(target_book_id)?
+                .into_iter()
+                .map(|a| (a.name, a.id))
+                .collect(),
+            "duplicate_account",
+            "账户",
+        )?;
+        let next_account_sort: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(sort), -1) + 1 FROM accounts
+             WHERE book_id = ?1 AND deleted = 0",
+            [target_book_id],
+            |r| r.get(0),
+        )?;
+        let shop_map = unique_target_name_map(
+            ShopRepo::new(conn)
+                .list_by_book(target_book_id)?
+                .into_iter()
+                .map(|s| (s.name, s.id))
+                .collect(),
+            "duplicate_shop",
+            "商家",
+        )?;
+        let tag_map = unique_target_name_map(
+            TagRepo::new(conn)
+                .list_by_book(target_book_id)?
+                .into_iter()
+                .map(|t| (t.name, t.id))
+                .collect(),
+            "duplicate_tag",
+            "标签",
+        )?;
+        let next_tag_sort: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(sort), -1) + 1 FROM tags
+             WHERE book_id = ?1 AND deleted = 0",
+            [target_book_id],
+            |r| r.get(0),
+        )?;
+        let mut category_map: HashMap<(i32, String, String), (i64, i64)> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT c.id, g.id, g.detail_type, g.name, c.name
+                 FROM categories c JOIN type_groups g ON g.id = c.group_id
+                 WHERE c.book_id = ?1 AND c.deleted = 0 AND g.deleted = 0",
+            )?;
+            let rows = stmt.query_map([target_book_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i32>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, group_id, dtype, gname, cname) = row?;
+                if category_map
+                    .insert((dtype, gname, cname), (group_id, id))
+                    .is_some()
+                {
+                    return Err(transfer_err("duplicate_category", "目标账本存在重名分类"));
+                }
+            }
+        }
+        let mut category_groups: HashMap<(i32, String), Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, detail_type, name FROM type_groups
+                 WHERE book_id = ?1 AND deleted = 0 ORDER BY id",
+            )?;
+            let rows = stmt.query_map([target_book_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i32>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, dtype, name) = row?;
+                category_groups.entry((dtype, name)).or_default().push(id);
+            }
+        }
+        let mut tag_groups: HashMap<String, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, name FROM tag_groups WHERE book_id = ?1 AND deleted = 0 ORDER BY id",
+            )?;
+            let rows = stmt.query_map([target_book_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, name) = row?;
+                tag_groups.entry(name).or_default().push(id);
+            }
+        }
+        let mut link_map: HashMap<String, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, name FROM detail_links WHERE book_id = ?1 AND deleted = 0 ORDER BY id",
+            )?;
+            let rows = stmt.query_map([target_book_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, name) = row?;
+                link_map.entry(name).or_default().push(id);
+            }
+        }
+        Ok(Self {
+            conn,
+            target_book_id,
+            account_map,
+            next_account_sort,
+            shop_map,
+            tag_map,
+            next_tag_sort,
+            category_map,
+            category_groups,
+            tag_groups,
+            link_map,
+        })
+    }
+
+    /// 解析源账户名到目标账户；目标缺同名 live 账户时按源元数据自动创建并复制年费规则。
+    fn ensure_account(&mut self, src_id: i64) -> Result<i64, StorageError> {
+        let source = AccountRepo::new(self.conn)
+            .get(src_id)
+            .map_err(|e| match e {
+                StorageError::NotFound(..) => {
+                    transfer_err("source_asset_missing", format!("源账户不存在: {src_id}"))
+                }
+                other => other,
+            })?;
+        if let Some(existing) = self.account_map.get(&source.name) {
+            return Ok(*existing);
+        }
+        let sort = self.next_account_sort;
+        self.next_account_sort = self.next_account_sort.saturating_add(1);
+        let created = Account {
+            id: 0,
+            book_id: self.target_book_id,
+            books_json: None,
+            kind: source.kind,
+            name: source.name.clone(),
+            icon: source.icon.clone(),
+            icon_res: source.icon_res.clone(),
+            currency_id: source.currency_id,
+            balance_cents: 0,
+            opening_balance_cents: 0,
+            limit_cents: source.limit_cents,
+            max_limit_cents: source.max_limit_cents,
+            billing_date: source.billing_date,
+            repay_date: source.repay_date,
+            repay_day_type: source.repay_day_type,
+            include_in_net: source.include_in_net,
+            hide_type: source.hide_type,
+            delete_state: 0,
+            card_num: source.card_num.clone(),
+            other_info: source.other_info.clone(),
+            remark: source.remark.clone(),
+            sort,
+            expire_date: source.expire_date,
+            recent_used_at: None,
+            shared_limit_group: source.shared_limit_group.clone(),
+            billing_day_mode: source.billing_day_mode,
+            checked: false,
+            deleted: false,
+        };
+        let new_id = AccountRepo::new(self.conn).insert(&created)?;
+        if let Some(fee) = CreditFeeRepo::new(self.conn).find_by_account(src_id)? {
+            CreditFeeRepo::new(self.conn)
+                .save(&CreditFee {
+                    id: 0,
+                    account_id: new_id,
+                    fee_type: fee.fee_type,
+                    value_count: fee.value_count,
+                    value_cents: fee.value_cents,
+                    start_ms: fee.start_ms,
+                    deleted: false,
+                })
+                .map_err(|e| match e {
+                    StorageError::Invalid(msg) => {
+                        transfer_err("source_invalid", format!("源账户年费规则非法: {msg}"))
+                    }
+                    other => other,
+                })?;
+        }
+        self.account_map.insert(source.name, new_id);
+        Ok(new_id)
+    }
+
+    /// 商家保持现状：目标 live 同名才映射；缺失不报错，保留/回填 `shop_name` 快照。
+    fn resolve_shop(
+        &self,
+        source_id: Option<i64>,
+        source_name: Option<String>,
+    ) -> Result<(Option<i64>, Option<String>), StorageError> {
+        let Some(id) = source_id else {
+            return Ok((None, source_name));
+        };
+        let name: String = self
+            .conn
+            .query_row("SELECT name FROM shops WHERE id = ?1", [id], |r| r.get(0))
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    transfer_err("source_asset_missing", format!("源商家不存在: {id}"))
+                }
+                other => StorageError::Db(other),
+            })?;
+        let target_id = self.shop_map.get(&name).copied();
+        Ok((target_id, source_name.or(Some(name))))
+    }
+
+    fn ensure_category_group(&mut self, source_group: &CategoryGroup) -> Result<i64, StorageError> {
+        let key = (source_group.detail_type, source_group.name.clone());
+        if let Some(ids) = self.category_groups.get(&key) {
+            if ids.len() == 1 {
+                return Ok(ids[0]);
+            }
+            if ids.len() > 1 {
+                return Err(transfer_err(
+                    "duplicate_category_group",
+                    format!("目标账本存在重名一级分类：{}", source_group.name),
+                ));
+            }
+        }
+        let conn = self.conn;
+        let repo = CategoryRepo::new(conn);
+        let sort = repo.next_group_sort(self.target_book_id, source_group.detail_type)?;
+        let new_id = repo.insert_group(&CategoryGroup {
+            id: 0,
+            book_id: self.target_book_id,
+            detail_type: source_group.detail_type,
+            icon: source_group.icon.clone(),
+            name: source_group.name.clone(),
+            color: source_group.color.clone(),
+            sort,
+            deleted: false,
+        })?;
+        self.category_groups.insert(key, vec![new_id]);
+        Ok(new_id)
+    }
+
+    /// 解析源一级/二级分类；目标缺 live 组/分类时按源元数据自动创建（排序恒落目标队尾）。
+    fn ensure_category(
+        &mut self,
+        source_group_id: Option<i64>,
+        source_category_id: Option<i64>,
+    ) -> Result<(Option<i64>, Option<i64>), StorageError> {
+        let conn = self.conn;
+        let cat_repo = CategoryRepo::new(conn);
+        if let Some(cat_id) = source_category_id {
+            let cat = cat_repo.get_category(cat_id).map_err(|e| match e {
+                StorageError::NotFound(..) => {
+                    transfer_err("source_asset_missing", format!("源分类不存在: {cat_id}"))
+                }
+                other => other,
+            })?;
+            let grp = cat_repo.get_group(cat.group_id).map_err(|e| match e {
+                StorageError::NotFound(..) => transfer_err(
+                    "source_asset_missing",
+                    format!("源一级分类不存在: {}", cat.group_id),
+                ),
+                other => other,
+            })?;
+            let key = (grp.detail_type, grp.name.clone(), cat.name.clone());
+            if let Some((gid, cid)) = self.category_map.get(&key) {
+                return Ok((Some(*gid), Some(*cid)));
+            }
+            let target_group_id = self.ensure_category_group(&grp)?;
+            let sort = cat_repo.next_category_sort(target_group_id)?;
+            let new_cat_id = cat_repo.insert_category(&Category {
+                id: 0,
+                book_id: self.target_book_id,
+                detail_type: grp.detail_type,
+                group_id: target_group_id,
+                icon: cat.icon.clone(),
+                name: cat.name.clone(),
+                color: cat.color.clone(),
+                sort,
+                common_sort: sort,
+                use_count: 0,
+                deleted: false,
+            })?;
+            self.category_map.insert(key, (target_group_id, new_cat_id));
+            return Ok((Some(target_group_id), Some(new_cat_id)));
+        }
+        let Some(group_id) = source_group_id else {
+            return Ok((None, None));
+        };
+        let grp = cat_repo.get_group(group_id).map_err(|e| match e {
+            StorageError::NotFound(..) => transfer_err(
+                "source_asset_missing",
+                format!("源一级分类不存在: {group_id}"),
+            ),
+            other => other,
+        })?;
+        let target_group_id = self.ensure_category_group(&grp)?;
+        Ok((Some(target_group_id), None))
+    }
+
+    fn ensure_tag_group(&mut self, source_name: &str) -> Result<i64, StorageError> {
+        if let Some(ids) = self.tag_groups.get(source_name) {
+            if ids.len() == 1 {
+                return Ok(ids[0]);
+            }
+            if ids.len() > 1 {
+                return Err(transfer_err(
+                    "duplicate_tag_group",
+                    format!("目标账本存在重名标签组：{source_name}"),
+                ));
+            }
+        }
+        let new_id = TagRepo::new(self.conn).insert_group(&TagGroup {
+            id: 0,
+            book_id: self.target_book_id,
+            name: source_name.to_string(),
+            deleted: false,
+        })?;
+        self.tag_groups
+            .insert(source_name.to_string(), vec![new_id]);
+        Ok(new_id)
+    }
+
+    /// 解析明细挂的 live 标签（源 join 缺失静默省略）；目标缺 live 标签/组时自动创建。
+    fn ensure_tags(&mut self, source_detail_id: i64) -> Result<Vec<i64>, StorageError> {
+        let conn = self.conn;
+        let tag_repo = TagRepo::new(conn);
+        let source_tags = tag_repo.list_for_detail(source_detail_id)?;
+        let mut out = Vec::with_capacity(source_tags.len());
+        for tag in source_tags {
+            if let Some(existing) = self.tag_map.get(&tag.name) {
+                out.push(*existing);
+                continue;
+            }
+            let group_id = match tag.group_id {
+                Some(gid) => match tag_repo.get_group(gid) {
+                    Ok(group) if !group.deleted => Some(self.ensure_tag_group(&group.name)?),
+                    Ok(_) => None,
+                    Err(StorageError::NotFound(..)) => None,
+                    Err(other) => return Err(other),
+                },
+                None => None,
+            };
+            let sort = self.next_tag_sort;
+            self.next_tag_sort = self.next_tag_sort.saturating_add(1);
+            let new_id = tag_repo.insert(&Tag {
+                id: 0,
+                book_id: self.target_book_id,
+                group_id,
+                name: tag.name.clone(),
+                color: tag.color.clone(),
+                sort,
+                deleted: false,
+            })?;
+            self.tag_map.insert(tag.name, new_id);
+            out.push(new_id);
+        }
+        Ok(out)
+    }
+
+    /// 解析源关联；源软删 → `None`，目标缺 live 同名关联时按名新建。
+    fn ensure_link(&mut self, source_link_id: Option<i64>) -> Result<Option<i64>, StorageError> {
+        let Some(link_id) = source_link_id else {
+            return Ok(None);
+        };
+        let link = DetailLinkRepo::new(self.conn)
+            .get(link_id)
+            .map_err(|e| match e {
+                StorageError::NotFound(..) => {
+                    transfer_err("source_asset_missing", format!("源关联不存在: {link_id}"))
+                }
+                other => other,
+            })?;
+        if link.deleted {
+            return Ok(None);
+        }
+        let name = link.name.trim();
+        if name.is_empty() || name.chars().count() > 64 {
+            return Err(transfer_err(
+                "source_invalid",
+                format!("源关联名称非法: id={link_id}"),
+            ));
+        }
+        if let Some(ids) = self.link_map.get(name) {
+            if ids.len() == 1 {
+                return Ok(Some(ids[0]));
+            }
+            if ids.len() > 1 {
+                return Err(transfer_err(
+                    "duplicate_link",
+                    format!("目标账本存在重名关联：{name}"),
+                ));
+            }
+        }
+        let new_id = DetailLinkRepo::new(self.conn).insert(self.target_book_id, name)?;
+        self.link_map.insert(name.to_string(), vec![new_id]);
+        Ok(Some(new_id))
+    }
+}
+
+/// 存储层照片复制错误 → 带稳定 `photo_*` 码的存储层错误。
+fn map_photo_copy_error(e: rstar_storage::photo_sync::PhotoCopyError) -> StorageError {
+    use rstar_storage::photo_sync::PhotoCopyError;
+    match e {
+        PhotoCopyError::NoCurrentGeneration => transfer_err(
+            "photo_generation_missing",
+            "当前照片代不存在或非法，无法复制图片",
+        ),
+        PhotoCopyError::InvalidPath(path) => {
+            transfer_err("photo_invalid_path", format!("图片路径非法: {path}"))
+        }
+        PhotoCopyError::Io(msg) => transfer_err("photo_io", msg),
+    }
+}
+
+/// 跨账本复制/迁移输入。
+///
+/// 缺失账户/分类/标签/关联组在同一事务内自动创建；商家缺失不报错（保留名称快照）；
+/// 组合账户按整组随迁；照片源文件缺失跳过该引用。错误消息以 `TRANSFER_ERR:<code>:`
+/// 开头，供 Dart 映射本地化文案。
 #[derive(Debug, Clone)]
 pub struct BookTransferInput {
     /// 明细 id
@@ -3213,273 +3898,253 @@ pub struct BookTransferInput {
     pub now_ms: i64,
 }
 
-/// 复制明细到其他账本（同币种；按名称映射，缺失/歧义整单拒绝）。
+/// 复制明细到其他账本（同币种/RMB；自动创建缺失字典、组合整组随迁、复制照片）。
+///
+/// 源明细保持不动；返回新插入的明细 id（按展开后的成员顺序）。失败整体回滚并清理
+/// 本次新建的照片文件。错误消息以 `TRANSFER_ERR:<code>:` 开头。
 pub fn copy_details_to_book(input: BookTransferInput) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| transfer_details_to_book_on(conn, &input, false))
+    let result = (|| {
+        let photo_root = rstar_paths()?.2;
+        with_conn(|conn| transfer_details_to_book_on(conn, &input, false, &photo_root))
+    })();
+    result.map_err(ensure_transfer_error_prefix)
 }
 
-/// 迁移明细到其他账本（复制成功后软删原明细，单事务）。
+/// 迁移明细到其他账本（复制成功后软删展开后的全部源成员，单事务）。
+///
+/// 语义同 [`copy_details_to_book`]；组合只选部分成员时仍整组迁移。
 pub fn move_details_to_book(input: BookTransferInput) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| transfer_details_to_book_on(conn, &input, true))
+    let result = (|| {
+        let photo_root = rstar_paths()?.2;
+        with_conn(|conn| transfer_details_to_book_on(conn, &input, true, &photo_root))
+    })();
+    result.map_err(ensure_transfer_error_prefix)
 }
 
-/// 连接级复制/迁移实现。
+/// 连接级复制/迁移实现（`photo_root` 为 `<db parent>/rstar-photos`）。
 fn transfer_details_to_book_on(
     conn: &Connection,
     input: &BookTransferInput,
     move_source: bool,
+    photo_root: &std::path::Path,
 ) -> Result<Vec<i64>, StorageError> {
     use rstar_storage::repo::detail::DetailRepo;
 
     if input.ids.is_empty() {
-        return Err(StorageError::Invalid("未选择明细".into()));
+        return Err(transfer_err("no_selection", "未选择明细"));
     }
     if input.target_book_id <= 0 {
-        return Err(StorageError::Invalid("请选择目标账本".into()));
+        return Err(transfer_err("target_required", "请选择目标账本"));
     }
-    let first = DetailRepo::new(conn).get(input.ids[0])?;
-    let source_book_id = first.book_id;
+    let tx = conn.unchecked_transaction()?;
+
+    let expanded = expand_transfer_rows(&tx, &input.ids)?;
+    let source_book_id = expanded
+        .rows
+        .first()
+        .map(|r| r.detail.book_id)
+        .ok_or_else(|| transfer_err("no_selection", "未选择明细"))?;
     if source_book_id == input.target_book_id {
-        return Err(StorageError::Invalid("目标账本不能是当前账本".into()));
+        return Err(transfer_err("same_book", "目标账本不能是当前账本"));
     }
-    let book_currency = |book_id: i64| -> Result<i64, StorageError> {
-        conn.query_row(
+    let target_currency: i64 = tx
+        .query_row(
             "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
-            [book_id],
+            [input.target_book_id],
             |row| row.get(0),
         )
-        .map_err(|_| StorageError::Invalid("目标账本不存在".into()))
-    };
-    if book_currency(source_book_id)? != book_currency(input.target_book_id)? {
-        return Err(StorageError::Invalid(
-            "两个账本位币不同，不能直接复制/迁移".into(),
+        .map_err(|_| transfer_err("target_missing", "目标账本不存在"))?;
+    let source_currency: i64 = tx
+        .query_row(
+            "SELECT currency_id FROM books WHERE id = ?1",
+            [source_book_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| transfer_err("source_missing", "源账本不存在"))?;
+    if source_currency != target_currency {
+        return Err(transfer_err(
+            "currency_mismatch",
+            format!("两个账本位币不同: source={source_currency} target={target_currency}"),
         ));
     }
-    ensure_rmb_ledger(conn, source_book_id)?;
-    ensure_rmb_ledger(conn, input.target_book_id)?;
-
-    // 名称 → id 映射（同名多条 = 歧义，拒绝自动猜测）。
-    let unique_map =
-        |rows: Vec<(String, i64)>, label: &str| -> Result<HashMap<String, i64>, StorageError> {
-            let mut map = HashMap::new();
-            for (name, id) in rows {
-                if map.insert(name.clone(), id).is_some() {
-                    return Err(StorageError::Invalid(format!(
-                        "目标账本存在重名{label}：{name}"
-                    )));
-                }
-            }
-            Ok(map)
-        };
-    let account_map = unique_map(
-        AccountRepo::new(conn)
-            .list_by_book(input.target_book_id)?
-            .into_iter()
-            .map(|a| (a.name, a.id))
-            .collect(),
-        "账户",
-    )?;
-    let shop_map = unique_map(
-        ShopRepo::new(conn)
-            .list_by_book(input.target_book_id)?
-            .into_iter()
-            .map(|s| (s.name, s.id))
-            .collect(),
-        "商家",
-    )?;
-    let tag_map = unique_map(
-        TagRepo::new(conn)
-            .list_by_book(input.target_book_id)?
-            .into_iter()
-            .map(|t| (t.name, t.id))
-            .collect(),
-        "标签",
-    )?;
-    let mut category_map: HashMap<(i32, String, String), i64> = HashMap::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT c.id, g.detail_type, g.name, c.name
-             FROM categories c JOIN type_groups g ON g.id = c.group_id
-             WHERE c.book_id = ?1 AND c.deleted = 0 AND g.deleted = 0",
-        )?;
-        let rows = stmt.query_map([input.target_book_id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i32>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, dtype, gname, cname) = row?;
-            if category_map.insert((dtype, gname, cname), id).is_some() {
-                return Err(StorageError::Invalid("目标账本存在重名分类".into()));
-            }
-        }
+    if source_currency != RMB_ID || target_currency != RMB_ID {
+        return Err(transfer_err("non_rmb", "仅支持人民币账本之间复制/迁移"));
     }
-    // 源侧名称查询。
-    let shop_name = |id: i64| -> Result<String, StorageError> {
-        conn.query_row("SELECT name FROM shops WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
-        .map_err(|_| StorageError::Invalid("商家不存在".into()))
-    };
-    let category_path =
-        |group_id: i64, category_id: i64| -> Result<(i32, String, String), StorageError> {
-            conn.query_row(
-                "SELECT g.detail_type, g.name, c.name
-             FROM categories c JOIN type_groups g ON g.id = c.group_id
-             WHERE c.id = ?1 AND c.group_id = ?2",
-                [category_id, group_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .map_err(|_| StorageError::Invalid("分类不存在".into()))
-        };
-    let tag_names = |detail_id: i64| -> Result<Vec<String>, StorageError> {
-        let mut stmt = conn.prepare(
-            "SELECT t.name FROM detail_tags dt JOIN tags t ON t.id = dt.tag_id
-             WHERE dt.detail_id = ?1",
-        )?;
-        let rows = stmt.query_map([detail_id], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
-    };
 
-    let tx = conn.unchecked_transaction()?;
+    // 结构校验：任一成员命中即整单拒绝（写入前全部完成）。
     let d_repo = DetailRepo::new(&tx);
-    let mut out = Vec::with_capacity(input.ids.len());
-    let mut target_accounts = Vec::<i64>::new();
-    let mut source_accounts = Vec::<i64>::new();
-    for id in &input.ids {
-        let d = d_repo.get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能复制已删除账单".into()));
-        }
-        if d.book_id != source_book_id {
-            return Err(StorageError::Invalid("请只选择同一账本的明细".into()));
-        }
-        if d.combo_group_id.is_some()
-            || d.merged_into_id.is_some()
-            || d.split_parent_id.is_some()
-            || d.refund_amount_cents.unwrap_or(0) > 0
-            || !d_repo.list_refunds(d.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合/拆分/合并/退款明细不能跨账本搬移".into(),
+    for row in &expanded.rows {
+        let d = &row.detail;
+        let in_combo = row.combo_group_id.is_some();
+        if d.from_src == source::REFUND {
+            return Err(transfer_err(
+                "unsupported_refund",
+                format!("退款记录不能跨账本搬移: {}", d.id),
             ));
         }
-        if !MemberRepo::new(&tx).list_detail_shares(d.id)?.is_empty() {
-            return Err(StorageError::Invalid("成员分摊明细不能跨账本搬移".into()));
+        if d.detail_type == detail_type::SYSTEM {
+            return Err(transfer_err(
+                "unsupported_system",
+                format!("系统记录不能跨账本搬移: {}", d.id),
+            ));
         }
-        let account_id = d
-            .account_id
-            .and_then(|id| {
-                conn.query_row("SELECT name FROM accounts WHERE id = ?1", [id], |row| {
-                    row.get::<_, String>(0)
-                })
-                .ok()
-            })
-            .and_then(|name| account_map.get(&name).copied())
-            .ok_or_else(|| StorageError::Invalid("目标账本缺少同名账户".into()))?;
-        let target_account_id = match d.target_account_id {
-            Some(id) => {
-                let name: String = conn
-                    .query_row("SELECT name FROM accounts WHERE id = ?1", [id], |row| {
-                        row.get(0)
-                    })
-                    .map_err(|_| StorageError::Invalid("对方账户不存在".into()))?;
-                Some(
-                    *account_map
-                        .get(&name)
-                        .ok_or_else(|| StorageError::Invalid("目标账本缺少同名对方账户".into()))?,
-                )
+        if d.is_pre {
+            return Err(transfer_err(
+                "unsupported_pre",
+                format!("预记记录不能跨账本搬移: {}", d.id),
+            ));
+        }
+        if d.refund_amount_cents.unwrap_or(0) > 0 || !d_repo.list_refunds(d.id)?.is_empty() {
+            let code = if in_combo {
+                "unsupported_combo_refund"
+            } else {
+                "unsupported_refund"
+            };
+            return Err(transfer_err(
+                code,
+                format!("含退款记录不能跨账本搬移: {}", d.id),
+            ));
+        }
+        if !MemberRepo::new(&tx).list_detail_shares(d.id)?.is_empty()
+            || d.member_amount_json
+                .as_deref()
+                .is_some_and(|json| !json.trim().is_empty())
+        {
+            return Err(transfer_err(
+                "unsupported_member",
+                format!("成员分摊记录不能跨账本搬移: {}", d.id),
+            ));
+        }
+        if d.split_parent_id.is_some()
+            || d.merged_into_id.is_some()
+            || !d_repo.list_merge_sources(d.id)?.is_empty()
+        {
+            return Err(transfer_err(
+                "unsupported_split_merge",
+                format!("拆分/合并记录不能跨账本搬移: {}", d.id),
+            ));
+        }
+    }
+
+    let mut maps = TransferTargetMaps::new(&tx, input.target_book_id)?;
+    let mut copier = rstar_storage::photo_sync::PhotoCopier::new(photo_root, input.target_book_id)
+        .map_err(map_photo_copy_error)?;
+
+    let result = (|| -> Result<Vec<i64>, StorageError> {
+        let d_repo = DetailRepo::new(&tx);
+        let mut out: Vec<i64> = Vec::with_capacity(expanded.rows.len());
+        let mut target_accounts: Vec<i64> = Vec::new();
+        let mut source_accounts: Vec<i64> = Vec::new();
+        let mut new_combo_ids: Vec<Vec<i64>> = vec![Vec::new(); expanded.groups.len()];
+        for row in &expanded.rows {
+            let d = &row.detail;
+            let is_combo = row.combo_group_id.is_some();
+            let is_combo_first = is_combo && row.combo_ordinal == 0;
+            let account_id = match d.account_id {
+                Some(id) => Some(maps.ensure_account(id)?),
+                None => None,
+            };
+            let target_account_id = match d.target_account_id {
+                Some(id) => Some(maps.ensure_account(id)?),
+                None => None,
+            };
+            let (group_id, category_id) = maps.ensure_category(d.group_id, d.category_id)?;
+            let (shop_id, shop_name) = maps.resolve_shop(d.shop_id, d.shop_name.clone())?;
+            let tags = maps.ensure_tags(d.id)?;
+            let link_id = maps.ensure_link(d.link_id)?;
+
+            let mut copy = d.clone();
+            copy.id = 0;
+            copy.book_id = input.target_book_id;
+            copy.time_ms = if input.now_ms > 0 {
+                input.now_ms
+            } else {
+                d.time_ms
+            };
+            copy.last_update_ms = if input.now_ms > 0 {
+                input.now_ms
+            } else {
+                d.last_update_ms
+            };
+            copy.account_id = account_id;
+            copy.target_account_id = target_account_id;
+            copy.group_id = group_id;
+            copy.category_id = category_id;
+            copy.shop_id = shop_id;
+            copy.shop_name = shop_name;
+            copy.link_id = link_id;
+            copy.split_parent_id = None;
+            copy.merged_into_id = None;
+            copy.import_batch_id = None;
+            copy.import_row_key = None;
+            copy.checked = false;
+            copy.refund_account_id = None;
+            copy.refund_amount_cents = None;
+            copy.cycle_id = None;
+            if is_combo {
+                // combo_group_id 在整组插入后统一回填为新组首行 id。
+                copy.combo_group_id = None;
+                if !is_combo_first {
+                    copy.address = None;
+                    copy.img_json = None;
+                    copy.preferential_cents = 0;
+                    copy.fee_cents = 0;
+                    copy.fee_included = false;
+                }
+            } else {
+                copy.combo_group_id = None;
+                copy.combo_name = None;
             }
-            None => None,
-        };
-        let (group_id, category_id) = match (d.group_id, d.category_id) {
-            (Some(g), Some(c)) => {
-                let key = category_path(g, c)?;
-                let cid = *category_map
-                    .get(&key)
-                    .ok_or_else(|| StorageError::Invalid("目标账本缺少同名分类".into()))?;
-                let gid: i64 = conn.query_row(
-                    "SELECT group_id FROM categories WHERE id = ?1",
-                    [cid],
-                    |row| row.get(0),
-                )?;
-                (Some(gid), Some(cid))
+            if !is_combo || is_combo_first {
+                let rewritten = copier
+                    .rewrite_img_json(copy.img_json.as_deref())
+                    .map_err(map_photo_copy_error)?;
+                copy.img_json = rewritten;
             }
-            _ => (None, None),
-        };
-        let (shop_id, shop_name_value) = match d.shop_id {
-            Some(id) => {
-                let name = shop_name(id)?;
-                match shop_map.get(&name) {
-                    Some(new_id) => (Some(*new_id), d.shop_name.clone().or(Some(name))),
-                    None => (None, d.shop_name.clone().or(Some(name))),
+            let new_id = d_repo.insert(&copy)?;
+            set_detail_tags_on(&tx, new_id, tags)?;
+            if let Some(gi) = row.combo_group_index {
+                new_combo_ids[gi].push(new_id);
+            }
+            target_accounts.push(account_id.unwrap_or(0));
+            target_accounts.push(target_account_id.unwrap_or(0));
+            if move_source {
+                d_repo.soft_delete(d.id)?;
+                source_accounts.push(d.account_id.unwrap_or(0));
+                source_accounts.push(d.target_account_id.unwrap_or(0));
+            }
+            out.push(new_id);
+        }
+        for group_new_ids in &new_combo_ids {
+            if let Some(root_id) = group_new_ids.first().copied() {
+                for new_id in group_new_ids {
+                    tx.execute(
+                        "UPDATE details SET combo_group_id = ?1 WHERE id = ?2",
+                        rusqlite::params![root_id, new_id],
+                    )?;
                 }
             }
-            None => (None, d.shop_name.clone()),
-        };
-        let mut tags = Vec::new();
-        for name in tag_names(d.id)? {
-            tags.push(
-                *tag_map
-                    .get(&name)
-                    .ok_or_else(|| StorageError::Invalid("目标账本缺少同名标签".into()))?,
-            );
         }
-        let mut copy = d.clone();
-        copy.id = 0;
-        copy.book_id = input.target_book_id;
-        copy.time_ms = if input.now_ms > 0 {
-            input.now_ms
-        } else {
-            d.time_ms
-        };
-        copy.last_update_ms = if input.now_ms > 0 {
-            input.now_ms
-        } else {
-            d.last_update_ms
-        };
-        copy.account_id = Some(account_id);
-        copy.target_account_id = target_account_id;
-        copy.group_id = group_id;
-        copy.category_id = category_id;
-        copy.shop_id = shop_id;
-        copy.shop_name = shop_name_value;
-        copy.combo_group_id = None;
-        copy.combo_name = None;
-        copy.split_parent_id = None;
-        copy.merged_into_id = None;
-        copy.import_batch_id = None;
-        copy.link_id = None;
-        copy.checked = false;
-        copy.refund_account_id = None;
-        copy.refund_amount_cents = None;
-        copy.cycle_id = None;
-        let new_id = d_repo.insert(&copy)?;
-        set_detail_tags_on(&tx, new_id, tags)?;
-        target_accounts.push(account_id);
-        if let Some(tid) = target_account_id {
-            target_accounts.push(tid);
-        }
+        recalc_accounts_checked(&tx, &target_accounts)?;
         if move_source {
-            d_repo.soft_delete(d.id)?;
-            if let Some(aid) = d.account_id {
-                source_accounts.push(aid);
-            }
-            if let Some(tid) = d.target_account_id {
-                source_accounts.push(tid);
-            }
+            recalc_accounts_checked(&tx, &source_accounts)?;
         }
-        out.push(new_id);
+        Ok(out)
+    })();
+
+    match result {
+        Ok(out) => {
+            if let Err(e) = tx.commit() {
+                copier.cleanup_created();
+                return Err(e.into());
+            }
+            Ok(out)
+        }
+        Err(e) => {
+            copier.cleanup_created();
+            Err(e)
+        }
     }
-    recalc_accounts_checked(&tx, &target_accounts)?;
-    if move_source {
-        recalc_accounts_checked(&tx, &source_accounts)?;
-    }
-    tx.commit()?;
-    Ok(out)
 }
 
 /// 批量修改明细（0/空 = 不修改；分类会同步其一级组）。
@@ -18502,15 +19167,16 @@ mod tests {
     #[test]
     fn cross_book_copy_and_move_map_names_in_one_transaction() {
         let conn = seeded();
+        let photo_root = transfer_photo_root("map-names");
         let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
             .unwrap()
             .book_id;
-        // 目标账本默认没有账户：显式建同名账户，复制/迁移才可映射。
-        AccountRepo::new(&conn)
+        let target_cash = AccountRepo::new(&conn)
             .insert(&Account {
                 book_id: target,
                 name: "现金".into(),
                 currency_id: RMB_ID,
+                include_in_net: true,
                 ..Default::default()
             })
             .unwrap();
@@ -18541,6 +19207,7 @@ mod tests {
                 now_ms: 0,
             },
             false,
+            &photo_root,
         )
         .unwrap();
         assert_eq!(copied.len(), 1);
@@ -18548,6 +19215,7 @@ mod tests {
         assert_eq!(target_row.book_id, target);
         assert_eq!(target_row.amount_cents, 1234);
         assert_eq!(target_row.remark.as_deref(), Some("复制"));
+        assert_eq!(target_row.account_id, Some(target_cash));
         // 复制保留原单
         assert!(!DetailRepo::new(&conn).get(first).unwrap().deleted);
 
@@ -18560,6 +19228,7 @@ mod tests {
                 now_ms: 0,
             },
             true,
+            &photo_root,
         )
         .unwrap();
         assert_eq!(moved.len(), 1);
@@ -18569,12 +19238,12 @@ mod tests {
             target
         );
 
-        // 缺同名账户时不能悄悄落到别的账户（新账本没有账户）
+        // 缺同名账户：目标账本自动创建同名账户并映射（不再整单拒绝）。
         let third = mk("缺账户");
         let empty_book = insert_book_on(&conn, "空账本".into(), 1, RMB_ID)
             .unwrap()
             .book_id;
-        assert!(transfer_details_to_book_on(
+        let copied_third = transfer_details_to_book_on(
             &conn,
             &BookTransferInput {
                 ids: vec![third],
@@ -18582,8 +19251,2493 @@ mod tests {
                 now_ms: 0,
             },
             false,
+            &photo_root,
         )
-        .is_err());
+        .unwrap();
+        assert_eq!(copied_third.len(), 1);
+        let third_row = DetailRepo::new(&conn).get(copied_third[0]).unwrap();
+        assert_eq!(third_row.book_id, empty_book);
+        let auto_account = AccountRepo::new(&conn)
+            .get(third_row.account_id.unwrap())
+            .unwrap();
+        assert_eq!(auto_account.book_id, empty_book);
+        assert_eq!(auto_account.name, "现金");
+        assert!(auto_account.include_in_net);
+        assert!(!auto_account.deleted);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    fn transfer_photo_root(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-transfer-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn setup_transfer_photo_gen(root: &std::path::Path) -> std::path::PathBuf {
+        let photos = root.join("gen-test").join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(root.join("CURRENT"), "gen-test").unwrap();
+        photos
+    }
+
+    fn mk_transfer_expense(
+        conn: &Connection,
+        book_id: i64,
+        account_id: Option<i64>,
+        amount: i64,
+        remark: &str,
+        time_ms: i64,
+    ) -> i64 {
+        DetailRepo::new(conn)
+            .insert(&Detail {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms,
+                amount_cents: amount,
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id,
+                remark: Some(remark.into()),
+                last_update_ms: time_ms,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn transfer_err_code(err: &StorageError) -> String {
+        let text = err.to_string();
+        let marker = "TRANSFER_ERR:";
+        let start = text.find(marker).unwrap_or(0);
+        let rest = &text[start + marker.len()..];
+        rest.split(':').next().unwrap_or("").trim().to_string()
+    }
+
+    fn add_source_account(conn: &Connection, book_id: i64, name: &str) -> i64 {
+        AccountRepo::new(conn)
+            .insert(&Account {
+                book_id,
+                name: name.into(),
+                currency_id: RMB_ID,
+                include_in_net: true,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn transfer_combo_copy_whole_group_and_root_fields() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("combo-copy");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let card = add_source_account(&conn, DEFAULT_BOOK_ID, "银行卡");
+        let cats =
+            CategoryRepo::new(&conn).list_categories_by_book(DEFAULT_BOOK_ID, detail_type::EXPENSE);
+        let cat = cats.unwrap().first().unwrap().clone();
+        let members = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::EXPENSE),
+                total_cents: 300,
+                group_id: cat.group_id,
+                category_id: cat.id,
+                occurred_at_ms: 5_000,
+                now_ms: 5_000,
+                remark: "组合备注".into(),
+                combo_name: "合买".into(),
+                address: "便利店".into(),
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                preferential_cents: 10,
+                fee_cents: 5,
+                fee_included: true,
+                parts: vec![
+                    ComboPartInput {
+                        account_id: seed::DEFAULT_ACCOUNT_ID,
+                        amount_cents: 100,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: card,
+                        amount_cents: 200,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(members.len(), 2);
+        let root = members[0];
+        let second = members[1];
+        conn.execute(
+            "UPDATE details SET address = 'dirty', img_json = ?1,
+                    preferential_cents = 77, fee_cents = 88, fee_included = 1
+             WHERE id = ?2",
+            rusqlite::params![r#"{"s":["book_1/x.jpg"]}"#, second],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET import_row_key = 'dup-key' WHERE id = ?1",
+            [root],
+        )
+        .unwrap();
+
+        // 只选第二个成员：整组 2 条随迁，均分映射自动创建目标账户/分类。
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![second],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(copied.len(), 2);
+        let new_root = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        let new_second = DetailRepo::new(&conn).get(copied[1]).unwrap();
+        assert_eq!(new_root.book_id, target);
+        assert_eq!(new_second.book_id, target);
+        assert_eq!(new_root.combo_group_id, Some(copied[0]));
+        assert_eq!(new_second.combo_group_id, Some(copied[0]));
+        assert_eq!(new_root.combo_name.as_deref(), Some("合买"));
+        assert_eq!(new_second.combo_name.as_deref(), Some("合买"));
+        assert_eq!(new_root.amount_cents, 100);
+        assert_eq!(new_second.amount_cents, 200);
+        assert_eq!(new_root.address.as_deref(), Some("便利店"));
+        assert_eq!(new_root.preferential_cents, 10);
+        assert_eq!(new_root.fee_cents, 5);
+        assert!(new_root.fee_included);
+        assert_eq!(new_root.img_json, None);
+        // 非首片显式清零，即便源行带脏字段。
+        assert_eq!(new_second.address, None);
+        assert_eq!(new_second.img_json, None);
+        assert_eq!(new_second.preferential_cents, 0);
+        assert_eq!(new_second.fee_cents, 0);
+        assert!(!new_second.fee_included);
+        assert_eq!(new_root.import_row_key, None);
+        assert_eq!(new_second.import_row_key, None);
+        assert_eq!(new_root.category_id, new_second.category_id);
+        assert_eq!(new_root.group_id, new_second.group_id);
+        assert!(new_root.category_id.is_some());
+        let target_accounts = AccountRepo::new(&conn).list_by_book(target).unwrap();
+        assert_eq!(target_accounts.len(), 2);
+        let new_cash = target_accounts
+            .iter()
+            .find(|a| a.name == "现金")
+            .unwrap()
+            .clone();
+        let new_card = target_accounts
+            .iter()
+            .find(|a| a.name == "银行卡")
+            .unwrap()
+            .clone();
+        assert_eq!(new_root.account_id, Some(new_cash.id));
+        assert_eq!(new_second.account_id, Some(new_card.id));
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(new_cash.id)
+                .unwrap()
+                .balance_cents,
+            -100
+        );
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(new_card.id)
+                .unwrap()
+                .balance_cents,
+            -200
+        );
+        // 源未变。
+        let src_root = DetailRepo::new(&conn).get(root).unwrap();
+        assert!(!src_root.deleted);
+        assert_eq!(src_root.combo_group_id, Some(root));
+        assert_eq!(src_root.import_row_key.as_deref(), Some("dup-key"));
+
+        // 重复复制同一组（含重复 id）生成两个独立新组，不撞 import_row_key。
+        let again = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![second, root, second],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(again.len(), 2);
+        assert_ne!(again[0], copied[0]);
+        let again_root = DetailRepo::new(&conn).get(again[0]).unwrap();
+        let again_second = DetailRepo::new(&conn).get(again[1]).unwrap();
+        assert_eq!(again_root.combo_group_id, Some(again[0]));
+        assert_eq!(again_second.combo_group_id, Some(again[0]));
+        assert_ne!(again_root.combo_group_id, new_root.combo_group_id);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_combo_move_moves_all_members_and_recalculates_balances() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("combo-move");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let card = add_source_account(&conn, DEFAULT_BOOK_ID, "银行卡");
+        let members = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::EXPENSE),
+                total_cents: 300,
+                occurred_at_ms: 5_000,
+                now_ms: 5_000,
+                combo_name: "迁移组".into(),
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                parts: vec![
+                    ComboPartInput {
+                        account_id: seed::DEFAULT_ACCOUNT_ID,
+                        amount_cents: 100,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: card,
+                        amount_cents: 200,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let moved = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![members[1]],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            true,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(moved.len(), 2);
+        for id in &members {
+            assert!(DetailRepo::new(&conn).get(*id).unwrap().deleted);
+        }
+        // 源账户余额随整组软删归零。
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(seed::DEFAULT_ACCOUNT_ID)
+                .unwrap()
+                .balance_cents,
+            0
+        );
+        assert_eq!(AccountRepo::new(&conn).get(card).unwrap().balance_cents, 0);
+        let target_accounts = AccountRepo::new(&conn).list_by_book(target).unwrap();
+        assert_eq!(target_accounts.len(), 2);
+        let mut balances: Vec<(String, i64)> = target_accounts
+            .iter()
+            .map(|a| (a.name.clone(), a.balance_cents))
+            .collect();
+        balances.sort();
+        assert_eq!(
+            balances,
+            vec![("现金".to_string(), -100), ("银行卡".to_string(), -200)]
+        );
+        let new_root = DetailRepo::new(&conn).get(moved[0]).unwrap();
+        let new_second = DetailRepo::new(&conn).get(moved[1]).unwrap();
+        assert_eq!(new_root.combo_group_id, Some(moved[0]));
+        assert_eq!(new_second.combo_group_id, Some(moved[0]));
+        assert_eq!(new_root.combo_name.as_deref(), Some("迁移组"));
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_combo_dangling_and_missing_root() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("combo-dangling");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        // 单成员悬空组合：按普通行处理并清空组合字段，保留根字段。
+        let lone = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            50,
+            "孤片",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET combo_group_id = 999999, combo_name = '孤片组', address = '孤址'
+             WHERE id = ?1",
+            [lone],
+        )
+        .unwrap();
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![lone],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let lone_target = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        assert_eq!(lone_target.combo_group_id, None);
+        assert_eq!(lone_target.combo_name, None);
+        assert_eq!(lone_target.address.as_deref(), Some("孤址"));
+
+        // 组根缺失但仍剩 ≥2 条：仍按组合整组随迁，新组根 = 首条新行。
+        let a = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            60,
+            "残组A",
+            2_000,
+        );
+        let b = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            70,
+            "残组B",
+            2_000,
+        );
+        conn.execute(
+            "UPDATE details SET combo_group_id = 888888, combo_name = '残组', address = '残根地址'
+             WHERE id = ?1",
+            [a],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET combo_group_id = 888888, combo_name = '残组',
+                    address = '非首脏地址'
+             WHERE id = ?1",
+            [b],
+        )
+        .unwrap();
+        let copied_res = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![b],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(copied_res.len(), 2);
+        let root_res = DetailRepo::new(&conn).get(copied_res[0]).unwrap();
+        let second_res = DetailRepo::new(&conn).get(copied_res[1]).unwrap();
+        assert_eq!(root_res.remark.as_deref(), Some("残组A"));
+        assert_eq!(root_res.combo_group_id, Some(copied_res[0]));
+        assert_eq!(second_res.combo_group_id, Some(copied_res[0]));
+        assert_eq!(root_res.combo_name.as_deref(), Some("残组"));
+        assert_eq!(root_res.address.as_deref(), Some("残根地址"));
+        assert_eq!(second_res.address, None);
+
+        // 组合成员跨账本：整单拒绝 mixed_books。
+        let other_book = insert_book_on(&conn, "另一本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let x = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            10,
+            "跨本组合",
+            3_000,
+        );
+        let y = mk_transfer_expense(&conn, other_book, None, 20, "跨本成员", 3_000);
+        conn.execute(
+            "UPDATE details SET combo_group_id = ?1, combo_name = '跨本' WHERE id = ?2",
+            [x, x],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET combo_group_id = ?1, combo_name = '跨本' WHERE id = ?2",
+            [x, y],
+        )
+        .unwrap();
+        let target2 = insert_book_on(&conn, "目标二".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![x],
+                target_book_id: target2,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "mixed_books");
+        let target2_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                [target2],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(target2_count, 0);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_combo_root_id_priority_order() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("combo-root-order");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let a = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "成员A",
+            1_000,
+        );
+        let b = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            200,
+            "组根B",
+            1_000,
+        );
+        assert!(a < b);
+        // 组根 id（b）大于另一成员 id（a）：展开仍须组根优先。
+        conn.execute(
+            "UPDATE details SET combo_group_id = ?1, combo_name = '倒序组',
+                    address = NULL WHERE id = ?2",
+            rusqlite::params![b, a],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET combo_group_id = ?1, combo_name = '倒序组',
+                    address = '根地址' WHERE id = ?2",
+            rusqlite::params![b, b],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET address = '非根脏地址' WHERE id = ?1",
+            [a],
+        )
+        .unwrap();
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![a],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(copied.len(), 2);
+        let root_row = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        let second_row = DetailRepo::new(&conn).get(copied[1]).unwrap();
+        assert_eq!(root_row.remark.as_deref(), Some("组根B"));
+        assert_eq!(root_row.combo_group_id, Some(copied[0]));
+        assert_eq!(root_row.address.as_deref(), Some("根地址"));
+        assert_eq!(second_row.remark.as_deref(), Some("成员A"));
+        assert_eq!(second_row.combo_group_id, Some(copied[0]));
+        assert_eq!(second_row.address, None);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_rejects_unsupported_rows() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("rejects");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let no_side_effect = |conn: &Connection| {
+            let details: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                    [target],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let accounts: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM accounts WHERE book_id = ?1",
+                    [target],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!((details, accounts), (0, 0), "失败后目标账本不得有副作用");
+        };
+        let try_copy = |conn: &Connection, id: i64| -> StorageError {
+            transfer_details_to_book_on(
+                conn,
+                &BookTransferInput {
+                    ids: vec![id],
+                    target_book_id: target,
+                    now_ms: 0,
+                },
+                false,
+                &photo_root,
+            )
+            .unwrap_err()
+        };
+
+        // 退款父单 / 退款子单 / 退款差额行。
+        let parent = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            1_000,
+            "退款父单",
+            1_000,
+        );
+        let child = save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                parent_id: parent,
+                amount_cents: 100,
+                difference_cents: 50,
+                time_ms: 2_000,
+                now_ms: 2_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let diff: i64 = conn
+            .query_row(
+                "SELECT id FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0",
+                [parent],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, parent)),
+            "unsupported_refund"
+        );
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, child)),
+            "unsupported_refund"
+        );
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, diff)),
+            "unsupported_refund"
+        );
+        no_side_effect(&conn);
+
+        // 系统行 / 预记 / 成员分摊（新表 + legacy JSON）/ 拆分 / 合并。
+        let system_id = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::SYSTEM,
+                from_src: 7,
+                time_ms: 1_000,
+                amount_cents: 5,
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, system_id)),
+            "unsupported_system"
+        );
+
+        let pre_id = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: 1_000,
+                amount_cents: 10,
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                is_pre: true,
+                paid: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, pre_id)),
+            "unsupported_pre"
+        );
+
+        let shared = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "分摊",
+            1_000,
+        );
+        MemberRepo::new(&conn)
+            .set_detail_shares(
+                shared,
+                &[DetailMemberShare {
+                    detail_id: shared,
+                    member_id: 1,
+                    amount_cents: 100,
+                    is_custom: false,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, shared)),
+            "unsupported_member"
+        );
+        let legacy_share = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "legacy分摊",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET member_amount_json = '{\"1\":50}' WHERE id = ?1",
+            [legacy_share],
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, legacy_share)),
+            "unsupported_member"
+        );
+
+        let split_parent = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "拆分原单",
+            1_000,
+        );
+        let split_children = split_detail_on(
+            &conn,
+            &SplitDetailInput {
+                detail_id: split_parent,
+                parts: vec![
+                    SplitPartInput {
+                        amount_cents: 40,
+                        group_id: 0,
+                        category_id: 0,
+                        remark: String::new(),
+                    },
+                    SplitPartInput {
+                        amount_cents: 60,
+                        group_id: 0,
+                        category_id: 0,
+                        remark: String::new(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, split_children[0])),
+            "unsupported_split_merge"
+        );
+
+        let m1 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "合并1",
+            1_000,
+        );
+        let m2 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            200,
+            "合并2",
+            1_000,
+        );
+        let merged = merge_details_on(
+            &conn,
+            &MergeDetailsInput {
+                ids: vec![m1, m2],
+                remark: String::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&try_copy(&conn, merged)),
+            "unsupported_split_merge"
+        );
+        no_side_effect(&conn);
+
+        // 组合含退款：任意成员退款整单拒绝，错误码 unsupported_combo_refund。
+        let card = add_source_account(&conn, DEFAULT_BOOK_ID, "退款组合卡");
+        let combo = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::EXPENSE),
+                total_cents: 300,
+                occurred_at_ms: 6_000,
+                now_ms: 6_000,
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                parts: vec![
+                    ComboPartInput {
+                        account_id: seed::DEFAULT_ACCOUNT_ID,
+                        amount_cents: 100,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: card,
+                        amount_cents: 200,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                parent_id: combo[0],
+                amount_cents: 30,
+                time_ms: 7_000,
+                now_ms: 7_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![combo[1]],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "unsupported_combo_refund");
+        no_side_effect(&conn);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_auto_creates_accounts_with_credit_fee_and_balances() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("accounts");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let card = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: DEFAULT_BOOK_ID,
+                name: "信用卡".into(),
+                kind: 2,
+                icon: Some("card-icon".into()),
+                icon_res: Some("res-card".into()),
+                currency_id: RMB_ID,
+                balance_cents: 999,
+                opening_balance_cents: 555,
+                limit_cents: Some(500_000),
+                max_limit_cents: Some(600_000),
+                billing_date: Some(10),
+                repay_date: Some(20),
+                repay_day_type: Some(1),
+                include_in_net: true,
+                hide_type: 1,
+                card_num: Some("6222".into()),
+                other_info: Some("info".into()),
+                remark: Some("备注".into()),
+                sort: 9,
+                expire_date: Some(9_999),
+                recent_used_at: Some(123),
+                shared_limit_group: Some("共享组".into()),
+                billing_day_mode: 1,
+                checked: true,
+                deleted: false,
+                books_json: Some("[1]".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let fee_repo = CreditFeeRepo::new(&conn);
+        fee_repo
+            .save(&CreditFee {
+                account_id: card,
+                fee_type: 1,
+                value_count: 3,
+                ..Default::default()
+            })
+            .unwrap();
+        fee_repo
+            .save(&CreditFee {
+                account_id: card,
+                fee_type: 0,
+                value_cents: 20_000,
+                start_ms: Some(1_234),
+                ..Default::default()
+            })
+            .unwrap();
+        let savings = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: DEFAULT_BOOK_ID,
+                name: "储蓄".into(),
+                kind: 1,
+                currency_id: RMB_ID,
+                include_in_net: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let transfer_id = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::TRANSFER,
+                from_src: source::MANUAL,
+                time_ms: 1_000,
+                amount_cents: 500,
+                target_amount_cents: Some(500),
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(card),
+                target_account_id: Some(savings),
+                remark: Some("还款".into()),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![transfer_id],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let new_row = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        assert_eq!(new_row.amount_cents, 500);
+        let new_card_id = new_row.account_id.unwrap();
+        let new_savings_id = new_row.target_account_id.unwrap();
+        let new_card = AccountRepo::new(&conn).get(new_card_id).unwrap();
+        assert_eq!(new_card.book_id, target);
+        assert_eq!(new_card.name, "信用卡");
+        assert_eq!(new_card.kind, 2);
+        assert_eq!(new_card.icon.as_deref(), Some("card-icon"));
+        assert_eq!(new_card.icon_res.as_deref(), Some("res-card"));
+        assert_eq!(new_card.limit_cents, Some(500_000));
+        assert_eq!(new_card.max_limit_cents, Some(600_000));
+        assert_eq!(new_card.billing_date, Some(10));
+        assert_eq!(new_card.repay_date, Some(20));
+        assert_eq!(new_card.repay_day_type, Some(1));
+        assert!(new_card.include_in_net);
+        assert_eq!(new_card.hide_type, 1);
+        assert_eq!(new_card.card_num.as_deref(), Some("6222"));
+        assert_eq!(new_card.other_info.as_deref(), Some("info"));
+        assert_eq!(new_card.remark.as_deref(), Some("备注"));
+        assert_eq!(new_card.expire_date, Some(9_999));
+        assert_eq!(new_card.shared_limit_group.as_deref(), Some("共享组"));
+        assert_eq!(new_card.billing_day_mode, 1);
+        assert_eq!(new_card.balance_cents, -500);
+        assert_eq!(new_card.opening_balance_cents, 0);
+        assert_eq!(new_card.books_json, None);
+        assert_eq!(new_card.recent_used_at, None);
+        assert!(!new_card.checked);
+        assert_eq!(new_card.delete_state, 0);
+        assert!(!new_card.deleted);
+        let new_savings = AccountRepo::new(&conn).get(new_savings_id).unwrap();
+        assert_eq!(new_savings.name, "储蓄");
+        assert_eq!(new_savings.kind, 1);
+        assert!(!new_savings.include_in_net);
+        assert_eq!(new_savings.balance_cents, 500);
+        assert_eq!(new_savings.books_json, None);
+        assert_eq!(new_savings.recent_used_at, None);
+        assert!(!new_savings.checked);
+        assert_eq!(
+            AccountRepo::new(&conn).list_by_book(target).unwrap().len(),
+            2
+        );
+        // 只复制源账户 live 的年费规则，不自动生成账单。
+        let new_fee = CreditFeeRepo::new(&conn)
+            .find_by_account(new_card_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(new_fee.fee_type, 0);
+        assert_eq!(new_fee.value_cents, 20_000);
+        assert_eq!(new_fee.value_count, 0);
+        assert_eq!(new_fee.start_ms, Some(1_234));
+        assert!(CreditFeeRepo::new(&conn)
+            .find_by_account(new_savings_id)
+            .unwrap()
+            .is_none());
+        let target_fee_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM credit_fees WHERE account_id = ?1",
+                [new_card_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(target_fee_rows, 1, "软删旧规则不应复制");
+
+        // 源账户软删：仍按其元数据建目标 live 账户（目标软删同名不复活）。
+        let target_old_card = add_source_account(&conn, target, "旧卡");
+        AccountRepo::new(&conn)
+            .soft_delete(target_old_card)
+            .unwrap();
+        let old_card = add_source_account(&conn, DEFAULT_BOOK_ID, "旧卡");
+        AccountRepo::new(&conn).soft_delete(old_card).unwrap();
+        let old_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(old_card),
+            80,
+            "旧卡消费",
+            2_000,
+        );
+        let copied_old = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![old_detail],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let row_old = DetailRepo::new(&conn).get(copied_old[0]).unwrap();
+        let old_target = AccountRepo::new(&conn)
+            .get(row_old.account_id.unwrap())
+            .unwrap();
+        assert_eq!(old_target.name, "旧卡");
+        assert!(!old_target.deleted);
+        assert_ne!(old_target.id, target_old_card);
+        assert_eq!(old_target.balance_cents, -80);
+        let old_card_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM accounts WHERE book_id = ?1 AND name = '旧卡'",
+                [target],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_card_rows, 2, "目标软删同名账户保留，另建 live 行");
+        // 源同名重名账户映射到同一目标项。
+        let dup_a = add_source_account(&conn, DEFAULT_BOOK_ID, "同名账户");
+        let dup_b = add_source_account(&conn, DEFAULT_BOOK_ID, "同名账户");
+        let da = mk_transfer_expense(&conn, DEFAULT_BOOK_ID, Some(dup_a), 10, "同名A", 3_000);
+        let db = mk_transfer_expense(&conn, DEFAULT_BOOK_ID, Some(dup_b), 20, "同名B", 3_000);
+        let copied_dup = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![da, db],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let row_a = DetailRepo::new(&conn).get(copied_dup[0]).unwrap();
+        let row_b = DetailRepo::new(&conn).get(copied_dup[1]).unwrap();
+        assert_eq!(row_a.account_id, row_b.account_id);
+        let same_name_count = AccountRepo::new(&conn)
+            .list_by_book(target)
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.name == "同名账户")
+            .count();
+        assert_eq!(same_name_count, 1);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_auto_creates_categories_tags_links_at_target_tail() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("dicts");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let cat_repo = CategoryRepo::new(&conn);
+        // 目标既有组：sort=5；先建两组沿用旧组、再加二级分类与一条软删分类。
+        let existing_group = cat_repo
+            .insert_group(&CategoryGroup {
+                book_id: target,
+                detail_type: detail_type::EXPENSE,
+                icon: Some("oldicon".into()),
+                name: "既有组".into(),
+                color: Some("#000000".into()),
+                sort: 5,
+                deleted: false,
+                ..Default::default()
+            })
+            .unwrap();
+        cat_repo
+            .insert_category(&Category {
+                book_id: target,
+                detail_type: detail_type::EXPENSE,
+                group_id: existing_group,
+                name: "旧分类".into(),
+                sort: 3,
+                common_sort: 7,
+                ..Default::default()
+            })
+            .unwrap();
+        cat_repo
+            .insert_category(&Category {
+                book_id: target,
+                detail_type: detail_type::EXPENSE,
+                group_id: existing_group,
+                name: "追加".into(),
+                sort: 20,
+                common_sort: 30,
+                deleted: true,
+                ..Default::default()
+            })
+            .unwrap();
+        // 目标既有标签（sort=7）、关联、标签组。
+        let tag_repo = TagRepo::new(&conn);
+        tag_repo
+            .insert(&Tag {
+                book_id: target,
+                name: "已有".into(),
+                sort: 7,
+                ..Default::default()
+            })
+            .unwrap();
+        tag_repo
+            .insert(&Tag {
+                book_id: target,
+                name: "新标签".into(),
+                sort: 50,
+                deleted: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let target_tag_group = tag_repo
+            .insert_group(&TagGroup {
+                book_id: target,
+                name: "目标组".into(),
+                deleted: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let _ = target_tag_group;
+        DetailLinkRepo::new(&conn)
+            .insert(target, "目标关联")
+            .unwrap();
+        let target_deleted_link = DetailLinkRepo::new(&conn).insert(target, "出差").unwrap();
+        DetailLinkRepo::new(&conn)
+            .soft_delete(target_deleted_link)
+            .unwrap();
+
+        // 源分类：复用目标既有组名追加分类；另建新组 + 子分类；仅一级组。
+        let src_existing_group = cat_repo
+            .insert_group(&CategoryGroup {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                icon: Some("srcicon".into()),
+                name: "既有组".into(),
+                color: Some("#222222".into()),
+                sort: 9,
+                ..Default::default()
+            })
+            .unwrap();
+        let src_append = cat_repo
+            .insert_category(&Category {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                group_id: src_existing_group,
+                icon: Some("chase-icon".into()),
+                name: "追加".into(),
+                color: Some("#333333".into()),
+                sort: 1,
+                common_sort: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        let src_new_group = cat_repo
+            .insert_group(&CategoryGroup {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                icon: Some("newicon".into()),
+                name: "新组".into(),
+                color: Some("#111111".into()),
+                sort: 2,
+                ..Default::default()
+            })
+            .unwrap();
+        let src_child = cat_repo
+            .insert_category(&Category {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                group_id: src_new_group,
+                name: "子".into(),
+                sort: 4,
+                common_sort: 4,
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 源标签组 / 标签；目标已有同名标签"已有"映射复用，新标签建在目标队尾。
+        let src_tag_group = tag_repo
+            .insert_group(&TagGroup {
+                book_id: DEFAULT_BOOK_ID,
+                name: "出行".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let src_tag_new = tag_repo
+            .insert(&Tag {
+                book_id: DEFAULT_BOOK_ID,
+                group_id: Some(src_tag_group),
+                name: "新标签".into(),
+                color: Some("#FF0000".into()),
+                sort: 99,
+                ..Default::default()
+            })
+            .unwrap();
+        let src_tag_existing = tag_repo
+            .insert(&Tag {
+                book_id: DEFAULT_BOOK_ID,
+                name: "已有".into(),
+                sort: 50,
+                ..Default::default()
+            })
+            .unwrap();
+        let src_tag_deleted = tag_repo
+            .insert(&Tag {
+                book_id: DEFAULT_BOOK_ID,
+                name: "已删标签".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let src_link = DetailLinkRepo::new(&conn)
+            .insert(DEFAULT_BOOK_ID, "出差")
+            .unwrap();
+        let src_deleted_link = DetailLinkRepo::new(&conn)
+            .insert(DEFAULT_BOOK_ID, "软删关联")
+            .unwrap();
+        DetailLinkRepo::new(&conn)
+            .soft_delete(src_deleted_link)
+            .unwrap();
+
+        let d1 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "d1",
+            1_000,
+        );
+        let d2 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            200,
+            "d2",
+            1_000,
+        );
+        let d3 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            50,
+            "d3",
+            1_000,
+        );
+        let d4 = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            60,
+            "d4",
+            1_000,
+        );
+        let prep = |id: i64, group: Option<i64>, cat: Option<i64>, link: Option<i64>| {
+            conn.execute(
+                "UPDATE details SET group_id = ?1, category_id = ?2, link_id = ?3 WHERE id = ?4",
+                rusqlite::params![group, cat, link, id],
+            )
+            .unwrap();
+        };
+        prep(
+            d1,
+            Some(src_existing_group),
+            Some(src_append),
+            Some(src_link),
+        );
+        prep(d2, Some(src_new_group), Some(src_child), Some(src_link));
+        prep(d3, Some(src_new_group), None, Some(src_deleted_link));
+        prep(d4, Some(src_existing_group), Some(src_append), None);
+        tag_repo.link_detail(d1, src_tag_existing).unwrap();
+        tag_repo.link_detail(d1, src_tag_new).unwrap();
+        tag_repo.link_detail(d2, src_tag_new).unwrap();
+        tag_repo.link_detail(d3, src_tag_deleted).unwrap();
+        tag_repo.soft_delete(src_tag_deleted).unwrap();
+
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![d1, d2, d3, d4],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(copied.len(), 4);
+        let r1 = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        let r2 = DetailRepo::new(&conn).get(copied[1]).unwrap();
+        let r3 = DetailRepo::new(&conn).get(copied[2]).unwrap();
+        let r4 = DetailRepo::new(&conn).get(copied[3]).unwrap();
+        assert_eq!(r1.group_id, Some(existing_group));
+        assert_eq!(r4.group_id, Some(existing_group));
+        assert_eq!(r1.category_id, r4.category_id);
+        let added = CategoryRepo::new(&conn)
+            .get_category(r1.category_id.unwrap())
+            .unwrap();
+        let old_deleted_cat: i64 = conn
+            .query_row(
+                "SELECT id FROM categories WHERE book_id = ?1 AND name = '追加' AND deleted = 1",
+                [target],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_ne!(added.id, old_deleted_cat);
+        assert_eq!(added.name, "追加");
+        assert_eq!(added.group_id, existing_group);
+        assert_eq!(added.icon.as_deref(), Some("chase-icon"));
+        assert_eq!(added.color.as_deref(), Some("#333333"));
+        // next_category_sort 含软删行：max(sort=20, common_sort=30)+1 = 31。
+        assert_eq!(added.sort, 31);
+        assert_eq!(added.common_sort, 31);
+        // 既有目标组元数据不被源组覆盖。
+        let group_after = CategoryRepo::new(&conn).get_group(existing_group).unwrap();
+        assert_eq!(group_after.icon.as_deref(), Some("oldicon"));
+        assert_eq!(group_after.name, "既有组");
+        let target_groups = CategoryRepo::new(&conn)
+            .list_groups(target, detail_type::EXPENSE)
+            .unwrap();
+        let new_group = target_groups
+            .iter()
+            .find(|g| g.name == "新组")
+            .unwrap()
+            .clone();
+        assert_eq!(new_group.icon.as_deref(), Some("newicon"));
+        assert_eq!(new_group.color.as_deref(), Some("#111111"));
+        assert_eq!(new_group.sort, 6);
+        let child = CategoryRepo::new(&conn)
+            .get_category(r2.category_id.unwrap())
+            .unwrap();
+        assert_eq!(child.name, "子");
+        assert_eq!(child.group_id, new_group.id);
+        assert_eq!(child.sort, 0);
+        assert_eq!(child.common_sort, 0);
+        assert_eq!(r3.group_id, Some(new_group.id));
+        assert_eq!(r3.category_id, None);
+
+        // 标签：复用"已有"；新标签带颜色与目标新组、排到队尾。
+        let target_tags = TagRepo::new(&conn).list_by_book(target).unwrap();
+        let tag_existing = target_tags
+            .iter()
+            .find(|t| t.name == "已有")
+            .unwrap()
+            .clone();
+        let tag_new = target_tags
+            .iter()
+            .find(|t| t.name == "新标签")
+            .unwrap()
+            .clone();
+        assert_eq!(tag_existing.sort, 7);
+        assert_eq!(tag_new.color.as_deref(), Some("#FF0000"));
+        assert_eq!(tag_new.sort, 8);
+        let all_new_tags: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tags WHERE book_id = ?1 AND name = '新标签'",
+                [target],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(all_new_tags, 2, "目标软删同名标签不复活，另建 live 行");
+        let tag_groups = TagRepo::new(&conn).list_groups_by_book(target).unwrap();
+        let group_new = tag_groups
+            .iter()
+            .find(|g| g.name == "出行")
+            .unwrap()
+            .clone();
+        assert_eq!(tag_new.group_id, Some(group_new.id));
+        assert!(target_tags.iter().all(|t| t.name != "已删标签"));
+        let mut t1: Vec<i64> = TagRepo::new(&conn)
+            .list_for_detail(r1.id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        t1.sort_unstable();
+        let mut expect_t1 = vec![tag_existing.id, tag_new.id];
+        expect_t1.sort_unstable();
+        assert_eq!(t1, expect_t1);
+        let t2: Vec<i64> = TagRepo::new(&conn)
+            .list_for_detail(r2.id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(t2, vec![tag_new.id]);
+        assert!(TagRepo::new(&conn)
+            .list_for_detail(r3.id)
+            .unwrap()
+            .is_empty());
+
+        // 关联：新建并复用；源软删关联不携带。
+        let target_links = DetailLinkRepo::new(&conn).list_by_book(target).unwrap();
+        assert_eq!(target_links.len(), 2);
+        let new_link = target_links
+            .iter()
+            .find(|l| l.name == "出差")
+            .unwrap()
+            .clone();
+        assert_ne!(new_link.id, target_deleted_link);
+        assert_eq!(r1.link_id, Some(new_link.id));
+        assert_eq!(r2.link_id, Some(new_link.id));
+        assert_eq!(r3.link_id, None);
+        assert_eq!(r4.link_id, None);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_duplicate_target_names_and_group_ambiguity() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("dups");
+        let mk_target = |name: &str| {
+            insert_book_on(&conn, name.into(), 1, RMB_ID)
+                .unwrap()
+                .book_id
+        };
+        let detail_id = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "普通",
+            1_000,
+        );
+        let copy_to = |target: i64| -> StorageError {
+            transfer_details_to_book_on(
+                &conn,
+                &BookTransferInput {
+                    ids: vec![detail_id],
+                    target_book_id: target,
+                    now_ms: 0,
+                },
+                false,
+                &photo_root,
+            )
+            .unwrap_err()
+        };
+        // duplicate_account：目标 live 重名账户。
+        let t = mk_target("重名账户");
+        add_source_account(&conn, t, "重复");
+        add_source_account(&conn, t, "重复");
+        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_account");
+        // duplicate_shop：目标 live 重名商家。
+        let t = mk_target("重名商家");
+        for _ in 0..2 {
+            ShopRepo::new(&conn)
+                .insert(&Shop {
+                    book_id: t,
+                    name: "重复店".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_shop");
+        // duplicate_tag：目标 live 重名标签。
+        let t = mk_target("重名标签");
+        for _ in 0..2 {
+            TagRepo::new(&conn)
+                .insert(&Tag {
+                    book_id: t,
+                    name: "重复".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_tag");
+        // duplicate_category：目标同组同名分类。
+        let t = mk_target("重名分类");
+        let g = CategoryRepo::new(&conn)
+            .insert_group(&CategoryGroup {
+                book_id: t,
+                detail_type: detail_type::EXPENSE,
+                name: "组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        for _ in 0..2 {
+            CategoryRepo::new(&conn)
+                .insert_category(&Category {
+                    book_id: t,
+                    detail_type: detail_type::EXPENSE,
+                    group_id: g,
+                    name: "类".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_category");
+
+        // duplicate_category_group：目标同名一级组 >1，且源分类需要落到该组。
+        let t = mk_target("重名分类组");
+        for _ in 0..2 {
+            CategoryRepo::new(&conn)
+                .insert_group(&CategoryGroup {
+                    book_id: t,
+                    detail_type: detail_type::EXPENSE,
+                    name: "歧义组".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let sg = CategoryRepo::new(&conn)
+            .insert_group(&CategoryGroup {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                name: "歧义组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let scat = CategoryRepo::new(&conn)
+            .insert_category(&Category {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                group_id: sg,
+                name: "歧义子".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cat_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "带分类",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET group_id = ?1, category_id = ?2 WHERE id = ?3",
+            rusqlite::params![sg, scat, cat_detail],
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![cat_detail],
+                target_book_id: t,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "duplicate_category_group");
+
+        // duplicate_tag_group：目标同名标签组 >1，且源标签需要落到该组。
+        let t = mk_target("重名标签组");
+        for _ in 0..2 {
+            TagRepo::new(&conn)
+                .insert_group(&TagGroup {
+                    book_id: t,
+                    name: "歧义标签组".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let stg = TagRepo::new(&conn)
+            .insert_group(&TagGroup {
+                book_id: DEFAULT_BOOK_ID,
+                name: "歧义标签组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let stag = TagRepo::new(&conn)
+            .insert(&Tag {
+                book_id: DEFAULT_BOOK_ID,
+                group_id: Some(stg),
+                name: "歧义标签".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let tag_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "带标签",
+            1_000,
+        );
+        TagRepo::new(&conn).link_detail(tag_detail, stag).unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![tag_detail],
+                target_book_id: t,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "duplicate_tag_group");
+
+        // duplicate_link：目标 live 重名关联 >1，且源关联需要映射。
+        let t = mk_target("重名关联");
+        for _ in 0..2 {
+            DetailLinkRepo::new(&conn).insert(t, "重复关联").unwrap();
+        }
+        let slink = DetailLinkRepo::new(&conn)
+            .insert(DEFAULT_BOOK_ID, "重复关联")
+            .unwrap();
+        let link_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "带关联",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET link_id = ?1 WHERE id = ?2",
+            rusqlite::params![slink, link_detail],
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![link_detail],
+                target_book_id: t,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "duplicate_link");
+
+        // 源关联名非法（空/超长）→ source_invalid。
+        let bad_link = DetailLinkRepo::new(&conn)
+            .insert(DEFAULT_BOOK_ID, "待改坏")
+            .unwrap();
+        let bad_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "坏关联",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET link_id = ?1 WHERE id = ?2",
+            rusqlite::params![bad_link, bad_detail],
+        )
+        .unwrap();
+        let t = mk_target("坏关联目标");
+        conn.execute(
+            "UPDATE detail_links SET name = '   ' WHERE id = ?1",
+            [bad_link],
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![bad_detail],
+                target_book_id: t,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "source_invalid");
+        let long_name = "长".repeat(65);
+        conn.execute(
+            "UPDATE detail_links SET name = ?1 WHERE id = ?2",
+            rusqlite::params![long_name, bad_link],
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![bad_detail],
+                target_book_id: t,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "source_invalid");
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_shops_field_rules_and_basic_errors() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("fields");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let shop = insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "老店".into(), String::new()).unwrap();
+        let same_shop =
+            insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "已有店".into(), String::new()).unwrap();
+        let deleted_shop =
+            insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "已删店".into(), String::new()).unwrap();
+        let _target_same =
+            insert_shop_on(&conn, target, 0, "已有店".into(), String::new()).unwrap();
+        let target_deleted =
+            insert_shop_on(&conn, target, 0, "已删店".into(), String::new()).unwrap();
+        ShopRepo::new(&conn).soft_delete(target_deleted).unwrap();
+
+        let d_snap_missing = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            10,
+            "缺商家快照",
+            1_000,
+        );
+        let d_snap_keep = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            20,
+            "保留快照",
+            1_000,
+        );
+        let d_map = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            30,
+            "映射商家",
+            1_000,
+        );
+        let d_deleted_shop = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            40,
+            "软删商家",
+            1_000,
+        );
+        let d_snapshot_only = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            50,
+            "仅快照",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
+            rusqlite::params![shop, d_snap_missing],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET shop_id = ?1, shop_name = '自定义快照' WHERE id = ?2",
+            rusqlite::params![shop, d_snap_keep],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
+            rusqlite::params![same_shop, d_map],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
+            rusqlite::params![deleted_shop, d_deleted_shop],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE details SET shop_id = NULL, shop_name = '仅快照' WHERE id = ?1",
+            [d_snapshot_only],
+        )
+        .unwrap();
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![
+                    d_snap_missing,
+                    d_snap_keep,
+                    d_map,
+                    d_deleted_shop,
+                    d_snapshot_only,
+                ],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let r_snap_missing = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        assert_eq!(r_snap_missing.shop_id, None);
+        assert_eq!(r_snap_missing.shop_name.as_deref(), Some("老店"));
+        let r_snap_keep = DetailRepo::new(&conn).get(copied[1]).unwrap();
+        assert_eq!(r_snap_keep.shop_id, None);
+        assert_eq!(r_snap_keep.shop_name.as_deref(), Some("自定义快照"));
+        let r_map = DetailRepo::new(&conn).get(copied[2]).unwrap();
+        assert_eq!(r_map.shop_id, Some(_target_same));
+        assert_eq!(r_map.shop_name.as_deref(), Some("已有店"));
+        let r_deleted_shop = DetailRepo::new(&conn).get(copied[3]).unwrap();
+        assert_eq!(r_deleted_shop.shop_id, None);
+        assert_eq!(r_deleted_shop.shop_name.as_deref(), Some("已删店"));
+        let r_snapshot_only = DetailRepo::new(&conn).get(copied[4]).unwrap();
+        assert_eq!(r_snapshot_only.shop_id, None);
+        assert_eq!(r_snapshot_only.shop_name.as_deref(), Some("仅快照"));
+        let target_live_shops = ShopRepo::new(&conn).list_by_book(target).unwrap();
+        assert_eq!(target_live_shops.len(), 1);
+        assert_eq!(target_live_shops[0].name, "已有店");
+
+        // 字段规则：time/last_update 按 now_ms 覆盖或保留；checked/cycle/refund/import 清空。
+        let rule_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            77,
+            "字段规则",
+            1_111,
+        );
+        conn.execute(
+            "UPDATE details SET last_update_ms = 2222, checked = 1, cycle_id = 5,
+                    import_batch_id = 9, import_row_key = 'row-key',
+                    refund_account_id = 1, refund_amount_cents = 0
+             WHERE id = ?1",
+            [rule_detail],
+        )
+        .unwrap();
+        let first = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let r_first = DetailRepo::new(&conn).get(first[0]).unwrap();
+        assert_eq!(r_first.time_ms, 1_111);
+        assert_eq!(r_first.last_update_ms, 2_222);
+        assert!(!r_first.checked);
+        assert_eq!(r_first.cycle_id, None);
+        assert_eq!(r_first.import_batch_id, None);
+        assert_eq!(r_first.import_row_key, None);
+        assert_eq!(r_first.refund_account_id, None);
+        assert_eq!(r_first.refund_amount_cents, None);
+        // 重复复制同一源单到同一目标不因 import_row_key 唯一索引失败。
+        let second = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: target,
+                now_ms: 99_999,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let r_second = DetailRepo::new(&conn).get(second[0]).unwrap();
+        assert_eq!(r_second.time_ms, 99_999);
+        assert_eq!(r_second.last_update_ms, 99_999);
+
+        // 无账户/无分类明细不再误拒。
+        let bare = mk_transfer_expense(&conn, DEFAULT_BOOK_ID, None, 12, "无账户", 1_500);
+        let copied_bare = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![bare],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let r_bare = DetailRepo::new(&conn).get(copied_bare[0]).unwrap();
+        assert_eq!(r_bare.account_id, None);
+        assert_eq!(r_bare.target_account_id, None);
+        assert_eq!(r_bare.group_id, None);
+        assert_eq!(r_bare.category_id, None);
+
+        // 源商家行缺失 → source_asset_missing（保持现状的失败口径）。
+        let missing_shop_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            15,
+            "源商家缺失",
+            1_600,
+        );
+        conn.execute(
+            "UPDATE details SET shop_id = ?1 WHERE id = ?2",
+            rusqlite::params![shop, missing_shop_detail],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        conn.execute("DELETE FROM shops WHERE id = ?1", [shop])
+            .unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![missing_shop_detail],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "source_asset_missing");
+
+        // 基础错误码。
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "no_selection");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: 0,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "target_required");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![999_999],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "source_missing");
+        let deleted_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            1,
+            "已删",
+            1_700,
+        );
+        DetailRepo::new(&conn).soft_delete(deleted_detail).unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![deleted_detail],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "deleted");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: DEFAULT_BOOK_ID,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "same_book");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: 999_999,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "target_missing");
+        let other = insert_book_on(&conn, "混合".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let foreign = mk_transfer_expense(&conn, other, None, 1, "异本", 1_800);
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail, foreign],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "mixed_books");
+
+        // 非人民币 / 跨币种：直接插入币种与账本行。
+        conn.execute(
+            "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort)
+             VALUES (2, 'USD', '美元', 7000, 1, 0, 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(name, currency_id, month_start, theme, sort)
+             VALUES ('美元账本A', 2, 1, 0, 20)",
+            [],
+        )
+        .unwrap();
+        let usd_book_a = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO books(name, currency_id, month_start, theme, sort)
+             VALUES ('美元账本B', 2, 1, 0, 21)",
+            [],
+        )
+        .unwrap();
+        let usd_book_b = conn.last_insert_rowid();
+        let usd_detail = mk_transfer_expense(&conn, usd_book_a, None, 5, "美元", 1_900);
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![usd_detail],
+                target_book_id: usd_book_b,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "non_rmb");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rule_detail],
+                target_book_id: usd_book_b,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "currency_mismatch");
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_photos_copy_skip_conflict_and_rollback_cleanup() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("photos");
+        let photos = setup_transfer_photo_gen(&photo_root);
+        let src_dir = photos.join("book_1");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(src_dir.join("a.jpg"), b"alpha").unwrap();
+        std::fs::write(src_dir.join("b.png"), b"beta").unwrap();
+        std::fs::write(src_dir.join("shared.jpg"), b"shared").unwrap();
+        let legacy_dir = photo_root.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_file = legacy_dir.join("old]photo.jpg");
+        std::fs::write(&legacy_file, b"legacy").unwrap();
+        let legacy_str = legacy_file.to_string_lossy().replace('\\', "/");
+
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            100,
+            "带图",
+            1_000,
+        );
+        let legacy_gone = format!("{legacy_str}.gone");
+        let img = format!(
+            r#"{{"s":["book_1/a.jpg","book_1/missing.jpg","book_1/b.png","{}","{}"]}}"#,
+            legacy_str, legacy_gone
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![img, detail],
+        )
+        .unwrap();
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![detail],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let target_row = DetailRepo::new(&conn).get(copied[0]).unwrap();
+        let rewritten = target_row.img_json.clone().unwrap();
+        let refs = rstar_storage::photo_sync::parse_photo_refs(Some(&rewritten));
+        assert_eq!(
+            refs,
+            vec![
+                format!("book_{target}/a.jpg"),
+                format!("book_{target}/b.png"),
+                format!("book_{target}/old_photo.jpg"),
+            ]
+        );
+        assert!(refs.iter().all(|r| !r.contains(']') && !r.contains('\\')));
+        let target_dir = photos.join(format!("book_{target}"));
+        assert_eq!(std::fs::read(target_dir.join("a.jpg")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read(target_dir.join("b.png")).unwrap(), b"beta");
+        assert_eq!(
+            std::fs::read(target_dir.join("old_photo.jpg")).unwrap(),
+            b"legacy"
+        );
+        // 源文件保持不动。
+        assert!(src_dir.join("a.jpg").is_file());
+        assert!(src_dir.join("b.png").is_file());
+
+        // 冲突复用/改名：同名同内容复用；同名不同内容生成后缀。
+        let target2 = insert_book_on(&conn, "冲突目标".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let target2_dir = photos.join(format!("book_{target2}"));
+        std::fs::create_dir_all(&target2_dir).unwrap();
+        std::fs::write(target2_dir.join("shared.jpg"), b"shared").unwrap();
+        std::fs::write(target2_dir.join("a.jpg"), b"different").unwrap();
+        let conflict_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            110,
+            "冲突",
+            1_100,
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![
+                r#"{"s":["book_1/shared.jpg","book_1/a.jpg"]}"#,
+                conflict_detail
+            ],
+        )
+        .unwrap();
+        let copied2 = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![conflict_detail],
+                target_book_id: target2,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        let row2 = DetailRepo::new(&conn).get(copied2[0]).unwrap();
+        let refs2 = rstar_storage::photo_sync::parse_photo_refs(row2.img_json.as_deref());
+        assert_eq!(
+            refs2,
+            vec![
+                format!("book_{target2}/shared.jpg"),
+                format!("book_{target2}/a_1.jpg"),
+            ]
+        );
+        assert_eq!(
+            std::fs::read(target2_dir.join("a.jpg")).unwrap(),
+            b"different"
+        );
+        assert_eq!(
+            std::fs::read(target2_dir.join("a_1.jpg")).unwrap(),
+            b"alpha"
+        );
+
+        // 事务中途失败：回滚 DB，清理本次新建文件，保留复用/既有文件。
+        let target3 = insert_book_on(&conn, "回滚目标".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let target3_dir = photos.join(format!("book_{target3}"));
+        std::fs::create_dir_all(&target3_dir).unwrap();
+        std::fs::write(target3_dir.join("shared.jpg"), b"shared").unwrap();
+        let ok_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            120,
+            "ok",
+            1_200,
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![r#"{"s":["book_1/shared.jpg","book_1/a.jpg"]}"#, ok_detail],
+        )
+        .unwrap();
+        let boom_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            130,
+            "boom",
+            1_300,
+        );
+        let trigger_sql = format!(
+            "CREATE TRIGGER fail_transfer_boom BEFORE INSERT ON details
+             WHEN NEW.book_id = {target3} AND NEW.remark = 'boom'
+             BEGIN SELECT RAISE(ABORT, 'boom'); END"
+        );
+        conn.execute_batch(&trigger_sql).unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![ok_detail, boom_detail],
+                target_book_id: target3,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert!(matches!(err, StorageError::Db(_)));
+        let t3_details: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                [target3],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let t3_accounts: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM accounts WHERE book_id = ?1",
+                [target3],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!((t3_details, t3_accounts), (0, 0));
+        assert!(
+            target3_dir.join("shared.jpg").is_file(),
+            "复用既有文件不得删除"
+        );
+        assert!(!target3_dir.join("a.jpg").exists(), "本次新建文件必须清理");
+        conn.execute_batch("DROP TRIGGER fail_transfer_boom;")
+            .unwrap();
+
+        // 迁移保留源文件与源 img_json，目标写新键。
+        let move_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            140,
+            "迁移图",
+            1_400,
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![r#"{"s":["book_1/a.jpg"]}"#, move_detail],
+        )
+        .unwrap();
+        let target_move = insert_book_on(&conn, "迁移目标".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let moved = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![move_detail],
+                target_book_id: target_move,
+                now_ms: 0,
+            },
+            true,
+            &photo_root,
+        )
+        .unwrap();
+        let moved_src = DetailRepo::new(&conn).get(move_detail).unwrap();
+        assert!(moved_src.deleted);
+        assert_eq!(
+            moved_src.img_json.as_deref(),
+            Some(r#"{"s":["book_1/a.jpg"]}"#)
+        );
+        assert!(src_dir.join("a.jpg").is_file());
+        let moved_target = DetailRepo::new(&conn).get(moved[0]).unwrap();
+        assert_eq!(
+            rstar_storage::photo_sync::parse_photo_refs(moved_target.img_json.as_deref()),
+            vec![format!("book_{target_move}/a.jpg")]
+        );
+        assert!(photos
+            .join(format!("book_{target_move}"))
+            .join("a.jpg")
+            .is_file());
+        // CURRENT 缺失：无图迁移照常；有图引用拒绝 photo_generation_missing。
+        let bare_root = transfer_photo_root("no-current");
+        let target4 = insert_book_on(&conn, "无代目标".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let no_img = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            150,
+            "无图",
+            1_500,
+        );
+        let ok = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![no_img],
+                target_book_id: target4,
+                now_ms: 0,
+            },
+            false,
+            &bare_root,
+        )
+        .unwrap();
+        assert_eq!(ok.len(), 1);
+        let with_img = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            160,
+            "有图无代",
+            1_600,
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![r#"{"s":["book_1/a.jpg"]}"#, with_img],
+        )
+        .unwrap();
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![with_img],
+                target_book_id: target4,
+                now_ms: 0,
+            },
+            false,
+            &bare_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "photo_generation_missing");
+        let target4_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1 AND remark = '有图无代'",
+                [target4],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(target4_count, 0);
+        std::fs::remove_dir_all(&bare_root).ok();
+
+        // 非法路径拒绝 photo_invalid_path。
+        let invalid_detail = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            170,
+            "非法路径",
+            1_700,
+        );
+        conn.execute(
+            "UPDATE details SET img_json = ?1 WHERE id = ?2",
+            rusqlite::params![r#"{"s":["book_1/../evil.jpg"]}"#, invalid_detail],
+        )
+        .unwrap();
+        let target5 = insert_book_on(&conn, "非法路径目标".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![invalid_detail],
+                target_book_id: target5,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap_err();
+        assert_eq!(transfer_err_code(&err), "photo_invalid_path");
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn transfer_public_error_prefix_and_preview() {
+        let conn = seeded();
+        let card = add_source_account(&conn, DEFAULT_BOOK_ID, "预览卡");
+        let combo = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::EXPENSE),
+                total_cents: 300,
+                occurred_at_ms: 5_000,
+                now_ms: 5_000,
+                combo_name: "展开组".into(),
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                parts: vec![
+                    ComboPartInput {
+                        account_id: seed::DEFAULT_ACCOUNT_ID,
+                        amount_cents: 100,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: card,
+                        amount_cents: 200,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let lone = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            50,
+            "悬空预览",
+            1_000,
+        );
+        conn.execute(
+            "UPDATE details SET combo_group_id = 777777, combo_name = '悬空组' WHERE id = ?1",
+            [lone],
+        )
+        .unwrap();
+        let normal = mk_transfer_expense(
+            &conn,
+            DEFAULT_BOOK_ID,
+            Some(seed::DEFAULT_ACCOUNT_ID),
+            10,
+            "普通预览",
+            1_000,
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-transfer-public-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        {
+            let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(conn);
+        }
+        {
+            let mut path = DB_PATH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *path = Some(dir.join("ledger.db"));
+        }
+        // 公开边界：错误消息必须以 TRANSFER_ERR: 开头（StorageError Display 的「非法数据: 」被剥离）。
+        let err = copy_details_to_book(BookTransferInput {
+            ids: vec![],
+            target_book_id: 2,
+            now_ms: 0,
+        })
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("TRANSFER_ERR:no_selection:"),
+            "{}",
+            err.message
+        );
+        let err = move_details_to_book(BookTransferInput {
+            ids: vec![normal],
+            target_book_id: 0,
+            now_ms: 0,
+        })
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("TRANSFER_ERR:target_required:"),
+            "{}",
+            err.message
+        );
+        let err = copy_details_to_book(BookTransferInput {
+            ids: vec![999_999],
+            target_book_id: 2,
+            now_ms: 0,
+        })
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("TRANSFER_ERR:source_missing:"),
+            "{}",
+            err.message
+        );
+        // 未知错误统一归 internal 并带前缀。
+        let prefixed = ensure_transfer_error_prefix(BridgeError {
+            message: "数据库错误: boom".into(),
+        });
+        assert!(prefixed.message.starts_with("TRANSFER_ERR:internal:"));
+
+        // 只读组合展开接口。
+        let empty = expand_transfer_combos(vec![]).unwrap();
+        assert_eq!(empty.total_count, 0);
+        assert!(empty.detail_ids.is_empty());
+        assert!(empty.groups.is_empty());
+        let expansion = expand_transfer_combos(vec![combo[1]]).unwrap();
+        assert_eq!(expansion.total_count, 2);
+        assert_eq!(expansion.detail_ids, vec![combo[0], combo[1]]);
+        assert_eq!(expansion.groups.len(), 1);
+        assert_eq!(expansion.groups[0].group_id, combo[0]);
+        assert_eq!(expansion.groups[0].combo_name, "展开组");
+        assert_eq!(expansion.groups[0].member_ids, vec![combo[0], combo[1]]);
+        assert_eq!(expansion.groups[0].member_count, 2);
+        let dup = expand_transfer_combos(vec![combo[1], combo[0], combo[1]]).unwrap();
+        assert_eq!(dup.detail_ids, vec![combo[0], combo[1]]);
+        // 悬空组合按普通行，不计入 groups。
+        let dangling = expand_transfer_combos(vec![lone, normal]).unwrap();
+        assert_eq!(dangling.detail_ids, vec![lone, normal]);
+        assert_eq!(dangling.total_count, 2);
+        assert!(dangling.groups.is_empty());
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! 旧账本引用的照片批量误删。扫描只负责引用计数、缺失与提示，删除必须能追溯到
 //! 一次显式操作。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -307,8 +307,273 @@ fn collect_all_refs(
 }
 
 /// 当前照片代下的 `photos/` 目录；没有可用 `CURRENT` 时为 None。
-fn current_photos_dir(photo_root: &Path) -> Option<PathBuf> {
+pub fn current_photos_dir(photo_root: &Path) -> Option<PathBuf> {
     current_generation(photo_root).map(|generation| photo_root.join(generation).join("photos"))
+}
+
+/// 跨账本照片迁移的错误（bridge 按其变体映射为稳定 `TRANSFER_ERR:photo_*` 码）。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PhotoCopyError {
+    /// 明细存在图片引用，但没有可用的当前照片代（`CURRENT` 缺失或代名非法）。
+    #[error("当前照片代不存在或非法")]
+    NoCurrentGeneration,
+    /// 图片引用路径非法，或源路径不是常规文件（含符号链接/目录）。
+    #[error("照片路径非法: {0}")]
+    InvalidPath(String),
+    /// 目标目录/文件读写失败。
+    #[error("照片复制失败: {0}")]
+    Io(String),
+}
+
+/// 把源账本的照片复制到目标账本的 `book_<target>/` 并重写 `img_json`。
+///
+/// 单次迁移内首次调用 [`Self::rewrite_img_json`] 时才要求 `CURRENT` 可解析：
+/// 无照片的迁移不受 `CURRENT` 缺失影响。源文件缺失时跳过该引用（从结果中移除），
+/// 其余照常复制；路径非法/符号链接则整体拒绝。目标文件按内容哈希幂等复用，
+/// 同名不同内容生成 `stem_1.ext` 等后缀；[`Self::cleanup_created`] 只删本次新建的文件。
+pub struct PhotoCopier {
+    photos_dir: Option<PathBuf>,
+    target_book_id: i64,
+    /// 源引用身份 → 目标键（`None` = 源文件缺失被跳过）。
+    copied: HashMap<String, Option<String>>,
+    created_files: Vec<PathBuf>,
+}
+
+impl PhotoCopier {
+    /// 以 `<photo_root>` 与目标账本构造复制器；`CURRENT` 缺失不在此报错。
+    pub fn new(photo_root: &Path, target_book_id: i64) -> Result<Self, PhotoCopyError> {
+        if target_book_id <= 0 {
+            return Err(PhotoCopyError::InvalidPath("目标账本非法".into()));
+        }
+        Ok(Self {
+            photos_dir: current_photos_dir(photo_root),
+            target_book_id,
+            copied: HashMap::new(),
+            created_files: Vec::new(),
+        })
+    }
+
+    /// 重写一条明细的 `img_json`，保持原有条目顺序与重复项。
+    ///
+    /// 无引用返回 `Ok(None)`；所有引用都因源文件缺失被跳过时也返回 `Ok(None)`。
+    pub fn rewrite_img_json(
+        &mut self,
+        img_json: Option<&str>,
+    ) -> Result<Option<String>, PhotoCopyError> {
+        let raw_refs = parse_photo_refs(img_json);
+        if raw_refs.is_empty() {
+            return Ok(None);
+        }
+        let Some(photos_dir) = self.photos_dir.clone() else {
+            return Err(PhotoCopyError::NoCurrentGeneration);
+        };
+        let mut out_keys: Vec<String> = Vec::with_capacity(raw_refs.len());
+        for raw in raw_refs {
+            let (source_path, base_name, identity) = match normalize_ref(&raw) {
+                Normalized::Key(key) => {
+                    let base = key.rsplit('/').next().unwrap_or(key.as_str());
+                    if base.is_empty() || base == "." || base == ".." {
+                        return Err(PhotoCopyError::InvalidPath(raw));
+                    }
+                    (photos_dir.join(&key), base.to_string(), format!("k:{key}"))
+                }
+                Normalized::Legacy(path) => {
+                    validate_legacy_path(&path)?;
+                    let base = path
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(path.as_str())
+                        .to_string();
+                    if base.is_empty() || base == "." || base == ".." {
+                        return Err(PhotoCopyError::InvalidPath(raw));
+                    }
+                    (PathBuf::from(&path), base, format!("l:{path}"))
+                }
+                Normalized::Invalid => return Err(PhotoCopyError::InvalidPath(raw)),
+            };
+            if let Some(cached) = self.copied.get(&identity).cloned() {
+                if let Some(key) = cached {
+                    out_keys.push(key);
+                }
+                continue;
+            }
+            if !source_exists_regular(&source_path)? {
+                self.copied.insert(identity, None);
+                continue;
+            }
+            let target_key = self.copy_to_target(&source_path, &base_name)?;
+            self.copied.insert(identity, Some(target_key.clone()));
+            out_keys.push(target_key);
+        }
+        if out_keys.is_empty() {
+            return Ok(None);
+        }
+        let items = out_keys
+            .iter()
+            .map(|key| format!("\"{}\"", json_escape(key)))
+            .collect::<Vec<_>>()
+            .join(",");
+        Ok(Some(format!("{{\"s\":[{items}]}}")))
+    }
+
+    /// 删除本次迁移新建的目标文件；复用的既有文件与源文件不动。
+    pub fn cleanup_created(&mut self) {
+        for path in self.created_files.drain(..) {
+            let _ = std::fs::remove_file(path);
+        }
+        self.copied.clear();
+    }
+
+    fn copy_to_target(
+        &mut self,
+        source_path: &Path,
+        base_name: &str,
+    ) -> Result<String, PhotoCopyError> {
+        let Some(photos_dir) = self.photos_dir.clone() else {
+            return Err(PhotoCopyError::NoCurrentGeneration);
+        };
+        let target_dir = photos_dir.join(format!("book_{}", self.target_book_id));
+        std::fs::create_dir_all(&target_dir).map_err(|e| {
+            PhotoCopyError::Io(format!("创建照片目录失败 {}: {e}", target_dir.display()))
+        })?;
+        let base = sanitize_target_name(base_name);
+        let source_hash = hash_file(source_path)
+            .map_err(|e| PhotoCopyError::Io(format!("读取源图片失败: {e}")))?;
+        let mut ordinal: usize = 0;
+        loop {
+            if ordinal > 10_000 {
+                return Err(PhotoCopyError::Io("目标文件名冲突过多".into()));
+            }
+            let name = target_candidate_name(&base, ordinal);
+            let path = target_dir.join(&name);
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    copy_new_file(source_path, &path)?;
+                    self.created_files.push(path);
+                    return Ok(format!("book_{}/{name}", self.target_book_id));
+                }
+                Ok(meta) if meta.file_type().is_file() => {
+                    let existing_hash = hash_file(&path)
+                        .map_err(|e| PhotoCopyError::Io(format!("读取目标图片失败: {e}")))?;
+                    if existing_hash == source_hash {
+                        return Ok(format!("book_{}/{name}", self.target_book_id));
+                    }
+                    ordinal += 1;
+                }
+                Ok(_) => {
+                    ordinal += 1;
+                }
+                Err(e) => {
+                    return Err(PhotoCopyError::Io(format!(
+                        "检查目标图片失败 {}: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+    }
+}
+
+/// legacy 绝对路径的安全校验：拒绝控制字符与 `..` 路径段。
+fn validate_legacy_path(path: &str) -> Result<(), PhotoCopyError> {
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return Err(PhotoCopyError::InvalidPath(path.to_string()));
+    }
+    if path.split(['/', '\\']).any(|segment| segment == "..") {
+        return Err(PhotoCopyError::InvalidPath(path.to_string()));
+    }
+    Ok(())
+}
+
+/// 源路径是否存在且为常规文件；不存在返回 `Ok(false)`（按缺失跳过），
+/// 符号链接/目录返回 [`PhotoCopyError::InvalidPath`]。
+fn source_exists_regular(path: &Path) -> Result<bool, PhotoCopyError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_file() {
+                Ok(true)
+            } else {
+                Err(PhotoCopyError::InvalidPath(path.display().to_string()))
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(PhotoCopyError::Io(format!(
+            "检查源图片失败 {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+/// 复制到新建文件（`create_new`）；半成品失败时立即删除。
+fn copy_new_file(source_path: &Path, target_path: &Path) -> Result<(), PhotoCopyError> {
+    let mut input =
+        File::open(source_path).map_err(|e| PhotoCopyError::Io(format!("打开源图片失败: {e}")))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target_path)
+        .map_err(|e| {
+            PhotoCopyError::Io(format!("创建目标图片失败 {}: {e}", target_path.display()))
+        })?;
+    let copied = std::io::copy(&mut input, &mut output);
+    let flushed = copied.and_then(|_| output.flush());
+    if let Err(e) = flushed {
+        drop(output);
+        let _ = std::fs::remove_file(target_path);
+        return Err(PhotoCopyError::Io(format!(
+            "写入目标图片失败 {}: {e}",
+            target_path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// 目标文件名安全字符集：Unicode 字母/数字、`-`、`_`、`.`；其余替换为 `_`。
+///
+/// 避免 `]`、反斜杠、引号、控制字符破坏 Dart 侧 `parsePhotoPaths` 的正则解析；
+/// 首字符不许是 `.`（避免隐藏文件），并限制总长度。空结果回退为 `_`。
+fn sanitize_target_name(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            cleaned.push(c);
+        } else {
+            cleaned.push('_');
+        }
+    }
+    if cleaned.is_empty() {
+        cleaned.push('_');
+    }
+    if cleaned.starts_with('.') {
+        cleaned.replace_range(0..1, "_");
+    }
+    if cleaned.chars().count() <= 120 {
+        return cleaned;
+    }
+    let (stem, ext) = match cleaned.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.chars().count() <= 16 => {
+            (s.to_string(), format!(".{e}"))
+        }
+        _ => (cleaned.clone(), String::new()),
+    };
+    let max_stem = 120usize.saturating_sub(ext.chars().count()).max(1);
+    let mut out: String = stem.chars().take(max_stem).collect();
+    out.push_str(&ext);
+    if out.starts_with('.') {
+        out.replace_range(0..1, "_");
+    }
+    out
+}
+
+/// 冲突文件名：0 = `name`，n>0 = `stem_n.ext`。
+fn target_candidate_name(base: &str, ordinal: usize) -> String {
+    if ordinal == 0 {
+        return base.to_string();
+    }
+    match base.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem}_{ordinal}.{ext}"),
+        _ => format!("{base}_{ordinal}"),
+    }
 }
 
 /// 把文件绝对路径换算成相对 `base` 的键（`book_1/a.jpg`，分隔符统一为 `/`）。
@@ -1210,6 +1475,261 @@ mod tests {
         assert!(lines[1].contains("\"source\":\"purge\""));
         assert!(lines[1].contains("\"sha256\":\"deadbeef\""));
         assert_eq!(append_delete_ops(&db_path, &[]).unwrap(), 0);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn photo_copier_preserves_order_and_reuses_same_source() {
+        let (root, photos) = setup_photo_root("copy-order");
+        let src_dir = photos.join("book_1");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(src_dir.join("a.jpg"), b"alpha".as_slice()).unwrap();
+        std::fs::write(src_dir.join("b.png"), b"beta".as_slice()).unwrap();
+        let img = r#"{"s":["book_1/b.png","rstar-photos/book_1/a.jpg","book_1/b.png"]}"#;
+        let mut copier = PhotoCopier::new(&root, 7).unwrap();
+        let out = copier.rewrite_img_json(Some(img)).unwrap().unwrap();
+        assert_eq!(
+            parse_photo_refs(Some(&out)),
+            vec![
+                "book_7/b.png".to_string(),
+                "book_7/a.jpg".to_string(),
+                "book_7/b.png".to_string(),
+            ]
+        );
+        let target_dir = photos.join("book_7");
+        assert_eq!(
+            std::fs::read(target_dir.join("b.png")).unwrap(),
+            b"beta".as_slice()
+        );
+        assert_eq!(
+            std::fs::read(target_dir.join("a.jpg")).unwrap(),
+            b"alpha".as_slice()
+        );
+        // 源文件保持不动。
+        assert_eq!(
+            std::fs::read(src_dir.join("a.jpg")).unwrap(),
+            b"alpha".as_slice()
+        );
+        assert!(copier.rewrite_img_json(None).unwrap().is_none());
+        assert!(copier
+            .rewrite_img_json(Some("{\"s\":[]}"))
+            .unwrap()
+            .is_none());
+        copier.cleanup_created();
+        assert!(!target_dir.join("b.png").exists());
+        assert!(!target_dir.join("a.jpg").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn photo_copier_skips_missing_sources_and_rewrites_legacy() {
+        let (root, photos) = setup_photo_root("copy-missing");
+        let src_dir = photos.join("book_1");
+        write_photo(&src_dir, "keep.jpg");
+        std::fs::write(src_dir.join("keep.jpg"), b"keep".as_slice()).unwrap();
+        let legacy_dir = root.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_file = legacy_dir.join("old.jpg");
+        std::fs::write(&legacy_file, b"legacy-photo".as_slice()).unwrap();
+        let legacy_str = legacy_file.to_string_lossy().replace('\\', "/");
+        let legacy_gone = format!("{legacy_str}.gone");
+        let img = format!(
+            r#"{{"s":["book_1/missing.jpg","book_1/keep.jpg","{}","{}"]}}"#,
+            legacy_str, legacy_gone
+        );
+        let mut copier = PhotoCopier::new(&root, 2).unwrap();
+        let out = copier.rewrite_img_json(Some(&img)).unwrap().unwrap();
+        let refs = parse_photo_refs(Some(&out));
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0], "book_2/keep.jpg");
+        assert_eq!(refs[1], "book_2/old.jpg");
+        assert!(!out.contains("missing.jpg"));
+        assert!(!out.contains("legacy"));
+        assert_eq!(
+            std::fs::read(photos.join("book_2").join("old.jpg")).unwrap(),
+            b"legacy-photo".as_slice()
+        );
+        // 全部缺失 → 移除整条图片引用。
+        let all_missing = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/nope.jpg"]}"#))
+            .unwrap();
+        assert!(all_missing.is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn photo_copier_rejects_invalid_paths_and_requires_current_only_with_refs() {
+        let (root, photos) = setup_photo_root("copy-invalid");
+        let mut copier = PhotoCopier::new(&root, 3).unwrap();
+        for bad in [
+            r#"{"s":["book_1/../x.jpg"]}"#,
+            r#"{"s":["book_1\\x.jpg"]}"#,
+            r#"{"s":["C:/photos/../x.jpg"]}"#,
+        ] {
+            assert!(
+                matches!(
+                    copier.rewrite_img_json(Some(bad)),
+                    Err(PhotoCopyError::InvalidPath(_))
+                ),
+                "应拒绝：{bad}"
+            );
+        }
+        // 目录不是常规文件 → 拒绝。
+        std::fs::create_dir_all(photos.join("book_1").join("dir.jpg")).unwrap();
+        assert!(matches!(
+            copier.rewrite_img_json(Some(r#"{"s":["book_1/dir.jpg"]}"#)),
+            Err(PhotoCopyError::InvalidPath(_))
+        ));
+        std::fs::remove_dir_all(&root).ok();
+
+        // CURRENT 缺失：无图片引用照常成功；有图片引用才报 NoCurrentGeneration。
+        let bare = temp_root("copy-no-current");
+        std::fs::create_dir_all(&bare).unwrap();
+        let mut copier = PhotoCopier::new(&bare, 3).unwrap();
+        assert!(copier.rewrite_img_json(None).unwrap().is_none());
+        assert!(matches!(
+            copier.rewrite_img_json(Some(r#"{"s":["book_1/a.jpg"]}"#)),
+            Err(PhotoCopyError::NoCurrentGeneration)
+        ));
+        std::fs::remove_dir_all(&bare).ok();
+    }
+
+    #[test]
+    fn photo_copier_reuses_equal_target_and_suffixes_conflicts() {
+        let (root, photos) = setup_photo_root("copy-conflict");
+        let src_a = photos.join("book_1").join("a.jpg");
+        std::fs::create_dir_all(src_a.parent().unwrap()).unwrap();
+        std::fs::write(&src_a, b"same".as_slice()).unwrap();
+        let target_dir = photos.join("book_5");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::fs::write(target_dir.join("same.jpg"), b"identical".as_slice()).unwrap();
+        // 目标已存在同名同内容：直接复用，cleanup 不删既有文件。
+        let src_same = photos.join("book_1").join("same.jpg");
+        std::fs::write(&src_same, b"identical".as_slice()).unwrap();
+        let mut copier = PhotoCopier::new(&root, 5).unwrap();
+        let out = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/same.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            parse_photo_refs(Some(&out)),
+            vec!["book_5/same.jpg".to_string()]
+        );
+        copier.cleanup_created();
+        assert_eq!(
+            std::fs::read(target_dir.join("same.jpg")).unwrap(),
+            b"identical".as_slice()
+        );
+
+        // 同名不同内容：生成 a_1.jpg；再次不同内容生成 a_2.jpg。
+        std::fs::write(target_dir.join("a.jpg"), b"existing-a".as_slice()).unwrap();
+        let mut copier = PhotoCopier::new(&root, 5).unwrap();
+        let out = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/a.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            parse_photo_refs(Some(&out)),
+            vec!["book_5/a_1.jpg".to_string()]
+        );
+        assert_eq!(
+            std::fs::read(target_dir.join("a_1.jpg")).unwrap(),
+            b"same".as_slice()
+        );
+        copier.cleanup_created();
+        assert!(!target_dir.join("a_1.jpg").exists());
+        assert_eq!(
+            std::fs::read(target_dir.join("a.jpg")).unwrap(),
+            b"existing-a".as_slice()
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn photo_copier_sanitizes_target_names_for_dart_regex() {
+        let (root, photos) = setup_photo_root("copy-names");
+        let src_dir = photos.join("book_1");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(src_dir.join("a]b c.jpg"), b"weird").unwrap();
+        let mut copier = PhotoCopier::new(&root, 9).unwrap();
+        let out = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/a]b c.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        let refs = parse_photo_refs(Some(&out));
+        assert_eq!(refs, vec!["book_9/a_b_c.jpg".to_string()]);
+        assert!(refs.iter().all(|r| !r.contains(']') && !r.contains('\\')));
+        assert!(!out.contains("a]b"));
+        assert!(photos.join("book_9").join("a_b_c.jpg").is_file());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn photo_copier_rejects_symlink_sources() {
+        use std::os::unix::fs::symlink;
+        let (root, photos) = setup_photo_root("copy-symlink");
+        let src_dir = photos.join("book_1");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let real = root.join("real.jpg");
+        std::fs::write(&real, b"real").unwrap();
+        symlink(&real, src_dir.join("link.jpg")).unwrap();
+        let mut copier = PhotoCopier::new(&root, 4).unwrap();
+        assert!(matches!(
+            copier.rewrite_img_json(Some(r#"{"s":["book_1/link.jpg"]}"#)),
+            Err(PhotoCopyError::InvalidPath(_))
+        ));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn photo_copier_new_rejects_bad_target_book() {
+        let root = temp_root("copy-bad-target");
+        assert!(matches!(
+            PhotoCopier::new(&root, 0),
+            Err(PhotoCopyError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
+    fn photo_copier_resolves_current_generation_once() {
+        let (root, photos) = setup_photo_root("copy-generation");
+        let gen_a = photos.join("book_1");
+        let gen_b_photos = root.join("gen-b").join("photos");
+        let gen_b = gen_b_photos.join("book_1");
+        std::fs::create_dir_all(&gen_a).unwrap();
+        std::fs::create_dir_all(&gen_b).unwrap();
+        std::fs::write(gen_a.join("a.jpg"), b"from-a").unwrap();
+        std::fs::write(gen_b.join("a.jpg"), b"from-b").unwrap();
+        let mut copier = PhotoCopier::new(&root, 5).unwrap();
+        // 构造后切换 CURRENT 不影响本次复制器（固定开始时解析的目录）。
+        std::fs::write(root.join(CURRENT_FILE), "gen-b").unwrap();
+        let out = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/a.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            parse_photo_refs(Some(&out)),
+            vec!["book_5/a.jpg".to_string()]
+        );
+        assert_eq!(
+            std::fs::read(photos.join("book_5").join("a.jpg")).unwrap(),
+            b"from-a".as_slice()
+        );
+        // 新复制器使用切换后的代目录。
+        let mut copier_b = PhotoCopier::new(&root, 6).unwrap();
+        let out_b = copier_b
+            .rewrite_img_json(Some(r#"{"s":["book_1/a.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            parse_photo_refs(Some(&out_b)),
+            vec!["book_6/a.jpg".to_string()]
+        );
+        assert_eq!(
+            std::fs::read(gen_b_photos.join("book_6").join("a.jpg")).unwrap(),
+            b"from-b".as_slice()
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 }

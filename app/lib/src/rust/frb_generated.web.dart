@@ -382,6 +382,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TemplateDto> dco_decode_list_template_dto(dynamic raw);
 
   @protected
+  List<TransferComboGroupDto> dco_decode_list_transfer_combo_group_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<XxjzBookDto> dco_decode_list_xxjz_book_dto(dynamic raw);
 
   @protected
@@ -487,6 +492,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TemplateSaveInput dco_decode_template_save_input(dynamic raw);
+
+  @protected
+  TransferComboExpansionDto dco_decode_transfer_combo_expansion_dto(
+    dynamic raw,
+  );
+
+  @protected
+  TransferComboGroupDto dco_decode_transfer_combo_group_dto(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -960,6 +973,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TemplateDto> sse_decode_list_template_dto(SseDeserializer deserializer);
 
   @protected
+  List<TransferComboGroupDto> sse_decode_list_transfer_combo_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<XxjzBookDto> sse_decode_list_xxjz_book_dto(SseDeserializer deserializer);
 
   @protected
@@ -1075,6 +1093,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TemplateSaveInput sse_decode_template_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferComboExpansionDto sse_decode_transfer_combo_expansion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferComboGroupDto sse_decode_transfer_combo_group_dto(
     SseDeserializer deserializer,
   );
 
@@ -1712,6 +1740,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_transfer_combo_group_dto(
+    List<TransferComboGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_xxjz_book_dto(
     List<XxjzBookDto> self,
     SseSerializer serializer,
@@ -1873,6 +1907,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_template_save_input(
     TemplateSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_combo_expansion_dto(
+    TransferComboExpansionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_combo_group_dto(
+    TransferComboGroupDto self,
     SseSerializer serializer,
   );
 

@@ -132,4 +132,38 @@ mod tests {
 
         std::fs::remove_dir_all(&root).ok();
     }
+
+    #[test]
+    fn exports_photos_copied_for_target_book_via_photo_copier() {
+        let root = std::env::temp_dir().join(format!(
+            "rstar-photo-export-transfer-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let photos = root.join("gen-test").join("photos");
+        std::fs::create_dir_all(photos.join("book_1")).unwrap();
+        std::fs::write(root.join("CURRENT"), "gen-test").unwrap();
+        std::fs::write(photos.join("book_1").join("a.jpg"), b"target-photo").unwrap();
+        let mut copier = crate::photo_sync::PhotoCopier::new(&root, 7).unwrap();
+        let rewritten = copier
+            .rewrite_img_json(Some(r#"{"s":["book_1/a.jpg"]}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(rewritten, r#"{"s":["book_7/a.jpg"]}"#);
+        let out = root.join("book7.zip");
+        let report = export_book_photos_zip(7, &photos.join("book_7"), &out).unwrap();
+        assert_eq!(report.files, 1);
+        let file = File::open(&out).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert!(zip.by_name("book_7/a.jpg").is_ok());
+        let mut manifest = String::new();
+        zip.by_name("manifest.csv")
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        assert!(manifest.contains("book_7/a.jpg"));
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
