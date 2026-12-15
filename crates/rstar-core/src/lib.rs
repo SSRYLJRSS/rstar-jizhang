@@ -6,6 +6,9 @@
 /// 用户可见文案集中表（中英双语，AGENTS.md『数据与账务』）。
 pub mod i18n;
 
+/// 多币种换算纯函数与汇率定点/解析工具（ADR-0076；core 不做 IO）。
+pub mod currency;
+
 /// 金额（分）。禁止 f64 存钱。
 pub type Money = i64;
 
