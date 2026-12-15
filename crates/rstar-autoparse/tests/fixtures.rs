@@ -144,6 +144,7 @@ fn fixtures_match_expectations() {
                 activity: &fx.activity,
                 texts: &fx.texts,
                 now_ms: 1_760_000_000_000,
+                utc_offset_ms: 0,
                 hour: 12,
                 extra_ali_activities: &[],
             }),

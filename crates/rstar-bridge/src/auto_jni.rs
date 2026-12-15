@@ -156,17 +156,25 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     };
     let ext = service_external_files_dir(&mut env, &thiz);
     let rules = load_rules(&dir, ext.as_deref());
+    // 详情页本地时间换算 UTC 需要当前时区偏移（不新增 JNI 签名，直接查 Java 默认时区）。
+    let utc_offset_ms = local_utc_offset_ms(&mut env, now);
     // 规则引擎解析（引擎内部对 own UI / 忽略页再兜一次）
     let input = rstar_autoparse::PageInput {
         package: &pkg,
         activity: &act,
         texts: &list,
         now_ms: now,
+        utc_offset_ms,
         hour,
         extra_ali_activities: &[],
     };
     let outcome = rstar_autoparse::parse_with_rules(input, &rules);
     let Some(draft) = outcome.draft else {
+        if rstar_autoparse::is_stale_detail(outcome.page, &list, now, utc_offset_ms) {
+            // 旧账单详情页不产草稿：只记诊断计数身份，不落页面原文。
+            let line = format!("stale_detail_dropped pkg={pkg} act={act}");
+            auto_write_diag(&mut env, &thiz, &line);
+        }
         // 未识别 / 忽略页 / 无草稿：仍可重试，交给调用方决定。
         return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
@@ -516,6 +524,30 @@ fn jstring_to_string(env: &mut JNIEnv<'_>, s: &JString<'_>) -> String {
     env.get_string(s)
         .map(|m| m.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// 当前时区相对 UTC 的偏移（毫秒）。查询失败兜底 0（仅影响详情页页面时间换算精度）。
+fn local_utc_offset_ms(env: &mut JNIEnv<'_>, now_ms: i64) -> i64 {
+    #[allow(unused_mut)]
+    let mut probe = || -> Option<i64> {
+        let tz = env
+            .call_static_method(
+                "java/util/TimeZone",
+                "getDefault",
+                "()Ljava/util/TimeZone;",
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let off = env
+            .call_method(&tz, "getOffset", "(J)I", &[JValue::Long(now_ms)])
+            .ok()?
+            .i()
+            .ok()?;
+        Some(i64::from(off))
+    };
+    probe().unwrap_or(0)
 }
 
 /// JNI 导出：悬浮窗数据（JSON；失败返回空串，Java 侧不弹面板）。

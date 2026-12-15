@@ -2,10 +2,10 @@
 //!
 //! 覆盖：拼多多 / 数字人民币 / 云闪付 / 美团系 / 京东系 / 抖音系 / 淘宝天猫。
 //! 页面识别 = f.java 静态方法 A~L/H/J/K/x/y/z；解析体 = f.N/O/P/Q/M-case3/M-default/S。
-//! 与 alipay/wechat 模块一致：时间字段（支付时间/交易时间等）不解析，
-//! 草稿 occurred_at 由调用方传入的当前时间兜底。
+//! 与 alipay/wechat 模块一致：各解析体不解析时间字段；详情页「支付时间/交易时间/创建时间」
+//! 由 lib.rs 统一解析为草稿 occurred_at，无页面时间时退回调用方传入的当前时间。
 //! 淘宝在原版是跨事件两阶段状态机（K 页预存文本/金额 → J 页解析预存文本），
-//! 本引擎为无状态纯函数，改为「确认页标志与终态标志同屏即解析」（见 parse_taobao 注释）。
+//! 本引擎为无状态纯函数，改为「仅强终态（支付成功/付款成功）当屏即解析」（见 parse_taobao 注释）。
 //! jadx 反编译不完整、经 smali（apk/patch-src/smali/a4/f.smali，只读）核对的段落：
 //! f.i 抖音噪声覆写、f.P 美团尾部/方式分支、f.Q 数币详情分支序、f.O 京东支付金额门控、
 //! f.M 云闪付详情分支序与混排节点拆分（详见各函数注释）。
@@ -357,28 +357,10 @@ fn is_taobao_pay_strong(texts: &[String]) -> bool {
         && has_any(texts, &["付款成功", "正在付款..."])
 }
 
-/// f.K：淘宝确认交易/付款页（「合计:」/「需付款」预存金额在此页出现）。
-pub fn is_taobao_confirm(texts: &[String]) -> bool {
-    if texts.len() < 3 {
-        return false;
-    }
-    let amount_first = texts[0].contains('.') || texts[0] == "¥";
-    let has_account = (has_all(texts, &["账号"]) && has_any(texts, &["交易方式", "付款方式"]))
-        || (amount_first && (has_all(texts, &["支付宝账号"]) || has_all(texts, &["云闪付"])));
-    has_account && has_any(texts, &["确认交易", "确认付款"])
-}
-
-/// f.J 弱终态：校验中/人脸/密码框/加载中（原版用于触发对预存确认页的解析）。
-fn is_taobao_pay_end_weak(texts: &[String]) -> bool {
-    has_contains(texts, "正在校验")
-        || has_all(texts, &["人脸检测中"])
-        || has_all(texts, &["请输入支付密码"])
-        || (has_all(texts, &["正在加载中", "请稍后..."]) && texts.len() <= 8)
-}
-
-/// 淘宝/天猫页面命中（f.J + f.K 的无状态合并，见模块注释）。
+/// 淘宝/天猫页面命中：只认强终态（支付成功/付款成功），确认页/密码框/校验中
+/// 等未完成页不产出草稿。
 pub fn is_taobao_pay(texts: &[String]) -> bool {
-    is_taobao_pay_strong(texts) || (is_taobao_confirm(texts) && is_taobao_pay_end_weak(texts))
+    is_taobao_pay_strong(texts)
 }
 
 /// f.T：「合计:」/「需付款」节点的下一节点预存金额（无状态版：返回候选金额文本）。
@@ -622,7 +604,7 @@ pub fn parse_pdd(texts: &[String]) -> Option<OtherParsed> {
                 None => next,
             });
         } else if node == "支付时间" {
-            // 时间字段（原 e.f(next)）：引擎不解析
+            // 时间字段（原 e.f(next)）：解析体不解析
         } else if node == "支付方式" && has_next {
             let (acc, multi) = pdd_split_pay(texts, i);
             if !multi {
@@ -784,7 +766,7 @@ pub fn parse_dcep(texts: &[String], typ: u8) -> Option<OtherParsed> {
                 }
             }
         } else if node.starts_with("交易时间") {
-            // 时间字段：整节点「交易时间」时值在下一节点，否则内联（引擎均不解析）
+            // 时间字段：整节点「交易时间」时值在下一节点，否则内联（解析体均不解析）
         } else if node.starts_with("付款钱包") {
             if node == "付款钱包" && has_next {
                 p.account = Some(dcep_clean_wallet(&texts[i + 1]));
@@ -1081,7 +1063,7 @@ pub fn parse_unionpay_detail(texts: &[String]) -> Option<OtherParsed> {
                 p.account = Some(String::new());
             }
         } else if node == "创建时间" && has_next {
-            i += 1; // 时间值节点跳过（引擎不解析时间）
+            i += 1; // 时间值节点跳过（解析体不解析时间）
         } else if node == "时间" || (node.chars().count() == 4 && node.ends_with("时间")) {
             // 时间节点：值在下一节点（原「|」截断后按「yyyy年MM月dd日 HH:mm:ss」解析）
             if has_next {
@@ -1224,7 +1206,7 @@ fn unionpay_split_node(node: &str, p: &mut OtherParsed, found: &mut bool) {
             || part.contains("交易时间"))
             && idx + 1 < parts.len()
         {
-            skip_next = true; // 时间值在下一片段，引擎不解析
+            skip_next = true; // 时间值在下一片段，解析体不解析
         } else if part.contains("付款卡号") {
             p.account = Some(part.replace("付款卡号", ""));
         } else if part.contains("支付方式") {
@@ -1537,6 +1519,18 @@ pub fn parse_jd_pay(texts: &[String]) -> Option<OtherParsed> {
     let mut p = OtherParsed::new(BillKind::Expense);
     let mut found = false;
     let view_order_ix = texts.iter().position(|t| t == "查看订单");
+    // 标签金额优先：实付/支付金额/付款金额 不被前面的运费/优惠/商品金额带偏。
+    let limit = view_order_ix.map(|ix| ix + 1).unwrap_or(texts.len());
+    if let Some((_, n)) =
+        super::common::labeled_amount(&texts[..limit], &["实付", "实付款", "支付金额", "付款金额"])
+    {
+        if let Some(c) = to_cents(&n) {
+            if c > 0 {
+                p.amount_cents = Some(c);
+                found = true;
+            }
+        }
+    }
     for (i, raw) in texts.iter().enumerate() {
         let has_amount_mark = raw.ends_with("元") || raw.contains('￥') || raw.contains('¥');
         if !found && has_amount_mark {
@@ -1551,7 +1545,10 @@ pub fn parse_jd_pay(texts: &[String]) -> Option<OtherParsed> {
                 } else if raw.contains("云闪付") {
                     p.account = Some("云闪付".into());
                 }
-                if raw.contains("，共优惠¥") {
+                let noisy = ["红包", "运费", "券", "商品金额", "总计"]
+                    .iter()
+                    .any(|k| raw.contains(k));
+                if !noisy && raw.contains("，共优惠¥") {
                     if let Some(ix) = raw.find("，共优惠¥") {
                         if let Some(n) = extract_number(&raw[ix..]) {
                             if let Some(c) = to_cents(&n) {
@@ -1587,10 +1584,19 @@ pub fn parse_jd_pay(texts: &[String]) -> Option<OtherParsed> {
                             found = true;
                         }
                     }
-                } else if !raw.contains("优惠")
-                    && !raw.contains("立减")
-                    && !raw.contains("减免")
-                    && !raw.contains("抵扣")
+                } else if ![
+                    "优惠",
+                    "立减",
+                    "减免",
+                    "抵扣",
+                    "红包",
+                    "运费",
+                    "券",
+                    "商品金额",
+                    "总计",
+                ]
+                .iter()
+                .any(|k| raw.contains(k))
                 {
                     // 成功页也可能只给「¥23.45」/「实付 23.45 元」，不再强依赖
                     // 「，共优惠¥」这一种排版（2026-12-09 真机缺口）。
@@ -1724,7 +1730,7 @@ pub fn parse_jd_detail(texts: &[String]) -> Option<OtherParsed> {
                 }
             }
         } else if node == "创建时间" || node == "交易时间：" {
-            // 时间在下一/下下节点（引擎不解析）
+            // 时间在下一/下下节点（解析体不解析）
         } else if (node == "支付方式"
             || node == "付款方式"
             || node == "退款至"
@@ -1905,7 +1911,7 @@ pub fn parse_douyin_pay(texts: &[String]) -> Option<OtherParsed> {
         } else if node == "收款方" && has_next && t[i + 1] != "收款方" {
             p.remark = Some(t[i + 1].clone());
         } else if node == "支付时间" {
-            // 时间字段（原 e.f(next, "yyyy-MM-dd hh:mm")）：引擎不解析
+            // 时间字段（原 e.f(next, "yyyy-MM-dd hh:mm")）：解析体不解析
         }
     }
     if !found {
@@ -2001,7 +2007,7 @@ fn douyin_yuefu_body(split: &[String]) -> Option<OtherParsed> {
             p.remark = Some(split[i + 1].clone());
         } else if node == "退款时间" && i + 2 < split.len() {
             p.shop = Some("退款".into());
-            i += 1; // 时间值节点跳过（引擎不解析时间）
+            i += 1; // 时间值节点跳过（解析体不解析时间）
         }
         i += 1;
     }
@@ -2131,7 +2137,7 @@ fn douyin_general_body(split: &[String]) -> Option<OtherParsed> {
                 }
             }
         } else if (node == "提现申请" || node == "申请手机充值") && i + 2 < split.len() {
-            i += 2; // 时间字段（引擎不解析）
+            i += 2; // 时间字段（解析体不解析）
             continue;
         } else if node.starts_with("充值方式") {
             // 合并节点「充值方式xxx」：有 ¥ 取「充值方式」与 ¥ 之间，否则去前缀
@@ -2186,20 +2192,26 @@ fn douyin_general_body(split: &[String]) -> Option<OtherParsed> {
 
 /// 淘宝解析体（f.S）。原版两阶段状态机：K 页（确认交易）预存文本与「合计:/需付款」
 /// 金额（f.T 写静态字段 d），J 页（付款成功/密码框等）触发对预存文本的 S 解析。
-/// 本引擎无状态：确认页与密码框/校验中通常同屏（无障碍一次采集），故当次文本同时
-/// 满足 K 与 J 弱终态、或命中 J 强终态时直接解析当次文本；预存金额内联读取。
+/// 本引擎无状态：只在命中强终态（支付成功/付款成功）时解析当次文本，确认页与
+/// 密码框/校验中等未完成页不产出草稿；预存金额内联读取。
 fn parse_taobao_body(pkg: &str, texts: &[String]) -> Option<OtherParsed> {
     let mut p = OtherParsed::new(BillKind::Expense);
     let mut found = false;
     for i in 0..texts.len() {
         let node = texts[i].clone();
-        if !found && node.contains('.') && dot_tail_len(&node) == 3 {
-            let s: String = node.replace(['￥', '¥', ','], "");
-            if let Some(c) = to_cents(&s) {
+        let stripped = node
+            .replace(['￥', '¥', ','], "")
+            .trim_end_matches('元')
+            .trim()
+            .to_string();
+        if !found && stripped.contains('.') && dot_tail_len(&stripped) == 3 {
+            if let Some(c) = to_cents(&stripped) {
                 p.amount_cents = Some(c);
                 found = true;
+                continue;
             }
-        } else if node == "支付宝账号" && i + 2 < texts.len() {
+        }
+        if node == "支付宝账号" && i + 2 < texts.len() {
             p.account = Some(texts[i + 2].clone());
         } else if node == "云闪付" {
             p.account = Some("云闪付".into());
@@ -2704,6 +2716,33 @@ mod tests {
     }
 
     #[test]
+    fn jd_pay_prefers_actual_paid_and_skips_discount_shipping() {
+        // 有实付标签时优先实付，不被运费/红包抵扣/商品金额带偏。
+        let t = v(&[
+            "支付成功",
+            "运费¥8.00",
+            "红包抵扣¥5.00",
+            "商品金额 30.00元",
+            "实付 23.45元",
+            "查看订单",
+        ]);
+        assert!(is_jd_pay("com.jingdong.app.mall", "other", &t));
+        assert_eq!(parse_jd_pay(&t).unwrap().amount_cents, Some(2345));
+
+        // 无标签时跳过含红包/运费/券/总计的候选节点。
+        let t2 = v(&[
+            "支付成功",
+            "运费¥8.00",
+            "红包抵扣¥5.00",
+            "券¥3.00",
+            "总计 30.00元",
+            "¥23.45",
+            "查看订单",
+        ]);
+        assert_eq!(parse_jd_pay(&t2).unwrap().amount_cents, Some(2345));
+    }
+
+    #[test]
     fn jd_negative_cases() {
         // 京东金融包不支持支付页规则
         assert!(!is_jd_pay(
@@ -2810,23 +2849,57 @@ mod tests {
 
     // —— 淘宝/天猫 ——
 
+    /// 确认页 + 密码框/校验中/人脸/加载中都是未完成页：不记账，避免取消支付也落草稿。
     #[test]
-    fn taobao_confirm_with_password_dialog() {
-        let t = v(&[
-            "23.45",
+    fn taobao_confirm_with_password_dialog_is_not_recorded() {
+        for extra in [
+            "请输入支付密码",
+            "正在校验",
+            "人脸检测中",
+            "正在加载中，请稍后...",
+        ] {
+            let t = v(&[
+                "23.45",
+                "账号",
+                "test@example.com",
+                "交易方式",
+                "账户余额",
+                "确认交易",
+                extra,
+            ]);
+            assert!(!is_taobao_pay(&t), "{extra} 不应命中");
+        }
+        // 确认页（付款前）本身也不记。
+        let confirm = v(&[
+            "合计:",
+            "88.00元",
             "账号",
-            "test@example.com",
+            "abc",
             "交易方式",
-            "账户余额",
-            "确认交易",
+            "花呗",
+            "确认付款",
             "请输入支付密码",
         ]);
+        assert!(!is_taobao_pay(&confirm));
+    }
+
+    #[test]
+    fn taobao_success_page_records_once() {
+        let t = v(&["支付成功", "88.00元", "查看订单", "返回首页"]);
         assert!(is_taobao_pay(&t));
-        assert!(is_taobao_confirm(&t));
         let p = parse_taobao_body("com.taobao.taobao", &t).unwrap();
-        assert_eq!(p.amount_cents, Some(2345));
-        assert_eq!(p.account.unwrap(), "支付宝"); // 账户余额 → 支付宝
-        assert_eq!(p.remark.unwrap(), "淘宝购物");
+        assert_eq!(p.amount_cents, Some(8800));
+        let out = crate::parse(crate::PageInput {
+            package: "com.taobao.taobao",
+            activity: "x",
+            texts: &t,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 0,
+            hour: 12,
+            extra_ali_activities: &[],
+        });
+        assert_eq!(out.page, PageKind::PaySuccess);
+        assert_eq!(out.draft.unwrap().amount, 8800);
     }
 
     #[test]
@@ -2838,8 +2911,8 @@ mod tests {
             "abc",
             "交易方式",
             "花呗",
-            "确认付款",
-            "请输入支付密码",
+            "支付成功",
+            "查看订单",
         ]);
         assert!(is_taobao_pay(&t));
         let p = parse_taobao_body("com.taobao.taobao", &t).unwrap();

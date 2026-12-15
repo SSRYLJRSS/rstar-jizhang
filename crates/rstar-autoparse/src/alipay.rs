@@ -181,6 +181,12 @@ fn is_year_like(s: &str) -> bool {
 /// 3) 裸整数仅在有金额标签、带「元」、或支付成功页上下文时接受；
 ///    排除年份、单号/时间相邻节点。
 pub fn find_amount(texts: &[String]) -> Option<(usize, String)> {
+    // 0) 实付/支付金额/付款金额/订单金额 标签优先：有标签时不被前面的优惠/划线价带偏。
+    const PRIORITY_LABELS: &[&str] = &["实付", "付款金额", "支付金额", "订单金额", "实付金额"];
+    if let Some(hit) = super::common::labeled_amount(texts, PRIORITY_LABELS) {
+        return Some(hit);
+    }
+
     // 1) 货币符号
     let mut zero: Option<(usize, String)> = None;
     for (i, t) in texts.iter().enumerate() {
@@ -425,5 +431,21 @@ mod tests {
         let t = v(&["支付成功", "¥1,234.56", "交易方式", "余额", "完成"]);
         assert_eq!(find_amount(&t).unwrap().1, "1234.56");
         assert_eq!(find_account(&t).unwrap(), "余额");
+    }
+
+    #[test]
+    fn amount_prefers_labeled_actual_paid() {
+        let t = v(&[
+            "账单详情",
+            "评论",
+            "账单备注",
+            "原价 ¥30.00",
+            "优惠 ¥7.00",
+            "实付 23.00元",
+        ]);
+        assert_eq!(find_amount(&t), Some((5, "23.00".to_string())));
+
+        let split = v(&["账单详情", "实付", "23.45元", "¥99.99"]);
+        assert_eq!(find_amount(&split), Some((2, "23.45".to_string())));
     }
 }

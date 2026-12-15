@@ -2407,6 +2407,7 @@ mod tests {
             activity: "com.unionpay.activity.UPActivityMain",
             texts: &t,
             now_ms: 0,
+            utc_offset_ms: 0,
             hour: 12,
             extra_ali_activities: &[],
         });
@@ -2417,6 +2418,7 @@ mod tests {
             activity: "com.alipay.mobile.quinox.LauncherActivity",
             texts: &t,
             now_ms: 0,
+            utc_offset_ms: 0,
             hour: 12,
             extra_ali_activities: &[],
         });
@@ -4718,6 +4720,7 @@ mod tests {
                 activity: RP_DETAIL,
                 texts: &texts,
                 now_ms: now + i as i64 * 1_000,
+                utc_offset_ms: 0,
                 hour: 18,
                 extra_ali_activities: &[],
             });
@@ -4816,6 +4819,7 @@ mod tests {
             activity: RP_DETAIL,
             texts: &texts,
             now_ms: now,
+            utc_offset_ms: 0,
             hour: 18,
             extra_ali_activities: &[],
         });
@@ -4928,6 +4932,7 @@ mod tests {
                 activity,
                 texts: &texts,
                 now_ms: now + i as i64 * 1_000,
+                utc_offset_ms: 0,
                 hour: 18,
                 extra_ali_activities: &[],
             });

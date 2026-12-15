@@ -90,29 +90,46 @@ pub fn is_refund_marker(texts: &[String]) -> bool {
         .any(|t| REFUND_WORDS.iter().any(|k| t.contains(k)))
 }
 
-/// 对方名称标签节点（`收款方` 含“收款”，不能拿来判收入方向）。
+/// 账单字段名（不是方向证据）：含「收款/付款/交易/商品」等方向词，但只是字段标签。
+const PARTY_LABELS: &[&str] = &[
+    "收款方",
+    "付款方",
+    "收款人",
+    "付款人",
+    "商户全称",
+    "商户名称",
+    "对方账号",
+    "对方",
+    "转账方",
+    "收款账户",
+    "付款账户",
+    "收款方式",
+    "付款方式",
+    "支付方式",
+    "交易说明",
+    "商品",
+    "商品名称",
+];
+
+/// 对方名称/字段标签节点（`收款方` 含“收款”，不能拿来判收入方向）。
 ///
 /// 兼容分离节点（`"收款方"`）与合并节点（`"收款方：汉堡王"` / `"收款方 汉堡王"`）。
 pub fn is_party_label(text: &str) -> bool {
-    const LABELS: &[&str] = &[
-        "收款方",
-        "付款方",
-        "收款人",
-        "付款人",
-        "商户全称",
-        "商户名称",
-        "对方账号",
-        "对方",
-        "转账方",
-        "收款账户",
-        "付款账户",
-    ];
     let t = text.trim();
-    LABELS.iter().any(|l| {
+    PARTY_LABELS.iter().any(|l| {
         t == *l
             || t.strip_prefix(l)
                 .is_some_and(|rest| rest.starts_with([':', '：', ' ', '\u{3000}', '\n']))
     })
+}
+
+/// 节点是否是纯标签（无值），用于跳过其后一个值节点。
+pub fn is_party_label_exact(text: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_end_matches([':', '：', ' ', '\u{3000}', '\n', '\t'])
+        .trim();
+    PARTY_LABELS.contains(&t)
 }
 
 /// 金额文本有效性（原 e.t）：`^-?([1-9]\d*\.\d*|0\.\d*[1-9]\d*|0?\.0+|0)$` 或 `^(-?[1-9]\d*)|0$` + 上限。
@@ -337,12 +354,21 @@ fn find_order_id_with(texts: &[String], keys: &[&str]) -> Option<String> {
 
 /// 取标签后**第一段连续数字**（≥6 位），而不是把整段里的数字全拼起来：
 /// 「订单号 123456789 共 2 件」若拼接会得到 `1234567892`，跨通道对不上同一订单。
+///
+/// 标签后的 ASCII/全角冒号与空白是分隔符（`交易单号:4200001234567890`）；只有
+/// 剩余串带日期/时间分隔符（`-`/`/`/`:`）时才按日期形态拒绝。
 fn digits_id(s: &str) -> Option<String> {
-    if s.contains('-') || s.contains('/') || s.contains(':') {
+    let rest = s.trim_start_matches([':', '：', ' ', '\u{3000}', '\t', '\n']);
+    if rest.is_empty()
+        || rest.contains('-')
+        || rest.contains('/')
+        || rest.contains(':')
+        || rest.contains('：')
+    {
         return None;
     }
     let mut run = String::new();
-    for c in s.chars() {
+    for c in rest.chars() {
         if c.is_ascii_digit() {
             run.push(c);
             continue;
@@ -433,6 +459,190 @@ pub fn has_contains(texts: &[String], key: &str) -> bool {
 /// 查找等于 key 的第一个下标（原 k0.a.x）。
 pub fn index_of(texts: &[String], key: &str) -> Option<usize> {
     texts.iter().position(|t| t == key)
+}
+
+/// 金额候选上下文中的营销/参考价词：命中时不把该数字当实付金额。
+pub const AMOUNT_SKIP_WORDS: &[&str] = &[
+    "优惠", "立减", "满减", "抵扣", "券", "红包", "积分", "额度", "原价",
+];
+
+/// 按标签优先级取金额（实付/付款金额/支付金额/订单金额等）。
+///
+/// 兼容标签与金额同节点（`"实付 23.45元"` / `"实付¥23.45"` / `"实付款：23.45"`）
+/// 与分离节点（`"实付"`, `"23.45元"`）。只接受合法金额文本，店铺名里的数字不会被取到。
+pub fn labeled_amount(texts: &[String], labels: &[&str]) -> Option<(usize, String)> {
+    for label in labels {
+        for (i, raw) in texts.iter().enumerate() {
+            let t = raw.trim();
+            if let Some(pos) = t.find(label) {
+                let rest = &t[pos + label.len()..];
+                if let Some(n) = leading_amount_in(rest) {
+                    return Some((i, n));
+                }
+            }
+        }
+    }
+    for label in labels {
+        for (i, raw) in texts.iter().enumerate() {
+            let t = raw
+                .trim()
+                .trim_end_matches([':', '：', ' ', '\u{3000}'])
+                .trim();
+            if t == *label {
+                if let Some(next) = texts.get(i + 1) {
+                    if let Some(n) = leading_amount_in(next.trim()) {
+                        return Some((i + 1, n));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 从标签后的剩余文本里取紧邻的金额（忽略冒号/空白/货币符号）。
+fn leading_amount_in(rest: &str) -> Option<String> {
+    let s = rest.trim_start_matches([':', '：', ' ', '\u{3000}', '\t', '¥', '￥']);
+    let body: String = s
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
+        .filter(|c| *c != ',')
+        .collect();
+    if body.is_empty() {
+        return None;
+    }
+    is_amount_text(&body).then_some(body)
+}
+
+/// 详情页交易时间标签。
+const DETAIL_TIME_LABELS: &[&str] = &["支付时间", "交易时间", "创建时间"];
+
+/// 解析账单详情页的页面交易时间（UTC 毫秒）。
+///
+/// 支持标签与时间同节点（`"支付时间 2025-01-02 10:00:00"` / `"支付时间：..."`）
+/// 或分离节点；时间格式兼容 `YYYY-MM-DD HH:MM[:SS]`、`YYYY/MM/DD` 与
+/// `YYYY年M月D日 HH:MM[:SS]`。页面时间是本地墙钟，按 `utc_offset_ms` 换算成 UTC。
+pub fn page_time_ms(texts: &[String], utc_offset_ms: i64) -> Option<i64> {
+    for (i, raw) in texts.iter().enumerate() {
+        let t = raw.trim();
+        for label in DETAIL_TIME_LABELS {
+            if let Some(after) = t.strip_prefix(label) {
+                let starts_value = after.is_empty()
+                    || after.starts_with([':', '：', ' ', '\u{3000}', '\t'])
+                    || after.starts_with(|c: char| c.is_ascii_digit());
+                if starts_value {
+                    let rest = after.trim_start_matches([':', '：', ' ', '\u{3000}', '\t']);
+                    if let Some(ms) = parse_local_datetime(rest, utc_offset_ms) {
+                        return Some(ms);
+                    }
+                }
+            }
+        }
+        let bare = t.trim_end_matches([':', '：', ' ', '\u{3000}', '\t']);
+        if DETAIL_TIME_LABELS.contains(&bare) {
+            for next in texts.iter().skip(i + 1) {
+                let n = next.trim();
+                if n.is_empty() {
+                    continue;
+                }
+                if let Some(ms) = parse_local_datetime(n, utc_offset_ms) {
+                    return Some(ms);
+                }
+                break;
+            }
+        }
+    }
+    None
+}
+
+fn parse_local_datetime(s: &str, utc_offset_ms: i64) -> Option<i64> {
+    let chars: Vec<char> = s.trim().chars().collect();
+    let mut i = 0usize;
+    let year = i64::from(read_uint(&chars, &mut i, 4, 4)?);
+    if !(1900..=2100).contains(&year) {
+        return None;
+    }
+    let sep = *chars.get(i)?;
+    i += 1;
+    let (month, day) = if sep == '年' {
+        let m = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&'月') {
+            return None;
+        }
+        i += 1;
+        let d = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&'日') {
+            return None;
+        }
+        i += 1;
+        (m, d)
+    } else if sep == '-' || sep == '/' {
+        let m = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&sep) {
+            return None;
+        }
+        i += 1;
+        let d = read_uint(&chars, &mut i, 1, 2)?;
+        (m, d)
+    } else {
+        return None;
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    while matches!(
+        chars.get(i),
+        Some(' ') | Some('\u{3000}') | Some('\t') | Some('T')
+    ) {
+        i += 1;
+    }
+    let (mut hour, mut minute, mut second) = (0i64, 0i64, 0i64);
+    if i < chars.len() {
+        hour = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        if chars.get(i) != Some(&':') {
+            return None;
+        }
+        i += 1;
+        minute = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        if chars.get(i) == Some(&':') {
+            i += 1;
+            second = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        }
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let local_ms = days * 86_400_000 + (hour * 3600 + minute * 60 + second) * 1000;
+    Some(local_ms - utc_offset_ms)
+}
+
+fn read_uint(chars: &[char], i: &mut usize, min: usize, max: usize) -> Option<u32> {
+    let start = *i;
+    while *i < chars.len() && chars[*i].is_ascii_digit() && *i - start < max {
+        *i += 1;
+    }
+    if *i - start < min {
+        return None;
+    }
+    let mut v = 0u32;
+    for c in &chars[start..*i] {
+        v = v
+            .checked_mul(10)?
+            .checked_add((*c as u32).checked_sub(u32::from('0'))?)?;
+    }
+    Some(v)
+}
+
+/// 公历日期 → 1970-01-01 起的天数（Howard Hinnant civil-from-days 逆算法）。
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let m_i = i64::from(m);
+    let y = y - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m_i > 2 { m_i - 3 } else { m_i + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// 页面类型展示名（测试与日志用）。
@@ -575,5 +785,65 @@ mod tests {
         );
         // 日期形态不当单号
         assert_eq!(find_strong_order_id(&t(&["订单号 2026-12-09"])), None);
+    }
+
+    #[test]
+    fn order_id_allows_label_colon_and_rejects_date() {
+        let t = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            find_order_id(&t(&["交易单号:4200001234567890"])).as_deref(),
+            Some("4200001234567890")
+        );
+        assert_eq!(
+            find_order_id(&t(&["订单编号：12345678"])).as_deref(),
+            Some("12345678")
+        );
+        assert_eq!(
+            find_order_id(&t(&["交易单号：4200001234567890"])).as_deref(),
+            Some("4200001234567890")
+        );
+        assert_eq!(find_order_id(&t(&["订单号 2026-12-09"])), None);
+        assert_eq!(
+            find_order_id(&t(&["交易时间", "2026-12-07 12:30:00"])),
+            None
+        );
+    }
+
+    #[test]
+    fn party_labels_cover_non_direction_fields() {
+        for label in [
+            "收款方式",
+            "付款方式",
+            "支付方式",
+            "交易说明",
+            "商户名称",
+            "商户全称",
+        ] {
+            assert!(is_party_label(label), "{label}");
+            assert!(is_party_label(&format!("{label}：测试")), "{label}");
+            assert!(is_party_label_exact(label), "{label}");
+        }
+        assert!(!is_party_label("汉堡王"));
+    }
+
+    #[test]
+    fn page_time_parses_supported_formats() {
+        // 2025-01-02 10:00:00 UTC+8 == 1_735_783_200_000 ms
+        let expected = 1_735_783_200_000;
+        let offset = 8 * 3_600_000;
+        for texts in [
+            vec!["支付时间", "2025-01-02 10:00:00"],
+            vec!["支付时间：2025-01-02 10:00:00"],
+            vec!["支付时间 2025-01-02 10:00:00"],
+            vec!["交易时间", "2025/01/02 10:00"],
+            vec!["创建时间", "2025年1月2日 10:00:00"],
+        ] {
+            let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
+            assert_eq!(page_time_ms(&texts, offset), Some(expected), "{texts:?}");
+        }
+        assert_eq!(
+            page_time_ms(&["支付时间".into(), "无时间".into()], offset),
+            None
+        );
     }
 }

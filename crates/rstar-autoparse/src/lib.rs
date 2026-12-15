@@ -49,10 +49,33 @@ pub struct PageInput<'a> {
     pub texts: &'a [String],
     /// 当前时间（毫秒），草稿 occurred_at 兜底
     pub now_ms: TimestampMs,
+    /// 当前本地时区相对 UTC 的偏移（毫秒），用于把详情页本地时间换算成 UTC
+    pub utc_offset_ms: i64,
     /// 当前本地小时（0-23），用于餐饮时段分类
     pub hour: u32,
     /// 支付宝扩展 activity 名单（用户配置，AutoParserConfig.ali）
     pub extra_ali_activities: &'a [String],
+}
+
+/// 详情页交易时间超过该时长（相对当前时间）视为旧账单，不产出草稿。
+pub const DETAIL_STALE_MS: i64 = 30 * 60 * 1000;
+
+/// 详情页带可解析时间且距今超过 [`DETAIL_STALE_MS`]。
+///
+/// 仅对详情页生效：无时间字段的旧详情页保持原有规则，不扩大误杀。
+pub fn is_stale_detail(
+    page: PageKind,
+    texts: &[String],
+    now_ms: TimestampMs,
+    utc_offset_ms: i64,
+) -> bool {
+    let detail_like = page == PageKind::BillDetail || common::has_contains(texts, "收款详情");
+    if !detail_like {
+        return false;
+    }
+    common::page_time_ms(texts, utc_offset_ms)
+        .map(|t| now_ms - t > DETAIL_STALE_MS)
+        .unwrap_or(false)
 }
 
 /// 规则增量覆盖层（ADR-0058）：纯数据、零 IO。
@@ -148,6 +171,7 @@ pub fn parse_with_rules(input: PageInput<'_>, rules: &Ruleset) -> ParseOutcome {
         activity: input.activity,
         texts: input.texts,
         now_ms: input.now_ms,
+        utc_offset_ms: input.utc_offset_ms,
         hour: input.hour,
         extra_ali_activities: &extra,
     };
@@ -266,6 +290,24 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
             merchant: None,
         };
     };
+    let detail_like = page == PageKind::BillDetail;
+    let page_time = if detail_like {
+        common::page_time_ms(input.texts, input.utc_offset_ms)
+    } else {
+        None
+    };
+    if let Some(t) = page_time {
+        if input.now_ms - t > DETAIL_STALE_MS {
+            return ParseOutcome {
+                page,
+                draft: None,
+                account_name: None,
+                target_account_name: None,
+                category_name: None,
+                merchant: None,
+            };
+        }
+    }
     let note_text = parsed
         .remark
         .clone()
@@ -282,7 +324,7 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
             category_id: None,       // 由存储层按 category_name 解析
             account_id: None,        // 由存储层按 account_name 解析
             target_account_id: None, // 由存储层按 target_account_name 解析
-            occurred_at: input.now_ms,
+            occurred_at: page_time.unwrap_or(input.now_ms),
             note: note_text.clone(),
             source: format!(
                 "auto:{}:{}",
@@ -332,10 +374,24 @@ fn detail_kind(texts: &[String]) -> BillKind {
     ];
     // 「收款方/付款方/收款人…」是字段名，不是方向证据：支付宝支出详情普遍带
     // 「收款方 汉堡王」，不过滤会把支出记成收入（2026-12-09 审查 S0）。
-    let evidence: Vec<&String> = texts
-        .iter()
-        .filter(|t| !common::is_party_label(t))
-        .collect();
+    // 商户名本身也可能含「收款/入账」（如「某某收款店」），标签后的值节点同样跳过。
+    let party_value = labeled_party(texts);
+    let mut skip_next = false;
+    let mut evidence: Vec<&String> = Vec::new();
+    for t in texts {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if common::is_party_label(t) {
+            skip_next = common::is_party_label_exact(t);
+            continue;
+        }
+        if party_value.as_deref() == Some(t.trim()) {
+            continue;
+        }
+        evidence.push(t);
+    }
     if evidence
         .iter()
         .any(|t| TRANSFER.iter().any(|k| t.contains(k)))
@@ -356,6 +412,24 @@ fn build_outcome(
     page: PageKind,
     account_name: Option<String>,
 ) -> ParseOutcome {
+    let detail_like = page == PageKind::BillDetail || common::has_contains(input.texts, "收款详情");
+    let page_time = if detail_like {
+        common::page_time_ms(input.texts, input.utc_offset_ms)
+    } else {
+        None
+    };
+    if let Some(t) = page_time {
+        if input.now_ms - t > DETAIL_STALE_MS {
+            return ParseOutcome {
+                page,
+                draft: None,
+                account_name,
+                target_account_name: None,
+                category_name: None,
+                merchant: None,
+            };
+        }
+    }
     let Some((_, amount_text)) = alipay::find_amount(input.texts) else {
         return ParseOutcome {
             page,
@@ -433,7 +507,7 @@ fn build_outcome(
         category_id: None, // 由存储层按 category_name 解析
         account_id: None,  // 由存储层按 account_name 解析
         target_account_id: None,
-        occurred_at: input.now_ms,
+        occurred_at: page_time.unwrap_or(input.now_ms),
         note,
         source: format!(
             "auto:{}:{}",
@@ -494,18 +568,9 @@ pub fn parse_notification(
     } else {
         return unknown();
     };
-    let Some((_, amount_text)) = alipay::find_amount(texts).or_else(|| {
-        texts
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| amount_substring(t).map(|a| (i, a)))
-    }) else {
+    let Some(amount) = notification_amount(texts) else {
         return unknown();
     };
-    let Some(amount) = common::parse_amount(&amount_text) else {
-        return unknown();
-    };
-    let amount = amount.abs();
     if amount == 0 {
         return unknown();
     }
@@ -552,7 +617,8 @@ const NOTIF_EXPENSE: &[&str] = &[
     // 支付宝「交易提醒」模板（碰一碰/免密支付）：你有一笔 0.01 元的支出。
     "支出",
 ];
-const NOTIF_INCOME: &[&str] = &["收款到账", "收款成功", "入账", "到账", "收入"];
+/// 通知收入方向词：不凭裸「收入/到账」（额度/收益/充值到账会误命中）。
+const NOTIF_INCOME: &[&str] = &["收款到账", "收款成功", "入账", "的收入"];
 
 /// 状态类否定词：命中即不是一笔成功交易（退款/未完成/关闭/账户外流）。
 const NOTIF_DENY_STATUS: &[&str] = &[
@@ -578,6 +644,14 @@ const NOTIF_DENY_STATUS: &[&str] = &[
     "提现",
     "转出",
     "取出",
+    // 非消费通知：充值/转入/额度/提额/报告/收益/先用后付扣款都不是一笔新的消费或收款。
+    "充值",
+    "转入",
+    "提额",
+    "额度",
+    "报告",
+    "收益",
+    "先用后付",
 ];
 
 /// 营销类词：纯营销通知要丢；但支付成功通知常带「积分/优惠券」尾巴
@@ -607,11 +681,16 @@ fn notification_allowed(package: &str, title: &str, body: &str) -> bool {
             // 「交易提醒」是支付宝对碰一碰/免密支付的推送标题，正文是
             // 「你有一笔 X 元的支出/收入」；只认这个模板，避免把账单报告类推送
             // 也放进来（正文含「支出报告」但不会有「的支出」）。
-            title.contains("支付宝")
-                || title.contains("支付成功")
+            // 宽标题「支付宝」要求正文命中支付/收款方向词，不能只凭标题放行。
+            let body_has_direction = NOTIF_EXPENSE
+                .iter()
+                .chain(NOTIF_INCOME.iter())
+                .any(|k| body.contains(k));
+            title.contains("支付成功")
                 || title.contains("付款成功")
                 || (title.contains("交易提醒")
                     && (joined.contains("的支出") || joined.contains("的收入")))
+                || (title.contains("支付宝") && body_has_direction)
         }
         p if p == "com.jingdong.app.mall" || p == "com.jd.jrapp" || p == "com.jd.waimai" => {
             title.contains("京东")
@@ -659,39 +738,188 @@ fn notification_account(package: &str, body: &str) -> Option<String> {
     }
 }
 
-/// 从通知句子里抠出带小数点的金额（如“支付成功 ¥23.45”“到账 8.80元”）。
-fn amount_substring(s: &str) -> Option<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if !chars[i].is_ascii_digit() {
-            i += 1;
-            continue;
+/// 通知金额标签优先级：实付优先，避免把订单金额/优惠前金额记成实付。
+const NOTIF_AMOUNT_LABELS: &[&str] = &["实付", "付款金额", "支付金额", "订单金额", "实付金额"];
+
+/// 通知金额：优先标签金额 → 货币符号金额 → 带小数数字兜底（跳过营销/日期/版本形态）。
+fn notification_amount(texts: &[String]) -> Option<i64> {
+    if let Some((_, n)) = common::labeled_amount(texts, NOTIF_AMOUNT_LABELS) {
+        if let Some(v) = common::parse_amount(&n) {
+            let v = v.abs();
+            if v > 0 {
+                return Some(v);
+            }
         }
-        let start = i;
-        let mut j = i;
-        while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '.' || chars[j] == ',') {
-            j += 1;
+    }
+    for t in texts {
+        if let Some(v) = currency_amount(t) {
+            return Some(v);
         }
-        let cand: String = chars[start..j].iter().filter(|c| **c != ',').collect();
-        if cand.contains('.') && common::is_amount_text(&cand) {
-            return Some(cand);
+    }
+    amount_substring(texts)
+        .and_then(|s| common::parse_amount(&s))
+        .map(i64::abs)
+        .filter(|v| *v > 0)
+}
+
+/// 节点内货币符号后的金额（`支付成功 ￥23.45，付款方式：零钱`）；跳过带营销词的片段。
+fn currency_amount(s: &str) -> Option<i64> {
+    let mut search = 0usize;
+    while search < s.len() {
+        let Some(rel) = s[search..].find(['¥', '￥']) else {
+            break;
+        };
+        let idx = search + rel;
+        let ch_len = s[idx..].chars().next().map(char::len_utf8).unwrap_or(0);
+        let after = idx + ch_len;
+        if !has_amount_skip(segment_before(s, idx)) {
+            if let Some((buf, _start, end)) = number_at(s, after) {
+                if !has_amount_skip(segment_after(s, end)) {
+                    if let Some(v) = common::parse_amount(&buf) {
+                        let v = v.abs();
+                        if v > 0 {
+                            return Some(v);
+                        }
+                    }
+                }
+            }
         }
-        i = j.max(i + 1);
+        search = after;
     }
     None
 }
 
+/// 兜底：从文本里找带小数点的金额，跳过营销上下文与日期/版本形态。
+fn amount_substring(texts: &[String]) -> Option<String> {
+    for s in texts {
+        for (cand, start, end) in numeric_candidates(s) {
+            if !cand.contains('.') || !common::is_amount_text(&cand) {
+                continue;
+            }
+            if has_amount_skip(segment_before(s, start)) || has_amount_skip(segment_after(s, end)) {
+                continue;
+            }
+            let before = &s[..start];
+            let prev = before.chars().next_back();
+            if prev.is_some_and(|c| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            let after = &s[end..];
+            if after.starts_with(['年', '月', '日', '版', '%']) {
+                continue;
+            }
+            let before_seg = segment_before(s, start);
+            if ["日期", "时间", "版本"]
+                .iter()
+                .any(|w| before_seg.contains(w))
+            {
+                continue;
+            }
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn has_amount_skip(seg: &str) -> bool {
+    common::AMOUNT_SKIP_WORDS.iter().any(|w| seg.contains(w))
+}
+
+/// 当前数字所在分句（不跨过标点），用于判断营销/日期上下文。
+fn segment_before(s: &str, idx: usize) -> &str {
+    let before = &s[..idx];
+    let cut = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| matches!(c, '，' | ',' | '。' | ';' | '；' | '\n' | '|' | '、'))
+        .map(|(p, c)| p + c.len_utf8())
+        .unwrap_or(0);
+    &before[cut..]
+}
+
+fn segment_after(s: &str, idx: usize) -> &str {
+    let after = &s[idx..];
+    let end = after
+        .find(['，', ',', '。', ';', '；', '\n', '|', '、'])
+        .unwrap_or(after.len());
+    &after[..end]
+}
+
+/// 文本中的数字候选（保留字节范围，供上下文判断）。
+fn numeric_candidates(s: &str) -> Vec<(String, usize, usize)> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (off, c) = chars[i];
+        if !c.is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start_off = off;
+        let mut buf = String::new();
+        let mut j = i;
+        while j < chars.len()
+            && (chars[j].1.is_ascii_digit() || chars[j].1 == '.' || chars[j].1 == ',')
+        {
+            if chars[j].1 != ',' {
+                buf.push(chars[j].1);
+            }
+            j += 1;
+        }
+        let end_off = chars.get(j).map(|(o, _)| *o).unwrap_or(s.len());
+        out.push((buf, start_off, end_off));
+        i = j.max(i + 1);
+    }
+    out
+}
+
+/// 紧跟在 `pos` 之后的金额候选（允许空白/冒号/货币符号），必须是合法金额文本。
+fn number_at(s: &str, pos: usize) -> Option<(String, usize, usize)> {
+    let rest = &s[pos..];
+    let trimmed = rest.trim_start_matches([' ', '\u{3000}', '\t', ':', '：', '¥', '￥']);
+    let lead = rest.len() - trimmed.len();
+    let start = pos + lead;
+    let (buf, rel_start, rel_end) = numeric_candidates(&s[start..]).into_iter().next()?;
+    if rel_start != 0 {
+        return None;
+    }
+    if !common::is_amount_text(&buf) {
+        return None;
+    }
+    Some((buf, start + rel_start, start + rel_end))
+}
+
 /// 通知里的商户/收款方：`商户：xxx`、`收款方 xxx` 等，限 30 字。
 fn notification_merchant(texts: &[String]) -> Option<String> {
-    const KEYS: &[&str] = &["商户", "收款方", "付款给", "对方", "收款人"];
+    const KEYS: &[&str] = &[
+        "商户名称",
+        "商户全称",
+        "商户",
+        "收款方",
+        "付款给",
+        "对方",
+        "收款人",
+    ];
+    const SKIP_PREFIXES: &[&str] = &[
+        "优惠", "立减", "满减", "抵扣", "折扣", "活动", "红包", "券", "积分",
+    ];
     for t in texts {
         for k in KEYS {
             if let Some(pos) = t.find(k) {
-                let rest = t[pos + k.len()..].trim_start_matches([':', '：', ' ', '-']);
-                if !rest.is_empty() && rest.chars().count() <= 30 {
-                    return Some(rest.to_string());
+                let rest = t[pos + k.len()..].trim_start_matches([':', '：', ' ', '-', '\u{3000}']);
+                if rest.is_empty() || rest.chars().count() > 30 {
+                    continue;
                 }
+                if SKIP_PREFIXES.iter().any(|p| rest.starts_with(p)) {
+                    continue;
+                }
+                if rest.starts_with(['¥', '￥'])
+                    || common::is_amount_text(rest.trim_end_matches('元'))
+                {
+                    continue;
+                }
+                return Some(rest.to_string());
             }
         }
     }
@@ -822,6 +1050,7 @@ mod tests {
             activity: act,
             texts,
             now_ms: now,
+            utc_offset_ms: 0,
             hour,
             extra_ali_activities: &[],
         }
@@ -1592,7 +1821,8 @@ mod tests {
 
     #[test]
     fn taobao_end_to_end() {
-        let t = v(&[
+        // 确认页 + 密码框是未完成页，不产草稿。
+        let pending = v(&[
             "合计:",
             "88.00元",
             "账号",
@@ -1601,6 +1831,21 @@ mod tests {
             "花呗",
             "确认付款",
             "请输入支付密码",
+        ]);
+        let out = parse(input("com.taobao.taobao", "x", &pending, 0, 12));
+        assert_eq!(out.page, PageKind::Unknown);
+        assert!(out.draft.is_none());
+
+        // 成功终态页产出一笔。
+        let t = v(&[
+            "合计:",
+            "88.00元",
+            "账号",
+            "abc",
+            "交易方式",
+            "花呗",
+            "支付成功",
+            "查看订单",
         ]);
         let out = parse(input("com.taobao.taobao", "x", &t, 0, 12));
         assert_eq!(out.page, PageKind::PaySuccess);
@@ -1628,5 +1873,337 @@ mod tests {
         let out = parse(input("com.xunmeng.pinduoduo", "x", &t, 0, 12));
         assert_eq!(out.page, PageKind::BillDetail);
         assert!(out.draft.is_none());
+    }
+
+    // —— H3：通知误判与金额抽错（合成通知） ——
+
+    #[test]
+    fn notification_non_consumption_is_ignored() {
+        for (pkg, title, body) in [
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "您的额度已到账 3000.00元",
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "本周支出报告：共支出 100.00元",
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "余额宝转入到账 100.00元",
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "提额到账 5000.00元",
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "账单报告：11月共支出 88.00元",
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "收益报告：本月收益 12.34元",
+            ),
+            ("com.tencent.mm", "微信支付", "零钱充值到账 100.00元"),
+            ("com.tencent.mm", "微信支付", "零钱通收益到账 0.50元"),
+            (
+                "com.sankuai.meituan",
+                "美团",
+                "先用后付自动扣款成功，扣款 23.45元",
+            ),
+            ("com.jingdong.app.mall", "京东", "理财收益到账 12.34元"),
+            ("com.eg.android.AlipayGphone", "支付宝", "欢迎使用支付宝"),
+        ] {
+            let t = v(&[title, body]);
+            assert!(
+                parse_notification(pkg, &t, 1, 12).draft.is_none(),
+                "{pkg}/{body} 不应记账"
+            );
+        }
+    }
+
+    #[test]
+    fn notification_amount_prefers_labeled_amount_and_skips_discount() {
+        for (pkg, title, body, cents) in [
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "支付成功，优惠 5.00元，实付 23.45元",
+                2345,
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "支付成功，订单金额 30.00元，优惠 7.00元，实付 23.00元",
+                2300,
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "交易提醒",
+                "你有一笔0.01元的支出，点击领1元话费券。",
+                1,
+            ),
+            (
+                "com.tencent.mm",
+                "微信支付",
+                "支付成功 ￥23.45，付款方式：零钱",
+                2345,
+            ),
+            (
+                "com.eg.android.AlipayGphone",
+                "支付宝",
+                "支付成功，优惠 5.00元，共 23.45元",
+                2345,
+            ),
+        ] {
+            let t = v(&[title, body]);
+            let d = parse_notification(pkg, &t, 1, 12)
+                .draft
+                .unwrap_or_else(|| panic!("{body} 应记账"));
+            assert_eq!(d.kind, BillKind::Expense, "{body}");
+            assert_eq!(d.amount, cents, "{body}");
+        }
+        // 真实收款通知仍正常出账。
+        let t = v(&["支付宝", "收款到账 8.80元"]);
+        let d = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12)
+            .draft
+            .expect("收款应记账");
+        assert_eq!(d.kind, BillKind::Income);
+        assert_eq!(d.amount, 880);
+    }
+
+    #[test]
+    fn notification_merchant_skips_discount_text() {
+        let t = v(&["支付宝", "支付成功，商户优惠 5.00元，实付 23.45元"]);
+        let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+        assert!(out.draft.is_some());
+        assert!(
+            out.merchant.is_none(),
+            "商户优惠不是商户名：{:?}",
+            out.merchant
+        );
+
+        let t = v(&["支付宝", "支付成功，实付 23.45元", "商户：测试商户"]);
+        let out = parse_notification("com.eg.android.AlipayGphone", &t, 1, 12);
+        assert_eq!(out.merchant.as_deref(), Some("测试商户"));
+    }
+
+    // —— M3：微信过渡页 ——
+
+    #[test]
+    fn wechat_transition_pages_are_not_transfer_success() {
+        let cases = [
+            (
+                "com.tencent.mm.plugin.wallet.balance.ui.lqt.WalletLqtSaveFetchUI",
+                v(&["转入方式", "零钱", "¥1234.56"]),
+            ),
+            (
+                "com.tencent.mm.plugin.remittance.ui.RemittanceUI",
+                v(&["转账", "¥100.00", "确认"]),
+            ),
+            (
+                "com.tencent.mm.plugin.remittance.ui.RemittanceBusiUI",
+                v(&["转账", "¥100.00", "确认"]),
+            ),
+        ];
+        for (act, texts) in cases {
+            let out = parse(input(wechat::PKG_WECHAT, act, &texts, 0, 12));
+            assert_eq!(out.page, PageKind::Unknown, "act={act}");
+            assert!(out.draft.is_none(), "act={act}");
+        }
+    }
+
+    // —— M4：方向/金额 ——
+
+    #[test]
+    fn bill_detail_merchant_with_income_word_stays_expense() {
+        let t = v(&[
+            "账单详情",
+            "评论",
+            "账单备注",
+            "收款方",
+            "某某收款店",
+            "¥12.34",
+        ]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &t, 0, 12));
+        let d = out.draft.unwrap();
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 1234);
+    }
+
+    #[test]
+    fn bill_detail_field_labels_are_not_direction_evidence() {
+        for texts in [
+            v(&["账单详情", "评论", "账单备注", "收款方式", "零钱", "¥12.34"]),
+            v(&[
+                "账单详情",
+                "评论",
+                "账单备注",
+                "交易说明",
+                "收款到账测试",
+                "¥12.34",
+            ]),
+            v(&["账单详情", "评论", "账单备注", "支付方式", "零钱", "¥12.34"]),
+        ] {
+            let out = parse(input(alipay::PKG_ALIPAY, "x", &texts, 0, 12));
+            assert_eq!(
+                out.draft.unwrap().kind,
+                BillKind::Expense,
+                "texts={texts:?}"
+            );
+        }
+    }
+
+    // —— H1：详情页时间与新鲜度 ——
+
+    /// 2025-01-02 10:00:00（UTC+8）= 2025-01-02 02:00:00 UTC。
+    const TS_2025_01_02_10_LOCAL_PLUS8: i64 = 1_735_783_200_000;
+
+    fn input_offset<'a>(
+        pkg: &'a str,
+        act: &'a str,
+        texts: &'a [String],
+        now: i64,
+        offset: i64,
+    ) -> PageInput<'a> {
+        PageInput {
+            package: pkg,
+            activity: act,
+            texts,
+            now_ms: now,
+            utc_offset_ms: offset,
+            hour: 12,
+            extra_ali_activities: &[],
+        }
+    }
+
+    #[test]
+    fn stale_bill_detail_is_not_drafted() {
+        let t = v(&[
+            "账单详情",
+            "评论",
+            "账单备注",
+            "测试商户",
+            "-12.34",
+            "支付时间",
+            "2025-01-02 10:00:00",
+        ]);
+        let out = parse(input_offset(
+            alipay::PKG_ALIPAY,
+            "x",
+            &t,
+            1_760_000_000_000,
+            8 * 3_600_000,
+        ));
+        assert_eq!(out.page, PageKind::BillDetail);
+        assert!(out.draft.is_none(), "超过 30 分钟的旧详情不产草稿");
+
+        // 微信账单详情同样按页面交易时间拦截。
+        let wx = v(&[
+            "微信支付账单",
+            "当前状态",
+            "支付成功",
+            "-23.45",
+            "支付方式",
+            "零钱",
+            "交易单号",
+            "4200000000000001",
+            "本服务由财付通提供",
+            "交易时间",
+            "2025-01-02 10:00:00",
+        ]);
+        let out = parse(input_offset(
+            wechat::PKG_WECHAT,
+            "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI",
+            &wx,
+            1_760_000_000_000,
+            8 * 3_600_000,
+        ));
+        assert_eq!(out.page, PageKind::BillDetail);
+        assert!(out.draft.is_none());
+
+        // 京东详情（创建时间）同样拦截。
+        let jd = v(&[
+            "账单详情",
+            "测试商店",
+            "88.00",
+            "交易成功",
+            "创建时间",
+            "2025-01-02 10:00:00",
+            "订单编号：JD2",
+        ]);
+        let out = parse(input_offset(
+            "com.jingdong.app.mall",
+            "x",
+            &jd,
+            1_760_000_000_000,
+            8 * 3_600_000,
+        ));
+        assert_eq!(out.page, PageKind::BillDetail);
+        assert!(out.draft.is_none());
+
+        // 收款详情也是详情页。
+        let receive = v(&[
+            "收款详情",
+            "当前状态",
+            "已收钱",
+            "¥10.00",
+            "交易时间",
+            "2025-01-02 10:00:00",
+        ]);
+        let out = parse(input_offset(
+            wechat::PKG_WECHAT,
+            "x",
+            &receive,
+            1_760_000_000_000,
+            8 * 3_600_000,
+        ));
+        assert_eq!(out.page, PageKind::ReceiveSuccess);
+        assert!(out.draft.is_none());
+    }
+
+    #[test]
+    fn recent_bill_detail_uses_page_time() {
+        let t = v(&[
+            "账单详情",
+            "评论",
+            "账单备注",
+            "测试商户",
+            "-12.34",
+            "支付时间",
+            "2025-01-02 10:00:00",
+        ]);
+        let now = TS_2025_01_02_10_LOCAL_PLUS8 + 60_000;
+        let out = parse(input_offset(
+            alipay::PKG_ALIPAY,
+            "x",
+            &t,
+            now,
+            8 * 3_600_000,
+        ));
+        let d = out.draft.expect("近期详情应正常出账");
+        assert_eq!(d.kind, BillKind::Expense);
+        assert_eq!(d.amount, 1234);
+        assert_eq!(d.occurred_at, TS_2025_01_02_10_LOCAL_PLUS8);
+    }
+
+    #[test]
+    fn bill_detail_without_time_falls_back_to_now() {
+        let t = v(&["账单详情", "评论", "账单备注", "汉堡王", "¥23.45"]);
+        let now = 1_760_000_000_000;
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &t, now, 12));
+        assert_eq!(out.draft.unwrap().occurred_at, now);
+        assert!(!is_stale_detail(
+            PageKind::BillDetail,
+            &t,
+            now,
+            8 * 3_600_000
+        ));
     }
 }

@@ -193,6 +193,23 @@ pub fn is_lqt_save_progress(activity: &str) -> bool {
 pub fn is_lqt_save_input(activity: &str, texts: &[String]) -> bool {
     activity == "com.tencent.mm.plugin.wallet.balance.ui.lqt.WalletLqtSaveFetchUI"
         && has_all(texts, &["转入方式"])
+        && has_transfer_terminal(texts)
+}
+
+/// 转账/零钱通完成终态：过渡页（输入/确认页）没有这些词时不得记账。
+fn has_transfer_terminal(texts: &[String]) -> bool {
+    super::common::has_payment_success(texts)
+        || has_any(
+            texts,
+            &[
+                "转账成功",
+                "已存入",
+                "已到账",
+                "转入成功",
+                "转出成功",
+                "提现成功",
+            ],
+        )
 }
 
 /// 收款页（原 B()）：收款详情 且非群收款。
@@ -301,7 +318,12 @@ fn activity_kind(activity: &str, texts: &[String]) -> Option<PageKind> {
         return None;
     }
     if activity.contains("Remittance") {
-        return Some(PageKind::TransferSuccess);
+        // 转账详情页保持原判定；RemittanceUI/RemittanceBusiUI 是输入/确认页，
+        // 必须有完成终态文本才算转账成功。
+        if activity.contains("RemittanceDetailUI") {
+            return Some(PageKind::TransferSuccess);
+        }
+        return has_transfer_terminal(texts).then_some(PageKind::TransferSuccess);
     }
     // 红包页不在这里判定：`classify` 已先交给 `classify_red_packet`，任何
     // luckymoney activity 都只能走红包分支，绝不回落到通用收入。
@@ -735,5 +757,46 @@ mod tests {
     #[test]
     fn amount_from_alipay_module() {
         assert_eq!(find_amount(&v(&["¥88.10"])).unwrap().1, "88.10");
+    }
+
+    #[test]
+    fn transition_pages_require_success_terminal() {
+        let lqt_form = v(&["转入方式", "零钱", "¥1234.56"]);
+        assert!(!is_lqt_save_input(
+            "com.tencent.mm.plugin.wallet.balance.ui.lqt.WalletLqtSaveFetchUI",
+            &lqt_form
+        ));
+        let lqt_done = v(&["转入方式", "零钱", "转入成功"]);
+        assert!(is_lqt_save_input(
+            "com.tencent.mm.plugin.wallet.balance.ui.lqt.WalletLqtSaveFetchUI",
+            &lqt_done
+        ));
+
+        for act in [
+            "com.tencent.mm.plugin.remittance.ui.RemittanceUI",
+            "com.tencent.mm.plugin.remittance.ui.RemittanceBusiUI",
+        ] {
+            let pending = v(&["转账", "¥100.00", "确认"]);
+            let (page, ok) = classify(act, &pending);
+            assert_eq!(page, PageKind::Unknown, "act={act}");
+            assert!(!ok, "act={act}");
+
+            let done = v(&["转账成功", "¥100.00"]);
+            assert_eq!(
+                classify(act, &done).0,
+                PageKind::TransferSuccess,
+                "act={act}"
+            );
+        }
+        // 详情页规则保持。
+        let detail = v(&["转账详情", "¥100.00", "交易成功"]);
+        assert_eq!(
+            classify(
+                "com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI",
+                &detail
+            )
+            .0,
+            PageKind::TransferSuccess
+        );
     }
 }
