@@ -379,11 +379,95 @@ abstract class RstarStrings {
   /// 迁移到其他账本。
   String get moveToBook;
 
-  /// 迁移确认。
+  /// 迁移确认（目标账本名）。
   String moveToBookHint(String name);
+
+  /// 复制确认（目标账本名）。
+  String copyToBookHint(String name);
 
   /// 没有其他账本。
   String get noOtherBook;
+
+  /// 账本列表加载失败。
+  String get booksLoadFailed;
+
+  /// 跨账本转移仅支持人民币账本。
+  String get transferRmbOnly;
+
+  /// 目标账本选择器里非人民币账本的置灰原因。
+  String get transferTargetNonRmb;
+
+  /// 转移确认：将包含 N 笔明细。
+  String transferCountSummary(int count);
+
+  /// 转移确认：将包含 total 笔（其中组合 groups 组，共 members 笔）。
+  String transferComboCountSummary(int total, int groups, int members);
+
+  /// 转移失败（未知错误码与 internal 兜底）。
+  String get transferFailed;
+
+  /// 未选择要转移的明细。
+  String get transferNoSelection;
+
+  /// 未选择目标账本。
+  String get transferTargetRequired;
+
+  /// 目标账本不存在或已删除。
+  String get transferTargetMissing;
+
+  /// 源账本与目标账本相同。
+  String get transferSameBook;
+
+  /// 源账本与目标账本币种不一致。
+  String get transferCurrencyMismatch;
+
+  /// 转移涉及非人民币账本。
+  String get transferNonRmb;
+
+  /// 源明细不存在或已删除。
+  String get transferSourceMissing;
+
+  /// 源账户/分类/标签/关联缺失。
+  String get transferSourceAssetMissing;
+
+  /// 源数据无效。
+  String get transferSourceInvalid;
+
+  /// 选中的明细来自多个账本。
+  String get transferMixedBooks;
+
+  /// 选中的明细已删除。
+  String get transferDeleted;
+
+  /// 目标账本存在同名账户/分类/标签/关联组。
+  String get transferDuplicate;
+
+  /// 组合账户含退款，整组不能转移。
+  String get transferComboRefund;
+
+  /// 含退款的明细不能转移。
+  String get transferRefund;
+
+  /// 拆分或合并相关的明细不能转移。
+  String get transferSplitMerge;
+
+  /// 成员分摊的明细不能转移。
+  String get transferMember;
+
+  /// 预记明细不能转移。
+  String get transferPre;
+
+  /// 系统记录不能转移。
+  String get transferSystem;
+
+  /// 照片缺失或不可用。
+  String get transferPhotoMissing;
+
+  /// 照片路径无效。
+  String get transferPhotoInvalid;
+
+  /// 照片复制失败。
+  String get transferPhotoFailed;
 
   /// 拆分第 N 片金额。
   String splitPartAmount(int index);
@@ -3481,9 +3565,67 @@ class RstarStringsZh extends RstarStrings {
   String get moveToBook => '迁移到其他账本';
   @override
   String moveToBookHint(String name) =>
-      '迁移会把这些明细从当前账本移到「$name」，原账本不再保留。账户/分类/标签按同名映射，缺失或重名会整单拒绝。';
+      '迁移会把这些明细从当前账本移到「$name」，原账本不再保留。目标账本缺少的账户、分类、标签、关联组会自动创建；商家只保留名字快照；组合账户整组一起处理；拆分、合并、退款、成员分摊、预记和系统记录不能转移。';
+  @override
+  String copyToBookHint(String name) =>
+      '复制会把这些明细复制到「$name」，原账本保持不变。目标账本缺少的账户、分类、标签、关联组会自动创建；商家只保留名字快照；组合账户整组一起处理；拆分、合并、退款、成员分摊、预记和系统记录不能转移。';
   @override
   String get noOtherBook => '没有其他账本可接收';
+  @override
+  String get booksLoadFailed => '账本列表加载失败，请重试';
+  @override
+  String get transferRmbOnly => '仅支持人民币账本之间的转移';
+  @override
+  String get transferTargetNonRmb => '目标账本不是人民币账本，不能转入';
+  @override
+  String transferCountSummary(int count) => '将包含 $count 笔明细。';
+  @override
+  String transferComboCountSummary(int total, int groups, int members) =>
+      '将包含 $total 笔明细（其中组合 $groups 组，共 $members 笔）。';
+  @override
+  String get transferFailed => '转移失败，请重试';
+  @override
+  String get transferNoSelection => '请先选择要转移的明细';
+  @override
+  String get transferTargetRequired => '请选择目标账本';
+  @override
+  String get transferTargetMissing => '目标账本不存在或已删除';
+  @override
+  String get transferSameBook => '源账本与目标账本相同';
+  @override
+  String get transferCurrencyMismatch => '两个账本的币种不一致';
+  @override
+  String get transferNonRmb => '仅支持人民币账本之间的转移';
+  @override
+  String get transferSourceMissing => '源明细不存在或已删除';
+  @override
+  String get transferSourceAssetMissing => '源账户、分类、标签或关联缺失';
+  @override
+  String get transferSourceInvalid => '源数据无效，无法转移';
+  @override
+  String get transferMixedBooks => '选中的明细来自多个账本';
+  @override
+  String get transferDeleted => '选中的明细已删除';
+  @override
+  String get transferDuplicate => '目标账本存在同名项，无法转移';
+  @override
+  String get transferComboRefund => '组合账户含退款，整组不能转移';
+  @override
+  String get transferRefund => '含退款的明细不能转移';
+  @override
+  String get transferSplitMerge => '拆分或合并相关的明细不能转移';
+  @override
+  String get transferMember => '成员分摊的明细不能转移';
+  @override
+  String get transferPre => '预记明细不能转移';
+  @override
+  String get transferSystem => '系统记录不能转移';
+  @override
+  String get transferPhotoMissing => '照片文件缺失或不可用';
+  @override
+  String get transferPhotoInvalid => '照片路径无效，无法转移';
+  @override
+  String get transferPhotoFailed => '照片复制失败，请重试';
   @override
   String splitPartAmount(int index) => '第 $index 片金额';
   @override
@@ -6207,9 +6349,77 @@ class RstarStringsEn extends RstarStrings {
   String get moveToBook => 'Move to another book';
   @override
   String moveToBookHint(String name) =>
-      'Moves these entries to "$name"; the current book will no longer keep them. Accounts, categories and tags are matched by name and the whole batch is rejected on missing or duplicate names.';
+      'Moves these entries to "$name" and removes them from the current book. Missing accounts, categories, tags and link groups in the target book are created automatically; shops keep only the name snapshot; combo accounts move as a whole group; split, merged, refunded, member-split, pre-recorded and system entries cannot be transferred.';
+  @override
+  String copyToBookHint(String name) =>
+      'Copies these entries to "$name" and leaves the current book unchanged. Missing accounts, categories, tags and link groups in the target book are created automatically; shops keep only the name snapshot; combo accounts are copied as a whole group; split, merged, refunded, member-split, pre-recorded and system entries cannot be copied.';
   @override
   String get noOtherBook => 'No other book available';
+  @override
+  String get booksLoadFailed => 'Failed to load books. Please try again.';
+  @override
+  String get transferRmbOnly =>
+      'Transfers are only supported between RMB books';
+  @override
+  String get transferTargetNonRmb => 'Target book is not an RMB book';
+  @override
+  String transferCountSummary(int count) => 'This will include $count entries.';
+  @override
+  String transferComboCountSummary(int total, int groups, int members) =>
+      'This will include $total entries (including $groups combo groups with $members entries).';
+  @override
+  String get transferFailed => 'Transfer failed. Please try again.';
+  @override
+  String get transferNoSelection => 'Select entries to transfer first';
+  @override
+  String get transferTargetRequired => 'Choose a target book';
+  @override
+  String get transferTargetMissing =>
+      'Target book does not exist or was deleted';
+  @override
+  String get transferSameBook => 'Source and target books are the same';
+  @override
+  String get transferCurrencyMismatch =>
+      'Source and target books use different currencies';
+  @override
+  String get transferNonRmb => 'Transfers are only supported between RMB books';
+  @override
+  String get transferSourceMissing =>
+      'Source entry does not exist or was deleted';
+  @override
+  String get transferSourceAssetMissing =>
+      'A source account, category, tag or link is missing';
+  @override
+  String get transferSourceInvalid => 'Source data is invalid';
+  @override
+  String get transferMixedBooks => 'Selected entries belong to multiple books';
+  @override
+  String get transferDeleted => 'Selected entries were deleted';
+  @override
+  String get transferDuplicate =>
+      'The target book has an item with the same name';
+  @override
+  String get transferComboRefund =>
+      'A combo account contains a refund; the whole group cannot be transferred';
+  @override
+  String get transferRefund => 'Refunded entries cannot be transferred';
+  @override
+  String get transferSplitMerge =>
+      'Split or merged entries cannot be transferred';
+  @override
+  String get transferMember =>
+      'Entries with member splits cannot be transferred';
+  @override
+  String get transferPre => 'Pre-recorded entries cannot be transferred';
+  @override
+  String get transferSystem => 'System entries cannot be transferred';
+  @override
+  String get transferPhotoMissing => 'Photo file is missing or unavailable';
+  @override
+  String get transferPhotoInvalid =>
+      'Photo path is invalid; transfer cancelled';
+  @override
+  String get transferPhotoFailed => 'Failed to copy photos. Please try again.';
   @override
   String splitPartAmount(int index) => 'Part $index amount';
   @override

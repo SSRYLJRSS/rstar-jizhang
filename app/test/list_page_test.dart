@@ -40,12 +40,16 @@ DetailDto _detail({
   bool includeInBudget = true,
   bool? countsInRegularStats,
   int refundCents = 0,
+  int fromSrc = 0,
+  int comboGroupId = 0,
+  int splitParentId = 0,
+  int mergedIntoId = 0,
   int photoCount = 0,
   String imgJson = '',
   String categoryName = 'Food',
   String accountName = 'Card',
 }) => DetailDto(
-  comboGroupId: 0,
+  comboGroupId: comboGroupId,
   id: id,
   detailType: detailType,
   timeMs: timeMs,
@@ -67,7 +71,7 @@ DetailDto _detail({
   currencyId: 0,
   currencyRateX1000: 1000,
   currencyNote: '',
-  fromSrc: 0,
+  fromSrc: fromSrc,
   bxState: 0,
   tagIds: Int64List.fromList(tagIds),
   memberIds: Int64List.fromList(memberIds),
@@ -88,11 +92,27 @@ DetailDto _detail({
 
   comboName: '',
 
-  splitParentId: 0,
+  splitParentId: splitParentId,
 
-  mergedIntoId: 0,
+  mergedIntoId: mergedIntoId,
 
   importBatchId: 0,
+);
+
+BookDto _book(
+  int id,
+  String name, {
+  int currencyId = 0,
+  String currencyCode = 'CNY',
+  bool isCurrent = false,
+}) => BookDto(
+  id: id,
+  name: name,
+  currencyId: currencyId,
+  currencyCode: currencyCode,
+  monthStart: 1,
+  icon: '',
+  isCurrent: isCurrent,
 );
 
 DayGroupDto _day(List<DetailDto> rows, {int day = 15}) {
@@ -127,6 +147,7 @@ MonthDetailDto _month(List<DayGroupDto> days) => MonthDetailDto(
 );
 
 Widget _listHost({
+  Key? key,
   Object? arguments,
   Locale locale = const Locale('en'),
   TextScaler textScaler = TextScaler.noScaling,
@@ -139,7 +160,12 @@ Widget _listHost({
   BatchCategoryLoader? loadCategories,
   BatchAccountLoader? loadAccounts,
   BatchUpdateLoader? updateBatch,
+  BookListLoader? loadBooks,
+  BookTransferLoader? transferToBook,
+  TransferComboExpandLoader? expandTransferCombos,
+  AppInfo? info,
 }) => MaterialApp(
+  key: key,
   locale: locale,
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
@@ -160,7 +186,10 @@ Widget _listHost({
       loadCategories: loadCategories,
       loadAccounts: loadAccounts,
       updateBatch: updateBatch,
-      initialInfo: _info,
+      loadBooks: loadBooks,
+      transferToBook: transferToBook,
+      expandTransferCombos: expandTransferCombos,
+      initialInfo: info ?? _info,
     ),
   ),
 );
@@ -1249,6 +1278,444 @@ void main() {
       await _tapBatchAction(tester, 'merge');
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.text('Merge'), findsWidgets);
+    });
+  });
+
+  group('跨账本转移（ADR-0075）', () {
+    Future<void> enterBatchAndTap(
+      WidgetTester tester,
+      String action, {
+      String row = 'Food',
+    }) async {
+      await tester.longPress(find.text(row));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+      await _tapBatchAction(tester, action);
+    }
+
+    testWidgets('结构预检：退款/系统行/组合退款/拆分合并/成员分摊本地拦下，不查账本不发命令', (tester) async {
+      final cases = <(String, DetailDto, String)>[
+        (
+          'fromSrc=5 退款来源',
+          _detail(id: 1, categoryName: 'Food', fromSrc: 5),
+          'Refunded entries cannot be transferred',
+        ),
+        (
+          'detailType=4 系统行',
+          _detail(id: 1, categoryName: 'Food', detailType: 4),
+          'System entries cannot be transferred',
+        ),
+        (
+          'refundCents>0 普通行',
+          _detail(id: 1, categoryName: 'Food', refundCents: 10),
+          'Refunded entries cannot be transferred',
+        ),
+        (
+          'refundCents>0 组合成员',
+          _detail(
+            id: 1,
+            categoryName: 'Food',
+            refundCents: 10,
+            comboGroupId: 5,
+          ),
+          'A combo account contains a refund; the whole group cannot be transferred',
+        ),
+        (
+          'splitParentId>0',
+          _detail(id: 1, categoryName: 'Food', splitParentId: 9),
+          'Split or merged entries cannot be transferred',
+        ),
+        (
+          'mergedIntoId>0',
+          _detail(id: 1, categoryName: 'Food', mergedIntoId: 9),
+          'Split or merged entries cannot be transferred',
+        ),
+        (
+          'memberIds 非空',
+          _detail(id: 1, categoryName: 'Food', memberIds: <int>[3]),
+          'Entries with member splits cannot be transferred',
+        ),
+      ];
+      for (final (label, row, expected) in cases) {
+        var loadBooksCalls = 0;
+        var transferCalls = 0;
+        await tester.pumpWidget(
+          _listHost(
+            key: ValueKey<String>(label),
+            loadMonth: _monthLoader(<DetailDto>[row]),
+            loadBooks: () async {
+              loadBooksCalls++;
+              return const <BookDto>[];
+            },
+            transferToBook: (input, move) async => transferCalls++,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await enterBatchAndTap(tester, 'moveBook');
+        expect(find.text(expected), findsOneWidget, reason: label);
+        expect(
+          find.byKey(const Key('targetBook_7')),
+          findsNothing,
+          reason: label,
+        );
+        expect(loadBooksCalls, 0, reason: label);
+        expect(transferCalls, 0, reason: label);
+      }
+    });
+
+    testWidgets('目标账本选择器：排除钻取的源账本，非人民币目标置灰并显示原因', (tester) async {
+      final transfers = <(BookTransferInput, bool)>[];
+      await tester.pumpWidget(
+        _listHost(
+          arguments: const <String, Object>{'bookId': 8},
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food'),
+          ]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Drilled'),
+            _book(9, 'Dollar', currencyId: 2, currencyCode: 'USD'),
+          ],
+          transferToBook: (input, move) async => transfers.add((input, move)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+
+      // 源账本是钻取的 8（非当前），候选按 id 排除，当前账本 7 仍可选为目标。
+      expect(find.byKey(const Key('targetBook_8')), findsNothing);
+      expect(find.byKey(const Key('targetBook_7')), findsOneWidget);
+      expect(find.byKey(const Key('targetBook_9')), findsOneWidget);
+      final disabled = tester.widget<GroupedListTile>(
+        find.byKey(const Key('targetBook_9')),
+      );
+      expect(disabled.onTap, isNull);
+      expect(disabled.subtitle, contains('Target book is not an RMB book'));
+      final enabled = tester.widget<GroupedListTile>(
+        find.byKey(const Key('targetBook_7')),
+      );
+      expect(enabled.onTap, isNotNull);
+
+      // 置灰行点不动，sheet 仍停留在选择器。
+      await tester.tap(
+        find.byKey(const Key('targetBook_9')),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('targetBook_7')), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      // 选可用的目标后进入确认弹窗；取消不发 transfer。
+      await tester.tap(find.byKey(const Key('targetBook_7')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.textContaining('This will include 1 entries.'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(transfers, isEmpty);
+    });
+
+    testWidgets('无其他账本提示 noOtherBook；源账本非人民币提示 transferRmbOnly', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food'),
+          ]),
+          loadBooks: () async => <BookDto>[_book(7, 'Home', isCurrent: true)],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      expect(find.text('No other book available'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _listHost(
+          key: const ValueKey<String>('non-rmb'),
+          arguments: const <String, Object>{'bookId': 8},
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food'),
+          ]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Dollar', currencyId: 2, currencyCode: 'USD'),
+            _book(9, 'Cny'),
+          ],
+          transferToBook: (input, move) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      expect(
+        find.text('Transfers are only supported between RMB books'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('targetBook_9')), findsNothing);
+    });
+
+    testWidgets('listBooks 失败显示本地化 booksLoadFailed，不泄露原始技术串', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food'),
+          ]),
+          loadBooks: () async => throw const BridgeError(
+            message: '数据库错误: disk I/O error at /secret/path',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      expect(
+        find.text('Failed to load books. Please try again.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('disk I/O error'), findsNothing);
+      expect(find.textContaining('数据库错误'), findsNothing);
+    });
+
+    testWidgets('组合展开：先展开再确认准确笔数，提交原始 ids + nowMs=0 + move 标志，成功后退出批量', (
+      tester,
+    ) async {
+      final expandedWith = <List<int>>[];
+      final transfers = <(BookTransferInput, bool)>[];
+      var monthCalls = 0;
+      final rows = <DetailDto>[
+        _detail(id: 1, categoryName: 'Food', comboGroupId: 1),
+      ];
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth:
+              ({
+                required int bookId,
+                required int startMs,
+                required int endMs,
+                required int year,
+                required int month,
+                required int utcOffsetMs,
+              }) async {
+                monthCalls++;
+                return _month(<DayGroupDto>[_day(rows, day: 15)]);
+              },
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Target'),
+          ],
+          expandTransferCombos: (ids) async {
+            expandedWith.add(ids);
+            return TransferComboExpansionDto(
+              detailIds: Int64List.fromList(<int>[1, 3]),
+              totalCount: 2,
+              groups: <TransferComboGroupDto>[
+                TransferComboGroupDto(
+                  groupId: 1,
+                  comboName: 'Lunch',
+                  memberIds: Int64List.fromList(<int>[1, 3]),
+                  memberCount: 2,
+                ),
+              ],
+            );
+          },
+          transferToBook: (input, move) async => transfers.add((input, move)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(monthCalls, 1);
+      await enterBatchAndTap(tester, 'moveBook');
+      await tester.tap(find.byKey(const Key('targetBook_8')));
+      await tester.pumpAndSettle();
+
+      expect(expandedWith, hasLength(1));
+      expect(expandedWith.single, <int>[1]);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final content = tester.widget<AlertDialog>(find.byType(AlertDialog));
+      final text = (content.content! as Text).data!;
+      expect(text, contains('Moves these entries to "Target"'));
+      expect(text, contains('created automatically'));
+      expect(
+        text,
+        contains(
+          'This will include 2 entries (including 1 combo groups with 2 entries).',
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Move to another book'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transfers, hasLength(1));
+      final (input, move) = transfers.single;
+      expect(input.ids.map((id) => id.toInt()).toList(), <int>[1]);
+      expect(input.targetBookId, 8);
+      expect(input.nowMs, 0);
+      expect(move, isTrue);
+      // 成功后退出批量并重载。
+      expect(find.byKey(const Key('batchBar')), findsNothing);
+      expect(monthCalls, 2);
+    });
+
+    testWidgets('组合展开确认取消不发 transfer；展开出错映射转移错误', (tester) async {
+      final transfers = <(BookTransferInput, bool)>[];
+      var expandCalls = 0;
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food', comboGroupId: 1),
+          ]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Target'),
+          ],
+          expandTransferCombos: (ids) async {
+            expandCalls++;
+            return TransferComboExpansionDto(
+              detailIds: Int64List.fromList(<int>[1, 3]),
+              totalCount: 2,
+              groups: <TransferComboGroupDto>[
+                TransferComboGroupDto(
+                  groupId: 1,
+                  comboName: 'Lunch',
+                  memberIds: Int64List.fromList(<int>[1, 3]),
+                  memberCount: 2,
+                ),
+              ],
+            );
+          },
+          transferToBook: (input, move) async => transfers.add((input, move)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      await tester.tap(find.byKey(const Key('targetBook_8')));
+      await tester.pumpAndSettle();
+      expect(expandCalls, 1);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(transfers, isEmpty);
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+
+      await tester.pumpWidget(
+        _listHost(
+          key: const ValueKey<String>('expand-error'),
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food', comboGroupId: 1),
+          ]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Target'),
+          ],
+          expandTransferCombos: (ids) async => throw const BridgeError(
+            message: '非法数据: TRANSFER_ERR:unsupported_combo_refund: member 3',
+          ),
+          transferToBook: (input, move) async => transfers.add((input, move)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      await tester.tap(find.byKey(const Key('targetBook_8')));
+      await tester.pumpAndSettle();
+      expect(transfers, isEmpty);
+      expect(
+        find.text(
+          'A combo account contains a refund; the whole group cannot be transferred',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+    });
+
+    testWidgets('复制到账本也先确认准确笔数；失败映射本地化文案并保留批量态', (tester) async {
+      final transfers = <(BookTransferInput, bool)>[];
+      var expandCalls = 0;
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, categoryName: 'Food'),
+            _detail(id: 2, categoryName: 'Taxi'),
+          ]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Target'),
+          ],
+          expandTransferCombos: (ids) async {
+            expandCalls++;
+            return TransferComboExpansionDto(
+              detailIds: Int64List.fromList(const <int>[]),
+              totalCount: 0,
+              groups: <TransferComboGroupDto>[],
+            );
+          },
+          transferToBook: (input, move) async {
+            transfers.add((input, move));
+            throw const BridgeError(
+              message: '非法数据: TRANSFER_ERR:photo_invalid_path: bad link',
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Taxi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+      await _tapBatchAction(tester, 'copyBook');
+      await tester.tap(find.byKey(const Key('targetBook_8')));
+      await tester.pumpAndSettle();
+
+      // 非组合不调用展开接口；确认文案给出准确笔数。
+      expect(expandCalls, 0);
+      final content = tester.widget<AlertDialog>(find.byType(AlertDialog));
+      final text = (content.content! as Text).data!;
+      expect(text, contains('Copies these entries to "Target"'));
+      expect(text, contains('This will include 2 entries.'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Copy to another book'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transfers, hasLength(1));
+      final (input, move) = transfers.single;
+      expect(input.ids.map((id) => id.toInt()).toList(), <int>[1, 2]);
+      expect(input.targetBookId, 8);
+      expect(input.nowMs, 0);
+      expect(move, isFalse);
+      expect(
+        find.text('Photo path is invalid; transfer cancelled'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('bad link'), findsNothing);
+      // 失败保留批量态与选择。
+      expect(find.byKey(const Key('batchBar')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('batchSummary')))
+            .textSpan!
+            .toPlainText(),
+        contains('2 selected'),
+      );
     });
   });
 

@@ -90,6 +90,21 @@ typedef BatchAccountLoader = Future<List<AccountDto>> Function(int bookId);
 /// 批量提交（生产走 bridge `updateDetailsBatch`；测试注入）。
 typedef BatchUpdateLoader = Future<void> Function(BatchUpdateInput input);
 
+/// 账本列表（生产走 bridge `listBooks`；测试注入合成账本）。
+typedef BookListLoader = Future<List<BookDto>> Function();
+
+/// 跨账本转移提交（生产走 bridge `copyDetailsToBook` / `moveDetailsToBook`；
+/// 测试注入记录参数或故障）。
+typedef BookTransferLoader = Future<void> Function(
+  BookTransferInput input,
+  bool move,
+);
+
+/// 组合展开预览（生产走 bridge `expandTransferCombos`；测试注入）。
+typedef TransferComboExpandLoader = Future<TransferComboExpansionDto> Function(
+  List<int> ids,
+);
+
 /// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
 ///
 /// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
@@ -367,6 +382,9 @@ class ListPage extends StatefulWidget {
     this.loadCategories,
     this.loadAccounts,
     this.updateBatch,
+    this.loadBooks,
+    this.transferToBook,
+    this.expandTransferCombos,
     this.initialInfo,
   });
 
@@ -400,6 +418,15 @@ class ListPage extends StatefulWidget {
   /// 批量改分类/账户的提交（null = 调用 bridge `updateDetailsBatch`）。
   final BatchUpdateLoader? updateBatch;
 
+  /// 跨账本转移的目标账本候选（null = 调用 bridge `listBooks`）。
+  final BookListLoader? loadBooks;
+
+  /// 跨账本转移提交（null = 调用 bridge `copyDetailsToBook` / `moveDetailsToBook`）。
+  final BookTransferLoader? transferToBook;
+
+  /// 组合展开预览（null = 调用 bridge `expandTransferCombos`）。
+  final TransferComboExpandLoader? expandTransferCombos;
+
   /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
   final AppInfo? initialInfo;
 
@@ -428,6 +455,9 @@ class _ListPageState extends State<ListPage> {
 
   /// 当前账本 id（批量关联等 bridge 调用用）。
   int _bookId = 1;
+
+  /// 当前账本主币种 id（0 = 人民币；来自 `AppInfo.currencyId`）。
+  int _bookCurrencyId = 0;
 
   /// 账单月起算日（1..=31，来自 `AppInfo.month_start`；只用于月份选择器算锚点）。
   int _monthStartDay = 1;
@@ -567,6 +597,7 @@ class _ListPageState extends State<ListPage> {
       setState(() {
         _month = filtered;
         _bookId = bookId;
+        _bookCurrencyId = info.currencyId;
         _monthStartDay = info.monthStart;
         _tagNames = <int, String>{for (final t in tags) t.id: t.name};
         _tags = tags;
@@ -963,78 +994,188 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// 批量复制/迁移到其他账本（同币种；按名称映射，缺失/歧义整单拒绝）。
+  Future<List<BookDto>> _queryBooks() {
+    final loader = widget.loadBooks;
+    if (loader != null) return loader();
+    return listBooks();
+  }
+
+  Future<TransferComboExpansionDto> _queryExpandTransferCombos(List<int> ids) {
+    final loader = widget.expandTransferCombos;
+    if (loader != null) return loader(ids);
+    return expandTransferCombos(ids: Int64List.fromList(ids));
+  }
+
+  Future<void> _submitBookTransfer(BookTransferInput input, bool move) async {
+    final loader = widget.transferToBook;
+    if (loader != null) {
+      await loader(input, move);
+      return;
+    }
+    if (move) {
+      await moveDetailsToBook(input: input);
+    } else {
+      await copyDetailsToBook(input: input);
+    }
+  }
+
+  /// 跨账本转移的本地结构预检（基于已加载的 DTO，先挡下必然被拒的行）。
+  ///
+  /// bridge 仍按 ADR-0075 §6 做权威校验；`is_pre`、合并结果来源与 legacy
+  /// `member_amount_json` 未在 [DetailDto] 暴露，这里不做猜测，由 bridge 返回对应
+  /// 错误码后再经 [transferErrorText] 映射文案。
+  String? _transferPrecheckError(List<DetailDto> rows, RstarStrings s) {
+    for (final row in rows) {
+      if (row.fromSrc == 5) return s.transferRefund;
+      if (row.detailType == 4) return s.transferSystem;
+      if (row.refundCents != 0) {
+        return row.comboGroupId > 0 ? s.transferComboRefund : s.transferRefund;
+      }
+      if (row.splitParentId != 0 || row.mergedIntoId != 0) {
+        return s.transferSplitMerge;
+      }
+      if (row.memberIds.isNotEmpty) return s.transferMember;
+    }
+    return null;
+  }
+
+  /// 目标账本选择器行：非人民币目标置灰、不可点，并显示原因。
+  Widget _transferTargetTile(
+    BuildContext sheetContext,
+    BookDto book,
+    RstarStrings s,
+  ) {
+    final enabled = book.currencyId == 0;
+    final base = '${book.currencyCode} · ${s.monthStartDay} ${book.monthStart}';
+    final tile = GroupedListTile(
+      key: Key('targetBook_${book.id}'),
+      icon: Icons.menu_book_outlined,
+      title: book.name,
+      subtitle: enabled ? base : '$base · ${s.transferTargetNonRmb}',
+      onTap: enabled
+          ? () => Navigator.of(sheetContext).pop<BookDto>(book)
+          : null,
+    );
+    return enabled ? tile : Opacity(opacity: Tokens.alphaDisabled, child: tile);
+  }
+
+  /// 批量复制/迁移到其他账本（ADR-0075：自动建字典、组合整组随迁、照片复制）。
+  ///
+  /// 只勾选组合部分成员时先调只读 `expand_transfer_combos` 取得准确笔数并确认，
+  /// 提交时仍传原始选中 id（bridge 权威展开）。
   Future<void> _batchTransferToBook({required bool move}) async {
     final s = stringsOf(context);
     final ids = _selected.toList();
     if (ids.isEmpty || _busy) return;
-    List<BookDto> books;
+    final precheck = _transferPrecheckError(_selectedRows(), s);
+    if (precheck != null) {
+      _snack(precheck);
+      return;
+    }
+    List<BookDto> allBooks;
     try {
-      books = (await listBooks()).where((b) => !b.isCurrent).toList();
+      allBooks = await _queryBooks();
     } catch (e) {
+      debugPrint('[list] load books for transfer failed: ${errorText(e)}');
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(errorText(e))));
+      _snack(s.booksLoadFailed);
       return;
     }
     if (!mounted) return;
+    final sourceMatches = allBooks.where((b) => b.id == _bookId);
+    final sourceCurrencyId = sourceMatches.isEmpty
+        ? _bookCurrencyId
+        : sourceMatches.first.currencyId;
+    if (sourceCurrencyId != 0) {
+      _snack(s.transferRmbOnly);
+      return;
+    }
+    // 钻取态可能浏览非当前账本，候选按源账本 id 排除而不是 isCurrent。
+    final books = allBooks.where((b) => b.id != _bookId).toList();
     if (books.isEmpty) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(s.noOtherBook)));
+      _snack(s.noOtherBook);
       return;
     }
     final target = await PickerSheet.show<BookDto>(
       context: context,
       title: move ? s.moveToBook : s.copyToBook,
-      child: ListView(
-        shrinkWrap: true,
-        children: <Widget>[
-          for (final b in books)
-            GroupedListTile(
-              icon: Icons.menu_book_outlined,
-              title: b.name,
-              subtitle:
-                  '${b.currencyCode} · ${s.monthStartDay} ${b.monthStart}',
-              onTap: () => Navigator.of(context).pop<BookDto>(b),
-            ),
-        ],
+      child: Builder(
+        builder: (sheetContext) => ListView(
+          shrinkWrap: true,
+          children: <Widget>[
+            for (final b in books) _transferTargetTile(sheetContext, b, s),
+          ],
+        ),
       ),
     );
     if (target == null || !mounted) return;
-    if (move) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(s.moveToBook),
-          content: Text(s.moveToBookHint(target.name)),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(s.moveToBook),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
-    await _runBatch(() async {
-      final input = BookTransferInput(
-        ids: Int64List.fromList(ids),
-        targetBookId: target.id,
-        nowMs: 0,
-      );
-      if (move) {
-        await moveDetailsToBook(input: input);
-      } else {
-        await copyDetailsToBook(input: input);
+    final selectedRows = _selectedRows();
+    final hasCombo = selectedRows.any((row) => row.comboGroupId > 0);
+    TransferComboExpansionDto? expansion;
+    if (hasCombo) {
+      try {
+        expansion = await _queryExpandTransferCombos(ids);
+      } catch (e) {
+        debugPrint('[list] expand transfer combos failed: ${errorText(e)}');
+        if (!mounted) return;
+        _snack(transferErrorText(e, s));
+        return;
       }
-    });
+      if (!mounted) return;
+    }
+    final total = expansion?.totalCount.toInt() ?? ids.length;
+    final groups = expansion?.groups ?? const <TransferComboGroupDto>[];
+    var comboMembers = 0;
+    for (final group in groups) {
+      comboMembers += group.memberCount.toInt();
+    }
+    final summary = groups.isEmpty
+        ? s.transferCountSummary(total)
+        : s.transferComboCountSummary(total, groups.length, comboMembers);
+    final hint = move
+        ? s.moveToBookHint(target.name)
+        : s.copyToBookHint(target.name);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(move ? s.moveToBook : s.copyToBook),
+        content: Text('$hint\n\n$summary'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(move ? s.moveToBook : s.copyToBook),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _submitBookTransfer(
+        BookTransferInput(
+          ids: Int64List.fromList(ids),
+          targetBookId: target.id,
+          nowMs: 0,
+        ),
+        move,
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _batch = false;
+        _selected.clear();
+      });
+      await _reload();
+    } catch (e) {
+      debugPrint('[list] transfer to book failed: ${errorText(e)}');
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack(transferErrorText(e, s));
+    }
   }
 
   /// 单笔拆分（弹窗输入两片金额，合计必须等于原单）。

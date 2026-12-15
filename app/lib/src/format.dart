@@ -29,6 +29,55 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   return fallback ?? s.errGeneric;
 }
 
+/// 跨账本转移异常 → 本地化文案（ADR-0075 §2/§7）。
+///
+/// bridge 公开边界保证转移错误消息带稳定机器前缀 `TRANSFER_ERR:<code>: `；
+/// 用 `indexOf` 而非 `startsWith`，兼容旧层或包装层留下的「非法数据: 」等脏前缀。
+/// 只按稳定错误码映射本地化文案：未知码与 `internal` 一律回退
+/// [RstarStrings.transferFailed]，绝不把原始诊断串展示给用户；调用点用 `debugPrint`
+/// 记录原始异常；原始诊断串只用于调试日志。
+String transferErrorText(Object e, RstarStrings s) {
+  final message = e is BridgeError ? e.message : '$e';
+  const marker = 'TRANSFER_ERR:';
+  final start = message.indexOf(marker);
+  if (start < 0) return s.transferFailed;
+  final rest = message.substring(start + marker.length);
+  final colon = rest.indexOf(':');
+  final code = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+  return switch (code) {
+    'no_selection' => s.transferNoSelection,
+    'target_required' => s.transferTargetRequired,
+    'target_missing' => s.transferTargetMissing,
+    'same_book' => s.transferSameBook,
+    'currency_mismatch' => s.transferCurrencyMismatch,
+    'non_rmb' => s.transferNonRmb,
+    'source_missing' => s.transferSourceMissing,
+    'source_asset_missing' => s.transferSourceAssetMissing,
+    'source_invalid' => s.transferSourceInvalid,
+    'mixed_books' => s.transferMixedBooks,
+    'deleted' => s.transferDeleted,
+    'duplicate_account' ||
+    'duplicate_shop' ||
+    'duplicate_tag' ||
+    'duplicate_category' ||
+    'duplicate_category_group' ||
+    'duplicate_tag_group' ||
+    'duplicate_link' => s.transferDuplicate,
+    'unsupported_combo_refund' => s.transferComboRefund,
+    'unsupported_refund' => s.transferRefund,
+    'unsupported_split_merge' => s.transferSplitMerge,
+    'unsupported_member' => s.transferMember,
+    'unsupported_pre' => s.transferPre,
+    'unsupported_system' => s.transferSystem,
+    'photo_generation_missing' ||
+    'photo_source_missing' => s.transferPhotoMissing,
+    'photo_invalid_path' => s.transferPhotoInvalid,
+    'photo_io' => s.transferPhotoFailed,
+    'internal' => s.transferFailed,
+    _ => s.transferFailed,
+  };
+}
+
 bool _containsAny(String text, List<String> hints) => hints.any(text.contains);
 
 // 分类关键词只用来决定展示哪条通用文案，不改变错误本身。
