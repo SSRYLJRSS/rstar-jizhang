@@ -10,7 +10,7 @@ use crate::seed;
 use crate::StorageError;
 
 /// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 10;
+pub const SCHEMA_VERSION: i32 = 11;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -104,6 +104,100 @@ fn migrations() -> Vec<String> {
         lend_out = seed::LEND_OUT,
         repay = seed::REPAY,
     );
+    // v11（ADR-0077）：多币种数据层。加列/建汇率表/回填高精度快照与审计标记；
+    // 回填阈值 92233720368547 = floor(i64::MAX/100000)，避免 SQLite 整数乘法溢出
+    // 被提升为 REAL；越界/非正值落 rate_e8=0 + legacy_invalid，由审计门拦截。
+    // 不在此插预置币种（由调用方显式 ensure_preset_currencies），迁移保持纯结构升级。
+    let v11 = r#"
+ALTER TABLE currencies ADD COLUMN symbol TEXT NOT NULL DEFAULT '';
+ALTER TABLE currencies ADD COLUMN decimals INTEGER NOT NULL DEFAULT 2
+    CHECK (decimals IN (0, 2));
+ALTER TABLE currencies ADD COLUMN decimals_unknown INTEGER NOT NULL DEFAULT 0
+    CHECK (decimals_unknown IN (0, 1));
+ALTER TABLE currencies ADD COLUMN rate_e8 INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE currencies ADD COLUMN rate_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE currencies ADD COLUMN rate_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE currencies ADD COLUMN rate_updated_ms INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS exchange_rates (
+    rate_date  TEXT    NOT NULL,
+    base_code  TEXT    NOT NULL,
+    quote_code TEXT    NOT NULL,
+    rate_e8    INTEGER NOT NULL CHECK (rate_e8 > 0),
+    source     TEXT    NOT NULL CHECK (source IN ('frankfurter', 'ecb')),
+    fetched_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (base_code, quote_code, rate_date, source)
+);
+
+ALTER TABLE details ADD COLUMN currency_rate_e8 INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE details ADD COLUMN currency_rate_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE details ADD COLUMN currency_rate_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE details ADD COLUMN currency_rate_est INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE books ADD COLUMN currency_audit INTEGER NOT NULL DEFAULT 0
+    CHECK (currency_audit IN (0, 1, 2));
+ALTER TABLE books ADD COLUMN currency_audit_ms INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_books_currency_audit
+    ON books(currency_audit) WHERE currency_audit = 1;
+CREATE INDEX IF NOT EXISTS idx_details_currency
+    ON details(currency_id, deleted);
+
+UPDATE currencies
+SET symbol = CASE WHEN id = 0 OR UPPER(code) = 'CNY' THEN '¥' ELSE symbol END,
+    decimals = 2,
+    decimals_unknown = CASE WHEN id = 0 OR UPPER(code) = 'CNY' THEN 0 ELSE 1 END,
+    rate_e8 = CASE
+        WHEN id = 0 OR UPPER(code) = 'CNY' THEN 100000000
+        WHEN rate_x1000 > 0 AND rate_x1000 <= 92233720368547 THEN rate_x1000 * 100000
+        ELSE 0
+    END,
+    rate_source = CASE
+        WHEN id = 0 OR UPPER(code) = 'CNY' THEN 'base'
+        WHEN rate_x1000 > 0 AND rate_x1000 <= 92233720368547 THEN 'legacy_x1000'
+        ELSE 'legacy_invalid'
+    END,
+    rate_date = '',
+    rate_updated_ms = 0;
+
+UPDATE details
+SET currency_rate_e8 = CASE
+        WHEN currency_id = 0 THEN 100000000
+        WHEN currency_rate_x1000 > 0 AND currency_rate_x1000 <= 92233720368547
+            THEN currency_rate_x1000 * 100000
+        ELSE 0
+    END,
+    currency_rate_date = '',
+    currency_rate_source = CASE
+        WHEN currency_id = 0 THEN 'identity'
+        WHEN currency_rate_x1000 > 0 AND currency_rate_x1000 <= 92233720368547
+            THEN 'legacy_x1000'
+        ELSE 'legacy_invalid'
+    END,
+    currency_rate_est = CASE WHEN currency_id = 0 THEN 0 ELSE 1 END;
+
+UPDATE books
+SET currency_audit = CASE
+      WHEN currency_id <> 0 THEN 1
+      WHEN EXISTS (SELECT 1 FROM accounts a
+                   WHERE a.book_id = books.id AND a.currency_id <> books.currency_id) THEN 1
+      WHEN EXISTS (SELECT 1 FROM details d
+                   WHERE d.book_id = books.id
+                     AND d.currency_id <> 0
+                     AND d.currency_id <> books.currency_id) THEN 1
+      WHEN EXISTS (SELECT 1 FROM details d
+                   WHERE d.book_id = books.id AND d.currency_rate_source = 'legacy_invalid') THEN 1
+      WHEN EXISTS (SELECT 1 FROM details d JOIN currencies c ON c.id = d.currency_id
+                   WHERE d.book_id = books.id AND c.rate_source = 'legacy_invalid') THEN 1
+      WHEN EXISTS (SELECT 1 FROM details d JOIN currencies c ON c.id = d.currency_id
+                   WHERE d.book_id = books.id AND c.decimals_unknown = 1) THEN 1
+      ELSE 0
+    END,
+    currency_audit_ms = 0;
+
+INSERT OR IGNORE INTO configs(key, value)
+SELECT 'mc_v11_upgrade_notice', '1' WHERE EXISTS (SELECT 1 FROM books);
+"#
+    .to_string();
     vec![
         SCHEMA_SQL.to_string(),
         format!(
@@ -209,6 +303,7 @@ fn migrations() -> Vec<String> {
         // 0 = 计入预算。与 `not_include` 语义分开：后者同时排除普通收支。
         "ALTER TABLE details ADD COLUMN budget_exclude INTEGER NOT NULL DEFAULT 0;"
             .to_string(),
+        v11,
     ]
 }
 
@@ -229,6 +324,31 @@ pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
         )));
     }
     for (i, sql) in migrations.iter().enumerate().skip(from as usize) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i32)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// 仅测试用：把库升到指定历史版本，供升级夹具从真实迁移链构造起点。
+#[cfg(test)]
+pub(crate) fn migrate_to(conn: &Connection, target: i32) -> Result<(), StorageError> {
+    let migrations = migrations();
+    let from = current_version(conn)?;
+    let target = target.clamp(0, migrations.len() as i32);
+    if from > target {
+        return Err(StorageError::Invalid(format!(
+            "当前版本 {from} 高于目标 {target}"
+        )));
+    }
+    for (i, sql) in migrations
+        .iter()
+        .enumerate()
+        .skip(from as usize)
+        .take((target - from) as usize)
+    {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", (i + 1) as i32)?;
@@ -281,6 +401,7 @@ mod tests {
             "budget_items",
             "auto_maps",
             "configs",
+            "exchange_rates",
         ];
         for table in expected {
             let n: i64 = conn
@@ -342,10 +463,10 @@ mod tests {
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         // 历史断言：本用例写于 SCHEMA_VERSION == 3 时代，用于锁定 v1→v2 的期初
-        // 回填；现在链尾是 v10（v9 会按当前口径重设期初，本用例无 not_include/pre，
+        // 回填；链尾已到 v11（v9 会按当前口径重设期初，本用例无 not_include/pre，
         // 结果仍为 50000）。这里用 v3 列仍存在保留“至少升到 v3”的含义，再用当前
         // 版本断言锁定链尾。
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(SCHEMA_VERSION, 11);
         let v3_cols: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('details')
@@ -1241,5 +1362,681 @@ mod tests {
             sum_null.expense_cents,
             "paid=0 未结算不计入月报"
         );
+    }
+
+    // ---------- C1：v11（ADR-0077）迁移链 ----------
+
+    fn make_v10() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_to(&conn, 10).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 10);
+        conn
+    }
+
+    fn scalar_i64(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn v10_to_v11_migrates_and_backfill_is_exact() {
+        let conn = make_v10();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort)
+             VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0),
+                    (1, 'USD', '美元', 7250, 1, 0, 0, 1),
+                    (2, 'EUR', '欧元', 0, 1, 0, 0, 2);
+             INSERT INTO books(id, name, currency_id) VALUES
+                    (1, 'cny-clean', 0), (2, 'cny-foreign-detail', 0), (3, 'legacy-usd', 1);
+             INSERT INTO accounts(id, book_id, name, currency_id) VALUES
+                    (1, 1, 'a1', 0), (2, 2, 'a2', 0), (3, 3, 'a3', 1);
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents,
+                                 currency_id, currency_rate_x1000)
+             VALUES (1, 1, 0, 1000, 12345, 0, 1000),
+                    (2, 2, 0, 1000, 999, 1, 7250),
+                    (3, 3, 0, 1000, 5000, 1, 7250);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 11);
+
+        let cny: (String, i64, i64, i64, String, String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date,
+                        rate_updated_ms
+                 FROM currencies WHERE id = 0",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            cny,
+            (
+                "¥".to_string(),
+                2,
+                0,
+                100_000_000,
+                "base".to_string(),
+                String::new(),
+                0
+            )
+        );
+        let usd: (String, i64, i64, i64, String, String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date,
+                        rate_updated_ms
+                 FROM currencies WHERE id = 1",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            usd,
+            (
+                String::new(),
+                2,
+                1,
+                725_000_000,
+                "legacy_x1000".to_string(),
+                String::new(),
+                0
+            )
+        );
+        let eur: (i64, String, i64) = conn
+            .query_row(
+                "SELECT rate_e8, rate_source, decimals_unknown FROM currencies WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(eur, (0, "legacy_invalid".to_string(), 1));
+
+        let d1: (i64, String, String, i64) = conn
+            .query_row(
+                "SELECT currency_rate_e8, currency_rate_source, currency_rate_date,
+                        currency_rate_est FROM details WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(d1, (100_000_000, "identity".to_string(), String::new(), 0));
+        for id in [2, 3] {
+            let row: (i64, String, i64) = conn
+                .query_row(
+                    "SELECT currency_rate_e8, currency_rate_source, currency_rate_est
+                     FROM details WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(row, (725_000_000, "legacy_x1000".to_string(), 1));
+        }
+
+        let audits: Vec<(i64, i64, i64)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, currency_audit, currency_audit_ms FROM books ORDER BY id")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(audits, vec![(1, 0, 0), (2, 1, 0), (3, 1, 0)]);
+    }
+
+    #[test]
+    fn v10_to_v11_backfill_types_are_integer() {
+        let conn = make_v10();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000) VALUES
+                (0, 'CNY', '人民币', 1000),
+                (1, 'USD', '美元', 1),
+                (2, 'EUR', '欧元', 0),
+                (3, 'GBP', '英镑', 92233720368547),
+                (4, 'JPY', '日元', 92233720368548),
+                (5, 'KRW', '韩元', 9223372036854775807),
+                (6, 'THB', '泰铢', -7);
+             INSERT INTO books(id, name, currency_id) VALUES (1, 'b', 0);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents,
+                                 currency_id, currency_rate_x1000)
+             VALUES (1, 0, 1000, 100, 0, 1000),
+                    (1, 0, 1000, 100, 1, 1),
+                    (1, 0, 1000, 100, 2, 0),
+                    (1, 0, 1000, 100, 3, 92233720368547),
+                    (1, 0, 1000, 100, 4, 92233720368548),
+                    (1, 0, 1000, 100, 5, 9223372036854775807),
+                    (1, 0, 1000, 100, 6, -7);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT typeof(decimals), typeof(decimals_unknown), typeof(rate_e8),
+                        typeof(rate_updated_ms), typeof(symbol)
+                 FROM currencies",
+            )
+            .unwrap();
+        let rows: Vec<(String, String, String, String, String)> = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(rows.len(), 7);
+        for row in rows {
+            assert_eq!(
+                row,
+                (
+                    "integer".to_string(),
+                    "integer".to_string(),
+                    "integer".to_string(),
+                    "integer".to_string(),
+                    "text".to_string()
+                ),
+                "currencies 回填列必须保持整数/文本类型，不得被提升为 REAL"
+            );
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT typeof(currency_rate_e8), typeof(currency_rate_est),
+                        typeof(currency_rate_date), typeof(currency_rate_source)
+                 FROM details",
+            )
+            .unwrap();
+        let drow: Vec<(String, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(drow.len(), 7);
+        for row in drow {
+            assert_eq!(
+                row,
+                (
+                    "integer".to_string(),
+                    "integer".to_string(),
+                    "text".to_string(),
+                    "text".to_string()
+                ),
+                "details 回填列类型"
+            );
+        }
+
+        let brow: (String, String, String) = conn
+            .query_row(
+                "SELECT typeof(currency_audit), typeof(currency_audit_ms),
+                        typeof(currency_id) FROM books WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(brow, ("integer".into(), "integer".into(), "integer".into()));
+    }
+
+    #[test]
+    fn v10_to_v11_backfill_overflow_boundaries() {
+        let conn = make_v10();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000) VALUES
+                (0, 'CNY', '人民币', 1000),
+                (1, 'USD', '美元', 1),
+                (2, 'EUR', '欧元', 0),
+                (3, 'GBP', '英镑', -7),
+                (4, 'JPY', '日元', 92233720368547),
+                (5, 'KRW', '韩元', 92233720368548),
+                (6, 'THB', '泰铢', 9223372036854775807),
+                (7, 'cny', '小写人民币', 0);
+             INSERT INTO books(id, name, currency_id) VALUES (1, 'b', 0);
+             INSERT INTO details(book_id, detail_type, time_ms, amount_cents,
+                                 currency_id, currency_rate_x1000)
+             VALUES (1, 0, 1000, 100, 0, 9223372036854775807),
+                    (1, 0, 1000, 100, 1, 1),
+                    (1, 0, 1000, 100, 1, 0),
+                    (1, 0, 1000, 100, 1, -1),
+                    (1, 0, 1000, 100, 1, 92233720368547),
+                    (1, 0, 1000, 100, 1, 92233720368548);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+
+        let rate = |id: i64| -> (i64, String) {
+            conn.query_row(
+                "SELECT rate_e8, rate_source FROM currencies WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(rate(1), (100_000, "legacy_x1000".into()));
+        assert_eq!(rate(2), (0, "legacy_invalid".into()));
+        assert_eq!(rate(3), (0, "legacy_invalid".into()));
+        assert_eq!(rate(4), (9_223_372_036_854_700_000, "legacy_x1000".into()));
+        assert_eq!(rate(5), (0, "legacy_invalid".into()));
+        assert_eq!(rate(6), (0, "legacy_invalid".into()));
+        // UPPER(code) = CNY 即使 id 非 0 也按基准币回填
+        assert_eq!(rate(7), (100_000_000, "base".into()));
+        let cny_symbol: (String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals_unknown FROM currencies WHERE id = 7",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(cny_symbol, ("¥".to_string(), 0));
+
+        let detail = |id: i64| -> (i64, String, i64) {
+            conn.query_row(
+                "SELECT currency_rate_e8, currency_rate_source, currency_rate_est
+                 FROM details WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            detail(1),
+            (100_000_000, "identity".to_string(), 0),
+            "currency_id=0 恒为 identity，忽略旧汇率"
+        );
+        assert_eq!(detail(2), (100_000, "legacy_x1000".into(), 1));
+        assert_eq!(detail(3), (0, "legacy_invalid".into(), 1));
+        assert_eq!(detail(4), (0, "legacy_invalid".into(), 1));
+        assert_eq!(
+            detail(5),
+            (9_223_372_036_854_700_000, "legacy_x1000".into(), 1)
+        );
+        assert_eq!(detail(6), (0, "legacy_invalid".into(), 1));
+    }
+
+    #[test]
+    fn v10_to_v11_audit_predicate_matrix() {
+        let conn = make_v10();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000) VALUES
+                (0, 'CNY', '人民币', 1000),
+                (1, 'USD', '美元', 7250),
+                (2, 'EUR', '欧元', 0),
+                (3, 'GBP', '英镑', 8000);
+             INSERT INTO books(id, name, currency_id) VALUES
+                (1, 'cny-clean', 0),
+                (2, 'cny-foreign-detail', 0),
+                (3, 'legacy-non-rmb', 1),
+                (4, 'cny-account-mismatch', 0),
+                (5, 'cny-soft-deleted-foreign', 0),
+                (6, 'cny-legacy-invalid-currency', 0),
+                (7, 'cny-decimals-unknown', 0);
+             INSERT INTO accounts(id, book_id, name, currency_id) VALUES
+                (1, 1, 'a1', 0),
+                (2, 2, 'a2', 0),
+                (3, 3, 'a3', 1),
+                (4, 4, 'a4', 1),
+                (5, 5, 'a5', 0),
+                (6, 6, 'a6', 0),
+                (7, 7, 'a7', 0);
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents,
+                                 currency_id, currency_rate_x1000, deleted)
+             VALUES (1, 1, 0, 1000, 100, 0, 1000, 0),
+                    (2, 2, 0, 1000, 100, 1, 7250, 0),
+                    (3, 3, 0, 1000, 100, 1, 7250, 0),
+                    (4, 4, 0, 1000, 100, 0, 1000, 0),
+                    (5, 5, 0, 1000, 100, 1, 7250, 1),
+                    (6, 6, 0, 1000, 100, 2, 0, 0),
+                    (7, 7, 0, 1000, 100, 3, 8000, 0);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+
+        let audit = |id: i64| -> i64 {
+            conn.query_row(
+                "SELECT currency_audit FROM books WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(audit(1), 0, "CNY 无外币明细 audit=0");
+        assert_eq!(audit(2), 1, "CNY 有外币明细 audit=1（仍可按 CNY 规则写）");
+        assert_eq!(audit(3), 1, "旧非 RMB 账本 audit=1 只读");
+        assert_eq!(audit(4), 1, "账户币种与账本不一致 audit=1");
+        assert_eq!(audit(5), 1, "软删外币明细也计入审计");
+        assert_eq!(
+            audit(6),
+            1,
+            "引用 c.rate_source='legacy_invalid' 与明细 legacy_invalid 时 audit=1"
+        );
+        assert_eq!(audit(7), 1, "引用 currencies.decimals_unknown=1 时 audit=1");
+
+        // 只读谓词：仅「非 0 书币种 && audit=1」不可写；CNY audit=1 可写。
+        let read_only = |id: i64| -> bool {
+            let (cid, a): (i64, i64) = conn
+                .query_row(
+                    "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            cid != 0 && a == 1
+        };
+        assert!(!read_only(2), "CNY 账本即使 audit=1 也可写");
+        assert!(read_only(3), "旧非 RMB audit=1 只读");
+
+        // 迁移后新建的非 RMB 账本默认 audit=0，可按书币种写。
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id) VALUES (8, 'new-usd', 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(audit(8), 0);
+        assert!(!read_only(8));
+    }
+
+    #[test]
+    fn v10_to_v11_preserves_amount_columns() {
+        let conn = make_v10();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000) VALUES
+                (0, 'CNY', '人民币', 1000), (1, 'USD', '美元', 7250);
+             INSERT INTO books(id, name, currency_id) VALUES (1, 'b', 0);
+             INSERT INTO accounts(id, book_id, name, balance_cents, opening_balance_cents)
+                VALUES (1, 1, 'a', 50000, 40000);
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents,
+                                 currency_id, currency_amount_cents, currency_rate_x1000, deleted)
+             VALUES (1, 1, 0, 1000, 12345, 0, NULL, 1000, 0),
+                    (2, 1, 0, 2000, 6789, 1, 1000, 6500, 0),
+                    (3, 1, 0, 3000, 555, 1, 80, 6800, 1);",
+        )
+        .unwrap();
+        type LegacyRow = (i64, i64, Option<i64>, i64, i64, i64, i64);
+        let snapshot = |conn: &Connection| -> Vec<LegacyRow> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, amount_cents, currency_amount_cents, currency_id,
+                            currency_rate_x1000, deleted, from_src FROM details ORDER BY id",
+                )
+                .unwrap();
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+        };
+        let before: Vec<LegacyRow> = snapshot(&conn);
+        let before_account: (i64, i64) = conn
+            .query_row(
+                "SELECT balance_cents, opening_balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let after: Vec<LegacyRow> = snapshot(&conn);
+        assert_eq!(after, before, "v11 不得改写既有金额/币种/汇率/软删列");
+        let after_account: (i64, i64) = conn
+            .query_row(
+                "SELECT balance_cents, opening_balance_cents FROM accounts WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after_account, before_account);
+    }
+
+    #[test]
+    fn fresh_v11_schema_matches_expected_columns() {
+        let conn = crate::open_memory().unwrap();
+        assert_eq!(SCHEMA_VERSION, 11);
+
+        let cols = |table: &str| -> Vec<String> {
+            let mut stmt = conn
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        for c in [
+            "symbol",
+            "decimals",
+            "decimals_unknown",
+            "rate_e8",
+            "rate_source",
+            "rate_date",
+            "rate_updated_ms",
+        ] {
+            assert!(
+                cols("currencies").iter().any(|x| x == c),
+                "缺 currencies.{c}"
+            );
+        }
+        for c in [
+            "currency_rate_e8",
+            "currency_rate_date",
+            "currency_rate_source",
+            "currency_rate_est",
+        ] {
+            assert!(cols("details").iter().any(|x| x == c), "缺 details.{c}");
+        }
+        for c in ["currency_audit", "currency_audit_ms"] {
+            assert!(cols("books").iter().any(|x| x == c), "缺 books.{c}");
+        }
+        assert_eq!(
+            cols("exchange_rates"),
+            vec![
+                "rate_date",
+                "base_code",
+                "quote_code",
+                "rate_e8",
+                "source",
+                "fetched_ms"
+            ]
+        );
+        let er_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='exchange_rates'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(er_sql.contains("PRIMARY KEY (base_code, quote_code, rate_date, source)"));
+        assert!(er_sql.contains("CHECK (rate_e8 > 0)"));
+        assert!(er_sql.contains("CHECK (source IN ('frankfurter', 'ecb'))"));
+
+        let idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type='index' AND name IN ('idx_books_currency_audit', 'idx_details_currency')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 2);
+        let audit_idx_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master
+                 WHERE type='index' AND name='idx_books_currency_audit'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audit_idx_sql.to_lowercase().contains("where"));
+        assert!(audit_idx_sql.contains("currency_audit = 1"));
+
+        // CHECK 约束生效
+        assert!(conn
+            .execute(
+                "INSERT INTO currencies(code, name, decimals) VALUES ('TST', 't', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO currencies(code, name, decimals_unknown) VALUES ('TST', 't', 2)",
+                [],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT OR IGNORE INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO books(id, name) VALUES (99, 'x')", [])
+            .unwrap();
+        assert!(conn
+            .execute("UPDATE books SET currency_audit = 3 WHERE id = 99", [])
+            .is_err());
+        for v in [0, 1, 2] {
+            conn.execute("UPDATE books SET currency_audit = ?1 WHERE id = 99", [v])
+                .unwrap();
+        }
+        assert!(conn
+            .execute(
+                "INSERT INTO exchange_rates(rate_date, base_code, quote_code, rate_e8, source)
+                 VALUES ('2026-12-15', 'CNY', 'USD', 0, 'frankfurter')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO exchange_rates(rate_date, base_code, quote_code, rate_e8, source)
+                 VALUES ('2026-12-15', 'CNY', 'USD', 100, 'manual')",
+                [],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO exchange_rates(rate_date, base_code, quote_code, rate_e8, source)
+             VALUES ('2026-12-15', 'CNY', 'USD', 100, 'frankfurter')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn v11_upgrade_notice_only_for_existing_books() {
+        // 空库升级不写升级提示
+        let empty = make_v10();
+        migrate(&empty).unwrap();
+        assert_eq!(
+            scalar_i64(
+                &empty,
+                "SELECT COUNT(*) FROM configs WHERE key = 'mc_v11_upgrade_notice'"
+            ),
+            0
+        );
+
+        // 已有账本的库升级写一次性提示
+        let with_book = make_v10();
+        with_book
+            .execute_batch(
+                "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
+                 INSERT INTO books(id, name) VALUES (1, 'b');",
+            )
+            .unwrap();
+        migrate(&with_book).unwrap();
+        let notice: String = with_book
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'mc_v11_upgrade_notice'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(notice, "1");
+        migrate(&with_book).unwrap();
+        assert_eq!(
+            scalar_i64(
+                &with_book,
+                "SELECT COUNT(*) FROM configs WHERE key = 'mc_v11_upgrade_notice'"
+            ),
+            1,
+            "重复迁移不得重复写提示"
+        );
+    }
+
+    #[test]
+    fn migrate_twice_is_idempotent() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("rstar-v11-open-{}-{unique}.db", std::process::id()));
+        {
+            let conn = Connection::open(&path).unwrap();
+            crate::apply_pragmas(&conn, false).unwrap();
+            migrate_to(&conn, 10).unwrap();
+            conn.execute_batch(
+                "INSERT INTO currencies(id, code, name, rate_x1000) VALUES
+                    (0, 'CNY', '人民币', 1000), (1, 'USD', '美元', 7250);
+                 INSERT INTO books(id, name, currency_id) VALUES (1, 'b', 0);
+                 INSERT INTO details(book_id, detail_type, time_ms, amount_cents,
+                                     currency_id, currency_rate_x1000)
+                 VALUES (1, 0, 1000, 500, 1, 7250);",
+            )
+            .unwrap();
+        }
+        // 第一次 open：迁移到 v11
+        let conn = crate::open(&path).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 11);
+        assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
+        assert_eq!(
+            scalar_i64(&conn, "SELECT rate_e8 FROM currencies WHERE id = 1"),
+            725_000_000
+        );
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        drop(conn);
+        // 第二次 open：版本/数据/升级提示都不重复
+        let conn = crate::open(&path).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 11);
+        assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT COUNT(*) FROM configs WHERE key = 'mc_v11_upgrade_notice'"
+            ),
+            1
+        );
+        assert_eq!(
+            scalar_i64(&conn, "SELECT currency_rate_e8 FROM details WHERE id = 1"),
+            725_000_000
+        );
+        drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

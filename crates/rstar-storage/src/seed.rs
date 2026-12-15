@@ -1010,6 +1010,166 @@ pub const SEED_MEMBERS: &[(&str, bool)] = &[
     ("家庭公共", false),
 ];
 
+/// 预置币种定义（ADR-0077 Stage 1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresetCurrency {
+    /// ISO 代码
+    pub code: &'static str,
+    /// 显示名
+    pub name: &'static str,
+    /// 显示符号（空串时由上层退化为代码）
+    pub symbol: &'static str,
+    /// 小数位（仅 0 或 2）
+    pub decimals: i64,
+    /// 排序
+    pub sort: i64,
+}
+
+/// 首批预置 15 币种；CNY 固定 id=0，其余按 sort 顺序。
+pub const PRESET_CURRENCIES: &[PresetCurrency] = &[
+    PresetCurrency {
+        code: "CNY",
+        name: "人民币",
+        symbol: "¥",
+        decimals: 2,
+        sort: 0,
+    },
+    PresetCurrency {
+        code: "USD",
+        name: "美元",
+        symbol: "US$",
+        decimals: 2,
+        sort: 1,
+    },
+    PresetCurrency {
+        code: "EUR",
+        name: "欧元",
+        symbol: "€",
+        decimals: 2,
+        sort: 2,
+    },
+    PresetCurrency {
+        code: "JPY",
+        name: "日元",
+        symbol: "¥",
+        decimals: 0,
+        sort: 3,
+    },
+    PresetCurrency {
+        code: "HKD",
+        name: "港币",
+        symbol: "HK$",
+        decimals: 2,
+        sort: 4,
+    },
+    PresetCurrency {
+        code: "GBP",
+        name: "英镑",
+        symbol: "£",
+        decimals: 2,
+        sort: 5,
+    },
+    PresetCurrency {
+        code: "KRW",
+        name: "韩元",
+        symbol: "₩",
+        decimals: 0,
+        sort: 6,
+    },
+    PresetCurrency {
+        code: "TWD",
+        name: "新台币",
+        symbol: "NT$",
+        decimals: 2,
+        sort: 7,
+    },
+    PresetCurrency {
+        code: "SGD",
+        name: "新加坡元",
+        symbol: "S$",
+        decimals: 2,
+        sort: 8,
+    },
+    PresetCurrency {
+        code: "AUD",
+        name: "澳大利亚元",
+        symbol: "A$",
+        decimals: 2,
+        sort: 9,
+    },
+    PresetCurrency {
+        code: "CAD",
+        name: "加拿大元",
+        symbol: "C$",
+        decimals: 2,
+        sort: 10,
+    },
+    PresetCurrency {
+        code: "THB",
+        name: "泰铢",
+        symbol: "฿",
+        decimals: 2,
+        sort: 11,
+    },
+    PresetCurrency {
+        code: "MYR",
+        name: "马来西亚林吉特",
+        symbol: "RM",
+        decimals: 2,
+        sort: 12,
+    },
+    PresetCurrency {
+        code: "RUB",
+        name: "俄罗斯卢布",
+        symbol: "₽",
+        decimals: 2,
+        sort: 13,
+    },
+    PresetCurrency {
+        code: "VND",
+        name: "越南盾",
+        symbol: "₫",
+        decimals: 0,
+        sort: 14,
+    },
+];
+
+/// 幂等写入预置币种：按 `UPPER(code)` 查重（含软删行），已存在任何状态都不覆盖、
+/// 不重插，因此用户软删预置币种后不会复活。 CNY 固定 id=0；其余币种预置为启用、
+/// 自动汇率开启、无缓存汇率（未取率前由上层返回缺率错误，绝不静默 1:1）。
+pub fn ensure_preset_currencies(conn: &Connection) -> Result<(), StorageError> {
+    let tx = conn.unchecked_transaction()?;
+    for p in PRESET_CURRENCIES {
+        let exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM currencies WHERE UPPER(code) = ?1",
+            [p.code],
+            |r| r.get(0),
+        )?;
+        if exists > 0 {
+            continue;
+        }
+        if p.code == "CNY" {
+            tx.execute(
+                "INSERT OR IGNORE INTO currencies(
+                     id, code, name, rate_x1000, use, auto, custom, sort, deleted,
+                     symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date, rate_updated_ms)
+                 VALUES (0, 'CNY', ?1, 1000, 1, 0, 0, ?2, 0, ?3, 2, 0, 100000000, 'base', '', 0)",
+                rusqlite::params![p.name, p.sort, p.symbol],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO currencies(
+                     code, name, rate_x1000, use, auto, custom, sort, deleted,
+                     symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date, rate_updated_ms)
+                 VALUES (?1, ?2, 0, 1, 1, 0, ?3, 0, ?4, ?5, 0, 0, '', '', 0)",
+                rusqlite::params![p.code, p.name, p.sort, p.symbol, p.decimals],
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// 建账默认数据：人民币(id=0)、默认账本(id=1)、默认现金账户、默认分类与成员/分组。
 ///
 /// 幂等：默认账本已存在时直接返回，不重复插入。
@@ -1023,10 +1183,13 @@ pub fn seed_default_data(conn: &Connection) -> Result<(), StorageError> {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    // 人民币（原 App 硬编码 RMB=(0, "人民币", "CNY", 1.0f) → rate_x1000=1000）
+    // 人民币（原 App 硬编码 RMB=(0, "人民币", "CNY", 1.0f) → rate_x1000=1000；
+    // v11 CNY 元数据同步写全，供新库直接按基准币种读取）
     tx.execute(
-        "INSERT OR IGNORE INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort)
-         VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0)",
+        "INSERT OR IGNORE INTO currencies(
+             id, code, name, rate_x1000, use, auto, custom, sort,
+             symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date, rate_updated_ms)
+         VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0, '¥', 2, 0, 100000000, 'base', '', 0)",
         [],
     )?;
     // 默认账本（c3/e.java：AccountBookEntity(1, "日常账本"), theme=1；icon 留空）
@@ -1195,5 +1358,221 @@ mod tests {
             })
             .unwrap();
         assert_eq!(ktv_icon, "卡拉OK");
+    }
+
+    #[test]
+    fn preset_seed_inserts_15_enabled_and_is_idempotent() {
+        let conn = crate::open_memory().unwrap();
+        ensure_preset_currencies(&conn).unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM currencies"), 15);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM currencies WHERE use = 1 AND deleted = 0"
+            ),
+            15,
+            "Stage 1 预置全部启用"
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM currencies WHERE decimals_unknown = 1"
+            ),
+            0
+        );
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM currencies WHERE custom = 1"),
+            0
+        );
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM currencies WHERE decimals = 0"),
+            3,
+            "JPY/KRW/VND 为 0 位小数"
+        );
+
+        let cny: (i64, String, String, String, i64, i64, i64, String, i64, i64) = conn
+            .query_row(
+                "SELECT id, code, name, symbol, decimals, decimals_unknown, rate_e8,
+                        rate_source, rate_x1000, auto
+                 FROM currencies WHERE UPPER(code) = 'CNY'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            cny,
+            (
+                0,
+                "CNY".into(),
+                "人民币".into(),
+                "¥".into(),
+                2,
+                0,
+                100_000_000,
+                "base".into(),
+                1000,
+                0
+            )
+        );
+        let usd: (i64, String, String, i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT sort, symbol, name, decimals, rate_e8, auto, use
+                 FROM currencies WHERE code = 'USD'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            usd,
+            (1, "US$".into(), "美元".into(), 2, 0, 1, 1),
+            "非 CNY 预置启用、自动汇率开、缓存汇率留空"
+        );
+        let jpy: (i64, String, i64, i64) = conn
+            .query_row(
+                "SELECT decimals, symbol, sort, rate_x1000 FROM currencies WHERE code = 'JPY'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(jpy, (0, "¥".into(), 3, 0));
+
+        // 重复调用不重复插入、不改值
+        conn.execute(
+            "UPDATE currencies SET name = '美元改名' WHERE code = 'USD'",
+            [],
+        )
+        .unwrap();
+        ensure_preset_currencies(&conn).unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM currencies"), 15);
+        let usd_name: String = conn
+            .query_row("SELECT name FROM currencies WHERE code = 'USD'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(usd_name, "美元改名", "已存在行不得被预置覆盖");
+    }
+
+    #[test]
+    fn preset_delete_does_not_resurrect() {
+        let conn = crate::open_memory().unwrap();
+        ensure_preset_currencies(&conn).unwrap();
+        let eur_id: i64 = conn
+            .query_row("SELECT id FROM currencies WHERE code = 'EUR'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        crate::repo::CurrencyRepo::new(&conn)
+            .soft_delete(eur_id)
+            .unwrap();
+
+        ensure_preset_currencies(&conn).unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM currencies"), 15);
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM currencies WHERE deleted = 0"),
+            14
+        );
+        let eur_rows: Vec<(i64, i64)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, deleted FROM currencies WHERE UPPER(code) = 'EUR'")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(eur_rows, vec![(eur_id, 1)], "软删后不得复活或重插");
+    }
+
+    #[test]
+    fn preset_skips_existing_codes_including_deleted() {
+        let conn = crate::open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000) VALUES (0, 'CNY', '人民币', 1000);
+             INSERT INTO currencies(code, name, rate_x1000, deleted)
+                 VALUES ('usd', '旧美元', 7000, 1);",
+        )
+        .unwrap();
+        ensure_preset_currencies(&conn).unwrap();
+        // CNY 保持旧值不被覆盖（由迁移回填负责）；小写 usd 软删行阻止新增 USD。
+        let cny: (String, i64) = conn
+            .query_row(
+                "SELECT symbol, rate_e8 FROM currencies WHERE id = 0",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(cny, (String::new(), 0));
+        let usd_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM currencies WHERE UPPER(code) = 'USD'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(usd_count, 1, "按 UPPER(code) 查重含 deleted=1");
+        let usd_deleted: i64 = conn
+            .query_row(
+                "SELECT deleted FROM currencies WHERE UPPER(code) = 'USD'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(usd_deleted, 1);
+        // 15 条预置中 CNY 与 USD 已存在（不覆盖/不重插），其余 13 条新增。
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM currencies"), 15);
+    }
+
+    #[test]
+    fn new_seed_cny_has_v11_metadata_and_book_audit_zero() {
+        let conn = seeded_conn();
+        let cny: (String, i64, i64, i64, String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_x1000
+                 FROM currencies WHERE id = 0",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(cny, ("¥".into(), 2, 0, 100_000_000, "base".into(), 1000));
+        let book: (i64, i64) = conn
+            .query_row(
+                "SELECT currency_audit, currency_audit_ms FROM books WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(book, (0, 0), "新装默认账本无待审计标记");
     }
 }

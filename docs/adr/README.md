@@ -74,6 +74,7 @@
 | [0074](ADR-0074-update-checkpoints.md) | 更新检查点：09:00/16:00 本地检查、漏检补最近一个、失败不推进、F6 详情失败仍提示、根级弹窗与自动开关 | 已批准（已实施） |
 | [0075](ADR-0075-cross-book-transfer-v2.md) | 跨账本转移 v2：自动建字典、组合整组随迁、照片复制（缺失跳过）、`TRANSFER_ERR:<code>:` 错误前缀与只读组合预览接口 | 已批准（Rust 侧已实施） |
 | [0076](ADR-0076-member-tag-shop-retirement-plan-b.md) | 成员/标签/商家入口停用（方案 B）：隐藏 UI、停写默认分摊、真实分摊转移谓词、退款删除守卫与错误映射 | 已实施（owner 2026-12-15 拍板） |
+| [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施） |
 
 ## 新增 ADR 的最小格式
 
