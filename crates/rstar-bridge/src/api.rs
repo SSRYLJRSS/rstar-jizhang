@@ -259,8 +259,12 @@ pub struct DetailDto {
     pub bx_state: i64,
     /// 标签 id 列表（无标签 = 空）
     pub tag_ids: Vec<i64>,
-    /// 成员 id 列表（无分摊 = 空）
+    /// 成员 id 列表（无分摊 = 空；保留历史分摊成员，不改语义）
     pub member_ids: Vec<i64>,
+    /// 是否存在真实成员分摊：多人、非默认成员、单条金额不等于明细金额，
+    /// 或非空 legacy `member_amount_json` 不属于单个默认成员全额；
+    /// 单个默认成员的全额分摊视同无分摊（方案 B 口径，见 ADR-0076 与 ADR-0075 拒绝谓词）。
+    pub has_member_split: bool,
     /// 商家 id（0 = 无）
     pub shop_id: i64,
     /// 商家名（快照优先，缺失按 shop_id 回查；无 = 空串）
@@ -637,10 +641,12 @@ fn detail_dto_of(
         .list_for_detail(d.id)
         .map(|tags| tags.into_iter().map(|t| t.id).collect())
         .unwrap_or_default();
-    let member_ids = MemberRepo::new(conn)
+    let member_shares = MemberRepo::new(conn)
         .list_detail_shares(d.id)
-        .map(|shares| shares.into_iter().map(|s| s.member_id).collect())
         .unwrap_or_default();
+    let member_ids = member_shares.iter().map(|s| s.member_id).collect();
+    let has_member_split =
+        detail_has_real_member_split_with_shares(conn, d, &member_shares).unwrap_or(false);
     // 商家名：快照优先，缺失时按 shop_id 回查（软删商家仍可显示历史名）
     let shop_name = match d
         .shop_name
@@ -684,6 +690,7 @@ fn detail_dto_of(
         bx_state: i64::from(d.bx_state),
         tag_ids,
         member_ids,
+        has_member_split,
         shop_id: d.shop_id.unwrap_or(0),
         shop_name,
         // 优惠/手续费（ADR-0045）：只记录与展示，不减余额/统计。
@@ -705,6 +712,190 @@ fn detail_dto_of(
         checked: d.checked,
         img_json: d.img_json.clone().unwrap_or_default(),
     }
+}
+
+/// 判断明细是否有「真实成员分摊」（方案 B 口径）。
+///
+/// 单个默认成员的全额分摊（v1.91 新账遗留）视同无分摊；多人、非默认成员、
+/// 单条金额不等于明细金额，或 legacy `member_amount_json` 不属于单个默认成员
+/// 全额时，才算真实分摊。分摊行与 legacy JSON 同时存在时任一 satisfy 即拒绝。
+fn detail_has_real_member_split(conn: &Connection, d: &Detail) -> Result<bool, StorageError> {
+    let shares = MemberRepo::new(conn).list_detail_shares(d.id)?;
+    detail_has_real_member_split_with_shares(conn, d, &shares)
+}
+
+fn detail_has_real_member_split_with_shares(
+    conn: &Connection,
+    d: &Detail,
+    shares: &[DetailMemberShare],
+) -> Result<bool, StorageError> {
+    let default_member_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM members
+             WHERE book_id = ?1 AND deleted = 0 AND is_default = 1
+             ORDER BY id LIMIT 1",
+            [d.book_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if shares.len() > 1 {
+        return Ok(true);
+    }
+    if let Some(share) = shares.first() {
+        if Some(share.member_id) != default_member_id || share.amount_cents != d.amount_cents {
+            return Ok(true);
+        }
+    }
+    if let Some(raw) = d.member_amount_json.as_deref() {
+        if legacy_member_json_is_split(raw, d.amount_cents, default_member_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// legacy `member_amount_json` 是否构成真实分摊：空 / 空数组 / 单个默认成员全额 = 否；
+/// 其余（含无法解析的非空脏值）保守视为存在分摊。
+fn legacy_member_json_is_split(
+    raw: &str,
+    detail_amount_cents: i64,
+    default_member_id: Option<i64>,
+) -> bool {
+    let text = raw.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let Some(entries) = parse_legacy_member_shares(text) else {
+        return true;
+    };
+    if entries.is_empty() {
+        return false;
+    }
+    if entries.len() == 1 {
+        let (member_id, amount) = entries[0];
+        if Some(member_id) == default_member_id && amount == detail_amount_cents {
+            return false;
+        }
+    }
+    true
+}
+
+/// 解析 legacy 成员 JSON：`{"data":[{"memberId":..,"amount":..}]}`
+/// 或早期 map 形式 `{"<member_id>":<amount>}`。无法解析返回 `None`。
+fn parse_legacy_member_shares(raw: &str) -> Option<Vec<(i64, i64)>> {
+    let text = raw.trim();
+    if !text.starts_with('{') || !text.ends_with('}') {
+        return None;
+    }
+    if let Some(data_at) = text.find("\"data\"") {
+        let rest = &text[data_at + "\"data\"".len()..];
+        let open = rest.find('[')?;
+        let rest = &rest[open + 1..];
+        let close = rest.rfind(']')?;
+        let inner = rest[..close].trim();
+        if inner.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::new();
+        let mut cursor = inner;
+        loop {
+            cursor = cursor.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+            if cursor.is_empty() {
+                break;
+            }
+            if !cursor.starts_with('{') {
+                return None;
+            }
+            let end = cursor.find('}')?;
+            let obj = &cursor[..=end];
+            let member_id = json_i64_field(obj, "memberId")?;
+            let amount = json_raw_value(obj, "amount").and_then(parse_legacy_amount_cents)?;
+            out.push((member_id, amount));
+            cursor = &cursor[end + 1..];
+        }
+        return Some(out);
+    }
+    let inner = text[1..text.len() - 1].trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in inner.split(',') {
+        let part = part.trim();
+        let colon = part.find(':')?;
+        let key = part[..colon].trim().trim_matches('"').trim();
+        let member_id: i64 = key.parse().ok()?;
+        let amount = parse_legacy_amount_cents(part[colon + 1..].trim())?;
+        out.push((member_id, amount));
+    }
+    Some(out)
+}
+
+fn json_i64_field(obj: &str, key: &str) -> Option<i64> {
+    json_raw_value(obj, key)?.parse().ok()
+}
+
+/// 取 JSON 对象中指定 key 的原始值文本（去除两侧引号）。
+fn json_raw_value<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(pos) = obj[from..].find(&needle) {
+        let after_key = from + pos + needle.len();
+        let rest = obj[after_key..].trim_start();
+        if let Some(rest) = rest.strip_prefix(':') {
+            let value = rest.trim_start();
+            let end = value
+                .find(|c: char| c == ',' || c == '}' || c.is_whitespace())
+                .unwrap_or(value.len());
+            if end > 0 {
+                return Some(value[..end].trim_matches('"'));
+            }
+        }
+        from = after_key;
+    }
+    None
+}
+
+/// 旧 App 分摊金额可能是分（整数）或元（小数）：整数按分，小数按元换算为分。
+fn parse_legacy_amount_cents(raw: &str) -> Option<i64> {
+    let text = raw.trim().trim_matches('"').trim();
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (int_part, frac_part) = match text.split_once('.') {
+        Some((int_part, frac)) => (int_part, Some(frac)),
+        None => (text, None),
+    };
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let int_value: i64 = int_part.parse().ok()?;
+    let cents = match frac_part {
+        None => int_value,
+        Some(frac) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let mut digits = [0i64; 2];
+            for (index, byte) in frac.bytes().enumerate() {
+                match index {
+                    0 => digits[0] = i64::from(byte - b'0'),
+                    1 => digits[1] = i64::from(byte - b'0'),
+                    2 => {
+                        if byte >= b'5' {
+                            digits[1] += 1;
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            let frac_cents = digits[0] * 10 + digits[1];
+            int_value.checked_mul(100)?.checked_add(frac_cents)?
+        }
+    };
+    Some(if negative { -cents } else { cents })
 }
 
 /// 解析 `img_json`（旧 App `DetailPhotoModel` = `{"s":["path", ...]}`）里的图片张数。
@@ -1068,14 +1259,15 @@ pub fn soft_delete_detail(id: i64) -> Result<(), BridgeError> {
 /// 删除前的共享守卫（单删/批删/组合展开后都要先过）。
 ///
 /// - 有有效退款子单或父单退款字段的支出：拒绝，引导先撤销退款；
-/// - 退款/差额系统子单：拒绝普通删除，引导走退款撤销（专有入口会同步父单累计）。
+/// - 退款来源记录（`from_src=5`，含退款子单与退款差额行）：拒绝普通删除，
+///   引导走退款撤销（专有入口会同步父单累计；差额行同样受保护）。
 fn ensure_deletable_details(repo: &DetailRepo, ids: &[i64]) -> Result<(), StorageError> {
     for id in ids {
         let d = repo.get(*id)?;
         if d.deleted {
             continue;
         }
-        if d.detail_type == detail_type::SYSTEM && d.from_src == source::REFUND {
+        if d.from_src == source::REFUND {
             return Err(StorageError::Invalid("退款记录请在退款管理中撤销".into()));
         }
         if d.refund_amount_cents.unwrap_or(0) > 0 || !repo.list_refunds(*id)?.is_empty() {
@@ -4005,11 +4197,7 @@ fn transfer_details_to_book_on(
                 format!("含退款记录不能跨账本搬移: {}", d.id),
             ));
         }
-        if !MemberRepo::new(&tx).list_detail_shares(d.id)?.is_empty()
-            || d.member_amount_json
-                .as_deref()
-                .is_some_and(|json| !json.trim().is_empty())
-        {
+        if detail_has_real_member_split(&tx, d)? {
             return Err(transfer_err(
                 "unsupported_member",
                 format!("成员分摊记录不能跨账本搬移: {}", d.id),
@@ -13358,6 +13546,72 @@ mod tests {
         assert_eq!(summary(), 5_000);
     }
 
+    /// 退款差额行（同父单、`from_src=5`、非系统行）也不能绕过删除守卫；
+    /// 普通行仍可正常删除，整批含受保护行时全有或全无。
+    #[test]
+    fn refund_difference_row_is_delete_protected() {
+        let conn = seeded();
+        let a = cash_account(&conn);
+        let b = insert_account_on(&conn, DEFAULT_BOOK_ID, "B".into(), 1, 0, 0, true).unwrap();
+        let now = 1_795_860_000_000;
+        let parent = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            10_000,
+            0,
+            0,
+            a,
+            now,
+            "大件".into(),
+            RMB_ID,
+            1000,
+        )
+        .unwrap();
+        let refund = save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                parent_id: parent,
+                account_id: b,
+                amount_cents: 3_000,
+                difference_cents: 500,
+                time_ms: now + 1,
+                now_ms: now + 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let diff: i64 = conn
+            .query_row(
+                "SELECT id FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0",
+                [parent],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let other = add_expense(&conn, a, 0, 0, 5_000, now + 2);
+        let parent_err = soft_delete_detail_on(&conn, parent).unwrap_err();
+        assert_eq!(
+            parent_err.to_string(),
+            "非法数据: 这笔支出有退款，请先撤销退款再删除"
+        );
+        let child_err = soft_delete_detail_on(&conn, refund).unwrap_err();
+        assert_eq!(
+            child_err.to_string(),
+            "非法数据: 退款记录请在退款管理中撤销"
+        );
+        let diff_err = soft_delete_detail_on(&conn, diff).unwrap_err();
+        assert_eq!(diff_err.to_string(), "非法数据: 退款记录请在退款管理中撤销");
+        let batch_err = soft_delete_details_on(&conn, vec![diff, other]).unwrap_err();
+        assert_eq!(
+            batch_err.to_string(),
+            "非法数据: 退款记录请在退款管理中撤销"
+        );
+        assert!(!DetailRepo::new(&conn).get(diff).unwrap().deleted);
+        assert!(!DetailRepo::new(&conn).get(other).unwrap().deleted);
+        // 普通行单独可删。
+        soft_delete_detail_on(&conn, other).unwrap();
+        assert!(DetailRepo::new(&conn).get(other).unwrap().deleted);
+    }
+
     #[test]
     fn create_expense_then_summary_and_recent() {
         let conn = seeded();
@@ -16813,6 +17067,124 @@ mod tests {
         );
     }
 
+    /// item 54 方案 B：新建/编辑保存不再默认写成员分摊，也不写 legacy JSON。
+    #[test]
+    fn save_detail_without_shares_writes_no_member_rows_or_legacy_json() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let id = save_detail_full_on(&conn, save_input(acc, gid, cid)).unwrap();
+        assert!(list_detail_members_on(&conn, id).unwrap().is_empty());
+        let legacy: Option<String> = conn
+            .query_row(
+                "SELECT member_amount_json FROM details WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(legacy.is_none());
+        let dto = get_detail_on(&conn, id).unwrap();
+        assert!(dto.member_ids.is_empty());
+        assert!(!dto.has_member_split);
+
+        // 编辑旧记录未触碰分摊时传 null：保留旧分摊数据不新增，也不写 legacy JSON。
+        let mut create = save_input(acc, gid, cid);
+        create.member_shares = Some(vec![MemberShareDto {
+            member_id: 1,
+            amount_cents: 1_000,
+            is_custom: false,
+        }]);
+        let old = save_detail_full_on(&conn, create).unwrap();
+        let before_legacy: Option<String> = conn
+            .query_row(
+                "SELECT member_amount_json FROM details WHERE id = ?1",
+                [old],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(before_legacy.is_none());
+        let mut edit = save_input(acc, gid, cid);
+        edit.edit_id = old;
+        edit.remark = "只改备注".into();
+        save_detail_full_on(&conn, edit).unwrap();
+        assert_eq!(list_detail_members_on(&conn, old).unwrap().len(), 1);
+        let after_legacy: Option<String> = conn
+            .query_row(
+                "SELECT member_amount_json FROM details WHERE id = ?1",
+                [old],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(after_legacy.is_none());
+    }
+
+    /// 旧 v1.91 数据加载：默认单人全额分摊保留 member_ids 但不算真实分摊；
+    /// 多人/非默认/金额不符/legacy 非全额标记为真实分摊。
+    #[test]
+    fn detail_dto_marks_only_real_member_splits() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let make = || {
+            create_expense_on(
+                &conn,
+                DEFAULT_BOOK_ID,
+                1_000,
+                gid,
+                cid,
+                acc,
+                1_795_860_000_000,
+                String::new(),
+                RMB_ID,
+                1000,
+            )
+            .unwrap()
+        };
+        let default_full = make();
+        set_detail_members_on(
+            &conn,
+            default_full,
+            vec![MemberShareDto {
+                member_id: 1,
+                amount_cents: 1_000,
+                is_custom: false,
+            }],
+        )
+        .unwrap();
+        let dto = get_detail_on(&conn, default_full).unwrap();
+        assert_eq!(dto.member_ids, vec![1]);
+        assert!(!dto.has_member_split);
+
+        let other_member = make();
+        set_detail_members_on(
+            &conn,
+            other_member,
+            vec![MemberShareDto {
+                member_id: 2,
+                amount_cents: 1_000,
+                is_custom: false,
+            }],
+        )
+        .unwrap();
+        assert!(get_detail_on(&conn, other_member).unwrap().has_member_split);
+
+        let legacy_full = make();
+        conn.execute(
+            "UPDATE details SET member_amount_json = '{\"data\":[{\"memberId\":1,\"amount\":1000,\"custom\":false}]}' WHERE id = ?1",
+            [legacy_full],
+        )
+        .unwrap();
+        assert!(!get_detail_on(&conn, legacy_full).unwrap().has_member_split);
+
+        let legacy_split = make();
+        conn.execute(
+            "UPDATE details SET member_amount_json = '{\"1\":400,\"2\":600}' WHERE id = ?1",
+            [legacy_split],
+        )
+        .unwrap();
+        assert!(get_detail_on(&conn, legacy_split).unwrap().has_member_split);
+    }
+
     #[test]
     fn book_purge_deletes_budget_dependents_in_fk_order() {
         let conn = seeded();
@@ -19900,7 +20272,7 @@ mod tests {
                 shared,
                 &[DetailMemberShare {
                     detail_id: shared,
-                    member_id: 1,
+                    member_id: 2,
                     amount_cents: 100,
                     is_custom: false,
                 }],
@@ -19910,6 +20282,7 @@ mod tests {
             transfer_err_code(&try_copy(&conn, shared)),
             "unsupported_member"
         );
+        assert!(get_detail_on(&conn, shared).unwrap().has_member_split);
         let legacy_share = mk_transfer_expense(
             &conn,
             DEFAULT_BOOK_ID,
@@ -20044,6 +20417,167 @@ mod tests {
         .unwrap_err();
         assert_eq!(transfer_err_code(&err), "unsupported_combo_refund");
         no_side_effect(&conn);
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    /// item 54 方案 B：旧 v1.91 单个默认成员的全额分摊（新表或 legacy JSON）
+    /// 视同无分摊，不再拦截转移；真实多人/非默认/金额不符仍拒绝。
+    #[test]
+    fn transfer_member_split_only_rejects_real_splits() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("member-split");
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        let default_member: i64 = conn
+            .query_row(
+                "SELECT id FROM members
+                 WHERE book_id = ?1 AND deleted = 0 AND is_default = 1
+                 ORDER BY id LIMIT 1",
+                [DEFAULT_BOOK_ID],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let copy = |conn: &Connection, id: i64| -> Result<Vec<i64>, StorageError> {
+            transfer_details_to_book_on(
+                conn,
+                &BookTransferInput {
+                    ids: vec![id],
+                    target_book_id: target,
+                    now_ms: 0,
+                },
+                false,
+                &photo_root,
+            )
+        };
+        let mk = |remark: &str| {
+            mk_transfer_expense(
+                &conn,
+                DEFAULT_BOOK_ID,
+                Some(seed::DEFAULT_ACCOUNT_ID),
+                100,
+                remark,
+                1_000,
+            )
+        };
+
+        // 新表：单个默认成员全额 → 允许迁移。
+        let default_full = mk("默认全额");
+        MemberRepo::new(&conn)
+            .set_detail_shares(
+                default_full,
+                &[DetailMemberShare {
+                    detail_id: default_full,
+                    member_id: default_member,
+                    amount_cents: 100,
+                    is_custom: false,
+                }],
+            )
+            .unwrap();
+        assert!(!get_detail_on(&conn, default_full).unwrap().has_member_split);
+        assert!(copy(&conn, default_full).is_ok());
+
+        // legacy JSON：单个默认成员全额（data 数组与 map 两种形态）→ 允许迁移。
+        let legacy_data = mk("legacy-data全额");
+        conn.execute(
+            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
+            rusqlite::params![
+                format!("{{\"data\":[{{\"memberId\":{default_member},\"amount\":100,\"custom\":false}}]}}"),
+                legacy_data
+            ],
+        )
+        .unwrap();
+        assert!(!get_detail_on(&conn, legacy_data).unwrap().has_member_split);
+        assert!(copy(&conn, legacy_data).is_ok());
+        let legacy_map = mk("legacy-map全额");
+        conn.execute(
+            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
+            rusqlite::params![format!("{{\"{default_member}\":100}}"), legacy_map],
+        )
+        .unwrap();
+        assert!(!get_detail_on(&conn, legacy_map).unwrap().has_member_split);
+        assert!(copy(&conn, legacy_map).is_ok());
+
+        // 真实分摊：多人 / 非默认成员 / 金额不等于明细 / legacy 非默认或不全额。
+        let multi = mk("多人分摊");
+        MemberRepo::new(&conn)
+            .set_detail_shares(
+                multi,
+                &[
+                    DetailMemberShare {
+                        detail_id: multi,
+                        member_id: default_member,
+                        amount_cents: 60,
+                        is_custom: true,
+                    },
+                    DetailMemberShare {
+                        detail_id: multi,
+                        member_id: 2,
+                        amount_cents: 40,
+                        is_custom: true,
+                    },
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&copy(&conn, multi).unwrap_err()),
+            "unsupported_member"
+        );
+        assert!(get_detail_on(&conn, multi).unwrap().has_member_split);
+
+        let non_default = mk("非默认单成员");
+        MemberRepo::new(&conn)
+            .set_detail_shares(
+                non_default,
+                &[DetailMemberShare {
+                    detail_id: non_default,
+                    member_id: 2,
+                    amount_cents: 100,
+                    is_custom: false,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            transfer_err_code(&copy(&conn, non_default).unwrap_err()),
+            "unsupported_member"
+        );
+
+        let wrong_amount = mk("金额不符");
+        conn.execute(
+            "INSERT INTO detail_members(detail_id, member_id, amount_cents, is_custom)
+             VALUES (?1, ?2, 50, 0)",
+            rusqlite::params![wrong_amount, default_member],
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&copy(&conn, wrong_amount).unwrap_err()),
+            "unsupported_member"
+        );
+
+        let legacy_partial = mk("legacy-部分");
+        conn.execute(
+            "UPDATE details SET member_amount_json = '{\"1\":50}' WHERE id = ?1",
+            [legacy_partial],
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&copy(&conn, legacy_partial).unwrap_err()),
+            "unsupported_member"
+        );
+        let legacy_other = mk("legacy-非默认");
+        conn.execute(
+            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
+            rusqlite::params![
+                r#"{"data":[{"memberId":2,"amount":100,"custom":false}]}"#,
+                legacy_other
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            transfer_err_code(&copy(&conn, legacy_other).unwrap_err()),
+            "unsupported_member"
+        );
+        assert!(get_detail_on(&conn, legacy_other).unwrap().has_member_split);
         std::fs::remove_dir_all(&photo_root).ok();
     }
 

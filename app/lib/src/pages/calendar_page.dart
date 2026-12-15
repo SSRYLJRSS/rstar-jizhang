@@ -441,7 +441,6 @@ class _CalendarPageState extends State<CalendarPage> {
       _ => MoneyKind.neutral,
     };
     final meta = <String>[localHhmm(detail.timeMs)];
-    if (detail.shopName.isNotEmpty) meta.add(detail.shopName);
     if (detail.remark.isNotEmpty) meta.add(detail.remark);
     if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;

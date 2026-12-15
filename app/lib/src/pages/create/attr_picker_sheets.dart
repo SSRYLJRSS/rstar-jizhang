@@ -78,6 +78,8 @@ abstract final class MemberPickerSheet {
 }
 
 /// 标签选择器：多选（顶栏 ✓ 确认，未选表示无标签）。
+///
+/// 已停用：记账页不再显示标签入口；保留实现供旧数据兼容/恢复。
 abstract final class TagPickerSheet {
   /// 打开标签选择器，返回新标签 id 列表（取消返回 null）。
   static Future<List<int>?> show({
@@ -134,6 +136,8 @@ abstract final class TagPickerSheet {
 ///
 /// 返回 `null` = 取消（调用方保持原分摊）；返回空列表 = 不设分摊。
 /// 金额单位分；单人分摊等价于「整笔记在该成员名下」。
+///
+/// 已停用：支出/收入不再显示成员分摊入口；保留实现供旧数据兼容。
 abstract final class MemberSplitSheet {
   /// 打开分摊编辑器。
   static Future<List<MemberShareDto>?> show({
@@ -342,6 +346,8 @@ abstract final class MemberSplitSheet {
 }
 
 /// 商家选择器：单选（本轮只展示列表，新建商家由 WP-22 接入）。
+///
+/// 已停用：记账页不再显示商家入口；保留实现供旧数据兼容/恢复。
 abstract final class ShopPickerSheet {
   /// 打开商家选择器，返回选中商家（取消返回 null）。
   static Future<ShopDto?> show({

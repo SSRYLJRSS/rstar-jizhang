@@ -6,6 +6,7 @@
 // 路由：
 // - 账本管理 → `/books`；主题与显示 → `ThemeSettingsPage`；关于 → `AboutPage`
 //   （版本来自原生 PackageManager，RP-34）；
+// - 成员管理、标签与商家入口已隐藏（数据与路由保留只读兼容）；
 // - 其余 3 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
 library;
 
@@ -78,20 +79,6 @@ class SettingsPage extends StatelessWidget {
             title: s.categoryManage,
             subtitle: s.settingsCategoriesSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/categories'),
-          ),
-          _entry(
-            icon: Icons.sell_outlined,
-            iconColor: iconColor,
-            title: s.manageTagsShops,
-            subtitle: s.settingsTagsShopsSubtitle,
-            onTap: () => Navigator.of(context).pushNamed('/tags-shops'),
-          ),
-          _entry(
-            icon: Icons.people_outline,
-            iconColor: iconColor,
-            title: s.manageMembers,
-            subtitle: s.settingsMembersSubtitle,
-            onTap: () => Navigator.of(context).pushNamed('/members'),
           ),
           _entry(
             icon: Icons.link,

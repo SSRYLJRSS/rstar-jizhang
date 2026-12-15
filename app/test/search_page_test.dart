@@ -61,6 +61,7 @@ DetailDto _detail(
   bxState: 0,
   tagIds: Int64List(0),
   memberIds: Int64List(0),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,
@@ -303,7 +304,7 @@ void main() {
     expect(find.text('View 3 entries'), findsOneWidget);
   });
 
-  testWidgets('筛选：首屏保留时间/金额/分类/账户，标签商家成员在更多条件内', (tester) async {
+  testWidgets('筛选：首屏保留时间/金额/分类/账户，更多条件仅币种/报销，标签商家成员已隐藏', (tester) async {
     await tester.pumpWidget(
       _app(
         SearchFilterPage(
@@ -326,6 +327,8 @@ void main() {
     expect(find.text('More filters'), findsOneWidget);
 
     // 折叠态不渲染「更多条件」里的行。
+    expect(find.text('Currency'), findsNothing);
+    expect(find.text('Reimbursement'), findsNothing);
     expect(find.text('Tag'), findsNothing);
     expect(find.text('Merchant'), findsNothing);
     expect(find.text('Member'), findsNothing);
@@ -333,9 +336,11 @@ void main() {
     await tester.tap(find.text('More filters'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Tag'), findsOneWidget);
-    expect(find.text('Merchant'), findsOneWidget);
-    expect(find.text('Member'), findsOneWidget);
+    expect(find.text('Currency'), findsOneWidget);
+    expect(find.text('Reimbursement'), findsOneWidget);
+    expect(find.text('Tag'), findsNothing);
+    expect(find.text('Merchant'), findsNothing);
+    expect(find.text('Member'), findsNothing);
   });
 
   testWidgets('筛选：分类选择器复用直角分组行，左右两列无行间横线', (tester) async {

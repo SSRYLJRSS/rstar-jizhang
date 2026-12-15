@@ -341,6 +341,7 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   bxState: 1,
   tagIds: Int64List(0),
   memberIds: Int64List(0),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,

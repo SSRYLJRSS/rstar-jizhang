@@ -8502,6 +8502,7 @@ impl SseDecode for crate::api::DetailDto {
         let mut var_bxState = <i64>::sse_decode(deserializer);
         let mut var_tagIds = <Vec<i64>>::sse_decode(deserializer);
         let mut var_memberIds = <Vec<i64>>::sse_decode(deserializer);
+        let mut var_hasMemberSplit = <bool>::sse_decode(deserializer);
         let mut var_shopId = <i64>::sse_decode(deserializer);
         let mut var_shopName = <String>::sse_decode(deserializer);
         let mut var_preferentialCents = <i64>::sse_decode(deserializer);
@@ -8543,6 +8544,7 @@ impl SseDecode for crate::api::DetailDto {
             bx_state: var_bxState,
             tag_ids: var_tagIds,
             member_ids: var_memberIds,
+            has_member_split: var_hasMemberSplit,
             shop_id: var_shopId,
             shop_name: var_shopName,
             preferential_cents: var_preferentialCents,
@@ -11493,6 +11495,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailDto {
             self.bx_state.into_into_dart().into_dart(),
             self.tag_ids.into_into_dart().into_dart(),
             self.member_ids.into_into_dart().into_dart(),
+            self.has_member_split.into_into_dart().into_dart(),
             self.shop_id.into_into_dart().into_dart(),
             self.shop_name.into_into_dart().into_dart(),
             self.preferential_cents.into_into_dart().into_dart(),
@@ -13179,6 +13182,7 @@ impl SseEncode for crate::api::DetailDto {
         <i64>::sse_encode(self.bx_state, serializer);
         <Vec<i64>>::sse_encode(self.tag_ids, serializer);
         <Vec<i64>>::sse_encode(self.member_ids, serializer);
+        <bool>::sse_encode(self.has_member_split, serializer);
         <i64>::sse_encode(self.shop_id, serializer);
         <String>::sse_encode(self.shop_name, serializer);
         <i64>::sse_encode(self.preferential_cents, serializer);

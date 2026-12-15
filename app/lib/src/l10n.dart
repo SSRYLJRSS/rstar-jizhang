@@ -163,6 +163,8 @@ abstract class RstarStrings {
   String get msgSameAccounts; // 转出与转入账户相同
   String get msgSaveFailed; // 保存失败
   String get msgDeleteFailed; // 删除失败
+  String get deleteRefundChildBlocked; // 退款记录请在退款管理中撤销
+  String get deleteRefundedParentBlocked; // 这笔支出有退款，请先撤销退款再删除
   String get msgShareFailed; // 分享失败
   // 异常分类文案（format.dart 的 userError 使用；原始异常不直接展示）
   String get errNetwork; // 网络异常
@@ -3286,6 +3288,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgDeleteFailed => '删除失败';
   @override
+  String get deleteRefundChildBlocked => '退款记录请在退款管理中撤销';
+  @override
+  String get deleteRefundedParentBlocked => '这笔支出有退款，请先撤销退款再删除';
+  @override
   String get msgShareFailed => '分享失败';
   @override
   String get errNetwork => '网络异常，请检查网络后重试';
@@ -4048,7 +4054,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get searchHint => '搜索金额、分类、备注';
   @override
-  String get searchTip => '可输入金额、分类、标签、商家和备注';
+  String get searchTip => '可输入金额、分类和备注';
   @override
   String get searchTipFilter => '点击右上角漏斗可进行高级筛选';
   @override
@@ -6061,6 +6067,12 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get msgDeleteFailed => 'Delete failed';
   @override
+  String get deleteRefundChildBlocked =>
+      'This refund record cannot be deleted here. Undo it in Refund management.';
+  @override
+  String get deleteRefundedParentBlocked =>
+      'This expense has a refund. Undo the refund before deleting it.';
+  @override
   String get msgShareFailed => 'Share failed';
   @override
   String get errNetwork =>
@@ -6860,7 +6872,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get searchHint => 'Search amount, category or note';
   @override
-  String get searchTip => 'Search by amount, category, tag, merchant and note';
+  String get searchTip => 'Search by amount, category and note';
   @override
   String get searchTipFilter =>
       'Tap the funnel at top right for advanced filters';

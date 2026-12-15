@@ -196,17 +196,11 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   // ---- 回显名（字典加载后解析） ----
   String _categoryName = '';
   String _accountName = '';
-  String _memberName = '';
-  String _shopName = '';
   String _currencyCode = '';
-  List<String> _tagNames = const <String>[];
 
   // ---- 字典 ----
   List<CategoryGroupTreeDto> _tree = const <CategoryGroupTreeDto>[];
   List<AccountDto> _accounts = const <AccountDto>[];
-  List<TagDto> _tags = const <TagDto>[];
-  List<MemberDto> _members = const <MemberDto>[];
-  List<ShopDto> _shops = const <ShopDto>[];
   List<CurrencyDto> _currencies = const <CurrencyDto>[];
 
   bool _loading = true;
@@ -300,9 +294,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         data = SearchFilterData(
           tree: <CategoryGroupTreeDto>[...expenseTree, ...incomeTree],
           accounts: await listAccounts(bookId: bookId),
-          tags: await listTags(bookId: bookId),
-          members: await listMembers(bookId: bookId),
-          shops: await listShops(bookId: bookId),
           currencies: await listCurrencies(),
         );
         _bookId = bookId;
@@ -312,9 +303,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       setState(() {
         _tree = data.tree;
         _accounts = data.accounts;
-        _tags = data.tags;
-        _members = data.members;
-        _shops = data.shops;
         _currencies = data.currencies;
         _loading = false;
         _error = null;
@@ -394,19 +382,9 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     for (final account in _accounts) {
       if (account.id == _accountId) _accountName = account.name;
     }
-    for (final member in _members) {
-      if (member.id == _memberId) _memberName = member.name;
-    }
-    for (final shop in _shops) {
-      if (shop.id == _shopId) _shopName = shop.name;
-    }
     for (final currency in _currencies) {
       if (currency.id == _currencyId) _currencyCode = currency.code;
     }
-    _tagNames = <String>[
-      for (final tag in _tags)
-        if (_tagIds.contains(tag.id)) tag.name,
-    ];
   }
 
   /// 换账本：清空依赖旧库的选择并重载字典。
@@ -424,10 +402,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _tagIds.clear();
       _categoryName = '';
       _accountName = '';
-      _memberName = '';
-      _shopName = '';
       _currencyCode = '';
-      _tagNames = const <String>[];
       _loading = true;
     });
     await _load();
@@ -594,50 +569,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     });
   }
 
-  /// 标签多选。
-  Future<void> _pickTags() async {
-    final picked = await TagPickerSheet.show(
-      context: context,
-      tags: _tags,
-      selectedIds: _tagIds.toList(),
-    );
-    if (picked == null || !mounted) return;
-    _changed(() {
-      _tagIds
-        ..clear()
-        ..addAll(picked);
-      _resolveNames();
-    });
-  }
-
-  /// 角色（成员）选择。
-  Future<void> _pickMember() async {
-    final picked = await MemberPickerSheet.show(
-      context: context,
-      members: _members,
-      selectedId: _memberId,
-    );
-    if (picked == null || !mounted) return;
-    _changed(() {
-      _memberId = picked.id;
-      _memberName = picked.name;
-    });
-  }
-
-  /// 商家选择。
-  Future<void> _pickShop() async {
-    final picked = await ShopPickerSheet.show(
-      context: context,
-      shops: _shops,
-      selectedId: _shopId,
-    );
-    if (picked == null || !mounted) return;
-    _changed(() {
-      _shopId = picked.id;
-      _shopName = picked.name;
-    });
-  }
-
   /// 币种选择（含「全部」）。
   Future<void> _pickCurrency() async {
     final s = stringsOf(context);
@@ -738,10 +669,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _tagIds.clear();
       _categoryName = '';
       _accountName = '';
-      _memberName = '';
-      _shopName = '';
       _currencyCode = '';
-      _tagNames = const <String>[];
     });
   }
 
@@ -1052,45 +980,15 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     ]);
   }
 
-  /// 「更多条件」：属性 chips + 标签 / 商家 / 成员 / 币种 / 报销（默认折叠）。
+  /// 「更多条件」：属性 chips + 币种 / 报销（默认折叠）。
+  ///
+  /// 标签 / 商家 / 成员筛选入口已隐藏；旧过滤器字段仍按原值
+  /// 读取与回传（容错，不报错）。
   Widget _moreCard(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final rows = <Widget>[
       if (_moreOpen) _attrChips(s),
-      if (_moreOpen)
-        GroupedListTile(
-          icon: Icons.sell_outlined,
-          title: s.filterTag,
-          trailing: _valueText(
-            _multiLabel(s, _tagNames),
-            _tagNames.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-          ),
-          showChevron: true,
-          onTap: _pickTags,
-        ),
-      if (_moreOpen)
-        GroupedListTile(
-          icon: Icons.storefront_outlined,
-          title: s.filterShop,
-          trailing: _valueText(
-            _shopName.isEmpty ? s.all : _shopName,
-            _shopName.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-          ),
-          showChevron: true,
-          onTap: _pickShop,
-        ),
-      if (_moreOpen)
-        GroupedListTile(
-          icon: Icons.person_outline,
-          title: s.filterMember,
-          trailing: _valueText(
-            _memberName.isEmpty ? s.all : _memberName,
-            _memberName.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-          ),
-          showChevron: true,
-          onTap: _pickMember,
-        ),
       if (_moreOpen)
         GroupedListTile(
           icon: Icons.currency_exchange,
@@ -1263,13 +1161,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     overflow: TextOverflow.ellipsis,
     style: TextStyle(fontSize: Tokens.fontLabel, color: color),
   );
-
-  /// 多选值回显：1 个显示名字，多个显示「首个 +N」。
-  String _multiLabel(RstarStrings s, List<String> names) {
-    if (names.isEmpty) return s.all;
-    if (names.length == 1) return names.first;
-    return '${names.first} +${names.length - 1}';
-  }
 }
 
 /// 可选中胶囊（属性筛选 / 搜索历史共用；样式对齐 PillTabs 的单胶囊）。

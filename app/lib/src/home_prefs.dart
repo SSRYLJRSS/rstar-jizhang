@@ -29,6 +29,9 @@ const String kHomeBlockBudget = 'budget';
 const String kHomeBlockQuick = 'quick';
 
 /// 首页快捷入口可选池（顺序即设置页展示顺序）。
+///
+/// 隐藏停用后：`/tags-shops` 与 `/members` 从候选池移除；旧配置里的
+/// 这两个路由在 [normalizeHomePrefs] 中按未知路由静默丢弃。
 const List<String> kHomeQuickRoutes = <String>[
   '/list',
   '/charts',
@@ -42,8 +45,6 @@ const List<String> kHomeQuickRoutes = <String>[
   '/cycles',
   '/reimburse',
   '/receivable',
-  '/tags-shops',
-  '/members',
   '/links',
   '/backup',
   '/import-export',

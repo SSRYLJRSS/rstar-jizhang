@@ -35,6 +35,16 @@
    `save_detail_full` 带标签/分摊保存会触发
    「cannot start a transaction within a transaction」。
 
+## item 54 方案 B 补充（2026-12-15）
+
+- 新支出/收入不再默认选择成员或写入任何成员分摊（`memberShares`/`detail_members` 与
+  legacy `member_amount_json` 均不写）；历史分摊数据保留只读兼容，编辑旧记录未改动时
+  仍以 `memberShares: null` 保持补丁语义。
+- 借贷「对方」成员语义不变，仍按单条对方全额分摊落库；组合账户/转账不变。
+- 旧单人默认成员全额分摊视同「无分摊」，跨账本转移仅拒绝真实分摊（详见 ADR-0076）；
+  多人或非默认分摊仍按本 ADR 决策 4 处理。
+- schema 保持 v10，不删表/列/CSV 列；旧数据可读、金额与统计口径不变。
+
 ## 后果
 
 - 用户看到的合计始终是全量口径；`has_more` 明确告知还有未加载数据。

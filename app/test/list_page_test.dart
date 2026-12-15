@@ -35,8 +35,11 @@ DetailDto _detail({
   int categoryId = 0,
   int accountId = 0,
   int shopId = 0,
+  String shopName = '',
   List<int> tagIds = const <int>[],
   List<int> memberIds = const <int>[],
+  bool hasMemberSplit = false,
+  String remark = '',
   bool includeInBudget = true,
   bool? countsInRegularStats,
   int refundCents = 0,
@@ -61,7 +64,7 @@ DetailDto _detail({
   },
   categoryName: categoryName,
   accountName: accountName,
-  remark: '',
+  remark: remark,
   groupId: groupId,
   categoryId: categoryId,
   accountId: accountId,
@@ -75,8 +78,9 @@ DetailDto _detail({
   bxState: 0,
   tagIds: Int64List.fromList(tagIds),
   memberIds: Int64List.fromList(memberIds),
+  hasMemberSplit: hasMemberSplit,
   shopId: shopId,
-  shopName: '',
+  shopName: shopName,
   preferentialCents: 0,
   refundCents: refundCents,
   feeCents: 0,
@@ -642,38 +646,19 @@ void main() {
     expect(find.textContaining('1 selected'), findsOneWidget);
   });
 
-  testWidgets('批量追加标签：一次提交选中 id 与标签', (tester) async {
-    final calls = <(List<int>, List<int>)>[];
+  testWidgets('批量追加标签入口已停用：不加载标签字典，更多弹层无 addTags', (tester) async {
+    var tagLoads = 0;
     await tester.pumpWidget(
       _listHost(
-        loadMonth:
-            ({
-              required int bookId,
-              required int startMs,
-              required int endMs,
-              required int year,
-              required int month,
-              required int utcOffsetMs,
-            }) async => MonthDetailDto(
-              year: year,
-              month: month,
-              monthStartMs: startMs,
-              monthEndMs: endMs,
-              expenseCents: 300,
-              incomeCents: 0,
-              transferCents: 0,
-              days: <DayGroupDto>[
-                _day(<DetailDto>[
-                  _detail(id: 1, amountCents: 100),
-                  _detail(id: 2, amountCents: 200),
-                ]),
-              ],
-            ),
-        loadTags: (bookId) async => const <TagDto>[
-          TagDto(id: 5, bookId: 1, groupId: 0, name: 'Work', color: ''),
-          TagDto(id: 6, bookId: 1, groupId: 0, name: 'Travel', color: ''),
-        ],
-        addTags: (ids, tagIds) async => calls.add((ids, tagIds)),
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(id: 1, amountCents: 100),
+          _detail(id: 2, amountCents: 200),
+        ]),
+        loadTags: (bookId) async {
+          tagLoads++;
+          return const <TagDto>[];
+        },
+        addTags: (ids, tagIds) async {},
       ),
     );
     await tester.pumpAndSettle();
@@ -684,15 +669,88 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('batchMore')));
     await tester.pumpAndSettle();
-    await _tapBatchAction(tester, 'addTags');
-    await tester.tap(find.widgetWithText(FilterChip, 'Work'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Save'));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
+    expect(find.byKey(const Key('batchAction_setRemark')), findsOneWidget);
+    expect(tagLoads, 0);
+  });
 
-    expect(calls, hasLength(1));
-    expect(calls.single.$1, <int>[1, 2]);
-    expect(calls.single.$2, <int>[5]);
+  testWidgets('退款子单与含退款父单可选中，但删除被本地拦下并给具体原因', (tester) async {
+    final cases = <(String, DetailDto, String)>[
+      (
+        'child',
+        _detail(id: 2, amountCents: 50, categoryName: '退款子单', fromSrc: 5),
+        '退款记录请在退款管理中撤销',
+      ),
+      (
+        'parent',
+        _detail(
+          id: 3,
+          amountCents: 300,
+          categoryName: '含退款支出',
+          refundCents: 100,
+        ),
+        '这笔支出有退款，请先撤销退款再删除',
+      ),
+    ];
+    for (final (label, row, expected) in cases) {
+      final calls = <List<int>>[];
+      await tester.pumpWidget(
+        _listHost(
+          key: ValueKey<String>(label),
+          locale: const Locale('zh'),
+          loadMonth: _monthLoader(<DetailDto>[row]),
+          deleteDetails: (ids) async => calls.add(ids),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text(row.categoryName));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('batchBar')), findsOneWidget, reason: label);
+
+      await tester.tap(find.byKey(const Key('batchDelete')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing, reason: label);
+      expect(find.text(expected), findsOneWidget, reason: label);
+      expect(calls, isEmpty, reason: label);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('批量删除失败时把退款守卫错误映射为具体原因（子单 / 父单）', (tester) async {
+    final messages = <String, (DetailDto, String)>{
+      'child': (
+        _detail(id: 1, amountCents: 100, categoryName: 'Food'),
+        '数据库/文件错误: 非法数据: 退款记录请在退款管理中撤销',
+      ),
+      'parent': (
+        _detail(id: 1, amountCents: 100, categoryName: 'Food'),
+        '数据库/文件错误: 非法数据: 这笔支出有退款，请先撤销退款再删除',
+      ),
+    };
+    for (final entry in messages.entries) {
+      await tester.pumpWidget(
+        _listHost(
+          key: ValueKey<String>(entry.key),
+          locale: const Locale('zh'),
+          loadMonth: _monthLoader(<DetailDto>[entry.value.$1]),
+          deleteDetails: (ids) async => throw StateError(entry.value.$2),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchDelete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.pumpAndSettle();
+      final expected = entry.key == 'child'
+          ? '退款记录请在退款管理中撤销'
+          : '这笔支出有退款，请先撤销退款再删除';
+      expect(find.text(expected), findsOneWidget, reason: entry.key);
+      expect(find.textContaining('删除失败'), findsNothing, reason: entry.key);
+    }
   });
 
   testWidgets('批量修改备注：覆盖选中明细的备注', (tester) async {
@@ -1053,7 +1111,8 @@ void main() {
         await tester.tap(find.byKey(const Key('batchMore')));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.byKey(const Key('batchAction_addTags')), findsOneWidget);
+        expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
+        expect(find.byKey(const Key('batchAction_setRemark')), findsOneWidget);
         expect(find.byKey(const Key('batchAction_moveBook')), findsOneWidget);
       });
     }
@@ -1131,17 +1190,12 @@ void main() {
       expect(split.subtitle, 'Select only 1 entry');
     });
 
-    testWidgets('更多弹层 12 个动作齐全，可逐项触发对应对话框或错误提示', (tester) async {
-      final added = <(List<int>, List<int>)>[];
+    testWidgets('更多弹层 11 个动作齐全，可逐项触发对应对话框或错误提示', (tester) async {
       await tester.pumpWidget(
         _listHost(
           loadMonth: _monthLoader(<DetailDto>[
             _detail(id: 1, amountCents: 100, categoryName: 'Food'),
           ]),
-          loadTags: (bookId) async => const <TagDto>[
-            TagDto(id: 5, bookId: 1, groupId: 0, name: 'Work', color: ''),
-          ],
-          addTags: (ids, tagIds) async => added.add((ids, tagIds)),
           setRemark: (ids, remark) async {},
           loadGroups: (bookId, detailType) async => const <CategoryGroupDto>[
             CategoryGroupDto(id: 11, name: 'Dining', detailType: 0),
@@ -1162,7 +1216,6 @@ void main() {
       await tester.pumpAndSettle();
 
       for (final action in <String>[
-        'addTags',
         'setRemark',
         'addToLink',
         'check',
@@ -1177,20 +1230,11 @@ void main() {
       ]) {
         expect(find.byKey(Key('batchAction_$action')), findsOneWidget);
       }
+      expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
       expect(find.text('Batch actions'), findsOneWidget);
       expect(find.text('Edit'), findsOneWidget);
       expect(find.text('Structure & copy'), findsOneWidget);
       expect(find.text('Books'), findsOneWidget);
-
-      // addTags：可注入，提交真实选中 id 与标签。
-      await _tapBatchAction(tester, 'addTags');
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilterChip, 'Work'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(added.single.$1, <int>[1]);
-      expect(added.single.$2, <int>[5]);
 
       Future<void> openMore() async {
         await tester.tap(find.byKey(const Key('batchMore')));
@@ -1203,10 +1247,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      // 弹层里的其余动作逐个点开预期对话框/提示。
-      await tester.longPress(find.text('Food'));
-      await tester.pumpAndSettle();
-      await openMore();
+      // 弹层里的动作逐个点开预期对话框/提示。
       await _tapBatchAction(tester, 'setRemark');
       expect(find.byType(AlertDialog), findsOneWidget);
       Navigator.of(tester.element(find.byType(AlertDialog))).pop();
@@ -1332,8 +1373,13 @@ void main() {
           'Split or merged entries cannot be transferred',
         ),
         (
-          'memberIds 非空',
-          _detail(id: 1, categoryName: 'Food', memberIds: <int>[3]),
+          'hasMemberSplit=true 真实分摊',
+          _detail(
+            id: 1,
+            categoryName: 'Food',
+            memberIds: <int>[3, 4],
+            hasMemberSplit: true,
+          ),
           'Entries with member splits cannot be transferred',
         ),
       ];
@@ -1362,6 +1408,40 @@ void main() {
         expect(loadBooksCalls, 0, reason: label);
         expect(transferCalls, 0, reason: label);
       }
+    });
+
+    testWidgets('旧单人默认分摊（hasMemberSplit=false）本地预检放行，进入目标账本选择器', (
+      tester,
+    ) async {
+      var loadBooksCalls = 0;
+      await tester.pumpWidget(
+        _listHost(
+          arguments: const <String, Object>{'bookId': 8},
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(
+              id: 1,
+              categoryName: 'Food',
+              memberIds: <int>[1],
+              hasMemberSplit: false,
+            ),
+          ]),
+          loadBooks: () async {
+            loadBooksCalls++;
+            return <BookDto>[
+              _book(7, 'Home', isCurrent: true),
+              _book(8, 'Drilled'),
+            ];
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      expect(loadBooksCalls, 1);
+      expect(
+        find.text('Entries with member splits cannot be transferred'),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('targetBook_7')), findsOneWidget);
     });
 
     testWidgets('目标账本选择器：排除钻取的源账本，非人民币目标置灰并显示原因', (tester) async {
@@ -1717,6 +1797,30 @@ void main() {
         contains('2 selected'),
       );
     });
+  });
+
+  testWidgets('明细行停用标签与商家展示：副标题回落备注，不显示 #标签/商家名', (tester) async {
+    await tester.pumpWidget(
+      _listHost(
+        locale: const Locale('zh'),
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(
+            id: 1,
+            amountCents: 100,
+            categoryName: '餐饮',
+            tagIds: <int>[1, 2],
+            shopId: 9,
+            shopName: '合成商家',
+            remark: '合成备注',
+          ),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('合成备注'), findsOneWidget);
+    expect(find.textContaining('合成商家'), findsNothing);
+    expect(find.textContaining('#'), findsNothing);
   });
 
   group('明细行图片缩略条', () {

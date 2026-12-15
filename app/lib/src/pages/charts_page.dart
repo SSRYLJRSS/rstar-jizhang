@@ -1,5 +1,5 @@
-// 报表 Tab（UI-08）：月/年摘要、预算、六维构成、趋势、收支对比、每日支出、
-// 收入构成与资产构成。
+// 报表 Tab（UI-08）：月/年摘要、预算、构成（大类/小类/账户）、趋势、收支对比、
+// 每日支出、收入构成与资产构成。标签/成员/商家三维入口已隐藏。
 //
 // 数据口径（`docs/ui-migration-v5/03-data-contracts.md`）：
 // - 月模式用 `CalendarWindows.billingMonthAt` / `shiftBillingMonth`，年模式用
@@ -35,14 +35,14 @@ import 'charts/report_models.dart';
 import 'charts/report_period_bar.dart';
 import 'charts/report_preferences.dart';
 
-/// 六维展示顺序（与 PillTabs 下标一致）。
+/// 支出构成展示顺序（与 PillTabs 下标一致）。
+///
+/// 标签 / 成员 / 商家三个维度入口已隐藏；聚合模型仍保留
+/// 旧维度能力供历史数据兼容与纯 Dart 测试。
 const List<ReportDimension> _dimensionOrder = <ReportDimension>[
   ReportDimension.group,
   ReportDimension.category,
-  ReportDimension.tag,
-  ReportDimension.member,
   ReportDimension.account,
-  ReportDimension.shop,
 ];
 
 /// Top5 + 其他。
@@ -1450,14 +1450,7 @@ class ChartsPageState extends State<ChartsPage> {
           ),
           const SizedBox(height: Tokens.s8),
           PillTabs(
-            items: <String>[
-              s.dimCategory,
-              s.dimSubcategory,
-              s.dimTag,
-              s.dimMember,
-              s.dimAccount,
-              s.dimShop,
-            ],
+            items: <String>[s.dimCategory, s.dimSubcategory, s.dimAccount],
             selectedIndex: _dimensionIndex,
             onChanged: (index) => setState(() {
               _dimensionIndex = index;

@@ -36,6 +36,7 @@ DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
   bxState: 1,
   tagIds: Int64List(0),
   memberIds: Int64List(0),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,

@@ -15,6 +15,7 @@ import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/design/components/budget_progress.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/pages/budget_items_view.dart';
 import 'package:rstar_flutter/src/pages/budgets_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
@@ -96,6 +97,22 @@ void main() {
   final aprilStart = DateTime(2026, 4, 1);
   final marchStartMs = marchStart.millisecondsSinceEpoch;
   final aprilStartMs = aprilStart.millisecondsSinceEpoch;
+
+  test('预算范围旧 scope_json 的成员/商家/标签字段容错保留', () {
+    final scope = BudgetScopeDto.parse(
+      '{"groups":[1],"categories":[2],"accounts":[3],'
+      '"members":[4],"shops":[5],"tags":[6]}',
+    );
+    expect(scope.groups, <int>[1]);
+    expect(scope.categories, <int>[2]);
+    expect(scope.accounts, <int>[3]);
+    expect(scope.members, <int>[4]);
+    expect(scope.shops, <int>[5]);
+    expect(scope.tags, <int>[6]);
+    expect(scope.encode(), contains('"members":[4]'));
+    expect(scope.encode(), contains('"shops":[5]'));
+    expect(scope.encode(), contains('"tags":[6]'));
+  });
 
   group('预算 · Hero 与三列', () {
     testWidgets('剩余 Hero、总预算/已支出/日均可用三列与今天刻度', (tester) async {

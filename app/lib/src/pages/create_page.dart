@@ -140,23 +140,24 @@ class _CreatePageState extends State<CreatePage> {
   int? _selectedAccount;
   int? _selectedTarget;
 
-  // ---- 成员 / 标签 / 商家 ----
+  // ---- 成员 / 标签 / 商家（标签/商家/分摊入口停用） ----
   List<MemberDto> _members = [];
+
+  /// 借贷「对方」选择（仅借贷档使用；支出/收入不再默认选成员）。
   int? _selectedMemberId;
 
-  /// 多成员分摊（F1-01；null = 未自定义/未加载）。
+  /// 多成员分摊（历史数据只读兼容；支出/收入不再新写默认分摊）。
   ///
-  /// 编辑态未改分摊时保存传 null，由 Rust 保留历史分摊；一旦用户改过
-  /// （[_memberTouched]）则整组覆盖写入，合计必须等于账单金额。
+  /// 编辑态未改分摊时保存传 null，由 Rust 保留历史分摊；历史多人分摊改金额
+  /// 仍需在本地校验合计，避免提交合计不符的分摊。
   List<MemberShareDto>? _memberShares;
 
-  /// 成员是否被用户改过（未改则不回写分摊，避免覆盖多成员历史数据）。
+  /// 成员是否被用户改过（编辑支出/收入走隐藏分摊时保持 false，不回写）。
   bool _memberTouched = false;
-  List<TagDto> _tags = [];
+
+  /// 编辑旧记录时保留原有标签/商家引用，未触碰时不改写（新建恒为空）。
   List<int> _selectedTagIds = [];
-  List<ShopDto> _shops = [];
   int? _selectedShopId;
-  String _selectedShopName = '';
 
   // ---- 币种 ----
   List<CurrencyDto> _currencies = [];
@@ -346,32 +347,21 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 账本维度的公共字典（成员 / 标签 / 商家 / 常用备注 / 币种 / 账本列表）。
+  /// 账本维度的公共字典（成员 / 常用备注 / 币种 / 账本列表）。
+  ///
+  /// 标签/商家字典不再加载（入口已停用）；成员只服务借贷款「对方」选择器。
   Future<void> _loadDictionaries(AppInfo info) async {
     _currencies = await widget.dataSource.loadCurrencies();
     _books = await widget.dataSource.loadBooks();
     _members = await widget.dataSource.loadMembers(info.bookId);
-    _tags = await widget.dataSource.loadTags(info.bookId);
-    _shops = await widget.dataSource.loadShops(info.bookId);
     _recentRemarks = await widget.dataSource.loadRecentRemarks(info.bookId);
     _catStyles = parseCategoryStyles(
       await widget.dataSource.loadCategoryStyles(info.bookId),
     );
     _currencyId = info.currencyId;
     _currencyRate = 1000;
-    // 借贷档原版默认「未选择」（07-tab-loan.txt：未选择 → 现金），必须显式选对方
-    // 才能保存；支出 / 收入才默认「自己」。
-    _selectedMemberId = _kind == EntryKind.loan
-        ? null
-        : _defaultMemberId(_members);
-  }
-
-  /// 默认成员（原版角色 chip 默认「自己」）。
-  int? _defaultMemberId(List<MemberDto> members) {
-    for (final m in members) {
-      if (m.isDefault) return m.id;
-    }
-    return members.isEmpty ? null : members.first.id;
+    // 支出/收入不再默认写成员分摊；借贷档原版默认「未选择」，需显式选对方。
+    _selectedMemberId = null;
   }
 
   /// 编辑态：把明细字段回填到表单（金额 / 分类 / 账户 / 时间 / 备注 / 属性）。
@@ -404,7 +394,6 @@ class _CreatePageState extends State<CreatePage> {
     _preferentialCents = d.preferentialCents;
     _feeCents = d.feeCents;
     _selectedShopId = d.shopId > 0 ? d.shopId : null;
-    _selectedShopName = d.shopName;
     _selectedTagIds = <int>[for (final id in d.tagIds) id.toInt()];
     final memberIds = <int>[for (final id in d.memberIds) id.toInt()];
     if (memberIds.isNotEmpty) _selectedMemberId = memberIds.first;
@@ -426,7 +415,6 @@ class _CreatePageState extends State<CreatePage> {
       _comboGroupId = 0;
       _selectedTagIds = <int>[];
       _selectedShopId = null;
-      _selectedShopName = '';
       _memberTouched = false;
       _memberShares = null;
       await _loadDictionaries(next);
@@ -577,11 +565,9 @@ class _CreatePageState extends State<CreatePage> {
       if (kind == EntryKind.expense || kind == EntryKind.income) {
         _selectedTarget = null;
       }
-      // 借贷档不预选对方（原版「未选择」）；支出 / 收入回到默认「自己」。
+      // 借贷档不预选对方（原版「未选择」）；支出/收入不再默认选成员分摊。
       if (!_memberTouched) {
-        _selectedMemberId = kind == EntryKind.loan
-            ? null
-            : _defaultMemberId(_members);
+        _selectedMemberId = null;
         _memberShares = null;
       }
     });
@@ -709,7 +695,7 @@ class _CreatePageState extends State<CreatePage> {
     });
   }
 
-  /// 成员选择器（角色 / 借贷对方）。
+  /// 借贷「对方」成员选择器（只读现有成员列表；支出/收入分摊入口已停用）。
   Future<void> _pickMember() async {
     final m = await _withSheet(
       () => MemberPickerSheet.show(
@@ -721,34 +707,6 @@ class _CreatePageState extends State<CreatePage> {
     if (m == null || !mounted) return;
     setState(() {
       _selectedMemberId = m.id;
-      _memberTouched = true;
-      _memberError = null;
-    });
-  }
-
-  /// 支出/收入：成员分摊编辑器（F1-01；单人 = 整笔记在该成员名下）。
-  Future<void> _pickMemberShares() async {
-    final info = _info;
-    if (info == null) return;
-    if (_comboParts != null) {
-      _toast(stringsOf(context).msgComboNoMemberSplit);
-      return;
-    }
-    // 分摊金额以基准币计（与保存命令一致，换算口径只在 Rust）。
-    final total = await _baseCentsFor(_amount.cents, info);
-    if (!mounted) return;
-    final result = await _withSheet(
-      () => MemberSplitSheet.show(
-        context: context,
-        members: _members,
-        totalCents: total,
-        initial: _memberShares ?? const <MemberShareDto>[],
-      ),
-    );
-    if (result == null || !mounted) return;
-    setState(() {
-      _memberShares = result.isEmpty ? null : result;
-      _selectedMemberId = result.isEmpty ? null : result.first.memberId;
       _memberTouched = true;
       _memberError = null;
     });
@@ -832,9 +790,8 @@ class _CreatePageState extends State<CreatePage> {
       _selectedTarget = t.targetAccountId > 0
           ? t.targetAccountId.toInt()
           : null;
-      _selectedShopId = t.shopId > 0 ? t.shopId.toInt() : null;
-      _selectedShopName = t.shopName;
-      _selectedTagIds = <int>[for (final id in t.tagIds) id.toInt()];
+      _selectedShopId = null;
+      _selectedTagIds = <int>[];
       _remark = t.remark;
       _currencyId = t.currencyId.toInt();
       _currencyRate = t.currencyRateX1000 > 0
@@ -846,12 +803,11 @@ class _CreatePageState extends State<CreatePage> {
             ? t.currencyAmountCents.toInt()
             : t.amountCents.toInt(),
       );
-      // 模板不携带成员归属与已发生状态，全部按新建默认处理。
+      // 模板不携带成员归属与已发生状态，全部按新建默认处理；旧模板里的
+      // tagIds/shopId 等停用字段容错忽略（不写回新账）。
       _memberTouched = false;
       _memberShares = null;
-      _selectedMemberId = kind == EntryKind.loan
-          ? null
-          : _defaultMemberId(_members);
+      _selectedMemberId = null;
       _bxTouched = false;
       _bxState = 0;
       _paid = true;
@@ -907,35 +863,6 @@ class _CreatePageState extends State<CreatePage> {
     } catch (e) {
       if (mounted) _toast(userError(e, stringsOf(context)));
     }
-  }
-
-  /// 标签选择器（多选）。
-  Future<void> _pickTags() async {
-    final picked = await _withSheet(
-      () => TagPickerSheet.show(
-        context: context,
-        tags: _tags,
-        selectedIds: _selectedTagIds,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    setState(() => _selectedTagIds = picked);
-  }
-
-  /// 商家选择器（本轮只展示列表）。
-  Future<void> _pickShop() async {
-    final shop = await _withSheet(
-      () => ShopPickerSheet.show(
-        context: context,
-        shops: _shops,
-        selectedId: _selectedShopId ?? 0,
-      ),
-    );
-    if (shop == null || !mounted) return;
-    setState(() {
-      _selectedShopId = shop.id;
-      _selectedShopName = shop.name;
-    });
   }
 
   /// 币种选择器（换算仍由 bridge 完成）。
@@ -1240,10 +1167,9 @@ class _CreatePageState extends State<CreatePage> {
             return;
           }
         }
-        // 单人默认分摊（支出/收入默认「自己」、借贷对方）在新建时落一条全额分摊；
-        // 编辑未改分摊时传 null，保留历史（含导入的多人分摊）。
-        final simpleShare =
-            (isSplitKind || _kind == EntryKind.loan) && memberId != null
+        // 支出/收入不再新建默认成员分摊（历史分摊只读兼容）；
+        // 借贷「对方」语义保留，仍落一条对方全额分摊。
+        final simpleShare = _kind == EntryKind.loan && memberId != null
             ? <MemberShareDto>[
                 MemberShareDto(
                   memberId: memberId,
@@ -2397,24 +2323,6 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 角色 chip 文案（未选 = 无成员；多人分摊 = 「主成员 +N」）。
-  String _roleLabel(RstarStrings s) {
-    final shares = _memberShares;
-    if (shares != null && shares.length > 1) {
-      final names = <String>[];
-      for (final share in shares) {
-        for (final m in _members) {
-          if (m.id == share.memberId) {
-            names.add(m.name);
-            break;
-          }
-        }
-      }
-      if (names.isNotEmpty) return '${names.first} +${names.length - 1}';
-    }
-    return _selectedMemberId == null ? s.noMember : _memberName(s);
-  }
-
   /// 借贷对方名称（未选时「未选择」）。
   String _memberName(RstarStrings s) {
     for (final m in _members) {
@@ -2874,7 +2782,9 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 属性 chips 第一行：日期 / 时间 / 角色 / 标签 / 商家 / 优惠 / 手续费 / 还款日 / 币种。
+  /// 属性 chips 第一行：日期 / 时间 / 币种。
+  ///
+  /// 成员分摊、标签、商家 chip 已停用；借贷「对方」保留在表单行。
   Widget _attrChipRow1(RstarStrings s) {
     final t = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
     final now = DateTime.now();
@@ -2887,14 +2797,6 @@ class _CreatePageState extends State<CreatePage> {
     final chips = <Widget>[
       AttrChip(label: dateLabel, onTap: _pickDate),
       AttrChip(label: '${two(t.hour)}:${two(t.minute)}', onTap: _pickTime),
-      if (_kind == EntryKind.expense || _kind == EntryKind.income)
-        AttrChip(label: _roleLabel(s), onTap: _pickMemberShares),
-      AttrChip(label: _tagLabel(s), onTap: _pickTags),
-      if (_kind == EntryKind.expense || _kind == EntryKind.income)
-        AttrChip(
-          label: _selectedShopName.isEmpty ? s.noShop : _selectedShopName,
-          onTap: _pickShop,
-        ),
       AttrChip(label: _currencyLabel(s), onTap: _pickCurrency),
     ];
     return AttrChipRow(children: chips);
@@ -2955,18 +2857,6 @@ class _CreatePageState extends State<CreatePage> {
         ],
       ],
     );
-  }
-
-  /// 标签 chip 文案（无选中 = 无标签；单个 = 名称；多个 = 名称 +计数）。
-  String _tagLabel(RstarStrings s) {
-    if (_selectedTagIds.isEmpty) return s.noTag;
-    final names = <String>[];
-    for (final t in _tags) {
-      if (_selectedTagIds.contains(t.id)) names.add(t.name);
-    }
-    if (names.isEmpty) return s.noTag;
-    if (names.length == 1) return names.first;
-    return '${names.first} +${names.length - 1}';
   }
 
   /// 币种 chip 文案（基准币显示代码，如「人民币」）。

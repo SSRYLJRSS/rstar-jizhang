@@ -391,7 +391,7 @@ class ListPage extends StatefulWidget {
   /// 窗口明细查询（null = 调用 bridge `dayGroupsWindow`）。
   final MonthDetailLoader? loadMonth;
 
-  /// 标签字典查询（null = 调用 bridge `listTags`）。
+  /// 标签字典查询（已停用：列表不再展示标签；保留字段兼容旧调用）。
   final TagListLoader? loadTags;
 
   /// 分类样式查询（null = 调用 bridge `listCategoryStyles`）。
@@ -400,7 +400,7 @@ class ListPage extends StatefulWidget {
   /// 批量软删（null = 调用 bridge `softDeleteDetails` 单事务）。
   final DetailDeleteLoader? deleteDetails;
 
-  /// 批量追加标签（null = 调用 bridge `addDetailTagsBatch`）。
+  /// 批量追加标签（已停用：列表批量动作不再提供打标签；保留字段兼容旧调用）。
   final BatchTagLoader? addTags;
 
   /// 批量设置备注（null = 调用 bridge `setDetailsRemarkBatch`）。
@@ -440,12 +440,6 @@ class _ListPageState extends State<ListPage> {
 
   /// 月视图数据（bridge `day_groups` 一次取全）。
   MonthDetailDto? _month;
-
-  /// 标签 id → 名称（`DetailDto` 只带 tag_ids，名称在一次 `list_tags` 里建表）。
-  Map<int, String> _tagNames = const <int, String>{};
-
-  /// 标签字典（批量加标签用）。
-  List<TagDto> _tags = const <TagDto>[];
 
   /// 分类图标/颜色（F3-04；未设置走名称/id 兜底）。
   Map<int, CategoryStyle> _catStyles = const <int, CategoryStyle>{};
@@ -524,13 +518,6 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// 读取标签字典（测试可注入 [ListPage.loadTags]）。
-  Future<List<TagDto>> _loadTagList(int bookId) {
-    final loader = widget.loadTags;
-    if (loader != null) return loader(bookId);
-    return listTags(bookId: bookId);
-  }
-
   /// 读取分类样式（测试注入或预置账本时跳过 bridge）。
   Future<List<CategoryStyleDto>> _loadCategoryStyleList(int bookId) {
     final loader = widget.loadStyles;
@@ -586,7 +573,6 @@ class _ListPageState extends State<ListPage> {
           utcOffsetMs: offset,
         );
       }
-      final tags = await _loadTagList(bookId);
       final styles = await _loadCategoryStyleList(bookId);
       final filtered = _filterMonth(raw);
       if (!mounted || generation != _generation) return;
@@ -599,8 +585,6 @@ class _ListPageState extends State<ListPage> {
         _bookId = bookId;
         _bookCurrencyId = info.currencyId;
         _monthStartDay = info.monthStart;
-        _tagNames = <int, String>{for (final t in tags) t.id: t.name};
-        _tags = tags;
         _catStyles = parseCategoryStyles(styles);
         _selected.retainWhere(alive.contains);
         _loading = false;
@@ -829,13 +813,30 @@ class _ListPageState extends State<ListPage> {
   // 批量态
   // ==========================================================================
 
+  /// 受退款删除守卫保护的行 → 具体提示；null = 普通可删行。
+  ///
+  /// 与 Rust `ensure_deletable_details` 同口径：`from_src=5`（退款子单/差额行）
+  /// 与含退款的父单不能普通删除；bridge 仍是权威兜底。批量态仍允许选中这些行
+  /// 做备注/分类等操作，只在删除前给出具体原因并拦下。
+  String? _deleteBlockedReason(DetailDto row, RstarStrings s) {
+    if (row.fromSrc == 5) return s.deleteRefundChildBlocked;
+    if (row.refundCents > 0) return s.deleteRefundedParentBlocked;
+    return null;
+  }
+
+  /// 批量态可选中的行 id（保持全部行可选，删除守卫在提交前拦截）。
+  List<int> _selectableIds() => <int>[
+    for (final group in _month?.days ?? const <DayGroupDto>[])
+      for (final row in group.rows) row.id,
+  ];
+
   /// 进入批量态并选中一笔（长按入口）。
-  void _enterBatch(int id) {
+  void _enterBatch(DetailDto detail) {
     setState(() {
       _batch = true;
       _selected
         ..clear()
-        ..add(id);
+        ..add(detail.id);
     });
   }
 
@@ -857,12 +858,10 @@ class _ListPageState extends State<ListPage> {
 
   /// 全选 / 取消全选。
   void _toggleSelectAll() {
-    final ids = <int>[
-      for (final group in _month?.days ?? const <DayGroupDto>[])
-        for (final row in group.rows) row.id,
-    ];
+    final ids = _selectableIds();
+    if (ids.isEmpty) return;
     setState(() {
-      if (_selected.length == ids.length) {
+      if (ids.every(_selected.contains)) {
         _selected.clear();
       } else {
         _selected
@@ -880,6 +879,13 @@ class _ListPageState extends State<ListPage> {
     final s = stringsOf(context);
     final ids = _selected.toList();
     if (ids.isEmpty || _busy) return;
+    for (final row in _selectedRows()) {
+      final reason = _deleteBlockedReason(row, s);
+      if (reason != null) {
+        _snack(reason);
+        return;
+      }
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1021,9 +1027,9 @@ class _ListPageState extends State<ListPage> {
 
   /// 跨账本转移的本地结构预检（基于已加载的 DTO，先挡下必然被拒的行）。
   ///
-  /// bridge 仍按 ADR-0075 §6 做权威校验；`is_pre`、合并结果来源与 legacy
-  /// `member_amount_json` 未在 [DetailDto] 暴露，这里不做猜测，由 bridge 返回对应
-  /// 错误码后再经 [transferErrorText] 映射文案。
+  /// bridge 仍按 ADR-0075 §6 做权威校验；[DetailDto.hasMemberSplit] 已由
+  /// Rust 按「真实分摊」口径计算（单个默认成员全额视同无分摊，见 ADR-0076），
+  /// `is_pre`、合并结果来源等未在 DTO 暴露的继续由 bridge 返回错误码后映射文案。
   String? _transferPrecheckError(List<DetailDto> rows, RstarStrings s) {
     for (final row in rows) {
       if (row.fromSrc == 5) return s.transferRefund;
@@ -1034,7 +1040,7 @@ class _ListPageState extends State<ListPage> {
       if (row.splitParentId != 0 || row.mergedIntoId != 0) {
         return s.transferSplitMerge;
       }
-      if (row.memberIds.isNotEmpty) return s.transferMember;
+      if (row.hasMemberSplit) return s.transferMember;
     }
     return null;
   }
@@ -1373,73 +1379,6 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// 批量追加标签（不覆盖各自已有标签）。
-  Future<void> _batchAddTags() async {
-    final s = stringsOf(context);
-    final ids = _selected.toList();
-    if (ids.isEmpty || _busy) return;
-    if (_tags.isEmpty) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(s.noTag)));
-      return;
-    }
-    final picked = <int>{};
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text(s.tagPickerTitle),
-          content: SingleChildScrollView(
-            child: Wrap(
-              spacing: Tokens.s8,
-              runSpacing: Tokens.s8,
-              children: <Widget>[
-                for (final tag in _tags)
-                  FilterChip(
-                    label: Text(tag.name),
-                    showCheckmark: false,
-                    selected: picked.contains(tag.id.toInt()),
-                    onSelected: (value) => setDialogState(() {
-                      if (value) {
-                        picked.add(tag.id.toInt());
-                      } else {
-                        picked.remove(tag.id.toInt());
-                      }
-                    }),
-                  ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(s.cancel),
-            ),
-            TextButton(
-              onPressed: picked.isEmpty
-                  ? null
-                  : () => Navigator.of(dialogContext).pop(true),
-              child: Text(s.save),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _runBatch(() async {
-      final add = widget.addTags;
-      if (add != null) {
-        await add(ids, picked.toList());
-      } else {
-        await addDetailTagsBatch(
-          ids: Int64List.fromList(ids),
-          tagIds: Int64List.fromList(picked.toList()),
-        );
-      }
-    });
-  }
-
   /// 批量覆盖备注（空串清空）。
   Future<void> _batchSetRemark() async {
     final s = stringsOf(context);
@@ -1648,11 +1587,8 @@ class _ListPageState extends State<ListPage> {
 
   /// 批量态顶栏动作：全选 / 取消。
   List<Widget> _batchActions(RstarStrings s) {
-    final ids = <int>[
-      for (final group in _month?.days ?? const <DayGroupDto>[])
-        for (final row in group.rows) row.id,
-    ];
-    final allSelected = ids.isNotEmpty && _selected.length == ids.length;
+    final ids = _selectableIds();
+    final allSelected = ids.isNotEmpty && ids.every(_selected.contains);
     return <Widget>[
       TextButton(
         onPressed: ids.isEmpty ? null : _toggleSelectAll,
@@ -1898,7 +1834,6 @@ class _ListPageState extends State<ListPage> {
     final photos = parsePhotoPaths(detail.imgJson);
     return DetailListRow(
       detail: detail,
-      tagNames: _tagNamesOf(detail),
       styles: _catStyles,
       selectable: _batch,
       selected: _selected.contains(detail.id),
@@ -1908,7 +1843,7 @@ class _ListPageState extends State<ListPage> {
           : detailEditable(detail.detailType)
           ? () => _openCreate(detail.id)
           : null,
-      onLongPress: _batch ? null : () => _enterBatch(detail.id),
+      onLongPress: _batch ? null : () => _enterBatch(detail),
       onComboTap: !_batch && detail.comboGroupId > 0
           ? () => _openComboGroup(detail)
           : null,
@@ -1958,14 +1893,6 @@ class _ListPageState extends State<ListPage> {
     }
     return rows;
   }
-
-  /// 取明细的标签名（未知 id 丢弃：标签可能已被删除）。
-  ///
-  /// `DetailDto.tagIds` 是 frb 的 `Int64List`（元素为 BigInt），转 int 后查表。
-  List<String> _tagNamesOf(DetailDto detail) => <String>[
-    for (final id in detail.tagIds)
-      if (_tagNames[id.toInt()] != null) _tagNames[id.toInt()]!,
-  ];
 
   /// 批量摘要：只统计计入收支的行（支出/收入按扣除退款后的净额），转账不混入。
   ({int income, int expense, int net}) _batchSummary() {
@@ -2143,13 +2070,6 @@ class _ListPageState extends State<ListPage> {
                 groupTitle(s.batchGroupEdit),
                 _batchSheetAction(
                   sheetContext,
-                  action: 'addTags',
-                  icon: Icons.label_outline,
-                  title: s.batchAddTags,
-                  enabled: baseEnabled,
-                ),
-                _batchSheetAction(
-                  sheetContext,
                   action: 'setRemark',
                   icon: Icons.edit_note,
                   title: s.batchSetRemark,
@@ -2242,8 +2162,6 @@ class _ListPageState extends State<ListPage> {
   /// 弹层关闭后在页面上下文分发到现有批量 handler（避免使用已卸载的 sheet context）。
   Future<void> _dispatchBatchAction(String action) async {
     switch (action) {
-      case 'addTags':
-        await _batchAddTags();
       case 'setRemark':
         await _batchSetRemark();
       case 'addToLink':
@@ -2605,7 +2523,7 @@ class DetailListRow extends StatelessWidget {
   /// 分类样式（F3-04；空 = 按分类名/id 兜底）。
   final Map<int, CategoryStyle> styles;
 
-  /// 标签名（渲染成 `#标签`）。
+  /// 标签名（已停用：行内不再渲染 `#标签`；保留参数兼容旧调用）。
   final List<String> tagNames;
 
   /// 是否显示勾选框（批量态）。
@@ -2647,11 +2565,9 @@ class DetailListRow extends StatelessWidget {
       _ => MoneyKind.neutral,
     };
 
-    // 第二行：时间 · 商家（无商家退备注）；账户排在金额下方（三段式右列）。
+    // 第二行：时间 · 备注（商家入口已停用，不再显示商家名）；账户排在金额下方。
     final meta = <String>[localHhmm(detail.timeMs)];
-    if (detail.shopName.isNotEmpty) {
-      meta.add(detail.shopName);
-    } else if (detail.remark.isNotEmpty) {
+    if (detail.remark.isNotEmpty) {
       meta.add(detail.remark);
     }
 
@@ -2699,7 +2615,7 @@ class DetailListRow extends StatelessWidget {
           ? s.uncategorized
           : detail.categoryName,
       subtitle: meta.join(' · '),
-      tags: tagNames,
+      tags: const <String>[],
       marks: marks,
       amountCents: detail.amountCents,
       amountKind: kind,

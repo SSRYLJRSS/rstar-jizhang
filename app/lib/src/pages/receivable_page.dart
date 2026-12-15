@@ -200,7 +200,9 @@ class _ReceivablePageState extends State<ReceivablePage> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(content: Text('${s.deleteFailed}: ${errorText(e)}')),
+            SnackBar(
+              content: Text(userError(e, s, fallback: s.msgDeleteFailed)),
+            ),
           );
       }
     }

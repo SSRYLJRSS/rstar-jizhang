@@ -168,6 +168,7 @@ DetailDto _editDetail({
   bxState: 0,
   tagIds: Int64List.fromList(const <int>[]),
   memberIds: Int64List.fromList(const <int>[1, 2]),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,
@@ -605,6 +606,12 @@ void main() {
     expect(find.text('常用分类'), findsNothing);
     expect(find.text('对方'), findsOneWidget);
     expect(find.text('还款日'), findsOneWidget);
+    // item 54 方案 B：借贷「对方」仍保留最小成员选择器。
+    await _tapVisible(tester, find.text('对方'));
+    expect(find.text('家人'), findsOneWidget);
+    await tester.tap(find.text('家人'));
+    await tester.pumpAndSettle();
+    expect(find.text('家人'), findsOneWidget);
   });
 
   testWidgets('完整分类选择器跨大类搜索，结果行显示「大类 / 小类」', (WidgetTester tester) async {
@@ -865,6 +872,67 @@ void main() {
     expect(input.memberShares, isNull);
   });
 
+  testWidgets('编辑旧单人默认分摊且未改动：memberShares 仍为 null（只读兼容）', (
+    WidgetTester tester,
+  ) async {
+    final source =
+        _FakeCreateDataSource(
+            editDetail: DetailDto(
+              comboGroupId: 0,
+              id: 5,
+              detailType: 0,
+              timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+              amountCents: 1234,
+              sign: '-',
+              categoryName: '早餐',
+              accountName: '现金',
+              remark: '旧单人分摊',
+              groupId: 10,
+              categoryId: 100,
+              accountId: 1,
+              targetAccountId: 0,
+              targetAccountName: '',
+              currencyAmountCents: 0,
+              currencyId: 1,
+              currencyRateX1000: 1000,
+              currencyNote: '',
+              fromSrc: 0,
+              bxState: 0,
+              tagIds: Int64List.fromList(const <int>[]),
+              memberIds: Int64List.fromList(const <int>[1]),
+              hasMemberSplit: false,
+              shopId: 0,
+              shopName: '',
+              preferentialCents: 0,
+              refundCents: 0,
+              feeCents: 0,
+              includeInBudget: true,
+              countsInRegularStats: true,
+              paid: true,
+              dueDateMs: 0,
+              photoCount: 0,
+              address: '',
+              linkId: 0,
+              checked: false,
+              imgJson: '',
+              comboName: '',
+              splitParentId: 0,
+              mergedIntoId: 0,
+              importBatchId: 0,
+            ),
+          )
+          ..detailShares = const <MemberShareDto>[
+            MemberShareDto(memberId: 1, amountCents: 1234, isCustom: false),
+          ];
+    await _pumpPage(tester, source, editId: 5);
+    await _tapVisible(tester, find.text('确认'));
+
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.memberShares, isNull);
+  });
+
   testWidgets('多人历史分摊改金额但未重分：整笔不提交并保留输入', (WidgetTester tester) async {
     final source =
         _FakeCreateDataSource(editDetail: _editDetail(amountCents: 1001))
@@ -893,35 +961,29 @@ void main() {
     );
   });
 
-  testWidgets('新建时多人分摊：平分后合计等于金额并整组提交', (WidgetTester tester) async {
-    final source = _FakeCreateDataSource();
-    await _pumpPage(tester, source);
+  testWidgets('新建支出/收入停用成员/标签/商家入口：不写分摊与隐藏字段', (WidgetTester tester) async {
+    for (final kindLabel in <String>['支出', '收入']) {
+      final source = _FakeCreateDataSource();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await _pumpPage(tester, source);
+      if (kindLabel == '收入') {
+        await _tapVisible(tester, find.text('收入'));
+      }
+      expect(find.text('自己'), findsNothing, reason: kindLabel);
+      expect(find.text('成员分摊'), findsNothing, reason: kindLabel);
+      expect(find.text('无标签'), findsNothing, reason: kindLabel);
+      expect(find.text('无商家'), findsNothing, reason: kindLabel);
+      expect(find.text('对方'), findsNothing, reason: kindLabel);
 
-    await _enterAmount(tester, '10.01');
-    // 角色 chip 打开分摊编辑器（默认「自己」整笔）。
-    await _tapVisible(tester, find.text('自己'));
-    expect(find.text('成员分摊'), findsOneWidget);
-
-    // 勾选第二名成员 → 平均分摊 → 保存分摊。
-    await tester.tap(find.byType(Checkbox).at(1));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('平均分摊'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
-    await tester.pumpAndSettle();
-
-    await _tapVisible(tester, find.text('确认'));
-    final input = source.lastSave;
-    expect(input, isNotNull);
-    expect(input!.memberShares, isNotNull);
-    final shares = input.memberShares!;
-    expect(shares.length, 2);
-    expect(
-      shares.fold<int>(0, (int s, MemberShareDto x) => s + x.amountCents),
-      1001,
-    );
-    expect(shares.first.amountCents, 501);
-    expect(shares.last.amountCents, 500);
+      await _enterAmount(tester, '12');
+      await _tapVisible(tester, find.text('确认'));
+      final input = source.lastSave;
+      expect(input, isNotNull, reason: kindLabel);
+      expect(input!.memberShares, isNull, reason: kindLabel);
+      expect(input.tagIds, isNull, reason: kindLabel);
+      expect(input.shopId, isNull, reason: kindLabel);
+    }
   });
 
   testWidgets('组合账户：平均分配后整组提交，不走单账户保存', (tester) async {
@@ -1137,7 +1199,7 @@ void main() {
     expect(input, isNotNull);
     expect(input!.preferentialCents, 100);
     expect(input.feeCents, 50);
-    expect(input.memberShares, isNotNull, reason: '分摊仍按金额提交');
+    expect(input.memberShares, isNull, reason: '支出新建不再默认写成员分摊');
   });
 
   testWidgets('缺分类账本显示「创建分类」可达入口', (tester) async {

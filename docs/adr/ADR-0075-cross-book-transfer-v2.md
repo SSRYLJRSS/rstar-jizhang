@@ -149,7 +149,10 @@
    - `is_pre` → `unsupported_pre`；
    - `refund_amount_cents > 0` 或存在有效退款子单 → 组合成员 `unsupported_combo_refund`，
      否则 `unsupported_refund`；
-   - `detail_members` 非空 或 legacy `member_amount_json` 非空 → `unsupported_member`；
+   - 成员分摊仅拒绝「真实分摊」：`detail_members` 多于 1 条、单条成员不是当前账本
+     live 默认成员、单条金额不等于明细金额，或 legacy `member_amount_json` 非空且不
+     属于单个默认成员全额 → `unsupported_member`；单个默认成员全额视同无分摊
+     （item 54 方案 B，ADR-0076 §2）；
    - `split_parent_id` / `merged_into_id` 有值 或 `list_merge_sources` 非空（合并结果）→
      `unsupported_split_merge`。
 
@@ -186,6 +189,9 @@ Rust 侧只负责码与诊断串，最终中文/英文文案由 Dart l10n 按码
 - 公共边界增量：新增 `expand_transfer_combos`、`TransferComboExpansionDto`、
   `TransferComboGroupDto`（只读）；`BookTransferInput` 字段不变；`transfer_details_to_book_on`
   为连接级私有函数（仅测试调用）新增 `photo_root` 参数。
+- item 54 方案 B 补充（ADR-0076）：`DetailDto` 新增只读 `has_member_split`（FRB 重生成），
+  与 Rust `detail_has_real_member_split` 同口径，仅用于 Dart 本地转移预检/展示；`member_ids`
+  与 `unsupported_member` 码语义不变。
 - 既有 `cross_book_copy_and_move_map_names_in_one_transaction` 从「缺账户失败」改为
   「自动建账户并映射」语义。
 - 回归覆盖：组合只选一片 copy/move、根字段仅首片与非首片清零、重复 copy 不撞

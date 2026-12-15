@@ -51,6 +51,7 @@ DetailDto _detail({
     bxState: 0,
     tagIds: Int64List.fromList(tagIds),
     memberIds: Int64List.fromList(memberIds),
+    hasMemberSplit: false,
     shopId: shopId,
     shopName: shopName,
     preferentialCents: 0,
@@ -237,6 +238,28 @@ void main() {
     expect(titleCenter, closeTo(400, 1));
     expect(find.byIcon(Icons.settings), findsNothing);
     expect(find.byIcon(Icons.menu_book_outlined), findsNothing);
+  });
+
+  testWidgets('构成维度只保留大类/小类/账户，标签/成员/商家入口隐藏', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 4000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(
+        ChartsPage(
+          embedded: true,
+          loader: _FakeLoader(),
+          prefsSource: _FakePrefs(const ReportPreferences()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('大类'), findsOneWidget);
+    expect(find.text('小类'), findsOneWidget);
+    expect(find.text('账户'), findsOneWidget);
+    expect(find.text('标签'), findsNothing);
+    expect(find.text('成员'), findsNothing);
+    expect(find.text('商家'), findsNothing);
   });
 
   testWidgets('年模式隐藏预算与每日支出卡', (tester) async {

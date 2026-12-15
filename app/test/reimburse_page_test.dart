@@ -48,6 +48,7 @@ DetailDto _detail({
   bxState: bxState,
   tagIds: Int64List(0),
   memberIds: Int64List(0),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,

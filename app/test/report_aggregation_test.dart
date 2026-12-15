@@ -51,6 +51,7 @@ DetailDto detail({
     bxState: 0,
     tagIds: Int64List.fromList(tagIds),
     memberIds: Int64List.fromList(memberIds),
+    hasMemberSplit: false,
     shopId: shopId,
     shopName: shopName,
     preferentialCents: 0,

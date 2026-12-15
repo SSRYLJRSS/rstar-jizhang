@@ -33,6 +33,17 @@ void main() {
     expect(prefs.quickEntries, isEmpty);
   });
 
+  test('偏好清洗：旧首页快捷入口中的标签与商家/成员管理被静默丢弃', () {
+    expect(kHomeQuickRoutes, isNot(contains('/tags-shops')));
+    expect(kHomeQuickRoutes, isNot(contains('/members')));
+    final prefs = normalizeHomePrefs(
+      const HomePrefs(
+        quickEntries: <String>['/tags-shops', '/members', '/list', '/charts'],
+      ),
+    );
+    expect(prefs.quickEntries, <String>['/list', '/charts']);
+  });
+
   test('默认快捷入口以设置收尾；候选池每个路由都有短标签和专属图标', () {
     expect(kHomeDefaultQuickEntries.last, '/settings');
     const s = RstarStringsZh();

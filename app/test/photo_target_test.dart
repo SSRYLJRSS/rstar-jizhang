@@ -32,6 +32,7 @@ DetailDto _detail({
   bxState: 0,
   tagIds: Int64List.fromList(const <int>[]),
   memberIds: Int64List.fromList(const <int>[]),
+  hasMemberSplit: false,
   shopId: 0,
   shopName: '',
   preferentialCents: 0,

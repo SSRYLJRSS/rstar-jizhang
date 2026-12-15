@@ -607,7 +607,7 @@ class HomePageState extends State<HomePage> {
     );
   }
 
-  /// 明细行：圆标 + 分类名 + 金额；副行「时间 · 商家 · 备注 · 账户」。
+  /// 明细行：圆标 + 分类名 + 金额；副行「时间 · 备注 · 账户」。
   Widget _detailRow(DetailDto detail, RstarStrings s) {
     final kind = switch (detail.sign) {
       '-' => MoneyKind.expense,
@@ -615,7 +615,6 @@ class HomePageState extends State<HomePage> {
       _ => MoneyKind.neutral,
     };
     final meta = <String>[localHhmm(detail.timeMs)];
-    if (detail.shopName.isNotEmpty) meta.add(detail.shopName);
     if (detail.remark.isNotEmpty) meta.add(detail.remark);
     if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
     final marks = <String>[

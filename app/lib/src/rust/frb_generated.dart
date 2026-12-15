@@ -9175,8 +9175,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DetailDto dco_decode_detail_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 40)
-      throw Exception('unexpected arr length: expect 40 but see ${arr.length}');
+    if (arr.length != 41)
+      throw Exception('unexpected arr length: expect 41 but see ${arr.length}');
     return DetailDto(
       id: dco_decode_i_64(arr[0]),
       detailType: dco_decode_i_64(arr[1]),
@@ -9199,25 +9199,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bxState: dco_decode_i_64(arr[18]),
       tagIds: dco_decode_list_prim_i_64_strict(arr[19]),
       memberIds: dco_decode_list_prim_i_64_strict(arr[20]),
-      shopId: dco_decode_i_64(arr[21]),
-      shopName: dco_decode_String(arr[22]),
-      preferentialCents: dco_decode_i_64(arr[23]),
-      refundCents: dco_decode_i_64(arr[24]),
-      comboGroupId: dco_decode_i_64(arr[25]),
-      comboName: dco_decode_String(arr[26]),
-      splitParentId: dco_decode_i_64(arr[27]),
-      mergedIntoId: dco_decode_i_64(arr[28]),
-      importBatchId: dco_decode_i_64(arr[29]),
-      feeCents: dco_decode_i_64(arr[30]),
-      includeInBudget: dco_decode_bool(arr[31]),
-      countsInRegularStats: dco_decode_bool(arr[32]),
-      paid: dco_decode_bool(arr[33]),
-      dueDateMs: dco_decode_i_64(arr[34]),
-      photoCount: dco_decode_i_64(arr[35]),
-      address: dco_decode_String(arr[36]),
-      linkId: dco_decode_i_64(arr[37]),
-      checked: dco_decode_bool(arr[38]),
-      imgJson: dco_decode_String(arr[39]),
+      hasMemberSplit: dco_decode_bool(arr[21]),
+      shopId: dco_decode_i_64(arr[22]),
+      shopName: dco_decode_String(arr[23]),
+      preferentialCents: dco_decode_i_64(arr[24]),
+      refundCents: dco_decode_i_64(arr[25]),
+      comboGroupId: dco_decode_i_64(arr[26]),
+      comboName: dco_decode_String(arr[27]),
+      splitParentId: dco_decode_i_64(arr[28]),
+      mergedIntoId: dco_decode_i_64(arr[29]),
+      importBatchId: dco_decode_i_64(arr[30]),
+      feeCents: dco_decode_i_64(arr[31]),
+      includeInBudget: dco_decode_bool(arr[32]),
+      countsInRegularStats: dco_decode_bool(arr[33]),
+      paid: dco_decode_bool(arr[34]),
+      dueDateMs: dco_decode_i_64(arr[35]),
+      photoCount: dco_decode_i_64(arr[36]),
+      address: dco_decode_String(arr[37]),
+      linkId: dco_decode_i_64(arr[38]),
+      checked: dco_decode_bool(arr[39]),
+      imgJson: dco_decode_String(arr[40]),
     );
   }
 
@@ -11496,6 +11497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bxState = sse_decode_i_64(deserializer);
     var var_tagIds = sse_decode_list_prim_i_64_strict(deserializer);
     var var_memberIds = sse_decode_list_prim_i_64_strict(deserializer);
+    var var_hasMemberSplit = sse_decode_bool(deserializer);
     var var_shopId = sse_decode_i_64(deserializer);
     var var_shopName = sse_decode_String(deserializer);
     var var_preferentialCents = sse_decode_i_64(deserializer);
@@ -11537,6 +11539,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bxState: var_bxState,
       tagIds: var_tagIds,
       memberIds: var_memberIds,
+      hasMemberSplit: var_hasMemberSplit,
       shopId: var_shopId,
       shopName: var_shopName,
       preferentialCents: var_preferentialCents,
@@ -14095,6 +14098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.bxState, serializer);
     sse_encode_list_prim_i_64_strict(self.tagIds, serializer);
     sse_encode_list_prim_i_64_strict(self.memberIds, serializer);
+    sse_encode_bool(self.hasMemberSplit, serializer);
     sse_encode_i_64(self.shopId, serializer);
     sse_encode_String(self.shopName, serializer);
     sse_encode_i_64(self.preferentialCents, serializer);

@@ -480,9 +480,6 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
   BudgetScopeDto _scope = const BudgetScopeDto();
   List<CategoryGroupTreeDto> _categoryTree = <CategoryGroupTreeDto>[];
   List<AccountRowDto> _accounts = <AccountRowDto>[];
-  List<TagDto> _tags = <TagDto>[];
-  List<MemberDto> _members = <MemberDto>[];
-  List<ShopDto> _shops = <ShopDto>[];
 
   BudgetItemDto? get _source => widget.edit ?? widget.seed;
 
@@ -517,17 +514,11 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       final results = await Future.wait(<Future<Object>>[
         listCategoryTree(bookId: widget.bookId, storageType: 0),
         listAccountsFull(bookId: widget.bookId),
-        listTags(bookId: widget.bookId),
-        listMembers(bookId: widget.bookId),
-        listShops(bookId: widget.bookId),
       ]);
       if (!mounted) return;
       setState(() {
         _categoryTree = results[0] as List<CategoryGroupTreeDto>;
         _accounts = (results[1] as AccountsPageDto).accounts;
-        _tags = results[2] as List<TagDto>;
-        _members = results[3] as List<MemberDto>;
-        _shops = results[4] as List<ShopDto>;
       });
     } catch (_) {
       // 字典失败不阻塞金额/名称保存；范围选择仍可用空列表。
@@ -707,24 +698,8 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
             count: _scope.accounts.length,
             onTap: _pickAccounts,
           ),
-          _scopeTile(
-            context,
-            title: s.budgetScopeMember,
-            count: _scope.members.length,
-            onTap: _pickMembers,
-          ),
-          _scopeTile(
-            context,
-            title: s.budgetScopeShop,
-            count: _scope.shops.length,
-            onTap: _pickShops,
-          ),
-          _scopeTile(
-            context,
-            title: s.budgetScopeTag,
-            count: _scope.tags.length,
-            onTap: _pickTags,
-          ),
+          // 成员 / 商家 / 标签范围入口已隐藏；旧 scope_json
+          // 中的 members/shops/tags 仍被 BudgetScopeDto 容错解析并原样保留。
           const SizedBox(height: Tokens.s12),
           AppCard(
             padding: EdgeInsets.zero,
@@ -816,48 +791,6 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
     );
     if (picked != null) {
       setState(() => _scope = _scope.copyWith(accounts: picked.toList()));
-    }
-  }
-
-  Future<void> _pickMembers() async {
-    final map = <int, String>{for (final m in _members) m.id.toInt(): m.name};
-    final picked = await _pickIds(
-      title: stringsOf(context).budgetScopeMember,
-      groups: <String, Map<int, String>>{
-        stringsOf(context).budgetScopeMember: map,
-      },
-      selected: _scope.members.toSet(),
-    );
-    if (picked != null) {
-      setState(() => _scope = _scope.copyWith(members: picked.toList()));
-    }
-  }
-
-  Future<void> _pickShops() async {
-    final map = <int, String>{for (final sh in _shops) sh.id.toInt(): sh.name};
-    final picked = await _pickIds(
-      title: stringsOf(context).budgetScopeShop,
-      groups: <String, Map<int, String>>{
-        stringsOf(context).budgetScopeShop: map,
-      },
-      selected: _scope.shops.toSet(),
-    );
-    if (picked != null) {
-      setState(() => _scope = _scope.copyWith(shops: picked.toList()));
-    }
-  }
-
-  Future<void> _pickTags() async {
-    final map = <int, String>{for (final t in _tags) t.id.toInt(): t.name};
-    final picked = await _pickIds(
-      title: stringsOf(context).budgetScopeTag,
-      groups: <String, Map<int, String>>{
-        stringsOf(context).budgetScopeTag: map,
-      },
-      selected: _scope.tags.toSet(),
-    );
-    if (picked != null) {
-      setState(() => _scope = _scope.copyWith(tags: picked.toList()));
     }
   }
 

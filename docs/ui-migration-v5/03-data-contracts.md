@@ -15,7 +15,7 @@
 | 月汇总与趋势 | `chartSummary(...)`、`expenseTrendWindows(...)` | 使用显式窗口，不传 0 占位 |
 | 分页明细与全量搜索合计 | `searchDetailsPage(...) -> SearchPageDto` | `rows` 为当前页；`totalCount/totalAmountCents` 为同条件全量结果 |
 | 统一保存 | `saveDetailFull(input: DetailSaveInput)` | 新增/编辑/再记/草稿共用 |
-| 成员分摊 | `listDetailMembers(detailId)`、`setDetailMembers(detailId, shares)` | 真实金额存在于 `MemberShareDto`，不能用 id 数量平均分配 |
+| 成员分摊 | `listDetailMembers(detailId)`、`setDetailMembers(detailId, shares)`；`DetailDto.hasMemberSplit`（ADR-0076） | 真实金额存在于 `MemberShareDto`，不能用 id 数量平均分配；item 54 方案 B 后新建支出/收入不再写默认分摊 |
 | 偏好 | `getConfig/setConfig` | 只存 UI 显示偏好 |
 | 悬浮窗数据 | `nativePanelData(draftId)` 返回的 panel_json、分类树和 `groupName` | 原生只读和渲染 |
 | 悬浮窗入账 | `nativeConfirmDraft` / `nativeDiscardDraft` → Rust | 不在 Kotlin 重写 |
@@ -273,8 +273,9 @@ bookId + periodMode + anchor + startMs + endMs + dataRevision
 - UI 校验不能代替 Rust 校验，也不能削弱 Rust 校验。
 - 保存失败保留草稿；成功后才清状态/返回。
 - 再记只重置规定字段；自动草稿不绕过统一保存。
-- 成员分摊遵守 ADR-0035：未显式修改成员时，`memberShares=null` 采用补丁语义；无分摊不处理，单人分摊随金额同步，多人分摊改金额时由 Rust 返回 `Invalid`，不能自动清空、平均或按比例缩放。
+- 成员分摊遵守 ADR-0035 与 ADR-0076：未显式修改成员时，`memberShares=null` 采用补丁语义；无分摊不处理，单人分摊随金额同步，多人分摊改金额时由 Rust 返回 `Invalid`，不能自动清空、平均或按比例缩放。item 54 方案 B 后新支出/收入不写任何成员分摊；借贷「对方」保留单选成员选择器与原语义。
 - 当前 Flutter `MemberPickerSheet` 是**单选**，并不存在现成的多人分摊金额编辑器。UI-04 只需保留拒绝校验、错误提示和全部输入；若要实现多人编辑器属于新功能，先停止并另批需求，不能伪造“打开现有编辑器重新确认”的流程。
+- 跨账本转移本地预检用只读 `DetailDto.hasMemberSplit` 与 Rust 同口径：仅单个默认成员全额视为无分摊，多人/非默认/金额不符/真实 legacy JSON 仍提示成员分摊不可转移（ADR-0075 §6、ADR-0076 §2）。
 
 ### 8.2 多账本
 

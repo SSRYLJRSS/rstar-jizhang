@@ -23,6 +23,9 @@ String errorText(Object e) => e is BridgeError ? e.message : '$e';
 /// [fallback] 用于调用点已有更具体语境（如「保存失败」「加载失败」）时替代通用文案。
 String userError(Object e, RstarStrings s, {String? fallback}) {
   final raw = (e is BridgeError ? e.message : '$e').toLowerCase();
+  // 删除守卫的退款拒绝：Rust 侧保留领域诊断，这里映射成具体可操作文案。
+  if (raw.contains('退款记录请在退款管理中撤销')) return s.deleteRefundChildBlocked;
+  if (raw.contains('这笔支出有退款')) return s.deleteRefundedParentBlocked;
   if (_containsAny(raw, _networkHints)) return s.errNetwork;
   if (_containsAny(raw, _permissionHints)) return s.errPermission;
   if (_containsAny(raw, _storageHints)) return s.errStorage;
