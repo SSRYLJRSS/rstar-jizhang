@@ -1361,6 +1361,19 @@ abstract class RstarStrings {
   String get autoPreviewPanel;
 
   // ---- 备份 / 导入导出（WP-23b） ----
+  // ---- 多币种 schema v11 升级提示（ADR-0077） ----
+  /// 一次性升级提示标题。
+  String get upgradeNoticeTitle;
+
+  /// 一次性升级提示正文（升级前备份/旧版不可打开新备份/回滚丢失新写入）。
+  String get upgradeNoticeBody;
+
+  /// 一次性升级提示确认按钮。
+  String get upgradeNoticeAction;
+
+  /// 备份页常驻升级说明。
+  String get backupUpgradeNotice;
+
   /// 本地备份标题。
   String get backupLocalTitle;
 
@@ -4588,6 +4601,16 @@ class RstarStringsZh extends RstarStrings {
 
   // ---- 备份 / 导入导出（WP-23b） ----
   @override
+  String get upgradeNoticeTitle => '数据升级提示';
+  @override
+  String get upgradeNoticeBody =>
+      '本次更新已完成多币种账本数据升级。升级后旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入。建议先在备份页创建一份备份。';
+  @override
+  String get upgradeNoticeAction => '知道了';
+  @override
+  String get backupUpgradeNotice =>
+      '升级提示：升级前请先备份；升级后旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入。';
+  @override
   String get backupLocalTitle => '本地备份';
   @override
   String get backupLocalHint => '备份保存在本机，可随时恢复到当前账本';
@@ -7440,6 +7463,16 @@ class RstarStringsEn extends RstarStrings {
   String get autoPreviewPanel => 'Preview floating panel';
 
   // ---- Backup / import-export (WP-23b) ----
+  @override
+  String get upgradeNoticeTitle => 'Data upgrade notice';
+  @override
+  String get upgradeNoticeBody =>
+      'This update migrated your ledger data for multi-currency support. Older app versions cannot open backups created after the upgrade, and rolling back to an older version loses writes made after the upgrade. Create a backup on the Backup page before upgrading.';
+  @override
+  String get upgradeNoticeAction => 'Got it';
+  @override
+  String get backupUpgradeNotice =>
+      'Upgrade notice: back up before upgrading; older versions cannot open new backups; rolling back loses writes made after the upgrade.';
   @override
   String get backupLocalTitle => 'Local backup';
   @override

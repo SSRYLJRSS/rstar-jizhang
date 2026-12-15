@@ -37,6 +37,7 @@ import '../pages/home_page.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
 import '../update/update_flow.dart';
+import '../upgrade_notice.dart';
 
 /// 抽屉宽 320dp（规格 §1.2）。
 const double _drawerWidth = 320;
@@ -271,15 +272,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_startupTasks());
   }
 
-  /// 启动序列：账本上下文 → 自动镜像同步 → 周期补跑 → 自动备份。
+  /// 启动序列：账本上下文 → 升级提示 → 自动镜像同步 → 周期补跑 → 自动备份。
   Future<void> _startupTasks() async {
     await _loadShellState();
+    // 一次性升级提示不阻塞周期补跑/自动备份。
+    unawaited(_showUpgradeNoticeIfNeeded());
     await _syncAutoMirror();
     await _runDueCycles();
     await _autoBackupTick();
     // 照片同步不阻塞首帧：状态/网络都在后台，结果只进通知器。
     unawaited(PhotoSyncService.instance.onStartup());
     if (mounted) await ReminderPlanner.sync(stringsOf(context));
+  }
+
+  /// 首次启动展示一次 schema v11 升级提示（ADR-0077），关闭后清除标记。
+  Future<void> _showUpgradeNoticeIfNeeded() async {
+    if (!mounted) return;
+    await showV11UpgradeNoticeIfNeeded(
+      context: context,
+      readConfig: (String key) => getConfig(key: key),
+      writeConfig: (String key, String value) =>
+          setConfig(key: key, value: value),
+    );
   }
 
   @override

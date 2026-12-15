@@ -75,6 +75,11 @@ AutoPageData _data({
       monthStart: 1,
       icon: '',
       isCurrent: true,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
     ),
   ],
   accounts: const <AccountDto>[

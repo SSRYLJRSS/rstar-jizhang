@@ -90,8 +90,17 @@ class _FakeLoader implements ReportDataLoader {
   int expenseTrendCalls = 0;
 
   @override
-  Future<AppInfo> ensureInfo() async =>
-      const AppInfo(bookId: 1, bookName: '测试账本', currencyId: 0, monthStart: 1);
+  Future<AppInfo> ensureInfo() async => const AppInfo(
+    bookId: 1,
+    bookName: '测试账本',
+    currencyId: 0,
+    monthStart: 1,
+    displayCurrencyCode: 'CNY',
+    displayCurrencySymbol: '¥',
+    displayCurrencyDecimals: 2,
+    currencyAudit: 0,
+    legacyAuditReadOnly: false,
+  );
 
   @override
   Future<ChartDto> loadChart({
@@ -424,6 +433,11 @@ void main() {
               monthStart: 1,
               icon: '',
               isCurrent: false,
+              displayCurrencyCode: 'CNY',
+              displayCurrencySymbol: '¥',
+              displayCurrencyDecimals: 2,
+              currencyAudit: 0,
+              legacyAuditReadOnly: false,
             ),
           ],
         ),

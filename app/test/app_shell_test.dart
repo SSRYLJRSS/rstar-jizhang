@@ -22,6 +22,11 @@ BookDto _book(int id, String name, {bool current = false}) => BookDto(
   monthStart: 1,
   icon: '',
   isCurrent: current,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 Widget _host(Widget child) => MaterialApp(

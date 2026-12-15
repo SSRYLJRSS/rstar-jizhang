@@ -263,7 +263,12 @@ class _BooksPageState extends State<BooksPage> {
           code: result.$1,
           name: result.$2,
           rateX1000: rate,
+          // 0 = 保留现有排序（后端 sort==0 且现有非 0 时沿用原值）。
           sort: 0,
+          symbol: c.symbol,
+          decimals: c.decimals,
+          enabled: c.enabled,
+          auto: c.auto,
         ),
       ),
     );
@@ -336,6 +341,10 @@ class _BooksPageState extends State<BooksPage> {
           name: result.$2,
           rateX1000: rate,
           sort: sort,
+          symbol: '',
+          decimals: 2,
+          enabled: true,
+          auto: false,
         ),
       ),
     );

@@ -10,6 +10,9 @@
 
 pub mod api;
 
+// 多币种汇率/换算内部实现（ADR-0077）：DTO 与公开入口在 api.rs。
+pub mod fx;
+
 // 恢复并发门：进程内读写锁 + 激活标志，供 api/auto 的数据库入口共用。
 mod recovery_gate;
 

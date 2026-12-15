@@ -66,6 +66,11 @@ const AppInfo _info = AppInfo(
   bookName: 'test',
   currencyId: 0,
   monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 SearchPageDto _searchPage(

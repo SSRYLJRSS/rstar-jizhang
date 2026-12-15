@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `add_detail_tags_batch_on`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `apply_detail_shop_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `convert_currency`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_has_real_member_split_with_shares`, `detail_has_real_member_split`, `detail_tag_ids`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_current_book_writable`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_rmb_ledger`, `ensure_tag_group`, `ensure_tags`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `insert_template_from_detail_on`, `json_i64_field`, `json_raw_value`, `legacy_member_json_is_split`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_members_on`, `list_detail_refunds_on`, `list_detail_tags_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_shop_groups_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `map_photo_copy_error`, `merge_details_on`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_color`, `normalize_photos_json`, `now_filename`, `parse_legacy_amount_cents`, `parse_legacy_member_shares`, `photo_count_of`, `photo_sync_db_path`, `purge_recycle_on`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `resolve_category_name`, `resolve_shop`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_shop_group_on`, `save_tag_group_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_photos_on`, `set_detail_tags_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `set_tag_group_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `split_detail_on`, `switch_book_on`, `tag_dto_of`, `template_dto_of`, `to_base_cents_inner`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `add_detail_tags_batch_on`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_detail_options_on`, `apply_detail_shop_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `convert_currency`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_has_real_member_split_with_shares`, `detail_has_real_member_split`, `detail_tag_ids`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_current_book_writable`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_rmb_ledger`, `ensure_tag_group`, `ensure_tags`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `fx_pending`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_shop_on`, `insert_tag_on`, `insert_template_from_detail_on`, `json_i64_field`, `json_raw_value`, `legacy_member_json_is_split`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_members_on`, `list_detail_refunds_on`, `list_detail_tags_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_shop_groups_on`, `list_shops_on`, `list_tag_groups_on`, `list_tags_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `map_photo_copy_error`, `merge_details_on`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_color`, `normalize_photos_json`, `now_filename`, `parse_legacy_amount_cents`, `parse_legacy_member_shares`, `photo_count_of`, `photo_sync_db_path`, `purge_recycle_on`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `resolve_category_name`, `resolve_shop`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_shop_group_on`, `save_tag_group_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_members_on`, `set_detail_photos_on`, `set_detail_tags_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `set_tag_group_on`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `soft_delete_shop_on`, `soft_delete_tag_on`, `split_detail_on`, `switch_book_on`, `tag_dto_of`, `template_dto_of`, `to_base_cents_inner`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `update_shop_on`, `update_tag_on`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `TransferTargetMaps`, `XxjzSheetTicketState`, `XxjzTicketState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
@@ -623,20 +623,90 @@ Future<PlatformInt64> copyTemplatesToBook({
 Future<List<CurrencyDto>> listCurrencies() =>
     RustLib.instance.api.crateApiListCurrencies();
 
-/// 设置币种汇率（×1000 整数；人民币基准币不可改，同旧 UI）。
+/// 设置币种汇率（×1000 整数；人民币基准币不可改，与 `save_currency` 共用写入 helper）。
 Future<void> setCurrencyRate({
   required PlatformInt64 id,
   required PlatformInt64 rateX1000,
 }) =>
     RustLib.instance.api.crateApiSetCurrencyRate(id: id, rateX1000: rateX1000);
 
-/// 新增/编辑币种（人民币 id=0 只读；代码忽略大小写唯一）。
+/// 新增/编辑币种（id=0 恒新增；代码忽略大小写唯一；人民币只读）。
+///
+/// 校验 + 元数据写入 + 手动汇率写入（含镜像 `rate_x1000`）+ sort 保留在同一事务。
 Future<PlatformInt64> saveCurrency({required CurrencySaveInput input}) =>
     RustLib.instance.api.crateApiSaveCurrency(input: input);
 
 /// 软删币种（人民币不可删；被账本/账户/明细引用时拒绝）。
 Future<void> deleteCurrency({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiDeleteCurrency(id: id);
+
+/// 唯一换算入口：先账本门禁，再 0 金额/同币种短路，再按交易日解析汇率。
+///
+/// 旧非 RMB 待审计账本在短路前返回 `legacy_audit_pending`；缺率/3 位小数/
+/// 停用币种/越界均返回稳定 `FX_ERR:<code>` 错误。
+Future<CurrencyConversionDto> convertCurrencyAmount({
+  required CurrencyConversionInput input,
+}) => RustLib.instance.api.crateApiConvertCurrencyAmount(input: input);
+
+/// 读取汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxSettingsDto> fxGetSettings() =>
+    RustLib.instance.api.crateApiFxGetSettings();
+
+/// 写入汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxSettingsDto> fxSetSettings({required FxSettingsInput input}) =>
+    RustLib.instance.api.crateApiFxSetSettings(input: input);
+
+/// 接受隐私同意（仅 version 1）；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxSettingsDto> fxAcceptConsent({required PlatformInt64 version}) =>
+    RustLib.instance.api.crateApiFxAcceptConsent(version: version);
+
+/// 批量写入外部报价并更新缓存；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxStoreQuotesDto> fxStoreQuotes({required FxStoreQuotesInput input}) =>
+    RustLib.instance.api.crateApiFxStoreQuotes(input: input);
+
+/// 记录一次同步结果；错误消息以 `FX_ERR:<code>:` 开头。
+Future<void> fxRecordSyncResult({
+  required bool ok,
+  required String source,
+  required String error,
+  required PlatformInt64 atMs,
+  required String rateDate,
+}) => RustLib.instance.api.crateApiFxRecordSyncResult(
+  ok: ok,
+  source: source,
+  error: error,
+  atMs: atMs,
+  rateDate: rateDate,
+);
+
+/// 设置手动汇率；错误消息以 `FX_ERR:<code>:` 开头。
+Future<void> fxSetManualRate({
+  required PlatformInt64 currencyId,
+  required String rateDecimal,
+}) => RustLib.instance.api.crateApiFxSetManualRate(
+  currencyId: currencyId,
+  rateDecimal: rateDecimal,
+);
+
+/// 清除手动汇率并从最新在线缓存恢复；错误消息以 `FX_ERR:<code>:` 开头。
+Future<void> fxClearManualRate({required PlatformInt64 currencyId}) =>
+    RustLib.instance.api.crateApiFxClearManualRate(currencyId: currencyId);
+
+/// 查询 from → to 在交易日的汇率（方向 from→to）；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxRateDto> fxLookupRate({
+  required String fromCode,
+  required String toCode,
+  required String localDate,
+}) => RustLib.instance.api.crateApiFxLookupRate(
+  fromCode: fromCode,
+  toCode: toCode,
+  localDate: localDate,
+);
+
+/// 合并外部币种目录；错误消息以 `FX_ERR:<code>:` 开头。
+Future<FxCatalogMergeDto> fxMergeCatalog({
+  required FxCatalogMergeInput input,
+}) => RustLib.instance.api.crateApiFxMergeCatalog(input: input);
 
 /// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
 ///
@@ -2171,11 +2241,31 @@ class AppInfo {
   /// 账单月起算日 1..=31（1 = 自然月）
   final PlatformInt64 monthStart;
 
+  /// 有效显示币种代码（旧非 RMB 待审计账本为 CNY）
+  final String displayCurrencyCode;
+
+  /// 有效显示币种符号（空串表示显示退化代码）
+  final String displayCurrencySymbol;
+
+  /// 有效显示币种小数位（0 或 2）
+  final PlatformInt64 displayCurrencyDecimals;
+
+  /// 账本币种审计标记（0 无/1 历史待审计/2 已确认）
+  final PlatformInt64 currencyAudit;
+
+  /// 旧非 RMB 待审计账本只读提示（`currency_id != 0 && currency_audit == 1`）
+  final bool legacyAuditReadOnly;
+
   const AppInfo({
     required this.bookId,
     required this.bookName,
     required this.currencyId,
     required this.monthStart,
+    required this.displayCurrencyCode,
+    required this.displayCurrencySymbol,
+    required this.displayCurrencyDecimals,
+    required this.currencyAudit,
+    required this.legacyAuditReadOnly,
   });
 
   @override
@@ -2183,7 +2273,12 @@ class AppInfo {
       bookId.hashCode ^
       bookName.hashCode ^
       currencyId.hashCode ^
-      monthStart.hashCode;
+      monthStart.hashCode ^
+      displayCurrencyCode.hashCode ^
+      displayCurrencySymbol.hashCode ^
+      displayCurrencyDecimals.hashCode ^
+      currencyAudit.hashCode ^
+      legacyAuditReadOnly.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2193,7 +2288,12 @@ class AppInfo {
           bookId == other.bookId &&
           bookName == other.bookName &&
           currencyId == other.currencyId &&
-          monthStart == other.monthStart;
+          monthStart == other.monthStart &&
+          displayCurrencyCode == other.displayCurrencyCode &&
+          displayCurrencySymbol == other.displayCurrencySymbol &&
+          displayCurrencyDecimals == other.displayCurrencyDecimals &&
+          currencyAudit == other.currencyAudit &&
+          legacyAuditReadOnly == other.legacyAuditReadOnly;
 }
 
 /// 自动记账应用开关行（显示名由 Dart 经 l10n 解析）。
@@ -2507,6 +2607,21 @@ class BookDto {
   /// 是否当前账本
   final bool isCurrent;
 
+  /// 有效显示币种代码（旧非 RMB 待审计账本为 CNY）
+  final String displayCurrencyCode;
+
+  /// 有效显示币种符号（空串表示显示退化代码）
+  final String displayCurrencySymbol;
+
+  /// 有效显示币种小数位（0 或 2）
+  final PlatformInt64 displayCurrencyDecimals;
+
+  /// 账本币种审计标记（0 无/1 历史待审计/2 已确认）
+  final PlatformInt64 currencyAudit;
+
+  /// 旧非 RMB 待审计账本只读提示（`currency_id != 0 && currency_audit == 1`）
+  final bool legacyAuditReadOnly;
+
   const BookDto({
     required this.id,
     required this.name,
@@ -2515,6 +2630,11 @@ class BookDto {
     required this.monthStart,
     required this.icon,
     required this.isCurrent,
+    required this.displayCurrencyCode,
+    required this.displayCurrencySymbol,
+    required this.displayCurrencyDecimals,
+    required this.currencyAudit,
+    required this.legacyAuditReadOnly,
   });
 
   @override
@@ -2525,7 +2645,12 @@ class BookDto {
       currencyCode.hashCode ^
       monthStart.hashCode ^
       icon.hashCode ^
-      isCurrent.hashCode;
+      isCurrent.hashCode ^
+      displayCurrencyCode.hashCode ^
+      displayCurrencySymbol.hashCode ^
+      displayCurrencyDecimals.hashCode ^
+      currencyAudit.hashCode ^
+      legacyAuditReadOnly.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2538,7 +2663,12 @@ class BookDto {
           currencyCode == other.currencyCode &&
           monthStart == other.monthStart &&
           icon == other.icon &&
-          isCurrent == other.isCurrent;
+          isCurrent == other.isCurrent &&
+          displayCurrencyCode == other.displayCurrencyCode &&
+          displayCurrencySymbol == other.displayCurrencySymbol &&
+          displayCurrencyDecimals == other.displayCurrencyDecimals &&
+          currencyAudit == other.currencyAudit &&
+          legacyAuditReadOnly == other.legacyAuditReadOnly;
 }
 
 /// 跨账本复制/迁移输入。
@@ -3818,7 +3948,151 @@ class CurrencyAmountDto {
           currencyRateX1000 == other.currencyRateX1000;
 }
 
-/// 币种行（账本页币种区：代码/名称/汇率 ×1000）。
+/// 换算结果（记账页预览 / 明细写入共用快照）。
+class CurrencyConversionDto {
+  /// 换算后的账本主币金额（分）
+  final PlatformInt64 amountCents;
+
+  /// 所选币种原币金额（分；直记行 = 0）
+  final PlatformInt64 currencyAmountCents;
+
+  /// 存入明细的币种 id（直记行 = 0）
+  final PlatformInt64 currencyId;
+
+  /// 1 单位原币 = currency_rate_e8/1e8 单位账本主币
+  final PlatformInt64 currencyRateE8;
+
+  /// 快照汇率日期（manual/identity 为空）
+  final String currencyRateDate;
+
+  /// 快照来源（identity/manual/frankfurter/ecb/legacy_x1000/cross）
+  final String currencyRateSource;
+
+  /// 快照是否估算
+  final bool currencyRateEst;
+
+  /// 所选币种小数位（0 或 2）
+  final PlatformInt64 currencyDecimals;
+
+  /// 账本主币小数位（0 或 2）
+  final PlatformInt64 baseDecimals;
+
+  /// 账本有效显示币种代码
+  final String displayCurrencyCode;
+
+  /// 账本有效显示币种符号
+  final String displayCurrencySymbol;
+
+  /// 账本有效显示币种小数位
+  final PlatformInt64 displayCurrencyDecimals;
+
+  /// 旧非 RMB 待审计账本只读提示
+  final bool displayLegacyAuditReadOnly;
+
+  /// 本次换算使用的汇率腿（0/1/2 条）
+  final List<FxRateLegDto> rateLegs;
+
+  const CurrencyConversionDto({
+    required this.amountCents,
+    required this.currencyAmountCents,
+    required this.currencyId,
+    required this.currencyRateE8,
+    required this.currencyRateDate,
+    required this.currencyRateSource,
+    required this.currencyRateEst,
+    required this.currencyDecimals,
+    required this.baseDecimals,
+    required this.displayCurrencyCode,
+    required this.displayCurrencySymbol,
+    required this.displayCurrencyDecimals,
+    required this.displayLegacyAuditReadOnly,
+    required this.rateLegs,
+  });
+
+  static Future<CurrencyConversionDto> default_() =>
+      RustLib.instance.api.crateApiCurrencyConversionDtoDefault();
+
+  @override
+  int get hashCode =>
+      amountCents.hashCode ^
+      currencyAmountCents.hashCode ^
+      currencyId.hashCode ^
+      currencyRateE8.hashCode ^
+      currencyRateDate.hashCode ^
+      currencyRateSource.hashCode ^
+      currencyRateEst.hashCode ^
+      currencyDecimals.hashCode ^
+      baseDecimals.hashCode ^
+      displayCurrencyCode.hashCode ^
+      displayCurrencySymbol.hashCode ^
+      displayCurrencyDecimals.hashCode ^
+      displayLegacyAuditReadOnly.hashCode ^
+      rateLegs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurrencyConversionDto &&
+          runtimeType == other.runtimeType &&
+          amountCents == other.amountCents &&
+          currencyAmountCents == other.currencyAmountCents &&
+          currencyId == other.currencyId &&
+          currencyRateE8 == other.currencyRateE8 &&
+          currencyRateDate == other.currencyRateDate &&
+          currencyRateSource == other.currencyRateSource &&
+          currencyRateEst == other.currencyRateEst &&
+          currencyDecimals == other.currencyDecimals &&
+          baseDecimals == other.baseDecimals &&
+          displayCurrencyCode == other.displayCurrencyCode &&
+          displayCurrencySymbol == other.displayCurrencySymbol &&
+          displayCurrencyDecimals == other.displayCurrencyDecimals &&
+          displayLegacyAuditReadOnly == other.displayLegacyAuditReadOnly &&
+          rateLegs == other.rateLegs;
+}
+
+/// 统一换算入口输入：某个账本里所选币种的原币金额换算到账本主币。
+class CurrencyConversionInput {
+  /// 账本 id
+  final PlatformInt64 bookId;
+
+  /// 所选币种 id（0 或账本主币 id = 账本主币直记）
+  final PlatformInt64 selectedCurrencyId;
+
+  /// 所选币种原币金额（分，可为负）
+  final PlatformInt64 inputCents;
+
+  /// 交易本地日期 `YYYY-MM-DD`
+  final String localDate;
+
+  const CurrencyConversionInput({
+    required this.bookId,
+    required this.selectedCurrencyId,
+    required this.inputCents,
+    required this.localDate,
+  });
+
+  static Future<CurrencyConversionInput> default_() =>
+      RustLib.instance.api.crateApiCurrencyConversionInputDefault();
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      selectedCurrencyId.hashCode ^
+      inputCents.hashCode ^
+      localDate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurrencyConversionInput &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          selectedCurrencyId == other.selectedCurrencyId &&
+          inputCents == other.inputCents &&
+          localDate == other.localDate;
+}
+
+/// 币种行（账本页币种区：代码/名称/符号/小数位/汇率）。
 class CurrencyDto {
   /// 币种 id（0 = 人民币基准币）
   final PlatformInt64 id;
@@ -3829,11 +4103,41 @@ class CurrencyDto {
   /// 显示名
   final String name;
 
-  /// 对人民币汇率 ×1000
+  /// 对人民币汇率 ×1000（兼容镜像）
   final PlatformInt64 rateX1000;
 
   /// 是否基准币（人民币；汇率不可改）
   final bool isBase;
+
+  /// 显示符号（可为空，显示退化为代码）
+  final String symbol;
+
+  /// 小数位（仅 0 或 2）
+  final PlatformInt64 decimals;
+
+  /// 历史币种无法判定真实小数位时为 true（排除新选择/新写入）
+  final bool decimalsUnknown;
+
+  /// 是否启用
+  final bool enabled;
+
+  /// 是否自动更新汇率
+  final bool auto;
+
+  /// 是否用户自定义
+  final bool custom;
+
+  /// 1 单位该币种 = rate_e8/1e8 CNY
+  final PlatformInt64 rateE8;
+
+  /// 汇率来源（base/manual/frankfurter/ecb/legacy_x1000/legacy_invalid）
+  final String rateSource;
+
+  /// 汇率日期（YYYY-MM-DD，空表示无日期）
+  final String rateDate;
+
+  /// 汇率缓存更新时间（UTC 毫秒）
+  final PlatformInt64 rateUpdatedMs;
 
   const CurrencyDto({
     required this.id,
@@ -3841,6 +4145,16 @@ class CurrencyDto {
     required this.name,
     required this.rateX1000,
     required this.isBase,
+    required this.symbol,
+    required this.decimals,
+    required this.decimalsUnknown,
+    required this.enabled,
+    required this.auto,
+    required this.custom,
+    required this.rateE8,
+    required this.rateSource,
+    required this.rateDate,
+    required this.rateUpdatedMs,
   });
 
   @override
@@ -3849,7 +4163,17 @@ class CurrencyDto {
       code.hashCode ^
       name.hashCode ^
       rateX1000.hashCode ^
-      isBase.hashCode;
+      isBase.hashCode ^
+      symbol.hashCode ^
+      decimals.hashCode ^
+      decimalsUnknown.hashCode ^
+      enabled.hashCode ^
+      auto.hashCode ^
+      custom.hashCode ^
+      rateE8.hashCode ^
+      rateSource.hashCode ^
+      rateDate.hashCode ^
+      rateUpdatedMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3860,10 +4184,20 @@ class CurrencyDto {
           code == other.code &&
           name == other.name &&
           rateX1000 == other.rateX1000 &&
-          isBase == other.isBase;
+          isBase == other.isBase &&
+          symbol == other.symbol &&
+          decimals == other.decimals &&
+          decimalsUnknown == other.decimalsUnknown &&
+          enabled == other.enabled &&
+          auto == other.auto &&
+          custom == other.custom &&
+          rateE8 == other.rateE8 &&
+          rateSource == other.rateSource &&
+          rateDate == other.rateDate &&
+          rateUpdatedMs == other.rateUpdatedMs;
 }
 
-/// 币种新增/编辑输入（id=0 表示新增；人民币 id=0 不可编辑）。
+/// 币种新增/编辑输入（id=0 恒表示新增；人民币只读无编辑入口）。
 class CurrencySaveInput {
   /// 币种 id（0 = 新增；已有币种传真实 id）
   final PlatformInt64 id;
@@ -3871,14 +4205,26 @@ class CurrencySaveInput {
   /// ISO 代码（唯一，忽略大小写）
   final String code;
 
-  /// 显示名
+  /// 显示名（1..=32 字符）
   final String name;
 
-  /// 对人民币汇率 ×1000
+  /// 对人民币汇率 ×1000（0 = 不改/未设置；正数写入手动汇率）
   final PlatformInt64 rateX1000;
 
-  /// 排序（越小越靠前）
+  /// 排序（越小越靠前；0 且现有非 0 时保留现有值）
   final PlatformInt64 sort;
+
+  /// 显示符号（允许空串，≤4 字符）
+  final String symbol;
+
+  /// 小数位（仅 0 或 2；编辑时不可变）
+  final PlatformInt64 decimals;
+
+  /// 是否启用
+  final bool enabled;
+
+  /// 是否自动更新汇率
+  final bool auto;
 
   const CurrencySaveInput({
     required this.id,
@@ -3886,6 +4232,10 @@ class CurrencySaveInput {
     required this.name,
     required this.rateX1000,
     required this.sort,
+    required this.symbol,
+    required this.decimals,
+    required this.enabled,
+    required this.auto,
   });
 
   static Future<CurrencySaveInput> default_() =>
@@ -3897,7 +4247,11 @@ class CurrencySaveInput {
       code.hashCode ^
       name.hashCode ^
       rateX1000.hashCode ^
-      sort.hashCode;
+      sort.hashCode ^
+      symbol.hashCode ^
+      decimals.hashCode ^
+      enabled.hashCode ^
+      auto.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3908,7 +4262,11 @@ class CurrencySaveInput {
           code == other.code &&
           name == other.name &&
           rateX1000 == other.rateX1000 &&
-          sort == other.sort;
+          sort == other.sort &&
+          symbol == other.symbol &&
+          decimals == other.decimals &&
+          enabled == other.enabled &&
+          auto == other.auto;
 }
 
 /// 周期账单行（列表卡；模板名/周期单位/导入历史标记在 Rust 侧解析）。
@@ -4975,6 +5333,423 @@ class FamilyCycleInput {
           endMode == other.endMode &&
           endMs == other.endMs &&
           executeCount == other.executeCount;
+}
+
+/// 外部币种目录条目输入。
+class FxCatalogEntryInput {
+  /// ISO 代码
+  final String code;
+
+  /// 名称
+  final String name;
+
+  /// 符号（可为空）
+  final String symbol;
+
+  const FxCatalogEntryInput({
+    required this.code,
+    required this.name,
+    required this.symbol,
+  });
+
+  static Future<FxCatalogEntryInput> default_() =>
+      RustLib.instance.api.crateApiFxCatalogEntryInputDefault();
+
+  @override
+  int get hashCode => code.hashCode ^ name.hashCode ^ symbol.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxCatalogEntryInput &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          name == other.name &&
+          symbol == other.symbol;
+}
+
+/// 外部币种目录合并结果。
+class FxCatalogMergeDto {
+  /// 新增行数
+  final PlatformInt64 inserted;
+
+  /// 补齐空白字段的已有行数
+  final PlatformInt64 updated;
+
+  /// 跳过条数（3 位/未知小数位等）
+  final PlatformInt64 skipped;
+
+  const FxCatalogMergeDto({
+    required this.inserted,
+    required this.updated,
+    required this.skipped,
+  });
+
+  static Future<FxCatalogMergeDto> default_() =>
+      RustLib.instance.api.crateApiFxCatalogMergeDtoDefault();
+
+  @override
+  int get hashCode => inserted.hashCode ^ updated.hashCode ^ skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxCatalogMergeDto &&
+          runtimeType == other.runtimeType &&
+          inserted == other.inserted &&
+          updated == other.updated &&
+          skipped == other.skipped;
+}
+
+/// 外部币种目录合并输入。
+class FxCatalogMergeInput {
+  /// 目录条目
+  final List<FxCatalogEntryInput> entries;
+
+  const FxCatalogMergeInput({required this.entries});
+
+  static Future<FxCatalogMergeInput> default_() =>
+      RustLib.instance.api.crateApiFxCatalogMergeInputDefault();
+
+  @override
+  int get hashCode => entries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxCatalogMergeInput &&
+          runtimeType == other.runtimeType &&
+          entries == other.entries;
+}
+
+/// 单条外部报价输入。
+class FxQuoteInput {
+  /// 报价币种代码
+  final String quoteCode;
+
+  /// 汇率的十进制字符串（Rust 整数解析，不经浮点）
+  final String rateDecimal;
+
+  /// 报价日期 `YYYY-MM-DD`
+  final String rateDate;
+
+  const FxQuoteInput({
+    required this.quoteCode,
+    required this.rateDecimal,
+    required this.rateDate,
+  });
+
+  static Future<FxQuoteInput> default_() =>
+      RustLib.instance.api.crateApiFxQuoteInputDefault();
+
+  @override
+  int get hashCode =>
+      quoteCode.hashCode ^ rateDecimal.hashCode ^ rateDate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxQuoteInput &&
+          runtimeType == other.runtimeType &&
+          quoteCode == other.quoteCode &&
+          rateDecimal == other.rateDecimal &&
+          rateDate == other.rateDate;
+}
+
+/// 汇率查询结果（方向 from → to）。
+class FxRateDto {
+  /// 源币种代码
+  final String fromCode;
+
+  /// 目标币种代码
+  final String toCode;
+
+  /// 1 单位 from = rate_e8/1e8 单位 to
+  final PlatformInt64 rateE8;
+
+  /// 快照日期
+  final String rateDate;
+
+  /// 快照来源
+  final String source;
+
+  /// 是否估算
+  final bool estimated;
+
+  /// 汇率腿（0/1/2 条）
+  final List<FxRateLegDto> legs;
+
+  const FxRateDto({
+    required this.fromCode,
+    required this.toCode,
+    required this.rateE8,
+    required this.rateDate,
+    required this.source,
+    required this.estimated,
+    required this.legs,
+  });
+
+  static Future<FxRateDto> default_() =>
+      RustLib.instance.api.crateApiFxRateDtoDefault();
+
+  @override
+  int get hashCode =>
+      fromCode.hashCode ^
+      toCode.hashCode ^
+      rateE8.hashCode ^
+      rateDate.hashCode ^
+      source.hashCode ^
+      estimated.hashCode ^
+      legs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxRateDto &&
+          runtimeType == other.runtimeType &&
+          fromCode == other.fromCode &&
+          toCode == other.toCode &&
+          rateE8 == other.rateE8 &&
+          rateDate == other.rateDate &&
+          source == other.source &&
+          estimated == other.estimated &&
+          legs == other.legs;
+}
+
+/// 汇率腿（单腿/交叉各一条；CNY 基准腿不产生腿）。
+class FxRateLegDto {
+  /// 币种代码
+  final String code;
+
+  /// 该币种 CNY-per-unit 的 e8 定点展示值
+  final PlatformInt64 cnyPerUnitE8Rounded;
+
+  /// 命中的汇率日期（manual 为空）
+  final String rateDate;
+
+  /// 来源：manual/frankfurter/ecb/legacy_x1000 等
+  final String source;
+
+  /// 是否无更早历史而回退/旧缓存估算
+  final bool estimated;
+
+  const FxRateLegDto({
+    required this.code,
+    required this.cnyPerUnitE8Rounded,
+    required this.rateDate,
+    required this.source,
+    required this.estimated,
+  });
+
+  static Future<FxRateLegDto> default_() =>
+      RustLib.instance.api.crateApiFxRateLegDtoDefault();
+
+  @override
+  int get hashCode =>
+      code.hashCode ^
+      cnyPerUnitE8Rounded.hashCode ^
+      rateDate.hashCode ^
+      source.hashCode ^
+      estimated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxRateLegDto &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          cnyPerUnitE8Rounded == other.cnyPerUnitE8Rounded &&
+          rateDate == other.rateDate &&
+          source == other.source &&
+          estimated == other.estimated;
+}
+
+/// 汇率设置（字段契约见 ADR-0077）。
+class FxSettingsDto {
+  /// 是否开启联网汇率
+  final bool enabled;
+
+  /// 隐私同意版本（0 = 未同意）
+  final PlatformInt64 consentVersion;
+
+  /// 汇率源顺序
+  final List<String> sourceOrder;
+
+  /// 自托管 URL（空 = 默认官方源）
+  final String selfHostUrl;
+
+  /// 缓存 TTL（小时，默认 12）
+  final PlatformInt64 ttlHours;
+
+  /// 上次成功同步时间（UTC 毫秒）
+  final PlatformInt64 lastSyncMs;
+
+  /// 上次同步是否成功
+  final bool lastSyncOk;
+
+  /// 上次成功同步来源
+  final String lastSource;
+
+  /// 上次成功同步的汇率日期
+  final String lastRateDate;
+
+  /// 上次同步错误
+  final String lastError;
+
+  const FxSettingsDto({
+    required this.enabled,
+    required this.consentVersion,
+    required this.sourceOrder,
+    required this.selfHostUrl,
+    required this.ttlHours,
+    required this.lastSyncMs,
+    required this.lastSyncOk,
+    required this.lastSource,
+    required this.lastRateDate,
+    required this.lastError,
+  });
+
+  static Future<FxSettingsDto> default_() =>
+      RustLib.instance.api.crateApiFxSettingsDtoDefault();
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      consentVersion.hashCode ^
+      sourceOrder.hashCode ^
+      selfHostUrl.hashCode ^
+      ttlHours.hashCode ^
+      lastSyncMs.hashCode ^
+      lastSyncOk.hashCode ^
+      lastSource.hashCode ^
+      lastRateDate.hashCode ^
+      lastError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxSettingsDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          consentVersion == other.consentVersion &&
+          sourceOrder == other.sourceOrder &&
+          selfHostUrl == other.selfHostUrl &&
+          ttlHours == other.ttlHours &&
+          lastSyncMs == other.lastSyncMs &&
+          lastSyncOk == other.lastSyncOk &&
+          lastSource == other.lastSource &&
+          lastRateDate == other.lastRateDate &&
+          lastError == other.lastError;
+}
+
+/// 汇率设置写入输入。
+class FxSettingsInput {
+  /// 是否开启联网汇率
+  final bool enabled;
+
+  /// 自托管 URL（仅 HTTPS）
+  final String selfHostUrl;
+
+  /// 汇率源顺序
+  final List<String> sourceOrder;
+
+  const FxSettingsInput({
+    required this.enabled,
+    required this.selfHostUrl,
+    required this.sourceOrder,
+  });
+
+  static Future<FxSettingsInput> default_() =>
+      RustLib.instance.api.crateApiFxSettingsInputDefault();
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^ selfHostUrl.hashCode ^ sourceOrder.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxSettingsInput &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          selfHostUrl == other.selfHostUrl &&
+          sourceOrder == other.sourceOrder;
+}
+
+/// 批量报价写入结果。
+class FxStoreQuotesDto {
+  /// 写入 exchange_rates 的行数（含 ECB 派生 EUR）
+  final PlatformInt64 stored;
+
+  /// 未写入的输入报价数
+  final PlatformInt64 skipped;
+
+  /// 更新缓存的币种行数
+  final PlatformInt64 currenciesUpdated;
+
+  const FxStoreQuotesDto({
+    required this.stored,
+    required this.skipped,
+    required this.currenciesUpdated,
+  });
+
+  static Future<FxStoreQuotesDto> default_() =>
+      RustLib.instance.api.crateApiFxStoreQuotesDtoDefault();
+
+  @override
+  int get hashCode =>
+      stored.hashCode ^ skipped.hashCode ^ currenciesUpdated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxStoreQuotesDto &&
+          runtimeType == other.runtimeType &&
+          stored == other.stored &&
+          skipped == other.skipped &&
+          currenciesUpdated == other.currenciesUpdated;
+}
+
+/// 批量报价写入输入。
+class FxStoreQuotesInput {
+  /// 基准币种代码（frankfurter 为 CNY，ecb 为 EUR）
+  final String baseCode;
+
+  /// 来源（frankfurter/ecb）
+  final String source;
+
+  /// 报价列表
+  final List<FxQuoteInput> quotes;
+
+  /// 抓取时间（UTC 毫秒）
+  final PlatformInt64 fetchedMs;
+
+  const FxStoreQuotesInput({
+    required this.baseCode,
+    required this.source,
+    required this.quotes,
+    required this.fetchedMs,
+  });
+
+  static Future<FxStoreQuotesInput> default_() =>
+      RustLib.instance.api.crateApiFxStoreQuotesInputDefault();
+
+  @override
+  int get hashCode =>
+      baseCode.hashCode ^
+      source.hashCode ^
+      quotes.hashCode ^
+      fetchedMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FxStoreQuotesInput &&
+          runtimeType == other.runtimeType &&
+          baseCode == other.baseCode &&
+          source == other.source &&
+          quotes == other.quotes &&
+          fetchedMs == other.fetchedMs;
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。

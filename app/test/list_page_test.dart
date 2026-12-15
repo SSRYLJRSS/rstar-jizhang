@@ -24,6 +24,11 @@ const AppInfo _info = AppInfo(
   bookName: 'synthetic',
   currencyId: 0,
   monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 DetailDto _detail({
@@ -117,6 +122,11 @@ BookDto _book(
   monthStart: 1,
   icon: '',
   isCurrent: isCurrent,
+  displayCurrencyCode: currencyCode,
+  displayCurrencySymbol: currencyId == 0 ? '¥' : '',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 DayGroupDto _day(List<DetailDto> rows, {int day = 15}) {

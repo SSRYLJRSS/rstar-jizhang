@@ -99,6 +99,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CurrencyConversionInput dco_decode_box_autoadd_currency_conversion_input(
+    dynamic raw,
+  );
+
+  @protected
   CurrencySaveInput dco_decode_box_autoadd_currency_save_input(dynamic raw);
 
   @protected
@@ -109,6 +114,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FamilyCycleInput dco_decode_box_autoadd_family_cycle_input(dynamic raw);
+
+  @protected
+  FxCatalogMergeInput dco_decode_box_autoadd_fx_catalog_merge_input(
+    dynamic raw,
+  );
+
+  @protected
+  FxSettingsInput dco_decode_box_autoadd_fx_settings_input(dynamic raw);
+
+  @protected
+  FxStoreQuotesInput dco_decode_box_autoadd_fx_store_quotes_input(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -203,6 +219,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CurrencyAmountDto dco_decode_currency_amount_dto(dynamic raw);
 
   @protected
+  CurrencyConversionDto dco_decode_currency_conversion_dto(dynamic raw);
+
+  @protected
+  CurrencyConversionInput dco_decode_currency_conversion_input(dynamic raw);
+
+  @protected
   CurrencyDto dco_decode_currency_dto(dynamic raw);
 
   @protected
@@ -240,6 +262,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FamilyCycleInput dco_decode_family_cycle_input(dynamic raw);
+
+  @protected
+  FxCatalogEntryInput dco_decode_fx_catalog_entry_input(dynamic raw);
+
+  @protected
+  FxCatalogMergeDto dco_decode_fx_catalog_merge_dto(dynamic raw);
+
+  @protected
+  FxCatalogMergeInput dco_decode_fx_catalog_merge_input(dynamic raw);
+
+  @protected
+  FxQuoteInput dco_decode_fx_quote_input(dynamic raw);
+
+  @protected
+  FxRateDto dco_decode_fx_rate_dto(dynamic raw);
+
+  @protected
+  FxRateLegDto dco_decode_fx_rate_leg_dto(dynamic raw);
+
+  @protected
+  FxSettingsDto dco_decode_fx_settings_dto(dynamic raw);
+
+  @protected
+  FxSettingsInput dco_decode_fx_settings_input(dynamic raw);
+
+  @protected
+  FxStoreQuotesDto dco_decode_fx_store_quotes_dto(dynamic raw);
+
+  @protected
+  FxStoreQuotesInput dco_decode_fx_store_quotes_input(dynamic raw);
 
   @protected
   HomeSummary dco_decode_home_summary(dynamic raw);
@@ -332,6 +384,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DetailLinkDto> dco_decode_list_detail_link_dto(dynamic raw);
+
+  @protected
+  List<FxCatalogEntryInput> dco_decode_list_fx_catalog_entry_input(dynamic raw);
+
+  @protected
+  List<FxQuoteInput> dco_decode_list_fx_quote_input(dynamic raw);
+
+  @protected
+  List<FxRateLegDto> dco_decode_list_fx_rate_leg_dto(dynamic raw);
 
   @protected
   List<ImportBatchDto> dco_decode_list_import_batch_dto(dynamic raw);
@@ -616,6 +677,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CurrencyConversionInput sse_decode_box_autoadd_currency_conversion_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CurrencySaveInput sse_decode_box_autoadd_currency_save_input(
     SseDeserializer deserializer,
   );
@@ -632,6 +698,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FamilyCycleInput sse_decode_box_autoadd_family_cycle_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxCatalogMergeInput sse_decode_box_autoadd_fx_catalog_merge_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxSettingsInput sse_decode_box_autoadd_fx_settings_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxStoreQuotesInput sse_decode_box_autoadd_fx_store_quotes_input(
     SseDeserializer deserializer,
   );
 
@@ -750,6 +831,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CurrencyConversionDto sse_decode_currency_conversion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CurrencyConversionInput sse_decode_currency_conversion_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CurrencyDto sse_decode_currency_dto(SseDeserializer deserializer);
 
   @protected
@@ -791,6 +882,44 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FamilyCycleInput sse_decode_family_cycle_input(SseDeserializer deserializer);
+
+  @protected
+  FxCatalogEntryInput sse_decode_fx_catalog_entry_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxCatalogMergeDto sse_decode_fx_catalog_merge_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxCatalogMergeInput sse_decode_fx_catalog_merge_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FxQuoteInput sse_decode_fx_quote_input(SseDeserializer deserializer);
+
+  @protected
+  FxRateDto sse_decode_fx_rate_dto(SseDeserializer deserializer);
+
+  @protected
+  FxRateLegDto sse_decode_fx_rate_leg_dto(SseDeserializer deserializer);
+
+  @protected
+  FxSettingsDto sse_decode_fx_settings_dto(SseDeserializer deserializer);
+
+  @protected
+  FxSettingsInput sse_decode_fx_settings_input(SseDeserializer deserializer);
+
+  @protected
+  FxStoreQuotesDto sse_decode_fx_store_quotes_dto(SseDeserializer deserializer);
+
+  @protected
+  FxStoreQuotesInput sse_decode_fx_store_quotes_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   HomeSummary sse_decode_home_summary(SseDeserializer deserializer);
@@ -909,6 +1038,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DetailLinkDto> sse_decode_list_detail_link_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FxCatalogEntryInput> sse_decode_list_fx_catalog_entry_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FxQuoteInput> sse_decode_list_fx_quote_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FxRateLegDto> sse_decode_list_fx_rate_leg_dto(
     SseDeserializer deserializer,
   );
 
@@ -1251,6 +1395,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_currency_conversion_input(
+    CurrencyConversionInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_currency_save_input(
     CurrencySaveInput self,
     SseSerializer serializer,
@@ -1271,6 +1421,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_family_cycle_input(
     FamilyCycleInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fx_catalog_merge_input(
+    FxCatalogMergeInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fx_settings_input(
+    FxSettingsInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fx_store_quotes_input(
+    FxStoreQuotesInput self,
     SseSerializer serializer,
   );
 
@@ -1431,6 +1599,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_currency_conversion_dto(
+    CurrencyConversionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_currency_conversion_input(
+    CurrencyConversionInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_currency_dto(CurrencyDto self, SseSerializer serializer);
 
   @protected
@@ -1484,6 +1664,54 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_family_cycle_input(
     FamilyCycleInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_catalog_entry_input(
+    FxCatalogEntryInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_catalog_merge_dto(
+    FxCatalogMergeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_catalog_merge_input(
+    FxCatalogMergeInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_quote_input(FxQuoteInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fx_rate_dto(FxRateDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fx_rate_leg_dto(FxRateLegDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fx_settings_dto(FxSettingsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fx_settings_input(
+    FxSettingsInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_store_quotes_dto(
+    FxStoreQuotesDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fx_store_quotes_input(
+    FxStoreQuotesInput self,
     SseSerializer serializer,
   );
 
@@ -1649,6 +1877,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_detail_link_dto(
     List<DetailLinkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fx_catalog_entry_input(
+    List<FxCatalogEntryInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fx_quote_input(
+    List<FxQuoteInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fx_rate_leg_dto(
+    List<FxRateLegDto> self,
     SseSerializer serializer,
   );
 

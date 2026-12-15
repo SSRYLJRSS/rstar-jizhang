@@ -16,6 +16,11 @@ AppInfo _info(int bookId) => AppInfo(
   bookName: '合成账本$bookId',
   currencyId: 0,
   monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 void main() {

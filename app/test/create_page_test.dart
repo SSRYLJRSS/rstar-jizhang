@@ -34,6 +34,11 @@ const AppInfo _appInfo = AppInfo(
   bookName: '测试账本',
   currencyId: 1,
   monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 const List<BookDto> _books = <BookDto>[
@@ -45,11 +50,32 @@ const List<BookDto> _books = <BookDto>[
     monthStart: 1,
     icon: '',
     isCurrent: true,
+    displayCurrencyCode: 'CNY',
+    displayCurrencySymbol: '¥',
+    displayCurrencyDecimals: 2,
+    currencyAudit: 0,
+    legacyAuditReadOnly: false,
   ),
 ];
 
 const List<CurrencyDto> _currencies = <CurrencyDto>[
-  CurrencyDto(id: 1, code: 'CNY', name: '人民币', rateX1000: 1000, isBase: true),
+  CurrencyDto(
+    id: 1,
+    code: 'CNY',
+    name: '人民币',
+    rateX1000: 1000,
+    isBase: true,
+    symbol: '¥',
+    decimals: 2,
+    decimalsUnknown: false,
+    enabled: true,
+    auto: false,
+    custom: false,
+    rateE8: 100000000,
+    rateSource: 'base',
+    rateDate: '',
+    rateUpdatedMs: 0,
+  ),
 ];
 
 const List<MemberDto> _members = <MemberDto>[
@@ -451,6 +477,11 @@ class _TwoBookSource extends _EmptyCategorySource {
       monthStart: 1,
       icon: '',
       isCurrent: true,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
     ),
     BookDto(
       id: 2,
@@ -460,6 +491,11 @@ class _TwoBookSource extends _EmptyCategorySource {
       monthStart: 1,
       icon: '',
       isCurrent: false,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
     ),
   ];
 }

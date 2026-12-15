@@ -1156,6 +1156,25 @@ class _BackupPageState extends State<BackupPage> {
             padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
             child: Text(s.drawerBackup, style: theme.textTheme.headlineLarge),
           ),
+          // 升级不可逆说明常驻（ADR-0077）：升级前先备份、旧版拒收新备份、回滚丢新写入。
+          AppCard(
+            key: const Key('backup-upgrade-notice'),
+            padding: const EdgeInsets.all(Tokens.s16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.info_outline, size: Tokens.iconMd, color: neutral),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Text(
+                    s.backupUpgradeNotice,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Tokens.s8),
           // 刷新失败但已有数据：保留旧数据，失败原因单独标出并可重试
           if (_error != null) ...<Widget>[
             _errorBanner(s, _error!),

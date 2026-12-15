@@ -30,6 +30,11 @@ const AppInfo _info = AppInfo(
   bookName: 'synthetic',
   currencyId: 0,
   monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
 );
 
 DetailDto _detail(

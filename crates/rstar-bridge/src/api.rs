@@ -18,6 +18,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
+use rstar_core::currency::{MAX_RATE_E8, MAX_RATE_X1000};
 use rstar_core::{detail_type, source};
 use rstar_storage::repo::cycle::{
     encode_template, parse_template, run_cycles_with_schedule as run_schedule_engine,
@@ -37,6 +38,8 @@ use rstar_storage::timeutil::{
 };
 use rstar_storage::{open as open_db_file, seed, StorageError};
 use rusqlite::{Connection, OptionalExtension};
+
+use crate::fx;
 
 /// 进程内全局数据库连接（由 [`open_db`] 置入；None = 未打开）。
 static CONN: Mutex<Option<Connection>> = Mutex::new(None);
@@ -126,7 +129,7 @@ fn photo_sync_db_path() -> Option<std::path::PathBuf> {
         .clone()
 }
 
-fn wall_clock_ms() -> i64 {
+pub(crate) fn wall_clock_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| {
@@ -190,6 +193,16 @@ pub struct AppInfo {
     pub currency_id: i64,
     /// 账单月起算日 1..=31（1 = 自然月）
     pub month_start: i64,
+    /// 有效显示币种代码（旧非 RMB 待审计账本为 CNY）
+    pub display_currency_code: String,
+    /// 有效显示币种符号（空串表示显示退化代码）
+    pub display_currency_symbol: String,
+    /// 有效显示币种小数位（0 或 2）
+    pub display_currency_decimals: i64,
+    /// 账本币种审计标记（0 无/1 历史待审计/2 已确认）
+    pub currency_audit: i64,
+    /// 旧非 RMB 待审计账本只读提示（`currency_id != 0 && currency_audit == 1`）
+    pub legacy_audit_read_only: bool,
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。
@@ -461,20 +474,28 @@ fn ensure_current_book_writable(conn: &Connection) -> Result<(), StorageError> {
 }
 
 /// 账本行 → AppInfo DTO（[`open_db`] / [`switch_book`] 共用）。
-fn app_info_of_book(book: Book) -> AppInfo {
-    AppInfo {
+fn app_info_of_book(conn: &Connection, book: Book) -> Result<AppInfo, StorageError> {
+    let audit = fx::book_currency_audit(conn, book.id)?;
+    let currencies = fx::currency_map(conn)?;
+    let display = fx::display_currency_for_book(book.currency_id, audit, &currencies);
+    Ok(AppInfo {
         book_id: book.id,
         book_name: book.name,
         currency_id: book.currency_id,
         month_start: book.month_start.max(1).into(),
-    }
+        display_currency_code: display.code,
+        display_currency_symbol: display.symbol,
+        display_currency_decimals: display.decimals,
+        currency_audit: audit,
+        legacy_audit_read_only: display.legacy_audit_read_only,
+    })
 }
 
 /// 读取当前账本信息（连接级；[`open_db`] 转发，测试可直测内存库）。
 fn app_info_of(conn: &Connection) -> Result<AppInfo, StorageError> {
     let id = current_book_id(conn);
     let b = BookRepo::new(conn).get(id)?;
-    Ok(app_info_of_book(b))
+    app_info_of_book(conn, b)
 }
 
 /// 首页汇总：今日（本地日 0 点起 24h）+ 本账单月。
@@ -4887,9 +4908,19 @@ pub struct BookDto {
     pub icon: String,
     /// 是否当前账本
     pub is_current: bool,
+    /// 有效显示币种代码（旧非 RMB 待审计账本为 CNY）
+    pub display_currency_code: String,
+    /// 有效显示币种符号（空串表示显示退化代码）
+    pub display_currency_symbol: String,
+    /// 有效显示币种小数位（0 或 2）
+    pub display_currency_decimals: i64,
+    /// 账本币种审计标记（0 无/1 历史待审计/2 已确认）
+    pub currency_audit: i64,
+    /// 旧非 RMB 待审计账本只读提示（`currency_id != 0 && currency_audit == 1`）
+    pub legacy_audit_read_only: bool,
 }
 
-/// 币种行（账本页币种区：代码/名称/汇率 ×1000）。
+/// 币种行（账本页币种区：代码/名称/符号/小数位/汇率）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrencyDto {
     /// 币种 id（0 = 人民币基准币）
@@ -4898,25 +4929,69 @@ pub struct CurrencyDto {
     pub code: String,
     /// 显示名
     pub name: String,
-    /// 对人民币汇率 ×1000
+    /// 对人民币汇率 ×1000（兼容镜像）
     pub rate_x1000: i64,
     /// 是否基准币（人民币；汇率不可改）
     pub is_base: bool,
+    /// 显示符号（可为空，显示退化为代码）
+    pub symbol: String,
+    /// 小数位（仅 0 或 2）
+    pub decimals: i64,
+    /// 历史币种无法判定真实小数位时为 true（排除新选择/新写入）
+    pub decimals_unknown: bool,
+    /// 是否启用
+    pub enabled: bool,
+    /// 是否自动更新汇率
+    pub auto: bool,
+    /// 是否用户自定义
+    pub custom: bool,
+    /// 1 单位该币种 = rate_e8/1e8 CNY
+    pub rate_e8: i64,
+    /// 汇率来源（base/manual/frankfurter/ecb/legacy_x1000/legacy_invalid）
+    pub rate_source: String,
+    /// 汇率日期（YYYY-MM-DD，空表示无日期）
+    pub rate_date: String,
+    /// 汇率缓存更新时间（UTC 毫秒）
+    pub rate_updated_ms: i64,
 }
 
-/// 币种新增/编辑输入（id=0 表示新增；人民币 id=0 不可编辑）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// 币种新增/编辑输入（id=0 恒表示新增；人民币只读无编辑入口）。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrencySaveInput {
     /// 币种 id（0 = 新增；已有币种传真实 id）
     pub id: i64,
     /// ISO 代码（唯一，忽略大小写）
     pub code: String,
-    /// 显示名
+    /// 显示名（1..=32 字符）
     pub name: String,
-    /// 对人民币汇率 ×1000
+    /// 对人民币汇率 ×1000（0 = 不改/未设置；正数写入手动汇率）
     pub rate_x1000: i64,
-    /// 排序（越小越靠前）
+    /// 排序（越小越靠前；0 且现有非 0 时保留现有值）
     pub sort: i64,
+    /// 显示符号（允许空串，≤4 字符）
+    pub symbol: String,
+    /// 小数位（仅 0 或 2；编辑时不可变）
+    pub decimals: i64,
+    /// 是否启用
+    pub enabled: bool,
+    /// 是否自动更新汇率
+    pub auto: bool,
+}
+
+impl Default for CurrencySaveInput {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            code: String::new(),
+            name: String::new(),
+            rate_x1000: 0,
+            sort: 0,
+            symbol: String::new(),
+            decimals: 2,
+            enabled: true,
+            auto: false,
+        }
+    }
 }
 
 /// 图表分类切片（支出按一级分类聚合，金额降序；名称已解析，未分类 = 空串）。
@@ -5703,25 +5778,35 @@ pub fn list_books() -> Result<Vec<BookDto>, BridgeError> {
 /// 连接级 [`list_books`]。
 fn list_books_on(conn: &Connection) -> Result<Vec<BookDto>, StorageError> {
     let current = current_book_id(conn);
-    let codes: HashMap<i64, String> = CurrencyRepo::new(conn)
-        .list_all()?
-        .into_iter()
-        .map(|c| (c.id, c.code))
-        .collect();
+    let currencies = fx::currency_map(conn)?;
+    let audits: HashMap<i64, i64> = {
+        let mut stmt = conn.prepare("SELECT id, currency_audit FROM books WHERE deleted = 0")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+        rows.collect::<Result<HashMap<i64, i64>, _>>()?
+    };
     Ok(BookRepo::new(conn)
         .list_all()?
         .into_iter()
-        .map(|b| BookDto {
-            id: b.id,
-            currency_code: codes
-                .get(&b.currency_id)
-                .cloned()
-                .unwrap_or_else(|| b.currency_id.to_string()),
-            name: b.name,
-            currency_id: b.currency_id,
-            month_start: b.month_start.max(1).into(),
-            icon: b.icon.unwrap_or_default(),
-            is_current: b.id == current,
+        .map(|b| {
+            let audit = audits.get(&b.id).copied().unwrap_or(0);
+            let display = fx::display_currency_for_book(b.currency_id, audit, &currencies);
+            BookDto {
+                id: b.id,
+                currency_code: currencies
+                    .get(&b.currency_id)
+                    .map(|c| c.code.clone())
+                    .unwrap_or_else(|| b.currency_id.to_string()),
+                name: b.name,
+                currency_id: b.currency_id,
+                month_start: b.month_start.max(1).into(),
+                icon: b.icon.unwrap_or_default(),
+                is_current: b.id == current,
+                display_currency_code: display.code,
+                display_currency_symbol: display.symbol,
+                display_currency_decimals: display.decimals,
+                currency_audit: audit,
+                legacy_audit_read_only: display.legacy_audit_read_only,
+            }
         })
         .collect())
 }
@@ -5741,7 +5826,7 @@ fn switch_book_on(conn: &Connection, book_id: i64) -> Result<AppInfo, StorageErr
         return Err(StorageError::Invalid(format!("账本已删除 id={book_id}")));
     }
     ConfigRepo::new(conn).set_i64(CONFIG_CURRENT_BOOK, book_id)?;
-    Ok(app_info_of_book(b))
+    app_info_of_book(conn, b)
 }
 
 /// 新建账本并切换为当前账本（口径同旧 UI `save_book_form` 新建分支：排序接到队尾、
@@ -5894,89 +5979,203 @@ fn list_currencies_on(conn: &Connection) -> Result<Vec<CurrencyDto>, StorageErro
         .collect())
 }
 
-/// `Currency` → DTO（人民币 id=0 标记为基准币）。
+/// `Currency` → DTO。
 fn currency_dto_of(c: Currency) -> CurrencyDto {
     CurrencyDto {
+        is_base: c.id == RMB_ID,
         id: c.id,
         code: c.code,
         name: c.name,
         rate_x1000: c.rate_x1000,
-        is_base: c.id == RMB_ID,
+        symbol: c.symbol,
+        decimals: c.decimals,
+        decimals_unknown: c.decimals_unknown,
+        enabled: c.enabled,
+        auto: c.auto,
+        custom: c.custom,
+        rate_e8: c.rate_e8,
+        rate_source: c.rate_source,
+        rate_date: c.rate_date,
+        rate_updated_ms: c.rate_updated_ms,
     }
 }
 
-/// 设置币种汇率（×1000 整数；人民币基准币不可改，同旧 UI）。
+/// 设置币种汇率（×1000 整数；人民币基准币不可改，与 `save_currency` 共用写入 helper）。
 pub fn set_currency_rate(id: i64, rate_x1000: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| set_currency_rate_on(conn, id, rate_x1000))
+    with_conn(|conn| set_currency_rate_on(conn, id, rate_x1000)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 连接级 [`set_currency_rate`]。
 fn set_currency_rate_on(conn: &Connection, id: i64, rate_x1000: i64) -> Result<(), StorageError> {
     if id == RMB_ID {
-        return Err(StorageError::Invalid("人民币为基准币，汇率不可修改".into()));
+        return Err(fx::fx_err("currency_read_only", "CNY rate is read-only"));
     }
-    if rate_x1000 <= 0 {
-        return Err(StorageError::Invalid("汇率必须大于 0".into()));
+    if !(1..=MAX_RATE_X1000).contains(&rate_x1000) {
+        return Err(fx::fx_err(
+            "rate_invalid",
+            format!("rate_x1000 out of range: {rate_x1000}"),
+        ));
     }
-    let repo = CurrencyRepo::new(conn);
-    let mut c = repo.get(id)?;
-    c.rate_x1000 = rate_x1000;
-    repo.update(&c)
+    let rate_e8 = rate_x1000
+        .checked_mul(100_000)
+        .filter(|v| (1..=MAX_RATE_E8).contains(v))
+        .ok_or_else(|| fx::fx_err("rate_invalid", "rate_x1000 multiply overflow"))?;
+    fx::write_manual_rate_e8(conn, id, rate_e8)
 }
 
-/// 新增/编辑币种（人民币 id=0 只读；代码忽略大小写唯一）。
+/// 新增/编辑币种（id=0 恒新增；代码忽略大小写唯一；人民币只读）。
+///
+/// 校验 + 元数据写入 + 手动汇率写入（含镜像 `rate_x1000`）+ sort 保留在同一事务。
 pub fn save_currency(input: CurrencySaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_currency_on(conn, input))
+    with_conn(|conn| save_currency_on(conn, input)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 连接级 [`save_currency`]。
 fn save_currency_on(conn: &Connection, input: CurrencySaveInput) -> Result<i64, StorageError> {
-    let code = input.code.trim().to_uppercase();
-    let name = input.name.trim().to_string();
-    if code.is_empty() {
-        return Err(StorageError::Invalid("币种代码不能为空".into()));
-    }
-    if name.is_empty() {
-        return Err(StorageError::Invalid("币种名称不能为空".into()));
-    }
-    if input.rate_x1000 <= 0 {
-        return Err(StorageError::Invalid("汇率必须大于 0".into()));
-    }
     if input.id < 0 {
-        return Err(StorageError::Invalid("币种 id 非法".into()));
+        return Err(fx::fx_err(
+            "currency_not_found",
+            format!("currency id={}", input.id),
+        ));
     }
-    // id=0 表示新增；人民币（id=0）因此只读，编辑入口不会传 0。
-    let exclude = if input.id > 0 { input.id } else { -1 };
-    let dup: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM currencies WHERE deleted = 0 AND UPPER(code) = ?1 AND id <> ?2",
-        rusqlite::params![code, exclude],
-        |row| row.get(0),
-    )?;
-    if dup > 0 {
-        return Err(StorageError::Invalid("币种代码已存在".into()));
+    let code = input.code.trim().to_uppercase();
+    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(fx::fx_err(
+            "currency_invalid",
+            format!("invalid code: {:?}", input.code),
+        ));
     }
-    let repo = CurrencyRepo::new(conn);
-    if input.id > 0 {
-        let mut c = repo.get(input.id)?;
-        c.code = code;
-        c.name = name;
-        c.rate_x1000 = input.rate_x1000;
-        c.sort = input.sort;
-        repo.update(&c)?;
-        return Ok(input.id);
+    let name = input.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 32 {
+        return Err(fx::fx_err("currency_invalid", "name must be 1..=32 chars"));
     }
-    let id = repo.insert(&Currency {
-        code,
-        name,
-        rate_x1000: input.rate_x1000,
-        enabled: true,
-        auto: false,
-        custom: true,
-        sort: input.sort,
-        deleted: false,
-        ..Default::default()
-    })?;
-    Ok(id)
+    if input.symbol.chars().count() > 4 {
+        return Err(fx::fx_err("currency_invalid", "symbol must be <= 4 chars"));
+    }
+    if input.decimals != 0 && input.decimals != 2 {
+        return Err(fx::fx_err(
+            "decimals_unsupported",
+            format!("decimals={}", input.decimals),
+        ));
+    }
+    if input.rate_x1000 < 0 || input.rate_x1000 > MAX_RATE_X1000 {
+        return Err(fx::fx_err(
+            "rate_invalid",
+            format!("rate_x1000 out of range: {}", input.rate_x1000),
+        ));
+    }
+    let rate_e8 = if input.rate_x1000 > 0 {
+        Some(
+            input
+                .rate_x1000
+                .checked_mul(100_000)
+                .filter(|v| (1..=MAX_RATE_E8).contains(v))
+                .ok_or_else(|| fx::fx_err("rate_invalid", "rate_x1000 multiply overflow"))?,
+        )
+    } else {
+        None
+    };
+    // id=0 恒表示新增；CNY 已存在（只读），即使行被软删也按已存在处理。
+    if input.id == 0 && code == "CNY" {
+        return Err(fx::fx_err("currency_exists", "CNY already exists"));
+    }
+    let tx = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction()?)
+    } else {
+        None
+    };
+    let c: &Connection = match &tx {
+        Some(t) => t,
+        None => conn,
+    };
+    let repo = CurrencyRepo::new(c);
+    let saved_id = if input.id > 0 {
+        let mut existing = match repo.get(input.id) {
+            Ok(v) => v,
+            Err(StorageError::NotFound(..)) => {
+                return Err(fx::fx_err(
+                    "currency_not_found",
+                    format!("currency id={}", input.id),
+                ));
+            }
+            Err(e) => return Err(e),
+        };
+        if existing.id == RMB_ID || existing.code.eq_ignore_ascii_case("CNY") {
+            return Err(fx::fx_err("currency_read_only", "CNY is read-only"));
+        }
+        if input.decimals != existing.decimals {
+            return Err(fx::fx_err(
+                "decimals_immutable",
+                format!(
+                    "decimals cannot change from {} to {}",
+                    existing.decimals, input.decimals
+                ),
+            ));
+        }
+        let dup: i64 = c.query_row(
+            "SELECT COUNT(*) FROM currencies WHERE deleted = 0 AND UPPER(code) = ?1 AND id <> ?2",
+            rusqlite::params![code, input.id],
+            |row| row.get(0),
+        )?;
+        if dup > 0 {
+            return Err(fx::fx_err(
+                "currency_exists",
+                format!("currency code exists: {code}"),
+            ));
+        }
+        existing.code = code;
+        existing.name = name;
+        existing.symbol = input.symbol;
+        existing.decimals = input.decimals;
+        existing.enabled = input.enabled;
+        existing.auto = input.auto;
+        if !(input.sort == 0 && existing.sort != 0) {
+            existing.sort = input.sort;
+        }
+        repo.update(&existing)?;
+        if let Some(e8) = rate_e8 {
+            fx::write_manual_rate_e8(c, existing.id, e8)?;
+        }
+        existing.id
+    } else {
+        let dup: i64 = c.query_row(
+            "SELECT COUNT(*) FROM currencies WHERE deleted = 0 AND UPPER(code) = ?1",
+            [&code],
+            |row| row.get(0),
+        )?;
+        if dup > 0 {
+            return Err(fx::fx_err(
+                "currency_exists",
+                format!("currency code exists: {code}"),
+            ));
+        }
+        let id = repo.insert(&Currency {
+            code,
+            name,
+            rate_x1000: 0,
+            enabled: input.enabled,
+            auto: input.auto,
+            custom: true,
+            sort: input.sort,
+            deleted: false,
+            symbol: input.symbol,
+            decimals: input.decimals,
+            decimals_unknown: false,
+            rate_e8: 0,
+            rate_source: String::new(),
+            rate_date: String::new(),
+            rate_updated_ms: 0,
+            id: 0,
+        })?;
+        if let Some(e8) = rate_e8 {
+            fx::write_manual_rate_e8(c, id, e8)?;
+        }
+        id
+    };
+    if let Some(t) = tx {
+        t.commit()?;
+    }
+    Ok(saved_id)
 }
 
 /// 软删币种（人民币不可删；被账本/账户/明细引用时拒绝）。
@@ -6001,6 +6200,267 @@ fn delete_currency_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
         return Err(StorageError::Invalid("币种仍被账本/账户/明细使用".into()));
     }
     CurrencyRepo::new(conn).soft_delete(id)
+}
+
+// ---------- 多币种换算与汇率（ADR-0077） ----------
+
+/// 统一换算入口输入：某个账本里所选币种的原币金额换算到账本主币。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CurrencyConversionInput {
+    /// 账本 id
+    pub book_id: i64,
+    /// 所选币种 id（0 或账本主币 id = 账本主币直记）
+    pub selected_currency_id: i64,
+    /// 所选币种原币金额（分，可为负）
+    pub input_cents: i64,
+    /// 交易本地日期 `YYYY-MM-DD`
+    pub local_date: String,
+}
+
+/// 汇率腿（单腿/交叉各一条；CNY 基准腿不产生腿）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxRateLegDto {
+    /// 币种代码
+    pub code: String,
+    /// 该币种 CNY-per-unit 的 e8 定点展示值
+    pub cny_per_unit_e8_rounded: i64,
+    /// 命中的汇率日期（manual 为空）
+    pub rate_date: String,
+    /// 来源：manual/frankfurter/ecb/legacy_x1000 等
+    pub source: String,
+    /// 是否无更早历史而回退/旧缓存估算
+    pub estimated: bool,
+}
+
+/// 换算结果（记账页预览 / 明细写入共用快照）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CurrencyConversionDto {
+    /// 换算后的账本主币金额（分）
+    pub amount_cents: i64,
+    /// 所选币种原币金额（分；直记行 = 0）
+    pub currency_amount_cents: i64,
+    /// 存入明细的币种 id（直记行 = 0）
+    pub currency_id: i64,
+    /// 1 单位原币 = currency_rate_e8/1e8 单位账本主币
+    pub currency_rate_e8: i64,
+    /// 快照汇率日期（manual/identity 为空）
+    pub currency_rate_date: String,
+    /// 快照来源（identity/manual/frankfurter/ecb/legacy_x1000/cross）
+    pub currency_rate_source: String,
+    /// 快照是否估算
+    pub currency_rate_est: bool,
+    /// 所选币种小数位（0 或 2）
+    pub currency_decimals: i64,
+    /// 账本主币小数位（0 或 2）
+    pub base_decimals: i64,
+    /// 账本有效显示币种代码
+    pub display_currency_code: String,
+    /// 账本有效显示币种符号
+    pub display_currency_symbol: String,
+    /// 账本有效显示币种小数位
+    pub display_currency_decimals: i64,
+    /// 旧非 RMB 待审计账本只读提示
+    pub display_legacy_audit_read_only: bool,
+    /// 本次换算使用的汇率腿（0/1/2 条）
+    pub rate_legs: Vec<FxRateLegDto>,
+}
+
+/// 唯一换算入口：先账本门禁，再 0 金额/同币种短路，再按交易日解析汇率。
+///
+/// 旧非 RMB 待审计账本在短路前返回 `legacy_audit_pending`；缺率/3 位小数/
+/// 停用币种/越界均返回稳定 `FX_ERR:<code>` 错误。
+pub fn convert_currency_amount(
+    input: CurrencyConversionInput,
+) -> Result<CurrencyConversionDto, BridgeError> {
+    with_conn(|conn| fx::convert_currency_amount_on(conn, input))
+        .map_err(fx::ensure_fx_error_prefix)
+}
+
+/// 汇率设置（字段契约见 ADR-0077）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxSettingsDto {
+    /// 是否开启联网汇率
+    pub enabled: bool,
+    /// 隐私同意版本（0 = 未同意）
+    pub consent_version: i64,
+    /// 汇率源顺序
+    pub source_order: Vec<String>,
+    /// 自托管 URL（空 = 默认官方源）
+    pub self_host_url: String,
+    /// 缓存 TTL（小时，默认 12）
+    pub ttl_hours: i64,
+    /// 上次成功同步时间（UTC 毫秒）
+    pub last_sync_ms: i64,
+    /// 上次同步是否成功
+    pub last_sync_ok: bool,
+    /// 上次成功同步来源
+    pub last_source: String,
+    /// 上次成功同步的汇率日期
+    pub last_rate_date: String,
+    /// 上次同步错误
+    pub last_error: String,
+}
+
+/// 汇率设置写入输入。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxSettingsInput {
+    /// 是否开启联网汇率
+    pub enabled: bool,
+    /// 自托管 URL（仅 HTTPS）
+    pub self_host_url: String,
+    /// 汇率源顺序
+    pub source_order: Vec<String>,
+}
+
+/// 单条外部报价输入。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxQuoteInput {
+    /// 报价币种代码
+    pub quote_code: String,
+    /// 汇率的十进制字符串（Rust 整数解析，不经浮点）
+    pub rate_decimal: String,
+    /// 报价日期 `YYYY-MM-DD`
+    pub rate_date: String,
+}
+
+/// 批量报价写入输入。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxStoreQuotesInput {
+    /// 基准币种代码（frankfurter 为 CNY，ecb 为 EUR）
+    pub base_code: String,
+    /// 来源（frankfurter/ecb）
+    pub source: String,
+    /// 报价列表
+    pub quotes: Vec<FxQuoteInput>,
+    /// 抓取时间（UTC 毫秒）
+    pub fetched_ms: i64,
+}
+
+/// 批量报价写入结果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxStoreQuotesDto {
+    /// 写入 exchange_rates 的行数（含 ECB 派生 EUR）
+    pub stored: i64,
+    /// 未写入的输入报价数
+    pub skipped: i64,
+    /// 更新缓存的币种行数
+    pub currencies_updated: i64,
+}
+
+/// 汇率查询结果（方向 from → to）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxRateDto {
+    /// 源币种代码
+    pub from_code: String,
+    /// 目标币种代码
+    pub to_code: String,
+    /// 1 单位 from = rate_e8/1e8 单位 to
+    pub rate_e8: i64,
+    /// 快照日期
+    pub rate_date: String,
+    /// 快照来源
+    pub source: String,
+    /// 是否估算
+    pub estimated: bool,
+    /// 汇率腿（0/1/2 条）
+    pub legs: Vec<FxRateLegDto>,
+}
+
+/// 外部币种目录条目输入。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxCatalogEntryInput {
+    /// ISO 代码
+    pub code: String,
+    /// 名称
+    pub name: String,
+    /// 符号（可为空）
+    pub symbol: String,
+}
+
+/// 外部币种目录合并输入。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxCatalogMergeInput {
+    /// 目录条目
+    pub entries: Vec<FxCatalogEntryInput>,
+}
+
+/// 外部币种目录合并结果。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FxCatalogMergeDto {
+    /// 新增行数
+    pub inserted: i64,
+    /// 补齐空白字段的已有行数
+    pub updated: i64,
+    /// 跳过条数（3 位/未知小数位等）
+    pub skipped: i64,
+}
+
+/// 汇率服务入口的统一错误：返回稳定 `FX_ERR:internal`，避免没有依据的成功结果。
+fn fx_pending(name: &str) -> BridgeError {
+    BridgeError {
+        message: format!("{}internal: {name} is unavailable", fx::FX_ERR_PREFIX),
+    }
+}
+
+/// 读取汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_get_settings() -> Result<FxSettingsDto, BridgeError> {
+    Err(fx_pending("fx_get_settings"))
+}
+
+/// 写入汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_set_settings(_input: FxSettingsInput) -> Result<FxSettingsDto, BridgeError> {
+    Err(fx_pending("fx_set_settings"))
+}
+
+/// 接受隐私同意（仅 version 1）；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_accept_consent(_version: i64) -> Result<FxSettingsDto, BridgeError> {
+    Err(fx_pending("fx_accept_consent"))
+}
+
+/// 批量写入外部报价并更新缓存；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_store_quotes(input: FxStoreQuotesInput) -> Result<FxStoreQuotesDto, BridgeError> {
+    let _ = input;
+    Err(fx_pending("fx_store_quotes"))
+}
+
+/// 记录一次同步结果；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_record_sync_result(
+    ok: bool,
+    source: String,
+    error: String,
+    at_ms: i64,
+    rate_date: String,
+) -> Result<(), BridgeError> {
+    let _ = (ok, source, error, at_ms, rate_date);
+    Err(fx_pending("fx_record_sync_result"))
+}
+
+/// 设置手动汇率；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_set_manual_rate(currency_id: i64, rate_decimal: String) -> Result<(), BridgeError> {
+    let _ = (currency_id, rate_decimal);
+    Err(fx_pending("fx_set_manual_rate"))
+}
+
+/// 清除手动汇率并从最新在线缓存恢复；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_clear_manual_rate(currency_id: i64) -> Result<(), BridgeError> {
+    let _ = currency_id;
+    Err(fx_pending("fx_clear_manual_rate"))
+}
+
+/// 查询 from → to 在交易日的汇率（方向 from→to）；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_lookup_rate(
+    from_code: String,
+    to_code: String,
+    local_date: String,
+) -> Result<FxRateDto, BridgeError> {
+    let _ = (from_code, to_code, local_date);
+    Err(fx_pending("fx_lookup_rate"))
+}
+
+/// 合并外部币种目录；错误消息以 `FX_ERR:<code>:` 开头。
+pub fn fx_merge_catalog(input: FxCatalogMergeInput) -> Result<FxCatalogMergeDto, BridgeError> {
+    let _ = input;
+    Err(fx_pending("fx_merge_catalog"))
 }
 
 /// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
@@ -12683,6 +13143,7 @@ pub fn commit_ledger_restore(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::fx::convert_currency_amount_on;
     use rstar_storage::open_memory;
     use rstar_storage::repo::cycle::{PERIOD_MONTH, PERIOD_WEEK};
     use rstar_storage::seed::DEFAULT_ACCOUNT_ID;
@@ -15007,12 +15468,19 @@ mod tests {
                 name: "美元".into(),
                 rate_x1000: 7000,
                 sort: 1,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
             },
         )
         .unwrap();
         let list = list_currencies_on(&conn).unwrap();
         let saved = list.iter().find(|c| c.id == usd).unwrap();
         assert_eq!(saved.code, "USD");
+        assert_eq!(saved.symbol, "US$");
+        assert_eq!(saved.rate_e8, 700_000_000);
+        assert_eq!(saved.rate_source, "manual");
         // 大小写不同仍算重复
         assert!(save_currency_on(
             &conn,
@@ -15022,6 +15490,10 @@ mod tests {
                 name: "美元2".into(),
                 rate_x1000: 7000,
                 sort: 2,
+                symbol: String::new(),
+                decimals: 2,
+                enabled: true,
+                auto: false,
             },
         )
         .is_err());
@@ -15034,6 +15506,10 @@ mod tests {
                 name: "美元现汇".into(),
                 rate_x1000: 7200,
                 sort: 3,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
             },
         )
         .unwrap();
@@ -15044,6 +15520,8 @@ mod tests {
             .unwrap();
         assert_eq!(saved.name, "美元现汇");
         assert_eq!(saved.rate_x1000, 7200);
+        assert_eq!(saved.rate_e8, 720_000_000);
+        assert_eq!(saved.rate_source, "manual");
         // 人民币既不可编辑也不可删除
         assert!(save_currency_on(
             &conn,
@@ -15053,6 +15531,10 @@ mod tests {
                 name: "人民币".into(),
                 rate_x1000: 1000,
                 sort: 0,
+                symbol: "¥".into(),
+                decimals: 2,
+                enabled: true,
+                auto: false,
             },
         )
         .is_err());
@@ -15071,6 +15553,1135 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c.id == usd));
+    }
+
+    // ---- C3：多币种 DTO / save_currency 兼容 / convert_currency_amount ----
+
+    fn fx_error_code(err: &StorageError) -> String {
+        let text = err.to_string();
+        let marker = "FX_ERR:";
+        let start = text.find(marker).unwrap_or(0);
+        let rest = &text[start + marker.len()..];
+        rest.split(':').next().unwrap_or("").trim().to_string()
+    }
+
+    fn add_test_currency(
+        conn: &Connection,
+        code: &str,
+        decimals: i64,
+        enabled: bool,
+        decimals_unknown: bool,
+    ) -> i64 {
+        CurrencyRepo::new(conn)
+            .insert(&Currency {
+                code: code.into(),
+                name: format!("{code} name"),
+                symbol: format!("{code}$"),
+                decimals,
+                decimals_unknown,
+                enabled,
+                auto: true,
+                custom: true,
+                sort: 10,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn insert_test_book(conn: &Connection, name: &str, currency_id: i64, audit: i64) -> i64 {
+        let id = BookRepo::new(conn)
+            .insert(&Book {
+                name: name.into(),
+                currency_id,
+                month_start: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        conn.execute(
+            "UPDATE books SET currency_audit = ?1 WHERE id = ?2",
+            rusqlite::params![audit, id],
+        )
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn save_currency_new_defaults_and_metadata_only_rate() {
+        let conn = seeded();
+        let id = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: " gbp ".into(),
+                name: " 英镑 ".into(),
+                rate_x1000: 0,
+                sort: 5,
+                symbol: "£".into(),
+                decimals: 2,
+                enabled: false,
+                auto: true,
+            },
+        )
+        .unwrap();
+        assert!(id > 0, "id=0 恒新增并自动分配正 id");
+        let c = CurrencyRepo::new(&conn).get(id).unwrap();
+        assert_eq!(c.code, "GBP");
+        assert_eq!(c.name, "英镑");
+        assert_eq!(c.symbol, "£");
+        assert_eq!(c.decimals, 2);
+        assert!(!c.decimals_unknown);
+        assert!(!c.enabled);
+        assert!(c.auto);
+        assert!(c.custom);
+        assert_eq!(c.sort, 5);
+        assert_eq!(c.rate_x1000, 0);
+        assert_eq!(c.rate_e8, 0);
+        assert_eq!(c.rate_source, "");
+        assert_eq!(c.rate_date, "");
+        assert_eq!(c.rate_updated_ms, 0);
+
+        let jpy = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "JPY".into(),
+                name: "日元".into(),
+                rate_x1000: 0,
+                sort: 6,
+                symbol: "¥".into(),
+                decimals: 0,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap();
+        let jpy_row = CurrencyRepo::new(&conn).get(jpy).unwrap();
+        assert_eq!(jpy_row.decimals, 0);
+        assert!(jpy_row.enabled);
+        assert!(!jpy_row.auto);
+    }
+
+    #[test]
+    fn save_currency_edit_preserves_sort_and_existing_rate() {
+        let conn = seeded();
+        let usd = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 7000,
+                sort: 7,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
+            },
+        )
+        .unwrap();
+        // 旧对话框编辑兼容取值：sort=0 保留原 sort，rate=0 不改汇率。
+        save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: usd,
+                code: "USD".into(),
+                name: "美元2".into(),
+                rate_x1000: 0,
+                sort: 0,
+                symbol: String::new(),
+                decimals: 2,
+                enabled: false,
+                auto: false,
+            },
+        )
+        .unwrap();
+        let c = CurrencyRepo::new(&conn).get(usd).unwrap();
+        assert_eq!(c.name, "美元2");
+        assert_eq!(c.symbol, "");
+        assert!(!c.enabled);
+        assert!(!c.auto);
+        assert_eq!(c.sort, 7, "sort=0 且现有非 0 时保留现有排序");
+        assert_eq!(c.rate_x1000, 7000);
+        assert_eq!(c.rate_e8, 700_000_000);
+        assert_eq!(c.rate_source, "manual");
+
+        // 正 rate 走唯一 helper：e8/store/manual/date 空/镜像 rate_x1000。
+        save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: usd,
+                code: "USD".into(),
+                name: "美元2".into(),
+                rate_x1000: 7123,
+                sort: 9,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
+            },
+        )
+        .unwrap();
+        let c = CurrencyRepo::new(&conn).get(usd).unwrap();
+        assert_eq!(c.sort, 9);
+        assert_eq!(c.rate_e8, 712_300_000);
+        assert_eq!(c.rate_x1000, 7123);
+        assert_eq!(c.rate_source, "manual");
+        assert_eq!(c.rate_date, "");
+        assert!(c.rate_updated_ms > 0);
+    }
+
+    #[test]
+    fn save_currency_rate_bounds_and_set_rate_shared_helper() {
+        let conn = seeded();
+        let count_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM currencies", [], |r| r.get(0))
+            .unwrap();
+        for bad in [MAX_RATE_X1000 + 1, -1, i64::MAX, i64::MIN] {
+            let err = save_currency_on(
+                &conn,
+                CurrencySaveInput {
+                    id: 0,
+                    code: "EUR".into(),
+                    name: "欧元".into(),
+                    rate_x1000: bad,
+                    sort: 1,
+                    symbol: "€".into(),
+                    decimals: 2,
+                    enabled: true,
+                    auto: false,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(fx_error_code(&err), "rate_invalid", "rate_x1000={bad}");
+        }
+        let count_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM currencies", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count_before, count_after, "越界汇率不得插入行");
+
+        let max_id = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "EUR".into(),
+                name: "欧元".into(),
+                rate_x1000: MAX_RATE_X1000,
+                sort: 1,
+                symbol: "€".into(),
+                decimals: 2,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap();
+        let max_row = CurrencyRepo::new(&conn).get(max_id).unwrap();
+        assert_eq!(max_row.rate_e8, MAX_RATE_E8);
+        assert_eq!(max_row.rate_x1000, MAX_RATE_X1000);
+        assert_eq!(max_row.rate_source, "manual");
+
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        for bad in [0, -1, MAX_RATE_X1000 + 1, i64::MAX] {
+            let err = set_currency_rate_on(&conn, usd, bad).unwrap_err();
+            assert_eq!(fx_error_code(&err), "rate_invalid", "rate={bad}");
+        }
+        let err = set_currency_rate_on(&conn, RMB_ID, 2000).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_read_only");
+        let err = set_currency_rate_on(&conn, 999_999, 7000).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_not_found");
+        set_currency_rate_on(&conn, usd, 7000).unwrap();
+        let usd_row = CurrencyRepo::new(&conn).get(usd).unwrap();
+        assert_eq!(usd_row.rate_e8, 700_000_000);
+        assert_eq!(usd_row.rate_x1000, 7000);
+        assert_eq!(usd_row.rate_source, "manual");
+        assert_eq!(usd_row.rate_date, "");
+    }
+
+    #[test]
+    fn save_currency_cny_and_validation_error_codes() {
+        let conn = seeded();
+        for code in ["CNY", "cny", " cny "] {
+            let err = save_currency_on(
+                &conn,
+                CurrencySaveInput {
+                    id: 0,
+                    code: code.into(),
+                    name: "人民币".into(),
+                    rate_x1000: 0,
+                    sort: 0,
+                    symbol: "¥".into(),
+                    decimals: 2,
+                    enabled: true,
+                    auto: false,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(fx_error_code(&err), "currency_exists", "code={code}");
+        }
+        // id>0 指向 CNY 行 → currency_read_only。
+        let cny2 = open_memory().unwrap();
+        cny2.execute(
+            "INSERT INTO currencies(id, code, name, symbol, decimals, rate_e8, rate_source)
+             VALUES (5, 'CNY', '人民币', '¥', 2, 100000000, 'base')",
+            [],
+        )
+        .unwrap();
+        let err = save_currency_on(
+            &cny2,
+            CurrencySaveInput {
+                id: 5,
+                code: "CNY".into(),
+                name: "人民币".into(),
+                rate_x1000: 0,
+                sort: 0,
+                symbol: "¥".into(),
+                decimals: 2,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_read_only");
+
+        let base_input = || CurrencySaveInput {
+            id: 0,
+            code: "USD".into(),
+            name: "美元".into(),
+            rate_x1000: 0,
+            sort: 1,
+            symbol: "US$".into(),
+            decimals: 2,
+            enabled: true,
+            auto: false,
+        };
+        for bad in [1, 3, -2] {
+            let mut input = base_input();
+            input.decimals = bad;
+            let err = save_currency_on(&conn, input).unwrap_err();
+            assert_eq!(fx_error_code(&err), "decimals_unsupported");
+        }
+        for bad_code in ["US", "USDT", "U1D", "U S"] {
+            let mut input = base_input();
+            input.code = bad_code.into();
+            let err = save_currency_on(&conn, input).unwrap_err();
+            assert_eq!(fx_error_code(&err), "currency_invalid");
+        }
+        for bad_name in ["", "   "] {
+            let mut input = base_input();
+            input.name = bad_name.into();
+            let err = save_currency_on(&conn, input).unwrap_err();
+            assert_eq!(fx_error_code(&err), "currency_invalid");
+        }
+        let mut too_long = base_input();
+        too_long.name = "名".repeat(33);
+        let err = save_currency_on(&conn, too_long).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_invalid");
+        let mut long_symbol = base_input();
+        long_symbol.symbol = "ABCDE".into();
+        let err = save_currency_on(&conn, long_symbol).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_invalid");
+        let mut four_symbol = base_input();
+        four_symbol.symbol = "ABCD".into();
+        let ok_id = save_currency_on(&conn, four_symbol).unwrap();
+
+        let err = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: ok_id,
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 0,
+                sort: 1,
+                symbol: "ABCD".into(),
+                decimals: 0,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "decimals_immutable");
+
+        let mut dup = base_input();
+        dup.code = "usd".into();
+        let err = save_currency_on(&conn, dup).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_exists");
+
+        let mut negative = base_input();
+        negative.id = -1;
+        let err = save_currency_on(&conn, negative).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_not_found");
+        let mut missing = base_input();
+        missing.id = 999_999;
+        let err = save_currency_on(&conn, missing).unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_not_found");
+    }
+
+    #[test]
+    fn save_currency_writes_are_single_transaction() {
+        let conn = seeded();
+        // 先用零汇率创建（rate_source 空），再挂触发器强制手动汇率写入失败。
+        let usd = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 0,
+                sort: 4,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER fail_manual_rate BEFORE UPDATE OF rate_source ON currencies
+             WHEN NEW.id = {usd} AND NEW.rate_source = 'manual'
+             BEGIN SELECT RAISE(ABORT, 'forced manual rate failure'); END;"
+        ))
+        .unwrap();
+        let result = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: usd,
+                code: "USD".into(),
+                name: "改名".into(),
+                rate_x1000: 7000,
+                sort: 8,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
+            },
+        );
+        assert!(result.is_err(), "手动汇率写入失败应返回错误");
+        let c = CurrencyRepo::new(&conn).get(usd).unwrap();
+        assert_eq!(c.name, "美元", "元数据更新必须随事务回滚");
+        assert_eq!(c.sort, 4);
+        assert!(!c.auto);
+        assert_eq!(c.rate_e8, 0);
+        assert_eq!(c.rate_source, "");
+        assert_eq!(c.rate_x1000, 0);
+    }
+
+    #[test]
+    fn currency_dto_exposes_v11_fields() {
+        let conn = seeded();
+        let list = list_currencies_on(&conn).unwrap();
+        let cny = list.iter().find(|c| c.id == RMB_ID).unwrap();
+        assert!(cny.is_base);
+        assert_eq!(cny.code, "CNY");
+        assert_eq!(cny.symbol, "¥");
+        assert_eq!(cny.decimals, 2);
+        assert!(!cny.decimals_unknown);
+        assert!(cny.enabled);
+        assert!(!cny.auto);
+        assert!(!cny.custom);
+        assert_eq!(cny.rate_e8, 100_000_000);
+        assert_eq!(cny.rate_source, "base");
+        assert_eq!(cny.rate_date, "");
+        assert_eq!(cny.rate_updated_ms, 0);
+
+        let usd = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "USD".into(),
+                name: "美元".into(),
+                rate_x1000: 7123,
+                sort: 3,
+                symbol: "US$".into(),
+                decimals: 2,
+                enabled: true,
+                auto: true,
+            },
+        )
+        .unwrap();
+        let dto = list_currencies_on(&conn)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == usd)
+            .unwrap();
+        assert!(!dto.is_base);
+        assert_eq!(dto.symbol, "US$");
+        assert_eq!(dto.decimals, 2);
+        assert!(!dto.decimals_unknown);
+        assert!(dto.enabled);
+        assert!(dto.auto);
+        assert!(dto.custom);
+        assert_eq!(dto.rate_x1000, 7123);
+        assert_eq!(dto.rate_e8, 712_300_000);
+        assert_eq!(dto.rate_source, "manual");
+        assert_eq!(dto.rate_date, "");
+    }
+
+    #[test]
+    fn display_currency_for_book_truth_table() {
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        let currencies = fx::currency_map(&conn).unwrap();
+
+        let d10 = fx::display_currency_for_book(usd, 0, &currencies);
+        assert_eq!(d10.code, "USD");
+        assert_eq!(d10.symbol, "USD$");
+        assert_eq!(d10.decimals, 2);
+        assert!(!d10.legacy_audit_read_only);
+
+        let d11 = fx::display_currency_for_book(usd, 1, &currencies);
+        assert_eq!(d11.code, "CNY");
+        assert_eq!(d11.symbol, "¥");
+        assert_eq!(d11.decimals, 2);
+        assert!(d11.legacy_audit_read_only);
+
+        let d12 = fx::display_currency_for_book(usd, 2, &currencies);
+        assert_eq!(d12.code, "USD");
+        assert!(!d12.legacy_audit_read_only);
+
+        let d01 = fx::display_currency_for_book(RMB_ID, 1, &currencies);
+        assert_eq!(d01.code, "CNY");
+        assert_eq!(d01.symbol, "¥");
+        assert_eq!(d01.decimals, 2);
+        assert!(!d01.legacy_audit_read_only);
+
+        // BookDto / AppInfo / ConversionDto 共用同一 helper。
+        let b10 = insert_test_book(&conn, "USD新账本", usd, 0);
+        let b11 = insert_test_book(&conn, "USD旧账本", usd, 1);
+        let b12 = insert_test_book(&conn, "USD已审", usd, 2);
+        conn.execute(
+            "UPDATE books SET currency_audit = 1 WHERE id = ?1",
+            [DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+        let books = list_books_on(&conn).unwrap();
+        let find = |id: i64| books.iter().find(|b| b.id == id).unwrap();
+        assert_eq!(find(b10).display_currency_code, "USD");
+        assert_eq!(find(b10).currency_code, "USD");
+        assert!(!find(b10).legacy_audit_read_only);
+        assert_eq!(find(b10).currency_audit, 0);
+
+        assert_eq!(find(b11).display_currency_code, "CNY");
+        assert_eq!(find(b11).display_currency_symbol, "¥");
+        assert_eq!(find(b11).display_currency_decimals, 2);
+        assert_eq!(find(b11).currency_code, "USD", "名义币种字段保留");
+        assert!(find(b11).legacy_audit_read_only);
+        assert_eq!(find(b11).currency_audit, 1);
+
+        assert_eq!(find(b12).display_currency_code, "USD");
+        assert!(!find(b12).legacy_audit_read_only);
+
+        assert_eq!(find(DEFAULT_BOOK_ID).display_currency_code, "CNY");
+        assert_eq!(find(DEFAULT_BOOK_ID).currency_audit, 1);
+        assert!(!find(DEFAULT_BOOK_ID).legacy_audit_read_only);
+
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, b11)
+            .unwrap();
+        let info = app_info_of(&conn).unwrap();
+        assert_eq!(info.currency_id, usd);
+        assert_eq!(info.display_currency_code, "CNY");
+        assert_eq!(info.display_currency_symbol, "¥");
+        assert_eq!(info.display_currency_decimals, 2);
+        assert_eq!(info.currency_audit, 1);
+        assert!(info.legacy_audit_read_only);
+
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, b10)
+            .unwrap();
+        let info = app_info_of(&conn).unwrap();
+        assert_eq!(info.display_currency_code, "USD");
+        assert!(!info.legacy_audit_read_only);
+
+        // 转换 DTO 的 display_* 同 helper（新 USD 账本可换算）。
+        let dto = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: b10,
+                selected_currency_id: 0,
+                input_cents: 1234,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(dto.display_currency_code, "USD");
+        assert_eq!(dto.display_currency_symbol, "USD$");
+        assert_eq!(dto.display_currency_decimals, 2);
+        assert!(!dto.display_legacy_audit_read_only);
+        assert_eq!(dto.currency_amount_cents, 0);
+    }
+
+    #[test]
+    fn convert_currency_amount_rejects_legacy_non_rmb_book_before_short_circuit() {
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        let legacy = insert_test_book(&conn, "旧美元账本", usd, 1);
+        for (selected, cents) in [(usd, 0i64), (0, 0), (usd, 10_000), (0, 10_000)] {
+            let err = convert_currency_amount_on(
+                &conn,
+                CurrencyConversionInput {
+                    book_id: legacy,
+                    selected_currency_id: selected,
+                    input_cents: cents,
+                    local_date: "2026-12-15".into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                fx_error_code(&err),
+                "legacy_audit_pending",
+                "selected={selected} cents={cents}"
+            );
+        }
+        // 门禁先于 local_date 校验。
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: legacy,
+                selected_currency_id: 0,
+                input_cents: 0,
+                local_date: "bad-date".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "legacy_audit_pending");
+
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: 999_999,
+                selected_currency_id: 0,
+                input_cents: 0,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "book_not_found");
+    }
+
+    #[test]
+    fn convert_currency_amount_cny_audit_policy() {
+        let conn = seeded();
+        conn.execute(
+            "UPDATE books SET currency_audit = 1 WHERE id = ?1",
+            [DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        fx::write_manual_rate_e8(&conn, usd, 712_340_000).unwrap();
+
+        // CNY audit=1：selected=0/CNY 直记仍可写。
+        let identity = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: 0,
+                input_cents: 12_345,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(identity.amount_cents, 12_345);
+        assert_eq!(identity.currency_rate_source, "identity");
+        assert!(!identity.display_legacy_audit_read_only);
+
+        // CNY audit=1：selected 外币走新换算并写安全快照，审计标记保留。
+        let converted = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(converted.amount_cents, 71_234);
+        assert_eq!(converted.currency_id, usd);
+        assert_eq!(converted.currency_rate_source, "manual");
+        assert!(!converted.display_legacy_audit_read_only);
+        let audit: i64 = conn
+            .query_row(
+                "SELECT currency_audit FROM books WHERE id = ?1",
+                [DEFAULT_BOOK_ID],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audit, 1, "新换算不自动清除旧审计标记");
+    }
+
+    #[test]
+    fn convert_currency_amount_same_currency_and_zero_short_circuit() {
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        fx::write_manual_rate_e8(&conn, usd, 712_340_000).unwrap();
+
+        for cents in [0i64, 12_345, -500] {
+            let dto = convert_currency_amount_on(
+                &conn,
+                CurrencyConversionInput {
+                    book_id: DEFAULT_BOOK_ID,
+                    selected_currency_id: 0,
+                    input_cents: cents,
+                    local_date: "2026-12-15".into(),
+                },
+            )
+            .unwrap();
+            assert_eq!(dto.amount_cents, cents);
+            assert_eq!(dto.currency_amount_cents, 0);
+            assert_eq!(dto.currency_id, 0);
+            assert_eq!(dto.currency_rate_e8, 100_000_000);
+            assert_eq!(dto.currency_rate_date, "");
+            assert_eq!(dto.currency_rate_source, "identity");
+            assert!(!dto.currency_rate_est);
+            assert_eq!(dto.currency_decimals, 2);
+            assert_eq!(dto.base_decimals, 2);
+            assert!(dto.rate_legs.is_empty());
+            assert_eq!(dto.display_currency_code, "CNY");
+            assert_eq!(dto.display_currency_symbol, "¥");
+            assert!(!dto.display_legacy_audit_read_only);
+        }
+
+        // 非主币币种 0 金额短路：不查汇率、返回 identity 快照。
+        let zero_foreign = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 0,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(zero_foreign.amount_cents, 0);
+        assert_eq!(zero_foreign.currency_amount_cents, 0);
+        assert_eq!(zero_foreign.currency_id, 0);
+        assert_eq!(zero_foreign.currency_rate_source, "identity");
+        assert!(zero_foreign.rate_legs.is_empty());
+
+        // 负金额按绝对值换算后保留符号。
+        let negative = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: -10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(negative.amount_cents, -71_234);
+
+        // 非 RMB 账本传账本主币 id 也按直记处理。
+        let usd_book = insert_test_book(&conn, "美元新账本", usd, 0);
+        let main = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: usd_book,
+                selected_currency_id: usd,
+                input_cents: 777,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(main.amount_cents, 777);
+        assert_eq!(main.currency_id, 0);
+        assert_eq!(main.currency_rate_source, "identity");
+        assert_eq!(main.display_currency_code, "USD");
+
+        // 同币种短路仍校验 local_date。
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: 0,
+                input_cents: 100,
+                local_date: "2026-02-30".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "rate_invalid");
+    }
+
+    #[test]
+    fn convert_currency_amount_manual_rate_and_vectors() {
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        fx::write_manual_rate_e8(&conn, usd, 712_340_000).unwrap();
+        let dto = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(dto.amount_cents, 71_234);
+        assert_eq!(dto.currency_amount_cents, 10_000);
+        assert_eq!(dto.currency_id, usd);
+        assert_eq!(dto.currency_rate_e8, 712_340_000);
+        assert_eq!(dto.currency_rate_date, "");
+        assert_eq!(dto.currency_rate_source, "manual");
+        assert!(!dto.currency_rate_est);
+        assert_eq!(dto.currency_decimals, 2);
+        assert_eq!(dto.base_decimals, 2);
+        assert_eq!(dto.rate_legs.len(), 1);
+        let leg = &dto.rate_legs[0];
+        assert_eq!(leg.code, "USD");
+        assert_eq!(leg.cny_per_unit_e8_rounded, 712_340_000);
+        assert_eq!(leg.rate_date, "");
+        assert_eq!(leg.source, "manual");
+        assert!(!leg.estimated);
+
+        // 0 位小数币种：1000 JPY（100000 分）×0.048 = 48.00 CNY（4800 分）。
+        let jpy = save_currency_on(
+            &conn,
+            CurrencySaveInput {
+                id: 0,
+                code: "JPY".into(),
+                name: "日元".into(),
+                rate_x1000: 48,
+                sort: 2,
+                symbol: "¥".into(),
+                decimals: 0,
+                enabled: true,
+                auto: false,
+            },
+        )
+        .unwrap();
+        let jpy_dto = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: jpy,
+                input_cents: 100_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(jpy_dto.amount_cents, 4_800);
+        assert_eq!(jpy_dto.currency_decimals, 0);
+        assert_eq!(jpy_dto.base_decimals, 2);
+        assert_eq!(jpy_dto.currency_rate_e8, 4_800_000);
+        assert_eq!(jpy_dto.rate_legs[0].cny_per_unit_e8_rounded, 4_800_000);
+
+        // 金额边界：超 MAX_CONVERT_AMOUNT_CENTS 或 i64::MIN → amount_overflow。
+        for bad in [
+            rstar_core::currency::MAX_CONVERT_AMOUNT_CENTS + 1,
+            i64::MIN,
+            i64::MAX,
+        ] {
+            let err = convert_currency_amount_on(
+                &conn,
+                CurrencyConversionInput {
+                    book_id: DEFAULT_BOOK_ID,
+                    selected_currency_id: usd,
+                    input_cents: bad,
+                    local_date: "2026-12-15".into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(fx_error_code(&err), "amount_overflow", "cents={bad}");
+        }
+    }
+
+    #[test]
+    fn convert_currency_amount_history_resolution_and_estimated() {
+        use rstar_storage::repo::{ExchangeRate, ExchangeRateRepo};
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        let repo = ExchangeRateRepo::new(&conn);
+        for (date, rate_e8, source) in [
+            ("2026-12-10", 710_000_000, "frankfurter"),
+            ("2026-12-12", 720_000_000, "ecb"),
+            ("2026-12-12", 730_000_000, "frankfurter"),
+        ] {
+            repo.upsert(&ExchangeRate {
+                rate_date: date.into(),
+                base_code: "CNY".into(),
+                quote_code: "USD".into(),
+                rate_e8,
+                source: source.into(),
+                fetched_ms: 1_000,
+            })
+            .unwrap();
+        }
+
+        // 2026-12-13：取不晚于该日最近一条（同日 frankfurter 优先）。
+        let dto = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-13".into(),
+            },
+        )
+        .unwrap();
+        // 100 USD = 100 / 7.30 CNY = 13.69863... → 1370 分。
+        assert_eq!(dto.amount_cents, 1_370);
+        assert_eq!(dto.currency_rate_date, "2026-12-12");
+        assert_eq!(dto.currency_rate_source, "frankfurter");
+        assert!(!dto.currency_rate_est);
+        assert_eq!(dto.currency_rate_e8, 13_698_630);
+        assert_eq!(dto.rate_legs.len(), 1);
+        assert_eq!(dto.rate_legs[0].rate_date, "2026-12-12");
+        assert_eq!(dto.rate_legs[0].source, "frankfurter");
+        assert!(!dto.rate_legs[0].estimated);
+        assert_eq!(dto.rate_legs[0].cny_per_unit_e8_rounded, 13_698_630);
+
+        // 2026-12-11：命中更早的 12-10，不是估算。
+        let earlier = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-11".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(earlier.currency_rate_date, "2026-12-10");
+        assert!(!earlier.currency_rate_est);
+        assert_eq!(earlier.currency_rate_e8, 14_084_507);
+
+        // 2026-12-09：无更早记录 → 最早可得日 12-10，estimated=true。
+        let future = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-09".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(future.currency_rate_date, "2026-12-10");
+        assert!(future.currency_rate_est);
+        assert!(future.rate_legs[0].estimated);
+
+        // ECB 单源命中。
+        let eur = add_test_currency(&conn, "EUR", 2, true, false);
+        repo.upsert(&ExchangeRate {
+            rate_date: "2026-12-12".into(),
+            base_code: "CNY".into(),
+            quote_code: "EUR".into(),
+            rate_e8: 820_000_000,
+            source: "ecb".into(),
+            fetched_ms: 1_000,
+        })
+        .unwrap();
+        let ecb = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: eur,
+                input_cents: 10_000,
+                local_date: "2026-12-12".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ecb.currency_rate_source, "ecb");
+        assert_eq!(ecb.amount_cents, 1_220);
+        assert_eq!(ecb.rate_legs[0].source, "ecb");
+
+        // 旧缓存回退：legacy_x1000 且无历史行 → est=1。
+        let gbp = CurrencyRepo::new(&conn)
+            .insert(&Currency {
+                code: "GBP".into(),
+                name: "英镑".into(),
+                symbol: "£".into(),
+                decimals: 2,
+                enabled: true,
+                rate_e8: 900_000_000,
+                rate_source: "legacy_x1000".into(),
+                rate_date: "2026-01-01".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let legacy = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: gbp,
+                input_cents: 10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(legacy.amount_cents, 90_000);
+        assert_eq!(legacy.currency_rate_source, "legacy_x1000");
+        assert_eq!(legacy.currency_rate_date, "2026-01-01");
+        assert!(legacy.currency_rate_est);
+        assert_eq!(legacy.rate_legs[0].cny_per_unit_e8_rounded, 900_000_000);
+
+        // legacy_invalid 不进入回退 → rate_missing。
+        let broken = CurrencyRepo::new(&conn)
+            .insert(&Currency {
+                code: "CHF".into(),
+                name: "瑞士法郎".into(),
+                symbol: "CHF".into(),
+                decimals: 2,
+                enabled: true,
+                rate_e8: 0,
+                rate_source: "legacy_invalid".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: broken,
+                input_cents: 100,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "rate_missing");
+    }
+
+    #[test]
+    fn convert_currency_amount_cross_ratio_and_snapshot() {
+        use rstar_storage::repo::{ExchangeRate, ExchangeRateRepo};
+        let conn = seeded();
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        let eur = add_test_currency(&conn, "EUR", 2, true, false);
+        fx::write_manual_rate_e8(&conn, usd, 712_340_000).unwrap();
+        fx::write_manual_rate_e8(&conn, eur, 820_000_000).unwrap();
+        let eur_book = insert_test_book(&conn, "欧元新账本", eur, 0);
+
+        // 正向 USD→EUR：100 USD × (7.1234/8.2000) = 86.8707 EUR → 8687 分。
+        let forward = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: eur_book,
+                selected_currency_id: usd,
+                input_cents: 10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(forward.amount_cents, 8_687);
+        assert_eq!(forward.currency_amount_cents, 10_000);
+        assert_eq!(forward.currency_id, usd);
+        assert_eq!(forward.currency_rate_e8, 86_870_732);
+        assert_eq!(forward.currency_rate_source, "cross");
+        assert_eq!(forward.currency_rate_date, "");
+        assert!(!forward.currency_rate_est);
+        assert_eq!(forward.rate_legs.len(), 2);
+        assert_eq!(forward.rate_legs[0].code, "USD");
+        assert_eq!(forward.rate_legs[1].code, "EUR");
+        assert_eq!(forward.display_currency_code, "EUR");
+        assert_eq!(forward.base_decimals, 2);
+        assert_eq!(forward.currency_decimals, 2);
+
+        // 反向 EUR→USD：100 EUR × (8.2000/7.1234) → 11511 分。
+        let usd_book = insert_test_book(&conn, "美元新账本", usd, 0);
+        let reverse = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: usd_book,
+                selected_currency_id: eur,
+                input_cents: 10_000,
+                local_date: "2026-12-15".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(reverse.amount_cents, 11_511);
+        assert_eq!(reverse.currency_rate_source, "cross");
+
+        // 交叉日期取两腿非空较早者、est 取 OR。
+        let jpy = add_test_currency(&conn, "JPY", 0, true, false);
+        let gbp = add_test_currency(&conn, "GBP", 2, true, false);
+        let repo = ExchangeRateRepo::new(&conn);
+        repo.upsert(&ExchangeRate {
+            rate_date: "2026-12-10".into(),
+            base_code: "CNY".into(),
+            quote_code: "GBP".into(),
+            rate_e8: 900_000_000,
+            source: "frankfurter".into(),
+            fetched_ms: 1,
+        })
+        .unwrap();
+        repo.upsert(&ExchangeRate {
+            rate_date: "2026-12-12".into(),
+            base_code: "CNY".into(),
+            quote_code: "JPY".into(),
+            rate_e8: 2_419_900_000,
+            source: "frankfurter".into(),
+            fetched_ms: 1,
+        })
+        .unwrap();
+        let gbp_book = insert_test_book(&conn, "英镑新账本", gbp, 0);
+        // local_date 12-11：GBP 命中 12-10（est=false）；JPY 无更早 → 12-12（est=true）。
+        let cross = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: gbp_book,
+                selected_currency_id: jpy,
+                input_cents: 100_000,
+                local_date: "2026-12-11".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(cross.currency_rate_source, "cross");
+        assert_eq!(cross.currency_rate_date, "2026-12-10");
+        assert!(cross.currency_rate_est);
+        assert_eq!(cross.rate_legs.len(), 2);
+        assert!(cross.rate_legs.iter().any(|l| l.estimated));
+        assert!(cross.rate_legs.iter().any(|l| !l.estimated));
+    }
+
+    #[test]
+    fn convert_currency_amount_errors_for_currency_and_amount() {
+        let conn = seeded();
+        let disabled = add_test_currency(&conn, "AUD", 2, false, false);
+        let unknown_decimals = add_test_currency(&conn, "BHD", 2, true, true);
+        let no_rate = add_test_currency(&conn, "CAD", 2, true, false);
+        let usd = add_test_currency(&conn, "USD", 2, true, false);
+        fx::write_manual_rate_e8(&conn, usd, 712_340_000).unwrap();
+
+        let run = |selected: i64, cents: i64, date: &str| {
+            convert_currency_amount_on(
+                &conn,
+                CurrencyConversionInput {
+                    book_id: DEFAULT_BOOK_ID,
+                    selected_currency_id: selected,
+                    input_cents: cents,
+                    local_date: date.into(),
+                },
+            )
+        };
+        let err = run(999_999, 100, "2026-12-15").unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_not_found");
+        let err = run(disabled, 100, "2026-12-15").unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_disabled");
+        let err = run(unknown_decimals, 100, "2026-12-15").unwrap_err();
+        assert_eq!(fx_error_code(&err), "decimals_unsupported");
+        let err = run(no_rate, 100, "2026-12-15").unwrap_err();
+        assert_eq!(fx_error_code(&err), "rate_missing");
+
+        for bad_date in [
+            "2026-1-1",
+            "2026-13-01",
+            "2026-02-29",
+            "2026-04-31",
+            "not-a-date",
+            "2026/12/15",
+            "",
+        ] {
+            let err = run(usd, 100, bad_date).unwrap_err();
+            assert_eq!(fx_error_code(&err), "rate_invalid", "date={bad_date}");
+        }
+        // 闰年 2-29 合法。
+        assert!(run(usd, 100, "2024-02-29").is_ok());
+
+        // 已删除币种 → currency_not_found。
+        conn.execute("UPDATE currencies SET deleted = 1 WHERE id = ?1", [usd])
+            .unwrap();
+        let err = run(usd, 100, "2026-12-15").unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_not_found");
     }
 
     #[test]
