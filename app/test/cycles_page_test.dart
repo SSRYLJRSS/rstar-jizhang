@@ -193,6 +193,44 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('亲情卡编辑：≥1000 CNY 预填无千分位，保存校验不因逗号失败', (tester) async {
+      await _pumpPage(
+        tester,
+        CyclesPageDto(
+          rows: <CycleRowDto>[
+            _cycle(
+              id: 2,
+              name: 'FamilyCard',
+              cycleType: 3,
+              amountCents: 0,
+              familyTargetCents: 123456,
+              familyFromAccountId: 2,
+              nextCreateMs: nextMs,
+            ),
+          ],
+          accounts: const <AccountDto>[
+            _cash,
+            AccountDto(id: 2, name: 'Savings', kind: 1, balanceCents: 0),
+          ],
+        ),
+      );
+      await tester.drag(find.byType(PillTabs), const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Family'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+
+      final fields = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .toList();
+      expect(fields[1].controller?.text, '1234.56');
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter an amount'), findsNothing);
+    });
   });
 
   group('周期 · 空态', () {

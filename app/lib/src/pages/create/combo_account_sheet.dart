@@ -6,7 +6,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../amount.dart' show tryParseAmountText;
+import '../../amount.dart' show splitEvenlyCents, tryParseAmountText;
 import '../../currency.dart';
 import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
@@ -78,10 +78,9 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
     for (final a in widget.accounts) {
       for (final p in widget.initial) {
         if (p.accountId.toInt() == a.id && p.amountCents > 0) {
-          _controllers[a.id]!.text = moneyTextOf(
+          _controllers[a.id]!.text = moneyInputTextOf(
             p.amountCents.toInt(),
             currency: currency,
-            showUnit: false,
           );
           break;
         }
@@ -109,17 +108,20 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
 
   void _splitEvenly() {
     if (widget.accounts.isEmpty) return;
-    final base = widget.totalCents ~/ widget.accounts.length;
-    final rest = widget.totalCents % widget.accounts.length;
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final shares = splitEvenlyCents(
+      widget.totalCents,
+      widget.accounts.length,
+      decimals: currency?.decimals ?? 2,
+    );
     setState(() {
       _selected
         ..clear()
         ..addAll(widget.accounts.map((a) => a.id));
       for (var i = 0; i < widget.accounts.length; i++) {
-        _controllers[widget.accounts[i].id]!.text = moneyTextOf(
-          base + (i == 0 ? rest : 0),
-          currency: CurrencyScope.maybeCurrencyOf(context),
-          showUnit: false,
+        _controllers[widget.accounts[i].id]!.text = moneyInputTextOf(
+          shares[i],
+          currency: currency,
         );
       }
       _error = null;

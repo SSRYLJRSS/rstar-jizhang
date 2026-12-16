@@ -223,4 +223,33 @@ void main() {
 
     expect(deleted, <int>[1]);
   });
+
+  testWidgets('确认金额 ≥1000 CNY 预填无千分位且可直接提交', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final confirmed = <(int, int)>[];
+    await tester.pumpWidget(
+      _host(
+        ReceivablePage(
+          initialBookId: 1,
+          loader: (bookId, type) async => type == 1
+              ? <DetailDto>[_row(id: 1, detailType: 1, amountCents: 123456)]
+              : const <DetailDto>[],
+          confirmer: (id, cents) async {
+            confirmed.add((id, cents));
+            return id;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('工资').first);
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, '1234.56');
+    await tester.tap(find.text('确认入账'));
+    await tester.pumpAndSettle();
+    expect(confirmed, <(int, int)>[(1, 123456)]);
+  });
 }

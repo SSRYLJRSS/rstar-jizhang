@@ -101,8 +101,9 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 每档独立金额缓冲：原版四档是 ViewPager 的四个页面，各持自己的 tv_amount，
   /// 切档不串值（06-tab-transfer.xml 里转账页初值仍是 0.00）。
-  late final Map<EntryKind, AmountInput> _amounts;
+  Map<EntryKind, AmountInput> _amounts = <EntryKind, AmountInput>{};
   bool _amountsReady = false;
+  int _amountDecimals = 2;
   CurrencyInfo? _currencyInfo;
 
   int get _decimals => _currencyInfo?.decimals ?? 2;
@@ -111,12 +112,29 @@ class _CreatePageState extends State<CreatePage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _currencyInfo = CurrencyScope.maybeCurrencyOf(context);
-    if (_amountsReady) return;
-    _amountsReady = true;
     final d = _decimals;
+    if (!_amountsReady) {
+      _amountsReady = true;
+      _amountDecimals = d;
+      _amounts = <EntryKind, AmountInput>{
+        for (final k in EntryKind.values) k: AmountInput(decimals: d),
+      };
+      return;
+    }
+    if (d == _amountDecimals) return;
     _amounts = <EntryKind, AmountInput>{
-      for (final k in EntryKind.values) k: AmountInput(decimals: d),
+      for (final k in EntryKind.values) k: _migrateAmountInput(_amounts[k], d),
     };
+    _amountDecimals = d;
+  }
+
+  /// 切换账本导致小数位变化时重建缓冲：按旧分值与新小数位回填，空态保持空。
+  AmountInput _migrateAmountInput(AmountInput? old, int decimals) {
+    final next = AmountInput(decimals: decimals);
+    if (old == null || old.isEmpty) return next;
+    prefillCents(next, old.cents, decimals: decimals);
+    if (old.negative && !next.isEmpty) next.toggleSign();
+    return next;
   }
 
   /// 当前档位的金额缓冲（所有既有引用共用此入口）。
@@ -1621,7 +1639,7 @@ class _CreatePageState extends State<CreatePage> {
               ),
               const SizedBox(width: Tokens.s4),
               Text(
-                _currencyInfo?.unit ?? CurrencyInfo.cny.symbol,
+                _currencyInfo?.unit ?? '',
                 maxLines: 1,
                 style: TextStyle(
                   fontSize: Tokens.fontTitle,
@@ -2890,7 +2908,7 @@ class _CreatePageState extends State<CreatePage> {
     for (final c in _currencies) {
       if (c.id == _currencyId) return c.code;
     }
-    return _currencyInfo?.code ?? CurrencyInfo.cny.code;
+    return _currencyInfo?.code ?? '';
   }
 
   /// 毫秒 → 本地 `yyyy-MM-dd`（还款日表单行）。
@@ -2930,10 +2948,9 @@ class _AmountDialogState extends State<_AmountDialog> {
     if (_prefilled) return;
     _prefilled = true;
     if (widget.initialCents > 0) {
-      _controller.text = moneyTextOf(
+      _controller.text = moneyInputTextOf(
         widget.initialCents,
         currency: CurrencyScope.maybeCurrencyOf(context),
-        showUnit: false,
       );
     }
   }

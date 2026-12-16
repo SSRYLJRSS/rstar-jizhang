@@ -7,6 +7,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../l10n.dart';
 import 'components/app_card.dart';
 import 'components/budget_progress.dart';
@@ -359,7 +360,10 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                         ),
                         const SizedBox(height: Tokens.s8),
                         KeyPad(
-                          allowDecimal: true,
+                          allowDecimal:
+                              CurrencyScope.maybeCurrencyOf(context)
+                                  ?.decimals !=
+                              0,
                           againLabel: '再记',
                           saveLabel: s.save,
                           onDigit: _pushDigit,

@@ -49,17 +49,29 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   String? _op;
 
   /// 当前输入的右操作数 / 单操作数。
-  late final AmountInput _input;
+  AmountInput _input = AmountInput();
   CurrencyInfo? _currency;
   bool _ready = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _currency = CurrencyScope.maybeCurrencyOf(context);
-    if (_ready) return;
-    _ready = true;
-    _input = AmountInput(decimals: _currency?.decimals ?? 2);
+    final next = CurrencyScope.maybeCurrencyOf(context);
+    _currency = next;
+    final d = next?.decimals ?? 2;
+    if (!_ready) {
+      _ready = true;
+      _input = AmountInput(decimals: d);
+      return;
+    }
+    if (_input.decimals == d) return;
+    final old = _input;
+    final rebuilt = AmountInput(decimals: d);
+    if (!old.isEmpty) {
+      prefillCents(rebuilt, old.cents, decimals: d);
+      if (old.negative && !rebuilt.isEmpty) rebuilt.toggleSign();
+    }
+    _input = rebuilt;
   }
 
   /// 「=」的结果（非空时展示结果，继续输入则重新开始）。

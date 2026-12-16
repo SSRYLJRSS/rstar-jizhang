@@ -513,10 +513,9 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
     _amountPrefilled = true;
     final item = _source;
     if (item != null) {
-      _amount.text = moneyTextOf(
+      _amount.text = moneyInputTextOf(
         item.amountCents.toInt(),
         currency: CurrencyScope.maybeCurrencyOf(context),
-        showUnit: false,
       );
     }
   }

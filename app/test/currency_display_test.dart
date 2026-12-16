@@ -278,10 +278,12 @@ void main() {
     expect(two.cents, 500);
   });
 
-  test('tryParseAmountText 0 位：整数、负数、拒绝小数点与溢出', () {
+  test('tryParseAmountText 0 位：整数、千分位逗号、负数域控制、拒绝小数点与溢出', () {
     expect(tryParseAmountText('123', decimals: 0), 12300);
     expect(tryParseAmountText('0', decimals: 0), 0);
-    expect(tryParseAmountText('-5', decimals: 0), -500);
+    expect(tryParseAmountText('1,234', decimals: 0), 123400);
+    expect(tryParseAmountText('-5', decimals: 0), isNull);
+    expect(tryParseAmountText('-5', decimals: 0, allowNegative: true), -500);
     expect(tryParseAmountText('12.', decimals: 0), isNull);
     expect(tryParseAmountText('12.3', decimals: 0), isNull);
     expect(tryParseAmountText('', decimals: 0), isNull);
@@ -294,11 +296,14 @@ void main() {
     expect(tryParseAmountText('92233720368547759', decimals: 0), isNull);
   });
 
-  test('tryParseAmountText 2 位：小数、负数、非法与边界', () {
+  test('tryParseAmountText 2 位：小数、千分位逗号、负数域控制、非法与边界', () {
     expect(tryParseAmountText('12.34'), 1234);
     expect(tryParseAmountText('12.'), 1200);
     expect(tryParseAmountText('0.5'), 50);
-    expect(tryParseAmountText('-0.01'), -1);
+    expect(tryParseAmountText('1,234.56'), 123456);
+    expect(tryParseAmountText('1,000'), 100000);
+    expect(tryParseAmountText('-0.01'), isNull);
+    expect(tryParseAmountText('-0.01', allowNegative: true), -1);
     expect(tryParseAmountText(' 7 '), 700);
     expect(tryParseAmountText('1.234'), isNull);
     expect(tryParseAmountText('abc'), isNull);
@@ -306,6 +311,28 @@ void main() {
     expect(tryParseAmountText('1 2'), isNull);
     expect(tryParseAmountText('92233720368547759'), isNull);
     expect(tryParseAmountText('9223372036854775807'), isNull);
+  });
+
+  test('moneyInputTextOf 预填不带千分位且可直接 parse 回分', () {
+    const cny = CurrencyInfo(id: 0, code: 'CNY', symbol: '¥', decimals: 2);
+    expect(moneyInputTextOf(123456, currency: cny), '1234.56');
+    expect(tryParseAmountText(moneyInputTextOf(123456, currency: cny)), 123456);
+    expect(moneyInputTextOf(12350, currency: _jpy), '124');
+    expect(
+      tryParseAmountText(moneyInputTextOf(12350, currency: _jpy), decimals: 0),
+      12400,
+    );
+    // 无币种上下文仍按 2 位纯数值输出。
+    expect(moneyInputTextOf(100000), '1000.00');
+  });
+
+  test('splitEvenlyCents 0 位按主单位整数均分，2 位按分均分', () {
+    expect(splitEvenlyCents(300, 3, decimals: 0), <int>[100, 100, 100]);
+    expect(splitEvenlyCents(300, 2, decimals: 0), <int>[200, 100]);
+    expect(splitEvenlyCents(1000, 3, decimals: 0), <int>[400, 300, 300]);
+    expect(splitEvenlyCents(100, 3, decimals: 2), <int>[34, 33, 33]);
+    expect(splitEvenlyCents(123456, 2, decimals: 2), <int>[61728, 61728]);
+    expect(splitEvenlyCents(100, 0), isEmpty);
   });
 
   test('formatMoney 支持 decimals 与末尾单位，默认输出不变', () {

@@ -77,9 +77,9 @@ Widget _maskText({
   ),
 );
 
-/// 解析金额文本为分；空串/非法返回 null（负数允许，用于对账差额显示）。
+/// 解析金额文本为分；空串/非法返回 null（允许负数，用于对账实际余额等有符号输入）。
 int? _parseCentsText(String raw, {int decimals = 2}) =>
-    tryParseAmountText(raw.trim().replaceAll(',', ''), decimals: decimals);
+    tryParseAmountText(raw.trim(), decimals: decimals, allowNegative: true);
 
 /// 净资产 Hero 的 Key（测试几何断言用）。
 const Key accountsNetCardKey = ValueKey<String>('accounts-net-card');
@@ -396,11 +396,7 @@ class AccountsPageState extends State<AccountsPage> {
     final currency = CurrencyScope.maybeCurrencyOf(context);
     final decimals = currency?.decimals ?? 2;
     final controller = TextEditingController(
-      text: moneyTextOf(
-        account.balanceCents,
-        currency: currency,
-        showUnit: false,
-      ),
+      text: moneyInputTextOf(account.balanceCents, currency: currency),
     );
     final actual = await showDialog<int>(
       context: context,
@@ -1328,10 +1324,9 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final e = widget.edit;
     if (e != null) {
       _maxLimitText.text = e.maxLimitCents > 0
-          ? moneyTextOf(
+          ? moneyInputTextOf(
               e.maxLimitCents,
               currency: CurrencyScope.maybeCurrencyOf(context),
-              showUnit: false,
             )
           : '';
       if (e.limitCents > 0) prefillCents(_limit, e.limitCents, decimals: d);
@@ -2143,10 +2138,9 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
         if (fee != null) {
           _type = fee.feeType.toInt().clamp(0, 3);
           if (fee.valueCents > 0) {
-            _amount.text = moneyTextOf(
+            _amount.text = moneyInputTextOf(
               fee.valueCents,
               currency: CurrencyScope.maybeCurrencyOf(context),
-              showUnit: false,
             );
           }
           if (fee.valueCount > 0) _count.text = '${fee.valueCount}';

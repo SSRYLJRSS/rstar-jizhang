@@ -103,6 +103,7 @@
 9. `MoneyText`/`formatMoney`/`formatCents`/`AmountInput`/`tryParseAmountText`/`KeyPad allowDecimal` 按币种驱动；0 位显示 `major=(abs(cents)+50)~/100`，输入 `cents=integer*100`；`MoneyText` 增加 `currency:` 显式参数与 `showUnit`，`text` getter 固定为仅基于显式 `currency` 字段、不读 context（build 内解析 scope）；解析 helper 统一 `int? tryParseAmountText(String text,{int decimals=2})`。
 10. **Stage 1 轮盘规格**：锚定紧凑弹层（不盖自绘键盘，不复用全高 `PickerSheet` 或先加紧凑参数），`ListWheelScrollView.useDelegate`，行高 48dp，竖屏露 4 行/横屏或高度不足 3 行；分组「常用/最近/全部（可搜索）」，`configs.fx_recent_currency_ids` 记录最近使用（随备份）；滚动仅预览，点「确定」提交，取消/遮罩/返回恢复原币种；无障碍提供候选行点击+确认；Android 原生面板币种留 Stage 2 独立卡。
 11. 需修订 UI 规范随 ADR 获批在 Stage 1 文档同批：`01-target-design.md:67-70`（单位右侧/负号最前）、`02-page-specs.md:82`（金额右对齐）、`00-execution-contract.md:101`（轮盘紧凑弹层例外）、`ui-spec/04-spec-create.md:26,30,31`（移除人民币 chip，改金额右侧币种/轮盘）、`02-page-specs.md:249`（非人民币限制改为审计只读本 CNY 显示）、`ADR-0037` 注记、截图规范 `05-test-acceptance.md:152`。
+12. **旧原币提示串**：`DetailDto.currency_note` 旧串保留不动（旧呈现继续读取），结构化原币提示字段/提示位延到 Stage 2，不在 Stage 1 扩展 DTO 或改写旧串生成逻辑。
 
 ### 8. Schema v11、迁移、旧非 RMB 审计门与旧导入
 

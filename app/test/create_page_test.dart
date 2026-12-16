@@ -173,6 +173,8 @@ DetailDto _editDetail({
   int amountCents = 1234,
   int refundCents = 0,
   int comboGroupId = 0,
+  int preferentialCents = 0,
+  int feeCents = 0,
 }) => DetailDto(
   comboGroupId: comboGroupId,
   id: 5,
@@ -199,9 +201,9 @@ DetailDto _editDetail({
   hasMemberSplit: false,
   shopId: 0,
   shopName: '',
-  preferentialCents: 0,
+  preferentialCents: preferentialCents,
   refundCents: refundCents,
-  feeCents: 0,
+  feeCents: feeCents,
   includeInBudget: true,
   countsInRegularStats: true,
   paid: true,
@@ -1340,5 +1342,114 @@ void main() {
     await tester.tap(find.text('3'));
     await tester.pump();
     expect(find.text('123'), findsOneWidget);
+  });
+
+  testWidgets('优惠金额对话框 ≥1000 CNY 预填无千分位且可直接保存', (tester) async {
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(amountCents: 123456, preferentialCents: 123456),
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('优惠 1,234.56 ¥ CNY'));
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, '1234.56');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+    expect(find.text('优惠 1,234.56 ¥ CNY'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave?.preferentialCents, 123456);
+  });
+
+  testWidgets('优惠/手续费金额对话框拒绝负数（非负域）', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _editDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('优惠'));
+    await tester.enterText(find.byType(TextField).first, '-1');
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+    expect(find.text('优惠'), findsOneWidget);
+    expect(find.textContaining('优惠 -'), findsNothing);
+
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave?.preferentialCents, 0);
+  });
+
+  testWidgets('小数位 0↔2 切换后重建金额缓冲并保持键位规则', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final currency = ValueNotifier<CurrencyInfo>(
+      const CurrencyInfo(id: 1, code: 'USD', symbol: r'$', decimals: 2),
+    );
+    addTearDown(currency.dispose);
+    final source = _FakeCreateDataSource();
+    await tester.pumpWidget(
+      ValueListenableBuilder<CurrencyInfo>(
+        valueListenable: currency,
+        builder: (BuildContext context, CurrencyInfo value, _) => CurrencyScope(
+          currency: value,
+          legacyAuditReadOnly: false,
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            locale: const Locale('zh'),
+            supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: CreatePage(dataSource: source),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('0.00'), findsOneWidget);
+
+    // 2 → 0 位：空态从 0.00 变 0，小数点键禁用。
+    currency.value = const CurrencyInfo(
+      id: 3,
+      code: 'JPY',
+      symbol: 'JP¥',
+      decimals: 0,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('0'), findsWidgets);
+    expect(find.text('0.00'), findsNothing);
+    expect(find.text('JP¥ JPY'), findsOneWidget);
+
+    await tester.tap(find.text('.'), warnIfMissed: false);
+    await tester.pump();
+    await tester.tap(find.text('1'));
+    await tester.pump();
+    await tester.tap(find.text('2'));
+    await tester.pump();
+    expect(find.text('12'), findsOneWidget);
+
+    // 0 → 2 位：已有 12 主单位按分迁移后仍显示 12，且小数点恢复可用。
+    currency.value = const CurrencyInfo(
+      id: 2,
+      code: 'EUR',
+      symbol: '€',
+      decimals: 2,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('€ EUR'), findsOneWidget);
+
+    await tester.tap(find.text('.'));
+    await tester.pump();
+    await tester.tap(find.text('3'));
+    await tester.pump();
+    await tester.tap(find.text('4'));
+    await tester.pump();
+    expect(find.text('12.34'), findsOneWidget);
+
+    // 2 → 0 位：1234 分按 half-up 迁移为 12 主单位（1200 分）。
+    currency.value = const CurrencyInfo(
+      id: 3,
+      code: 'JPY',
+      symbol: 'JP¥',
+      decimals: 0,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('12'), findsOneWidget);
   });
 }

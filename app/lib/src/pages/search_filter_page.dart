@@ -1271,11 +1271,7 @@ class _AmountSheet extends StatefulWidget {
 class _AmountSheetState extends State<_AmountSheet> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialCents > 0
-        ? moneyTextOf(
-            widget.initialCents,
-            currency: widget.currency,
-            showUnit: false,
-          )
+        ? moneyInputTextOf(widget.initialCents, currency: widget.currency)
         : '',
   );
 
@@ -1287,13 +1283,9 @@ class _AmountSheetState extends State<_AmountSheet> {
 
   int get _decimals => widget.currency?.decimals ?? 2;
 
-  /// 文本 → 分（统一解析；非法/空串 = 0）。
+  /// 文本 → 分（统一解析；非法/空串 = 0；非负域拒绝负数）。
   int _parseCents(String text) =>
-      tryParseAmountText(
-        text.trim().replaceAll(',', ''),
-        decimals: _decimals,
-      ) ??
-      0;
+      tryParseAmountText(text.trim(), decimals: _decimals) ?? 0;
 
   void _submit() => Navigator.of(context).pop(_parseCents(_controller.text));
 

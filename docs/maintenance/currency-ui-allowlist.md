@@ -8,8 +8,9 @@
 - 不得直接调用 `formatCents(` / `formatMoney(` / `formatMoneySigned(`，除非该行带
   `// currency-ui-allow: <原因>` 注释且登记在下表。
 
-页面展示应使用 `MoneyText(currency:)` 或 `moneyTextOf(...)`；输入回显使用
-`moneyTextOf(..., showUnit: false)` 或 `AmountInput.emptyDisplay`。
+页面展示应使用 `MoneyText(currency:)` 或 `moneyTextOf(...)`；可编辑输入框预填使用
+`moneyInputTextOf(...)`（纯数值无千分位），只读回显/计算器展示用
+`moneyTextOf(..., showUnit: false)`，空态用 `AmountInput.emptyDisplay`。
 
 | 文件 | 行内原因 | 说明 |
 |---|---|---|

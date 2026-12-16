@@ -1820,10 +1820,9 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
     _targetPrefilled = true;
     final edit = widget.edit;
     if (edit != null) {
-      _target.text = moneyTextOf(
+      _target.text = moneyInputTextOf(
         edit.familyTargetCents.toInt(),
         currency: CurrencyScope.maybeCurrencyOf(context),
-        showUnit: false,
       );
     }
   }

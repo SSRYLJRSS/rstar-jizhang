@@ -384,4 +384,56 @@ void main() {
     );
     expect(find.text('Currency'), findsOneWidget);
   });
+
+  testWidgets('搜索筛选金额区间拒绝负数输入（非负域）', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    int? lastMin;
+    await tester.pumpWidget(
+      _host(
+        SearchFilterPage(
+          initial: SearchFilterResult(
+            filter: SearchFilterDto(
+              minCents: 0,
+              maxCents: 0,
+              startMs: 0,
+              endMs: 0,
+              groupId: 0,
+              categoryId: 0,
+              accountId: 0,
+              tagIds: Int64List.fromList(const <int>[]),
+              memberIds: Int64List.fromList(const <int>[]),
+              shopId: 0,
+              currencyId: -1,
+              bxState: -1,
+              hasPhoto: false,
+              hasRefund: false,
+              hasPreferential: false,
+              notIncludeOnly: false,
+              sortByAmount: 0,
+            ),
+            bookId: 1,
+            bookName: 'CNY Book',
+          ),
+          loadData: (bookId, bookName) async =>
+              const SearchFilterData(books: <BookDto>[]),
+          loadCount: (bookId, filter) async {
+            lastMin = filter.minCents;
+            return 1;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Min amount'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '-5');
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    expect(lastMin, 0);
+  });
 }

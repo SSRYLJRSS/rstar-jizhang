@@ -254,16 +254,11 @@ class _RefundEditorState extends State<_RefundEditor> {
     _remark.text = widget.existing?.remark ?? '';
     final existing = widget.existing;
     if (existing != null) {
-      _amount.text = moneyTextOf(
-        existing.amountCents,
-        currency: currency,
-        showUnit: false,
-      );
+      _amount.text = moneyInputTextOf(existing.amountCents, currency: currency);
       if (existing.differenceCents > 0) {
-        _difference.text = moneyTextOf(
+        _difference.text = moneyInputTextOf(
           existing.differenceCents,
           currency: currency,
-          showUnit: false,
         );
       }
     }

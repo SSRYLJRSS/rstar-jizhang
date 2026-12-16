@@ -23,7 +23,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
 
-import '../amount.dart' show tryParseAmountText;
+import '../amount.dart' show splitEvenlyCents, tryParseAmountText;
 import '../calendar.dart';
 import '../currency.dart';
 import '../category_style.dart';
@@ -2476,13 +2476,13 @@ class _SplitDialogState extends State<_SplitDialog> {
     if (_prefilled) return;
     _prefilled = true;
     final currency = _effectiveCurrency;
-    final half = widget.originalCents ~/ 2;
-    _a.text = moneyTextOf(half, currency: currency, showUnit: false);
-    _b.text = moneyTextOf(
-      widget.originalCents - half,
-      currency: currency,
-      showUnit: false,
+    final shares = splitEvenlyCents(
+      widget.originalCents,
+      2,
+      decimals: currency?.decimals ?? 2,
     );
+    _a.text = moneyInputTextOf(shares[0], currency: currency);
+    _b.text = moneyInputTextOf(shares[1], currency: currency);
   }
 
   @override
@@ -2500,9 +2500,7 @@ class _SplitDialogState extends State<_SplitDialog> {
   int? _cents(String raw) {
     final text = raw.trim();
     if (text.isEmpty) return null;
-    final v = tryParseAmountText(text, decimals: _decimals);
-    if (v == null || v < 0) return null;
-    return v;
+    return tryParseAmountText(text, decimals: _decimals);
   }
 
   @override

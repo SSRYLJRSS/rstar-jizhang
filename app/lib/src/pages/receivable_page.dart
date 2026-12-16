@@ -575,10 +575,9 @@ class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
     super.didChangeDependencies();
     if (_prefilled) return;
     _prefilled = true;
-    _controller.text = moneyTextOf(
+    _controller.text = moneyInputTextOf(
       widget.amountCents,
       currency: CurrencyScope.maybeCurrencyOf(context),
-      showUnit: false,
     );
   }
 

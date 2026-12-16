@@ -181,14 +181,21 @@ void prefillCents(AmountInput input, int cents, {int? decimals}) {
 
 /// 统一金额文本解析：十进制主单位文本 → 分；非法/溢出返回 null。
 ///
+/// - 先去掉千分位逗号，兼容 `1,000.00` 这类展示格式回填的输入；
 /// - [decimals] 0：只接受整数（拒绝小数点与任何其他字符），按 `intPart * 100` 落分；
 /// - [decimals] 2：接受最多两位小数（允许 `12.` 这种末尾小数点），超过两位或非数字返回 null；
-/// - 可选前导 `-`（对账等有符号输入）；空串、`-`、科学计数、空白内部字符一律 null；
+/// - 默认拒绝前导 `-`（非负金额域）；仅显式 `allowNegative: true` 时接受负值（对账等有符号输入）；
+///   空串、`-`、科学计数、空白内部字符一律 null；
 /// - 结果必须落在 i64 分范围内，否则 null。
-int? tryParseAmountText(String text, {int decimals = 2}) {
-  final t = text.trim();
+int? tryParseAmountText(
+  String text, {
+  int decimals = 2,
+  bool allowNegative = false,
+}) {
+  final t = text.trim().replaceAll(',', '');
   if (t.isEmpty) return null;
   final negative = t.startsWith('-');
+  if (negative && !allowNegative) return null;
   final body = negative ? t.substring(1) : t;
   if (body.isEmpty) return null;
   if (decimals == 0) {
@@ -209,6 +216,26 @@ int? tryParseAmountText(String text, {int decimals = 2}) {
   if (frac == null) return null;
   final total = major * BigInt.from(100) + BigInt.from(frac);
   return _withinI64(negative ? -total : total);
+}
+
+/// 均分金额（分）：返回 [parts] 份，[parts] <= 0 时返回空列表。
+///
+/// 2 位币种直接在分上 `~/` 与 `%`；0 位币种先折算主单位整数
+/// （`totalCents ~/ 100`）再分配，保证各份预填成整数主单位后 parse 回分之和
+/// 等于原额（避免按分均分后 half-up 四舍五入破坏合计）。余差归第一份。
+List<int> splitEvenlyCents(int totalCents, int parts, {int decimals = 2}) {
+  if (parts <= 0) return const <int>[];
+  if (decimals == 0) {
+    final totalMajor = totalCents ~/ 100;
+    final base = totalMajor ~/ parts;
+    final rest = totalMajor % parts;
+    return <int>[
+      for (var i = 0; i < parts; i++) (base + (i == 0 ? rest : 0)) * 100,
+    ];
+  }
+  final base = totalCents ~/ parts;
+  final rest = totalCents % parts;
+  return <int>[for (var i = 0; i < parts; i++) base + (i == 0 ? rest : 0)];
 }
 
 int? _withinI64(BigInt value) {

@@ -12,6 +12,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -179,35 +180,44 @@ Widget _listHost({
   BookTransferLoader? transferToBook,
   TransferComboExpandLoader? expandTransferCombos,
   AppInfo? info,
-}) => MaterialApp(
-  key: key,
-  locale: locale,
-  localizationsDelegates: GlobalMaterialLocalizations.delegates,
-  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
-  theme: buildLightTheme(),
-  builder: (BuildContext context, Widget? child) => MediaQuery(
-    data: MediaQuery.of(context).copyWith(textScaler: textScaler),
-    child: child!,
-  ),
-  onGenerateRoute: (settings) => MaterialPageRoute<void>(
-    settings: RouteSettings(name: '/list', arguments: arguments),
-    builder: (context) => ListPage(
-      loadMonth: loadMonth,
-      loadTags: loadTags ?? ((bookId) async => const <TagDto>[]),
-      deleteDetails: deleteDetails,
-      addTags: addTags,
-      setRemark: setRemark,
-      loadGroups: loadGroups,
-      loadCategories: loadCategories,
-      loadAccounts: loadAccounts,
-      updateBatch: updateBatch,
-      loadBooks: loadBooks,
-      transferToBook: transferToBook,
-      expandTransferCombos: expandTransferCombos,
-      initialInfo: info ?? _info,
+  CurrencyInfo? currency,
+}) {
+  final app = MaterialApp(
+    key: key,
+    locale: locale,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+    theme: buildLightTheme(),
+    builder: (BuildContext context, Widget? child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+      child: child!,
     ),
-  ),
-);
+    onGenerateRoute: (settings) => MaterialPageRoute<void>(
+      settings: RouteSettings(name: '/list', arguments: arguments),
+      builder: (context) => ListPage(
+        loadMonth: loadMonth,
+        loadTags: loadTags ?? ((bookId) async => const <TagDto>[]),
+        deleteDetails: deleteDetails,
+        addTags: addTags,
+        setRemark: setRemark,
+        loadGroups: loadGroups,
+        loadCategories: loadCategories,
+        loadAccounts: loadAccounts,
+        updateBatch: updateBatch,
+        loadBooks: loadBooks,
+        transferToBook: transferToBook,
+        expandTransferCombos: expandTransferCombos,
+        initialInfo: info ?? _info,
+      ),
+    ),
+  );
+  if (currency == null) return app;
+  return CurrencyScope(
+    currency: currency,
+    legacyAuditReadOnly: false,
+    child: app,
+  );
+}
 
 MonthDetailLoader _monthLoader(List<DetailDto> rows) =>
     ({
@@ -1942,5 +1952,65 @@ void main() {
     expect(find.text('-123.45 ¥ CNY'), findsWidgets);
     expect(find.textContaining(r'$'), findsNothing);
     expect(find.textContaining('USD'), findsNothing);
+  });
+
+  testWidgets('批量拆分：≥1000 CNY 预填无千分位且可直接提交', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const cny = CurrencyInfo(id: 0, code: 'CNY', symbol: '¥', decimals: 2);
+    await tester.pumpWidget(
+      _listHost(
+        currency: cny,
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(id: 1, amountCents: 200000, categoryName: 'Food'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Food'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('batchMore')));
+    await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'split');
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    final fields = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .map((TextField f) => f.controller?.text)
+        .toList();
+    expect(fields, <String?>['1000.00', '1000.00']);
+    await tester.tap(find.widgetWithText(TextButton, 'Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('批量拆分 JPY 0 位：按主单位整数拆分且可直接提交', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const jpy = CurrencyInfo(id: 3, code: 'JPY', symbol: 'JP¥', decimals: 0);
+    await tester.pumpWidget(
+      _listHost(
+        currency: jpy,
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(id: 1, amountCents: 300, categoryName: 'Food'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Food'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('batchMore')));
+    await tester.pumpAndSettle();
+    await _tapBatchAction(tester, 'split');
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    final fields = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .map((TextField f) => f.controller?.text)
+        .toList();
+    expect(fields, <String?>['2', '1']);
+    await tester.tap(find.widgetWithText(TextButton, 'Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
   });
 }

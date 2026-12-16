@@ -110,6 +110,13 @@ String moneyTextOf(
   );
 }
 
+/// 可编辑金额输入框的纯数值预填文本：无千分位、无单位。
+///
+/// 2 位币种输出 `1234.56`；0 位币种按 half-up 输出整数主单位（`12350` → `124`）。
+/// 与 [moneyTextOf] 的展示格式分离，避免千分位逗号进入可编辑输入框或 parse 回填失败。
+String moneyInputTextOf(int cents, {CurrencyInfo? currency}) =>
+    formatCents(cents, decimals: currency?.decimals ?? 2);
+
 /// 金额展示组件：`MoneyText(cents, kind: MoneyKind.expense, size: MoneySize.body, signed: true)`。
 ///
 /// - [cents]：金额（分，int；负值显示负号）；

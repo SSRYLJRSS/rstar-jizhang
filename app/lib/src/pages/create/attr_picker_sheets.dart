@@ -158,11 +158,7 @@ abstract final class MemberSplitSheet {
       String text = '';
       for (final x in initial) {
         if (x.memberId == m.id && x.amountCents > 0) {
-          text = moneyTextOf(
-            x.amountCents,
-            currency: currency,
-            showUnit: false,
-          );
+          text = moneyInputTextOf(x.amountCents, currency: currency);
           break;
         }
       }
@@ -175,10 +171,9 @@ abstract final class MemberSplitSheet {
         orElse: () => members.first,
       );
       selected.add(def.id);
-      controllers[def.id]!.text = moneyTextOf(
+      controllers[def.id]!.text = moneyInputTextOf(
         totalCents,
         currency: currency,
-        showUnit: false,
       );
     }
     String? error;
@@ -294,16 +289,18 @@ abstract final class MemberSplitSheet {
                     TextButton(
                       onPressed: () => setSheetState(() {
                         if (members.isEmpty) return;
-                        final base = totalCents ~/ members.length;
-                        final rest = totalCents % members.length;
+                        final shares = splitEvenlyCents(
+                          totalCents,
+                          members.length,
+                          decimals: decimals,
+                        );
                         selected
                           ..clear()
                           ..addAll(members.map((m) => m.id));
                         for (var i = 0; i < members.length; i++) {
-                          controllers[members[i].id]!.text = moneyTextOf(
-                            base + (i == 0 ? rest : 0),
+                          controllers[members[i].id]!.text = moneyInputTextOf(
+                            shares[i],
                             currency: currency,
-                            showUnit: false,
                           );
                         }
                         error = null;
