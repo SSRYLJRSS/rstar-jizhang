@@ -13,7 +13,45 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'rust/api.dart' show AppInfo, BookDto;
+import 'rust/api.dart' show AppInfo, BookDto, CurrencyDto;
+
+/// 最近使用币种在 configs 中的键（随备份）。
+const String kFxRecentCurrencyIdsKey = 'fx_recent_currency_ids';
+
+/// 最近使用币种上限（轮盘「最近」分组）。
+const int kFxRecentCurrencyLimit = 8;
+
+/// 解析 `fx_recent_currency_ids`（逗号分隔的币种 id；非法项忽略、保序去重）。
+List<int> parseRecentCurrencyIds(String raw) {
+  final out = <int>[];
+  for (final part in raw.split(',')) {
+    final id = int.tryParse(part.trim());
+    if (id == null || id < 0 || out.contains(id)) continue;
+    out.add(id);
+    if (out.length >= kFxRecentCurrencyLimit) break;
+  }
+  return out;
+}
+
+/// 编码最近使用币种 id 列表（逗号分隔）。
+String encodeRecentCurrencyIds(List<int> ids) => ids.join(',');
+
+/// 把 [id] 置为最近使用首位（去重并截断到上限）。
+List<int> bumpRecentCurrencyId(List<int> ids, int id) => <int>[
+  id,
+  ...ids.where((e) => e != id),
+].take(kFxRecentCurrencyLimit).toList(growable: false);
+
+/// 币种是否可被新选择/新写入：启用、0/2 位、小数位非未知。
+///
+/// 3 位小数、`decimals_unknown=1`、管理页停用的币种一律不出现在选择器中；
+/// 列表本身仍由 bridge 返回全部币种供管理页使用。
+bool isSelectableCurrency(CurrencyDto c) =>
+    c.enabled && !c.decimalsUnknown && (c.decimals == 0 || c.decimals == 2);
+
+/// 过滤出可选择币种（保持输入顺序）。
+List<CurrencyDto> selectableCurrencies(List<CurrencyDto> list) =>
+    list.where(isSelectableCurrency).toList(growable: false);
 
 /// 展示层币种信息。
 @immutable

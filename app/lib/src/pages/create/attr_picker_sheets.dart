@@ -393,42 +393,6 @@ abstract final class ShopPickerSheet {
   }
 }
 
-/// 币种选择器：单选（金额换算仍由 bridge 完成）。
-abstract final class CurrencyPickerSheet {
-  /// 打开币种选择器，返回选中币种（取消返回 null）。
-  static Future<CurrencyDto?> show({
-    required BuildContext context,
-    required List<CurrencyDto> currencies,
-    required int selectedId,
-  }) {
-    final s = stringsOf(context);
-    final scheme = Theme.of(context).colorScheme;
-    return PickerSheet.show<CurrencyDto>(
-      context: context,
-      title: s.currencyLabel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          for (final c in currencies)
-            GroupedListTile(
-              icon: Icons.currency_exchange,
-              title: c.code,
-              subtitle: c.isBase ? s.baseCurrencyHint : c.name,
-              trailing: c.id == selectedId
-                  ? Icon(
-                      Icons.check,
-                      size: Tokens.iconMd,
-                      color: scheme.primary,
-                    )
-                  : null,
-              onTap: () => Navigator.of(context).pop(c),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 账本选择器：单选（顶栏账本名 ▾ 入口）。
 abstract final class BookPickerSheet {
   /// 打开账本选择器，返回选中账本（取消返回 null）。

@@ -248,9 +248,50 @@ TemplateDto _template({int amountCents = 900}) => TemplateDto(
 // 可注入数据源
 // ---------------------------------------------------------------------------
 class _FakeCreateDataSource implements CreateDataSource {
-  _FakeCreateDataSource({this.editDetail});
+  _FakeCreateDataSource({
+    this.editDetail,
+    AppInfo? appInfo,
+    List<CurrencyDto>? currencies,
+    List<BookDto>? books,
+  }) : appInfo = appInfo ?? _appInfo,
+       currencies = currencies ?? _currencies,
+       books = books ?? _books;
 
   final DetailDto? editDetail;
+  final AppInfo appInfo;
+  final List<CurrencyDto> currencies;
+  final List<BookDto> books;
+
+  final Map<String, String> configs = <String, String>{};
+  int convertCount = 0;
+  final List<
+    ({
+      int bookId,
+      int selectedCurrencyId,
+      int inputCents,
+      String localDate,
+      int existingCurrencyId,
+    })
+  >
+  convertCalls =
+      <
+        ({
+          int bookId,
+          int selectedCurrencyId,
+          int inputCents,
+          String localDate,
+          int existingCurrencyId,
+        })
+      >[];
+
+  CurrencyConversionDto Function({
+    required int bookId,
+    required int selectedCurrencyId,
+    required int inputCents,
+    required String localDate,
+    required int existingCurrencyId,
+  })?
+  onConvert;
 
   /// 编辑态成员分摊（bridge `listDetailMembers`）；默认无历史分摊。
   List<MemberShareDto> detailShares = const <MemberShareDto>[];
@@ -271,19 +312,19 @@ class _FakeCreateDataSource implements CreateDataSource {
   Map<int, List<CategoryDto>>? catsByGroupOverride;
 
   @override
-  Future<AppInfo> openDatabase() async => _appInfo;
+  Future<AppInfo> openDatabase() async => appInfo;
 
   @override
-  Future<AppInfo> switchToBook(int bookId) async => _appInfo;
+  Future<AppInfo> switchToBook(int bookId) async => appInfo;
 
   @override
   Future<DetailDto> loadDetail(int id) async => editDetail!;
 
   @override
-  Future<List<BookDto>> loadBooks() async => _books;
+  Future<List<BookDto>> loadBooks() async => books;
 
   @override
-  Future<List<CurrencyDto>> loadCurrencies() async => _currencies;
+  Future<List<CurrencyDto>> loadCurrencies() async => currencies;
 
   @override
   Future<List<MemberDto>> loadMembers(int bookId) async => _members;
@@ -377,17 +418,41 @@ class _FakeCreateDataSource implements CreateDataSource {
       const <CategoryStyleDto>[];
 
   @override
-  Future<CurrencyAmountDto> convertAmount({
-    required int baseCurrencyId,
+  Future<CurrencyConversionDto> convertAmount({
+    required int bookId,
     required int selectedCurrencyId,
     required int inputCents,
-    required int rateX1000,
-  }) async => CurrencyAmountDto(
-    amountCents: inputCents,
-    currencyAmountCents: 0,
-    currencyId: baseCurrencyId,
-    currencyRateX1000: rateX1000,
-  );
+    required String localDate,
+    required int existingCurrencyId,
+  }) async {
+    convertCount += 1;
+    convertCalls.add((
+      bookId: bookId,
+      selectedCurrencyId: selectedCurrencyId,
+      inputCents: inputCents,
+      localDate: localDate,
+      existingCurrencyId: existingCurrencyId,
+    ));
+    final handler = onConvert;
+    if (handler == null) {
+      throw StateError('unexpected convertAmount call');
+    }
+    return handler(
+      bookId: bookId,
+      selectedCurrencyId: selectedCurrencyId,
+      inputCents: inputCents,
+      localDate: localDate,
+      existingCurrencyId: existingCurrencyId,
+    );
+  }
+
+  @override
+  Future<String> loadConfig(String key) async => configs[key] ?? '';
+
+  @override
+  Future<void> saveConfig(String key, String value) async {
+    configs[key] = value;
+  }
 
   @override
   Future<int> saveDetail(DetailSaveInput input) async {

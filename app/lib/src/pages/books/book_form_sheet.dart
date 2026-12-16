@@ -23,6 +23,7 @@ import '../../design/tokens.dart';
 import '../../format.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
+import '../../widgets/currency_wheel_picker.dart';
 
 /// 账本封面配色（令牌调色板下标）的存放键：`id:colorIndex,id:colorIndex`。
 ///
@@ -120,6 +121,14 @@ class _BookFormSheetState extends State<BookFormSheet> {
   /// 封面图标（emoji/短文本；空 = 默认）。
   late String _icon = widget.edit?.icon ?? '';
 
+  /// 新建账本选择的币种 id（0 = CNY；编辑态不适用）。
+  int _currencyId = 0;
+
+  /// 最近使用币种 id（轮盘分组）。
+  List<int> _recentCurrencyIds = <int>[];
+
+  final GlobalKey _currencyTileKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -130,6 +139,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
       _icon = e.icon;
     }
     _name.addListener(_onNameChanged);
+    _loadRecents();
   }
 
   @override
@@ -141,8 +151,64 @@ class _BookFormSheetState extends State<BookFormSheet> {
 
   void _onNameChanged() => setState(() {});
 
-  /// 新建账本的币种：多币种语义未落地前固定人民币（0）；编辑态不使用该值。
-  int get _currencyId => 0;
+  Future<void> _loadRecents() async {
+    try {
+      final raw = await getConfig(key: kFxRecentCurrencyIdsKey);
+      if (!mounted) return;
+      setState(() => _recentCurrencyIds = parseRecentCurrencyIds(raw));
+    } catch (_) {
+      // 最近币种读取失败时保持空列表
+    }
+  }
+
+  Future<void> _rememberRecent(int id) async {
+    final next = bumpRecentCurrencyId(_recentCurrencyIds, id);
+    if (mounted) setState(() => _recentCurrencyIds = next);
+    try {
+      await setConfig(
+        key: kFxRecentCurrencyIdsKey,
+        value: encodeRecentCurrencyIds(next),
+      );
+    } catch (_) {
+      // 偏好持久化失败不阻断选择
+    }
+  }
+
+  /// 新建账本币种选择：轮盘只列可新选择币种，确定才提交。
+  Future<void> _pickCurrency() async {
+    final picked = await CurrencyWheelPicker.show(
+      context: context,
+      currencies: widget.currencies,
+      selectedId: _currencyId,
+      recentIds: _recentCurrencyIds,
+      anchorKey: _currencyTileKey,
+    );
+    if (picked == null || !mounted) return;
+    await _rememberRecent(picked);
+    if (!mounted) return;
+    setState(() => _currencyId = picked);
+  }
+
+  CurrencyDto? _currencyById(int id) {
+    for (final c in widget.currencies) {
+      if (c.id.toInt() == id) return c;
+    }
+    return null;
+  }
+
+  CurrencyDto? _selectedNewCurrency() {
+    final picked = _currencyById(_currencyId);
+    if (picked != null) return picked;
+    for (final c in widget.currencies) {
+      if (c.id == 0 || c.isBase || c.code.trim().toUpperCase() == 'CNY') {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  String _currencyUnit(CurrencyDto c) =>
+      c.symbol.isEmpty ? c.code : '${c.symbol} ${c.code}';
 
   void _toast(String message) {
     if (!mounted) return;
@@ -270,13 +336,18 @@ class _BookFormSheetState extends State<BookFormSheet> {
                 ),
               )
             else
-              // 多币种语义未落地前，新建账本固定人民币。
               AppCard(
+                key: _currencyTileKey,
                 padding: EdgeInsets.zero,
                 child: GroupedListTile(
+                  key: const ValueKey<String>('bookForm.currency'),
                   icon: Icons.payments_outlined,
-                  title: _currencyCodeOf(0),
-                  subtitle: s.currencyRmbOnly,
+                  title: _selectedNewCurrency() == null
+                      ? 'CNY'
+                      : _currencyUnit(_selectedNewCurrency()!),
+                  subtitle: _selectedNewCurrency()?.name ?? s.fxWheelTitle,
+                  showChevron: true,
+                  onTap: _pickCurrency,
                 ),
               ),
             // 旧非人民币待审计账本：明确警告只读并按 CNY 显示（写入路径由 bridge 统一拒绝）。

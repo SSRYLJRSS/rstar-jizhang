@@ -3223,6 +3223,39 @@ abstract class RstarStrings {
   /// 目录同步结果文案。
   String fxCatalogMerged(int inserted, int updated, int skipped);
 
+  /// 币种轮盘标题。
+  String get fxWheelTitle;
+
+  /// 轮盘分组：常用。
+  String get fxWheelGroupCommon;
+
+  /// 轮盘分组：最近。
+  String get fxWheelGroupRecent;
+
+  /// 轮盘分组：全部。
+  String get fxWheelGroupAll;
+
+  /// 轮盘全部组搜索提示。
+  String get fxWheelSearchHint;
+
+  /// 轮盘最近分组空态。
+  String get fxWheelRecentEmpty;
+
+  /// 轮盘无可用币种空态。
+  String get fxWheelEmpty;
+
+  /// 轮盘确认按钮。
+  String get fxWheelConfirm;
+
+  /// 换算预览汇率日期前缀。
+  String get fxRateLabel;
+
+  /// 换算预览估算标记。
+  String get fxRateEstimated;
+
+  /// 换算错误条上的手动汇率入口。
+  String get fxManualRateAction;
+
   /// 来源标识 → 展示名（空串返回空串；未知来源回退通用标签）。
   String fxSourceLabel(String source) => switch (source.trim().toLowerCase()) {
     '' => '',
@@ -6161,6 +6194,28 @@ class RstarStringsZh extends RstarStrings {
   @override
   String fxCatalogMerged(int inserted, int updated, int skipped) =>
       '目录已同步：新增 $inserted，补全 $updated，跳过 $skipped';
+  @override
+  String get fxWheelTitle => '选择币种';
+  @override
+  String get fxWheelGroupCommon => '常用';
+  @override
+  String get fxWheelGroupRecent => '最近';
+  @override
+  String get fxWheelGroupAll => '全部';
+  @override
+  String get fxWheelSearchHint => '搜索币种代码或名称';
+  @override
+  String get fxWheelRecentEmpty => '暂无最近使用的币种';
+  @override
+  String get fxWheelEmpty => '没有可用币种';
+  @override
+  String get fxWheelConfirm => '确定';
+  @override
+  String get fxRateLabel => '汇率';
+  @override
+  String get fxRateEstimated => '估算';
+  @override
+  String get fxManualRateAction => '手动设置汇率';
 }
 
 /// 英文文案。
@@ -9286,4 +9341,26 @@ class RstarStringsEn extends RstarStrings {
   @override
   String fxCatalogMerged(int inserted, int updated, int skipped) =>
       'Catalog synced: $inserted added, $updated updated, $skipped skipped';
+  @override
+  String get fxWheelTitle => 'Select currency';
+  @override
+  String get fxWheelGroupCommon => 'Common';
+  @override
+  String get fxWheelGroupRecent => 'Recent';
+  @override
+  String get fxWheelGroupAll => 'All';
+  @override
+  String get fxWheelSearchHint => 'Search currency code or name';
+  @override
+  String get fxWheelRecentEmpty => 'No recent currencies';
+  @override
+  String get fxWheelEmpty => 'No currencies available';
+  @override
+  String get fxWheelConfirm => 'Confirm';
+  @override
+  String get fxRateLabel => 'Rate';
+  @override
+  String get fxRateEstimated => 'Estimated';
+  @override
+  String get fxManualRateAction => 'Set manual rate';
 }
