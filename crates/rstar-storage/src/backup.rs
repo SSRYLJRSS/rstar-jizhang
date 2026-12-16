@@ -29,7 +29,7 @@ pub const LEGACY_SAFETY_PREFIX: &str = "xxjz-before-restore-";
 const HOUR_MS: i64 = 3_600_000;
 const MIN_MS: i64 = 60_000;
 
-/// 恢复候选必须具备的核心表（缺一不可；RP-12）。
+/// 恢复候选必须具备的核心表（缺一不可；RP-12；v10 及更早）。
 const REQUIRED_TABLES: &[&str] = &[
     "books",
     "currencies",
@@ -37,6 +37,17 @@ const REQUIRED_TABLES: &[&str] = &[
     "accounts",
     "details",
     "configs",
+];
+
+/// v11+ 恢复候选必备表：旧核心表 + 多币种汇率缓存表（ADR-0077）。
+const REQUIRED_TABLES_V11: &[&str] = &[
+    "books",
+    "currencies",
+    "categories",
+    "accounts",
+    "details",
+    "configs",
+    "exchange_rates",
 ];
 
 /// 恢复时同类临时文件名的唯一序号（避免并发恢复撞名）。
@@ -310,7 +321,12 @@ pub fn validate_open_connection(conn: &Connection) -> Result<(), StorageError> {
             "备份 schema 版本不支持：{version}（当前 {SCHEMA_VERSION}）"
         )));
     }
-    for table in REQUIRED_TABLES {
+    let required = if version >= 11 {
+        REQUIRED_TABLES_V11
+    } else {
+        REQUIRED_TABLES
+    };
+    for table in required {
         let exists: i64 = conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
             [table],
@@ -1599,6 +1615,353 @@ mod tests {
             repo.get("alipan_drive_id").unwrap().as_deref(),
             Some("LOCAL_FAIL_DRIVE")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ===== C9：备份 v11 兼容（版本感知必需表 + v10 备份迁移恢复） =====
+
+    /// 写一个 v10 存档库（CNY 干净书/CNY 含外币书/旧非 RMB 书）。
+    fn write_v10_fixture(dir: &Path, tag: &str) -> PathBuf {
+        let path = dir.join(format!("rstar-v10-{tag}.db"));
+        let conn = Connection::open(&path).unwrap();
+        crate::apply_pragmas(&conn, false).unwrap();
+        crate::migrate::migrate_to(&conn, 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort, deleted)
+             VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0, 0),
+                    (1, 'USD', '美元', 7250, 1, 0, 0, 1, 0);
+             INSERT INTO books(id, name, currency_id) VALUES
+                    (1, 'cny-clean', 0), (2, 'cny-foreign', 0), (3, 'legacy-usd', 1);
+             INSERT INTO accounts(id, book_id, type, name, currency_id) VALUES
+                    (10, 1, 0, 'a1', 0), (20, 2, 0, 'a2', 0), (30, 3, 0, 'a3', 1);
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, currency_id,
+                                 currency_amount_cents, currency_rate_x1000, account_id, deleted)
+             VALUES (100, 1, 0, 1000, 12345, 0, NULL, 1000, 10, 0),
+                    (200, 2, 0, 2000, 5000, 1, 1000, 7250, 20, 0),
+                    (201, 2, 0, 3000, 777, 1, 100, 0, 20, 0),
+                    (300, 3, 0, 4000, 5000, 1, 1000, 7250, 30, 0);",
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        path
+    }
+
+    type LegacyDetailRow = (i64, i64, i32, i64, i64, i64, Option<i64>, i64, i64, i64);
+
+    fn legacy_detail_rows(conn: &Connection) -> Vec<LegacyDetailRow> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, book_id, detail_type, time_ms, amount_cents, currency_id,
+                        currency_amount_cents, currency_rate_x1000, account_id, deleted
+                 FROM details ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+            ))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    }
+
+    fn restore_into_new_db(dir: &Path, cand: &Path) -> Connection {
+        let db = dir.join("ledger.db");
+        let mut slot = Some(crate::open(&db).unwrap());
+        restore_snapshot_with_safety(
+            &mut slot,
+            &db,
+            std::slice::from_ref(&dir.to_path_buf()),
+            cand,
+            &dir.join("safety"),
+            1_764_000_010_000,
+            crate::open,
+        )
+        .unwrap();
+        slot.unwrap()
+    }
+
+    #[test]
+    fn v10_backup_restore_backfills_snapshot_and_audit() {
+        let dir = temp_dir("v10_restore");
+        let cand = write_v10_fixture(&dir, "restore");
+        let before = legacy_detail_rows(&Connection::open(&cand).unwrap());
+
+        let conn = restore_into_new_db(&dir, &cand);
+        assert_eq!(crate::migrate::current_version(&conn).unwrap(), 11);
+        // 迁移后旧金额/币种/汇率/软删列逐列不变
+        assert_eq!(legacy_detail_rows(&conn), before);
+
+        let snap = |id: i64| -> (i64, String, String, i64) {
+            conn.query_row(
+                "SELECT currency_rate_e8, currency_rate_date, currency_rate_source,
+                        currency_rate_est
+                 FROM details WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            snap(100),
+            (100_000_000, String::new(), "identity".to_string(), 0)
+        );
+        assert_eq!(
+            snap(200),
+            (725_000_000, String::new(), "legacy_x1000".to_string(), 1)
+        );
+        assert_eq!(
+            snap(201),
+            (0, String::new(), "legacy_invalid".to_string(), 1)
+        );
+        let exchange_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='exchange_rates'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exchange_exists, 1);
+
+        let book = |id: i64| -> (i64, i64) {
+            conn.query_row(
+                "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(book(1), (0, 0), "CNY 无外币明细 → audit=0");
+        assert_eq!(book(2), (0, 1), "CNY 含外币明细 → audit=1");
+        assert_eq!(book(3), (1, 1), "旧非 RMB 账本 → audit=1 只读");
+        // CNY 账本即使 audit=1 仍不在只读门内，可以继续写入。
+        let (currency_id, audit) = book(2);
+        assert!(!(currency_id != 0 && audit == 1));
+        let new_id = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: 2,
+                detail_type: 0,
+                time_ms: 5000,
+                amount_cents: 100,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(20),
+                last_update_ms: 5000,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(new_id > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v10_backup_cny_without_foreign_detail_audit_zero() {
+        let dir = temp_dir("v10_clean");
+        let cand = write_v10_fixture(&dir, "clean");
+        let conn = restore_into_new_db(&dir, &cand);
+        let audit: i64 = conn
+            .query_row("SELECT currency_audit FROM books WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(audit, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v10_backup_legacy_non_rmb_book_marks_audit_one() {
+        let dir = temp_dir("v10_legacy");
+        let cand = write_v10_fixture(&dir, "legacy");
+        let conn = restore_into_new_db(&dir, &cand);
+        let (currency_id, audit): (i64, i64) = conn
+            .query_row(
+                "SELECT currency_id, currency_audit FROM books WHERE id = 3",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((currency_id, audit), (1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v11_backup_missing_exchange_rates_rejected() {
+        let dir = temp_dir("v11_missing_rates");
+        let path = dir.join("rstar-v11-missing.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            crate::migrate::migrate(&conn).unwrap();
+            crate::seed::seed_default_data(&conn).unwrap();
+            conn.execute("DROP TABLE exchange_rates", []).unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        let err = validate_snapshot(&path).unwrap_err().to_string();
+        assert!(err.contains("exchange_rates"), "{err}");
+        assert!(err.contains("必需表"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v11_backup_preserves_full_content() {
+        let dir = temp_dir("v11_full");
+        let cand = dir.join("rstar-v11-full.db");
+        let usd_id;
+        {
+            let conn = Connection::open(&cand).unwrap();
+            crate::migrate::migrate(&conn).unwrap();
+            crate::seed::seed_default_data(&conn).unwrap();
+            usd_id = crate::repo::CurrencyRepo::new(&conn)
+                .insert(&crate::repo::Currency {
+                    code: "USD".into(),
+                    name: "美元".into(),
+                    rate_x1000: 7123,
+                    enabled: true,
+                    auto: true,
+                    sort: 1,
+                    symbol: "US$".into(),
+                    decimals: 2,
+                    decimals_unknown: false,
+                    rate_e8: 712_340_000,
+                    rate_source: "manual".into(),
+                    rate_date: "2026-12-15".into(),
+                    rate_updated_ms: 111,
+                    ..Default::default()
+                })
+                .unwrap();
+            crate::repo::BookRepo::new(&conn)
+                .insert(&crate::repo::Book {
+                    name: "USDBook".into(),
+                    currency_id: usd_id,
+                    month_start: 1,
+                    theme: 1,
+                    ..Default::default()
+                })
+                .unwrap();
+            let book2: i64 = conn
+                .query_row("SELECT MAX(id) FROM books", [], |r| r.get(0))
+                .unwrap();
+            let acc2 = crate::repo::AccountRepo::new(&conn)
+                .insert(&crate::repo::Account {
+                    book_id: book2,
+                    name: "Cash2".into(),
+                    currency_id: usd_id,
+                    ..Default::default()
+                })
+                .unwrap();
+            let detail_repo = DetailRepo::new(&conn);
+            let detail_id = detail_repo
+                .insert(&Detail {
+                    book_id: book2,
+                    detail_type: 0,
+                    time_ms: 1_700_000_000_000,
+                    amount_cents: 71_234,
+                    currency_id: usd_id,
+                    currency_amount_cents: Some(10_000),
+                    currency_rate_x1000: 7123,
+                    account_id: Some(acc2),
+                    last_update_ms: 1_700_000_000_000,
+                    ..Default::default()
+                })
+                .unwrap();
+            detail_repo
+                .set_currency_snapshot(detail_id, 712_340_000, "2026-12-15", "csv_v2", true)
+                .unwrap();
+            conn.execute(
+                "UPDATE books SET currency_audit = 2, currency_audit_ms = 55 WHERE id = ?1",
+                [book2],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO exchange_rates(rate_date, base_code, quote_code, rate_e8, source,
+                                            fetched_ms)
+                 VALUES ('2026-12-15', 'CNY', 'USD', 71234, 'frankfurter', 999)",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        let conn = restore_into_new_db(&dir, &cand);
+        let usd: (String, String, i64, i64, String, String, i64, i64) = conn
+            .query_row(
+                "SELECT symbol, name, decimals, rate_e8, rate_source, rate_date, rate_x1000,
+                        rate_updated_ms
+                 FROM currencies WHERE id = ?1",
+                [usd_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            usd,
+            (
+                "US$".to_string(),
+                "美元".to_string(),
+                2,
+                712_340_000,
+                "manual".to_string(),
+                "2026-12-15".to_string(),
+                7123,
+                111
+            )
+        );
+        let rate: (i64, String, i64) = conn
+            .query_row(
+                "SELECT rate_e8, source, fetched_ms FROM exchange_rates
+                 WHERE base_code = 'CNY' AND quote_code = 'USD' AND rate_date = '2026-12-15'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(rate, (71234, "frankfurter".to_string(), 999));
+        let snap: (i64, String, String, i64) = conn
+            .query_row(
+                "SELECT currency_rate_e8, currency_rate_date, currency_rate_source,
+                        currency_rate_est
+                 FROM details ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            snap,
+            (
+                712_340_000,
+                "2026-12-15".to_string(),
+                "csv_v2".to_string(),
+                1
+            )
+        );
+        let audit: (i64, i64) = conn
+            .query_row(
+                "SELECT currency_audit, currency_audit_ms FROM books ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(audit, (2, 55));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

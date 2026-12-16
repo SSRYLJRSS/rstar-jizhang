@@ -1850,6 +1850,9 @@ abstract class RstarStrings {
   /// 单行失败：第 N 行：原因。
   String importIssueLine(int line, String reason);
 
+  /// 将 CSV 行错误稳定键映射为本地化文案；非稳定键原因原样返回。
+  String csvRowIssueText(String reason);
+
   /// 映射字段名。
   String get csvColType;
   String get csvColDate;
@@ -5203,6 +5206,38 @@ class RstarStringsZh extends RstarStrings {
   @override
   String importIssueLine(int line, String reason) => '第 $line 行：$reason';
   @override
+  String csvRowIssueText(String reason) {
+    switch (reason) {
+      case 'csv_currency_unknown':
+        return '未知币种';
+      case 'csv_currency_disabled':
+        return '币种已停用';
+      case 'csv_currency_decimals_unsupported':
+        return '不支持该币种的小数位（仅支持 0 或 2 位）';
+      case 'csv_v1_foreign_currency':
+        return 'v1 文件不支持外币行';
+      case 'csv_amount_overflow':
+        return '金额无法解析或超出范围';
+      case 'csv_v2_source_base_unknown':
+        return '无法确定来源账本主币（缺少基准行）';
+      case 'csv_v2_source_base_mismatch':
+        return '来源账本主币与当前账本不一致';
+      case 'csv_v2_base_row_invalid':
+        return '基准行金额或汇率列不一致';
+      case 'csv_v2_foreign_row_invalid':
+        return '外币行字段不完整或不一致';
+      case 'csv_v2_rate_invalid':
+        return '汇率列无效';
+      case 'csv_v2_rate_mismatch':
+        return '汇率与金额不一致';
+      case 'csv_v2_rate_underflow':
+        return '外币金额无法恢复有效汇率';
+      default:
+        return reason;
+    }
+  }
+
+  @override
   String get csvColType => '类型';
   @override
   String get csvColDate => '日期';
@@ -8270,6 +8305,38 @@ class RstarStringsEn extends RstarStrings {
   String importIssuesTitle(int count) => 'Skipped rows ($count)';
   @override
   String importIssueLine(int line, String reason) => 'Line $line: $reason';
+  @override
+  String csvRowIssueText(String reason) {
+    switch (reason) {
+      case 'csv_currency_unknown':
+        return 'Unknown currency';
+      case 'csv_currency_disabled':
+        return 'Currency is disabled';
+      case 'csv_currency_decimals_unsupported':
+        return 'Unsupported currency decimals (only 0 or 2 digits supported)';
+      case 'csv_v1_foreign_currency':
+        return 'Foreign-currency rows are not supported in v1 files';
+      case 'csv_amount_overflow':
+        return 'Amount cannot be parsed or is out of range';
+      case 'csv_v2_source_base_unknown':
+        return 'Cannot determine source book base currency (no base row)';
+      case 'csv_v2_source_base_mismatch':
+        return 'Source book base currency does not match this book';
+      case 'csv_v2_base_row_invalid':
+        return 'Base row amount or rate columns are inconsistent';
+      case 'csv_v2_foreign_row_invalid':
+        return 'Foreign-currency row fields are incomplete or inconsistent';
+      case 'csv_v2_rate_invalid':
+        return 'Invalid rate column';
+      case 'csv_v2_rate_mismatch':
+        return 'Rate does not match amounts';
+      case 'csv_v2_rate_underflow':
+        return 'Cannot recover a valid rate for the foreign amount';
+      default:
+        return reason;
+    }
+  }
+
   @override
   String get csvColType => 'Type';
   @override

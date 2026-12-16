@@ -22,9 +22,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+use rstar_core::currency::{
+    convert_with_rate, round_div_half_up, MAX_CONVERT_AMOUNT_CENTS, MAX_RATE_E8, MAX_RATE_X1000,
+};
 use rstar_core::detail_type;
 use rstar_core::source;
 
@@ -32,7 +35,7 @@ use crate::repo::account::AccountRepo;
 use crate::repo::book::BookRepo;
 use crate::repo::category::{CategoryMatch, CategoryRepo};
 use crate::repo::config::ConfigRepo;
-use crate::repo::currency::CurrencyRepo;
+use crate::repo::currency::{Currency, CurrencyRepo};
 use crate::repo::detail::{Detail, DetailRepo};
 use crate::seed;
 use crate::timeutil::{civil_from_days, days_from_civil, days_in_month, DAY_MS};
@@ -45,6 +48,49 @@ pub const HEADER: &str = "类型,日期,大类,小类,金额,账户,账户2,报�
 /// 保证外币往返不再二次换算。导入端按表头自动识别版本。
 pub const HEADER_V2: &str =
     "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家,基准金额,原币金额,汇率x1000";
+
+/// CSV 表头（v3）：第 13 列为 ISO 币种代码，汇率以 e8 与日期/来源记录，
+/// 便于保留更高精度的汇率快照并区分直记与外币行。
+pub const HEADER_V3: &str = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源";
+
+/// CSV 行错误稳定键：币种无法匹配非删币种。
+pub const REASON_CURRENCY_UNKNOWN: &str = "csv_currency_unknown";
+/// CSV 行错误稳定键：币种已停用。
+pub const REASON_CURRENCY_DISABLED: &str = "csv_currency_disabled";
+/// CSV 行错误稳定键：币种小数位不支持（3 位或未知）。
+pub const REASON_CURRENCY_DECIMALS_UNSUPPORTED: &str = "csv_currency_decimals_unsupported";
+/// CSV 行错误稳定键：v1 文件出现外币行。
+pub const REASON_V1_FOREIGN_CURRENCY: &str = "csv_v1_foreign_currency";
+/// CSV 行错误稳定键：金额无法解析或超出允许范围。
+pub const REASON_AMOUNT_OVERFLOW: &str = "csv_amount_overflow";
+/// CSV 行错误稳定键：v2 无法由基准行判定来源主币。
+pub const REASON_V2_SOURCE_BASE_UNKNOWN: &str = "csv_v2_source_base_unknown";
+/// CSV 行错误稳定键：v2 来源主币与目标账本不一致。
+pub const REASON_V2_SOURCE_BASE_MISMATCH: &str = "csv_v2_source_base_mismatch";
+/// CSV 行错误稳定键：v2 基准行字段不一致。
+pub const REASON_V2_BASE_ROW_INVALID: &str = "csv_v2_base_row_invalid";
+/// CSV 行错误稳定键：v2 外币行字段不一致。
+pub const REASON_V2_FOREIGN_ROW_INVALID: &str = "csv_v2_foreign_row_invalid";
+/// CSV 行错误稳定键：v2 汇率列非法。
+pub const REASON_V2_RATE_INVALID: &str = "csv_v2_rate_invalid";
+/// CSV 行错误稳定键：v2 汇率与基准/原币金额不一致。
+pub const REASON_V2_RATE_MISMATCH: &str = "csv_v2_rate_mismatch";
+/// CSV 行错误稳定键：v2 有原币金额但基准金额为 0，无法恢复有效汇率。
+pub const REASON_V2_RATE_UNDERFLOW: &str = "csv_v2_rate_underflow";
+/// v3 纯函数行错误键：行结构不完整。
+pub const REASON_V3_ROW_INVALID: &str = "csv_v3_row_invalid";
+/// v3 纯函数行错误键：直记行字段不一致。
+pub const REASON_V3_BASE_ROW_INVALID: &str = "csv_v3_base_row_invalid";
+/// v3 纯函数行错误键：外币行字段不一致。
+pub const REASON_V3_FOREIGN_ROW_INVALID: &str = "csv_v3_foreign_row_invalid";
+/// v3 纯函数行错误键：汇率 e8 非法或越界。
+pub const REASON_V3_RATE_INVALID: &str = "csv_v3_rate_invalid";
+/// v3 纯函数行错误键：基准金额与 half-up 换算结果不等。
+pub const REASON_V3_RATE_MISMATCH: &str = "csv_v3_rate_mismatch";
+/// v3 纯函数行错误键：汇率日期格式非法。
+pub const REASON_V3_RATE_DATE_INVALID: &str = "csv_v3_rate_date_invalid";
+/// v3 纯函数行错误键：汇率来源不在值域内。
+pub const REASON_V3_RATE_SOURCE_INVALID: &str = "csv_v3_rate_source_invalid";
 
 /// UTF-8 BOM（Excel 中文兼容，WP-10a 要求）。
 const BOM: char = '\u{FEFF}';
@@ -152,6 +198,37 @@ fn query_export_rows(conn: &Connection, book_id: i64) -> Result<Vec<ExportRow>, 
     query_export_rows_range(conn, book_id, None, None)
 }
 
+/// 导出时直记行（`currency_id=0`）应写入的币种名。
+///
+/// 按账本有效显示币种取名称：旧非 RMB 只读账本（`currency_id != 0 && audit == 1`）
+/// 按 CNY 名称导出（与显示口径一致），其余按书主币名称；币种行缺失时 CNY 退化为
+/// 固定名称，保证导出行仍可识别。
+fn export_display_currency_name(conn: &Connection, book_id: i64) -> Result<String, StorageError> {
+    let (currency_id, audit): (i64, i64) = conn.query_row(
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+        [book_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let display_id = if currency_id != seed::RMB_ID && audit == 1 {
+        seed::RMB_ID
+    } else {
+        currency_id
+    };
+    let name: Option<String> = conn
+        .query_row(
+            "SELECT name FROM currencies WHERE id = ?1",
+            [display_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let name = name.map(|n| n.trim().to_string()).unwrap_or_default();
+    if name.is_empty() && display_id == seed::RMB_ID {
+        Ok("人民币".to_string())
+    } else {
+        Ok(name)
+    }
+}
+
 /// 按可选时间区间导出行（`None` = 不限；WP-23b 设备端按本月/今年导出）。
 fn query_export_rows_range(
     conn: &Connection,
@@ -159,11 +236,16 @@ fn query_export_rows_range(
     start_ms: Option<i64>,
     end_ms: Option<i64>,
 ) -> Result<Vec<ExportRow>, StorageError> {
+    // 直记行（currency_id=0）不按 currencies.id=0 取名：非 RMB 账本应写书主币名，
+    // 旧非 RMB 只读账本才按 CNY 名导出（与有效显示币种唯一口径一致）。
+    let display_currency_name = export_display_currency_name(conn, book_id)?;
     let mut stmt = conn.prepare(
         "SELECT d.detail_type, d.time_ms, d.amount_cents, d.bx_state, d.is_reimburse,
                 d.remark, d.shop_name,
-                g.name, c.name, a.name, t.name, cur.name,
-                d.currency_amount_cents, d.currency_rate_x1000
+                g.name, c.name, a.name, t.name,
+                CASE WHEN d.currency_id = 0 THEN ?4 ELSE cur.name END,
+                d.currency_amount_cents,
+                CASE WHEN d.currency_id = 0 THEN 1000 ELSE d.currency_rate_x1000 END
          FROM details d
          LEFT JOIN type_groups g ON g.id = d.group_id
          LEFT JOIN categories c  ON c.id = d.category_id
@@ -175,24 +257,27 @@ fn query_export_rows_range(
            AND (?3 IS NULL OR d.time_ms < ?3)
          ORDER BY d.time_ms DESC, d.id DESC",
     )?;
-    let rows = stmt.query_map(rusqlite::params![book_id, start_ms, end_ms], |row| {
-        Ok(ExportRow {
-            detail_type: row.get(0)?,
-            time_ms: row.get(1)?,
-            amount_cents: row.get(2)?,
-            bx_state: row.get(3)?,
-            is_reimburse: row.get(4)?,
-            remark: row.get(5)?,
-            shop_name: row.get(6)?,
-            group_name: row.get(7)?,
-            category_name: row.get(8)?,
-            account_name: row.get(9)?,
-            target_name: row.get(10)?,
-            currency_name: row.get(11)?,
-            currency_amount_cents: row.get(12)?,
-            currency_rate_x1000: row.get(13)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        rusqlite::params![book_id, start_ms, end_ms, display_currency_name],
+        |row| {
+            Ok(ExportRow {
+                detail_type: row.get(0)?,
+                time_ms: row.get(1)?,
+                amount_cents: row.get(2)?,
+                bx_state: row.get(3)?,
+                is_reimburse: row.get(4)?,
+                remark: row.get(5)?,
+                shop_name: row.get(6)?,
+                group_name: row.get(7)?,
+                category_name: row.get(8)?,
+                account_name: row.get(9)?,
+                target_name: row.get(10)?,
+                currency_name: row.get(11)?,
+                currency_amount_cents: row.get(12)?,
+                currency_rate_x1000: row.get(13)?,
+            })
+        },
+    )?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
@@ -638,17 +723,23 @@ fn import_book_from_str_meta(
         total: data_records.len(),
         ..Default::default()
     };
-    // 名称 → id 映射一次性构建（账户/币种）；分类按行内类型列查询
+    // 名称 → id 映射一次性构建（账户）；分类按行内类型列查询
     let accounts: HashMap<String, i64> = AccountRepo::new(conn)
         .list_by_book(book_id)?
         .into_iter()
         .map(|a| (a.name, a.id))
         .collect();
-    let currencies: HashMap<String, (i64, i64)> = CurrencyRepo::new(conn)
-        .list_all()?
-        .into_iter()
-        .map(|c| (c.name, (c.id, c.rate_x1000)))
+    let book = BookRepo::new(conn).get(book_id)?;
+    let ctx = ImportCurrencyCtx::load(conn, book.currency_id)?;
+    let record_fields: Vec<(usize, Vec<String>)> = data_records
+        .iter()
+        .map(|(line_idx, record)| (*line_idx, split_csv_line(record)))
         .collect();
+    let source_base_id = if v2 {
+        ctx.detect_v2_source_base(&record_fields)
+    } else {
+        None
+    };
     let c_repo = CategoryRepo::new(conn);
     let mut touched_accounts: Vec<i64> = Vec::new();
     let tx = conn.unchecked_transaction()?;
@@ -669,8 +760,7 @@ fn import_book_from_str_meta(
     if let Some(key) = identity_key.as_deref() {
         ConfigRepo::new(&tx).set_i64(key, batch_id)?;
     }
-    for (record_idx, (line_idx, record)) in data_records.iter().enumerate() {
-        let fields = split_csv_line(record);
+    for (record_idx, (line_idx, fields)) in record_fields.iter().enumerate() {
         // 行级去重：同一订单号已在本账本（未删除）时跳过；撤销导入后允许再导。
         let row_key = row_keys
             .and_then(|k| k.get(record_idx))
@@ -698,32 +788,41 @@ fn import_book_from_str_meta(
                 continue;
             }
         }
-        let Some(parsed) = parse_row(
-            &fields,
+        let parsed = match parse_row(
+            fields,
             utc_offset_ms,
             &accounts,
-            &currencies,
+            &ctx,
             book_id,
             &c_repo,
             v2,
-        )?
-        else {
-            report.skipped += 1;
-            if report.issues.len() < 200 {
-                let source_line = line_map
-                    .and_then(|m| m.get(record_idx).copied())
-                    .unwrap_or(*line_idx);
-                report.issues.push(RowIssue {
-                    line: source_line + 1,
-                    reason: row_reasons
-                        .and_then(|r| r.get(record_idx))
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| "无法解析类型/日期/金额，或账户/分类/币种不一致".into()),
-                });
+            source_base_id,
+        )? {
+            RowOutcome::Import(p) => p,
+            RowOutcome::Skip(key) => {
+                report.skipped += 1;
+                if report.issues.len() < 200 {
+                    let source_line = line_map
+                        .and_then(|m| m.get(record_idx).copied())
+                        .unwrap_or(*line_idx);
+                    let reason = match key {
+                        Some(key) => key.to_string(),
+                        None => row_reasons
+                            .and_then(|r| r.get(record_idx))
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                "无法解析类型/日期/金额，或账户/分类/币种不一致".into()
+                            }),
+                    };
+                    report.issues.push(RowIssue {
+                        line: source_line + 1,
+                        reason,
+                    });
+                }
+                continue;
             }
-            continue;
         };
         let detail = Detail {
             book_id,
@@ -749,13 +848,12 @@ fn import_book_from_str_meta(
             ..Default::default()
         };
         let row_id = DetailRepo::new(&tx).insert(&detail)?;
-        let (snapshot_e8, snapshot_source, snapshot_est) = import_currency_snapshot(&parsed, v2);
         DetailRepo::new(&tx).set_currency_snapshot(
             row_id,
-            snapshot_e8,
+            parsed.currency_rate_e8,
             "",
-            snapshot_source,
-            snapshot_est,
+            parsed.currency_rate_source,
+            parsed.currency_rate_est,
         )?;
         for id in [Some(parsed.account_id), parsed.target_account_id]
             .into_iter()
@@ -999,12 +1097,21 @@ pub fn import_book_from_mapped_str_with(
                 .cloned()
                 .unwrap_or_default()
         };
+        // 纯本币文件常只映射一列金额：未映射基准/原币列时把金额同时作为
+        // 基准金额（v2 基准行要求第 5/15 列一致），外币文件仍需显式映射三列。
+        let amount_value = pick(&mapping.amount);
+        let base_value =
+            if mapping.base_amount.trim().is_empty() && mapping.original_amount.trim().is_empty() {
+                amount_value.clone()
+            } else {
+                pick(&mapping.base_amount)
+            };
         let row = [
             pick(&mapping.detail_type),
             pick(&mapping.date),
             pick(&mapping.group),
             pick(&mapping.category),
-            pick(&mapping.amount),
+            amount_value,
             pick(&mapping.account),
             pick(&mapping.target_account),
             pick(&mapping.reimburse),
@@ -1014,7 +1121,7 @@ pub fn import_book_from_mapped_str_with(
             String::new(),
             pick(&mapping.currency),
             pick(&mapping.shop),
-            pick(&mapping.base_amount),
+            base_value,
             pick(&mapping.original_amount),
             pick(&mapping.rate),
         ];
@@ -1224,12 +1331,13 @@ pub fn import_alipay_csv_from_str_with(
             })
         };
         let account_name = matched.unwrap_or(fallback).name.clone();
+        let cleaned_amount = alipay_amount(&raw_amount);
         let row = [
             raw_type,
             raw_date,
             String::new(),
             String::new(),
-            alipay_amount(&raw_amount),
+            cleaned_amount.clone(),
             account_name,
             String::new(),
             String::new(),
@@ -1239,7 +1347,7 @@ pub fn import_alipay_csv_from_str_with(
             String::new(),
             String::new(),
             shop_col.map(at).unwrap_or_default(),
-            String::new(),
+            cleaned_amount,
             String::new(),
             String::new(),
         ];
@@ -1480,6 +1588,12 @@ struct ParsedRow {
     currency_amount_cents: Option<i64>,
     /// 汇率 ×1000
     currency_rate_x1000: i64,
+    /// 原币 → 账本主币 e8 快照
+    currency_rate_e8: i64,
+    /// 快照来源
+    currency_rate_source: &'static str,
+    /// 快照估算标记
+    currency_rate_est: bool,
     /// 一级分类 id
     group_id: Option<i64>,
     /// 二级分类 id
@@ -1496,6 +1610,278 @@ struct ParsedRow {
     remark: String,
     /// 商家
     shop: String,
+}
+
+/// 单行解析结果：入库行或跳过（稳定错误键；None = 通用说明）。
+enum RowOutcome {
+    Import(ParsedRow),
+    Skip(Option<&'static str>),
+}
+
+/// 行内币种解析上下文（账本主币 + 全部未删币种）。
+struct ImportCurrencyCtx {
+    base: Currency,
+    currencies: Vec<Currency>,
+}
+
+impl ImportCurrencyCtx {
+    fn load(conn: &Connection, base_id: i64) -> Result<Self, StorageError> {
+        let currencies = CurrencyRepo::new(conn).list_all()?;
+        let base = match currencies.iter().find(|c| c.id == base_id) {
+            Some(c) => c.clone(),
+            None => match CurrencyRepo::new(conn).get(base_id) {
+                Ok(c) => c,
+                Err(StorageError::NotFound(..)) if base_id == seed::RMB_ID => Currency {
+                    id: seed::RMB_ID,
+                    code: "CNY".to_string(),
+                    name: "人民币".to_string(),
+                    enabled: true,
+                    decimals: 2,
+                    ..Default::default()
+                },
+                Err(e) => return Err(e),
+            },
+        };
+        Ok(Self { base, currencies })
+    }
+
+    fn resolve_currency<'a>(&'a self, raw: &str) -> Result<&'a Currency, &'static str> {
+        let trimmed = normalize_field(raw).trim();
+        let found = if trimmed.is_empty() {
+            Some(&self.base)
+        } else {
+            self.currencies
+                .iter()
+                .find(|c| c.code.eq_ignore_ascii_case(trimmed))
+                .or_else(|| self.currencies.iter().find(|c| c.name == trimmed))
+        };
+        let Some(c) = found else {
+            return Err(REASON_CURRENCY_UNKNOWN);
+        };
+        validate_row_currency(c)?;
+        Ok(c)
+    }
+
+    /// 第一遍：识别 v2 基准行（第 16 列原币金额为空）并求唯一来源主币。
+    ///
+    /// 无基准行、多币种或任一基准行币种不可解析 → None（最保守，跨主币拒绝）。
+    fn detect_v2_source_base(&self, records: &[(usize, Vec<String>)]) -> Option<i64> {
+        let mut found_any = false;
+        let mut common: Option<i64> = None;
+        for (_, fields) in records {
+            if fields.len() < 17 {
+                continue;
+            }
+            if !normalize_field(&fields[15]).trim().is_empty() {
+                continue;
+            }
+            found_any = true;
+            let Ok(currency) = self.resolve_currency(&fields[12]) else {
+                return None;
+            };
+            match common {
+                None => common = Some(currency.id),
+                Some(id) if id == currency.id => {}
+                Some(_) => return None,
+            }
+        }
+        if found_any {
+            common
+        } else {
+            None
+        }
+    }
+}
+
+/// 行内币种必须未删、启用、小数位 0/2 且已知。
+fn validate_row_currency(c: &Currency) -> Result<(), &'static str> {
+    if c.deleted {
+        return Err(REASON_CURRENCY_UNKNOWN);
+    }
+    if !c.enabled {
+        return Err(REASON_CURRENCY_DISABLED);
+    }
+    if c.decimals_unknown || (c.decimals != 0 && c.decimals != 2) {
+        return Err(REASON_CURRENCY_DECIMALS_UNSUPPORTED);
+    }
+    Ok(())
+}
+
+/// 金额单元格 → i64 分；空串/非法/负数/超出 `MAX_CONVERT_AMOUNT_CENTS` 均拒绝。
+fn parse_checked_cents(raw: &str) -> Result<i64, &'static str> {
+    let Some(cents) = parse_amount_cents(raw) else {
+        return Err(REASON_AMOUNT_OVERFLOW);
+    };
+    if cents > MAX_CONVERT_AMOUNT_CENTS {
+        return Err(REASON_AMOUNT_OVERFLOW);
+    }
+    Ok(cents)
+}
+
+/// 可选金额单元格：空（含模板占位 `/`）→ None，否则按 [`parse_checked_cents`] 校验。
+fn parse_optional_cents(raw: &str) -> Result<Option<i64>, &'static str> {
+    let trimmed = normalize_field(raw).trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        parse_checked_cents(trimmed).map(Some)
+    }
+}
+
+/// 单行币种/金额/快照部分（v1/v2 共用解析结果）。
+struct RowCurrencyPart {
+    amount_cents: i64,
+    currency_id: i64,
+    currency_amount_cents: Option<i64>,
+    currency_rate_x1000: i64,
+    currency_rate_e8: i64,
+    currency_rate_source: &'static str,
+    currency_rate_est: bool,
+}
+
+/// v1 行：仅接受账本主币；写 identity 快照，不再按当前汇率换算外币。
+fn parse_v1_currency(
+    fields: &[String],
+    ctx: &ImportCurrencyCtx,
+) -> Result<RowCurrencyPart, &'static str> {
+    let f = |i: usize| normalize_field(&fields[i]);
+    let currency = ctx.resolve_currency(f(12))?;
+    if currency.id != ctx.base.id {
+        return Err(REASON_V1_FOREIGN_CURRENCY);
+    }
+    let cents = parse_checked_cents(f(4))?;
+    Ok(RowCurrencyPart {
+        amount_cents: cents,
+        currency_id: seed::RMB_ID,
+        currency_amount_cents: None,
+        currency_rate_x1000: 1000,
+        currency_rate_e8: 100_000_000,
+        currency_rate_source: "identity",
+        currency_rate_est: false,
+    })
+}
+
+/// v2 行：按来源主币判定 + 基准金额权威 + 推导容差校验 + csv_v2 快照。
+fn parse_v2_currency(
+    fields: &[String],
+    ctx: &ImportCurrencyCtx,
+    source_base_id: Option<i64>,
+) -> Result<RowCurrencyPart, &'static str> {
+    let f = |i: usize| normalize_field(&fields[i]);
+    let orig_raw = f(15).trim();
+    if orig_raw.is_empty() {
+        // 基准行（直记）：币种解析必须成功且与账本主币一致。
+        let currency = ctx.resolve_currency(f(12))?;
+        if source_base_id != Some(ctx.base.id) || currency.id != ctx.base.id {
+            return Err(REASON_V2_SOURCE_BASE_MISMATCH);
+        }
+        let c5 = parse_optional_cents(f(4))?;
+        let base = parse_optional_cents(f(14))?;
+        let (Some(c5), Some(base)) = (c5, base) else {
+            return Err(REASON_V2_BASE_ROW_INVALID);
+        };
+        if c5 != base {
+            return Err(REASON_V2_BASE_ROW_INVALID);
+        }
+        let rate_raw = f(16).trim();
+        if !rate_raw.is_empty() && rate_raw != "1000" {
+            return Err(REASON_V2_BASE_ROW_INVALID);
+        }
+        return Ok(RowCurrencyPart {
+            amount_cents: base,
+            currency_id: seed::RMB_ID,
+            currency_amount_cents: None,
+            currency_rate_x1000: 1000,
+            currency_rate_e8: 100_000_000,
+            currency_rate_source: "identity",
+            currency_rate_est: false,
+        });
+    }
+
+    // 外币行：先判来源主币，再校验行内币种/金额/汇率。
+    match source_base_id {
+        None => return Err(REASON_V2_SOURCE_BASE_UNKNOWN),
+        Some(s) if s != ctx.base.id => return Err(REASON_V2_SOURCE_BASE_MISMATCH),
+        Some(_) => {}
+    }
+    let currency = ctx.resolve_currency(f(12))?;
+    if currency.id == ctx.base.id {
+        return Err(REASON_V2_FOREIGN_ROW_INVALID);
+    }
+    let orig = parse_checked_cents(orig_raw)?;
+    let Some(base) = parse_optional_cents(f(14))? else {
+        return Err(REASON_V2_FOREIGN_ROW_INVALID);
+    };
+    if let Some(v) = parse_optional_cents(f(4))? {
+        if v != orig {
+            return Err(REASON_V2_FOREIGN_ROW_INVALID);
+        }
+    }
+    let rate_raw = f(16).trim();
+    if rate_raw.is_empty() || !rate_raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(REASON_V2_RATE_INVALID);
+    }
+    let Ok(rate) = rate_raw.parse::<i64>() else {
+        return Err(REASON_V2_RATE_INVALID);
+    };
+    if !(0..=MAX_RATE_X1000).contains(&rate) {
+        return Err(REASON_V2_RATE_INVALID);
+    }
+    let rate_e8 = if orig == 0 {
+        if base != 0 {
+            return Err(REASON_V2_FOREIGN_ROW_INVALID);
+        }
+        let e8 = if rate > 0 {
+            rate.checked_mul(100_000).ok_or(REASON_V2_RATE_INVALID)?
+        } else {
+            100_000_000
+        };
+        if !(1..=MAX_RATE_E8).contains(&e8) {
+            return Err(REASON_V2_RATE_INVALID);
+        }
+        e8
+    } else if base == 0 {
+        return Err(REASON_V2_RATE_UNDERFLOW);
+    } else {
+        let base_scaled = i128::from(base)
+            .checked_mul(1000)
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        let orig_scaled = i128::from(orig)
+            .checked_mul(i128::from(rate))
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        let diff_milli = base_scaled
+            .checked_sub(orig_scaled)
+            .and_then(|v| v.checked_abs())
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        let tol_cents: i128 = if ctx.base.decimals == 0 { 100 } else { 1 };
+        let lhs = diff_milli
+            .checked_mul(1_000_000)
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        let rhs = i128::from(orig)
+            .checked_mul(500_005)
+            .and_then(|v| v.checked_add(tol_cents * 1_000_000_000))
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        if lhs > rhs {
+            return Err(REASON_V2_RATE_MISMATCH);
+        }
+        let numer = i128::from(base)
+            .checked_mul(100_000_000)
+            .ok_or(REASON_V2_RATE_MISMATCH)?;
+        let e8 = round_div_half_up(numer, i128::from(orig)).map_err(|_| REASON_V2_RATE_MISMATCH)?;
+        if !(1..=MAX_RATE_E8).contains(&e8) {
+            return Err(REASON_V2_RATE_MISMATCH);
+        }
+        e8
+    };
+    Ok(RowCurrencyPart {
+        amount_cents: base,
+        currency_id: currency.id,
+        currency_amount_cents: Some(orig),
+        currency_rate_x1000: rate,
+        currency_rate_e8: rate_e8,
+        currency_rate_source: "csv_v2",
+        currency_rate_est: true,
+    })
 }
 
 /// 模板「类型」列 → 账单类型（应付款/应收款 = 预付支出/收入；未知 → None）。
@@ -1521,43 +1907,42 @@ fn parse_reimburse(s: &str) -> Option<i32> {
     }
 }
 
-/// 解析一行数据：字段不足/类型日期金额账户不合法 → None（整行跳过）。
+/// 解析一行数据：字段不足/类型日期账户分类不合法 → 通用跳过；
+/// 币种/金额/版本行不一致 → 稳定错误键跳过。
+#[allow(clippy::too_many_arguments)]
 fn parse_row(
     fields: &[String],
     utc_offset_ms: i64,
     accounts: &HashMap<String, i64>,
-    currencies: &HashMap<String, (i64, i64)>,
+    ctx: &ImportCurrencyCtx,
     book_id: i64,
     c_repo: &CategoryRepo<'_>,
     v2: bool,
-) -> Result<Option<ParsedRow>, StorageError> {
+    source_base_id: Option<i64>,
+) -> Result<RowOutcome, StorageError> {
     let min_cols = if v2 { 17 } else { 14 };
     if fields.len() < min_cols {
-        return Ok(None);
+        return Ok(RowOutcome::Skip(None));
     }
     let f = |i: usize| normalize_field(&fields[i]);
     let Some((dt, is_pre)) = parse_type(f(0)) else {
-        return Ok(None);
+        return Ok(RowOutcome::Skip(None));
     };
     let Some(time_ms) = parse_datetime(f(1), utc_offset_ms) else {
-        return Ok(None);
-    };
-    let Some(amount_cents) = parse_amount_cents(f(4)) else {
-        return Ok(None);
+        return Ok(RowOutcome::Skip(None));
     };
     let Some(bx_state) = parse_reimburse(f(7)) else {
-        return Ok(None);
+        return Ok(RowOutcome::Skip(None));
     };
     // 账户必填；转账必须有账户2（借贷可选，见下）
-    let account_name = f(5);
-    let Some(account_id) = accounts.get(account_name).copied() else {
-        return Ok(None);
+    let Some(account_id) = accounts.get(f(5)).copied() else {
+        return Ok(RowOutcome::Skip(None));
     };
     // 转账必须有对方账户；借贷（借入/借出）允许不填（库内 target 可为空）
     let target_account_id = match dt {
         detail_type::TRANSFER => match accounts.get(f(6)).copied() {
             Some(id) => Some(id),
-            None => return Ok(None),
+            None => return Ok(RowOutcome::Skip(None)),
         },
         detail_type::BORROW => accounts.get(f(6)).copied(),
         _ => None,
@@ -1578,66 +1963,29 @@ fn parse_row(
         let group_name = (!f(2).is_empty()).then(|| f(2));
         match c_repo.resolve_category(book_id, dt, f(3), group_name)? {
             CategoryMatch::One(c) => (Some(c.group_id), Some(c.id)),
-            CategoryMatch::None if group_name.is_some() => return Ok(None),
+            CategoryMatch::None if group_name.is_some() => return Ok(RowOutcome::Skip(None)),
             CategoryMatch::None => (None, None),
-            CategoryMatch::Ambiguous => return Ok(None),
+            CategoryMatch::Ambiguous => return Ok(RowOutcome::Skip(None)),
         }
     };
-    // 币种：v2 直接使用行内记录的原币/汇率/基准金额；v1 保持兼容换算。
-    let (currency_id, currency_rate_x1000, currency_amount_cents, amount_cents) = if v2 {
-        match currencies.get(f(12)) {
-            Some((id, _)) if *id != seed::RMB_ID => {
-                let Some(base) = parse_amount_cents(f(14)) else {
-                    return Ok(None);
-                };
-                let Some(orig) = parse_amount_cents(f(15)) else {
-                    return Ok(None);
-                };
-                let Some(rate) = f(16).trim().parse::<i64>().ok().filter(|r| *r > 0) else {
-                    return Ok(None);
-                };
-                // 行内一致性校验：基准 = 原币 × 汇率 / 1000；不一致整行跳过
-                let expect = i128::from(orig) * i128::from(rate) / 1000;
-                if i64::try_from(expect).ok() != Some(base) {
-                    return Ok(None);
-                }
-                // 第 5 列（金额）应等于原币金额
-                if !f(4).is_empty() && parse_amount_cents(f(4)) != Some(orig) {
-                    return Ok(None);
-                }
-                (*id, rate, Some(orig), base)
-            }
-            _ => {
-                let Some(base) = parse_amount_cents(f(4)) else {
-                    return Ok(None);
-                };
-                if !f(14).is_empty() && parse_amount_cents(f(14)) != Some(base) {
-                    return Ok(None);
-                }
-                (seed::RMB_ID, 1000, None, base)
-            }
-        }
+    let part = match if v2 {
+        parse_v2_currency(fields, ctx, source_base_id)
     } else {
-        match currencies.get(f(12)) {
-            Some((id, rate)) if *id != seed::RMB_ID => {
-                // 旧 v1 文件没有记录汇率，只能按当前汇率换算（已知兼容限制）
-                let base = i128::from(amount_cents) * i128::from(*rate) / 1000;
-                let base = match i64::try_from(base) {
-                    Ok(v) => v,
-                    Err(_) => return Ok(None),
-                };
-                (*id, *rate, Some(amount_cents), base)
-            }
-            _ => (seed::RMB_ID, 1000, None, amount_cents),
-        }
+        parse_v1_currency(fields, ctx)
+    } {
+        Ok(part) => part,
+        Err(key) => return Ok(RowOutcome::Skip(Some(key))),
     };
-    Ok(Some(ParsedRow {
+    Ok(RowOutcome::Import(ParsedRow {
         detail_type: dt,
         time_ms,
-        amount_cents,
-        currency_id,
-        currency_amount_cents,
-        currency_rate_x1000,
+        amount_cents: part.amount_cents,
+        currency_id: part.currency_id,
+        currency_amount_cents: part.currency_amount_cents,
+        currency_rate_x1000: part.currency_rate_x1000,
+        currency_rate_e8: part.currency_rate_e8,
+        currency_rate_source: part.currency_rate_source,
+        currency_rate_est: part.currency_rate_est,
         group_id,
         category_id,
         account_id,
@@ -1649,36 +1997,189 @@ fn parse_row(
     }))
 }
 
-/// CSV 导入行写入的完整快照（v11）：直记行 identity；v2 外币按基准/原币反推 e8；
-/// 旧行/无法反推时退回 `legacy_x1000` 或 `legacy_invalid`。
-///
-/// 旧 v1/v2 文件缺少高精度 e8 字段时这里只能按旧镜像/无效值保留快照；
-/// 更严格的行级拒绝须由导入校验先拦截，不能依赖本函数兜底。
-fn import_currency_snapshot(parsed: &ParsedRow, v2: bool) -> (i64, &'static str, bool) {
-    use rstar_core::currency::{round_div_half_up, MAX_RATE_E8};
-    if parsed.currency_id == 0 {
-        return (100_000_000, "identity", false);
+/// v3 汇率来源允许值域（与明细汇率快照来源一致）。
+const V3_RATE_SOURCES: &[&str] = &[
+    "identity",
+    "manual",
+    "frankfurter",
+    "ecb",
+    "legacy_x1000",
+    "legacy_invalid",
+    "csv_v2",
+    "cross",
+];
+
+/// `validate_v3_row` 的解析结果：待写入明细的币种、金额与汇率快照字段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V3ParsedRow {
+    /// 写入明细的币种 id（直记行 = 0）
+    pub currency_id: i64,
+    /// 第 5 列金额（分；空 = None）
+    pub amount_cents: Option<i64>,
+    /// 基准金额（账本主币分）
+    pub base_amount_cents: i64,
+    /// 原币金额（分；直记行为 None）
+    pub original_amount_cents: Option<i64>,
+    /// 原币 → 基准汇率 e8（直记 1e8）
+    pub rate_e8: i64,
+    /// 快照汇率日期（YYYY-MM-DD 或空）
+    pub rate_date: String,
+    /// 快照汇率来源
+    pub rate_source: String,
+    /// 是否直记行
+    pub direct: bool,
+}
+
+/// 严格 `YYYY-MM-DD` 真实日历日期校验。
+fn is_valid_iso_date(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
     }
-    if v2 {
-        if let (Some(orig), true) = (parsed.currency_amount_cents, parsed.amount_cents != 0) {
-            if orig > 0 {
-                let num = i128::from(parsed.amount_cents).checked_mul(100_000_000);
-                if let Some(e8) = num.and_then(|n| round_div_half_up(n, i128::from(orig)).ok()) {
-                    if (1..=MAX_RATE_E8).contains(&e8) {
-                        return (e8, "csv_v2", true);
-                    }
-                }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(year) = raw[0..4].parse::<i32>() else {
+        return false;
+    };
+    let Ok(month) = raw[5..7].parse::<i32>() else {
+        return false;
+    };
+    let Ok(day) = raw[8..10].parse::<i32>() else {
+        return false;
+    };
+    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) {
+        return false;
+    }
+    let max_day = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap {
+                29
+            } else {
+                28
             }
         }
+        _ => 31,
+    };
+    (1..=max_day).contains(&day)
+}
+
+/// v3 纯函数：校验一行 19 列 CSV（币种代码、直记/外币规则、half-up 校验、日期/来源值域），
+/// 校验失败时返回对应的稳定行错误键。
+pub fn validate_v3_row(
+    fields: &[String],
+    book_currency: &Currency,
+    currencies: &[Currency],
+) -> Result<V3ParsedRow, &'static str> {
+    if fields.len() < 19 {
+        return Err(REASON_V3_ROW_INVALID);
     }
-    if (1..=92_233_720_368_547_i64).contains(&parsed.currency_rate_x1000) {
-        if let Some(e8) = parsed.currency_rate_x1000.checked_mul(100_000) {
-            if (1..=MAX_RATE_E8).contains(&e8) {
-                return (e8, "legacy_x1000", true);
+    validate_row_currency(book_currency)?;
+    let f = |i: usize| normalize_field(&fields[i]);
+    let code_raw = f(12).trim();
+    let currency = if code_raw.is_empty() {
+        book_currency
+    } else {
+        currencies
+            .iter()
+            .find(|c| !c.deleted && c.code.eq_ignore_ascii_case(code_raw))
+            .ok_or(REASON_CURRENCY_UNKNOWN)?
+    };
+    validate_row_currency(currency)?;
+    let c5 = parse_optional_cents(f(4))?;
+    let base_opt = parse_optional_cents(f(14))?;
+    let orig_opt = parse_optional_cents(f(15))?;
+    let rate_date = f(17).trim().to_string();
+    if !rate_date.is_empty() && !is_valid_iso_date(&rate_date) {
+        return Err(REASON_V3_RATE_DATE_INVALID);
+    }
+    let rate_raw = f(16).trim();
+    let source_raw = f(18).trim();
+    let Some(orig) = orig_opt else {
+        // 直记行：币种为账本主币，汇率 e8 空或 1e8，日期空、来源 identity。
+        if currency.id != book_currency.id {
+            return Err(REASON_V3_BASE_ROW_INVALID);
+        }
+        let Some(base) = base_opt else {
+            return Err(REASON_V3_BASE_ROW_INVALID);
+        };
+        if let Some(v) = c5 {
+            if v != base {
+                return Err(REASON_V3_BASE_ROW_INVALID);
             }
         }
+        if !rate_raw.is_empty() && rate_raw != "100000000" {
+            return Err(REASON_V3_RATE_INVALID);
+        }
+        if !rate_date.is_empty() {
+            return Err(REASON_V3_BASE_ROW_INVALID);
+        }
+        let source = if source_raw.is_empty() {
+            "identity".to_string()
+        } else {
+            source_raw.to_string()
+        };
+        if source != "identity" {
+            return Err(REASON_V3_RATE_SOURCE_INVALID);
+        }
+        return Ok(V3ParsedRow {
+            currency_id: seed::RMB_ID,
+            amount_cents: c5,
+            base_amount_cents: base,
+            original_amount_cents: None,
+            rate_e8: 100_000_000,
+            rate_date: String::new(),
+            rate_source: source,
+            direct: true,
+        });
+    };
+    if currency.id == book_currency.id {
+        return Err(REASON_V3_FOREIGN_ROW_INVALID);
     }
-    (0, "legacy_invalid", true)
+    let Some(base) = base_opt else {
+        return Err(REASON_V3_FOREIGN_ROW_INVALID);
+    };
+    if let Some(v) = c5 {
+        if v != orig {
+            return Err(REASON_V3_FOREIGN_ROW_INVALID);
+        }
+    }
+    if rate_raw.is_empty() || !rate_raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(REASON_V3_RATE_INVALID);
+    }
+    let Ok(rate_e8) = rate_raw.parse::<i64>() else {
+        return Err(REASON_V3_RATE_INVALID);
+    };
+    if !(1..=MAX_RATE_E8).contains(&rate_e8) {
+        return Err(REASON_V3_RATE_INVALID);
+    }
+    if source_raw.is_empty() || source_raw == "identity" || !V3_RATE_SOURCES.contains(&source_raw) {
+        return Err(REASON_V3_RATE_SOURCE_INVALID);
+    }
+    let converted =
+        convert_with_rate(orig, rate_e8, book_currency.decimals).map_err(|e| match e {
+            rstar_core::currency::CurrencyError::AmountOverflow => REASON_AMOUNT_OVERFLOW,
+            _ => REASON_V3_RATE_INVALID,
+        })?;
+    if converted != base {
+        return Err(REASON_V3_RATE_MISMATCH);
+    }
+    Ok(V3ParsedRow {
+        currency_id: currency.id,
+        amount_cents: c5,
+        base_amount_cents: base,
+        original_amount_cents: Some(orig),
+        rate_e8,
+        rate_date,
+        rate_source: source_raw.to_string(),
+        direct: false,
+    })
 }
 
 /// 前置校验：账本必须存在（防误导入到不存在的 book_id）。
@@ -1688,7 +2189,7 @@ pub(crate) fn ensure_book(conn: &Connection, book_id: i64) -> Result<(), Storage
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::repo::currency::Currency;
     use crate::testutil::seeded_conn;
@@ -2272,20 +2773,38 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        // 行：报销列=已报销（idx7）、币种列=美元（idx12），中间备注/图片/角色/标签四列留空
+        // v1 外币行不再按当前汇率换算：整行拒绝并给稳定键。
         let csv =
             format!("{HEADER}\r\n支出,2026-11-01 08:00:00,餐饮,午餐,5,现金,,已报销,,,,,美元,\r\n");
         let report = import_book_from_str(&dst, seed::DEFAULT_BOOK_ID, 0, &csv, 0).unwrap();
-        assert_eq!(report.imported, 1);
-        let d = &DetailRepo::new(&dst)
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.issues[0].reason, REASON_V1_FOREIGN_CURRENCY);
+        assert!(DetailRepo::new(&dst)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
-            .unwrap()[0];
-        // 已报销状态 + 美元币种（500 分 × 6500 / 1000 = 3250 分基准）
+            .unwrap()
+            .is_empty());
+        // 同格式本币行照常入库：报销状态保留，写 identity 快照。
+        let local = format!(
+            "{HEADER}\r\n支出,2026-11-01 08:00:00,餐饮,午餐,5,现金,,已报销,,,,,人民币,\r\n"
+        );
+        let report2 = import_book_from_str(&dst, seed::DEFAULT_BOOK_ID, 0, &local, 0).unwrap();
+        assert_eq!(report2.imported, 1);
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let d = &rows[0];
         assert_eq!(d.bx_state, 2);
         assert!(d.is_reimburse);
-        assert_eq!(d.currency_amount_cents, Some(500));
-        assert_eq!(d.currency_rate_x1000, 6500);
-        assert_eq!(d.amount_cents, 3250);
+        assert_eq!(d.amount_cents, 500);
+        assert_eq!(d.currency_id, seed::RMB_ID);
+        assert_eq!(d.currency_amount_cents, None);
+        assert_eq!(d.currency_rate_x1000, 1000);
+        let snap = DetailRepo::new(&dst).currency_snapshot(d.id).unwrap();
+        assert_eq!(
+            snap,
+            (100_000_000, String::new(), "identity".to_string(), false)
+        );
     }
 
     #[test]
@@ -2349,12 +2868,13 @@ mod tests {
             .unwrap()
     }
 
-    /// 5 USD @6.5 → 基准 3250 分；导出再导入后三者一字不差。
+    /// 5 USD @6.5 → 基准 3250 分；导出再导入后三者一字不差（含一条本币基准行）。
     #[test]
     fn v2_foreign_currency_roundtrip_keeps_base_orig_and_rate() {
         let src = seeded_conn();
         let usd = add_usd(&src);
         let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        seed_expense(&src, t - 60_000, 123, "base");
         DetailRepo::new(&src)
             .insert(&Detail {
                 book_id: seed::DEFAULT_BOOK_ID,
@@ -2373,7 +2893,7 @@ mod tests {
         let (csv, _) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
         assert!(csv.contains(HEADER_V2));
         let dst = seeded_conn();
-        add_usd(&dst);
+        let dst_usd = add_usd(&dst);
         let report = import_book_from_str(
             &dst,
             seed::DEFAULT_BOOK_ID,
@@ -2382,15 +2902,24 @@ mod tests {
             utc_ms(2026, 11, 28, 0, 0, 0),
         )
         .unwrap();
-        assert_eq!(report.imported, 1);
+        assert_eq!(report.imported, 2);
         assert_eq!(report.skipped, 0);
         let rows = DetailRepo::new(&dst)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
-        assert_eq!(rows[0].amount_cents, 3_250, "基准金额不得二次换算");
-        assert_eq!(rows[0].currency_amount_cents, Some(500));
-        assert_eq!(rows[0].currency_rate_x1000, 6500);
-        assert_eq!(rows[0].currency_id, usd);
+        let foreign = rows
+            .iter()
+            .find(|d| d.currency_id == dst_usd)
+            .expect("外币行应导入");
+        assert_eq!(foreign.amount_cents, 3_250, "基准金额不得二次换算");
+        assert_eq!(foreign.currency_amount_cents, Some(500));
+        assert_eq!(foreign.currency_rate_x1000, 6500);
+        assert_eq!(foreign.currency_id, dst_usd);
+        let base = rows
+            .iter()
+            .find(|d| d.currency_id == seed::RMB_ID)
+            .expect("本币行应导入");
+        assert_eq!(base.amount_cents, 123);
     }
 
     /// 导出后修改当前汇率，再导入历史明细仍保持记录汇率与基准金额。
@@ -2399,6 +2928,7 @@ mod tests {
         let src = seeded_conn();
         let usd = add_usd(&src);
         let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        seed_expense(&src, t - 60_000, 77, "base");
         DetailRepo::new(&src)
             .insert(&Detail {
                 book_id: seed::DEFAULT_BOOK_ID,
@@ -2421,7 +2951,7 @@ mod tests {
         let mut c = CurrencyRepo::new(&dst).get(dst_usd).unwrap();
         c.rate_x1000 = 7000;
         CurrencyRepo::new(&dst).update(&c).unwrap();
-        import_book_from_str(
+        let report = import_book_from_str(
             &dst,
             seed::DEFAULT_BOOK_ID,
             0,
@@ -2429,11 +2959,16 @@ mod tests {
             utc_ms(2026, 11, 28, 0, 0, 0),
         )
         .unwrap();
+        assert_eq!(report.imported, 2);
         let rows = DetailRepo::new(&dst)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
-        assert_eq!(rows[0].amount_cents, 3_250);
-        assert_eq!(rows[0].currency_rate_x1000, 6500);
+        let foreign = rows
+            .iter()
+            .find(|d| d.currency_id == dst_usd)
+            .expect("外币行应导入");
+        assert_eq!(foreign.amount_cents, 3_250);
+        assert_eq!(foreign.currency_rate_x1000, 6500);
     }
 
     /// 跨收支同名分类：支出「基金」与收入「基金」互不串台。
@@ -3006,5 +3541,1269 @@ mod tests {
         assert!(err.contains("ZIP"), "{err}");
         assert!(!err.contains("valid UTF-8"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ===== C9：CSV v1/v2 收紧与 v3 纯函数 =====
+
+    #[allow(clippy::too_many_arguments)]
+    fn v2_record(
+        ty: &str,
+        date: &str,
+        group: &str,
+        category: &str,
+        amount: &str,
+        account: &str,
+        currency: &str,
+        base: &str,
+        orig: &str,
+        rate: &str,
+    ) -> String {
+        let fields = [
+            ty, date, group, category, amount, account, "", "", "", "", "", "", currency, "", base,
+            orig, rate,
+        ];
+        fields
+            .iter()
+            .map(|f| csv_escape(f))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn v3_record(
+        amount: &str,
+        account: &str,
+        currency: &str,
+        base: &str,
+        orig: &str,
+        rate_e8: &str,
+        rate_date: &str,
+        source: &str,
+    ) -> Vec<String> {
+        [
+            "支出",
+            "2026-12-15 10:00:00",
+            "餐饮",
+            "午餐",
+            amount,
+            account,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            currency,
+            "",
+            base,
+            orig,
+            rate_e8,
+            rate_date,
+            source,
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+    }
+
+    fn add_v2_currency(
+        conn: &Connection,
+        code: &str,
+        name: &str,
+        enabled: bool,
+        unknown: bool,
+    ) -> i64 {
+        CurrencyRepo::new(conn)
+            .insert(&Currency {
+                code: code.into(),
+                name: name.into(),
+                rate_x1000: 1000,
+                enabled,
+                decimals: 2,
+                decimals_unknown: unknown,
+                ..Default::default()
+            })
+            .unwrap()
+    }
+
+    fn add_book_with_account(conn: &Connection, book_id: i64, currency_id: i64) {
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id, month_start, theme, sort)
+             VALUES (?1, ?2, ?3, 1, 1, 0)",
+            rusqlite::params![book_id, format!("Book{book_id}"), currency_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO accounts(id, book_id, type, name, currency_id)
+             VALUES (?1, ?2, 0, '现金', ?3)",
+            rusqlite::params![book_id * 10, book_id, currency_id],
+        )
+        .unwrap();
+    }
+
+    fn v2_import(conn: &Connection, book_id: i64, rows: &[String]) -> ImportReport {
+        let mut csv = String::from(HEADER_V2);
+        csv.push_str("\r\n");
+        for row in rows {
+            csv.push_str(row);
+            csv.push_str("\r\n");
+        }
+        import_book_from_str(conn, book_id, CST, &csv, utc_ms(2026, 11, 28, 0, 0, 0)).unwrap()
+    }
+
+    #[test]
+    fn csv_v1_rejects_foreign_unknown_and_writes_identity() {
+        let conn = seeded_conn();
+        add_usd(&conn);
+        let records = [
+            "支出,2026-11-01 08:00:00,餐饮,午餐,12.34,现金,,,,,,,,".to_string(),
+            "支出,2026-11-01 08:01:00,餐饮,午餐,5,现金,,,,,,,美元,".to_string(),
+            "支出,2026-11-01 08:02:00,餐饮,午餐,5,现金,,,,,,,XYZ,".to_string(),
+            "支出,2026-11-01 08:03:00,餐饮,午餐,5,现金,,,,,,,usd,".to_string(),
+        ];
+        let mut csv = String::from(HEADER);
+        csv.push_str("\r\n");
+        for r in &records {
+            csv.push_str(r);
+            csv.push_str("\r\n");
+        }
+        let report = import_book_from_str(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            CST,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 3);
+        let reasons: Vec<&str> = report.issues.iter().map(|i| i.reason.as_str()).collect();
+        assert!(reasons.contains(&REASON_V1_FOREIGN_CURRENCY), "{reasons:?}");
+        assert!(reasons.contains(&REASON_CURRENCY_UNKNOWN), "{reasons:?}");
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].amount_cents, 1234);
+        assert_eq!(rows[0].currency_id, seed::RMB_ID);
+        assert_eq!(rows[0].currency_rate_x1000, 1000);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .currency_snapshot(rows[0].id)
+                .unwrap(),
+            (100_000_000, String::new(), "identity".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn csv_currency_disabled_and_unknown_decimals_reasons() {
+        let conn = seeded_conn();
+        add_v2_currency(&conn, "GBP", "英镑", false, false);
+        add_v2_currency(&conn, "JPY", "日元", true, true);
+        let rows = vec![
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "人民币",
+                "100.00",
+                "",
+                "1000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "GBP",
+                "90.00",
+                "10.00",
+                "9000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "JPY",
+                "90.00",
+                "10.00",
+                "9000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:03:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "ZZZ",
+                "90.00",
+                "10.00",
+                "9000",
+            ),
+        ];
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 3);
+        let reasons: Vec<&str> = report.issues.iter().map(|i| i.reason.as_str()).collect();
+        assert!(reasons.contains(&REASON_CURRENCY_DISABLED), "{reasons:?}");
+        assert!(
+            reasons.contains(&REASON_CURRENCY_DECIMALS_UNSUPPORTED),
+            "{reasons:?}"
+        );
+        assert!(reasons.contains(&REASON_CURRENCY_UNKNOWN), "{reasons:?}");
+    }
+
+    #[test]
+    fn csv_amount_over_max_rejected_without_truncation() {
+        let conn = seeded_conn();
+        let max_text = "100000000000.00"; // 1e13 分
+        let over_text = "100000000000.01"; // 1e13 + 1 分
+        let rows = vec![
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                over_text,
+                "现金",
+                "人民币",
+                over_text,
+                "",
+                "1000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                max_text,
+                "现金",
+                "人民币",
+                max_text,
+                "",
+                "1000",
+            ),
+        ];
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.issues[0].reason, REASON_AMOUNT_OVERFLOW);
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].amount_cents, MAX_CONVERT_AMOUNT_CENTS);
+    }
+
+    #[test]
+    fn v2_currency_code_preferred_then_name_fallback() {
+        let conn = seeded_conn();
+        let usd = add_usd(&conn);
+        let rows = vec![
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "人民币",
+                "100.00",
+                "",
+                "1000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "usd",
+                "6.50",
+                "1.00",
+                "6500",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "餐饮",
+                "午餐",
+                "2.00",
+                "现金",
+                "美元",
+                "13.00",
+                "2.00",
+                "6500",
+            ),
+        ];
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 3);
+        assert_eq!(report.skipped, 0);
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let base = rows
+            .iter()
+            .find(|d| d.currency_id == seed::RMB_ID)
+            .expect("基准行");
+        assert_eq!(base.amount_cents, 10000);
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(base.id).unwrap(),
+            (100_000_000, String::new(), "identity".to_string(), false)
+        );
+        let foreign: Vec<_> = rows.iter().filter(|d| d.currency_id == usd).collect();
+        assert_eq!(foreign.len(), 2);
+        let mut pairs: Vec<(i64, Option<i64>)> = foreign
+            .iter()
+            .map(|d| (d.amount_cents, d.currency_amount_cents))
+            .collect();
+        pairs.sort_unstable_by_key(|(base, _)| *base);
+        assert_eq!(pairs, vec![(650, Some(100)), (1300, Some(200))]);
+    }
+
+    #[test]
+    fn v2_base_row_invalid_variants() {
+        let conn = seeded_conn();
+        let rows = vec![
+            // 第 5 列与第 15 列不相等
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "人民币",
+                "11.00",
+                "",
+                "1000",
+            ),
+            // 第 17 列非 1000
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "人民币",
+                "10.00",
+                "",
+                "0",
+            ),
+            // 基准金额缺失
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "餐饮",
+                "午餐",
+                "10.00",
+                "现金",
+                "人民币",
+                "",
+                "",
+                "",
+            ),
+        ];
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 3);
+        assert!(report
+            .issues
+            .iter()
+            .all(|i| i.reason == REASON_V2_BASE_ROW_INVALID));
+    }
+
+    #[test]
+    fn v2_foreign_row_invalid_and_rate_invalid_variants() {
+        let conn = seeded_conn();
+        let usd = add_usd(&conn);
+        let base_row = || {
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "人民币",
+                "100.00",
+                "",
+                "1000",
+            )
+        };
+        let bad_rows = vec![
+            // 原币为 0 且基准非 0
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                "0",
+                "现金",
+                "USD",
+                "1.00",
+                "0",
+                "6500",
+            ),
+            // 原币 > 0 且基准为 0 → underflow
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "USD",
+                "0",
+                "1.00",
+                "6500",
+            ),
+            // 汇率非整数
+            v2_record(
+                "支出",
+                "2026-11-01 08:03:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "USD",
+                "6.50",
+                "1.00",
+                "abc",
+            ),
+            // 汇率为负
+            v2_record(
+                "支出",
+                "2026-11-01 08:04:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "USD",
+                "6.50",
+                "1.00",
+                "-1",
+            ),
+            // 汇率越上界
+            v2_record(
+                "支出",
+                "2026-11-01 08:05:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "USD",
+                "6.50",
+                "1.00",
+                "10000001",
+            ),
+            // 第 5 列金额与原币金额不一致
+            v2_record(
+                "支出",
+                "2026-11-01 08:06:00",
+                "餐饮",
+                "午餐",
+                "2.00",
+                "现金",
+                "USD",
+                "6.50",
+                "1.00",
+                "6500",
+            ),
+            // 同为主币但有原币金额 → foreign_row_invalid
+            v2_record(
+                "支出",
+                "2026-11-01 08:07:00",
+                "餐饮",
+                "午餐",
+                "1.00",
+                "现金",
+                "人民币",
+                "6.50",
+                "1.00",
+                "6500",
+            ),
+        ];
+        let mut rows = vec![base_row()];
+        rows.extend(bad_rows);
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.skipped, 7);
+        let reasons: Vec<&str> = report.issues.iter().map(|i| i.reason.as_str()).collect();
+        assert!(
+            reasons.contains(&REASON_V2_FOREIGN_ROW_INVALID),
+            "{reasons:?}"
+        );
+        assert!(reasons.contains(&REASON_V2_RATE_UNDERFLOW), "{reasons:?}");
+        assert!(reasons.contains(&REASON_V2_RATE_INVALID), "{reasons:?}");
+        let _ = usd;
+    }
+
+    #[test]
+    fn v2_tolerance_boundary_and_authoritative_base() {
+        let conn = seeded_conn();
+        let usd = add_usd(&conn);
+        let rows = vec![
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "人民币",
+                "100.00",
+                "",
+                "1000",
+            ),
+            // 100 USD @7.123：精确 71230 分；+6 分落在容差边界内，基准金额权威
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "USD",
+                "712.36",
+                "100.00",
+                "7123",
+            ),
+            // +7 分超出容差
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "餐饮",
+                "午餐",
+                "100.00",
+                "现金",
+                "USD",
+                "712.37",
+                "100.00",
+                "7123",
+            ),
+        ];
+        let report = v2_import(&conn, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.issues[0].reason, REASON_V2_RATE_MISMATCH);
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let foreign = rows
+            .iter()
+            .find(|d| d.currency_id == usd)
+            .expect("容差内行应入库");
+        assert_eq!(foreign.amount_cents, 71236, "基准金额原样入库");
+        assert_eq!(foreign.currency_amount_cents, Some(10000));
+        assert_eq!(foreign.currency_rate_x1000, 7123);
+        let expected_e8 = round_div_half_up(71_236_i128 * 100_000_000, 10_000).unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .currency_snapshot(foreign.id)
+                .unwrap(),
+            (expected_e8, String::new(), "csv_v2".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn v2_zero_decimal_target_tolerance_boundary() {
+        let conn = seeded_conn();
+        let jpy = add_v2_currency(&conn, "JPY", "日元", true, false);
+        {
+            let repo = CurrencyRepo::new(&conn);
+            let mut c = repo.get(jpy).unwrap();
+            c.decimals = 0;
+            repo.update(&c).unwrap();
+        }
+        let book_id = 7;
+        add_book_with_account(&conn, book_id, jpy);
+        let rows = vec![
+            // 本币为 JPY（0 位）：基准行
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "",
+                "",
+                "100.00",
+                "现金",
+                "JPY",
+                "100.00",
+                "",
+                "1000",
+            ),
+            // 1000 CNY @24.199：精确 2419900 分（0 位主币的分值）；+100 分（tol 100）内
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "",
+                "",
+                "1000.00",
+                "现金",
+                "CNY",
+                "24200.00",
+                "1000.00",
+                "24199",
+            ),
+            // +200 分超出 tol=100 的容差
+            v2_record(
+                "支出",
+                "2026-11-01 08:02:00",
+                "",
+                "",
+                "1000.00",
+                "现金",
+                "CNY",
+                "24201.00",
+                "1000.00",
+                "24199",
+            ),
+        ];
+        let report = v2_import(&conn, book_id, &rows);
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.issues[0].reason, REASON_V2_RATE_MISMATCH);
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(book_id, 0, i64::MAX)
+            .unwrap();
+        let foreign = rows
+            .iter()
+            .find(|d| d.currency_id == seed::RMB_ID && d.currency_amount_cents.is_some())
+            .expect("外币行应入库");
+        assert_eq!(foreign.amount_cents, 2_420_000);
+    }
+
+    #[test]
+    fn v2_export_import_roundtrip_usd_71234() {
+        let src = seeded_conn();
+        let usd = add_usd(&src);
+        let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        seed_expense(&src, t - 60_000, 100, "base");
+        DetailRepo::new(&src)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: t,
+                amount_cents: 71_234,
+                currency_id: usd,
+                currency_amount_cents: Some(10_000),
+                currency_rate_x1000: 7123,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let (csv, _) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
+        let dst = seeded_conn();
+        let dst_usd = add_usd(&dst);
+        let report = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 2, "{report:?}");
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let foreign = rows.iter().find(|d| d.currency_id == dst_usd).unwrap();
+        assert_eq!(foreign.amount_cents, 71_234);
+        assert_eq!(foreign.currency_amount_cents, Some(10_000));
+        assert_eq!(foreign.currency_rate_x1000, 7123);
+        assert_eq!(
+            DetailRepo::new(&dst).currency_snapshot(foreign.id).unwrap(),
+            (712_340_000, String::new(), "csv_v2".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn v2_export_import_roundtrip_jpy_24_199() {
+        let src = seeded_conn();
+        let jpy = add_v2_currency(&src, "JPY", "日元", true, false);
+        {
+            let repo = CurrencyRepo::new(&src);
+            let mut c = repo.get(jpy).unwrap();
+            c.decimals = 0;
+            repo.update(&c).unwrap();
+        }
+        let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        seed_expense(&src, t - 60_000, 100, "base");
+        DetailRepo::new(&src)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: t,
+                amount_cents: 4_800,
+                currency_id: jpy,
+                currency_amount_cents: Some(116_200),
+                currency_rate_x1000: 41,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let (csv, _) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
+        let dst = seeded_conn();
+        let dst_jpy = add_v2_currency(&dst, "JPY", "日元", true, false);
+        {
+            let repo = CurrencyRepo::new(&dst);
+            let mut c = repo.get(dst_jpy).unwrap();
+            c.decimals = 0;
+            repo.update(&c).unwrap();
+        }
+        let report = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 2, "{report:?}");
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let foreign = rows.iter().find(|d| d.currency_id == dst_jpy).unwrap();
+        assert_eq!(foreign.amount_cents, 4_800);
+        assert_eq!(foreign.currency_amount_cents, Some(116_200));
+        assert_eq!(foreign.currency_rate_x1000, 41);
+        let expected = round_div_half_up(4_800_i128 * 100_000_000, 116_200).unwrap();
+        let snap = DetailRepo::new(&dst).currency_snapshot(foreign.id).unwrap();
+        assert_eq!(snap.0, expected);
+        assert_eq!(snap.2, "csv_v2");
+        assert!(snap.3);
+    }
+
+    #[test]
+    fn v2_export_import_roundtrip_vnd_zero_mirror() {
+        let src = seeded_conn();
+        let vnd = add_v2_currency(&src, "VND", "越南盾", true, false);
+        {
+            let repo = CurrencyRepo::new(&src);
+            let mut c = repo.get(vnd).unwrap();
+            c.decimals = 0;
+            repo.update(&c).unwrap();
+        }
+        let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        seed_expense(&src, t - 60_000, 100, "base");
+        DetailRepo::new(&src)
+            .insert(&Detail {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: t,
+                amount_cents: 100,
+                currency_id: vnd,
+                currency_amount_cents: Some(350_000),
+                currency_rate_x1000: 0,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let (csv, _) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
+        let dst = seeded_conn();
+        let dst_vnd = add_v2_currency(&dst, "VND", "越南盾", true, false);
+        {
+            let repo = CurrencyRepo::new(&dst);
+            let mut c = repo.get(dst_vnd).unwrap();
+            c.decimals = 0;
+            repo.update(&c).unwrap();
+        }
+        let report = import_book_from_str(
+            &dst,
+            seed::DEFAULT_BOOK_ID,
+            0,
+            &csv,
+            utc_ms(2026, 11, 28, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(report.imported, 2, "{report:?}");
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        let foreign = rows.iter().find(|d| d.currency_id == dst_vnd).unwrap();
+        assert_eq!(foreign.amount_cents, 100);
+        assert_eq!(foreign.currency_amount_cents, Some(350_000));
+        assert_eq!(foreign.currency_rate_x1000, 0, "0 镜像保留");
+        let snap = DetailRepo::new(&dst).currency_snapshot(foreign.id).unwrap();
+        assert_eq!(snap.0, 28_571);
+        assert_eq!(snap.2, "csv_v2");
+        assert!(snap.3);
+    }
+
+    #[test]
+    fn v2_cross_base_cny_to_usd_rejects_foreign_row() {
+        let dst = seeded_conn();
+        let usd = add_usd(&dst);
+        let book_id = 2;
+        add_book_with_account(&dst, book_id, usd);
+        let rows = vec![
+            v2_record(
+                "支出",
+                "2026-11-01 08:00:00",
+                "",
+                "",
+                "123.45",
+                "现金",
+                "人民币",
+                "123.45",
+                "",
+                "1000",
+            ),
+            v2_record(
+                "支出",
+                "2026-11-01 08:01:00",
+                "",
+                "",
+                "10.00",
+                "现金",
+                "EUR",
+                "67.89",
+                "10.00",
+                "6500",
+            ),
+        ];
+        let report = v2_import(&dst, book_id, &rows);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 2);
+        assert!(report
+            .issues
+            .iter()
+            .all(|i| i.reason == REASON_V2_SOURCE_BASE_MISMATCH));
+        assert!(DetailRepo::new(&dst)
+            .list_by_range(book_id, 0, i64::MAX)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn v2_all_foreign_no_base_rejected() {
+        let dst = seeded_conn();
+        add_usd(&dst);
+        let rows = vec![v2_record(
+            "支出",
+            "2026-11-01 08:00:00",
+            "餐饮",
+            "午餐",
+            "10.00",
+            "现金",
+            "USD",
+            "65.00",
+            "10.00",
+            "6500",
+        )];
+        let report = v2_import(&dst, seed::DEFAULT_BOOK_ID, &rows);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.issues[0].reason, REASON_V2_SOURCE_BASE_UNKNOWN);
+    }
+
+    #[test]
+    fn v2_export_non_rmb_base_roundtrip() {
+        let conn = seeded_conn();
+        let usd = add_usd(&conn);
+        let book_id = 2;
+        add_book_with_account(&conn, book_id, usd);
+        let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: t,
+                amount_cents: 12_345,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(book_id * 10),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let (csv, n) = export_book_to_string(&conn, book_id, 0).unwrap();
+        assert_eq!(n, 1);
+        assert!(
+            csv.contains(",美元,"),
+            "非 RMB 账本直记行按书主币名导出：{csv}"
+        );
+        let dst = seeded_conn();
+        let dst_usd = add_usd(&dst);
+        let dst_book = 3;
+        add_book_with_account(&dst, dst_book, dst_usd);
+        let report =
+            import_book_from_str(&dst, dst_book, 0, &csv, utc_ms(2026, 11, 28, 0, 0, 0)).unwrap();
+        assert_eq!(report.imported, 1, "{report:?}");
+        let rows = DetailRepo::new(&dst)
+            .list_by_range(dst_book, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows[0].amount_cents, 12_345);
+        assert_eq!(rows[0].currency_id, seed::RMB_ID);
+    }
+
+    #[test]
+    fn v2_export_legacy_non_rmb_readonly_uses_cny_name() {
+        let conn = seeded_conn();
+        let usd = add_usd(&conn);
+        let book_id = 2;
+        add_book_with_account(&conn, book_id, usd);
+        conn.execute(
+            "UPDATE books SET currency_audit = 1 WHERE id = ?1",
+            [book_id],
+        )
+        .unwrap();
+        let t = utc_ms(2026, 11, 3, 10, 0, 0);
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: t,
+                amount_cents: 999,
+                currency_id: seed::RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(book_id * 10),
+                last_update_ms: t,
+                ..Default::default()
+            })
+            .unwrap();
+        let (csv, n) = export_book_to_string(&conn, book_id, 0).unwrap();
+        assert_eq!(n, 1);
+        assert!(
+            csv.contains(",人民币,"),
+            "旧非 RMB 只读账本按 CNY 名导出：{csv}"
+        );
+        assert!(!csv.contains(",美元,"), "{csv}");
+    }
+
+    #[test]
+    fn v3_header_has_19_columns() {
+        assert_eq!(
+            HEADER_V3,
+            "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源"
+        );
+    }
+
+    #[test]
+    fn v3_direct_row_rules_and_errors() {
+        let cny = Currency {
+            id: 0,
+            code: "CNY".into(),
+            name: "人民币".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        let usd = Currency {
+            id: 1,
+            code: "USD".into(),
+            name: "美元".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        let currencies = vec![cny.clone(), usd];
+        let mut short = v3_record("12.34", "现金", "CNY", "12.34", "", "", "", "");
+        short.truncate(18);
+        assert_eq!(
+            validate_v3_row(&short, &cny, &currencies).unwrap_err(),
+            REASON_V3_ROW_INVALID
+        );
+        let ok = validate_v3_row(
+            &v3_record("12.34", "现金", "CNY", "12.34", "", "", "", ""),
+            &cny,
+            &currencies,
+        )
+        .unwrap();
+        assert!(ok.direct);
+        assert_eq!(ok.currency_id, 0);
+        assert_eq!(ok.base_amount_cents, 1234);
+        assert_eq!(ok.rate_e8, 100_000_000);
+        assert_eq!(ok.rate_source, "identity");
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "12.34",
+                    "现金",
+                    "CNY",
+                    "12.34",
+                    "",
+                    "100000000",
+                    "",
+                    "identity"
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap()
+            .rate_e8,
+            100_000_000
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record("12.34", "现金", "USD", "12.34", "", "", "", ""),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_BASE_ROW_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record("12.34", "现金", "CNY", "12.35", "", "", "", ""),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_BASE_ROW_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record("12.34", "现金", "CNY", "12.34", "", "1000", "", ""),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record("12.34", "现金", "CNY", "12.34", "", "", "2026-01-01", ""),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_BASE_ROW_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record("12.34", "现金", "CNY", "12.34", "", "", "", "manual"),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_SOURCE_INVALID
+        );
+    }
+
+    #[test]
+    fn v3_foreign_row_half_up_validation() {
+        let cny = Currency {
+            id: 0,
+            code: "CNY".into(),
+            name: "人民币".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        let usd = Currency {
+            id: 1,
+            code: "USD".into(),
+            name: "美元".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        let currencies = vec![cny.clone(), usd];
+        let ok = validate_v3_row(
+            &v3_record(
+                "100.00",
+                "现金",
+                "USD",
+                "712.34",
+                "100.00",
+                "712340000",
+                "2024-02-29",
+                "frankfurter",
+            ),
+            &cny,
+            &currencies,
+        )
+        .unwrap();
+        assert!(!ok.direct);
+        assert_eq!(ok.currency_id, 1);
+        assert_eq!(ok.base_amount_cents, 71_234);
+        assert_eq!(ok.original_amount_cents, Some(10_000));
+        assert_eq!(ok.rate_e8, 712_340_000);
+        assert_eq!(ok.rate_source, "frankfurter");
+        // half-up：0.5 分向上进位为 1 分
+        let half = validate_v3_row(
+            &v3_record(
+                "0.01", "现金", "USD", "0.01", "0.01", "50000000", "", "manual",
+            ),
+            &cny,
+            &currencies,
+        )
+        .unwrap();
+        assert_eq!(half.base_amount_cents, 1);
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "100.00",
+                    "现金",
+                    "USD",
+                    "712.35",
+                    "100.00",
+                    "712340000",
+                    "",
+                    "manual",
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_MISMATCH
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "100.00",
+                    "现金",
+                    "CNY",
+                    "712.34",
+                    "100.00",
+                    "712340000",
+                    "",
+                    "manual"
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_FOREIGN_ROW_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "100.00",
+                    "现金",
+                    "USD",
+                    "712.34",
+                    "100.00",
+                    "712340000",
+                    "2024-02-29",
+                    "identity",
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_SOURCE_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "100.00",
+                    "现金",
+                    "USD",
+                    "712.34",
+                    "100.00",
+                    "712340000",
+                    "2026-02-30",
+                    "manual",
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_DATE_INVALID
+        );
+    }
+
+    #[test]
+    fn v3_rejects_three_decimal_unknown_disabled_and_bad_rates() {
+        let cny = Currency {
+            id: 0,
+            code: "CNY".into(),
+            name: "人民币".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        // 构造绕过 DB CHECK 的 3 位币种，纯函数必须拒绝。
+        let kwd = Currency {
+            id: 1,
+            code: "KWD".into(),
+            name: "科威特第纳尔".into(),
+            enabled: true,
+            decimals: 3,
+            ..Default::default()
+        };
+        let old = Currency {
+            id: 2,
+            code: "JPY".into(),
+            name: "日元".into(),
+            enabled: true,
+            decimals: 2,
+            decimals_unknown: true,
+            ..Default::default()
+        };
+        let disabled = Currency {
+            id: 3,
+            code: "GBP".into(),
+            name: "英镑".into(),
+            enabled: false,
+            decimals: 2,
+            ..Default::default()
+        };
+        let currencies = vec![cny.clone(), kwd, old, disabled];
+        let row = |code: &str, rate: &str, date: &str, source: &str| {
+            v3_record(
+                "100.00", "现金", code, "650.00", "100.00", rate, date, source,
+            )
+        };
+        assert_eq!(
+            validate_v3_row(&row("KWD", "650000000", "", "manual"), &cny, &currencies).unwrap_err(),
+            REASON_CURRENCY_DECIMALS_UNSUPPORTED
+        );
+        assert_eq!(
+            validate_v3_row(&row("JPY", "650000000", "", "manual"), &cny, &currencies).unwrap_err(),
+            REASON_CURRENCY_DECIMALS_UNSUPPORTED
+        );
+        assert_eq!(
+            validate_v3_row(&row("GBP", "650000000", "", "manual"), &cny, &currencies).unwrap_err(),
+            REASON_CURRENCY_DISABLED
+        );
+        assert_eq!(
+            validate_v3_row(&row("ZZZ", "650000000", "", "manual"), &cny, &currencies).unwrap_err(),
+            REASON_CURRENCY_UNKNOWN
+        );
+        let usd = Currency {
+            id: 4,
+            code: "USD".into(),
+            name: "美元".into(),
+            enabled: true,
+            decimals: 2,
+            ..Default::default()
+        };
+        let with_usd = vec![cny.clone(), usd];
+        for bad_rate in ["0", "-1", "1000000000001", "abc", ""] {
+            assert_eq!(
+                validate_v3_row(&row("USD", bad_rate, "", "manual"), &cny, &with_usd).unwrap_err(),
+                REASON_V3_RATE_INVALID,
+                "rate={bad_rate}"
+            );
+        }
+        assert_eq!(
+            validate_v3_row(&row("USD", "650000000", "", "bogus"), &cny, &with_usd).unwrap_err(),
+            REASON_V3_RATE_SOURCE_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(&row("USD", "650000000", "", ""), &cny, &with_usd).unwrap_err(),
+            REASON_V3_RATE_SOURCE_INVALID
+        );
     }
 }
