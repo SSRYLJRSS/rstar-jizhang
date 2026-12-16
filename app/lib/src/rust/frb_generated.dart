@@ -9751,13 +9751,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CurrencyConversionInput dco_decode_currency_conversion_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return CurrencyConversionInput(
       bookId: dco_decode_i_64(arr[0]),
       selectedCurrencyId: dco_decode_i_64(arr[1]),
       inputCents: dco_decode_i_64(arr[2]),
       localDate: dco_decode_String(arr[3]),
+      existingCurrencyId: dco_decode_i_64(arr[4]),
     );
   }
 
@@ -12272,11 +12273,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_selectedCurrencyId = sse_decode_i_64(deserializer);
     var var_inputCents = sse_decode_i_64(deserializer);
     var var_localDate = sse_decode_String(deserializer);
+    var var_existingCurrencyId = sse_decode_i_64(deserializer);
     return CurrencyConversionInput(
       bookId: var_bookId,
       selectedCurrencyId: var_selectedCurrencyId,
       inputCents: var_inputCents,
       localDate: var_localDate,
+      existingCurrencyId: var_existingCurrencyId,
     );
   }
 
@@ -15254,6 +15257,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.selectedCurrencyId, serializer);
     sse_encode_i_64(self.inputCents, serializer);
     sse_encode_String(self.localDate, serializer);
+    sse_encode_i_64(self.existingCurrencyId, serializer);
   }
 
   @protected

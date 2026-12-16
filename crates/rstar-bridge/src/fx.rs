@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use rstar_core::currency::{
     cny_per_unit_from_e8, cny_per_unit_from_quote, convert_with_ratio, cross_ratio,
     derive_cache_from_quote_per_cny, iso_decimals_supported, parse_rate_e8_decimal,
-    round_div_half_up, CurrencyError, RateRatio, MAX_RATE_E8, RATE_SCALE,
+    round_div_half_up, CurrencyError, RateRatio, MAX_CONVERT_AMOUNT_CENTS, MAX_RATE_E8, RATE_SCALE,
 };
 use rstar_storage::repo::{
     Book, BookRepo, ConfigRepo, Currency, CurrencyRepo, ExchangeRate, ExchangeRateRepo,
@@ -384,6 +384,17 @@ pub(crate) struct ConvertedAmount {
     pub(crate) rate_legs: Vec<FxRateLegDto>,
 }
 
+/// identity 短路同样受换算金额绝对界约束（`i64::MIN` 不得取绝对值溢出）。
+fn ensure_convert_amount(input_cents: i64) -> Result<(), StorageError> {
+    if i128::from(input_cents).abs() > i128::from(MAX_CONVERT_AMOUNT_CENTS) {
+        return Err(fx_err(
+            "amount_overflow",
+            format!("amount out of range: {input_cents}"),
+        ));
+    }
+    Ok(())
+}
+
 /// 内部解析核心：`convert_currency_amount` 与所有明细写入共用同一实现。
 ///
 /// `allow_disabled_currency` 仅用于编辑已有明细：保留原行已停用的币种，
@@ -457,6 +468,7 @@ fn resolve_amount_inner(
         .map_or(base_decimals, |c| c.decimals);
 
     if input_cents == 0 || selected_is_main {
+        ensure_convert_amount(input_cents)?;
         return Ok(ConvertedAmount {
             amount_cents: input_cents,
             currency_amount_cents: 0,
@@ -562,12 +574,13 @@ pub(crate) fn convert_currency_amount_on(
     conn: &Connection,
     input: CurrencyConversionInput,
 ) -> Result<CurrencyConversionDto, StorageError> {
-    let resolved = resolve_detail_amount(
+    let resolved = resolve_detail_amount_for_edit(
         conn,
         input.book_id,
         input.selected_currency_id,
         input.input_cents,
         &input.local_date,
+        input.existing_currency_id,
     )?;
     Ok(CurrencyConversionDto {
         amount_cents: resolved.amount_cents,

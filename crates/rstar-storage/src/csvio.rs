@@ -1651,6 +1651,9 @@ fn parse_row(
 
 /// CSV 导入行写入的完整快照（v11）：直记行 identity；v2 外币按基准/原币反推 e8；
 /// 旧行/无法反推时退回 `legacy_x1000` 或 `legacy_invalid`。
+///
+/// 旧 v1/v2 文件缺少高精度 e8 字段时这里只能按旧镜像/无效值保留快照；
+/// 更严格的行级拒绝须由导入校验先拦截，不能依赖本函数兜底。
 fn import_currency_snapshot(parsed: &ParsedRow, v2: bool) -> (i64, &'static str, bool) {
     use rstar_core::currency::{round_div_half_up, MAX_RATE_E8};
     if parsed.currency_id == 0 {

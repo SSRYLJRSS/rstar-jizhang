@@ -1189,7 +1189,8 @@ impl InsertCtx<'_> {
             import_row_key: Some(import_row_key.clone()),
             ..Default::default()
         };
-        DetailRepo::new(self.conn).insert(&detail)?;
+        let id = DetailRepo::new(self.conn).insert(&detail)?;
+        DetailRepo::new(self.conn).set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
         Ok(ExpectedDetail {
             detail_type: detail.detail_type,
             from_src: detail.from_src,
@@ -1321,6 +1322,7 @@ impl InsertCtx<'_> {
             ..Default::default()
         };
         let id = DetailRepo::new(self.conn).insert(&detail)?;
+        DetailRepo::new(self.conn).set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
         let expected = ExpectedDetail {
             detail_type: detail.detail_type,
             from_src: detail.from_src,
@@ -3259,6 +3261,57 @@ mod tests {
         for account in accounts {
             let expected = if account.name == "现金" { -846 } else { -154 };
             assert_eq!(account.balance_cents, expected);
+        }
+    }
+
+    #[test]
+    fn committed_rows_write_identity_currency_snapshot() {
+        let conn = seeded_conn();
+        let root = TempRoot::new("snapshot");
+        let mut expense = entry("快照账本", "现金", 1_000, 2);
+        expense.refund_cents = 300;
+        expense.refund_account = Some("现金".to_string());
+        let report = commit_plan(
+            &conn,
+            &plan("快照账本", vec![MappedRow::Expense(expense)]),
+            None,
+            &options(&root),
+        )
+        .unwrap();
+        let rows: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT id FROM details WHERE import_batch_id = ?1 ORDER BY id")
+                .unwrap();
+            stmt.query_map([report.batch_id], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(rows.len(), 2, "应同时命中父单与退款子单插入路径");
+        for id in rows {
+            assert_eq!(
+                DetailRepo::new(&conn).currency_snapshot(id).unwrap(),
+                (100_000_000, String::new(), "identity".to_string(), false)
+            );
+            let raw: (i64, String, String, i64, i64, Option<i64>) = conn
+                .query_row(
+                    "SELECT currency_id, currency_rate_date, currency_rate_source,
+                            currency_rate_est, currency_rate_x1000, currency_amount_cents
+                     FROM details WHERE id = ?1",
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )
+                .unwrap();
+            assert_eq!(raw, (0, String::new(), "identity".into(), 0, 1000, None));
         }
     }
 }

@@ -9002,11 +9002,13 @@ impl SseDecode for crate::api::CurrencyConversionInput {
         let mut var_selectedCurrencyId = <i64>::sse_decode(deserializer);
         let mut var_inputCents = <i64>::sse_decode(deserializer);
         let mut var_localDate = <String>::sse_decode(deserializer);
+        let mut var_existingCurrencyId = <i64>::sse_decode(deserializer);
         return crate::api::CurrencyConversionInput {
             book_id: var_bookId,
             selected_currency_id: var_selectedCurrencyId,
             input_cents: var_inputCents,
             local_date: var_localDate,
+            existing_currency_id: var_existingCurrencyId,
         };
     }
 }
@@ -12322,6 +12324,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CurrencyConversionInput {
             self.selected_currency_id.into_into_dart().into_dart(),
             self.input_cents.into_into_dart().into_dart(),
             self.local_date.into_into_dart().into_dart(),
+            self.existing_currency_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14336,6 +14339,7 @@ impl SseEncode for crate::api::CurrencyConversionInput {
         <i64>::sse_encode(self.selected_currency_id, serializer);
         <i64>::sse_encode(self.input_cents, serializer);
         <String>::sse_encode(self.local_date, serializer);
+        <i64>::sse_encode(self.existing_currency_id, serializer);
     }
 }
 

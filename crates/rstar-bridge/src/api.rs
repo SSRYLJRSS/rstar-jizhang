@@ -454,12 +454,6 @@ pub(crate) fn current_book_id(conn: &Connection) -> i64 {
         .unwrap_or(DEFAULT_BOOK_ID)
 }
 
-/// 当前账本是否允许写入（门禁语义见 [`fx::ensure_book_writable`]）。
-fn ensure_current_book_writable(conn: &Connection) -> Result<(), StorageError> {
-    fx::ensure_book_writable(conn, current_book_id(conn))?;
-    Ok(())
-}
-
 /// 账本行 → AppInfo DTO（[`open_db`] / [`switch_book`] 共用）。
 fn app_info_of_book(conn: &Connection, book: Book) -> Result<AppInfo, StorageError> {
     let audit = fx::book_currency_audit(conn, book.id)?;
@@ -3232,8 +3226,9 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
         rows.push(d);
     }
     let first = &rows[0];
+    let first_snapshot = DetailRepo::new(conn).currency_snapshot(first.id)?;
     for d in &rows[1..] {
-        // 结果单只保留一份分类/商家/计入/结算/币种字段，混合语义会让统计
+        // 结果单只保留一份分类/商家/计入/结算/币种与汇率快照字段，混合语义会让统计
         // 口径随「首行是谁」整体翻转，因此在写入前拒绝，而不是静默取首行。
         if d.book_id != first.book_id
             || d.detail_type != first.detail_type
@@ -3241,6 +3236,7 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
             || d.currency_id != first.currency_id
             || d.target_account_id != first.target_account_id
             || d.currency_rate_x1000 != first.currency_rate_x1000
+            || DetailRepo::new(conn).currency_snapshot(d.id)? != first_snapshot
             || d.group_id != first.group_id
             || d.category_id != first.category_id
             || d.shop_id != first.shop_id
@@ -3252,7 +3248,8 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
             || d.installment != first.installment
         {
             return Err(StorageError::Invalid(
-                "只能合并同账本/同账户/同类型且分类、币种、计入与结算状态一致的账单".into(),
+                "只能合并同账本/同账户/同类型且分类、币种、汇率快照、计入与结算状态一致的账单"
+                    .into(),
             ));
         }
     }
@@ -3326,7 +3323,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
         .unwrap_or(first.time_ms);
     let tx = conn.unchecked_transaction()?;
     fx::ensure_book_writable(&tx, first.book_id)?;
-    let first_snapshot = DetailRepo::new(&tx).currency_snapshot(first.id)?;
     let new_id = DetailRepo::new(&tx).insert(&Detail {
         book_id: first.book_id,
         detail_type: first.detail_type,
@@ -4339,7 +4335,16 @@ fn transfer_details_to_book_on(
                     .map_err(map_photo_copy_error)?;
                 copy.img_json = rewritten;
             }
+            // 两个账本主币一致（上方已校验同币种）；外币明细的原币→主币快照随行保留。
+            let snapshot = d_repo.currency_snapshot(d.id)?;
             let new_id = d_repo.insert(&copy)?;
+            d_repo.set_currency_snapshot(
+                new_id,
+                snapshot.0,
+                &snapshot.1,
+                &snapshot.2,
+                snapshot.3,
+            )?;
             set_detail_tags_on(&tx, new_id, tags)?;
             if let Some(gi) = row.combo_group_index {
                 new_combo_ids[gi].push(new_id);
@@ -4620,6 +4625,7 @@ fn confirm_pre_detail_inner(
         return Err(StorageError::Invalid("确认金额不能大于待确认金额".into()));
     }
     fx::ensure_book_writable(conn, d.book_id)?;
+    let snapshot = repo.currency_snapshot(id)?;
     let affected = [d.account_id.unwrap_or(0), d.target_account_id.unwrap_or(0)];
     let confirmed_id = if amount_cents == d.amount_cents {
         let mut full = d.clone();
@@ -4653,7 +4659,9 @@ fn confirm_pre_detail_inner(
         confirmed.refund_amount_cents = None;
         confirmed.refund_account_id = None;
         confirmed.last_update_ms = now_ms;
-        repo.insert(&confirmed)?
+        let new_id = repo.insert(&confirmed)?;
+        repo.set_currency_snapshot(new_id, snapshot.0, &snapshot.1, &snapshot.2, snapshot.3)?;
+        new_id
     };
     recalc_accounts_checked(conn, &affected)?;
     Ok(confirmed_id)
@@ -6287,6 +6295,8 @@ pub struct CurrencyConversionInput {
     pub input_cents: i64,
     /// 交易本地日期 `YYYY-MM-DD`
     pub local_date: String,
+    /// 编辑已有明细时原行币种 id（0 = 新建/非编辑）；非 0 仅允许保留该行已停用的合法币种
+    pub existing_currency_id: i64,
 }
 
 /// 汇率腿（单腿/交叉各一条；CNY 基准腿不产生腿）。
@@ -8719,7 +8729,7 @@ pub fn run_due_cycles(now_ms: i64) -> Result<CycleRunReportDto, BridgeError> {
 
 /// 连接级 [`run_due_cycles`]。
 fn run_due_cycles_on(conn: &Connection, now_ms: i64) -> Result<CycleRunReportDto, StorageError> {
-    ensure_current_book_writable(conn)?;
+    // 旧非 RMB 待审计账本由引擎按账本跳过，当前账本只读不应阻断其他账本的周期补跑。
     let r = run_due_cycles_engine(conn, now_ms)?;
     Ok(CycleRunReportDto {
         generated: r.generated,
@@ -9686,6 +9696,43 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
     if input.amount_cents < 0 {
         return Err(StorageError::Invalid("模板金额不能为负".into()));
     }
+    let repo = TemplateRepo::new(conn);
+    let existing = if input.edit_id > 0 {
+        Some(repo.get(input.edit_id)?)
+    } else {
+        None
+    };
+    let effective_book_id = existing.as_ref().map_or(input.book_id, |t| t.book_id);
+    fx::ensure_book_writable(conn, effective_book_id)?;
+    if input.currency_id != 0 {
+        let currency = CurrencyRepo::new(conn)
+            .get(input.currency_id)
+            .map_err(|e| match e {
+                StorageError::NotFound(..) => fx::fx_err(
+                    "currency_not_found",
+                    format!("currency id={}", input.currency_id),
+                ),
+                other => other,
+            })?;
+        if currency.deleted {
+            return Err(fx::fx_err(
+                "currency_not_found",
+                format!("currency id={}", input.currency_id),
+            ));
+        }
+        if currency.decimals_unknown || (currency.decimals != 0 && currency.decimals != 2) {
+            return Err(fx::fx_err(
+                "decimals_unsupported",
+                format!("currency {} decimals unsupported", currency.code),
+            ));
+        }
+        if !currency.enabled {
+            return Err(fx::fx_err(
+                "currency_disabled",
+                format!("currency {} is disabled", currency.code),
+            ));
+        }
+    }
     let fields = rstar_storage::repo::TemplateFields {
         detail_type: input.detail_type as i32,
         // 模板只存所选原币与该原币金额；汇率由明细保存时按交易日重算。
@@ -9702,9 +9749,7 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
         remark: input.remark,
         tag_ids: input.tag_ids,
     };
-    let repo = TemplateRepo::new(conn);
-    if input.edit_id > 0 {
-        let mut t = repo.get(input.edit_id)?;
+    if let Some(mut t) = existing {
         // 模板不跨账本移动：编辑只改内容。
         t.name = name;
         t.detail_json = rstar_storage::repo::fields_to_json(&fields);
@@ -16367,6 +16412,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 1234,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16390,6 +16436,7 @@ mod tests {
                     selected_currency_id: selected,
                     input_cents: cents,
                     local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
                 },
             )
             .unwrap_err();
@@ -16407,6 +16454,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 0,
                 local_date: "bad-date".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap_err();
@@ -16419,6 +16467,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 0,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap_err();
@@ -16444,6 +16493,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 12_345,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16459,6 +16509,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16490,6 +16541,7 @@ mod tests {
                     selected_currency_id: 0,
                     input_cents: cents,
                     local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
                 },
             )
             .unwrap();
@@ -16516,6 +16568,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 0,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16533,6 +16586,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: -10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16547,6 +16601,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 777,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16563,6 +16618,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 100,
                 local_date: "2026-02-30".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap_err();
@@ -16581,6 +16637,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16624,6 +16681,7 @@ mod tests {
                 selected_currency_id: jpy,
                 input_cents: 100_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16646,6 +16704,7 @@ mod tests {
                     selected_currency_id: usd,
                     input_cents: bad,
                     local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
                 },
             )
             .unwrap_err();
@@ -16683,6 +16742,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-13".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16706,6 +16766,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-11".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16721,6 +16782,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-09".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16746,6 +16808,7 @@ mod tests {
                 selected_currency_id: eur,
                 input_cents: 10_000,
                 local_date: "2026-12-12".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16774,6 +16837,7 @@ mod tests {
                 selected_currency_id: gbp,
                 input_cents: 10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16803,6 +16867,7 @@ mod tests {
                 selected_currency_id: broken,
                 input_cents: 100,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap_err();
@@ -16827,6 +16892,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16853,6 +16919,7 @@ mod tests {
                 selected_currency_id: eur,
                 input_cents: 10_000,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16890,6 +16957,7 @@ mod tests {
                 selected_currency_id: jpy,
                 input_cents: 100_000,
                 local_date: "2026-12-11".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -16918,6 +16986,7 @@ mod tests {
                     selected_currency_id: selected,
                     input_cents: cents,
                     local_date: date.into(),
+                    existing_currency_id: 0,
                 },
             )
         };
@@ -25337,6 +25406,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 100,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -26303,6 +26373,7 @@ mod tests {
                         selected_currency_id: 0,
                         input_cents: 0,
                         local_date: "2026-12-15".into(),
+                        existing_currency_id: 0,
                     },
                 )
                 .unwrap_err()
@@ -26439,6 +26510,7 @@ mod tests {
                 selected_currency_id: 0,
                 input_cents: 10,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -26451,6 +26523,7 @@ mod tests {
                 selected_currency_id: usd,
                 input_cents: 100,
                 local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
             },
         )
         .unwrap();
@@ -26474,6 +26547,7 @@ mod tests {
                     selected_currency_id: selected,
                     input_cents: 0,
                     local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
                 },
             )
             .unwrap_err();
@@ -26487,6 +26561,7 @@ mod tests {
                     selected_currency_id: usd,
                     input_cents: 777,
                     local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
                 },
             )
             .unwrap();
@@ -26892,5 +26967,477 @@ mod tests {
                 .unwrap(),
             (100_000_000, String::new(), "identity".into(), false)
         );
+    }
+
+    // ---- C6-Rust 复核修复回归：B1–B3 漏写快照 + N1/N2/N3/N4/N5 ----
+
+    #[test]
+    fn stage1_identity_short_circuit_enforces_amount_bound() {
+        let conn = seeded();
+        let max = rstar_core::currency::MAX_CONVERT_AMOUNT_CENTS;
+        for bad in [max + 1, i64::MAX, i64::MIN] {
+            for selected in [0, RMB_ID] {
+                let err =
+                    fx::resolve_detail_amount(&conn, DEFAULT_BOOK_ID, selected, bad, "2026-12-15")
+                        .unwrap_err();
+                assert_eq!(
+                    fx_error_code(&err),
+                    "amount_overflow",
+                    "selected={selected} cents={bad}"
+                );
+            }
+            let err = convert_currency_amount_on(
+                &conn,
+                CurrencyConversionInput {
+                    book_id: DEFAULT_BOOK_ID,
+                    selected_currency_id: 0,
+                    input_cents: bad,
+                    local_date: "2026-12-15".into(),
+                    existing_currency_id: 0,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(fx_error_code(&err), "amount_overflow", "cents={bad}");
+        }
+        for ok in [max, -max, 0] {
+            let resolved =
+                fx::resolve_detail_amount(&conn, DEFAULT_BOOK_ID, 0, ok, "2026-12-15").unwrap();
+            assert_eq!(resolved.amount_cents, ok);
+        }
+    }
+
+    #[test]
+    fn stage1_convert_preview_edit_context_allows_existing_disabled_currency() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let now = 1_795_860_000_000;
+        let id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+        conn.execute("UPDATE currencies SET use = 0 WHERE id = ?1", [usd])
+            .unwrap();
+
+        // 新建/新选择上下文（existing=0）：停用币种仍拒绝。
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 100,
+                local_date: "2026-12-15".into(),
+                existing_currency_id: 0,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_disabled");
+
+        // 编辑上下文（existing=原行币种 id）：保留已有停用合法币种可预览。
+        let preview = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: usd,
+                input_cents: 100,
+                local_date: "2026-12-15".into(),
+                existing_currency_id: usd,
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.amount_cents, 712);
+        assert_eq!(preview.currency_id, usd);
+        assert_eq!(preview.currency_rate_e8, 712_340_000);
+        assert_eq!(preview.currency_rate_source, "manual");
+        assert_eq!(preview.currency_rate_date, "");
+        assert!(!preview.currency_rate_est);
+
+        // 写路径编辑同一停用原币种仍成功并保留快照。
+        update_detail_on(
+            &conn,
+            id,
+            i64::from(detail_type::EXPENSE),
+            100,
+            gid,
+            cid,
+            acc,
+            0,
+            now,
+            now + 1,
+            String::new(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(id).unwrap(),
+            (712_340_000, String::new(), "manual".into(), false)
+        );
+
+        // 改选另一个停用币种：即使带编辑上下文也必须拒绝。
+        let aud = add_test_currency(&conn, "AUD", 2, false, false);
+        fx::write_manual_rate_e8(&conn, aud, 700_000_000).unwrap();
+        let err = convert_currency_amount_on(
+            &conn,
+            CurrencyConversionInput {
+                book_id: DEFAULT_BOOK_ID,
+                selected_currency_id: aud,
+                input_cents: 100,
+                local_date: "2026-12-15".into(),
+                existing_currency_id: usd,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "currency_disabled");
+    }
+
+    #[test]
+    fn stage1_partial_confirm_foreign_pre_copies_currency_snapshot() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let now = 1_795_860_000_000;
+        let id = DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                from_src: source::MANUAL,
+                time_ms: now,
+                amount_cents: 7_123,
+                currency_id: usd,
+                currency_amount_cents: Some(1_000),
+                currency_rate_x1000: 7_123,
+                group_id: Some(gid),
+                category_id: Some(cid),
+                account_id: Some(acc),
+                is_pre: true,
+                paid: Some(false),
+                last_update_ms: now,
+                ..Default::default()
+            })
+            .unwrap();
+        DetailRepo::new(&conn)
+            .set_currency_snapshot(id, 712_340_000, "", "manual", false)
+            .unwrap();
+
+        let confirmed = confirm_pre_detail_on(&conn, id, 4_000, now + 1).unwrap();
+        assert_ne!(confirmed, id);
+        let c = DetailRepo::new(&conn).get(confirmed).unwrap();
+        assert_eq!(c.amount_cents, 4_000);
+        assert_eq!(c.currency_id, usd);
+        assert_eq!(c.currency_amount_cents, Some(561));
+        assert_eq!(c.currency_rate_x1000, 7_123);
+        assert!(!c.is_pre);
+        assert_eq!(c.paid, Some(true));
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(confirmed).unwrap(),
+            (712_340_000, String::new(), "manual".into(), false)
+        );
+        let rest = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(rest.amount_cents, 3_123);
+        assert_eq!(rest.currency_amount_cents, Some(439));
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(id).unwrap(),
+            (712_340_000, String::new(), "manual".into(), false)
+        );
+    }
+
+    #[test]
+    fn stage1_cross_book_transfer_preserves_identity_and_foreign_snapshots() {
+        let conn = seeded();
+        let photo_root = transfer_photo_root("c6-snapshot");
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
+            .unwrap()
+            .book_id;
+        AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: target,
+                name: "现金".into(),
+                currency_id: RMB_ID,
+                include_in_net: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let now = 1_800_000_000_000;
+        let rmb_id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            1_234,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            RMB_ID,
+            "2026-12-15",
+        )
+        .unwrap();
+        let foreign_id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+
+        let copied = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![rmb_id, foreign_id],
+                target_book_id: target,
+                now_ms: 0,
+            },
+            false,
+            &photo_root,
+        )
+        .unwrap();
+        assert_eq!(copied.len(), 2);
+        let rows: Vec<Detail> = copied
+            .iter()
+            .map(|id| DetailRepo::new(&conn).get(*id).unwrap())
+            .collect();
+        let identity_row = rows.iter().find(|d| d.currency_id == 0).unwrap();
+        assert_eq!(identity_row.amount_cents, 1_234);
+        assert_eq!(identity_row.currency_amount_cents, None);
+        assert_eq!(identity_row.currency_rate_x1000, 1000);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .currency_snapshot(identity_row.id)
+                .unwrap(),
+            (100_000_000, String::new(), "identity".into(), false)
+        );
+        let foreign_row = rows.iter().find(|d| d.currency_id == usd).unwrap();
+        assert_eq!(foreign_row.amount_cents, 712);
+        assert_eq!(foreign_row.currency_amount_cents, Some(100));
+        assert_eq!(foreign_row.currency_rate_x1000, 7_123);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .currency_snapshot(foreign_row.id)
+                .unwrap(),
+            (712_340_000, String::new(), "manual".into(), false)
+        );
+        std::fs::remove_dir_all(&photo_root).ok();
+    }
+
+    #[test]
+    fn stage1_merge_rejects_mismatched_currency_snapshot_even_if_mirror_matches() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let now = 1_795_860_000_000;
+        let a = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+        let b = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            200,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+        // 同 currency_id、同 x1000 镜像（7123）但 e8 快照不同。
+        DetailRepo::new(&conn)
+            .set_currency_snapshot(b, 712_349_000, "", "manual", false)
+            .unwrap();
+        let err = merge_details_on(
+            &conn,
+            &MergeDetailsInput {
+                ids: vec![a, b],
+                remark: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("汇率快照"),
+            "应拒绝快照不一致的合并: {err}"
+        );
+        let repo = DetailRepo::new(&conn);
+        assert!(!repo.get(a).unwrap().deleted);
+        assert!(!repo.get(b).unwrap().deleted);
+        assert_eq!(
+            repo.list_by_range(DEFAULT_BOOK_ID, now - 1, now + 1)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn stage1_run_due_cycles_skips_legacy_book_when_current_book_readonly() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let legacy = insert_test_book(&conn, "旧美元", usd, 1);
+        let lagg = insert_account_on(&conn, legacy, "旧账户".into(), 0, 0, 0, true).unwrap();
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, legacy)
+            .unwrap();
+        let now = days_from_civil(2026, 11, 20) * DAY_MS;
+        insert_cycle_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            "人民币周期".into(),
+            i64::from(detail_type::EXPENSE),
+            500,
+            i64::from(PERIOD_DAY),
+            now,
+            acc,
+            gid,
+            cid,
+            String::new(),
+        )
+        .unwrap();
+        insert_cycle_on(
+            &conn,
+            legacy,
+            "旧美元周期".into(),
+            i64::from(detail_type::EXPENSE),
+            1_000,
+            i64::from(PERIOD_DAY),
+            now,
+            lagg,
+            0,
+            0,
+            String::new(),
+        )
+        .unwrap();
+        let report = run_due_cycles_on(&conn, now).unwrap();
+        assert_eq!(report.generated, 1);
+        assert!(report.skipped_import >= 1);
+        let rows = DetailRepo::new(&conn)
+            .list_by_range(DEFAULT_BOOK_ID, 0, i64::MAX)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .currency_snapshot(rows[0].id)
+                .unwrap(),
+            (100_000_000, String::new(), "identity".into(), false)
+        );
+        let legacy_rows = DetailRepo::new(&conn)
+            .list_by_range(legacy, 0, i64::MAX)
+            .unwrap();
+        assert!(legacy_rows.is_empty());
+    }
+
+    #[test]
+    fn stage1_save_template_validates_book_gate_and_currency() {
+        let conn = seeded();
+        let usd = c6_usd(&conn, 712_340_000);
+        let base = |book_id: i64, currency_id: i64| TemplateSaveInput {
+            book_id,
+            name: "模板".into(),
+            detail_type: 0,
+            amount_cents: 100,
+            currency_id,
+            local_date: "2026-12-15".into(),
+            ..Default::default()
+        };
+        let legacy = insert_test_book(&conn, "旧美元", usd, 1);
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(legacy, 0)).unwrap_err()),
+            "legacy_audit_pending"
+        );
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(999_999, 0)).unwrap_err()),
+            "book_not_found"
+        );
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(DEFAULT_BOOK_ID, 999_999)).unwrap_err()),
+            "currency_not_found"
+        );
+        let disabled = add_test_currency(&conn, "AUD", 2, false, false);
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(DEFAULT_BOOK_ID, disabled)).unwrap_err()),
+            "currency_disabled"
+        );
+        let unknown = add_test_currency(&conn, "BHD", 2, true, true);
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(DEFAULT_BOOK_ID, unknown)).unwrap_err()),
+            "decimals_unsupported"
+        );
+        let deleted = add_test_currency(&conn, "TWD", 2, true, false);
+        CurrencyRepo::new(&conn).soft_delete(deleted).unwrap();
+        assert_eq!(
+            fx_error_code(&save_template_on(&conn, base(DEFAULT_BOOK_ID, deleted)).unwrap_err()),
+            "currency_not_found"
+        );
+
+        let ok = save_template_on(&conn, base(DEFAULT_BOOK_ID, usd)).unwrap();
+        let list = list_templates_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        let t = list.iter().find(|t| t.id == ok).unwrap();
+        assert_eq!(t.currency_id, usd);
+        assert_eq!(t.amount_cents, 100);
+        assert_eq!(t.currency_amount_cents, 100);
+        assert_eq!(t.currency_rate_x1000, 1000);
+
+        // 编辑按模板原账本门禁（忽略请求里的 book_id 移动企图）。
+        let legacy_tid = rstar_storage::repo::TemplateRepo::new(&conn)
+            .insert(&Template {
+                book_id: legacy,
+                name: "旧模板".into(),
+                detail_json: rstar_storage::repo::fields_to_json(
+                    &rstar_storage::repo::TemplateFields {
+                        detail_type: 0,
+                        amount_cents: 100,
+                        ..Default::default()
+                    },
+                ),
+                ..Default::default()
+            })
+            .unwrap();
+        let err = save_template_on(
+            &conn,
+            TemplateSaveInput {
+                edit_id: legacy_tid,
+                book_id: DEFAULT_BOOK_ID,
+                name: "改名".into(),
+                detail_type: 0,
+                amount_cents: 100,
+                currency_id: 0,
+                local_date: "2026-12-15".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_error_code(&err), "legacy_audit_pending");
     }
 }
