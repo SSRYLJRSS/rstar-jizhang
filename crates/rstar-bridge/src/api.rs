@@ -351,7 +351,10 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
                 })
                 .is_some();
             if has_conn {
-                return with_conn(app_info_of);
+                return with_conn(|conn| {
+                    seed::ensure_preset_currencies(conn)?;
+                    app_info_of(conn)
+                });
             }
         }
     }
@@ -378,6 +381,7 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
     seed_if_empty(&conn).map_err(|e| BridgeError {
         message: format!("建账种子写入失败: {e}"),
     })?;
+    seed::ensure_preset_currencies(&conn)?;
     {
         let mut path_guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
@@ -6403,32 +6407,24 @@ pub struct FxCatalogMergeDto {
     pub skipped: i64,
 }
 
-/// 汇率服务入口的统一错误：返回稳定 `FX_ERR:internal`，避免没有依据的成功结果。
-fn fx_pending(name: &str) -> BridgeError {
-    BridgeError {
-        message: format!("{}internal: {name} is unavailable", fx::FX_ERR_PREFIX),
-    }
-}
-
 /// 读取汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
 pub fn fx_get_settings() -> Result<FxSettingsDto, BridgeError> {
-    Err(fx_pending("fx_get_settings"))
+    with_conn(fx::fx_get_settings_on).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 写入汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
-pub fn fx_set_settings(_input: FxSettingsInput) -> Result<FxSettingsDto, BridgeError> {
-    Err(fx_pending("fx_set_settings"))
+pub fn fx_set_settings(input: FxSettingsInput) -> Result<FxSettingsDto, BridgeError> {
+    with_conn(|conn| fx::fx_set_settings_on(conn, input)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 接受隐私同意（仅 version 1）；错误消息以 `FX_ERR:<code>:` 开头。
-pub fn fx_accept_consent(_version: i64) -> Result<FxSettingsDto, BridgeError> {
-    Err(fx_pending("fx_accept_consent"))
+pub fn fx_accept_consent(version: i64) -> Result<FxSettingsDto, BridgeError> {
+    with_conn(|conn| fx::fx_accept_consent_on(conn, version)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 批量写入外部报价并更新缓存；错误消息以 `FX_ERR:<code>:` 开头。
 pub fn fx_store_quotes(input: FxStoreQuotesInput) -> Result<FxStoreQuotesDto, BridgeError> {
-    let _ = input;
-    Err(fx_pending("fx_store_quotes"))
+    with_conn(|conn| fx::fx_store_quotes_on(conn, input)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 记录一次同步结果；错误消息以 `FX_ERR:<code>:` 开头。
@@ -6439,20 +6435,20 @@ pub fn fx_record_sync_result(
     at_ms: i64,
     rate_date: String,
 ) -> Result<(), BridgeError> {
-    let _ = (ok, source, error, at_ms, rate_date);
-    Err(fx_pending("fx_record_sync_result"))
+    with_conn(|conn| fx::fx_record_sync_result_on(conn, ok, source, error, at_ms, rate_date))
+        .map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 设置手动汇率；错误消息以 `FX_ERR:<code>:` 开头。
 pub fn fx_set_manual_rate(currency_id: i64, rate_decimal: String) -> Result<(), BridgeError> {
-    let _ = (currency_id, rate_decimal);
-    Err(fx_pending("fx_set_manual_rate"))
+    with_conn(|conn| fx::fx_set_manual_rate_on(conn, currency_id, rate_decimal))
+        .map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 清除手动汇率并从最新在线缓存恢复；错误消息以 `FX_ERR:<code>:` 开头。
 pub fn fx_clear_manual_rate(currency_id: i64) -> Result<(), BridgeError> {
-    let _ = currency_id;
-    Err(fx_pending("fx_clear_manual_rate"))
+    with_conn(|conn| fx::fx_clear_manual_rate_on(conn, currency_id))
+        .map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 查询 from → to 在交易日的汇率（方向 from→to）；错误消息以 `FX_ERR:<code>:` 开头。
@@ -6461,14 +6457,13 @@ pub fn fx_lookup_rate(
     to_code: String,
     local_date: String,
 ) -> Result<FxRateDto, BridgeError> {
-    let _ = (from_code, to_code, local_date);
-    Err(fx_pending("fx_lookup_rate"))
+    with_conn(|conn| fx::fx_lookup_rate_on(conn, from_code, to_code, local_date))
+        .map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 合并外部币种目录；错误消息以 `FX_ERR:<code>:` 开头。
 pub fn fx_merge_catalog(input: FxCatalogMergeInput) -> Result<FxCatalogMergeDto, BridgeError> {
-    let _ = input;
-    Err(fx_pending("fx_merge_catalog"))
+    with_conn(|conn| fx::fx_merge_catalog_on(conn, input)).map_err(fx::ensure_fx_error_prefix)
 }
 
 /// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
@@ -10577,7 +10572,10 @@ pub fn restore_backup(
     };
     result.map_err(BridgeError::from)?;
     drop(gate);
-    with_conn(app_info_of)
+    with_conn(|conn| {
+        seed::ensure_preset_currencies(conn)?;
+        app_info_of(conn)
+    })
 }
 
 /// `.rstar` 加密备份文件（创建结果）。
@@ -10852,7 +10850,10 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
         )?;
     }
     drop(gate);
-    with_conn(app_info_of)
+    with_conn(|conn| {
+        seed::ensure_preset_currencies(conn)?;
+        app_info_of(conn)
+    })
 }
 
 /// 取消 `.rstar` 恢复预检（删除暂存与票据）。
@@ -13196,7 +13197,7 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
         let db_path = dir.join("ledger.db");
         *DB_PATH
             .lock()
@@ -13227,6 +13228,241 @@ mod tests {
             leftovers.is_empty(),
             "预写失败后不应有恢复产物：{leftovers:?}"
         );
+    }
+
+    fn preset_counts(conn: &Connection) -> (i64, i64, i64) {
+        conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN deleted = 0 AND use = 1 THEN 1 ELSE 0 END), 0),
+                    COUNT(DISTINCT UPPER(code))
+             FROM currencies",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn fx_public_api_roundtrip_through_global_conn() {
+        let dir = unique_temp_dir("mc4-fx-public");
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(!fx_get_settings().unwrap().enabled);
+
+        let err = fx_set_manual_rate(0, "7".into()).unwrap_err();
+        assert!(
+            err.message.starts_with("FX_ERR:currency_read_only:"),
+            "{}",
+            err.message
+        );
+        let accepted = fx_accept_consent(1).unwrap();
+        assert_eq!(accepted.consent_version, 1);
+        let saved = fx_set_settings(FxSettingsInput {
+            enabled: true,
+            self_host_url: String::new(),
+            source_order: vec!["frankfurter".into(), "ecb".into()],
+        })
+        .unwrap();
+        assert!(saved.enabled);
+
+        let usd_id: i64 = {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .as_ref()
+                .unwrap()
+                .query_row("SELECT id FROM currencies WHERE code = 'USD'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        fx_set_manual_rate(usd_id, "7.1234".into()).unwrap();
+        let looked = fx_lookup_rate("USD".into(), "CNY".into(), "2026-12-15".into()).unwrap();
+        assert_eq!(looked.rate_e8, 712_340_000);
+        assert_eq!(looked.source, "manual");
+
+        let stored = fx_store_quotes(FxStoreQuotesInput {
+            base_code: "CNY".into(),
+            source: "frankfurter".into(),
+            fetched_ms: 123,
+            quotes: vec![FxQuoteInput {
+                quote_code: "JPY".into(),
+                rate_decimal: "24.199".into(),
+                rate_date: "2026-12-15".into(),
+            }],
+        })
+        .unwrap();
+        assert_eq!(stored.stored, 1);
+        assert_eq!(stored.skipped, 0);
+        assert_eq!(stored.currencies_updated, 1);
+        fx_record_sync_result(
+            true,
+            "frankfurter".into(),
+            String::new(),
+            500,
+            "2026-12-15".into(),
+        )
+        .unwrap();
+        let settings = fx_get_settings().unwrap();
+        assert_eq!(settings.last_sync_ms, 500);
+        assert!(settings.last_sync_ok);
+        assert_eq!(settings.last_rate_date, "2026-12-15");
+
+        let merged = fx_merge_catalog(FxCatalogMergeInput {
+            entries: vec![FxCatalogEntryInput {
+                code: "CHF".into(),
+                name: "Swiss Franc".into(),
+                symbol: "Fr".into(),
+            }],
+        })
+        .unwrap();
+        assert_eq!(merged.inserted, 1);
+        assert_eq!(merged.updated, 0);
+        assert_eq!(merged.skipped, 0);
+
+        let err = fx_lookup_rate("CNY".into(), "NZD".into(), "2026-12-15".into()).unwrap_err();
+        assert!(
+            err.message.starts_with("FX_ERR:currency_not_found:"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn preset_present_after_open_fast_path() {
+        let dir = unique_temp_dir("mc4-open");
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let dir_s = dir.to_string_lossy().to_string();
+        let info = open_db(dir_s.clone()).unwrap();
+        assert_eq!(info.display_currency_code, "CNY");
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(preset_counts(conn), (15, 15, 15));
+        }
+
+        // 硬删一个预置币种：快路径再次 open_db 必须补齐，证明快路径也调用 ensure。
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            conn.execute("DELETE FROM currencies WHERE code = 'EUR'", [])
+                .unwrap();
+            assert_eq!(preset_counts(conn).0, 14);
+        }
+        open_db(dir_s.clone()).unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(preset_counts(conn), (15, 15, 15));
+            let thb: i64 = conn
+                .query_row("SELECT id FROM currencies WHERE code = 'THB'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            CurrencyRepo::new(conn).soft_delete(thb).unwrap();
+        }
+        open_db(dir_s).unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(preset_counts(conn), (15, 14, 15));
+            let thb_deleted: i64 = conn
+                .query_row(
+                    "SELECT deleted FROM currencies WHERE code = 'THB'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(thb_deleted, 1);
+        }
+    }
+
+    #[test]
+    fn preset_present_after_db_and_rstar_restore() {
+        let root = unique_temp_dir("mc4-restore");
+        let live_dir = root.join("live");
+        let backup_dir = root.join("backups");
+        std::fs::create_dir_all(&live_dir).unwrap();
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+
+        // 来源旧库：只有 CNY 与默认账本，不含预置 15 条。
+        let src_db = root.join("legacy-source.db");
+        {
+            let conn = rstar_storage::open(&src_db).unwrap();
+            seed::seed_default_data(&conn).unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+            let n: i64 = conn
+                .query_row("SELECT COUNT(*) FROM currencies", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1);
+        }
+        open_db(live_dir.to_string_lossy().to_string()).unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            assert_eq!(preset_counts(guard.as_ref().unwrap()), (15, 15, 15));
+        }
+
+        // .db 恢复：候选库无预置，恢复成功后必须补齐 15 条。
+        let db_candidate = backup_dir.join("legacy.db");
+        std::fs::copy(&src_db, &db_candidate).unwrap();
+        let restored = restore_backup(
+            vec![backup_dir.to_string_lossy().to_string()],
+            db_candidate.to_string_lossy().to_string(),
+            1_700_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(restored.book_id, DEFAULT_BOOK_ID);
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(preset_counts(conn), (15, 15, 15));
+            assert_eq!(ConfigRepo::new(conn).get("fx_enabled").unwrap(), None);
+        }
+
+        // .rstar 恢复：包内同样只有 CNY；commit_rstar_restore 后补齐预置。
+        let pkg_path = root.join("legacy.rstar");
+        rstar_storage::backup_package::write_package(
+            &src_db,
+            &[],
+            &pkg_path,
+            None,
+            1_700_000_100_000,
+        )
+        .unwrap();
+        let preview = inspect_rstar_backup(
+            pkg_path.to_string_lossy().to_string(),
+            None,
+            1_700_000_200_000,
+        )
+        .unwrap();
+        assert_eq!(
+            preview.schema_version,
+            i64::from(rstar_storage::migrate::SCHEMA_VERSION)
+        );
+        let after_bundle = commit_rstar_restore(preview.ticket, 1_700_000_300_000).unwrap();
+        assert_eq!(after_bundle.book_id, DEFAULT_BOOK_ID);
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(preset_counts(conn), (15, 15, 15));
+            assert_eq!(ConfigRepo::new(conn).get("fx_enabled").unwrap(), None);
+            seed::ensure_preset_currencies(conn).unwrap();
+            assert_eq!(preset_counts(conn), (15, 15, 15));
+        }
     }
 
     #[test]
@@ -23829,7 +24065,7 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
         {
             let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             *guard = Some(conn);
@@ -24843,8 +25079,20 @@ mod tests {
         xls_cfb_standard(&workbook)
     }
 
+    static BRIDGE_GLOBALS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     struct BridgeGlobalsGuard {
         dir: std::path::PathBuf,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl BridgeGlobalsGuard {
+        fn new(dir: std::path::PathBuf) -> Self {
+            let lock = BRIDGE_GLOBALS_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Self { dir, _lock: lock }
+        }
     }
 
     impl Drop for BridgeGlobalsGuard {
@@ -24860,10 +25108,6 @@ mod tests {
     #[test]
     fn xxjz_sheet_inspect_commit_undo_roundtrip() {
         let conn = seeded();
-        {
-            let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(conn);
-        }
         let dir = std::env::temp_dir().join(format!(
             "rstar-xxjz-bridge-{}-{}",
             std::process::id(),
@@ -24872,7 +25116,11 @@ mod tests {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        let _guard = BridgeGlobalsGuard { dir: dir.clone() };
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        {
+            let mut guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(conn);
+        }
         let photo_root = dir.join("rstar-photos");
         std::fs::create_dir_all(photo_root.join("gen-test").join("photos")).unwrap();
         std::fs::write(photo_root.join("CURRENT"), "gen-test\n").unwrap();
