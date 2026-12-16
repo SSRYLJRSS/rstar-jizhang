@@ -313,6 +313,37 @@ pub fn current_version(conn: &Connection) -> Result<i32, StorageError> {
     Ok(v)
 }
 
+/// 按 v11 审计谓词重算单个账本的 `currency_audit`（旧数据导入/修复共用）。
+///
+/// 谓词与 v11 回填 SQL 保持一致（含软删明细）：非 RMB 书币种、账户/明细币种
+/// 不一致、明细 `legacy_invalid`、引用 `legacy_invalid` 币种、引用小数位未知币种
+/// 任一命中即 1，否则 0。多步导入在全部实体落库后调用。
+pub fn recompute_book_currency_audit(conn: &Connection, book_id: i64) -> Result<(), StorageError> {
+    conn.execute(
+        "UPDATE books
+         SET currency_audit = CASE
+           WHEN currency_id <> 0 THEN 1
+           WHEN EXISTS (SELECT 1 FROM accounts a
+                        WHERE a.book_id = books.id AND a.currency_id <> books.currency_id) THEN 1
+           WHEN EXISTS (SELECT 1 FROM details d
+                        WHERE d.book_id = books.id
+                          AND d.currency_id <> 0
+                          AND d.currency_id <> books.currency_id) THEN 1
+           WHEN EXISTS (SELECT 1 FROM details d
+                        WHERE d.book_id = books.id
+                          AND d.currency_rate_source = 'legacy_invalid') THEN 1
+           WHEN EXISTS (SELECT 1 FROM details d JOIN currencies c ON c.id = d.currency_id
+                        WHERE d.book_id = books.id AND c.rate_source = 'legacy_invalid') THEN 1
+           WHEN EXISTS (SELECT 1 FROM details d JOIN currencies c ON c.id = d.currency_id
+                        WHERE d.book_id = books.id AND c.decimals_unknown = 1) THEN 1
+           ELSE 0
+         END
+         WHERE id = ?1",
+        [book_id],
+    )?;
+    Ok(())
+}
+
 /// 把库迁移到最新版本。重复调用是幂等的。
 pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
     let migrations = migrations();

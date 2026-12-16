@@ -1795,4 +1795,46 @@ mod tests {
         assert_eq!(bundle, "{\"refresh\":\"LOCAL_BUNDLE\"}");
         assert_eq!(drive, "LOCAL_DRIVE");
     }
+
+    #[test]
+    fn rstar_v10_preview_warns_migration_to_v11() {
+        let dir = TempDir::new("preview_v10");
+        let b_db = dir.path().join("v10.db");
+        {
+            let conn = Connection::open(&b_db).unwrap();
+            crate::migrate::migrate_to(&conn, 10).unwrap();
+            conn.execute_batch(
+                "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort, deleted)
+                 VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0, 0);
+                 INSERT INTO books(id, name, currency_id) VALUES (9, 'v10-book', 0);
+                 INSERT INTO accounts(id, book_id, type, name, currency_id)
+                 VALUES (90, 9, 0, 'cash', 0);
+                 INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, currency_id,
+                                     currency_rate_x1000, account_id)
+                 VALUES (900, 9, 0, 1700000000000, 2500, 0, 1000, 90);
+                 INSERT INTO configs(key, value) VALUES ('current_book_id', '9');",
+            )
+            .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        let pkg = build_package(dir.path(), &b_db, &[]);
+        let preview = inspect_bundle(
+            &pkg,
+            Some(PW),
+            &dir.path().join("stage"),
+            None,
+            1_700_000_600_000,
+        )
+        .unwrap();
+        assert_eq!(preview.schema_version, 10);
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("v10") && w.contains("v11")),
+            "v10 包预览应提示迁移 v11：{:?}",
+            preview.warnings
+        );
+    }
 }

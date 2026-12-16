@@ -590,7 +590,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: true,
-        builder: (_) => _MappingSheet(columns: preview.columns, strings: s),
+        builder: (_) => CsvMappingSheet(columns: preview.columns, strings: s),
       );
       if (mapping == null || !mounted) return;
       setState(() {
@@ -1107,7 +1107,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    s.importIssueLine(issue.line.toInt(), issue.reason),
+                    s.importIssueLine(
+                      issue.line.toInt(),
+                      s.csvRowIssueText(issue.reason),
+                    ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -1184,18 +1187,26 @@ class _ImportExportPageState extends State<ImportExportPage> {
   );
 }
 
-/// 自定义列映射 Sheet：按源表头为每个标准字段选一列。
-class _MappingSheet extends StatefulWidget {
-  const _MappingSheet({required this.columns, required this.strings});
+/// 自定义列映射 Sheet：按源表头为每个标准字段选一列（保持 v1/v2 字段）。
+class CsvMappingSheet extends StatefulWidget {
+  /// 创建映射 Sheet。
+  const CsvMappingSheet({
+    super.key,
+    required this.columns,
+    required this.strings,
+  });
 
+  /// 源文件表头列名。
   final List<String> columns;
+
+  /// 当前语言文案。
   final RstarStrings strings;
 
   @override
-  State<_MappingSheet> createState() => _MappingSheetState();
+  State<CsvMappingSheet> createState() => _CsvMappingSheetState();
 }
 
-class _MappingSheetState extends State<_MappingSheet> {
+class _CsvMappingSheetState extends State<CsvMappingSheet> {
   late final Map<String, String> _map;
   String? _error;
 

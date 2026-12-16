@@ -390,6 +390,18 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
         }
     }
 
+    // 审计标记：全部实体落库后按共享谓词重算每个账本（含软删明细/引用币种）。
+    {
+        let mut stmt = tx.prepare("SELECT id FROM books ORDER BY id")?;
+        let book_ids: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+        for book_id in book_ids {
+            crate::migrate::recompute_book_currency_audit(&tx, book_id)?;
+        }
+    }
+
     // 12) 余额实时重算（导入侧以明细为准）
     let mut balances_recalculated = 0usize;
     {
@@ -556,8 +568,11 @@ fn ensure_rmb(tx: &Connection) -> Result<(), StorageError> {
     })?;
     if n == 0 {
         tx.execute(
-            "INSERT OR REPLACE INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort, deleted)
-             VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0, 0)",
+            "INSERT OR REPLACE INTO currencies(
+                 id, code, name, rate_x1000, use, auto, custom, sort, deleted,
+                 symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date, rate_updated_ms)
+             VALUES (0, 'CNY', '人民币', 1000, 1, 0, 0, 0, 0,
+                     '¥', 2, 0, 100000000, 'base', '', 0)",
             [],
         )?;
     }
@@ -572,8 +587,11 @@ fn import_currencies(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntitySta
         ..Default::default()
     };
     let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort, deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
+        "INSERT OR REPLACE INTO currencies(
+             id, code, name, rate_x1000, use, auto, custom, sort, deleted,
+             symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date, rate_updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8,
+                 ?9, ?10, ?11, ?12, ?13, '', 0)",
     )?;
     for r in recs {
         let t = match decode_fb(r) {
@@ -590,15 +608,34 @@ fn import_currencies(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntitySta
         let custom = t.get_bool(6)?.unwrap_or(false);
         let enabled = t.get_bool(7)?.unwrap_or(true);
         let deleted = t.get_bool(8)?.unwrap_or(false);
+        let rate_x1000 = float_rate_to_x1000(rate);
+        let is_cny = r.object_id == 0 || code.eq_ignore_ascii_case("CNY");
+        // 旧币种无小数位信息：除 CNY 外一律标 decimals_unknown=1 并排除新写入；
+        // 旧 rate_x1000 按溢出保护阈值放大到 e8，越界/非正值标 legacy_invalid。
+        let (symbol, decimals_unknown, rate_e8, rate_source) = if is_cny {
+            ("¥", 0i64, 100_000_000i64, "base")
+        } else if (1..=92_233_720_368_547_i64).contains(&rate_x1000) {
+            match rate_x1000.checked_mul(100_000) {
+                Some(e8) if e8 > 0 => ("", 1i64, e8, "legacy_x1000"),
+                _ => ("", 1i64, 0i64, "legacy_invalid"),
+            }
+        } else {
+            ("", 1i64, 0i64, "legacy_invalid")
+        };
         stmt.execute(rusqlite::params![
             r.object_id as i64,
             code,
             name,
-            float_rate_to_x1000(rate),
+            rate_x1000,
             enabled,
             custom,
             t.get_i64(5)?.unwrap_or(0),
-            deleted
+            deleted,
+            symbol,
+            2i64,
+            decimals_unknown,
+            rate_e8,
+            rate_source
         ])?;
         s.imported += 1;
     }
@@ -613,8 +650,10 @@ fn import_books(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, St
         ..Default::default()
     };
     let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO books(id, name, icon, currency_id, month_start, theme, sort, disabled, hidden, deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+        "INSERT OR REPLACE INTO books(
+             id, name, icon, currency_id, month_start, theme, sort, disabled, hidden, deleted,
+             currency_audit, currency_audit_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, 0)",
     )?;
     for r in recs {
         let t = match decode_fb(r) {
@@ -636,6 +675,12 @@ fn import_books(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, St
             |r| r.get(0),
         )?;
         let currency_id = if known == 0 { 0 } else { currency_id };
+        // 初值：非 RMB 账本一律待审计（1），RMB 由导入完成后的统一谓词重算。
+        let audit = if currency_id != seed::RMB_ID {
+            1i64
+        } else {
+            0i64
+        };
         stmt.execute(rusqlite::params![
             r.object_id as i64,
             name,
@@ -645,7 +690,8 @@ fn import_books(tx: &Connection, recs: Vec<&RawRecord>) -> Result<EntityStat, St
             t.get_i32(5)?.unwrap_or(0),
             t.get_i64(8)?.unwrap_or(0),
             t.get_bool(9)?.unwrap_or(false),
-            t.get_bool(3)?.unwrap_or(false)
+            t.get_bool(3)?.unwrap_or(false),
+            audit
         ])?;
         s.imported += 1;
     }
@@ -1243,11 +1289,23 @@ fn import_details(
              account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
              remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
              bx_state, is_reimburse, not_include, is_pre, installment, cycle_id, borrow_date,
-             last_update_ms, deleted)
+             last_update_ms, deleted, currency_rate_e8, currency_rate_date, currency_rate_source,
+             currency_rate_est)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,?17,?18,?19,
-                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
+                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34)",
     )?;
     for d in &details {
+        // v11 快照：直记 identity；非 0 按旧 rate_x1000 阈值放大，越界/非正标 legacy_invalid。
+        let (snap_e8, snap_source, snap_est) = if d.currency_id == seed::RMB_ID {
+            (100_000_000i64, "identity", 0i64)
+        } else if (1..=92_233_720_368_547_i64).contains(&d.currency_rate_x1000) {
+            match d.currency_rate_x1000.checked_mul(100_000) {
+                Some(e8) if e8 > 0 => (e8, "legacy_x1000", 1i64),
+                _ => (0i64, "legacy_invalid", 1i64),
+            }
+        } else {
+            (0i64, "legacy_invalid", 1i64)
+        };
         stmt.execute(rusqlite::params![
             d.id,
             d.book_id,
@@ -1278,7 +1336,11 @@ fn import_details(
             d.cycle_id,
             d.borrow_date,
             d.last_update_ms,
-            d.deleted
+            d.deleted,
+            snap_e8,
+            "",
+            snap_source,
+            snap_est
         ])?;
     }
     Ok((s, details, audit, skips))
@@ -2474,5 +2536,319 @@ mod tests {
             .unwrap();
         assert_eq!((stat.imported, stat.skipped), (0, 2));
         assert_eq!(db_count(&conn, "details"), 0);
+    }
+
+    // ===== C9：旧 ObjectBox 导入写 v11 新列与快照/审计 =====
+
+    fn cny_currency_record() -> RawRecord {
+        raw(
+            ent::CURRENCY,
+            0,
+            ValueBuilder::new()
+                .string(2, "人民币")
+                .string(3, "CNY")
+                .f32(4, 1.0)
+                .boolean(8, true)
+                .build(),
+        )
+    }
+
+    fn usd_currency_record(id: u64, rate: f32) -> RawRecord {
+        raw(
+            ent::CURRENCY,
+            id,
+            ValueBuilder::new()
+                .string(2, "美元")
+                .string(3, "USD")
+                .f32(4, rate)
+                .boolean(8, true)
+                .build(),
+        )
+    }
+
+    fn book_record(id: u64, name: &str, currency: i32) -> RawRecord {
+        raw(
+            ent::ACCOUNT_BOOK,
+            id,
+            ValueBuilder::new().string(2, name).i32(7, currency).build(),
+        )
+    }
+
+    fn account_record(id: u64, book: i64, currency: i32) -> RawRecord {
+        raw(
+            ent::ACCOUNT,
+            id,
+            ValueBuilder::new()
+                .string(2, "Cash")
+                .i32(3, 0)
+                .i64(21, book)
+                .i32(31, currency)
+                .build(),
+        )
+    }
+
+    fn detail_record(
+        id: u64,
+        book: i64,
+        account: i64,
+        currency: i32,
+        amount: f64,
+        currency_amount: Option<f64>,
+        rate: f32,
+    ) -> RawRecord {
+        let mut b = ValueBuilder::new()
+            .i64(2, 1_773_676_945_662)
+            .f64(4, amount)
+            .i32(5, currency)
+            .i64(11, account)
+            .i64(12, book)
+            .i32(13, 0)
+            .f32(44, rate);
+        if let Some(v) = currency_amount {
+            b = b.f64(33, v);
+        }
+        raw(ent::DETAIL, id, b.build())
+    }
+
+    #[test]
+    fn objectbox_import_on_v11_backfills_currency_snapshot_and_audit() {
+        let conn = fresh_db();
+        let mut dump = RawDump::default();
+        dump.records.push(cny_currency_record());
+        dump.records.push(usd_currency_record(5, 7.25));
+        dump.records.push(book_record(1, "CNYBook", 0));
+        dump.records.push(book_record(2, "USDBook", 5));
+        dump.records.push(account_record(10, 1, 0));
+        dump.records.push(account_record(20, 2, 5));
+        dump.records
+            .push(detail_record(1000, 1, 10, 0, 123.45, None, 1.0));
+        dump.records
+            .push(detail_record(1001, 1, 10, 5, 50.0, Some(10.0), 7.25));
+        dump.records
+            .push(detail_record(1003, 1, 10, 5, 9.99, Some(1.0), -1.0));
+        run(&conn, &dump).unwrap();
+
+        let cny: (String, i64, i64, i64, String, String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date,
+                        rate_updated_ms
+                 FROM currencies WHERE id = 0",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            cny,
+            (
+                "¥".to_string(),
+                2,
+                0,
+                100_000_000,
+                "base".to_string(),
+                String::new(),
+                0
+            )
+        );
+        let usd: (String, i64, i64, i64, i64, String, String, i64) = conn
+            .query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_x1000, rate_e8, rate_source,
+                        rate_date, rate_updated_ms
+                 FROM currencies WHERE id = 5",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            usd,
+            (
+                String::new(),
+                2,
+                1,
+                7250,
+                725_000_000,
+                "legacy_x1000".to_string(),
+                String::new(),
+                0
+            )
+        );
+
+        let snap = |id: i64| -> (i64, String, String, i64) {
+            conn.query_row(
+                "SELECT currency_rate_e8, currency_rate_date, currency_rate_source,
+                        currency_rate_est
+                 FROM details WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            snap(1000),
+            (100_000_000, String::new(), "identity".to_string(), 0)
+        );
+        assert_eq!(
+            snap(1001),
+            (725_000_000, String::new(), "legacy_x1000".to_string(), 1)
+        );
+        assert_eq!(
+            snap(1003),
+            (0, String::new(), "legacy_invalid".to_string(), 1)
+        );
+
+        let audit = |id: i64| -> i64 {
+            conn.query_row(
+                "SELECT currency_audit FROM books WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(audit(1), 1, "CNY 账本含外币明细 → 待审计");
+        assert_eq!(audit(2), 1, "非 RMB 账本 → 待审计只读");
+    }
+
+    #[test]
+    fn objectbox_import_amount_columns_unchanged() {
+        let conn = fresh_db();
+        let mut dump = RawDump::default();
+        dump.records.push(cny_currency_record());
+        dump.records.push(usd_currency_record(5, 6.5));
+        dump.records.push(book_record(1, "CNYBook", 0));
+        dump.records.push(account_record(10, 1, 0));
+        let detail = ValueBuilder::new()
+            .i64(2, 1_773_676_945_662)
+            .f64(4, 12.34)
+            .i32(5, 5)
+            .f64(33, 56.78)
+            .f32(44, 6.5)
+            .f64(25, 1.23)
+            .i64(11, 10)
+            .i64(12, 1)
+            .i32(13, 0);
+        dump.records.push(raw(ent::DETAIL, 2000, detail.build()));
+        run(&conn, &dump).unwrap();
+
+        let row: (i64, Option<i64>, i64, Option<i64>, i64) = conn
+            .query_row(
+                "SELECT amount_cents, currency_amount_cents, currency_rate_x1000,
+                        refund_amount_cents, currency_id
+                 FROM details WHERE id = 2000",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (1234, Some(5678), 6500, Some(123), 5),
+            "旧金额/汇率列逐列保持导入换算结果"
+        );
+    }
+
+    #[test]
+    fn objectbox_import_unknown_currency_marks_audit() {
+        let conn = fresh_db();
+        let mut dump = RawDump::default();
+        dump.records.push(cny_currency_record());
+        dump.records.push(book_record(1, "CNYBook", 0));
+        dump.records.push(account_record(10, 1, 0));
+        dump.records
+            .push(detail_record(3000, 1, 10, 99, 1.0, Some(1.0), 1.0));
+        run(&conn, &dump).unwrap();
+
+        let audit: i64 = conn
+            .query_row("SELECT currency_audit FROM books WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(audit, 1, "未知币种引用必须进入待审计");
+    }
+
+    #[test]
+    fn objectbox_import_dump_without_cny_inserts_full_cny_metadata() {
+        let conn_no_cny = fresh_db();
+        let mut dump_no_cny = RawDump::default();
+        dump_no_cny.records.push(book_record(1, "Book", 0));
+        run(&conn_no_cny, &dump_no_cny).unwrap();
+
+        let conn_with = fresh_db();
+        let mut dump_with = RawDump::default();
+        dump_with.records.push(cny_currency_record());
+        run(&conn_with, &dump_with).unwrap();
+
+        let read_cny = |conn: &Connection| -> (String, i64, i64, i64, String, String, i64) {
+            conn.query_row(
+                "SELECT symbol, decimals, decimals_unknown, rate_e8, rate_source, rate_date,
+                        rate_updated_ms
+                 FROM currencies WHERE id = 0",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let no_cny = read_cny(&conn_no_cny);
+        let with = read_cny(&conn_with);
+        assert_eq!(
+            no_cny,
+            (
+                "¥".to_string(),
+                2,
+                0,
+                100_000_000,
+                "base".to_string(),
+                String::new(),
+                0
+            )
+        );
+        assert_eq!(no_cny, with, "无 CNY 源行与含 CNY 源行元数据一致");
+        let types: (String, String, String, String, String) = conn_no_cny
+            .query_row(
+                "SELECT typeof(symbol), typeof(decimals), typeof(decimals_unknown),
+                        typeof(rate_e8), typeof(rate_updated_ms)
+                 FROM currencies WHERE id = 0",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            types,
+            (
+                "text".to_string(),
+                "integer".to_string(),
+                "integer".to_string(),
+                "integer".to_string(),
+                "integer".to_string()
+            )
+        );
     }
 }
