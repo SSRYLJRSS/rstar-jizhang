@@ -86,9 +86,17 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    用户需知情：系统无障碍页可能展示截屏能力；覆盖安装/重开无障碍后授权可能需重新
    启用（见 `docs/maintenance/pitfalls.md` 装机说明）。缺少该属性会导致
    `takeScreenshot` 以 `ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS` 失败。
-4. 截屏前门控：服务已连接/未暂停/未锁屏/单飞忙碌与限频/收起通知栏后确认前台白名单
-   包（`com.tencent.mm`、`com.eg.android.AlipayGphone`）；无法确认不盲截。截屏只用
-   内存软件位图，HardwareBuffer 在 finally 关闭、Bitmap 用完 recycle；不缓存、不落盘。
+4. 截屏前门控：服务已连接/未暂停/未锁屏/单飞忙碌与限频/自动收起快捷设置面板并确认
+   前台白名单包（`com.tencent.mm`、`com.eg.android.AlipayGphone`）；无法确认不盲截。
+   磁贴入口本身在快捷设置/控制中心内，点击时面板必然展开：`AutoOcr` 通过纯逻辑
+   `OcrShadeGate` 按单调时间在主线程多次请求
+   `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`，等待至多 3s；多次收起后仍无活动
+   `TYPE_APPLICATION` 窗口，且观察到活动 `TYPE_SYSTEM` 浮层或窗口列表可读但连续多个
+   采样无任何活动窗口时，仅在没有任何活动应用窗口时补发一次 `GLOBAL_ACTION_BACK`
+   兜底（避免面板已收起时误退前台页面）；检测到非白名单应用窗口立即返回不支持。
+   窗口扫描结束统一 recycle `AccessibilityWindowInfo`；`ocr_foreground_unknown`
+   文案不再要求用户手动收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally
+   关闭、Bitmap 用完 recycle；不缓存、不落盘。
 
 ### 3. JNI 契约与结果码
 
@@ -145,11 +153,13 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    Toast）；该键只存在于 Android 资源，与 Rust/Flutter 不双写，不参与结果码映射，
    已在此登记保留理由。
    Android 侧操作备注：`AutoOcrTileService.updateTile` 的 `Tile.setSubtitle` 仅
-   API 29+ 调用（minSdk 24 直接调用会 `NoSuchMethodError`）；看门狗在收起通知栏并
+   API 29+ 调用（minSdk 24 直接调用会 `NoSuchMethodError`）；看门狗在自动收起面板并
    确认前台、发起截屏后才开始计 5s，且 `nativeOnOcr` 调用前再次核对 `ACTIVE_SEQ`，
-   超时/作废请求不得写库或弹面板；`AccessibilityWindowInfo` 在遍历循环 finally 回收；
-   OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0
-   结果 `reason` 使用 `OcrResultCode` 枚举名。
+   超时/作废请求不得写库或弹面板；收起/确认的时间与重试状态机在纯逻辑 `OcrShadeGate`
+   （无 Android 依赖，可 JVM 单测），`AccessibilityWindowInfo` 扫描结束统一回收；前台
+   失败诊断追加 `waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/win_count`
+   整数/枚举字段；OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*`
+   数值字段，非 0 结果 `reason` 使用 `OcrResultCode` 枚举名。
 
 ### 4. 解析管线、规则与币种（Phase 1 核心）
 
@@ -271,7 +281,8 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    无金额/商户/单号/原文。OCR 相关诊断/logcat 字段限白名单：`stage/pkg/version/lines/
    conf_min_permille/rule/result/reason/ms/bbox_clamped/init_ms/capture_ms/ocr_ms/
    total_ms/points_bounds/bmp_w/bmp_h/rotation/dark_permille/bbox_minx/bbox_miny/
-   bbox_maxx/bbox_maxy`（后几项为 U3/黑图数值诊断，均为整数/枚举，不含文本/金额/
+   bbox_maxx/bbox_maxy/waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/
+   win_count`（后几项为 U3/黑图与前台收起数值诊断，均为整数/枚举，不含文本/金额/
    商户/单号）；`result` 非 0 时 `reason` 写 `OcrResultCode` 枚举名而非 `Ok`。诊断
    不复述侧键值；`OcrDiag` Display/Debug 只输出枚举名。`DraftBill.note`/
    `details.remark` 属账本数据而非诊断，会发生成 `.rstar` 备份，与「不落截图」区分。

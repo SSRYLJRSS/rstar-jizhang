@@ -70,7 +70,7 @@
     <string name="ocr_capture_secure">该页面禁止截屏，无法识别</string>
     <string name="ocr_capture_failed">截屏失败，请重试</string>
     <string name="ocr_foreground_unsupported">当前页面不支持截图识别</string>
-    <string name="ocr_foreground_unknown">无法确认当前应用，请收起通知栏后重试</string>
+    <string name="ocr_foreground_unknown">无法确认当前应用，请稍后重试</string>
     <string name="ocr_engine_unavailable">OCR 引擎不可用</string>
     <string name="ocr_confirm_failed">保存失败，请重试</string>
     <string name="ocr_confirm_book_currency_mismatch">草稿所属账本或币种已变更，未入账，草稿已保留</string>

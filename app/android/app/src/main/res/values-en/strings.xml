@@ -68,7 +68,7 @@
     <string name="ocr_capture_secure">This page blocks screenshots; cannot scan</string>
     <string name="ocr_capture_failed">Screenshot failed; try again</string>
     <string name="ocr_foreground_unsupported">Screenshot OCR is not supported on this page</string>
-    <string name="ocr_foreground_unknown">Could not confirm the current app; dismiss the notification shade and try again</string>
+    <string name="ocr_foreground_unknown">Could not confirm the current app; try again</string>
     <string name="ocr_engine_unavailable">OCR engine unavailable</string>
     <string name="ocr_confirm_failed">Save failed; try again</string>
     <string name="ocr_confirm_book_currency_mismatch">Draft book or currency changed; not saved. Draft kept.</string>
