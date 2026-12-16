@@ -2,7 +2,7 @@
 
 - 状态：已批准（2026-12-10 owner 明确批准 C 级新增 JNI、无草稿快速面板、
   自定义 RemoteViews 布局）
-- 相关：ADR-0020（自动记账悬浮窗）、ADR-0057（无障碍保活）、ADR-0065（JNI 结果码）、ADR-0078（面板备注/照片）
+- 相关：ADR-0020（自动记账悬浮窗）、ADR-0057（无障碍保活）、ADR-0065（JNI 结果码）、ADR-0078（面板备注/照片）、ADR-0079（P3 截图 OCR；例外修订 `nativeConfirmDraft` 返回类型）
 - 实施：`ServiceKeepAlive`（通知自定义布局）、`QuickEntry` / `QuickEntryReceiver`
   （新类）、`RstarAccessibilityService.showPanelForDraft(0)`、`AutoPanel`（quick 分支）、
   Rust `auto.rs::quick_entry_on` / `auto_jni.rs::nativeQuickConfirm`
@@ -66,6 +66,10 @@
    `rstar_storage::open` 统一设 `busy_timeout=5000`，广播主线程不碰 SQLite。
 9. **自动记账路径不变**：`AutoPanel` 的 quick 分支只依据 `"quick": true` 生效，
    自动草稿的数据、保存（`nativeConfirmDraft`）、存草稿/取消语义一行不动。
+   （例外修订：ADR-0079 将 `nativeConfirmDraft` 的 JNI 返回类型由 `boolean` 改为
+   `int`（描述符 `(...)Z → (...)I`，0 成功/1 通用失败/2 账本或币种不一致/3 草稿币种
+   信息不可用），参数列表、面板 JSON、草稿与保存语义不变；本行「一行不动」按
+   ADR-0079 例外理解，详情与回滚见 ADR-0079。）
 
 ## 影响
 

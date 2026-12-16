@@ -24,6 +24,9 @@ pub mod auto;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod auto_result;
 
+// ADR-0079：OCR 结果码与草稿确认码（独立于旧 AutoResult，宿主可测）。
+pub(crate) mod ocr_result;
+
 // ADR-0058：自动记账规则增量覆盖层（纯数据；解析器在有 IO 的 bridge 层）
 pub mod rules;
 

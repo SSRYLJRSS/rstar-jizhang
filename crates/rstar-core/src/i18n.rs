@@ -300,6 +300,10 @@ pub struct Strings {
     pub auto_invalid_amount: &'static str,
     /// 悬浮窗：保存失败
     pub auto_save_failed: &'static str,
+    /// OCR 草稿确认：目标账本或主币已变更，未入账，草稿保留
+    pub ocr_confirm_book_currency_mismatch: &'static str,
+    /// OCR 草稿确认：草稿币种/账本侧键缺失或非法，未入账，草稿保留
+    pub ocr_confirm_currency_unavailable: &'static str,
     /// 快速记账悬浮窗标题（通知常驻栏「+」，ADR-0066）
     pub quick_panel_title: &'static str,
     /// 快速记账悬浮窗分类区提示：分类可选
@@ -520,6 +524,8 @@ pub const ZH: Strings = Strings {
     auto_panel_all: "全部分类",
     auto_invalid_amount: "金额无效",
     auto_save_failed: "保存失败",
+    ocr_confirm_book_currency_mismatch: "草稿所属账本或币种已变更，未入账，草稿已保留",
+    ocr_confirm_currency_unavailable: "草稿币种信息不可用，未入账，草稿已保留",
     quick_panel_title: "快速记账",
     quick_panel_choose_category: "选择分类（可选）",
     auto_panel_photos: "照片",
@@ -689,6 +695,8 @@ pub const EN: Strings = Strings {
     auto_panel_all: "All categories",
     auto_invalid_amount: "Invalid amount",
     auto_save_failed: "Save failed",
+    ocr_confirm_book_currency_mismatch: "Draft book or currency changed; not saved. Draft kept.",
+    ocr_confirm_currency_unavailable: "Draft currency info unavailable; not saved. Draft kept.",
     quick_panel_title: "Quick entry",
     quick_panel_choose_category: "Pick a category (optional)",
     auto_panel_photos: "Photos",

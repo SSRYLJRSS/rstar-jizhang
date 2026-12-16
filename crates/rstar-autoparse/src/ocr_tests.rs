@@ -1,0 +1,1109 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::*;
+
+const OFFSET_MS: i64 = 8 * 3_600_000;
+const WECHAT: &str = "com.tencent.mm";
+const ALIPAY: &str = "com.eg.android.AlipayGphone";
+const VER: &str = "8.0.50";
+const VAL_X: i32 = 480;
+
+fn line(text: &str, left: i32, top: i32) -> OcrLine {
+    line_conf(text, left, top, 980)
+}
+
+fn line_conf(text: &str, left: i32, top: i32, conf_permille: i32) -> OcrLine {
+    let width = (text.chars().count() as i32 * 20).max(60);
+    OcrLine {
+        text: text.to_string(),
+        left,
+        top,
+        right: left + width,
+        bottom: top + 36,
+        conf_permille,
+    }
+}
+
+fn stack(items: &[&str]) -> Vec<OcrLine> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, t)| line(t, 80, 100 + i as i32 * 60))
+        .collect()
+}
+
+fn row_pair(pairs: &[(&str, &str)]) -> Vec<OcrLine> {
+    let mut out = Vec::new();
+    for (i, (label, value)) in pairs.iter().enumerate() {
+        let top = 100 + i as i32 * 60;
+        out.push(line(label, 80, top));
+        if !value.is_empty() {
+            out.push(line(value, VAL_X, top));
+        }
+    }
+    out
+}
+
+fn input<'a>(package: &'a str, version: &'a str, lines: &'a [OcrLine]) -> OcrInput<'a> {
+    OcrInput {
+        package,
+        version_name: version,
+        lines,
+        now_ms: 1_760_000_000_000,
+        utc_offset_ms: OFFSET_MS,
+        hour: 12,
+    }
+}
+
+fn expected_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    let days = days_from_civil(year, month, day);
+    days * 86_400_000 + (hour * 3600 + minute * 60 + second) * 1000 - OFFSET_MS
+}
+
+fn parsed_ok(package: &str, version: &str, lines: &[OcrLine]) -> OcrParsed {
+    parse_ocr(&input(package, version, lines)).expect("expected parse success")
+}
+
+fn pay_lines(amount: &str) -> Vec<OcrLine> {
+    row_pair(&[
+        ("支付成功", ""),
+        ("当前状态", "支付成功"),
+        ("支付金额", amount),
+        ("商户全称", "美团外卖"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "420000234520261216"),
+    ])
+}
+
+fn simple_pay_page(amount: &str) -> Vec<OcrLine> {
+    row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", amount),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ])
+}
+
+fn english_lines_with_amount(status: &str, amount: &str) -> Vec<OcrLine> {
+    let mut out = Vec::new();
+    let mut top = 100;
+    out.push(line(status, 80, top));
+    top += 60;
+    out.push(line("Amount", 80, top));
+    out.push(line(amount, VAL_X, top));
+    top += 60;
+    out.push(line("Merchant", 80, top));
+    out.push(line("Synthetic Cafe", VAL_X, top));
+    top += 60;
+    out.push(line("Payment Time", 80, top));
+    out.push(line("2026-12-16 12:34:56", VAL_X, top));
+    top += 60;
+    out.push(line("Transaction No.", 80, top));
+    out.push(line("4200000000000001", VAL_X, top));
+    out
+}
+
+#[test]
+fn wechat_pay_detail_same_line_layout() {
+    let lines = pay_lines("-35.20");
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail"));
+    assert_eq!(parsed.currency, "CNY");
+    assert!(!parsed.notes.version_unknown);
+    assert!(!parsed.notes.low_confidence);
+    assert_eq!(parsed.outcome.page, PageKind::PaySuccess);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 3520);
+    assert_eq!(draft.note, "美团外卖");
+    assert_eq!(draft.source, "auto:wechat:ocr_pay_detail");
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("美团外卖"));
+    assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
+    assert_eq!(ocr_order_id(&lines).as_deref(), Some("420000234520261216"));
+}
+
+#[test]
+fn wechat_pay_detail_next_line_layout() {
+    let lines = stack(&[
+        "支付成功",
+        "支付金额",
+        "-35.20",
+        "商户全称",
+        "美团外卖",
+        "支付方式",
+        "零钱",
+        "支付时间",
+        "2026-12-16 12:34:56",
+        "交易单号",
+        "4200 0023 4520 2612 16",
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 3520);
+    assert_eq!(draft.note, "美团外卖");
+    assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
+    assert_eq!(ocr_order_id(&lines).as_deref(), Some("420000234520261216"));
+}
+
+#[test]
+fn geometry_sorts_shuffled_rows_reading_order() {
+    let mut lines = pay_lines("-35.20");
+    lines.reverse();
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.amount, 3520);
+    assert_eq!(draft.note, "美团外卖");
+    assert!(!parsed.notes.low_confidence);
+}
+
+#[test]
+fn wechat_pay_detail_plus_sign_rejected_against_expense_anchor() {
+    let lines = pay_lines("+35.20");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::DirectionAmbiguous
+    );
+}
+
+#[test]
+fn wechat_bill_detail_unsigned_no_anchor_direction_ambiguous() {
+    let lines = row_pair(&[
+        ("账单详情", ""),
+        ("付款金额", "12.30"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::DirectionAmbiguous
+    );
+}
+
+#[test]
+fn wechat_bill_detail_parses_bill_kind_by_anchor() {
+    let lines = row_pair(&[
+        ("账单详情", ""),
+        ("当前状态", "已支付"),
+        ("付款金额", "12.30"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.bill_detail"));
+    assert_eq!(parsed.outcome.page, PageKind::BillDetail);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1230);
+    assert_eq!(draft.source, "auto:wechat:ocr_bill_detail");
+}
+
+#[test]
+fn alipay_bill_detail_parses() {
+    let lines = row_pair(&[
+        ("账单详情", ""),
+        ("付款金额", "-12.30"),
+        ("商户名称", "肯德基"),
+        ("交易时间", "2026-12-16 09:05"),
+        ("交易订单号", "202612161234567890"),
+    ]);
+    let parsed = parsed_ok(ALIPAY, "", &lines);
+    assert_eq!(parsed.rule_id, Some("alipay.ocr.bill_detail"));
+    assert_eq!(parsed.currency, "CNY");
+    assert_eq!(parsed.outcome.page, PageKind::BillDetail);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1230);
+    assert_eq!(draft.note, "肯德基");
+    assert_eq!(draft.source, "auto:alipay:ocr_bill_detail");
+    assert_eq!(ocr_order_id(&lines).as_deref(), Some("202612161234567890"));
+}
+
+#[test]
+fn english_pay_detail_expense_ok() {
+    let lines = english_lines_with_amount("Payment Successful", "US$12.34");
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail_en"));
+    assert_eq!(parsed.currency, "USD");
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1234);
+    assert_eq!(draft.note, "Synthetic Cafe");
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+    assert_eq!(parsed.outcome.account_name, None);
+}
+
+#[test]
+fn english_receive_detail_income_ok() {
+    let lines = english_lines_with_amount("Payment Received Successfully", "US$12.34");
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.receive_detail_en"));
+    assert_eq!(parsed.currency, "USD");
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Income);
+    assert_eq!(draft.amount, 1234);
+    assert_eq!(parsed.outcome.page, PageKind::ReceiveSuccess);
+}
+
+#[test]
+fn english_unsigned_expense_anchor_ok() {
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Payment Successful"])),
+        Ok(BillKind::Expense)
+    );
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Payment Completed"])),
+        Ok(BillKind::Expense)
+    );
+}
+
+#[test]
+fn english_unsigned_income_anchor_ok() {
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Payment Received"])),
+        Ok(BillKind::Income)
+    );
+}
+
+#[test]
+fn english_bare_received_not_income_anchor() {
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Received"])),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_bare_paid_not_expense_anchor() {
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Paid"])),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_unpaid_not_expense_anchor() {
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &stack(&["Payment Unpaid", "Unpaid"])),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_not_received_not_income_anchor() {
+    assert_eq!(
+        resolve_direction(
+            &EN_DIRECTION,
+            None,
+            &stack(&["Not Received", "Payment Not Received"])
+        ),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_no_status_anchor_rule_not_matched_code0() {
+    let lines = stack(&[
+        "Amount",
+        "US$12.34",
+        "Merchant",
+        "Synthetic Cafe",
+        "Payment Time",
+        "2026-12-16 12:34:56",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+}
+
+#[test]
+fn direction_rule_missing_anchor_ambiguous() {
+    let lines = stack(&["收款方：合成汉堡王", "收款方式：零钱"]);
+    assert_eq!(
+        resolve_direction(&ZH_DIRECTION, None, &lines),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_direction_anchor_conflict_ambiguous() {
+    let lines = stack(&["Payment Successful", "Payment Received"]);
+    assert_eq!(
+        resolve_direction(&EN_DIRECTION, None, &lines),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_plus_with_expense_anchor_ambiguous() {
+    assert_eq!(
+        resolve_direction(
+            &EN_DIRECTION,
+            Some(AmountSign::Plus),
+            &stack(&["Payment Successful"])
+        ),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn english_minus_with_income_anchor_ambiguous() {
+    assert_eq!(
+        resolve_direction(
+            &EN_DIRECTION,
+            Some(AmountSign::Minus),
+            &stack(&["Payment Received"])
+        ),
+        Err(OcrParseError::DirectionAmbiguous)
+    );
+}
+
+#[test]
+fn version_mismatch_rejected() {
+    let lines = simple_pay_page("-35.20");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, "7.0.0", &lines)).unwrap_err(),
+        OcrParseError::VersionMismatch
+    );
+}
+
+#[test]
+fn version_unknown_note_success() {
+    let lines = simple_pay_page("-35.20");
+    let parsed = parsed_ok(WECHAT, "", &lines);
+    assert!(parsed.notes.version_unknown);
+    assert!(!parsed.notes.low_confidence);
+}
+
+#[test]
+fn ocr_low_confidence_boundary_forces_note() {
+    let mut lines = simple_pay_page("-35.20");
+    for l in lines.iter_mut() {
+        if l.text == "支付成功" {
+            l.conf_permille = 599;
+        }
+    }
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.min_conf_permille, 599);
+    assert!(parsed.notes.low_confidence);
+
+    let mut lines2 = simple_pay_page("-35.20");
+    for l in lines2.iter_mut() {
+        if l.text == "支付成功" {
+            l.conf_permille = 600;
+        }
+    }
+    let parsed2 = parsed_ok(WECHAT, VER, &lines2);
+    assert_eq!(parsed2.min_conf_permille, 600);
+    assert!(!parsed2.notes.low_confidence);
+}
+
+#[test]
+fn page_time_ms_unsupported_label_rejected_no_time() {
+    let lines = stack(&[
+        "支付成功",
+        "支付金额",
+        "-35.20",
+        "下单时间",
+        "2026-12-16 12:34:56",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::NoTime
+    );
+}
+
+#[test]
+fn chinese_time_full_year_required() {
+    let lines = stack(&[
+        "支付成功",
+        "支付金额",
+        "-35.20",
+        "支付时间",
+        "26-12-16 12:34",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::NoTime
+    );
+}
+
+#[test]
+fn english_time_label_ok() {
+    let lines = row_pair(&[
+        ("Payment Successful", ""),
+        ("Amount", "US$12.34"),
+        ("Merchant", "Synthetic Cafe"),
+        ("Created Time", "2026-12-16 12:34:56"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail_en"));
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+
+    let lines2 = row_pair(&[
+        ("Payment Successful", ""),
+        ("Amount", "US$12.34"),
+        ("Merchant", "Synthetic Cafe"),
+        ("Transaction Time", "2026-12-16 12:34"),
+    ]);
+    let parsed2 = parsed_ok(WECHAT, VER, &lines2);
+    let draft2 = parsed2.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft2.occurred_at, expected_ms(2026, 12, 16, 12, 34, 0));
+}
+
+#[test]
+fn english_unknown_time_no_time() {
+    let lines = row_pair(&[
+        ("Payment Successful", ""),
+        ("Amount", "US$12.34"),
+        ("Merchant", "Synthetic Cafe"),
+        ("Payment Time", "Today 12:34"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::NoTime
+    );
+}
+
+#[test]
+fn english_time_fullwidth_digits_parsed() {
+    let lines = row_pair(&[
+        ("Payment Successful", ""),
+        ("Amount", "US$12.34"),
+        ("Merchant", "Synthetic Cafe"),
+        ("Payment Time", "２０２６-１２-１６ １２:３４:５６"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+}
+
+#[test]
+fn page_with_discount_and_original_price_still_records() {
+    let mut lines = pay_lines("-35.20");
+    let top = 100 + 8 * 60;
+    lines.push(line("优惠", 80, top));
+    lines.push(line("-4.80", VAL_X, top));
+    lines.push(line("原价", 80, top + 60));
+    lines.push(line("¥40.00", VAL_X, top + 60));
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.amount, 3520);
+    assert_eq!(parsed.currency, "CNY");
+}
+
+#[test]
+fn multiple_billable_amounts_rejected() {
+    let lines = row_pair(&[
+        ("账单详情", ""),
+        ("付款金额", "-35.20"),
+        ("订单金额", "-45.20"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::MultipleAmounts
+    );
+}
+
+#[test]
+fn list_page_anchor_rejected() {
+    let lines = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("账单列表", ""),
+        ("筛选", ""),
+        ("优惠", "-4.80"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::ListPage
+    );
+}
+
+#[test]
+fn each_failed_page_word_matches_none() {
+    for rule in OCR_RULES {
+        let package = rule.packages[0];
+        let lines: Vec<OcrLine> = match rule.locale {
+            RuleLocale::Zh => {
+                if rule.id == "wechat.ocr.bill_detail" || rule.id == "alipay.ocr.bill_detail" {
+                    row_pair(&[
+                        ("账单详情", ""),
+                        ("付款金额", "-35.20"),
+                        ("支付时间", "2026-12-16 12:34:56"),
+                    ])
+                } else {
+                    row_pair(&[
+                        ("支付成功", ""),
+                        ("支付金额", "-35.20"),
+                        ("支付时间", "2026-12-16 12:34:56"),
+                    ])
+                }
+            }
+            RuleLocale::En => english_lines_with_amount(
+                if rule.id.contains("receive") {
+                    "Payment Received"
+                } else {
+                    "Payment Successful"
+                },
+                "US$12.34",
+            ),
+        };
+        for phrase in rule.none_text {
+            let mut with_word = lines.clone();
+            let top = 100 + (with_word.len() as i32 + 1) * 60;
+            with_word.push(line(phrase, 80, top));
+            let result = parse_ocr(&input(package, VER, &with_word));
+            assert_eq!(
+                result.unwrap_err(),
+                OcrParseError::FailedPage,
+                "rule {} none word {}",
+                rule.id,
+                phrase
+            );
+        }
+    }
+}
+
+#[test]
+fn bare_number_rejected() {
+    let lines = stack(&["35.20"]);
+    assert_eq!(
+        classify_currency(&lines, None).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+    let page = stack(&["支付成功", "35.20", "支付时间", "2026-12-16 12:34:56"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &page)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+    let page2 = stack(&["支付成功", "支付金额", "支付时间", "2026-12-16 12:34:56"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &page2)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+}
+
+#[test]
+fn ocr_empty_lines_returns_no_text() {
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &[])).unwrap_err(),
+        OcrParseError::NoText
+    );
+    let blank = stack(&["   ", ""]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &blank)).unwrap_err(),
+        OcrParseError::NoText
+    );
+}
+
+#[test]
+fn unsupported_package_and_no_rule_errors() {
+    let lines = stack(&["hello"]);
+    assert_eq!(
+        parse_ocr(&input("com.example.other", VER, &lines)).unwrap_err(),
+        OcrParseError::UnsupportedPackage
+    );
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &stack(&["hello", "world"]))).unwrap_err(),
+        OcrParseError::NoRule
+    );
+}
+
+#[test]
+fn order_id_strong_label_normalization() {
+    let inline = stack(&["交易单号：4200 0023 4520"]);
+    assert_eq!(ocr_order_id(&inline).as_deref(), Some("420000234520"));
+    let hyphens = stack(&["Transaction No. 4200-0023-4520"]);
+    assert_eq!(ocr_order_id(&hyphens).as_deref(), Some("420000234520"));
+    let fullwidth = stack(&["交易单号 ４２００００２３４５２０"]);
+    assert_eq!(ocr_order_id(&fullwidth).as_deref(), Some("420000234520"));
+    let short = stack(&["交易单号 1234567"]);
+    assert_eq!(ocr_order_id(&short), None);
+    let letters = stack(&["交易单号 ABC12345678"]);
+    assert_eq!(ocr_order_id(&letters), None);
+    let no_label = stack(&["1234567890123456"]);
+    assert_eq!(ocr_order_id(&no_label), None);
+    let wrapped = stack(&["交易单号", "4200", "0023", "4520"]);
+    assert_eq!(ocr_order_id(&wrapped).as_deref(), Some("420000234520"));
+}
+
+#[test]
+fn signature_keeps_long_merchant_time_order_lines() {
+    let long_a = "合成超长商户名称用于验证去重签名不会截断超过二十个字符的行";
+    let long_b = "合成超长商户名称另一个不同尾部用于验证签名差异";
+    let a = vec![
+        line("12:34", 80, 10),
+        line(long_a, 80, 100),
+        line("交易时间 2026-12-16 12:34:56", 80, 160),
+        line("交易单号 4200001234567890", 80, 220),
+    ];
+    let mut b = a.clone();
+    b[1] = line(long_b, 80, 100);
+    assert_ne!(ocr_page_signature(&a), ocr_page_signature(&b));
+
+    let mut c = a.clone();
+    c[0] = line("12:35", 80, 10);
+    assert_eq!(ocr_page_signature(&a), ocr_page_signature(&c));
+
+    let mut d = a.clone();
+    d[2] = line("交易时间 2026-12-16 12:35:56", 80, 160);
+    assert_ne!(ocr_page_signature(&a), ocr_page_signature(&d));
+
+    let mut e = a.clone();
+    e[3] = line("交易单号 4200001234567891", 80, 220);
+    assert_ne!(ocr_page_signature(&a), ocr_page_signature(&e));
+}
+
+#[test]
+fn signature_ignores_input_order_and_clock_only_rows() {
+    let a = stack(&["12:34", "支付金额", "-35.20", "商户全称", "合成商户"]);
+    let mut b = a.clone();
+    b.reverse();
+    assert_eq!(ocr_page_signature(&a), ocr_page_signature(&b));
+    let mut c = a.clone();
+    c[0] = line("12:35", 80, 100);
+    assert_eq!(ocr_page_signature(&a), ocr_page_signature(&c));
+}
+
+#[test]
+fn currency_classifier_usd_hkd_jpy_eur_gbp_cny() {
+    let cases = [
+        ("US$12.34", "USD"),
+        ("HK$12.34", "HKD"),
+        ("NT$12.34", "TWD"),
+        ("A$12.34", "AUD"),
+        ("C$12.34", "CAD"),
+        ("S$12.34", "SGD"),
+        ("€12.34", "EUR"),
+        ("£12.34", "GBP"),
+        ("円12.34", "JPY"),
+        ("₩12.34", "KRW"),
+        ("₹12.34", "INR"),
+        ("₽12.34", "RUB"),
+        ("₺12.34", "TRY"),
+        ("US Dollar 12.34", "USD"),
+        ("Hong Kong Dollar 12.34", "HKD"),
+        ("Japanese Yen 12.34", "JPY"),
+        ("Euro 12.34", "EUR"),
+        ("British Pound 12.34", "GBP"),
+        ("Chinese Yuan 12.34", "CNY"),
+        ("Renminbi 12.34", "CNY"),
+        ("CNY 12.34", "CNY"),
+        ("RMB 12.34", "CNY"),
+    ];
+    for (text, expected) in cases {
+        let lines = stack(&["支付金额", text]);
+        let got = classify_currency(&lines, Some("GBP")).unwrap();
+        assert_eq!(got, expected, "text {text}");
+    }
+}
+
+#[test]
+fn bare_dollar_ambiguous() {
+    for text in ["$12.34", "Total $12.34"] {
+        let lines = stack(&["支付金额", text]);
+        assert_eq!(
+            classify_currency(&lines, Some("CNY")).unwrap_err(),
+            OcrParseError::CurrencyAmbiguous,
+            "text {text}"
+        );
+    }
+    let lines = english_lines_with_amount("Payment Successful", "$12.34");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+}
+
+#[test]
+fn chinese_foreign_words_classified() {
+    let cases = [
+        ("人民币", "CNY"),
+        ("美元", "USD"),
+        ("日元", "JPY"),
+        ("日币", "JPY"),
+        ("港元", "HKD"),
+        ("港币", "HKD"),
+        ("欧元", "EUR"),
+        ("英镑", "GBP"),
+        ("韩元", "KRW"),
+        ("澳元", "AUD"),
+        ("加元", "CAD"),
+        ("瑞郎", "CHF"),
+        ("瑞士法郎", "CHF"),
+        ("卢布", "RUB"),
+        ("新加坡元", "SGD"),
+        ("新台币", "TWD"),
+        ("台币", "TWD"),
+        ("澳门元", "MOP"),
+        ("泰铢", "THB"),
+        ("印度卢比", "INR"),
+        ("越南盾", "VND"),
+        ("印尼盾", "IDR"),
+        ("林吉特", "MYR"),
+        ("迪拉姆", "AED"),
+    ];
+    for (word, expected) in cases {
+        let lines = stack(&["支付金额", &format!("100{word}")]);
+        let got = classify_currency(&lines, Some("CNY")).unwrap();
+        assert_eq!(got, expected, "word {word}");
+    }
+}
+
+#[test]
+fn currency_markers_conflict_ambiguous() {
+    let lines = stack(&["支付金额", "USD 12.34", "原价 EUR 13.00"]);
+    assert_eq!(
+        classify_currency(&lines, Some("CNY")).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+    let lines_mixed = stack(&["支付金额", "100人民币", "100美元"]);
+    assert_eq!(
+        classify_currency(&lines_mixed, Some("CNY")).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+    let foreign = stack(&["支付金额", "100外币"]);
+    assert_eq!(
+        classify_currency(&foreign, Some("CNY")).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+    for word in ["比索", "里亚尔"] {
+        let lines = stack(&["支付金额", &format!("100{word}")]);
+        assert_eq!(
+            classify_currency(&lines, Some("CNY")).unwrap_err(),
+            OcrParseError::CurrencyAmbiguous
+        );
+    }
+}
+
+#[test]
+fn three_letter_non_currency_word_not_marker() {
+    let lines = stack(&[
+        "支付金额",
+        "VAT 12.34",
+        "TAX 1.00",
+        "NET 12.34",
+        "FEE 1.00",
+        "TIP 2.00",
+    ]);
+    assert_eq!(classify_currency(&lines, Some("CNY")).unwrap(), "CNY");
+}
+
+#[test]
+fn merchant_foreign_word_does_not_hijack_currency() {
+    let lines = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "¥88.50"),
+        ("商户全称", "香港元朗茶餐厅"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.currency, "CNY");
+
+    let lines2 = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "US$12.00"),
+        ("商户全称", "日元美元商店"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    let parsed2 = parsed_ok(WECHAT, VER, &lines2);
+    assert_eq!(parsed2.currency, "USD");
+
+    let lines3 = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "¥88.50"),
+        ("商户全称", "合成商户"),
+        ("备注", "美元 日元"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    let parsed3 = parsed_ok(WECHAT, VER, &lines3);
+    assert_eq!(parsed3.currency, "CNY");
+}
+
+#[test]
+fn remark_yuan_not_currency_marker() {
+    let lines = stack(&["支付金额", "US$12.34", "备注", "立省20元"]);
+    assert_eq!(classify_currency(&lines, Some("CNY")).unwrap(), "USD");
+    assert_eq!(classify_currency(&lines, None).unwrap(), "USD");
+    let lines2 = stack(&["支付金额", "¥12.34", "备注", "立省20元"]);
+    assert_eq!(classify_currency(&lines2, Some("CNY")).unwrap(), "CNY");
+    assert_eq!(
+        classify_currency(&lines2, None).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+}
+
+#[test]
+fn template_cny_yuan_symbol_ok() {
+    for text in ["¥88.50", "￥88.50", "88.50元", "人民币 88.50"] {
+        let lines = stack(&["支付金额", text]);
+        assert_eq!(
+            classify_currency(&lines, Some("CNY")).unwrap(),
+            "CNY",
+            "text {text}"
+        );
+    }
+    let page = simple_pay_page("¥88.50");
+    let parsed = parsed_ok(WECHAT, VER, &page);
+    assert_eq!(parsed.currency, "CNY");
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.amount, 8850);
+}
+
+#[test]
+fn template_backed_only_yuan_not_default() {
+    for text in ["¥88.50", "￥88.50", "88.50元", "88.50"] {
+        let lines = stack(&["支付金额", text]);
+        assert_eq!(
+            classify_currency(&lines, None).unwrap_err(),
+            OcrParseError::CurrencyAmbiguous,
+            "text {text}"
+        );
+    }
+}
+
+#[test]
+fn bare_yen_without_jpy_marker_cny_template_residual() {
+    let lines = stack(&["支付金额", "¥1500"]);
+    assert_eq!(classify_currency(&lines, Some("CNY")).unwrap(), "CNY");
+    let lines_jpy = stack(&["支付金额", "¥1500 JPY"]);
+    assert_eq!(classify_currency(&lines_jpy, Some("CNY")).unwrap(), "JPY");
+    let lines_zh = stack(&["支付金额", "¥1500 日元"]);
+    assert_eq!(classify_currency(&lines_zh, Some("CNY")).unwrap(), "JPY");
+}
+
+#[test]
+fn rm_substring_not_in_normal_word() {
+    let form = stack(&["支付金额", "FORM 12.00"]);
+    assert_eq!(
+        classify_currency(&form, None).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+    let rm = stack(&["支付金额", "RM 12.00"]);
+    assert_eq!(classify_currency(&rm, None).unwrap(), "MYR");
+    let rm_inline = stack(&["支付金额", "RM12.34"]);
+    assert_eq!(classify_currency(&rm_inline, None).unwrap(), "MYR");
+    let perform = stack(&["支付金额", "PERFORM 12.00"]);
+    assert_eq!(
+        classify_currency(&perform, None).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+}
+
+#[test]
+fn thb_symbol_classified() {
+    let symbol = stack(&["支付金额", "฿100"]);
+    assert_eq!(classify_currency(&symbol, None).unwrap(), "THB");
+    let iso = stack(&["支付金额", "THB 100"]);
+    assert_eq!(classify_currency(&iso, None).unwrap(), "THB");
+    let phrase = stack(&["支付金额", "100泰铢"]);
+    assert_eq!(classify_currency(&phrase, None).unwrap(), "THB");
+}
+
+#[test]
+fn iso_whitelist_pkr_once_and_no_hrk() {
+    assert!(is_iso_currency_code("PKR"));
+    assert!(!is_iso_currency_code("HRK"));
+    assert_eq!(ISO_4217_ACTIVE.iter().filter(|c| **c == "PKR").count(), 1);
+    assert!(is_iso_currency_code("KWD"));
+    assert!(is_iso_currency_code("BHD"));
+    assert!(is_iso_currency_code("USD"));
+    assert!(is_iso_currency_code("CNY"));
+    assert!(!is_iso_currency_code("usd"));
+}
+
+#[test]
+fn ocr_rule_table_self_check() {
+    assert_eq!(OCR_RULES.len(), 5);
+    for rule in OCR_RULES {
+        assert_eq!(rule.mode, "ocr");
+        assert!(!rule.pairs.is_empty(), "rule {}", rule.id);
+        assert!(
+            rule.pairs.iter().any(|p| p.field == PairField::Amount),
+            "rule {}",
+            rule.id
+        );
+        assert!(
+            !rule.direction.expense_anchors.is_empty() && !rule.direction.income_anchors.is_empty(),
+            "rule {}",
+            rule.id
+        );
+        let positive: Vec<OcrLine> = match rule.id {
+            "wechat.ocr.pay_detail" => pay_lines("-35.20"),
+            "wechat.ocr.bill_detail" => row_pair(&[
+                ("账单详情", ""),
+                ("付款金额", "-12.30"),
+                ("商户全称", "合成商户"),
+                ("支付时间", "2026-12-16 12:34:56"),
+            ]),
+            "alipay.ocr.bill_detail" => row_pair(&[
+                ("账单详情", ""),
+                ("付款金额", "-12.30"),
+                ("商户名称", "合成商户"),
+                ("交易时间", "2026-12-16 12:34:56"),
+            ]),
+            "wechat.ocr.pay_detail_en" => {
+                english_lines_with_amount("Payment Successful", "US$12.34")
+            }
+            "wechat.ocr.receive_detail_en" => {
+                english_lines_with_amount("Payment Received", "US$12.34")
+            }
+            other => panic!("unexpected rule {other}"),
+        };
+        let package = rule.packages[0];
+        let parsed = parsed_ok(package, VER, &positive);
+        assert_eq!(parsed.rule_id, Some(rule.id), "rule {}", rule.id);
+        let negative_phrase = rule.none_text[0];
+        let mut negative = positive;
+        let top = 100 + (negative.len() as i32 + 1) * 60;
+        negative.push(line(negative_phrase, 80, top));
+        assert_eq!(
+            parse_ocr(&input(package, VER, &negative)).unwrap_err(),
+            OcrParseError::FailedPage,
+            "rule {}",
+            rule.id
+        );
+    }
+}
+
+#[test]
+fn diag_and_error_display_only_enum_names() {
+    for diag in [
+        OcrDiag::NoText,
+        OcrDiag::NoRule,
+        OcrDiag::SamePage,
+        OcrDiag::CurrencyMismatch,
+        OcrDiag::LowConfidence,
+        OcrDiag::VersionUnknown,
+    ] {
+        let expected = diag.name();
+        assert_eq!(format!("{diag}"), expected);
+        assert_eq!(format!("{diag:?}"), expected);
+    }
+    assert_eq!(OcrDiag::VersionUnknown.terminal_parse_error(), None);
+    assert_eq!(OcrDiag::LowConfidence.terminal_parse_error(), None);
+    assert_eq!(
+        OcrDiag::CurrencyAmbiguous.terminal_parse_error(),
+        Some(OcrParseError::CurrencyAmbiguous)
+    );
+    for err in [
+        OcrParseError::NoText,
+        OcrParseError::UnsupportedPackage,
+        OcrParseError::NoRule,
+        OcrParseError::VersionMismatch,
+        OcrParseError::ListPage,
+        OcrParseError::MultipleAmounts,
+        OcrParseError::FailedPage,
+        OcrParseError::NoAmount,
+        OcrParseError::NoTime,
+        OcrParseError::CurrencyAmbiguous,
+        OcrParseError::DirectionAmbiguous,
+    ] {
+        let expected = err.name();
+        assert_eq!(format!("{err}"), expected);
+        assert_eq!(format!("{err:?}"), expected);
+    }
+}
+
+#[test]
+fn parsed_debug_does_not_leak_ocr_text() {
+    let lines = simple_pay_page("-35.20");
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let dbg = format!("{parsed:?}");
+    assert!(!dbg.contains("合成商户"));
+    assert!(!dbg.contains("35.20"));
+    assert!(dbg.contains("wechat.ocr.pay_detail"));
+}
+
+#[test]
+fn signed_amount_parser_handles_signs_and_fullwidth() {
+    assert_eq!(
+        extract_signed_amount("-35.20"),
+        Some((3520, Some(AmountSign::Minus)))
+    );
+    assert_eq!(
+        extract_signed_amount("＋1,234.50"),
+        Some((123450, Some(AmountSign::Plus)))
+    );
+    assert_eq!(extract_signed_amount("¥88.5"), Some((8850, None)));
+    assert_eq!(extract_signed_amount("0.00"), None);
+    assert_eq!(extract_signed_amount("12.34 56.78"), None);
+    assert_eq!(extract_signed_amount("abc"), None);
+}
+
+#[test]
+fn currency_rule_wrapper_matches_template_shape() {
+    let lines = stack(&["支付金额", "US$12.34"]);
+    let got = classify_currency_rule(
+        &lines,
+        CurrencyRule {
+            template: Some("CNY"),
+        },
+    )
+    .unwrap();
+    assert_eq!(got, "USD");
+}
+
+#[test]
+fn english_template_explicit_usd_ok_and_bare_dollar_rejected() {
+    let ok = english_lines_with_amount("Payment Successful", "US$12.34");
+    let parsed = parsed_ok(WECHAT, VER, &ok);
+    assert_eq!(parsed.currency, "USD");
+    let bad = english_lines_with_amount("Payment Successful", "$12.34");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &bad)).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+}
+
+#[test]
+fn chinese_pay_detail_bare_dollar_ambiguous_code5() {
+    let lines = simple_pay_page("$12.34");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::CurrencyAmbiguous
+    );
+}
+
+#[test]
+fn failed_page_with_each_word_via_generic_page() {
+    for word in [
+        "待支付",
+        "支付失败",
+        "已退款",
+        "交易关闭",
+        "账单列表",
+        "全部账单",
+        "筛选",
+    ] {
+        let mut lines = simple_pay_page("-35.20");
+        let top = 100 + (lines.len() as i32 + 1) * 60;
+        lines.push(line(word, 80, top));
+        assert_eq!(
+            parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+            OcrParseError::FailedPage,
+            "word {word}"
+        );
+    }
+}
+
+#[test]
+fn list_page_english_anchor_rejected() {
+    let mut lines = english_lines_with_amount("Payment Successful", "US$12.34");
+    let top = 100 + (lines.len() as i32 + 1) * 60;
+    lines.push(line("Transactions", 80, top));
+    lines.push(line("-4.00", 80, top + 60));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+        OcrParseError::ListPage
+    );
+}

@@ -654,13 +654,10 @@ pub(crate) enum ConfirmError<E> {
     Core(E),
 }
 
-impl ConfirmError<StorageError> {
-    /// 映射为 storage 错误（草稿确认路径使用）。
-    pub(crate) fn into_storage(self) -> StorageError {
-        match self {
-            ConfirmError::Photo(error) => photo_err_to_storage(error),
-            ConfirmError::Core(error) => error,
-        }
+impl ConfirmError<crate::auto::ConfirmDraftError> {
+    /// 映射为 `ConfirmDraftCode`（0 成功仅由 JNI 在 Ok 时返回；失败码保留 2/3）。
+    pub(crate) fn confirm_code(&self) -> i32 {
+        crate::ocr_result::confirm_error_code(self)
     }
 }
 

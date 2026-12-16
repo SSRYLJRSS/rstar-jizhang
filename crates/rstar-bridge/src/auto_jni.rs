@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{JClass, JIntArray, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use rstar_core::i18n::Lang;
@@ -77,6 +77,34 @@ fn load_rules(
         rules: rules.clone(),
     });
     rules
+}
+
+/// 读取 Java `int[]`（null 视为空数组；读取失败返回 None 由调用方按参数异常兜底）。
+fn read_jint_array(env: &mut JNIEnv<'_>, array: &JIntArray<'_>) -> Option<Vec<i32>> {
+    if array.is_null() {
+        return Some(Vec::new());
+    }
+    let len = env.get_array_length(array).ok()?;
+    if len < 0 {
+        return None;
+    }
+    let mut buf = vec![0i32; len as usize];
+    if !buf.is_empty() {
+        env.get_int_array_region(array, 0, &mut buf).ok()?;
+    }
+    Some(buf)
+}
+
+/// 诊断字段净化：空白替换为下划线，保证一行可读且不夹带换行。
+fn jni_diag_token(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return "-".to_string();
+    }
+    trimmed
+        .chars()
+        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .collect()
 }
 
 /// JNI 导出：包名是否属于自动记账监听范围（Java 侧先过滤，避免遍历无关应用的
@@ -208,6 +236,231 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         )
     };
     finish_store(&mut env, &thiz, &list, now, result, lang)
+}
+
+/// JNI 导出：截图 OCR 入口（ADR-0079）。static native，首参 JClass，`svc` 是服务实例。
+///
+/// parse-first：解析失败按解析码返回（含币种歧义 5 / 方向不明 6 / 无文字 7），
+/// 不进入存储事务；解析成功后才走 C6 写门 + 账本主币一致性并返回独立 OCR 结果码。
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    svc: JObject<'local>,
+    pkg: JString<'local>,
+    version_name: JString<'local>,
+    now_ms: jlong,
+    hour: jint,
+    texts: JObjectArray<'local>,
+    left: JIntArray<'local>,
+    top: JIntArray<'local>,
+    right: JIntArray<'local>,
+    bottom: JIntArray<'local>,
+    conf_permille: JIntArray<'local>,
+    image_width: jint,
+    image_height: jint,
+) -> jint {
+    let pkg = jstring_to_string(&mut env, &pkg);
+    let version = jstring_to_string(&mut env, &version_name);
+    let hour = hour.clamp(0, 23) as u32;
+    let now = now_ms;
+    let text_len = env.get_array_length(&texts).unwrap_or(0).max(0);
+    let mut text_list: Vec<String> = Vec::with_capacity(text_len as usize);
+    for i in 0..text_len {
+        let Ok(obj) = env.get_object_array_element(&texts, i) else {
+            text_list.push(String::new());
+            continue;
+        };
+        if obj.is_null() {
+            text_list.push(String::new());
+            continue;
+        }
+        let js = JString::from(obj);
+        let text = match env.get_string(&js) {
+            Ok(value) => value.to_string_lossy().into_owned(),
+            Err(_) => String::new(),
+        };
+        text_list.push(text);
+    }
+    let (Some(lefts), Some(tops), Some(rights), Some(bottoms), Some(confs)) = (
+        read_jint_array(&mut env, &left),
+        read_jint_array(&mut env, &top),
+        read_jint_array(&mut env, &right),
+        read_jint_array(&mut env, &bottom),
+        read_jint_array(&mut env, &conf_permille),
+    ) else {
+        let line = format!(
+            "auto_ocr stage=params pkg={} result={} reason=InternalError",
+            jni_diag_token(&pkg),
+            crate::ocr_result::OCR_INTERNAL_ERROR
+        );
+        auto_write_diag(&mut env, &svc, &line);
+        return crate::ocr_result::OCR_INTERNAL_ERROR;
+    };
+    let expected = text_list.len();
+    if lefts.len() != expected
+        || tops.len() != expected
+        || rights.len() != expected
+        || bottoms.len() != expected
+        || confs.len() != expected
+    {
+        let line = format!(
+            "auto_ocr stage=params pkg={} lines={} result={} reason=InternalError",
+            jni_diag_token(&pkg),
+            expected,
+            crate::ocr_result::OCR_INTERNAL_ERROR
+        );
+        auto_write_diag(&mut env, &svc, &line);
+        return crate::ocr_result::OCR_INTERNAL_ERROR;
+    }
+    let width = image_width.max(0);
+    let height = image_height.max(0);
+    let mut bbox_clamped = 0usize;
+    let mut lines = Vec::with_capacity(expected);
+    for i in 0..expected {
+        let original = (lefts[i], tops[i], rights[i], bottoms[i]);
+        let (mut l, mut t, mut r, mut b) = original;
+        if width > 0 {
+            l = l.clamp(0, width);
+            r = r.clamp(0, width);
+        }
+        if height > 0 {
+            t = t.clamp(0, height);
+            b = b.clamp(0, height);
+        }
+        if r < l {
+            std::mem::swap(&mut l, &mut r);
+        }
+        if b < t {
+            std::mem::swap(&mut t, &mut b);
+        }
+        if (l, t, r, b) != original {
+            bbox_clamped += 1;
+        }
+        lines.push(rstar_autoparse::ocr::OcrLine {
+            text: std::mem::take(&mut text_list[i]),
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+            conf_permille: confs[i].clamp(0, 1000),
+        });
+    }
+    let lang = service_lang(&mut env, &svc);
+    let utc_offset_ms = local_utc_offset_ms(&mut env, now);
+    let input = rstar_autoparse::ocr::OcrInput {
+        package: &pkg,
+        version_name: &version,
+        lines: &lines,
+        now_ms: now,
+        utc_offset_ms,
+        hour,
+    };
+    let parsed = match rstar_autoparse::ocr::parse_ocr(&input) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let code = crate::ocr_result::parse_error_code(&error);
+            let line = format!(
+                "auto_ocr stage=parse pkg={} lines={} result={} reason={} bbox_clamped={}",
+                jni_diag_token(&pkg),
+                lines.len(),
+                code,
+                error.name(),
+                bbox_clamped
+            );
+            auto_write_diag(&mut env, &svc, &line);
+            return code;
+        }
+    };
+    let Some(draft) = parsed.outcome.draft.as_ref() else {
+        let line = format!(
+            "auto_ocr stage=parse pkg={} lines={} result={} reason=InternalError",
+            jni_diag_token(&pkg),
+            lines.len(),
+            crate::ocr_result::OCR_INTERNAL_ERROR
+        );
+        auto_write_diag(&mut env, &svc, &line);
+        return crate::ocr_result::OCR_INTERNAL_ERROR;
+    };
+    let Some(dir) = service_files_dir(&mut env, &svc) else {
+        let line = format!(
+            "auto_ocr stage=files_dir pkg={} lines={} result={} reason=StorageError",
+            jni_diag_token(&pkg),
+            lines.len(),
+            crate::ocr_result::OCR_STORAGE_ERROR
+        );
+        auto_write_diag(&mut env, &svc, &line);
+        return crate::ocr_result::OCR_STORAGE_ERROR;
+    };
+    let db_path = dir.join("ledger.db");
+    let signature = rstar_autoparse::ocr::ocr_page_signature(&lines);
+    let order_id = rstar_autoparse::ocr::ocr_order_id(&lines);
+    let rule = parsed.rule_id.unwrap_or("-");
+    let conf_min = parsed.min_conf_permille;
+    let notes_reason = if parsed.notes.low_confidence {
+        "LowConfidence"
+    } else if parsed.notes.version_unknown {
+        "VersionUnknown"
+    } else {
+        "Ok"
+    };
+    let result = {
+        let mut on_diag = |line: &str| auto_write_diag(&mut env, &svc, line);
+        crate::auto::store_ocr(
+            &db_path,
+            &pkg,
+            &signature,
+            now,
+            draft,
+            parsed.outcome.account_name.as_deref(),
+            parsed.outcome.target_account_name.as_deref(),
+            parsed.outcome.category_name.as_deref(),
+            order_id.as_deref(),
+            &parsed.currency,
+            parsed.notes.low_confidence,
+            lang,
+            &mut on_diag,
+        )
+    };
+    match result {
+        Ok(store_result) => {
+            let code = crate::ocr_result::store_result_code(&store_result);
+            let line = format!(
+                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={}",
+                jni_diag_token(&pkg),
+                lines.len(),
+                conf_min,
+                jni_diag_token(rule),
+                code,
+                notes_reason,
+                bbox_clamped
+            );
+            auto_write_diag(&mut env, &svc, &line);
+            // 仅复用 finish_store 的草稿面板/入库通知副作用，忽略旧 AutoResult 返回值。
+            let _ = finish_store(&mut env, &svc, &[], now, Ok(store_result), lang);
+            code
+        }
+        Err(error) => {
+            let code = crate::ocr_result::store_error_code(&error);
+            let reason = match &error {
+                crate::auto::OcrStoreError::CurrencyMismatch => "CurrencyMismatch",
+                crate::auto::OcrStoreError::Storage(_) => "StorageError",
+            };
+            let line = format!(
+                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={}",
+                jni_diag_token(&pkg),
+                lines.len(),
+                conf_min,
+                jni_diag_token(rule),
+                code,
+                reason,
+                bbox_clamped
+            );
+            auto_write_diag(&mut env, &svc, &line);
+            code
+        }
+    }
 }
 
 /// JNI 导出：当前加载到的规则条数（诊断用，不返回规则内容）。
@@ -602,12 +855,12 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     target_account_id: jlong,
     remark: JString<'local>,
     photos_json: JString<'local>,
-) -> jboolean {
+) -> jint {
     let Some(path) = service_db_path(&mut env, &thiz) else {
-        return 0;
+        return crate::ocr_result::confirm_early_failure_code();
     };
     let Some(files_dir) = service_files_dir(&mut env, &thiz) else {
-        return 0;
+        return crate::ocr_result::confirm_early_failure_code();
     };
     let remark = jstring_to_string(&mut env, &remark);
     let photos_json = jstring_to_string(&mut env, &photos_json);
@@ -617,17 +870,23 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
         Ok(guard) => guard,
         Err(error) => {
             log::warn!("悬浮窗确认被恢复门拒绝 draft={draft_id}: {}", error.message);
-            return 0;
+            return crate::ocr_result::confirm_early_failure_code();
         }
     };
     let _panel_lock = crate::panel_photo::lock_panel_photo();
-    let result = rstar_storage::open(&path)
+    let result: Result<
+        Result<
+            crate::auto::StoreResult,
+            crate::panel_photo::ConfirmError<crate::auto::ConfirmDraftError>,
+        >,
+        String,
+    > = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
         .and_then(|conn| {
             let expected_book_id = crate::auto::auto_config(&conn)
                 .map_err(|e| e.to_string())?
                 .book_id;
-            crate::panel_photo::run_confirm_with_photos(
+            Ok(crate::panel_photo::run_confirm_with_photos(
                 &conn,
                 &files_dir,
                 expected_book_id,
@@ -648,21 +907,25 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
                         lang,
                     )
                 },
-            )
-            .map_err(|error| error.into_storage().to_string())
+            ))
         });
     match result {
-        Ok(crate::auto::StoreResult::Stored { notice, .. }) => {
+        Ok(Ok(crate::auto::StoreResult::Stored { notice, .. })) => {
             if !notice.is_empty() {
                 let title = rstar_core::i18n::strings(lang).auto_notice_title;
                 notify_added(&mut env, &thiz, title, &notice);
             }
-            1
+            crate::ocr_result::CONFIRM_OK
         }
-        Ok(_) => 1,
+        Ok(Ok(_)) => crate::ocr_result::CONFIRM_OK,
+        Ok(Err(confirm_error)) => {
+            let code = confirm_error.confirm_code();
+            log::error!("悬浮窗确认入库失败 draft={draft_id} code={code}: {confirm_error:?}");
+            code
+        }
         Err(e) => {
-            log::error!("悬浮窗确认入库失败 draft={draft_id}: {e}");
-            0
+            log::error!("悬浮窗确认打开账本/配置失败 draft={draft_id}: {e}");
+            crate::ocr_result::confirm_early_failure_code()
         }
     }
 }

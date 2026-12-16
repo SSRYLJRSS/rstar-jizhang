@@ -10307,7 +10307,8 @@ pub fn auto_confirm_draft(
             None,
             now_ms,
             rstar_core::i18n::Lang::from_tag(&lang_tag),
-        )?;
+        )
+        .map_err(crate::auto::ConfirmDraftError::into_storage_error)?;
         Ok(())
     })
 }
@@ -27439,5 +27440,118 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(fx_error_code(&err), "legacy_audit_pending");
+    }
+    #[test]
+    fn ocr_draft_confirm_via_auto_confirm_draft_after_book_switch_rejected_no_write() {
+        let dir = unique_temp_dir("p3-ocr-api-confirm");
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        open_db(dir.to_string_lossy().to_string()).unwrap();
+        let (draft_id, usd_book_id) = {
+            let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let conn = guard.as_ref().unwrap();
+            let usd_id: i64 = conn
+                .query_row(
+                    "SELECT id FROM currencies WHERE code = 'USD' LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let usd_book_id = rstar_storage::repo::BookRepo::new(conn)
+                .insert(&rstar_storage::repo::Book {
+                    name: "OCR API 合成 USD 账本".into(),
+                    currency_id: usd_id,
+                    ..Default::default()
+                })
+                .unwrap();
+            conn.execute(
+                "UPDATE books SET currency_id = ?1, currency_audit = 0 WHERE id = ?2",
+                rusqlite::params![usd_id, usd_book_id],
+            )
+            .unwrap();
+            let cfg = rstar_storage::repo::ConfigRepo::new(conn);
+            cfg.set(crate::auto::CONFIG_AUTO_ENABLED, "1").unwrap();
+            cfg.set(crate::auto::CONFIG_AUTO_MODE, "draft").unwrap();
+            cfg.set_i64(crate::auto::CONFIG_AUTO_BOOK, usd_book_id)
+                .unwrap();
+            let now_ms = 1_796_000_000_000i64;
+            let draft_id = crate::auto::save_draft(
+                conn,
+                &crate::auto::AutoDraft {
+                    id: 0,
+                    pkg: "com.tencent.mm".into(),
+                    kind: 0,
+                    amount_cents: 1234,
+                    time_ms: now_ms,
+                    account_name: String::new(),
+                    target_name: String::new(),
+                    category_name: String::new(),
+                    note: "OCR API 合成草稿".into(),
+                    created_ms: now_ms,
+                },
+            )
+            .unwrap();
+            cfg.set(&format!("ocr_draft_currency:{draft_id}"), "USD")
+                .unwrap();
+            cfg.set(
+                &format!("ocr_draft_book:{draft_id}"),
+                &usd_book_id.to_string(),
+            )
+            .unwrap();
+            // 切换自动记账目标账本到默认 CNY 账本：确认必须被侧键校验拒绝。
+            cfg.set_i64(crate::auto::CONFIG_AUTO_BOOK, seed::DEFAULT_BOOK_ID)
+                .unwrap();
+            (draft_id, usd_book_id)
+        };
+        let error = auto_confirm_draft(
+            draft_id,
+            0,
+            1234,
+            0,
+            0,
+            0,
+            String::new(),
+            1_796_000_005_000,
+            "zh".into(),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("FX_ERR:ocr_draft_book_currency_mismatch:"),
+            "{}",
+            error.message
+        );
+        let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let conn = guard.as_ref().unwrap();
+        let details_a: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE deleted = 0 AND book_id = ?1",
+                [usd_book_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let details_default: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE deleted = 0 AND book_id = ?1",
+                [seed::DEFAULT_BOOK_ID],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(details_a, 0);
+        assert_eq!(details_default, 0);
+        assert!(crate::auto::get_draft(conn, draft_id).unwrap().is_some());
+        let cfg = rstar_storage::repo::ConfigRepo::new(conn);
+        assert_eq!(
+            cfg.get(&format!("ocr_draft_currency:{draft_id}"))
+                .unwrap()
+                .as_deref(),
+            Some("USD")
+        );
+        assert_eq!(
+            cfg.get(&format!("ocr_draft_book:{draft_id}"))
+                .unwrap()
+                .as_deref(),
+            Some(usd_book_id.to_string().as_str())
+        );
     }
 }

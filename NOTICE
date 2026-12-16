@@ -20,5 +20,48 @@ Flutter / Dart
   app/pubspec.lock: licensed by their respective authors (BSD/MIT/Apache-2.0).
 - tyme: Apache-2.0 (lunar calendar calculations).
 
+Screenshot OCR (ADR-0079)
+-------------------------
+The Android screenshot OCR integration uses the following third-party
+components and model files. Checksums are pinned in ADR-0079.
+
+- paddleocr4android (Android wrapper AAR):
+  com.github.equationl.paddleocr4android:ncnnandroidppocr:v1.3.0
+  (JitPack / GitHub tag v1.3.0). Source:
+  https://github.com/equationl/paddleocr4android . License: UNSPECIFIED by
+  upstream — the repository declares no LICENSE file, the GitHub API reports
+  `license: null`, and the AAR/POM contain no LICENSE or NOTICE files. The
+  underlying components' licenses below do not automatically cover this
+  wrapper layer. Copyright (c) equationl (year not stated upstream).
+- ncnn 20260113-android-vulkan (bundled in the AAR's libppocrv5ncnn.so):
+  BSD-3-Clause. Copyright (C) 2017 Tencent. Source:
+  https://github.com/Tencent/ncnn (LICENSE.txt; third-party components
+  listed therein, including Vulkan/glslang-related multi-licensed pieces,
+  apply as declared there).
+- opencv-mobile 2.4.13.7-android (bundled in the wrapper build):
+  BSD-3-Clause (OpenCV 3-clause license). Source:
+  https://github.com/nihui/opencv-mobile .
+- PP-OCRv5 mobile det/rec models converted to ncnn format (four files:
+  PP_OCRv5_mobile_det.ncnn.bin, PP_OCRv5_mobile_det.ncnn.param,
+  PP_OCRv5_mobile_rec.ncnn.bin, PP_OCRv5_mobile_rec.ncnn.param):
+  derived from PaddleOCR / PP-OCRv5, Apache-2.0. Copyright 2023– PaddlePaddle
+  Authors. Sources: https://github.com/PaddlePaddle/PaddleOCR ,
+  https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx ,
+  https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx .
+  The ncnn-format conversion repository referenced by the wrapper,
+  https://github.com/equationl/ncnn-android-ppocrv5 , declares no LICENSE
+  file (UNSPECIFIED by upstream); the four model files used here were taken
+  from existing local copies with fixed checksums (ADR-0079 §1.3), and
+  byte-for-byte identity with the conversion repository's current master was
+  not fully verified (param files differ; bin hashes not verified upstream).
+- Kotlin stdlib-jdk8 1.7.10, kotlinx-coroutines-core 1.7.1 and
+  androidx.core:core-ktx 1.10.1 (transitive dependencies of the wrapper):
+  Apache-2.0 (Kotlin Team / JetBrains Team / The Android Open Source Project;
+  see their POM files).
+- Reference Android app AutoAccounting is GPL-3.0; only the four model data
+  files were considered from it (with checksums matching the existing
+  local copies), and no GPL-licensed source code or build configuration from
+  that repository is copied into this project.
+
 No third-party payment SDK, analytics SDK, advertising SDK or proprietary
 service credential is bundled with this source tree.

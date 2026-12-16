@@ -415,6 +415,8 @@ pub enum Channel {
     A11y,
     /// 通知监听（`nativeOnNotification`）。
     Notification,
+    /// 截图 OCR（ADR-0079）。
+    Ocr,
 }
 
 impl Channel {
@@ -422,6 +424,97 @@ impl Channel {
         match self {
             Channel::A11y => "a11y",
             Channel::Notification => "notify",
+            Channel::Ocr => "ocr",
+        }
+    }
+}
+
+/// OCR 草稿侧键：绑定原草稿币种与原目标账本（ADR-0079 RB2）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DraftSideKeys {
+    /// 规范大写 ISO-4217 币种。
+    pub currency: String,
+    /// 存草稿时同一事务读取的目标账本 id。
+    pub book_id: i64,
+}
+
+/// 入库内部可选项（旧通道用默认值，OCR 覆盖身份/强制草稿/脱敏诊断/草稿侧键）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoreOptions {
+    /// 来源通道。
+    pub channel: Channel,
+    /// 低置信度强制草稿（即使 `auto_mode=save`）。
+    pub force_draft: bool,
+    /// 覆盖事件身份（OCR 用 `ocr:{scan_ms}`，与页面时间解耦）。
+    pub event_identity: Option<String>,
+    /// 诊断行仅输出匹配结果，不带分类/账户原名。
+    pub redact_diag_names: bool,
+    /// OCR 草稿侧键；`book_id` 由同一事务的 cfg 覆盖，避免事务外读取。
+    pub draft_side_keys: Option<DraftSideKeys>,
+}
+
+impl StoreOptions {
+    fn legacy(channel: Channel) -> Self {
+        StoreOptions {
+            channel,
+            force_draft: false,
+            event_identity: None,
+            redact_diag_names: false,
+            draft_side_keys: None,
+        }
+    }
+}
+
+/// OCR 存储期错误（C6 门后同一事务内币种校验等）。
+#[derive(Debug, thiserror::Error)]
+pub enum OcrStoreError {
+    /// 解析币种与目标账本主币不一致。
+    #[error(
+        "FX_ERR:ocr_currency_mismatch: parsed currency differs from target book main currency"
+    )]
+    CurrencyMismatch,
+    /// IO/DB 或参数校验失败。
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+/// 草稿确认错误：旧非 RMB 审计门、OCR 侧键不一致/不可用、存储失败。
+#[derive(Debug, thiserror::Error)]
+pub enum ConfirmDraftError {
+    /// 旧非 RMB 待审计账本只读。
+    #[error("FX_ERR:legacy_audit_pending: {0}")]
+    LegacyAuditPending(String),
+    /// OCR 草稿的账本或币种与当前目标不一致。
+    #[error("FX_ERR:ocr_draft_book_currency_mismatch: {0}")]
+    BookCurrencyMismatch(String),
+    /// OCR 草稿侧键缺失/非法或目标账本主币不可用。
+    #[error("FX_ERR:ocr_draft_currency_unavailable: {0}")]
+    CurrencyUnavailable(String),
+    /// 其它存储/校验错误。
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+impl From<rusqlite::Error> for ConfirmDraftError {
+    fn from(error: rusqlite::Error) -> Self {
+        ConfirmDraftError::Storage(error.into())
+    }
+}
+
+impl ConfirmDraftError {
+    /// 映射为 storage 错误（Flutter 桥接旧签名仍返回 StorageError/BridgeError）。
+    pub(crate) fn into_storage_error(self) -> StorageError {
+        match self {
+            ConfirmDraftError::Storage(error) => error,
+            ConfirmDraftError::LegacyAuditPending(detail) => {
+                StorageError::Invalid(format!("FX_ERR:legacy_audit_pending: {detail}"))
+            }
+            ConfirmDraftError::BookCurrencyMismatch(detail) => {
+                StorageError::Invalid(format!("FX_ERR:ocr_draft_book_currency_mismatch: {detail}"))
+            }
+            ConfirmDraftError::CurrencyUnavailable(detail) => {
+                StorageError::Invalid(format!("FX_ERR:ocr_draft_currency_unavailable: {detail}"))
+            }
         }
     }
 }
@@ -675,10 +768,17 @@ fn other_channel_marker(value: &str, channel: Channel, now_ms: TimestampMs) -> b
     now_ms.saturating_sub(ts) <= XCHAN_TTL_MS && ch != channel.as_str()
 }
 
+/// 跨通道命中标记的消费策略：命中带订单号的键时保留标记（第三通道继续被拦），
+/// 命中旧版无后缀 base 时由调用方消费删除（避免压住下一笔真实交易）。
+struct CrossChannelHit {
+    key: String,
+    keep_marker: bool,
+}
+
 /// 跨通道互斥检查（必须在入账事务内调用）。
 ///
 /// - 首次写入标记 → 放行；
-/// - 标记未过期且来自**另一通道** → 返回标记键，调用方删除并丢弃本次；
+/// - 标记未过期且来自**另一通道** → 返回命中信息，调用方按 `keep_marker` 决定是否消费；
 /// - 同通道或已过期 → 刷新时间后放行（同通道的真实第二笔由 `event_key` 判定）。
 ///
 /// 订单号能证明交易身份：带上 `order_id` 时键里多一段，**不同单号**的
@@ -693,7 +793,7 @@ fn cross_channel_check(
     channel: Channel,
     now_ms: TimestampMs,
     order_id: Option<&str>,
-) -> Result<Option<String>, StorageError> {
+) -> Result<Option<CrossChannelHit>, StorageError> {
     let base = format!(
         "{XCHAN_PREFIX}{app_key}|{}|{}",
         bill_kind_code(draft.kind),
@@ -714,15 +814,15 @@ fn cross_channel_check(
             .as_deref()
             .is_some_and(|v| other_channel_marker(v, channel, now_ms))
         {
-            return Ok(Some(base));
+            return Ok(Some(CrossChannelHit {
+                key: base,
+                keep_marker: false,
+            }));
         }
         // 同额不同单号必然来自另一笔真实交易：先记诊断，再按新键放行。
         for (old_key, old_value) in ConfigRepo::new(tx).list_prefix(&format!("{base}|"))? {
             if old_key != key && other_channel_marker(&old_value, channel, now_ms) {
-                log::info!(
-                    "跨通道同额但单号不同，放行第二笔 app={app_key} amount={}",
-                    draft.amount
-                );
+                log::info!("跨通道同额但单号不同，放行第二笔 app={app_key}");
             }
         }
     }
@@ -738,7 +838,10 @@ fn cross_channel_check(
             row.get(0)
         })?;
     if other_channel_marker(&value, channel, now_ms) {
-        return Ok(Some(key));
+        return Ok(Some(CrossChannelHit {
+            key,
+            keep_marker: order.is_some(),
+        }));
     }
     tx.execute(
         "UPDATE configs SET value = ?1 WHERE key = ?2",
@@ -773,9 +876,16 @@ fn maybe_prune(conn: &Connection, now_ms: TimestampMs) {
 /// 通知通道不带备注：备注由正文提炼，同一条通知更新正文时备注会变，
 /// 带进来就会把「同一条通知的更新」当成新事件重复入账。
 ///
-/// 生产路径的 `draft.occurred_at` 是「事件到达时刻」，每次事件都不同，不能入键
-/// （否则持久去重永远失效）；只有调用方拿不到文本（`page_fp` 为空）时才退回旧口径。
-fn event_key(package: &str, page_fp: &str, draft: &DraftBill, include_note: bool) -> String {
+/// 生产路径的事件身份来自页面文本指纹（`page_fp`）；OCR 由调用方传入
+/// 触发扫描时刻身份 `"ocr:{scan_ms}"`（与页面时间 `draft.occurred_at` 解耦）。
+/// 只有调用方既没有文本指纹也没有显式身份时，才退回 `occurred_at` 旧口径。
+fn event_key(
+    package: &str,
+    page_fp: &str,
+    draft: &DraftBill,
+    include_note: bool,
+    identity_override: Option<&str>,
+) -> String {
     let note = if include_note {
         draft
             .note
@@ -791,11 +901,13 @@ fn event_key(package: &str, page_fp: &str, draft: &DraftBill, include_note: bool
     } else {
         String::new()
     };
-    let identity = if page_fp.is_empty() {
-        draft.occurred_at.to_string()
-    } else {
-        // 页面指纹可能很长，入 configs 键前压成 64 位
-        format!("{:016x}", fnv1a64(page_fp))
+    let identity = match identity_override {
+        Some(identity) => identity.to_string(),
+        None if page_fp.is_empty() => draft.occurred_at.to_string(),
+        None => {
+            // 页面指纹可能很长，入 configs 键前压成 64 位
+            format!("{:016x}", fnv1a64(page_fp))
+        }
     };
     format!(
         "{EVENT_PREFIX}{package}|{}|{identity}|{}|{}",
@@ -958,6 +1070,60 @@ fn write_diag_line(
     )
 }
 
+/// OCR 脱敏写入分支诊断行：只输出匹配结果与规则 source，不带分类/账户原名与金额。
+fn write_diag_line_redacted(
+    conn: &Connection,
+    package: &str,
+    cfg: &AutoConfig,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    category_name: Option<&str>,
+) -> String {
+    let kind = bill_kind_code(draft.kind);
+    let cat = category_name.map(str::trim).unwrap_or("");
+    let cat_match = if cat.is_empty() {
+        "none".to_string()
+    } else {
+        match CategoryRepo::new(conn).resolve_category(cfg.book_id, kind, cat, None) {
+            Ok(CategoryMatch::One(c)) => format!("one:{}", c.id),
+            Ok(CategoryMatch::Ambiguous) => "ambiguous".to_string(),
+            Ok(CategoryMatch::None) => "none".to_string(),
+            Err(e) => {
+                log::warn!("自动记账分类诊断失败: {e}");
+                "error".to_string()
+            }
+        }
+    };
+    let acct = account_name.map(str::trim).unwrap_or("");
+    let amatch = match AccountRepo::new(conn).list_by_book(cfg.book_id) {
+        Ok(accounts) => {
+            let hit = (!acct.is_empty())
+                .then(|| resolve_account(conn, &accounts, package, acct, 0))
+                .flatten();
+            if let Some(id) = hit {
+                id.to_string()
+            } else if cfg.default_account_id > 0
+                && accounts.iter().any(|a| a.id == cfg.default_account_id)
+            {
+                format!("default:{}", cfg.default_account_id)
+            } else {
+                "none".to_string()
+            }
+        }
+        Err(e) => {
+            log::warn!("自动记账账户诊断失败: {e}");
+            "error".to_string()
+        }
+    };
+    format!(
+        "auto_ocr book={} cat_match={} amatch={} src={}",
+        cfg.book_id,
+        cat_match,
+        amatch,
+        diag_field(&draft.source)
+    )
+}
+
 /// 清理过期事件/确认记录（避免 configs 无限增长）。
 fn prune_auto_events(conn: &Connection, now_ms: i64) -> Result<(), StorageError> {
     let repo = ConfigRepo::new(conn);
@@ -1027,12 +1193,13 @@ fn prune_drafts(repo: &ConfigRepo<'_>) -> Result<(), StorageError> {
             Some(d) => drafts.push((d.id, d.created_ms)),
             // 段数/数字异常（旧版本升级残留）：删掉，避免列表永远无法渲染。
             None => {
-                repo.delete(&key)?;
                 if let Some(id) = key
                     .strip_prefix(DRAFT_PREFIX)
                     .and_then(|s| s.parse::<i64>().ok())
                 {
-                    repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?;
+                    delete_draft_config_keys(repo, id)?;
+                } else {
+                    repo.delete(&key)?;
                 }
             }
         }
@@ -1040,8 +1207,22 @@ fn prune_drafts(repo: &ConfigRepo<'_>) -> Result<(), StorageError> {
     if drafts.len() > DRAFT_MAX {
         drafts.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
         for (id, _) in drafts.into_iter().skip(DRAFT_MAX) {
-            repo.delete(&format!("{DRAFT_PREFIX}{id}"))?;
-            repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?;
+            delete_draft_config_keys(repo, id)?;
+        }
+    }
+    // 孤儿侧键：仅当对应活动草稿 `auto_draft:{id}` 不存在时删除；无 row 键的活动草稿保留侧键。
+    for prefix in [OCR_DRAFT_CURRENCY_PREFIX, OCR_DRAFT_BOOK_PREFIX] {
+        for (key, _) in repo.list_prefix(prefix)? {
+            let draft_exists = key
+                .strip_prefix(prefix)
+                .and_then(|s| s.parse::<i64>().ok())
+                .map(|id| repo.get(&format!("{DRAFT_PREFIX}{id}")))
+                .transpose()?
+                .flatten()
+                .is_some();
+            if !draft_exists {
+                repo.delete(&key)?;
+            }
         }
     }
     Ok(())
@@ -1132,6 +1313,44 @@ fn store_once(
     )
 }
 
+#[derive(Debug)]
+enum StoreError {
+    Storage(StorageError),
+    CurrencyMismatch,
+}
+
+impl StoreError {
+    fn into_storage(self) -> StorageError {
+        match self {
+            StoreError::Storage(error) => error,
+            StoreError::CurrencyMismatch => StorageError::Invalid(
+                "FX_ERR:ocr_currency_mismatch: parsed currency differs from target book main currency"
+                    .into(),
+            ),
+        }
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn into_ocr_store_error(self) -> OcrStoreError {
+        match self {
+            StoreError::Storage(error) => OcrStoreError::Storage(error),
+            StoreError::CurrencyMismatch => OcrStoreError::CurrencyMismatch,
+        }
+    }
+}
+
+impl From<StorageError> for StoreError {
+    fn from(error: StorageError) -> Self {
+        StoreError::Storage(error)
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        StoreError::Storage(error.into())
+    }
+}
+
 /// 单次尝试：打开连接 → 门控 → 持久事件去重 → 映射 → 插入 → 余额重算
 /// （连接随作用域关闭）；`on_diag` 只在真正写入时回调。
 #[allow(clippy::too_many_arguments)]
@@ -1149,24 +1368,63 @@ fn store_once_diag(
     lang: Lang,
     on_diag: &mut dyn FnMut(&str),
 ) -> Result<StoreResult, StorageError> {
+    let options = StoreOptions::legacy(channel);
+    store_once_with_options(
+        db_path,
+        package,
+        page_fp,
+        draft,
+        account_name,
+        target_name,
+        category_name,
+        order_id,
+        None,
+        now_ms,
+        lang,
+        options,
+        on_diag,
+    )
+    .map_err(StoreError::into_storage)
+}
+
+/// 带内部选项的单次入库实现（旧通道/OCR 共用同一事务链路）。
+#[allow(clippy::too_many_arguments)]
+fn store_once_with_options(
+    db_path: &Path,
+    package: &str,
+    page_fp: &str,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    order_id: Option<&str>,
+    parsed_currency: Option<&str>,
+    now_ms: TimestampMs,
+    lang: Lang,
+    mut options: StoreOptions,
+    on_diag: &mut dyn FnMut(&str),
+) -> Result<StoreResult, StoreError> {
     // 短连接：服务事件频率低，用完即关，规避 rusqlite Connection 跨线程（WP-09 §1）
     // 恢复临界区内拒绝收敛/开库：此时 rename/装候选还没完成，把进行中的恢复
     // 当启动收敛会把 rollback 搬回、删掉候选，破坏回滚链。
     if crate::recovery_gate::is_active() {
-        return Err(StorageError::Invalid("恢复进行中，请稍后".into()));
+        return Err(StorageError::Invalid("恢复进行中，请稍后".into()).into());
     }
     // 先收敛可能中断的普通恢复，避免在缺主文件时把它当空库。
     rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
+    // 跨通道标记、写门禁与币种比较必须与入账同事务：失败/判重回滚时一起回滚。
+    // IMMEDIATE 直接拿写锁，避免两通道并发时 DEFERRED 升级写锁直接 SQLITE_BUSY。
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     // WP-23a 门控：总开关关闭 / 该应用被禁用 → 静默丢弃（不写库、不通知）
-    let cfg = auto_config(&conn)?;
+    let cfg = auto_config(&tx)?;
     if !cfg.enabled || (!package.is_empty() && cfg.app_disabled(package)) {
         return Ok(StoreResult::Disabled);
     }
     // 写入门禁（与 confirm_draft_on 同一语义）：旧非 RMB 待审计账本只读；
     // 新非 RMB（audit=0）与已审计确认（audit=2）可写，自动记账不绕过写保护。
     // 账本被删除时同样按「不可写入」处理，否则每笔事件都报错且永远不消费。
-    let (currency, audit): (i64, i64) = match conn.query_row(
+    let (currency, audit): (i64, i64) = match tx.query_row(
         "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
         [cfg.book_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1182,14 +1440,41 @@ fn store_once_diag(
         log::warn!("自动记账目标账本为旧非 RMB 待审计账本，按只读丢弃");
         return Ok(StoreResult::Disabled);
     }
+    // OCR 解析币种一致性：必须在 C6 写门通过之后、任何写入之前比较（含 maybe_prune）。
+    if let Some(parsed) = parsed_currency.map(|s| s.trim().to_ascii_uppercase()) {
+        if !rstar_autoparse::ocr::is_iso_currency_code(&parsed) {
+            on_diag("auto_ocr reason=CurrencyAmbiguous result=StorageError");
+            return Err(StoreError::Storage(StorageError::Invalid(
+                "invalid parsed currency".into(),
+            )));
+        }
+        let book_code = match lookup_book_currency_code(&tx, cfg.book_id) {
+            Ok(Some(code)) => code,
+            Ok(None) => {
+                log::warn!("自动记账目标账本主币缺失或非法 book={}", cfg.book_id);
+                on_diag("auto_ocr reason=book_currency_invalid");
+                return Err(StoreError::Storage(StorageError::Invalid(
+                    "book_currency_invalid".into(),
+                )));
+            }
+            Err(e) => {
+                log::warn!("自动记账目标账本主币查询失败 book={}: {e}", cfg.book_id);
+                on_diag("auto_ocr reason=book_currency_invalid");
+                return Err(StoreError::Storage(e));
+            }
+        };
+        if parsed != book_code {
+            on_diag("auto_ocr reason=CurrencyMismatch");
+            return Err(StoreError::CurrencyMismatch);
+        }
+    }
+    if let Some(keys) = options.draft_side_keys.as_mut() {
+        keys.book_id = cfg.book_id;
+    }
     let target = AutoTarget {
         book_id: cfg.book_id,
         default_account_id: cfg.default_account_id,
     };
-    // 跨通道标记必须与入账同事务：入账失败/判重回滚时标记一起回滚，不能把
-    // 健康通道压掉 12 秒。IMMEDIATE 直接拿写锁，避免两通道并发时 DEFERRED
-    // 升级写锁直接 SQLITE_BUSY（现有重试只有 1 次）。
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     // 清理是 best-effort：失败只记日志，不影响本次入账（进程内限频 60 秒）。
     maybe_prune(&tx, now_ms);
     // 内置应用按稳定 key 归并包名前缀族（如小程序宿主包名），避免两通道键不一致。
@@ -1205,6 +1490,7 @@ fn store_once_diag(
     let target_owned = target_name.map(|n| canonical_account_name(app_key, n));
     let account_name = account_owned.as_deref();
     let target_name = target_owned.as_deref();
+    let channel = options.channel;
     // RP-21：只按完整事件键去重；不再按「金额相近」静默丢弃真实交易。
     // 红包事件改走独立短窗口键：页面没有单号，7 天通用键会把「同发送者/同金额/
     // 同文案」的第二笔红包静默吞掉；也不参与跨通道互斥（红包只有无障碍通道，
@@ -1213,17 +1499,47 @@ fn store_once_diag(
     let key = if red_packet {
         red_packet_key(package, draft)
     } else {
-        event_key(package, page_fp, draft, channel == Channel::A11y)
+        event_key(
+            package,
+            page_fp,
+            draft,
+            channel == Channel::A11y,
+            options.event_identity.as_deref(),
+        )
     };
     if !red_packet {
-        if let Some(xkey) = cross_channel_check(&tx, app_key, draft, channel, now_ms, order_id)? {
-            // 一次性消费：删除标记后提交，让紧随其后的真实同额交易不被继续压制。
+        if let Some(hit) = cross_channel_check(&tx, app_key, draft, channel, now_ms, order_id)? {
             // 同时记下本通道的事件键：通知连接重放/进程重启后同一通知不会再绕过
-            // 12 秒窗口重新入账。
+            // 12 秒窗口重新入账。只有带订单号的命中保留标记（第三通道继续被拦）。
             ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:xchan"))?;
-            tx.execute("DELETE FROM configs WHERE key = ?1", [&xkey])?;
+            if !hit.keep_marker {
+                tx.execute("DELETE FROM configs WHERE key = ?1", [&hit.key])?;
+            }
             tx.commit()?;
             return Ok(StoreResult::CrossChannelDuplicate);
+        }
+    }
+    // OCR 写前同订单检查：已入账明细（本账本未软删）或活动草稿 row_key 已存在 →
+    // 判重且不写草稿/明细/事件键；软删与其他账本不拦。
+    if channel == Channel::Ocr {
+        if let Some(k) = row_key.as_deref() {
+            let detail_hit: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM details
+                      WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0 LIMIT 1",
+                    rusqlite::params![cfg.book_id, k],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let draft_hit = if detail_hit.is_some() {
+                true
+            } else {
+                active_draft_with_row_key(&tx, k)?
+            };
+            if detail_hit.is_some() || draft_hit {
+                on_diag("auto_ocr reason=DuplicateOrder");
+                return Ok(StoreResult::Duplicate);
+            }
         }
     }
     let claimed = if red_packet {
@@ -1235,15 +1551,26 @@ fn store_once_diag(
         return Ok(StoreResult::Duplicate);
     }
     // 只在真正要写草稿/明细的分支写一行：分类/账户名是否已传到入库层、
-    // 在当前账本里能否匹配。真机据此区分「字段没传进来」与「账本匹配不到」。
-    on_diag(&write_diag_line(
-        &tx,
-        package,
-        &cfg,
-        draft,
-        account_name,
-        category_name,
-    ));
+    // 在当前账本里能否匹配。OCR 路径改为脱敏匹配结果，不带原名与金额。
+    if options.redact_diag_names {
+        on_diag(&write_diag_line_redacted(
+            &tx,
+            package,
+            &cfg,
+            draft,
+            account_name,
+            category_name,
+        ));
+    } else {
+        on_diag(&write_diag_line(
+            &tx,
+            package,
+            &cfg,
+            draft,
+            account_name,
+            category_name,
+        ));
+    }
     // 同额短窗口提示：不拦截（可能是两笔真实同额消费），只把「可能重复」写进备注。
     // 红包已用 auto_rp 5 分钟键按「方向+金额+对方」去重，收发同额是正常场景；
     // 再追加「同额账单，请核对是否重复」只会误导。
@@ -1267,10 +1594,11 @@ fn store_once_diag(
             _ => draft,
         }
     };
-    // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认
+    // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认；
+    // 低置信度 OCR 即使处于 save 模式也强制走草稿。
     let mode = ConfigRepo::new(&tx).get(CONFIG_AUTO_MODE)?;
-    if mode.as_deref() != Some("save") {
-        let draft_id = save_draft_with_row(
+    if mode.as_deref() != Some("save") || options.force_draft {
+        let draft_id = save_draft_with_row_and_side_keys(
             &tx,
             &AutoDraft {
                 id: 0,
@@ -1285,6 +1613,7 @@ fn store_once_diag(
                 created_ms: now_ms,
             },
             row_key.as_deref(),
+            options.draft_side_keys.as_ref(),
         )?;
         ConfigRepo::new(&tx).set(&key, &format!("{now_ms}:draft:{draft_id}"))?;
         tx.commit()?;
@@ -1346,7 +1675,7 @@ fn store_once_diag(
                             .is_ok()
                         });
                     if !duplicate {
-                        return Err(e);
+                        return Err(e.into());
                     }
                     log::info!("订单号已入账，跳过重复插入");
                     // 记下事件键并提交：否则同一页面/通知重放时会反复走到唯一索引。
@@ -1378,6 +1707,93 @@ fn store_once_diag(
     Ok(result)
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn is_ocr_lock_conflict(error: &OcrStoreError) -> bool {
+    matches!(error, OcrStoreError::Storage(storage) if is_lock_conflict(storage))
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn with_ocr_lock_retry<T>(
+    mut attempt: impl FnMut() -> Result<T, OcrStoreError>,
+) -> Result<T, OcrStoreError> {
+    match attempt() {
+        Ok(value) => Ok(value),
+        Err(error) if is_ocr_lock_conflict(&error) => {
+            log::warn!("自动记账 OCR 入库遇锁冲突，重试 1 次: {error}");
+            attempt()
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// OCR 入库入口（ADR-0079）：解析成功且币种确定后调用；同屏签名短窗口 → 同一事务
+/// C6 门 + 账本主币比较 + 草稿/明细写入；事件身份使用 `ocr:{scan_ms}`。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn store_ocr(
+    db_path: &Path,
+    package: &str,
+    signature: &str,
+    scan_ms: TimestampMs,
+    draft: &DraftBill,
+    account_name: Option<&str>,
+    target_name: Option<&str>,
+    category_name: Option<&str>,
+    order_id: Option<&str>,
+    parsed_currency: &str,
+    low_confidence: bool,
+    lang: Lang,
+    on_diag: &mut dyn FnMut(&str),
+) -> Result<StoreResult, OcrStoreError> {
+    let canonical = parsed_currency.trim().to_ascii_uppercase();
+    if !rstar_autoparse::ocr::is_iso_currency_code(&canonical) {
+        on_diag("auto_ocr reason=CurrencyAmbiguous result=StorageError");
+        return Err(OcrStoreError::Storage(StorageError::Invalid(
+            "invalid parsed currency".into(),
+        )));
+    }
+    if !signature.is_empty() && ocr_page_seen(package, signature, scan_ms) {
+        on_diag("auto_ocr reason=SamePage");
+        return Ok(StoreResult::Duplicate);
+    }
+    let options = StoreOptions {
+        channel: Channel::Ocr,
+        force_draft: low_confidence,
+        event_identity: Some(format!("ocr:{scan_ms}")),
+        redact_diag_names: true,
+        draft_side_keys: Some(DraftSideKeys {
+            currency: canonical.clone(),
+            book_id: 0,
+        }),
+    };
+    let result = with_ocr_lock_retry(|| {
+        store_once_with_options(
+            db_path,
+            package,
+            "",
+            draft,
+            account_name,
+            target_name,
+            category_name,
+            order_id,
+            Some(canonical.as_str()),
+            scan_ms,
+            lang,
+            options.clone(),
+            &mut *on_diag,
+        )
+        .map_err(StoreError::into_ocr_store_error)
+    })?;
+    if matches!(
+        result,
+        StoreResult::Drafted { .. } | StoreResult::Stored { .. }
+    ) && !signature.is_empty()
+    {
+        ocr_page_record(package, signature, scan_ms);
+    }
+    Ok(result)
+}
+
 // ===== WP-23a2 待确认草稿 + 悬浮窗数据 =====
 
 /// 草稿在 `configs` 表中的 key 前缀（草稿少，走 KV 不建表；见 WP-23a2 报告）。
@@ -1386,6 +1802,129 @@ const DRAFT_PREFIX: &str = "auto_draft:";
 const DRAFT_ROW_PREFIX: &str = "auto_draft_row:";
 /// 草稿字段分隔符（U+001F，用户文本不可能出现；写入前再兜底净化）。
 const DRAFT_SEP: char = '\u{1f}';
+/// OCR 草稿侧键前缀：规范大写 ISO 币种与目标账本 id（ADR-0079 RB2）。
+const OCR_DRAFT_CURRENCY_PREFIX: &str = "ocr_draft_currency:";
+const OCR_DRAFT_BOOK_PREFIX: &str = "ocr_draft_book:";
+/// OCR 同屏签名短窗口与多槽上限。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const OCR_PAGE_TTL_MS: i64 = 300_000;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const OCR_PAGE_MAX_SLOTS: usize = 32;
+
+fn ocr_draft_currency_key(id: i64) -> String {
+    format!("{OCR_DRAFT_CURRENCY_PREFIX}{id}")
+}
+
+fn ocr_draft_book_key(id: i64) -> String {
+    format!("{OCR_DRAFT_BOOK_PREFIX}{id}")
+}
+
+/// 删除草稿及其全部附属键（订单号、OCR 币种/账本侧键）。
+fn delete_draft_config_keys(repo: &ConfigRepo<'_>, id: i64) -> Result<(), StorageError> {
+    repo.delete(&format!("{DRAFT_PREFIX}{id}"))?;
+    repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?;
+    repo.delete(&ocr_draft_currency_key(id))?;
+    repo.delete(&ocr_draft_book_key(id))
+}
+
+/// 目标账本主币币种：`books.currency_id → currencies.code`，trim+大写+非空+ISO 白名单。
+/// 返回 `Ok(None)` 表示账本/币种行缺失或代码非法（调用方必须 fail-closed）。
+fn lookup_book_currency_code(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<Option<String>, StorageError> {
+    let raw: Option<Option<String>> = conn
+        .query_row(
+            "SELECT c.code FROM books b LEFT JOIN currencies c ON c.id = b.currency_id WHERE b.id = ?1",
+            [book_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    let Some(Some(code)) = raw else {
+        return Ok(None);
+    };
+    let normalized = code.trim().to_ascii_uppercase();
+    if normalized.is_empty() || !rstar_autoparse::ocr::is_iso_currency_code(&normalized) {
+        return Ok(None);
+    }
+    Ok(Some(normalized))
+}
+
+/// OCR 同屏去重多槽进程状态（TTL 5 分钟，最多 32 槽，进程重启清空）。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Clone)]
+struct OcrPageSlot {
+    package: String,
+    signature: String,
+    scan_ms: TimestampMs,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static OCR_PAGE_STATE: Mutex<Vec<OcrPageSlot>> = Mutex::new(Vec::new());
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn ocr_page_seen(package: &str, signature: &str, scan_ms: TimestampMs) -> bool {
+    let Ok(mut slots) = OCR_PAGE_STATE.lock() else {
+        return false;
+    };
+    slots.retain(|slot| scan_ms.saturating_sub(slot.scan_ms) <= OCR_PAGE_TTL_MS);
+    slots
+        .iter()
+        .any(|slot| slot.package == package && slot.signature == signature)
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn ocr_page_record(package: &str, signature: &str, scan_ms: TimestampMs) {
+    let Ok(mut slots) = OCR_PAGE_STATE.lock() else {
+        return;
+    };
+    slots.retain(|slot| scan_ms.saturating_sub(slot.scan_ms) <= OCR_PAGE_TTL_MS);
+    if let Some(slot) = slots
+        .iter_mut()
+        .find(|slot| slot.package == package && slot.signature == signature)
+    {
+        slot.scan_ms = scan_ms;
+        return;
+    }
+    while slots.len() >= OCR_PAGE_MAX_SLOTS {
+        let Some((oldest, _)) = slots
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, slot)| slot.scan_ms)
+        else {
+            break;
+        };
+        slots.remove(oldest);
+    }
+    slots.push(OcrPageSlot {
+        package: package.to_string(),
+        signature: signature.to_string(),
+        scan_ms,
+    });
+}
+
+/// 是否存在同一 row_key 的活动草稿（`auto_draft_row:*` 对应有效 `auto_draft:*`）。
+fn active_draft_with_row_key(conn: &Connection, row_key: &str) -> Result<bool, StorageError> {
+    let target = row_key.trim();
+    if target.is_empty() {
+        return Ok(false);
+    }
+    let repo = ConfigRepo::new(conn);
+    for (key, value) in repo.list_prefix(DRAFT_ROW_PREFIX)? {
+        if value.trim() != target {
+            continue;
+        }
+        let Some(id) = key.strip_prefix(DRAFT_ROW_PREFIX) else {
+            continue;
+        };
+        if let Some(raw) = repo.get(&format!("{DRAFT_PREFIX}{id}"))? {
+            if AutoDraft::decode(&raw).is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
 
 /// [`BillKind`] → 草稿/面板用的整型编码（0 支出 / 1 收入 / 2 转账）。
 pub fn bill_kind_code(kind: BillKind) -> i32 {
@@ -1484,6 +2023,17 @@ pub fn save_draft_with_row(
     draft: &AutoDraft,
     row_key: Option<&str>,
 ) -> Result<i64, StorageError> {
+    save_draft_with_row_and_side_keys(conn, draft, row_key, None)
+}
+
+/// 保存草稿并在同一连接/事务内处理 OCR 侧键：分配最终 id 后先清该 id 残留侧键（全通道），
+/// 再写草稿；`side_keys` 存在时随后写 OCR 币种/账本侧键，写失败由上层事务回滚。
+fn save_draft_with_row_and_side_keys(
+    conn: &Connection,
+    draft: &AutoDraft,
+    row_key: Option<&str>,
+    side_keys: Option<&DraftSideKeys>,
+) -> Result<i64, StorageError> {
     let repo = ConfigRepo::new(conn);
     let mut id = if draft.id > 0 {
         draft.id
@@ -1493,12 +2043,19 @@ pub fn save_draft_with_row(
     while repo.get(&format!("{DRAFT_PREFIX}{id}"))?.is_some() {
         id += 1;
     }
+    // 全通道清理同 id 残留侧键，避免删除后同毫秒复用 id 时旧 OCR 侧键误匹配。
+    repo.delete(&ocr_draft_currency_key(id))?;
+    repo.delete(&ocr_draft_book_key(id))?;
     let mut d = draft.clone();
     d.id = id;
     repo.set(&format!("{DRAFT_PREFIX}{id}"), &d.encode())?;
     match row_key.map(str::trim).filter(|s| !s.is_empty()) {
         Some(k) => repo.set(&format!("{DRAFT_ROW_PREFIX}{id}"), k)?,
         None => repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))?,
+    }
+    if let Some(keys) = side_keys {
+        repo.set(&ocr_draft_currency_key(id), &keys.currency)?;
+        repo.set(&ocr_draft_book_key(id), &keys.book_id.to_string())?;
     }
     Ok(id)
 }
@@ -1527,8 +2084,7 @@ pub fn get_draft(conn: &Connection, id: i64) -> Result<Option<AutoDraft>, Storag
 /// 弹草稿；真正的新交易页面指纹不同，不受影响。
 pub fn delete_draft(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let repo = ConfigRepo::new(conn);
-    repo.delete(&format!("{DRAFT_PREFIX}{id}"))?;
-    repo.delete(&format!("{DRAFT_ROW_PREFIX}{id}"))
+    delete_draft_config_keys(&repo, id)
 }
 
 /// 读取草稿的订单号强身份（无则 None）。
@@ -1678,6 +2234,7 @@ pub fn confirm_draft(
         now_ms,
         lang,
     )
+    .map_err(ConfirmDraftError::into_storage_error)
 }
 
 /// 连接级 [`confirm_draft`]（bridge 全局连接直接用）。
@@ -1697,16 +2254,19 @@ pub fn confirm_draft_on(
     photos_img_json: Option<&str>,
     now_ms: TimestampMs,
     lang: Lang,
-) -> Result<StoreResult, StorageError> {
+) -> Result<StoreResult, ConfirmDraftError> {
     if amount_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
+        return Err(StorageError::Invalid("金额必须大于 0".into()).into());
     }
     if !(0..=2).contains(&kind) {
-        return Err(StorageError::Invalid(format!("非法账单类型: {kind}")));
+        return Err(StorageError::Invalid(format!("非法账单类型: {kind}")).into());
     }
-    let cfg = auto_config(conn)?;
+    // 与 store_once 一致用 IMMEDIATE：并发确认（悬浮窗短连接 + Flutter 连接）
+    // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let cfg = auto_config(&tx)?;
     // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
-    let (currency, audit): (i64, i64) = match conn.query_row(
+    let (currency, audit): (i64, i64) = match tx.query_row(
         "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
         [cfg.book_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1715,50 +2275,72 @@ pub fn confirm_draft_on(
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             return Err(StorageError::Invalid(
                 "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
-            ));
+            )
+            .into());
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(StorageError::from(e).into()),
     };
     if currency != seed::RMB_ID && audit == 1 {
-        return Err(crate::fx::fx_err(
-            "legacy_audit_pending",
-            format!(
-                "legacy non-RMB book id={} awaits currency audit",
-                cfg.book_id
-            ),
+        return Err(ConfirmDraftError::LegacyAuditPending(
+            "legacy non-RMB book awaits currency audit".into(),
         ));
     }
+    // OCR 草稿侧键：两个都不存在 → 旧非 OCR 草稿；任一缺失/非法/目标主币不可用 fail-closed。
+    let (raw_currency, raw_book) = {
+        let repo = ConfigRepo::new(&tx);
+        (
+            repo.get(&ocr_draft_currency_key(draft_id))?,
+            repo.get(&ocr_draft_book_key(draft_id))?,
+        )
+    };
+    match (raw_currency.as_deref(), raw_book.as_deref()) {
+        (None, None) => {}
+        (Some(raw_currency), Some(raw_book)) => {
+            let side_currency = if raw_currency.chars().all(|c| c.is_ascii_uppercase())
+                && rstar_autoparse::ocr::is_iso_currency_code(raw_currency)
+            {
+                Some(raw_currency.to_string())
+            } else {
+                None
+            };
+            let side_book = if !raw_book.is_empty() && raw_book.chars().all(|c| c.is_ascii_digit())
+            {
+                raw_book.parse::<i64>().ok().filter(|id| *id >= 0)
+            } else {
+                None
+            };
+            let (Some(side_currency), Some(side_book)) = (side_currency, side_book) else {
+                return Err(ConfirmDraftError::CurrencyUnavailable(
+                    "draft currency side keys malformed".into(),
+                ));
+            };
+            let book_currency = match lookup_book_currency_code(&tx, cfg.book_id) {
+                Ok(Some(code)) => code,
+                Ok(None) | Err(_) => {
+                    return Err(ConfirmDraftError::CurrencyUnavailable(
+                        "target book main currency unavailable".into(),
+                    ));
+                }
+            };
+            if cfg.book_id != side_book || book_currency != side_currency {
+                return Err(ConfirmDraftError::BookCurrencyMismatch(
+                    "draft book or currency no longer matches target book".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(ConfirmDraftError::CurrencyUnavailable(
+                "draft currency side keys incomplete".into(),
+            ));
+        }
+    }
     if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
-        return Err(StorageError::Invalid("备注过长".into()));
+        return Err(StorageError::Invalid("备注过长".into()).into());
     }
     let photos = crate::panel_photo::validate_final_photos_json(cfg.book_id, photos_img_json)
         .map_err(crate::panel_photo::photo_err_to_storage)?;
     let confirmed_key = format!("{CONFIRMED_PREFIX}{draft_id}");
-    // RP-21：重复/并发确认幂等返回第一次的明细 id。
-    if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
-        if photos.is_some() {
-            let tx = rusqlite::Transaction::new_unchecked(
-                conn,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            merge_panel_photo_and_remark_on(
-                &tx,
-                id,
-                cfg.book_id,
-                photos.as_deref(),
-                remark,
-                now_ms,
-            )?;
-            tx.commit()?;
-        }
-        return Ok(StoreResult::Stored {
-            detail_id: id,
-            notice: String::new(),
-        });
-    }
-    // 与 store_once 一致用 IMMEDIATE：并发确认（悬浮窗短连接 + Flutter 连接）
-    // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
-    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    // RP-21：重复/并发确认幂等返回第一次的明细 id；必须先过侧键校验并清理侧键/草稿。
     if let Some(id) = confirmed_detail(&tx, &confirmed_key)? {
         if photos.is_some() {
             merge_panel_photo_and_remark_on(
@@ -1769,8 +2351,9 @@ pub fn confirm_draft_on(
                 remark,
                 now_ms,
             )?;
-            tx.commit()?;
         }
+        delete_draft(&tx, draft_id)?;
+        tx.commit()?;
         return Ok(StoreResult::Stored {
             detail_id: id,
             notice: String::new(),
@@ -1789,40 +2372,39 @@ pub fn confirm_draft_on(
         {
             tx.rollback()?;
             if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
+                let tx2 = rusqlite::Transaction::new_unchecked(
+                    conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
                 if photos.is_some() {
-                    let tx = rusqlite::Transaction::new_unchecked(
-                        conn,
-                        rusqlite::TransactionBehavior::Immediate,
-                    )?;
                     merge_panel_photo_and_remark_on(
-                        &tx,
+                        &tx2,
                         id,
                         cfg.book_id,
                         photos.as_deref(),
                         remark,
                         now_ms,
                     )?;
-                    tx.commit()?;
                 }
+                delete_draft(&tx2, draft_id)?;
+                tx2.commit()?;
                 return Ok(StoreResult::Stored {
                     detail_id: id,
                     notice: String::new(),
                 });
             }
-            return Err(StorageError::Invalid(
-                "草稿正在确认或已失效，请稍后重试".into(),
-            ));
+            return Err(StorageError::Invalid("草稿正在确认或已失效，请稍后重试".into()).into());
         }
         Err(e) => return Err(e.into()),
     }
     let Some(draft) = get_draft(&tx, draft_id)? else {
-        return Err(StorageError::Invalid(format!("草稿不存在: {draft_id}")));
+        return Err(StorageError::Invalid(format!("草稿不存在: {draft_id}")).into());
     };
     let accounts = AccountRepo::new(&tx).list_by_book(cfg.book_id)?;
     // 账户必须属于当前账本：面板回传的 id 可能已过期/来自其它账本（2026-12-09 审查）。
     let acc = if account_id > 0 {
         if !accounts.iter().any(|a| a.id == account_id) {
-            return Err(StorageError::Invalid("所选账户不属于当前账本".into()));
+            return Err(StorageError::Invalid("所选账户不属于当前账本".into()).into());
         }
         Some(account_id)
     } else {
@@ -1840,7 +2422,7 @@ pub fn confirm_draft_on(
         let source = acc.ok_or_else(|| StorageError::Invalid("请选择转出账户".into()))?;
         let t = if target_account_id > 0 {
             if !accounts.iter().any(|a| a.id == target_account_id) {
-                return Err(StorageError::Invalid("所选转入账户不属于当前账本".into()));
+                return Err(StorageError::Invalid("所选转入账户不属于当前账本".into()).into());
             }
             target_account_id
         } else {
@@ -1848,7 +2430,7 @@ pub fn confirm_draft_on(
                 .ok_or_else(|| StorageError::Invalid("请选择转入账户".into()))?
         };
         if t == source {
-            return Err(StorageError::Invalid("转出与转入账户相同".into()));
+            return Err(StorageError::Invalid("转出与转入账户相同".into()).into());
         }
         Some(t)
     } else {
@@ -1859,9 +2441,7 @@ pub fn confirm_draft_on(
         let c = CategoryRepo::new(&tx).get_category(category_id)?;
         // 分类也必须属于本账本且与账单类型一致，避免面板回传脏 id 写坏统计。
         if c.book_id != cfg.book_id || c.detail_type != kind {
-            return Err(StorageError::Invalid(
-                "所选分类不属于当前账本或账单类型".into(),
-            ));
+            return Err(StorageError::Invalid("所选分类不属于当前账本或账单类型".into()).into());
         }
         (Some(c.group_id), Some(category_id), c.name)
     } else if !draft.category_name.is_empty() {
@@ -1945,7 +2525,7 @@ pub fn confirm_draft_on(
                         notice: String::new(),
                     });
                 }
-                None => return Err(e),
+                None => return Err(e.into()),
             }
         }
     };
@@ -4179,7 +4759,8 @@ mod tests {
         )
         .unwrap();
         let err = confirm_draft_on(&conn, id, 2, 10_000, 0, 0, 0, "", None, now + 10, Lang::Zh)
-            .unwrap_err();
+            .unwrap_err()
+            .into_storage_error();
         assert!(
             matches!(err, StorageError::Invalid(ref m) if m.contains("转出账户")),
             "应要求选择转出账户: {err:?}"
@@ -6311,7 +6892,7 @@ mod tests {
         let token = panel_token();
         let manifest = format!("{{\"s\":[\"{token}/0.jpg\"]}}");
         let cfg = auto_config(&conn).unwrap();
-        let err = crate::panel_photo::run_confirm_with_photos::<StoreResult, StorageError, _>(
+        let err = crate::panel_photo::run_confirm_with_photos::<StoreResult, ConfirmDraftError, _>(
             &conn,
             &files_dir,
             cfg.book_id,
@@ -6344,3 +6925,13 @@ mod tests {
         std::fs::remove_dir_all(&files_dir).ok();
     }
 }
+
+#[cfg(test)]
+#[path = "auto_ocr_rb2_tests.rs"]
+mod ocr_rb2_tests;
+#[cfg(test)]
+#[path = "auto_ocr_test_support.rs"]
+mod ocr_test_support;
+#[cfg(test)]
+#[path = "auto_ocr_tests.rs"]
+mod ocr_tests;

@@ -76,6 +76,7 @@
 | [0076](ADR-0076-member-tag-shop-retirement-plan-b.md) | 成员/标签/商家入口停用（方案 B）：隐藏 UI、停写默认分摊、真实分摊转移谓词、退款删除守卫与错误映射 | 已实施（owner 2026-12-15 拍板） |
 | [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施） |
 | [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施） |
+| [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘） |
 
 ## 新增 ADR 的最小格式
 

@@ -1,0 +1,2326 @@
+//! 截图 OCR 纯函数规则引擎（ADR-0079）。
+//!
+//! 输入为 OCR 行（文本 + 外接框 + 置信度千分位）与页面上下文，输出草稿与规范化币种。
+//! 本模块零依赖、无 IO、无正则、无浮点：ncnn 输出顺序不保证阅读顺序，排序与配对全部
+//! 基于几何；规则以与 v1 JSON 同形的常量表承载，P1 再外部化。
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use rstar_core::{BillKind, DraftBill, TimestampMs};
+
+use crate::{PageKind, ParseOutcome};
+
+/// 单条 OCR 行。几何为原图/内部坐标（调用方负责钳制），置信度为 0–1000 千分位整数。
+#[derive(Clone, PartialEq, Eq)]
+pub struct OcrLine {
+    /// OCR 文本。
+    pub text: String,
+    /// 左边界 x。
+    pub left: i32,
+    /// 上边界 y。
+    pub top: i32,
+    /// 右边界 x。
+    pub right: i32,
+    /// 下边界 y。
+    pub bottom: i32,
+    /// 置信度千分位整数（0–1000）。
+    pub conf_permille: i32,
+}
+
+/// 一次 OCR 解析输入。
+pub struct OcrInput<'a> {
+    /// 前台应用包名。
+    pub package: &'a str,
+    /// 应用 versionName（空串表示查询不到/未知）。
+    pub version_name: &'a str,
+    /// OCR 识别出的行。
+    pub lines: &'a [OcrLine],
+    /// 触发扫描的墙钟毫秒（诊断/上下文）。
+    pub now_ms: TimestampMs,
+    /// 当前本地时区相对 UTC 的偏移（毫秒）。
+    pub utc_offset_ms: i64,
+    /// 当前本地小时（0–23）。
+    pub hour: u32,
+}
+
+/// 解析终态失败：每个变体穷尽映射到 `OcrResultCode`，Display/Debug 只输出枚举名。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OcrParseError {
+    /// 没有可识别文字。
+    NoText,
+    /// 包名不在任何 OCR 规则内。
+    UnsupportedPackage,
+    /// 页面未命中任何规则锚点。
+    NoRule,
+    /// 版本前缀不匹配。
+    VersionMismatch,
+    /// 列表页（列表锚点 + 多笔金额）。
+    ListPage,
+    /// 同一详情页存在多个不同的可计账金额候选。
+    MultipleAmounts,
+    /// 命中失败/待处理/退款页的逐词排除项。
+    FailedPage,
+    /// 缺少可解析金额。
+    NoAmount,
+    /// 缺少受支持的时间标签/格式。
+    NoTime,
+    /// 无法确定唯一币种。
+    CurrencyAmbiguous,
+    /// 无法确定唯一收支方向。
+    DirectionAmbiguous,
+}
+
+impl OcrParseError {
+    /// 稳定诊断名（也是 Display/Debug 的唯一输出内容）。
+    pub fn name(self) -> &'static str {
+        match self {
+            OcrParseError::NoText => "NoText",
+            OcrParseError::UnsupportedPackage => "UnsupportedPackage",
+            OcrParseError::NoRule => "NoRule",
+            OcrParseError::VersionMismatch => "VersionMismatch",
+            OcrParseError::ListPage => "ListPage",
+            OcrParseError::MultipleAmounts => "MultipleAmounts",
+            OcrParseError::FailedPage => "FailedPage",
+            OcrParseError::NoAmount => "NoAmount",
+            OcrParseError::NoTime => "NoTime",
+            OcrParseError::CurrencyAmbiguous => "CurrencyAmbiguous",
+            OcrParseError::DirectionAmbiguous => "DirectionAmbiguous",
+        }
+    }
+}
+
+impl fmt::Display for OcrParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl fmt::Debug for OcrParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// 非终态解析诊断：只在成功结果里返回，不参与结果码映射。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OcrParseNotes {
+    /// 规则声明了版本前缀但输入版本为空（跳过版本校验）。
+    pub version_unknown: bool,
+    /// 参与命中行的最低置信度低于规则阈值（bridge 强制草稿）。
+    pub low_confidence: bool,
+}
+
+/// 脱敏诊断名：Display/Debug 只输出枚举名，不携带 OCR 文本，也不承担结果码映射。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OcrDiag {
+    /// 成功且无特殊标记。
+    Ok,
+    /// 无文字。
+    NoText,
+    /// 不支持的包名。
+    UnsupportedPackage,
+    /// 无规则命中。
+    NoRule,
+    /// 版本不匹配。
+    VersionMismatch,
+    /// 版本未知（非终态）。
+    VersionUnknown,
+    /// 低置信度（非终态）。
+    LowConfidence,
+    /// 列表页。
+    ListPage,
+    /// 多可计账金额。
+    MultipleAmounts,
+    /// 失败页。
+    FailedPage,
+    /// 无金额。
+    NoAmount,
+    /// 无时间。
+    NoTime,
+    /// 币种歧义。
+    CurrencyAmbiguous,
+    /// 方向不明。
+    DirectionAmbiguous,
+    /// 同屏重复。
+    SamePage,
+    /// 重复订单。
+    DuplicateOrder,
+    /// 自动记账关闭/禁用/账本不可写。
+    Disabled,
+    /// 转账跳过（防御性）。
+    SkippedTransfer,
+    /// 存储失败。
+    StorageError,
+    /// 内部错误。
+    InternalError,
+    /// 目标账本主币查询缺失/非法。
+    BookCurrencyInvalid,
+    /// 页面币种与账本主币不一致。
+    CurrencyMismatch,
+}
+
+impl OcrDiag {
+    /// 稳定诊断名（也是 Display/Debug 的唯一输出内容）。
+    pub fn name(self) -> &'static str {
+        match self {
+            OcrDiag::Ok => "Ok",
+            OcrDiag::NoText => "NoText",
+            OcrDiag::UnsupportedPackage => "UnsupportedPackage",
+            OcrDiag::NoRule => "NoRule",
+            OcrDiag::VersionMismatch => "VersionMismatch",
+            OcrDiag::VersionUnknown => "VersionUnknown",
+            OcrDiag::LowConfidence => "LowConfidence",
+            OcrDiag::ListPage => "ListPage",
+            OcrDiag::MultipleAmounts => "MultipleAmounts",
+            OcrDiag::FailedPage => "FailedPage",
+            OcrDiag::NoAmount => "NoAmount",
+            OcrDiag::NoTime => "NoTime",
+            OcrDiag::CurrencyAmbiguous => "CurrencyAmbiguous",
+            OcrDiag::DirectionAmbiguous => "DirectionAmbiguous",
+            OcrDiag::SamePage => "SamePage",
+            OcrDiag::DuplicateOrder => "DuplicateOrder",
+            OcrDiag::Disabled => "Disabled",
+            OcrDiag::SkippedTransfer => "SkippedTransfer",
+            OcrDiag::StorageError => "StorageError",
+            OcrDiag::InternalError => "InternalError",
+            OcrDiag::BookCurrencyInvalid => "BookCurrencyInvalid",
+            OcrDiag::CurrencyMismatch => "CurrencyMismatch",
+        }
+    }
+
+    /// 只有终态解析失败对应解析错误；非终态 notes（版本未知/低置信度）返回 `None`。
+    pub fn terminal_parse_error(self) -> Option<OcrParseError> {
+        match self {
+            OcrDiag::NoText => Some(OcrParseError::NoText),
+            OcrDiag::UnsupportedPackage => Some(OcrParseError::UnsupportedPackage),
+            OcrDiag::NoRule => Some(OcrParseError::NoRule),
+            OcrDiag::VersionMismatch => Some(OcrParseError::VersionMismatch),
+            OcrDiag::ListPage => Some(OcrParseError::ListPage),
+            OcrDiag::MultipleAmounts => Some(OcrParseError::MultipleAmounts),
+            OcrDiag::FailedPage => Some(OcrParseError::FailedPage),
+            OcrDiag::NoAmount => Some(OcrParseError::NoAmount),
+            OcrDiag::NoTime => Some(OcrParseError::NoTime),
+            OcrDiag::CurrencyAmbiguous => Some(OcrParseError::CurrencyAmbiguous),
+            OcrDiag::DirectionAmbiguous => Some(OcrParseError::DirectionAmbiguous),
+            OcrDiag::Ok
+            | OcrDiag::VersionUnknown
+            | OcrDiag::LowConfidence
+            | OcrDiag::SamePage
+            | OcrDiag::DuplicateOrder
+            | OcrDiag::Disabled
+            | OcrDiag::SkippedTransfer
+            | OcrDiag::StorageError
+            | OcrDiag::InternalError
+            | OcrDiag::BookCurrencyInvalid
+            | OcrDiag::CurrencyMismatch => None,
+        }
+    }
+}
+
+impl fmt::Display for OcrDiag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl fmt::Debug for OcrDiag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// 规则语言：决定整词/否定保护匹配与时间标签格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleLocale {
+    /// 中文页面。
+    Zh,
+    /// 英文页面（合成模板、U7 真机待验）。
+    En,
+}
+
+/// 金额显式符号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmountSign {
+    /// `+`（收入方向候选）。
+    Plus,
+    /// `-`（支出方向候选）。
+    Minus,
+}
+
+/// 标签与值的配对几何模式（只有同视觉行/下一行两种）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairMode {
+    /// 同视觉行垂直重叠、值在标签右侧，或单行内标签后的文本。
+    SameLine,
+    /// 标签下方最近且水平邻近的文本行。
+    NextLine,
+}
+
+/// 规则配对字段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairField {
+    /// 当前状态。
+    Status,
+    /// 金额。
+    Amount,
+    /// 商户。
+    Merchant,
+    /// 支付方式/账户提示。
+    Account,
+    /// 交易时间。
+    Time,
+    /// 强订单号。
+    OrderId,
+}
+
+/// 规则配对声明（字段形状与 v1 JSON `when.pairs` 对齐）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairSpec {
+    /// 标签文本。
+    pub label: &'static str,
+    /// 配对几何模式（OCR 布局不一致时仍按实际几何取值）。
+    pub mode: PairMode,
+    /// 提取字段。
+    pub field: PairField,
+    /// 是否可选（文档/导出口径；解析按字段语义处理）。
+    pub optional: bool,
+}
+
+/// 方向判定规则：符号优先，无符号时必须恰有一类方向锚点命中。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirectionRule {
+    /// 支出方向锚点。
+    pub expense_anchors: &'static [&'static str],
+    /// 收入方向锚点。
+    pub income_anchors: &'static [&'static str],
+    /// 是否使用英文整词 + 否定/失败保护匹配。
+    pub english: bool,
+}
+
+/// 规则模板币种配置（与 v1 JSON `currency.template` 同形）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrencyRule {
+    /// 规则模板币种 fallback；`None` 表示只能由页面显式币种决定。
+    pub template: Option<&'static str>,
+}
+
+/// OCR 规则（v1 字段同形；P3 为 Rust 常量表，P1 导出为 v1 JSON）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OcrRule {
+    /// 规则 id（`{app}.ocr.{name}`）。
+    pub id: &'static str,
+    /// 适用包名。
+    pub packages: &'static [&'static str],
+    /// 规则模式，固定 `"ocr"`。
+    pub mode: &'static str,
+    /// 版本前缀（对应 v1 `version.names.prefix`）；仅声明时校验。
+    pub version_prefix: Option<&'static str>,
+    /// 必需文本锚点（全部命中才满足）。
+    pub all_text: &'static [&'static str],
+    /// 状态文本锚点 any-of（空 slice 表示不要求；英文整词 + 否定保护）。
+    pub status_any: &'static [&'static str],
+    /// 排除文本逐词数组（任一命中即视为失败页，禁止合并串）。
+    pub none_text: &'static [&'static str],
+    /// 字段配对声明。
+    pub pairs: &'static [PairSpec],
+    /// 方向规则。
+    pub direction: DirectionRule,
+    /// 规则模板币种 fallback。
+    pub currency: Option<&'static str>,
+    /// 低置信度阈值（千分位整数）。
+    pub require_confidence_permille: i32,
+    /// 识别出的页面类型。
+    pub page_kind: PageKind,
+    /// 固定 emit 类型；`None` 表示由方向决定。
+    pub emit_kind: Option<BillKind>,
+    /// 规则语言。
+    pub locale: RuleLocale,
+}
+
+/// 解析成功结果。
+pub struct OcrParsed {
+    /// 旧 `ParseOutcome` 结构（draft 必为 Some）。
+    pub outcome: ParseOutcome,
+    /// 规范大写 ISO-4217 币种代码。
+    pub currency: String,
+    /// 非终态诊断 notes。
+    pub notes: OcrParseNotes,
+    /// 命中规则 id。
+    pub rule_id: Option<&'static str>,
+    /// 参与命中行的最低置信度（千分位）。
+    pub min_conf_permille: i32,
+}
+
+impl fmt::Debug for OcrParsed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OcrParsed")
+            .field("rule_id", &self.rule_id)
+            .field("currency", &self.currency)
+            .field("notes", &self.notes)
+            .field("min_conf_permille", &self.min_conf_permille)
+            .finish()
+    }
+}
+
+/// 解析结果别名（方案中 `OcrOutcome`/`OcrParseResult` 等价）。
+pub type OcrOutcome = Result<OcrParsed, OcrParseError>;
+
+const ZH_DIRECTION: DirectionRule = DirectionRule {
+    expense_anchors: &["支付成功", "付款成功", "扣款成功", "消费成功", "已支付"],
+    income_anchors: &["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"],
+    english: false,
+};
+
+const EN_DIRECTION: DirectionRule = DirectionRule {
+    expense_anchors: &["Payment Successful", "Payment Completed"],
+    income_anchors: &["Payment Received", "Payment Received Successfully"],
+    english: true,
+};
+
+const WECHAT_PAY_DETAIL_PAIRS: &[PairSpec] = &[
+    PairSpec {
+        label: "当前状态",
+        mode: PairMode::SameLine,
+        field: PairField::Status,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "商户全称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+];
+
+const WECHAT_BILL_DETAIL_PAIRS: &[PairSpec] = &[
+    PairSpec {
+        label: "当前状态",
+        mode: PairMode::SameLine,
+        field: PairField::Status,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "支付金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "订单金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "商户全称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+];
+
+const ALIPAY_BILL_DETAIL_PAIRS: &[PairSpec] = &[
+    PairSpec {
+        label: "当前状态",
+        mode: PairMode::SameLine,
+        field: PairField::Status,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "支付金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "订单金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "商户名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "收款方",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易订单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "订单编号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+];
+
+const WECHAT_EN_PAIRS: &[PairSpec] = &[
+    PairSpec {
+        label: "Current Status",
+        mode: PairMode::SameLine,
+        field: PairField::Status,
+        optional: true,
+    },
+    PairSpec {
+        label: "Amount",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: false,
+    },
+    PairSpec {
+        label: "Merchant",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "Payment Time",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "Transaction No.",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+];
+
+/// 内置 OCR 规则常量表（声明序即匹配优先序）。
+pub static OCR_RULES: &[OcrRule] = &[
+    OcrRule {
+        id: "wechat.ocr.pay_detail",
+        packages: &["com.tencent.mm"],
+        mode: "ocr",
+        version_prefix: Some("8.0."),
+        all_text: &["支付成功", "支付金额"],
+        status_any: &[],
+        none_text: &[
+            "待支付",
+            "支付失败",
+            "已退款",
+            "交易关闭",
+            "账单列表",
+            "全部账单",
+            "筛选",
+        ],
+        pairs: WECHAT_PAY_DETAIL_PAIRS,
+        direction: ZH_DIRECTION,
+        currency: Some("CNY"),
+        require_confidence_permille: 600,
+        page_kind: PageKind::PaySuccess,
+        emit_kind: Some(BillKind::Expense),
+        locale: RuleLocale::Zh,
+    },
+    OcrRule {
+        id: "wechat.ocr.bill_detail",
+        packages: &["com.tencent.mm"],
+        mode: "ocr",
+        version_prefix: Some("8.0."),
+        all_text: &["账单详情"],
+        status_any: &[],
+        none_text: &[
+            "待支付",
+            "支付失败",
+            "已退款",
+            "交易关闭",
+            "账单列表",
+            "全部账单",
+            "筛选",
+            "处理中",
+        ],
+        pairs: WECHAT_BILL_DETAIL_PAIRS,
+        direction: ZH_DIRECTION,
+        currency: Some("CNY"),
+        require_confidence_permille: 600,
+        page_kind: PageKind::BillDetail,
+        emit_kind: None,
+        locale: RuleLocale::Zh,
+    },
+    OcrRule {
+        id: "alipay.ocr.bill_detail",
+        packages: &["com.eg.android.AlipayGphone"],
+        mode: "ocr",
+        version_prefix: None,
+        all_text: &[],
+        status_any: &["账单详情", "支付成功"],
+        none_text: &[
+            "待支付",
+            "支付失败",
+            "已退款",
+            "交易关闭",
+            "账单列表",
+            "全部账单",
+            "筛选",
+            "处理中",
+        ],
+        pairs: ALIPAY_BILL_DETAIL_PAIRS,
+        direction: ZH_DIRECTION,
+        currency: Some("CNY"),
+        require_confidence_permille: 600,
+        page_kind: PageKind::BillDetail,
+        emit_kind: None,
+        locale: RuleLocale::Zh,
+    },
+    OcrRule {
+        id: "wechat.ocr.pay_detail_en",
+        packages: &["com.tencent.mm"],
+        mode: "ocr",
+        version_prefix: Some("8.0."),
+        all_text: &["Amount"],
+        status_any: &["Payment Successful", "Payment Completed"],
+        none_text: &[
+            "Pending",
+            "Payment Failed",
+            "Refunded",
+            "Transactions",
+            "Filter",
+        ],
+        pairs: WECHAT_EN_PAIRS,
+        direction: EN_DIRECTION,
+        currency: None,
+        require_confidence_permille: 600,
+        page_kind: PageKind::PaySuccess,
+        emit_kind: Some(BillKind::Expense),
+        locale: RuleLocale::En,
+    },
+    OcrRule {
+        id: "wechat.ocr.receive_detail_en",
+        packages: &["com.tencent.mm"],
+        mode: "ocr",
+        version_prefix: Some("8.0."),
+        all_text: &["Amount"],
+        status_any: &["Payment Received", "Payment Received Successfully"],
+        none_text: &[
+            "Pending",
+            "Payment Failed",
+            "Refunded",
+            "Transactions",
+            "Filter",
+        ],
+        pairs: WECHAT_EN_PAIRS,
+        direction: EN_DIRECTION,
+        currency: None,
+        require_confidence_permille: 600,
+        page_kind: PageKind::ReceiveSuccess,
+        emit_kind: Some(BillKind::Income),
+        locale: RuleLocale::En,
+    },
+];
+
+/// ISO-4217 现行活跃 alpha-3 白名单（含 3 位小数币种代码；去掉旧 HRK，PKR 只出现一次）。
+pub const ISO_4217_ACTIVE: &[&str] = &[
+    "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
+    "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
+    "CAD", "CDF", "CHE", "CHF", "CHW", "CLP", "CNY", "COP", "COU", "CRC", "CUP", "CVE", "CZK",
+    "DJF", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS",
+    "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR", "ILS", "INR", "IQD",
+    "IRR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KPW", "KRW", "KWD", "KYD",
+    "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT",
+    "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK",
+    "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD",
+    "RUB", "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP",
+    "STN", "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS",
+    "UAH", "UGX", "USD", "USN", "UYU", "UZS", "VED", "VES", "VND", "VUV", "WST", "XAF", "XCD",
+    "XCG", "XOF", "XPF", "YER", "ZAR", "ZMW", "ZWG",
+];
+
+/// 是否为内置活跃 ISO-4217 代码（大写精确匹配）。
+pub fn is_iso_currency_code(code: &str) -> bool {
+    ISO_4217_ACTIVE.contains(&code)
+}
+
+fn iso_by_code(code: &str) -> Option<&'static str> {
+    ISO_4217_ACTIVE.iter().copied().find(|c| *c == code)
+}
+
+const NON_CURRENCY_LABELS: &[&str] = &[
+    "商户全称",
+    "商户名称",
+    "商户",
+    "备注",
+    "说明",
+    "交易说明",
+    "商品",
+    "商品名称",
+    "收款方",
+    "付款方",
+    "收款人",
+    "付款人",
+    "对方账号",
+    "对方",
+    "支付方式",
+    "付款方式",
+    "收款方式",
+    "账户",
+    "交易时间",
+    "支付时间",
+    "创建时间",
+    "Merchant",
+    "Remark",
+    "Note",
+    "Memo",
+    "Description",
+    "Payee",
+    "Payer",
+    "Payment Method",
+    "Transaction No.",
+    "Transaction No",
+    "Transaction ID",
+    "Order Number",
+    "Payment Time",
+    "Transaction Time",
+    "Created Time",
+];
+
+const CURRENCY_LABELS: &[&str] = &["币种", "货币", "Currency", "Currency Type", "结算币种"];
+
+const ZH_CURRENCY_WORDS: &[(&str, &str)] = &[
+    ("瑞士法郎", "CHF"),
+    ("新加坡元", "SGD"),
+    ("印度卢比", "INR"),
+    ("澳门元", "MOP"),
+    ("新台币", "TWD"),
+    ("人民币", "CNY"),
+    ("美元", "USD"),
+    ("日元", "JPY"),
+    ("日币", "JPY"),
+    ("港元", "HKD"),
+    ("港币", "HKD"),
+    ("欧元", "EUR"),
+    ("英镑", "GBP"),
+    ("韩元", "KRW"),
+    ("澳元", "AUD"),
+    ("加元", "CAD"),
+    ("瑞郎", "CHF"),
+    ("卢布", "RUB"),
+    ("台币", "TWD"),
+    ("泰铢", "THB"),
+    ("越南盾", "VND"),
+    ("印尼盾", "IDR"),
+    ("林吉特", "MYR"),
+    ("迪拉姆", "AED"),
+];
+
+const ZH_AMBIGUOUS_WORDS: &[&str] = &["外币", "比索", "里亚尔"];
+
+const LATIN_CURRENCY_WORDS: &[(&[&str], &str)] = &[
+    (&["us", "dollar"], "USD"),
+    (&["us", "dollars"], "USD"),
+    (&["hong", "kong", "dollar"], "HKD"),
+    (&["hong", "kong", "dollars"], "HKD"),
+    (&["japanese", "yen"], "JPY"),
+    (&["euro"], "EUR"),
+    (&["euros"], "EUR"),
+    (&["british", "pound"], "GBP"),
+    (&["british", "pounds"], "GBP"),
+    (&["chinese", "yuan"], "CNY"),
+    (&["renminbi"], "CNY"),
+];
+
+const ZH_TIME_LABELS: &[&str] = &["支付时间", "交易时间", "创建时间"];
+const EN_TIME_LABELS: &[&str] = &["Payment Time", "Transaction Time", "Created Time"];
+
+const ZH_ORDER_LABELS: &[&str] = &["交易单号", "交易订单号", "交易号", "商户单号", "订单编号"];
+const EN_ORDER_LABELS: &[&str] = &[
+    "Transaction No.",
+    "Transaction No",
+    "Transaction ID",
+    "Order Number",
+];
+
+const NEGATION_TOKENS: &[&str] = &[
+    "not",
+    "no",
+    "never",
+    "unpaid",
+    "unreceived",
+    "failed",
+    "fail",
+    "failure",
+    "pending",
+    "waiting",
+    "cancelled",
+    "canceled",
+    "refunded",
+    "refund",
+    "declined",
+    "expired",
+    "closed",
+    "void",
+    "voided",
+];
+
+fn height(line: &OcrLine) -> i32 {
+    (line.bottom - line.top).max(1)
+}
+
+fn same_row(a: &OcrLine, b: &OcrLine) -> bool {
+    let ah = height(a);
+    let bh = height(b);
+    let min_h = ah.min(bh);
+    let overlap = a.bottom.min(b.bottom) - a.top.max(b.top);
+    if overlap > 0 {
+        return overlap * 2 >= min_h;
+    }
+    let center2_diff = (a.top + a.bottom - b.top - b.bottom).abs();
+    center2_diff <= min_h
+}
+
+struct OrderedLines<'a> {
+    lines: &'a [OcrLine],
+    rows: Vec<Vec<usize>>,
+    row_of: Vec<usize>,
+    order: Vec<usize>,
+}
+
+impl<'a> OrderedLines<'a> {
+    fn new(lines: &'a [OcrLine]) -> Self {
+        let n = lines.len();
+        let mut indices: Vec<usize> = (0..n).collect();
+        indices.sort_by_key(|&i| {
+            let l = &lines[i];
+            (l.top + l.bottom, l.left, l.top, i)
+        });
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        for &idx in &indices {
+            let mut placed = false;
+            for row in &mut rows {
+                if row.iter().any(|&m| same_row(&lines[m], &lines[idx])) {
+                    row.push(idx);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                rows.push(vec![idx]);
+            }
+        }
+        rows.sort_by_key(|row| {
+            row.iter()
+                .map(|&i| (lines[i].top, lines[i].bottom, lines[i].left, i))
+                .min()
+        });
+        for row in &mut rows {
+            row.sort_by_key(|&i| (lines[i].left, lines[i].top, i));
+        }
+        let mut row_of = vec![0usize; n];
+        let mut order = Vec::with_capacity(n);
+        for (r, row) in rows.iter().enumerate() {
+            for &i in row {
+                row_of[i] = r;
+                order.push(i);
+            }
+        }
+        Self {
+            lines,
+            rows,
+            row_of,
+            order,
+        }
+    }
+
+    fn ordered_texts(&self) -> Vec<String> {
+        self.order
+            .iter()
+            .map(|&i| self.lines[i].text.clone())
+            .collect()
+    }
+}
+
+fn find_label_occurrence(
+    text: &str,
+    label: &str,
+    case_insensitive: bool,
+) -> Option<Option<String>> {
+    let t = text.trim();
+    if case_insensitive {
+        let t_low = t.to_ascii_lowercase();
+        let label_low = label.to_ascii_lowercase();
+        if !t_low.starts_with(&label_low) {
+            return None;
+        }
+    } else if !t.starts_with(label) {
+        return None;
+    }
+    let rest = &t[label.len()..];
+    if rest.is_empty() {
+        return Some(None);
+    }
+    if rest
+        .chars()
+        .all(|c| matches!(c, ':' | '：' | ' ' | '\u{3000}' | '\t'))
+    {
+        return Some(None);
+    }
+    let Some(first) = rest.chars().next() else {
+        return Some(None);
+    };
+    let sep = matches!(first, ':' | '：' | ' ' | '\u{3000}' | '\t');
+    let value_like = first.is_ascii_digit()
+        || matches!(
+            first,
+            '-' | '+'
+                | '−'
+                | '－'
+                | '＋'
+                | '$'
+                | '¥'
+                | '￥'
+                | '€'
+                | '£'
+                | '₩'
+                | '฿'
+                | '₹'
+                | '₽'
+                | '₺'
+        );
+    let label_ends_dot = label.ends_with('.') && first.is_ascii_alphanumeric();
+    if !(sep || value_like || label_ends_dot) {
+        return None;
+    }
+    let remainder = rest
+        .trim_start_matches([':', '：', '.', ' ', '\u{3000}', '\t'])
+        .trim();
+    if remainder.is_empty() {
+        Some(None)
+    } else {
+        Some(Some(remainder.to_string()))
+    }
+}
+
+fn same_row_right_text(
+    ordered: &OrderedLines<'_>,
+    label_idx: usize,
+) -> Option<(String, Vec<usize>)> {
+    let label = &ordered.lines[label_idx];
+    let lh = height(label);
+    let row = ordered.row_of[label_idx];
+    let mut items: Vec<usize> = ordered.rows[row]
+        .iter()
+        .copied()
+        .filter(|&i| i != label_idx)
+        .filter(|&i| {
+            let o = &ordered.lines[i];
+            !o.text.trim().is_empty() && o.left >= label.right - lh
+        })
+        .collect();
+    items.sort_by_key(|&i| (ordered.lines[i].left, i));
+    if items.is_empty() {
+        return None;
+    }
+    let text = items
+        .iter()
+        .map(|&i| ordered.lines[i].text.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some((text, items))
+    }
+}
+
+fn x_overlap(a: &OcrLine, b: &OcrLine) -> i32 {
+    a.right.min(b.right) - a.left.max(b.left)
+}
+
+fn next_line_below(ordered: &OrderedLines<'_>, label_idx: usize) -> Option<(String, Vec<usize>)> {
+    let label = &ordered.lines[label_idx];
+    let lh = height(label);
+    let label_row = ordered.row_of[label_idx];
+    let label_center = label.left + label.right;
+    let label_w = (label.right - label.left).max(1);
+    for r in label_row + 1..ordered.rows.len() {
+        let row = &ordered.rows[r];
+        let row_top = row
+            .iter()
+            .map(|&i| ordered.lines[i].top)
+            .min()
+            .unwrap_or(label.top);
+        if row_top < label.top + lh / 2 {
+            continue;
+        }
+        let mut best: Option<(usize, i32)> = None;
+        for &i in row {
+            let cand = &ordered.lines[i];
+            if cand.text.trim().is_empty() {
+                continue;
+            }
+            let overlap = x_overlap(label, cand);
+            let cand_w = (cand.right - cand.left).max(1);
+            let center_diff = (cand.left + cand.right - label_center).abs();
+            let degenerate =
+                label.left == 0 && label.right == 0 && cand.left == 0 && cand.right == 0;
+            let ok = degenerate || overlap > 0 || center_diff <= (label_w + cand_w).max(lh * 3);
+            if !ok {
+                continue;
+            }
+            let score = (-overlap).min(center_diff);
+            match best {
+                Some((_, s)) if s <= score => {}
+                _ => best = Some((i, score)),
+            }
+        }
+        if let Some((i, _)) = best {
+            return Some((ordered.lines[i].text.trim().to_string(), vec![i]));
+        }
+    }
+    None
+}
+
+#[derive(Clone)]
+struct LabelValue {
+    label_line: usize,
+    value_text: String,
+    value_lines: Vec<usize>,
+}
+
+fn extract_label_candidates(
+    ordered: &OrderedLines<'_>,
+    label: &str,
+    case_insensitive: bool,
+) -> Vec<LabelValue> {
+    let mut out = Vec::new();
+    for &idx in &ordered.order {
+        let Some(occurrence) =
+            find_label_occurrence(&ordered.lines[idx].text, label, case_insensitive)
+        else {
+            continue;
+        };
+        if let Some(inline) = occurrence {
+            if !inline.trim().is_empty() {
+                out.push(LabelValue {
+                    label_line: idx,
+                    value_text: inline,
+                    value_lines: vec![idx],
+                });
+                continue;
+            }
+        }
+        if let Some((text, lines)) = same_row_right_text(ordered, idx) {
+            out.push(LabelValue {
+                label_line: idx,
+                value_text: text,
+                value_lines: lines,
+            });
+            continue;
+        }
+        if let Some((text, lines)) = next_line_below(ordered, idx) {
+            out.push(LabelValue {
+                label_line: idx,
+                value_text: text,
+                value_lines: lines,
+            });
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct PairMatch {
+    field: PairField,
+    label_line: usize,
+    value_text: String,
+    value_lines: Vec<usize>,
+}
+
+fn collect_rule_pairs(ordered: &OrderedLines<'_>, rule: &OcrRule) -> Vec<PairMatch> {
+    let ci = rule.locale == RuleLocale::En;
+    let mut out = Vec::new();
+    for spec in rule.pairs {
+        for cand in extract_label_candidates(ordered, spec.label, ci) {
+            if cand.value_text.trim().is_empty() {
+                continue;
+            }
+            out.push(PairMatch {
+                field: spec.field,
+                label_line: cand.label_line,
+                value_text: cand.value_text,
+                value_lines: cand.value_lines,
+            });
+        }
+    }
+    out
+}
+
+fn find_first_line(
+    ordered: &OrderedLines<'_>,
+    phrase: &str,
+    locale: RuleLocale,
+    guarded: bool,
+) -> Option<usize> {
+    ordered
+        .order
+        .iter()
+        .copied()
+        .find(|&idx| line_matches_phrase(&ordered.lines[idx].text, phrase, locale, guarded))
+}
+
+fn find_all_lines(
+    ordered: &OrderedLines<'_>,
+    phrase: &str,
+    locale: RuleLocale,
+    guarded: bool,
+) -> Vec<usize> {
+    ordered
+        .order
+        .iter()
+        .copied()
+        .filter(|&idx| line_matches_phrase(&ordered.lines[idx].text, phrase, locale, guarded))
+        .collect()
+}
+
+fn line_matches_phrase(text: &str, phrase: &str, locale: RuleLocale, guarded: bool) -> bool {
+    match locale {
+        RuleLocale::Zh => text.contains(phrase),
+        RuleLocale::En => {
+            if guarded {
+                english_phrase_match(text, phrase)
+            } else {
+                english_phrase_match_no_guard(text, phrase)
+            }
+        }
+    }
+}
+
+fn tokenize_ascii_lower(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn phrase_in_tokens(tokens: &[String], phrase: &[String]) -> bool {
+    if phrase.is_empty() || tokens.len() < phrase.len() {
+        return false;
+    }
+    tokens.windows(phrase.len()).any(|window| window == phrase)
+}
+
+fn english_phrase_match_no_guard(text: &str, phrase: &str) -> bool {
+    let tokens = tokenize_ascii_lower(text);
+    let phrase_tokens = tokenize_ascii_lower(phrase);
+    phrase_in_tokens(&tokens, &phrase_tokens)
+}
+
+fn english_phrase_match(text: &str, phrase: &str) -> bool {
+    let tokens = tokenize_ascii_lower(text);
+    if tokens
+        .iter()
+        .any(|t| NEGATION_TOKENS.iter().any(|n| t == n))
+    {
+        return false;
+    }
+    let phrase_tokens = tokenize_ascii_lower(phrase);
+    phrase_in_tokens(&tokens, &phrase_tokens)
+}
+
+fn normalize_fullwidth_ascii(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            '\u{FF10}'..='\u{FF19}' => {
+                char::from_u32(c as u32 - 0xFF10 + u32::from(b'0')).unwrap_or(c)
+            }
+            '\u{FF0E}' => '.',
+            '\u{FF0C}' => ',',
+            '\u{FF0B}' => '+',
+            '\u{FF0D}' | '−' | '—' | '–' => '-',
+            '\u{FF1A}' => ':',
+            '\u{FF05}' => '%',
+            _ => c,
+        })
+        .collect()
+}
+
+fn normalize_order_value(raw: &str) -> Option<String> {
+    let normalized = normalize_fullwidth_ascii(raw);
+    let mut digits = String::new();
+    for ch in normalized.chars() {
+        if ch.is_whitespace() || ch == '-' {
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else {
+            return None;
+        }
+    }
+    (digits.len() >= 8).then_some(digits)
+}
+
+fn extend_order_continuation(ordered: &OrderedLines<'_>, cand: &mut LabelValue) {
+    let Some(&last_idx) = cand.value_lines.last() else {
+        return;
+    };
+    let last_line = &ordered.lines[last_idx];
+    let lh = height(last_line);
+    let last_row = ordered.row_of[last_idx];
+    let Some(pos) = ordered.order.iter().position(|&i| i == last_idx) else {
+        return;
+    };
+    for &next_idx in ordered.order.iter().skip(pos + 1) {
+        if ordered.row_of[next_idx] <= last_row {
+            continue;
+        }
+        let next = &ordered.lines[next_idx];
+        let trimmed = normalize_fullwidth_ascii(next.text.trim());
+        if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
+            break;
+        }
+        if next.top < last_line.bottom - lh
+            || next.top > last_line.bottom + lh * 3
+            || (x_overlap(last_line, next) <= 0
+                && (next.left + next.right - last_line.left - last_line.right).abs()
+                    > (last_line.right - last_line.left).max(lh * 3))
+        {
+            break;
+        }
+        cand.value_text.push_str(&trimmed);
+        cand.value_lines.push(next_idx);
+    }
+}
+
+fn extract_order_id_with_lines(ordered: &OrderedLines<'_>) -> (Option<String>, Vec<usize>) {
+    for labels in [ZH_ORDER_LABELS, EN_ORDER_LABELS] {
+        for label in labels {
+            let ci = label.is_ascii();
+            for mut cand in extract_label_candidates(ordered, label, ci) {
+                extend_order_continuation(ordered, &mut cand);
+                if let Some(id) = normalize_order_value(&cand.value_text) {
+                    let mut lines = vec![cand.label_line];
+                    lines.extend(cand.value_lines);
+                    return (Some(id), lines);
+                }
+            }
+        }
+    }
+    (None, Vec::new())
+}
+
+/// OCR 专用强单号：只取强标签配对值，规范化后要求纯 ASCII 数字且至少 8 位。
+pub fn ocr_order_id(lines: &[OcrLine]) -> Option<String> {
+    let ordered = OrderedLines::new(lines);
+    extract_order_id_with_lines(&ordered).0
+}
+
+/// 拆分金额显式符号并解析为分；返回 `(绝对值分, 显式符号)`，零/多组数字/非法返回 `None`。
+pub fn extract_signed_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
+    let normalized = normalize_fullwidth_ascii(text);
+    let mut sign: Option<AmountSign> = None;
+    let mut saw_plus = false;
+    let mut saw_minus = false;
+    let mut runs: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut started = false;
+    for ch in normalized.chars() {
+        if ch.is_ascii_digit() || ch == '.' || ch == ',' {
+            started = true;
+            cur.push(ch);
+        } else {
+            if ch == '+' {
+                saw_plus = true;
+            } else if ch == '-' {
+                saw_minus = true;
+            }
+            if started && !cur.is_empty() {
+                runs.push(std::mem::take(&mut cur));
+                started = false;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    if saw_plus && saw_minus {
+        return None;
+    }
+    if saw_plus {
+        sign = Some(AmountSign::Plus);
+    } else if saw_minus {
+        sign = Some(AmountSign::Minus);
+    }
+    if runs.len() != 1 {
+        return None;
+    }
+    let raw = runs.into_iter().next()?;
+    let cleaned: String = raw.chars().filter(|c| *c != ',').collect();
+    if cleaned.is_empty() || cleaned == "." {
+        return None;
+    }
+    let (int_part, frac_part) = match cleaned.split_once('.') {
+        Some((i, f)) => {
+            if f.contains('.') {
+                return None;
+            }
+            (i, f)
+        }
+        None => (cleaned.as_str(), ""),
+    };
+    if (int_part.is_empty() || !int_part.chars().all(|c| c.is_ascii_digit()))
+        && !(int_part.is_empty() && !frac_part.is_empty())
+    {
+        return None;
+    }
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !frac_part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let yuan: i64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse().ok()?
+    };
+    let mut chars = frac_part.chars();
+    let d1 = chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0) as i64;
+    let d2 = chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0) as i64;
+    let d3 = chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0) as i64;
+    let mut cents = d1 * 10 + d2;
+    if d3 >= 5 {
+        cents += 1;
+    }
+    let total = yuan.checked_mul(100)?.checked_add(cents)?;
+    if total <= 0 {
+        return None;
+    }
+    Some((total, sign))
+}
+
+fn resolve_direction_rule(
+    ordered: &OrderedLines<'_>,
+    rule: &DirectionRule,
+    explicit_sign: Option<AmountSign>,
+    excluded: &[bool],
+) -> Result<(BillKind, Vec<usize>), OcrParseError> {
+    let locale = if rule.english {
+        RuleLocale::En
+    } else {
+        RuleLocale::Zh
+    };
+    let mut expense = false;
+    let mut income = false;
+    let mut lines_hit = Vec::new();
+    for &idx in &ordered.order {
+        if excluded.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let text = &ordered.lines[idx].text;
+        let mut line_hit = false;
+        for anchor in rule.expense_anchors {
+            if line_matches_phrase(text, anchor, locale, true) {
+                expense = true;
+                line_hit = true;
+            }
+        }
+        for anchor in rule.income_anchors {
+            if line_matches_phrase(text, anchor, locale, true) {
+                income = true;
+                line_hit = true;
+            }
+        }
+        if line_hit {
+            lines_hit.push(idx);
+        }
+    }
+    if expense && income {
+        return Err(OcrParseError::DirectionAmbiguous);
+    }
+    let kind = match explicit_sign {
+        Some(AmountSign::Minus) => {
+            if income {
+                return Err(OcrParseError::DirectionAmbiguous);
+            }
+            BillKind::Expense
+        }
+        Some(AmountSign::Plus) => {
+            if expense {
+                return Err(OcrParseError::DirectionAmbiguous);
+            }
+            BillKind::Income
+        }
+        None => {
+            if expense {
+                BillKind::Expense
+            } else if income {
+                BillKind::Income
+            } else {
+                return Err(OcrParseError::DirectionAmbiguous);
+            }
+        }
+    };
+    Ok((kind, lines_hit))
+}
+
+/// 纯函数方向判定：符号优先；无符号时恰有一类方向锚点命中。
+pub fn resolve_direction(
+    rule: &DirectionRule,
+    explicit_sign: Option<AmountSign>,
+    lines: &[OcrLine],
+) -> Result<BillKind, OcrParseError> {
+    let ordered = OrderedLines::new(lines);
+    let excluded = vec![false; lines.len()];
+    resolve_direction_rule(&ordered, rule, explicit_sign, &excluded).map(|(k, _)| k)
+}
+
+fn normalize_line_for_signature(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_space = false;
+    for ch in text.trim().chars() {
+        if ch.is_whitespace() {
+            if !in_space && !out.is_empty() {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(ch);
+            in_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn is_top_clock_text(text: &str) -> bool {
+    let normalized = normalize_fullwidth_ascii(text);
+    let t = normalized.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let Some((left, right)) = t.split_once(':') else {
+        return false;
+    };
+    let left_ok = (1..=2).contains(&left.chars().count())
+        && (left.chars().all(|c| c.is_ascii_digit()) || left == "--");
+    let right_ok =
+        right.chars().count() == 2 && (right.chars().all(|c| c.is_ascii_digit()) || right == "--");
+    left_ok && right_ok
+}
+
+fn fnv1a64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// 同屏去重签名：对全部归一化内容行按阅读序拼接后做 FNV；仅排除顶栏纯时钟行。
+///
+/// 不调用 `common::dedup_identity`（其 20 字符截断会丢长商户/时间/单号行）。
+pub fn ocr_page_signature(lines: &[OcrLine]) -> String {
+    let ordered = OrderedLines::new(lines);
+    let mut clock_rows: Vec<bool> = Vec::with_capacity(ordered.rows.len());
+    for row in &ordered.rows {
+        let non_empty: Vec<&OcrLine> = row
+            .iter()
+            .map(|&i| &ordered.lines[i])
+            .filter(|l| !l.text.trim().is_empty())
+            .collect();
+        clock_rows
+            .push(!non_empty.is_empty() && non_empty.iter().all(|l| is_top_clock_text(&l.text)));
+    }
+    let first_content_row = clock_rows.iter().position(|is_clock| !*is_clock);
+    let mut parts = Vec::new();
+    for (r, row) in ordered.rows.iter().enumerate() {
+        if first_content_row.is_some_and(|first| r < first) && clock_rows[r] {
+            continue;
+        }
+        for &i in row {
+            let norm = normalize_line_for_signature(&ordered.lines[i].text);
+            if !norm.is_empty() {
+                parts.push(norm);
+            }
+        }
+    }
+    format!("{:016x}", fnv1a64(&parts.join("\n")))
+}
+
+fn is_list_page(lines: &[OcrLine]) -> bool {
+    let mut list_anchor = false;
+    let mut amount_lines = 0usize;
+    for line in lines {
+        let text = normalize_fullwidth_ascii(&line.text);
+        if text.contains("账单列表")
+            || text.contains("全部账单")
+            || text.contains("筛选")
+            || text.contains("本月账单")
+            || text.contains("搜索")
+        {
+            list_anchor = true;
+        }
+        let tokens = tokenize_ascii_lower(&text);
+        if tokens.iter().any(|t| t == "transactions" || t == "filter") {
+            list_anchor = true;
+        }
+        let trimmed = text.trim();
+        let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+        let has_sign = trimmed.starts_with(['-', '+', '−', '－', '＋']);
+        let has_currency_symbol = trimmed.chars().any(|c| {
+            matches!(
+                c,
+                '$' | '¥' | '￥' | '€' | '£' | '₩' | '฿' | '₹' | '₽' | '₺' | '円'
+            )
+        });
+        if has_digit && (has_sign || has_currency_symbol) {
+            amount_lines += 1;
+        }
+    }
+    list_anchor && amount_lines >= 2
+}
+
+struct RuleMatch {
+    rule: &'static OcrRule,
+    version_unknown: bool,
+    all_lines: Vec<usize>,
+    status_lines: Vec<usize>,
+}
+
+fn match_rule(
+    input: &OcrInput<'_>,
+    ordered: &OrderedLines<'_>,
+) -> Result<RuleMatch, OcrParseError> {
+    let candidates: Vec<&'static OcrRule> = OCR_RULES
+        .iter()
+        .filter(|r| r.packages.contains(&input.package))
+        .collect();
+    if candidates.is_empty() {
+        return Err(OcrParseError::UnsupportedPackage);
+    }
+    let mut saw_failed = false;
+    let mut saw_version_mismatch = false;
+    for rule in candidates {
+        let mut all_lines = Vec::new();
+        let mut all_ok = true;
+        for phrase in rule.all_text {
+            match find_first_line(ordered, phrase, rule.locale, false) {
+                Some(idx) => all_lines.push(idx),
+                None => {
+                    all_ok = false;
+                    break;
+                }
+            }
+        }
+        if !all_ok {
+            continue;
+        }
+        let mut status_lines = Vec::new();
+        if !rule.status_any.is_empty() {
+            let mut any = false;
+            for phrase in rule.status_any {
+                let hits = find_all_lines(ordered, phrase, rule.locale, true);
+                if !hits.is_empty() {
+                    any = true;
+                    status_lines.extend(hits);
+                }
+            }
+            if !any {
+                continue;
+            }
+        }
+        let none_hit = rule
+            .none_text
+            .iter()
+            .any(|phrase| find_first_line(ordered, phrase, rule.locale, false).is_some());
+        if none_hit {
+            saw_failed = true;
+            continue;
+        }
+        if let Some(prefix) = rule.version_prefix {
+            let version = input.version_name.trim();
+            if version.is_empty() {
+                return Ok(RuleMatch {
+                    rule,
+                    version_unknown: true,
+                    all_lines,
+                    status_lines,
+                });
+            }
+            if !version.starts_with(prefix) {
+                saw_version_mismatch = true;
+                continue;
+            }
+            return Ok(RuleMatch {
+                rule,
+                version_unknown: false,
+                all_lines,
+                status_lines,
+            });
+        }
+        return Ok(RuleMatch {
+            rule,
+            version_unknown: false,
+            all_lines,
+            status_lines,
+        });
+    }
+    if saw_failed {
+        return Err(OcrParseError::FailedPage);
+    }
+    if saw_version_mismatch {
+        return Err(OcrParseError::VersionMismatch);
+    }
+    Err(OcrParseError::NoRule)
+}
+
+fn chinese_time_lines(ordered: &OrderedLines<'_>) -> Vec<usize> {
+    let mut lines = Vec::new();
+    for (pos, &idx) in ordered.order.iter().enumerate() {
+        let text = ordered.lines[idx].text.trim();
+        for label in ZH_TIME_LABELS {
+            let rest = if text == *label {
+                Some("")
+            } else if let Some(after) = text.strip_prefix(label) {
+                let starts_value = after.is_empty()
+                    || after.starts_with([':', '：', ' ', '\u{3000}', '\t'])
+                    || after.starts_with(|c: char| c.is_ascii_digit());
+                starts_value.then_some(after)
+            } else {
+                None
+            };
+            let Some(rest) = rest else { continue };
+            lines.push(idx);
+            if rest
+                .trim_matches([':', '：', ' ', '\u{3000}', '\t'])
+                .is_empty()
+            {
+                if let Some(&next_idx) = ordered.order[..]
+                    .iter()
+                    .skip(pos + 1)
+                    .find(|&&ni| !ordered.lines[ni].text.trim().is_empty())
+                {
+                    lines.push(next_idx);
+                }
+            }
+            break;
+        }
+    }
+    lines
+}
+
+fn parse_uint_chars(chars: &[char], idx: &mut usize, min: usize, max: usize) -> Option<i64> {
+    let start = *idx;
+    let mut value: i64 = 0;
+    while *idx < chars.len() && chars[*idx].is_ascii_digit() && *idx - start < max {
+        value = value
+            .checked_mul(10)?
+            .checked_add(i64::from((chars[*idx] as u32).checked_sub(u32::from('0'))?))?;
+        *idx += 1;
+    }
+    (*idx - start >= min).then_some(value)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_local_datetime_numeric(raw: &str, utc_offset_ms: i64) -> Option<i64> {
+    let normalized = normalize_fullwidth_ascii(raw);
+    let chars: Vec<char> = normalized.trim().chars().collect();
+    let mut i = 0usize;
+    let year = parse_uint_chars(&chars, &mut i, 4, 4)?;
+    if !(1900..=2100).contains(&year) {
+        return None;
+    }
+    let sep = *chars.get(i)?;
+    if sep != '-' && sep != '/' {
+        return None;
+    }
+    i += 1;
+    let month = parse_uint_chars(&chars, &mut i, 1, 2)?;
+    if chars.get(i) != Some(&sep) {
+        return None;
+    }
+    i += 1;
+    let day = parse_uint_chars(&chars, &mut i, 1, 2)?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    while matches!(
+        chars.get(i),
+        Some(' ') | Some('\u{3000}') | Some('\t') | Some('T')
+    ) {
+        i += 1;
+    }
+    let (hour, minute, second);
+    if i < chars.len() {
+        hour = parse_uint_chars(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&':') {
+            return None;
+        }
+        i += 1;
+        minute = parse_uint_chars(&chars, &mut i, 2, 2)?;
+        if chars.get(i) == Some(&':') {
+            i += 1;
+            second = parse_uint_chars(&chars, &mut i, 2, 2)?;
+        } else {
+            second = 0;
+        }
+        if hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        finish_local_ms(
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            utc_offset_ms,
+            &chars[i..],
+        )
+    } else {
+        finish_local_ms(year, month, day, 0, 0, 0, utc_offset_ms, &chars[i..])
+    }
+}
+
+fn finish_local_ms(
+    year: i64,
+    month: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    second: i64,
+    utc_offset_ms: i64,
+    trailing: &[char],
+) -> Option<i64> {
+    if trailing.iter().any(|c| !c.is_whitespace()) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let local_ms = days
+        .checked_mul(86_400_000)?
+        .checked_add((hour * 3600 + minute * 60 + second).checked_mul(1000)?)?;
+    local_ms.checked_sub(utc_offset_ms)
+}
+
+fn english_time_ms(ordered: &OrderedLines<'_>, utc_offset_ms: i64) -> Option<(i64, Vec<usize>)> {
+    for label in EN_TIME_LABELS {
+        let cands = extract_label_candidates(ordered, label, true);
+        let Some(cand) = cands.into_iter().next() else {
+            continue;
+        };
+        if let Some(ms) = parse_local_datetime_numeric(&cand.value_text, utc_offset_ms) {
+            let mut lines = vec![cand.label_line];
+            lines.extend(cand.value_lines);
+            return Some((ms, lines));
+        }
+    }
+    None
+}
+
+fn extract_time(
+    ordered: &OrderedLines<'_>,
+    rule: &OcrRule,
+    utc_offset_ms: i64,
+) -> Option<(i64, Vec<usize>)> {
+    match rule.locale {
+        RuleLocale::Zh => {
+            let texts = ordered.ordered_texts();
+            let ms = crate::common::page_time_ms(&texts, utc_offset_ms)?;
+            Some((ms, chinese_time_lines(ordered)))
+        }
+        RuleLocale::En => english_time_ms(ordered, utc_offset_ms),
+    }
+}
+
+fn build_generic_excluded(ordered: &OrderedLines<'_>) -> Vec<bool> {
+    let n = ordered.lines.len();
+    let mut excluded = vec![false; n];
+    for label in NON_CURRENCY_LABELS {
+        let ci = label.is_ascii();
+        for &idx in &ordered.order {
+            if excluded[idx] {
+                continue;
+            }
+            let Some(occurrence) = find_label_occurrence(&ordered.lines[idx].text, label, ci)
+            else {
+                continue;
+            };
+            excluded[idx] = true;
+            if occurrence.is_none() {
+                if let Some((_, lines)) = same_row_right_text(ordered, idx) {
+                    for l in lines {
+                        excluded[l] = true;
+                    }
+                } else if let Some((_, lines)) = next_line_below(ordered, idx) {
+                    for l in lines {
+                        excluded[l] = true;
+                    }
+                }
+            }
+        }
+    }
+    excluded
+}
+
+fn build_currency_context(
+    ordered: &OrderedLines<'_>,
+    rule_pairs: Option<&[PairMatch]>,
+    excluded: &[bool],
+) -> Vec<bool> {
+    let n = ordered.lines.len();
+    let mut seed = vec![false; n];
+    let mut label_or_value = vec![false; n];
+    if let Some(pairs) = rule_pairs {
+        for m in pairs {
+            if m.field == PairField::Amount {
+                label_or_value[m.label_line] = true;
+                for &vi in &m.value_lines {
+                    if vi < n {
+                        label_or_value[vi] = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut amount_like = vec![false; n];
+    for (idx, line) in ordered.lines.iter().enumerate() {
+        if excluded.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let normalized = normalize_fullwidth_ascii(&line.text);
+        if normalized.chars().any(|c| c.is_ascii_digit()) {
+            amount_like[idx] = true;
+        }
+    }
+    let mut context = vec![false; n];
+    for label in CURRENCY_LABELS {
+        let ci = label.is_ascii();
+        for cand in extract_label_candidates(ordered, label, ci) {
+            if !excluded.get(cand.label_line).copied().unwrap_or(false) {
+                context[cand.label_line] = true;
+            }
+            for vi in cand.value_lines {
+                if !excluded.get(vi).copied().unwrap_or(false) {
+                    context[vi] = true;
+                }
+            }
+        }
+    }
+    for idx in 0..n {
+        if !excluded.get(idx).copied().unwrap_or(false)
+            && (amount_like[idx] || label_or_value[idx] || context[idx])
+        {
+            seed[idx] = true;
+        }
+    }
+    let any_amount_like = amount_like.iter().any(|b| *b);
+    let row_seed: Vec<bool> = ordered
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .any(|&i| !excluded.get(i).copied().unwrap_or(false) && seed[i])
+        })
+        .collect();
+    for (r, row) in ordered.rows.iter().enumerate() {
+        if !row_seed[r] {
+            continue;
+        }
+        for &i in row {
+            if !excluded.get(i).copied().unwrap_or(false)
+                && ordered.lines[i].text.trim().chars().count() <= 40
+            {
+                context[i] = true;
+            }
+        }
+        for dr in [-1i32, 1i32] {
+            let nr = r as i32 + dr;
+            if nr < 0 || nr as usize >= ordered.rows.len() {
+                continue;
+            }
+            for &i in &ordered.rows[nr as usize] {
+                let short = ordered.lines[i].text.trim().chars().count() <= 24;
+                if !excluded.get(i).copied().unwrap_or(false) && short {
+                    context[i] = true;
+                }
+            }
+        }
+    }
+    if !any_amount_like {
+        for (idx, line) in ordered.lines.iter().enumerate() {
+            if !excluded.get(idx).copied().unwrap_or(false)
+                && line.text.trim().chars().count() <= 32
+            {
+                context[idx] = true;
+            }
+        }
+    }
+    context
+}
+
+fn add_currency(explicit: &mut Vec<&'static str>, iso: &'static str) {
+    if !explicit.contains(&iso) {
+        explicit.push(iso);
+    }
+}
+
+fn dollar_prefix_iso(chars: &[char], i: usize) -> Option<&'static str> {
+    if i >= 2 {
+        let a = chars[i - 2].to_ascii_uppercase();
+        let b = chars[i - 1].to_ascii_uppercase();
+        let boundary = i < 3 || !chars[i - 3].is_ascii_alphanumeric();
+        if boundary {
+            match (a, b) {
+                ('U', 'S') => return Some("USD"),
+                ('H', 'K') => return Some("HKD"),
+                ('N', 'T') => return Some("TWD"),
+                ('A', 'U') => return Some("AUD"),
+                ('C', 'A') => return Some("CAD"),
+                ('S', 'G') => return Some("SGD"),
+                _ => {}
+            }
+        }
+    }
+    if i >= 1 {
+        let b = chars[i - 1].to_ascii_uppercase();
+        let boundary = i < 2 || !chars[i - 2].is_ascii_alphanumeric();
+        if boundary {
+            match b {
+                'A' => return Some("AUD"),
+                'C' => return Some("CAD"),
+                'S' => return Some("SGD"),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn scan_symbols(text: &str, explicit: &mut Vec<&'static str>, bare_dollar: &mut bool) {
+    let chars: Vec<char> = text.chars().collect();
+    for i in 0..chars.len() {
+        match chars[i] {
+            '$' => match dollar_prefix_iso(&chars, i) {
+                Some(iso) => add_currency(explicit, iso),
+                None => *bare_dollar = true,
+            },
+            '€' => add_currency(explicit, "EUR"),
+            '£' => add_currency(explicit, "GBP"),
+            '円' => add_currency(explicit, "JPY"),
+            '₩' => add_currency(explicit, "KRW"),
+            '฿' => add_currency(explicit, "THB"),
+            '₹' => add_currency(explicit, "INR"),
+            '₽' => add_currency(explicit, "RUB"),
+            '₺' => add_currency(explicit, "TRY"),
+            _ => {}
+        }
+    }
+}
+
+fn ascii_alnum_runs(text: &str) -> Vec<String> {
+    let mut runs = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            runs.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    runs
+}
+
+fn scan_iso_tokens(text: &str, explicit: &mut Vec<&'static str>) {
+    for token in ascii_alnum_runs(text) {
+        if token.len() != 3 || !token.chars().all(|c| c.is_ascii_uppercase()) {
+            continue;
+        }
+        if let Some(iso) = iso_by_code(&token) {
+            add_currency(explicit, iso);
+        }
+    }
+    if ascii_alnum_runs(text).iter().any(|t| t == "RMB") {
+        add_currency(explicit, "CNY");
+    }
+}
+
+fn scan_rm(text: &str, explicit: &mut Vec<&'static str>) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 {
+        return;
+    }
+    for i in 0..chars.len() - 1 {
+        if chars[i] == 'R' && chars[i + 1] == 'M' {
+            let before_ok = i == 0 || !chars[i - 1].is_ascii_alphabetic();
+            let after_ok = i + 2 >= chars.len() || !chars[i + 2].is_ascii_alphabetic();
+            if before_ok && after_ok {
+                add_currency(explicit, "MYR");
+            }
+        }
+    }
+}
+
+fn scan_latin_words(text: &str, explicit: &mut Vec<&'static str>) {
+    let tokens = tokenize_ascii_lower(text);
+    for (phrase, iso) in LATIN_CURRENCY_WORDS {
+        let phrase_tokens: Vec<String> = phrase.iter().map(|s| (*s).to_string()).collect();
+        if phrase_in_tokens(&tokens, &phrase_tokens) {
+            add_currency(explicit, iso);
+        }
+    }
+}
+
+fn scan_chinese_words(text: &str, explicit: &mut Vec<&'static str>, ambiguous_word: &mut bool) {
+    if ZH_AMBIGUOUS_WORDS.iter().any(|w| text.contains(w)) {
+        *ambiguous_word = true;
+    }
+    for (word, iso) in ZH_CURRENCY_WORDS {
+        if text.contains(word) {
+            add_currency(explicit, iso);
+        }
+    }
+}
+
+fn classify_currency_internal(
+    ordered: &OrderedLines<'_>,
+    rule_pairs: Option<&[PairMatch]>,
+    template: Option<&'static str>,
+) -> Result<String, OcrParseError> {
+    let n = ordered.lines.len();
+    let mut excluded = build_generic_excluded(ordered);
+    if let Some(pairs) = rule_pairs {
+        for m in pairs {
+            if m.field != PairField::Amount {
+                if m.label_line < n {
+                    excluded[m.label_line] = true;
+                }
+                for &vi in &m.value_lines {
+                    if vi < n {
+                        excluded[vi] = true;
+                    }
+                }
+            }
+        }
+    }
+    let context = build_currency_context(ordered, rule_pairs, &excluded);
+    let mut explicit: Vec<&'static str> = Vec::new();
+    let mut bare_dollar = false;
+    let mut ambiguous_word = false;
+    for (idx, line) in ordered.lines.iter().enumerate() {
+        if excluded.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let text = &line.text;
+        scan_symbols(text, &mut explicit, &mut bare_dollar);
+        scan_iso_tokens(text, &mut explicit);
+        scan_rm(text, &mut explicit);
+        scan_latin_words(text, &mut explicit);
+        if context.get(idx).copied().unwrap_or(false) {
+            scan_chinese_words(text, &mut explicit, &mut ambiguous_word);
+        }
+    }
+    if bare_dollar || ambiguous_word {
+        return Err(OcrParseError::CurrencyAmbiguous);
+    }
+    if explicit.len() > 1 {
+        return Err(OcrParseError::CurrencyAmbiguous);
+    }
+    if let Some(iso) = explicit.first().copied() {
+        return Ok(iso.to_string());
+    }
+    match template {
+        Some(code) => match iso_by_code(code) {
+            Some(iso) => Ok(iso.to_string()),
+            None => Err(OcrParseError::CurrencyAmbiguous),
+        },
+        None => Err(OcrParseError::CurrencyAmbiguous),
+    }
+}
+
+/// 币种分类器：规则模板 + 页面显式标记 → 规范大写 ISO-4217 代码。
+pub fn classify_currency(
+    lines: &[OcrLine],
+    rule_currency: Option<&'static str>,
+) -> Result<String, OcrParseError> {
+    let ordered = OrderedLines::new(lines);
+    classify_currency_internal(&ordered, None, rule_currency)
+}
+
+/// [`CurrencyRule`] 包装入口（与 v1 JSON `currency.template` 同形）。
+pub fn classify_currency_rule(
+    lines: &[OcrLine],
+    rule: CurrencyRule,
+) -> Result<String, OcrParseError> {
+    classify_currency(lines, rule.template)
+}
+
+fn rule_source(id: &'static str) -> String {
+    let mut parts = id.split('.');
+    let app = parts.next().unwrap_or("ocr");
+    let rest: Vec<&str> = parts.collect();
+    if rest.is_empty() {
+        format!("auto:{app}")
+    } else {
+        format!("auto:{app}:{}", rest.join("_"))
+    }
+}
+
+fn first_field_value(pairs: &[PairMatch], field: PairField) -> Option<String> {
+    pairs
+        .iter()
+        .find(|m| m.field == field && !m.value_text.trim().is_empty())
+        .map(|m| m.value_text.trim().to_string())
+}
+
+/// OCR 解析入口（纯函数）：返回草稿、规范币种与非终态 notes。
+pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
+    if input.lines.iter().all(|l| l.text.trim().is_empty()) {
+        return Err(OcrParseError::NoText);
+    }
+    let has_package = OCR_RULES
+        .iter()
+        .any(|r| r.packages.contains(&input.package));
+    if !has_package {
+        return Err(OcrParseError::UnsupportedPackage);
+    }
+    if is_list_page(input.lines) {
+        return Err(OcrParseError::ListPage);
+    }
+    let ordered = OrderedLines::new(input.lines);
+    let matched = match_rule(input, &ordered)?;
+    let rule = matched.rule;
+    let pairs = collect_rule_pairs(&ordered, rule);
+
+    let mut amount_candidates: Vec<(i64, Option<AmountSign>)> = Vec::new();
+    for m in &pairs {
+        if m.field != PairField::Amount {
+            continue;
+        }
+        if let Some(parsed) = extract_signed_amount(&m.value_text) {
+            amount_candidates.push(parsed);
+        }
+    }
+    if amount_candidates.is_empty() {
+        return Err(OcrParseError::NoAmount);
+    }
+    let mut unique_amounts: BTreeSet<i64> = BTreeSet::new();
+    let mut saw_plus = false;
+    let mut saw_minus = false;
+    for (cents, sign) in &amount_candidates {
+        unique_amounts.insert(*cents);
+        match sign {
+            Some(AmountSign::Plus) => saw_plus = true,
+            Some(AmountSign::Minus) => saw_minus = true,
+            None => {}
+        }
+    }
+    if unique_amounts.len() > 1 {
+        return Err(OcrParseError::MultipleAmounts);
+    }
+    if saw_plus && saw_minus {
+        return Err(OcrParseError::DirectionAmbiguous);
+    }
+    let explicit_sign = if saw_plus {
+        Some(AmountSign::Plus)
+    } else if saw_minus {
+        Some(AmountSign::Minus)
+    } else {
+        None
+    };
+    let Some(amount_cents) = unique_amounts.into_iter().next() else {
+        return Err(OcrParseError::NoAmount);
+    };
+
+    let (time_ms, time_lines) =
+        extract_time(&ordered, rule, input.utc_offset_ms).ok_or(OcrParseError::NoTime)?;
+
+    let excluded_generic = build_generic_excluded(&ordered);
+    let mut excluded_direction = excluded_generic;
+    for m in &pairs {
+        if matches!(
+            m.field,
+            PairField::Merchant | PairField::Account | PairField::OrderId | PairField::Time
+        ) {
+            if m.label_line < excluded_direction.len() {
+                excluded_direction[m.label_line] = true;
+            }
+            for &vi in &m.value_lines {
+                if vi < excluded_direction.len() {
+                    excluded_direction[vi] = true;
+                }
+            }
+        }
+    }
+    let (kind, direction_lines) = resolve_direction_rule(
+        &ordered,
+        &rule.direction,
+        explicit_sign,
+        &excluded_direction,
+    )?;
+    if let Some(fixed) = rule.emit_kind {
+        if fixed != kind {
+            return Err(OcrParseError::DirectionAmbiguous);
+        }
+    }
+
+    let currency = classify_currency_internal(&ordered, Some(&pairs), rule.currency)?;
+
+    let merchant = first_field_value(&pairs, PairField::Merchant).filter(|s| !s.is_empty());
+    let account_name = first_field_value(&pairs, PairField::Account).filter(|s| !s.is_empty());
+    let (_, order_lines) = extract_order_id_with_lines(&ordered);
+    let mut participating: Vec<usize> = Vec::new();
+    participating.extend(matched.all_lines);
+    participating.extend(matched.status_lines);
+    for m in &pairs {
+        participating.push(m.label_line);
+        participating.extend(&m.value_lines);
+    }
+    participating.extend(time_lines);
+    participating.extend(direction_lines);
+    participating.extend(order_lines);
+    let mut min_conf = 1000i32;
+    for idx in participating {
+        if let Some(line) = input.lines.get(idx) {
+            min_conf = min_conf.min(line.conf_permille.clamp(0, 1000));
+        }
+    }
+    let notes = OcrParseNotes {
+        version_unknown: matched.version_unknown,
+        low_confidence: min_conf < rule.require_confidence_permille,
+    };
+    let draft = DraftBill {
+        kind,
+        amount: amount_cents,
+        category_id: None,
+        account_id: None,
+        target_account_id: None,
+        occurred_at: time_ms,
+        note: merchant.clone().unwrap_or_default(),
+        source: rule_source(rule.id),
+    };
+    let draft = match draft.validated() {
+        Ok(d) => d,
+        Err(_) => return Err(OcrParseError::NoAmount),
+    };
+    let outcome = ParseOutcome {
+        page: rule.page_kind,
+        draft: Some(draft),
+        account_name,
+        target_account_name: None,
+        category_name: None,
+        merchant,
+    };
+    Ok(OcrParsed {
+        outcome,
+        currency,
+        notes,
+        rule_id: Some(rule.id),
+        min_conf_permille: min_conf,
+    })
+}
+
+#[cfg(test)]
+#[path = "ocr_tests.rs"]
+mod tests;

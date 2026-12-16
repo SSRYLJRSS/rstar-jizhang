@@ -9,6 +9,7 @@ use rstar_core::{BillKind, DraftBill, TimestampMs};
 mod alipay;
 mod common;
 mod mapping;
+pub mod ocr;
 mod others;
 mod wechat;
 
