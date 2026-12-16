@@ -37,4 +37,40 @@
     <string name="auto_panel_search">Search categories</string>
     <string name="auto_panel_empty_type">No categories for this type yet</string>
     <string name="auto_panel_group_empty">No categories yet</string>
+
+    <!-- ADR-0079: screenshot OCR tile, result-code toasts, prechecks and draft-confirm failures -->
+    <string name="ocr_tile_label">Screenshot OCR</string>
+    <string name="ocr_tile_ready">Tap to scan payment page</string>
+    <string name="ocr_tile_state_service_off">Turn on accessibility service first</string>
+    <string name="ocr_tile_state_paused">Auto bookkeeping paused</string>
+    <string name="ocr_tile_state_api_low">Requires Android 12+</string>
+    <string name="ocr_tile_state_no_arm64">Screenshot OCR is not supported on this device</string>
+    <string name="ocr_tile_state_engine_unavailable">OCR engine unavailable</string>
+    <string name="ocr_recognizing">Recognizing…</string>
+    <string name="ocr_not_recognized">No recognizable payment page</string>
+    <string name="ocr_drafted_saved">Saved as draft; check drafts</string>
+    <string name="ocr_stored">Saved</string>
+    <string name="ocr_duplicate">This page was already recognized or a draft for this order exists</string>
+    <string name="ocr_disabled">Auto bookkeeping is off, this app is disabled, or the current book is read-only</string>
+    <string name="ocr_currency_ambiguous">Cannot determine page currency; not saved</string>
+    <string name="ocr_direction_ambiguous">Cannot determine income/expense direction; not saved</string>
+    <string name="ocr_no_text">No text recognized</string>
+    <string name="ocr_storage_error">Save failed; check auto bookkeeping diagnostics</string>
+    <string name="ocr_internal_error">Recognition failed; try again</string>
+    <string name="ocr_currency_mismatch">Page currency does not match the current book currency; not saved</string>
+    <string name="ocr_requires_android12">Screenshot OCR requires Android 12 or newer</string>
+    <string name="ocr_unsupported_abi">Screenshot OCR is not supported on this device architecture</string>
+    <string name="ocr_service_disconnected">Turn on the auto bookkeeping accessibility service first</string>
+    <string name="ocr_paused">Auto bookkeeping is paused</string>
+    <string name="ocr_keyguard_locked">Screen is locked; cannot scan</string>
+    <string name="ocr_busy">Recognition in progress; please wait</string>
+    <string name="ocr_rate_limited">Too fast; try again shortly</string>
+    <string name="ocr_capture_secure">This page blocks screenshots; cannot scan</string>
+    <string name="ocr_capture_failed">Screenshot failed; try again</string>
+    <string name="ocr_foreground_unsupported">Screenshot OCR is not supported on this page</string>
+    <string name="ocr_foreground_unknown">Could not confirm the current app; dismiss the notification shade and try again</string>
+    <string name="ocr_engine_unavailable">OCR engine unavailable</string>
+    <string name="ocr_confirm_failed">Save failed; try again</string>
+    <string name="ocr_confirm_book_currency_mismatch">Draft book or currency changed; not saved. Draft kept.</string>
+    <string name="ocr_confirm_currency_unavailable">Draft currency info unavailable; not saved. Draft kept.</string>
 </resources>

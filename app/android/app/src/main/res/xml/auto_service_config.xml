@@ -7,6 +7,7 @@
     android:accessibilityFeedbackType="feedbackAllMask"
     android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:canRequestEnhancedWebAccessibility="true"
     android:settingsActivity="com.cxincx.rstar_flutter.MainActivity"
     android:isAccessibilityTool="true" />

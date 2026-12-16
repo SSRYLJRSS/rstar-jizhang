@@ -96,8 +96,12 @@ android {
     packaging {
         // 依赖（jni/dartjni）会带入 v7a 的单个 .so；整目录排除，避免设备
         // 误判支持 v7a 后缺少 libflutter/librstar_bridge 启动即崩。
+        // ADR-0079 方案 A：OCR 只保留 arm64 .so，x86_64 OCR 库不进包。
         jniLibs {
-            excludes += setOf("lib/armeabi-v7a/**")
+            excludes += setOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86_64/libppocrv5ncnn.so",
+            )
         }
     }
 
@@ -160,6 +164,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    // ADR-0079：截图 OCR 封装库；版本精确锁定，仓库在根 build.gradle.kts 用 content filter 限定。
+    implementation("com.github.equationl.paddleocr4android:ncnnandroidppocr:v1.3.0")
 }
 
 flutter {

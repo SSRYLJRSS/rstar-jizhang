@@ -39,4 +39,40 @@
     <string name="auto_panel_search">搜索分类</string>
     <string name="auto_panel_empty_type">当前类型还没有分类</string>
     <string name="auto_panel_group_empty">还没有分类</string>
+
+    <!-- ADR-0079：截图 OCR 磁贴、结果码 Toast、前置错误与草稿确认失败文案 -->
+    <string name="ocr_tile_label">截图识别</string>
+    <string name="ocr_tile_ready">点按识别当前支付页</string>
+    <string name="ocr_tile_state_service_off">请先开启无障碍服务</string>
+    <string name="ocr_tile_state_paused">自动记账已暂停</string>
+    <string name="ocr_tile_state_api_low">需要 Android 12 及以上</string>
+    <string name="ocr_tile_state_no_arm64">当前设备不支持截图识别</string>
+    <string name="ocr_tile_state_engine_unavailable">OCR 引擎不可用</string>
+    <string name="ocr_recognizing">正在识别…</string>
+    <string name="ocr_not_recognized">未识别到可记账的支付页面</string>
+    <string name="ocr_drafted_saved">已存为草稿，请到草稿箱查看</string>
+    <string name="ocr_stored">已记录</string>
+    <string name="ocr_duplicate">该页面已识别过或已有相同订单草稿</string>
+    <string name="ocr_disabled">自动记账已关闭、当前应用被禁用或当前账本不可写</string>
+    <string name="ocr_currency_ambiguous">无法确定页面币种，未记账</string>
+    <string name="ocr_direction_ambiguous">无法确认收支方向，未记账</string>
+    <string name="ocr_no_text">未识别到文字</string>
+    <string name="ocr_storage_error">保存失败，请查看自动记账诊断</string>
+    <string name="ocr_internal_error">识别失败，请重试</string>
+    <string name="ocr_currency_mismatch">页面币种与当前账本主币不一致，未记账</string>
+    <string name="ocr_requires_android12">截图识别需要 Android 12 及以上</string>
+    <string name="ocr_unsupported_abi">当前设备架构不支持截图识别</string>
+    <string name="ocr_service_disconnected">请先开启自动记账无障碍服务</string>
+    <string name="ocr_paused">自动记账已暂停</string>
+    <string name="ocr_keyguard_locked">已锁屏，无法截图识别</string>
+    <string name="ocr_busy">正在识别，请稍候</string>
+    <string name="ocr_rate_limited">操作太快，请稍后再试</string>
+    <string name="ocr_capture_secure">该页面禁止截屏，无法识别</string>
+    <string name="ocr_capture_failed">截屏失败，请重试</string>
+    <string name="ocr_foreground_unsupported">当前页面不支持截图识别</string>
+    <string name="ocr_foreground_unknown">无法确认当前应用，请收起通知栏后重试</string>
+    <string name="ocr_engine_unavailable">OCR 引擎不可用</string>
+    <string name="ocr_confirm_failed">保存失败，请重试</string>
+    <string name="ocr_confirm_book_currency_mismatch">草稿所属账本或币种已变更，未入账，草稿已保留</string>
+    <string name="ocr_confirm_currency_unavailable">草稿币种信息不可用，未入账，草稿已保留</string>
 </resources>

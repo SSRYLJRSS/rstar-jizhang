@@ -1,0 +1,818 @@
+package com.cxincx.rstar;
+
+import android.accessibilityservice.AccessibilityService;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
+import android.graphics.Point;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Display;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.Toast;
+
+import com.cxincx.rstar_flutter.R;
+import com.equationl.ncnnandroidppocr.OCR;
+import com.equationl.ncnnandroidppocr.bean.Device;
+import com.equationl.ncnnandroidppocr.bean.DrawModel;
+import com.equationl.ncnnandroidppocr.bean.ImageSize;
+import com.equationl.ncnnandroidppocr.bean.ModelType;
+import com.equationl.ncnnandroidppocr.bean.OcrResult;
+import com.equationl.ncnnandroidppocr.bean.OcrTextLineResult;
+
+import java.util.Calendar;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 截图 OCR 的服务胶水（ADR-0079）。
+ *
+ * <p>只负责：前置门控、收起通知栏并确认前台白名单包、无障碍 takeScreenshot、
+ * HardwareBuffer → 软件 Bitmap 生命周期、ncnn OCR 检测、按行组装 bbox/置信度并调用
+ * Rust JNI、结果码 Toast 与脱敏诊断。规则/币种/入库/草稿全部在 Rust；截图与位图只在
+ * 内存里处理，不落盘、不缓存。
+ */
+final class AutoOcr {
+
+    private static final String TAG = "RstarAutoDiag";
+    /** 覆盖系统最低截屏间隔，减少连点触发 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT。 */
+    private static final long MIN_INTERVAL_MS = 1200L;
+    /** 后台任务看门狗：超时释放单飞，避免一次异常卡死后续触发。 */
+    private static final long WATCHDOG_MS = 2500L;
+    /** 最后一次识别后闲置释放模型，避免长期占用 native 内存。 */
+    private static final long IDLE_RELEASE_MS = 5L * 60L * 1000L;
+    /** 收起通知栏后等待前台窗口切换完成的轮询上限。 */
+    private static final long FOREGROUND_TIMEOUT_MS = 1100L;
+    /** 活动窗口根节点包名取不到时，仅允许最近观察到的白名单包兜底。 */
+    private static final long FOREGROUND_FALLBACK_MAX_AGE_MS = 2000L;
+    private static final long FOREGROUND_POLL_MS = 80L;
+    private static final String[] SUPPORTED_PACKAGES = {
+        "com.tencent.mm", "com.eg.android.AlipayGphone",
+    };
+
+    private static final AtomicBoolean BUSY = new AtomicBoolean(false);
+    private static final AtomicLong REQUEST_SEQ = new AtomicLong(0L);
+    private static final AtomicLong ACTIVE_SEQ = new AtomicLong(0L);
+    private static final AtomicLong LAST_ATTEMPT_ELAPSED_MS = new AtomicLong(0L);
+    private static final AtomicLong RELEASE_GEN = new AtomicLong(0L);
+
+    private static final ScheduledExecutorService OCR_EXECUTOR =
+            Executors.newSingleThreadScheduledExecutor(
+                    r -> daemonThread(r, "rstar-ocr"));
+    private static final ExecutorService CAPTURE_EXECUTOR =
+            Executors.newSingleThreadExecutor(
+                    r -> daemonThread(r, "rstar-ocr-capture"));
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** OCR 实例只在 OCR_EXECUTOR 线程创建/使用/release。 */
+    private static OCR sOcr;
+    private static long sLastInitMs = 0L;
+    private static volatile boolean sEngineReady = false;
+    private static volatile boolean sEngineUnavailable = false;
+    /** 最近一次由活动窗口确认的白名单包，供根节点包名缺失时短时兜底。 */
+    private static volatile String sLastWhitelistPackage = "";
+    private static volatile long sLastWhitelistAtElapsedMs = 0L;
+
+    private AutoOcr() {}
+
+    static {
+        System.loadLibrary("rstar_bridge");
+    }
+
+    /**
+     * JNI 入口：静态方法第一参在 Rust 侧是 JClass，服务实例 svc 单独传入；
+     * 数组并行传递 OCR 行文本/bbox/置信度千分位，避免 Rust 手写 JSON。
+     */
+    static native int nativeOnOcr(
+            RstarAccessibilityService svc,
+            String pkg,
+            String versionName,
+            long nowMs,
+            int hour,
+            String[] texts,
+            int[] left,
+            int[] top,
+            int[] right,
+            int[] bottom,
+            int[] confPermille,
+            int imageWidth,
+            int imageHeight);
+
+    private static Thread daemonThread(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        return t;
+    }
+
+    /**
+     * 磁贴/入口触发：所有前置检查通过后异步执行截屏 → OCR → JNI。
+     * 所有路径（成功、前置失败、忙、异常）都会给用户可见反馈。
+     */
+    static void request(Context ctx) {
+        if (ctx == null) {
+            return;
+        }
+        Context rawApp = ctx.getApplicationContext();
+        final Context app = rawApp == null ? ctx : rawApp;
+        if (Build.VERSION.SDK_INT < 31) {
+            precheckFail(app, R.string.ocr_requires_android12, "ApiBelow31");
+            return;
+        }
+        if (!hasArm64Abi()) {
+            precheckFail(app, R.string.ocr_unsupported_abi, "Arm64Unavailable");
+            return;
+        }
+        if (sEngineUnavailable) {
+            precheckFail(app, R.string.ocr_engine_unavailable, "EngineUnavailable");
+            return;
+        }
+        final RstarAccessibilityService svc = RstarAccessibilityService.sInstance;
+        if (svc == null || !RstarAccessibilityService.isRunning()) {
+            precheckFail(app, R.string.ocr_service_disconnected, "ServiceDisconnected");
+            return;
+        }
+        if (AutoPrefs.paused(app)) {
+            precheckFail(app, R.string.ocr_paused, "Paused");
+            return;
+        }
+        if (isKeyguardLocked(app)) {
+            precheckFail(app, R.string.ocr_keyguard_locked, "KeyguardLocked");
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long last = LAST_ATTEMPT_ELAPSED_MS.get();
+        if (!BUSY.compareAndSet(false, true)) {
+            diag(app, "ocr stage=precheck reason=Busy result=9");
+            showToast(app, R.string.ocr_busy);
+            return;
+        }
+        if (last > 0 && now - last < MIN_INTERVAL_MS) {
+            BUSY.set(false);
+            precheckFail(app, R.string.ocr_rate_limited, "RateLimited");
+            return;
+        }
+        LAST_ATTEMPT_ELAPSED_MS.set(now);
+        RELEASE_GEN.incrementAndGet();
+        final long seq = REQUEST_SEQ.incrementAndGet();
+        ACTIVE_SEQ.set(seq);
+        if (!sEngineReady) {
+            showToast(app, R.string.ocr_recognizing);
+        }
+        MAIN.postDelayed(() -> onWatchdog(seq, app), WATCHDOG_MS);
+        try {
+            OCR_EXECUTOR.execute(() -> runOcrTask(seq, app, svc));
+        } catch (Throwable t) {
+            finishRequest(seq, app, R.string.ocr_internal_error,
+                    "ocr stage=schedule reason=Rejected result=9");
+        }
+    }
+
+    /** 磁贴状态副标题资源；返回 0 表示可用。只读 Java 侧稳定事实，不读 Rust configs 镜像。 */
+    static int unavailableReasonRes(Context ctx) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return R.string.ocr_tile_state_api_low;
+        }
+        if (!hasArm64Abi()) {
+            return R.string.ocr_tile_state_no_arm64;
+        }
+        if (sEngineUnavailable) {
+            return R.string.ocr_tile_state_engine_unavailable;
+        }
+        RstarAccessibilityService svc = RstarAccessibilityService.sInstance;
+        if (svc == null || !RstarAccessibilityService.isRunning()) {
+            return R.string.ocr_tile_state_service_off;
+        }
+        if (ctx != null) {
+            Context app = ctx.getApplicationContext();
+            if (app != null && AutoPrefs.paused(app)) {
+                return R.string.ocr_tile_state_paused;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean hasArm64Abi() {
+        try {
+            String[] abis = Build.SUPPORTED_ABIS;
+            if (abis == null) {
+                return false;
+            }
+            for (String abi : abis) {
+                if ("arm64-v8a".equals(abi)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 读取 ABI 失败按不支持处理，避免在无 OCR .so 的设备上触发截屏。
+        }
+        return false;
+    }
+
+    private static boolean isKeyguardLocked(Context app) {
+        try {
+            KeyguardManager km =
+                    (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void precheckFail(Context app, int resId, String reason) {
+        diag(app, "ocr stage=precheck reason=" + reason);
+        showToast(app, resId);
+    }
+
+    private static void runOcrTask(final long seq, final Context app, final RstarAccessibilityService svc) {
+        if (ACTIVE_SEQ.get() != seq) {
+            return;
+        }
+        ForegroundResult fg = confirmForeground(seq, app, svc);
+        if (fg.pkg == null) {
+            finishRequest(seq, app, fg.errorRes, "ocr stage=foreground reason=" + fg.reason);
+            return;
+        }
+        long taskStart = SystemClock.elapsedRealtime();
+        try {
+            ScreenshotApi31.capture(seq, app, svc, fg.pkg, taskStart);
+        } catch (Throwable t) {
+            finishRequest(seq, app, R.string.ocr_capture_failed,
+                    "ocr stage=capture reason=CaptureFailed");
+        }
+    }
+
+    private static ForegroundResult confirmForeground(
+            final long seq, final Context app, final RstarAccessibilityService svc) {
+        // 收起通知栏；随后的轮询会确认活动应用窗口，不能盲截通知栏或桌面。
+        try {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+        } catch (Throwable ignored) {
+            // 动作失败也继续轮询确认前台；确认不了就提示重试，绝不盲截。
+        }
+        long deadline = SystemClock.elapsedRealtime() + FOREGROUND_TIMEOUT_MS;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (ACTIVE_SEQ.get() != seq) {
+                return ForegroundResult.failure(R.string.ocr_foreground_unknown, "Aborted");
+            }
+            List<AccessibilityWindowInfo> windows = null;
+            try {
+                windows = svc.getWindows();
+            } catch (Throwable ignored) {
+                windows = null;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) {
+                        continue;
+                    }
+                    int type;
+                    try {
+                        type = w.getType();
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (type != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    boolean active;
+                    try {
+                        active = w.isActive();
+                        if (!active) {
+                            active = w.isFocused();
+                        }
+                    } catch (Throwable ignored) {
+                        active = false;
+                    }
+                    if (!active) {
+                        continue;
+                    }
+                    String pkg = activeWindowPackage(w);
+                    if (!pkg.isEmpty()) {
+                        if (isSupportedPackage(pkg)) {
+                            sLastWhitelistPackage = pkg;
+                            sLastWhitelistAtElapsedMs = now;
+                            return ForegroundResult.ok(pkg);
+                        }
+                        return ForegroundResult.failure(
+                                R.string.ocr_foreground_unsupported, "ForegroundUnsupported");
+                    }
+                    // 根包名取不到：只允许最近 2 秒内由活动窗口确认过的白名单包兜底。
+                    String recentPkg = sLastWhitelistPackage;
+                    long recentAt = sLastWhitelistAtElapsedMs;
+                    if (isSupportedPackage(recentPkg)
+                            && recentAt > 0L
+                            && now - recentAt <= FOREGROUND_FALLBACK_MAX_AGE_MS) {
+                        return ForegroundResult.ok(recentPkg);
+                    }
+                }
+            }
+            SystemClock.sleep(FOREGROUND_POLL_MS);
+        }
+        return ForegroundResult.failure(R.string.ocr_foreground_unknown, "ForegroundUnknown");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String activeWindowPackage(AccessibilityWindowInfo w) {
+        AccessibilityNodeInfo root = null;
+        try {
+            root = w.getRoot();
+            if (root == null) {
+                return "";
+            }
+            CharSequence cs = root.getPackageName();
+            return cs == null ? "" : cs.toString().trim();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (root != null) {
+                try {
+                    root.recycle();
+                } catch (Throwable ignored) {
+                    // 已回收或系统不提供时忽略。
+                }
+            }
+        }
+    }
+
+    private static boolean isSupportedPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        for (String supported : SUPPORTED_PACKAGES) {
+            if (supported.equals(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void onWatchdog(long seq, Context app) {
+        if (ACTIVE_SEQ.compareAndSet(seq, 0L)) {
+            BUSY.set(false);
+            diag(app, "ocr stage=watchdog reason=Timeout result=9");
+            showToast(app, R.string.ocr_internal_error);
+            scheduleIdleRelease(app);
+        }
+    }
+
+    private static void finishRequest(long seq, Context app, int toastRes, String diagLine) {
+        boolean owner = ACTIVE_SEQ.compareAndSet(seq, 0L);
+        if (owner) {
+            BUSY.set(false);
+        }
+        if (diagLine != null) {
+            diag(app, diagLine);
+        }
+        if (owner) {
+            showToast(app, toastRes);
+            scheduleIdleRelease(app);
+        }
+    }
+
+    private static long ensureEngine(Context app) {
+        if (sOcr != null) {
+            sLastInitMs = 0L;
+            return 0L;
+        }
+        if (sEngineUnavailable) {
+            sLastInitMs = 0L;
+            return -1L;
+        }
+        long start = SystemClock.elapsedRealtime();
+        OCR ocr = null;
+        try {
+            ocr = new OCR();
+            boolean ok = ocr.initModelFromAssert(
+                    app.getAssets(), ModelType.Mobile, ImageSize.Size720, Device.CPU);
+            sLastInitMs = SystemClock.elapsedRealtime() - start;
+            if (!ok) {
+                releaseQuietly(ocr);
+                sEngineUnavailable = true;
+                sEngineReady = false;
+                diag(app, "ocr stage=init reason=InitFailed init_ms=" + sLastInitMs + " result=9");
+                return -1L;
+            }
+            sOcr = ocr;
+            sEngineReady = true;
+            diag(app, "ocr stage=init reason=Ok init_ms=" + sLastInitMs + " result=0");
+            return sLastInitMs;
+        } catch (Throwable t) {
+            sLastInitMs = SystemClock.elapsedRealtime() - start;
+            releaseQuietly(ocr);
+            sEngineUnavailable = true;
+            sEngineReady = false;
+            diag(app, "ocr stage=init reason=InitException init_ms=" + sLastInitMs + " result=9");
+            return -1L;
+        }
+    }
+
+    private static void scheduleIdleRelease(final Context app) {
+        final long token = RELEASE_GEN.incrementAndGet();
+        try {
+            OCR_EXECUTOR.schedule(
+                    () -> {
+                        if (RELEASE_GEN.get() != token || ACTIVE_SEQ.get() != 0L) {
+                            return;
+                        }
+                        OCR ocr = sOcr;
+                        if (ocr == null) {
+                            return;
+                        }
+                        sOcr = null;
+                        sEngineReady = false;
+                        sLastInitMs = 0L;
+                        releaseQuietly(ocr);
+                        diag(app, "ocr stage=release reason=IdleTimeout");
+                    },
+                    IDLE_RELEASE_MS,
+                    TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+            // 调度失败不影响本次结果，下一次触发仍会重新初始化引擎。
+        }
+    }
+
+    private static void releaseQuietly(OCR ocr) {
+        if (ocr == null) {
+            return;
+        }
+        try {
+            ocr.release();
+        } catch (Throwable ignored) {
+            // 释放失败不崩溃；引擎引用已置空，下次重新初始化。
+        }
+    }
+
+    private static void runOcrOnBitmap(
+            final long seq,
+            final Context app,
+            final RstarAccessibilityService svc,
+            final String pkg,
+            final Bitmap bitmap,
+            final long taskStart,
+            final long captureMs) {
+        long ocrStart = SystemClock.elapsedRealtime();
+        long ocrMs = 0L;
+        int code = OcrResultCode.OCR_INTERNAL_ERROR;
+        String reason = "Ok";
+        int lineCount = 0;
+        int pointsBounds = 0;
+        try {
+            if (ACTIVE_SEQ.get() != seq) {
+                return;
+            }
+            if (ensureEngine(app) < 0L) {
+                finishRequest(seq, app, R.string.ocr_engine_unavailable,
+                        "ocr stage=ocr reason=EngineInitFailed init_ms=" + sLastInitMs
+                                + " result=9");
+                return;
+            }
+            int imageWidth = bitmap.getWidth();
+            int imageHeight = bitmap.getHeight();
+            OcrResult result;
+            long detectStart = SystemClock.elapsedRealtime();
+            try {
+                result = sOcr.detectBitmap(bitmap, DrawModel.None);
+            } catch (Throwable t) {
+                finishRequest(seq, app, R.string.ocr_internal_error,
+                        "ocr stage=ocr reason=DetectException init_ms=" + sLastInitMs
+                                + " result=9");
+                return;
+            }
+            ocrMs = SystemClock.elapsedRealtime() - detectStart;
+
+            String[] texts = new String[0];
+            int[] left = new int[0];
+            int[] top = new int[0];
+            int[] right = new int[0];
+            int[] bottom = new int[0];
+            int[] confPermille = new int[0];
+            if (result != null) {
+                List<OcrTextLineResult> lines = result.getTextLines();
+                if (lines != null && !lines.isEmpty()) {
+                    int n = lines.size();
+                    texts = new String[n];
+                    left = new int[n];
+                    top = new int[n];
+                    right = new int[n];
+                    bottom = new int[n];
+                    confPermille = new int[n];
+                    for (int i = 0; i < n; i++) {
+                        OcrTextLineResult line = lines.get(i);
+                        String text = "";
+                        int l = 0;
+                        int t = 0;
+                        int r = 0;
+                        int b = 0;
+                        int conf = 0;
+                        if (line != null) {
+                            String raw = line.getText();
+                            if (raw != null) {
+                                text = raw;
+                            }
+                            List<Point> points = line.getPoints();
+                            if (points != null && !points.isEmpty()) {
+                                int minX = Integer.MAX_VALUE;
+                                int minY = Integer.MAX_VALUE;
+                                int maxX = Integer.MIN_VALUE;
+                                int maxY = Integer.MIN_VALUE;
+                                int valid = 0;
+                                for (Point p : points) {
+                                    if (p == null) {
+                                        continue;
+                                    }
+                                    valid++;
+                                    if (p.x < minX) {
+                                        minX = p.x;
+                                    }
+                                    if (p.y < minY) {
+                                        minY = p.y;
+                                    }
+                                    if (p.x > maxX) {
+                                        maxX = p.x;
+                                    }
+                                    if (p.y > maxY) {
+                                        maxY = p.y;
+                                    }
+                                }
+                                if (valid > 0) {
+                                    l = minX;
+                                    t = minY;
+                                    r = maxX;
+                                    b = maxY;
+                                    pointsBounds += valid;
+                                }
+                            }
+                            float rawConf = line.getConfidence();
+                            conf = Math.max(0, Math.min(1000, Math.round(rawConf * 1000f)));
+                        }
+                        texts[i] = text;
+                        left[i] = l;
+                        top[i] = t;
+                        right[i] = r;
+                        bottom[i] = b;
+                        confPermille[i] = conf;
+                    }
+                }
+            }
+            lineCount = texts.length;
+            String versionName = versionNameOf(app, pkg);
+            long nowMs = System.currentTimeMillis();
+            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            try {
+                code = nativeOnOcr(
+                        svc,
+                        pkg,
+                        versionName,
+                        nowMs,
+                        hour,
+                        texts,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        confPermille,
+                        imageWidth,
+                        imageHeight);
+            } catch (Throwable t) {
+                code = OcrResultCode.OCR_INTERNAL_ERROR;
+                reason = "JniException";
+            }
+            if (code < OcrResultCode.OCR_NOT_RECOGNIZED
+                    || code > OcrResultCode.OCR_CURRENCY_MISMATCH) {
+                code = OcrResultCode.OCR_INTERNAL_ERROR;
+                reason = "InvalidCode";
+            }
+        } finally {
+            recycleQuietly(bitmap);
+        }
+        long totalMs = SystemClock.elapsedRealtime() - taskStart;
+        String line = "ocr stage=ocr pkg=" + pkg
+                + " lines=" + lineCount
+                + " result=" + code
+                + " reason=" + reason
+                + " init_ms=" + sLastInitMs
+                + " capture_ms=" + captureMs
+                + " ocr_ms=" + ocrMs
+                + " total_ms=" + totalMs
+                + " points_bounds=" + pointsBounds;
+        finishRequest(seq, app, OcrResultCode.messageRes(code), line);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String versionNameOf(Context app, String pkg) {
+        try {
+            PackageManager pm = app.getPackageManager();
+            if (pm == null) {
+                return "";
+            }
+            PackageInfo info = pm.getPackageInfo(pkg, 0);
+            if (info == null || info.versionName == null) {
+                return "";
+            }
+            return info.versionName;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void recycleQuietly(Bitmap bitmap) {
+        if (bitmap == null) {
+            return;
+        }
+        try {
+            if (!bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+        } catch (Throwable ignored) {
+            // 系统已回收或 bitmap 无效时忽略。
+        }
+    }
+
+    private static void onCaptureFailure(long seq, Context app, int errorCode, String reason) {
+        int resId;
+        String line;
+        switch (errorCode) {
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT:
+                resId = R.string.ocr_rate_limited;
+                line = "ocr_capture_rate_limited stage=capture reason=RateLimited";
+                break;
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW:
+                resId = R.string.ocr_capture_secure;
+                line = "ocr_capture_secure stage=capture reason=SecureWindow code=" + errorCode;
+                break;
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR:
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS:
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY:
+            case AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW:
+            default:
+                resId = R.string.ocr_capture_failed;
+                line = "ocr_capture_failed stage=capture reason=" + reason + " code=" + errorCode;
+                break;
+        }
+        finishRequest(seq, app, resId, line);
+    }
+
+    private static void diag(Context ctx, String msg) {
+        if (ctx == null || msg == null) {
+            return;
+        }
+        try {
+            AutoEventPipeline.diagResolution(ctx.getApplicationContext(), msg);
+        } catch (Throwable ignored) {
+            android.util.Log.i(TAG, msg);
+        }
+    }
+
+    private static void showToast(Context app, int resId) {
+        if (app == null || resId == 0) {
+            return;
+        }
+        MAIN.post(
+                () -> {
+                    try {
+                        Toast.makeText(app, resId, Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {
+                        // Toast 失败不影响记账链路。
+                    }
+                });
+    }
+
+    private static final class ForegroundResult {
+        final String pkg;
+        final int errorRes;
+        final String reason;
+
+        private ForegroundResult(String pkg, int errorRes, String reason) {
+            this.pkg = pkg;
+            this.errorRes = errorRes;
+            this.reason = reason;
+        }
+
+        static ForegroundResult ok(String pkg) {
+            return new ForegroundResult(pkg, 0, "Ok");
+        }
+
+        static ForegroundResult failure(int errorRes, String reason) {
+            return new ForegroundResult(null, errorRes, reason);
+        }
+    }
+
+    /**
+     * API 31+ 截屏调用单独放在嵌套类，避免低版本设备在加载 AutoOcr 时解析
+     * ScreenshotResult/HardwareBuffer 类型；只有前置门控确认 API 31+ 才加载。
+     */
+    @android.annotation.TargetApi(31)
+    private static final class ScreenshotApi31 {
+
+        private ScreenshotApi31() {}
+
+        static void capture(
+                final long seq,
+                final Context app,
+                final RstarAccessibilityService svc,
+                final String pkg,
+                final long taskStart) {
+            final AccessibilityService.TakeScreenshotCallback callback =
+                    new AccessibilityService.TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                            long captureStart = SystemClock.elapsedRealtime();
+                            HardwareBuffer buffer = null;
+                            Bitmap wrapped = null;
+                            Bitmap software = null;
+                            String failReason = null;
+                            try {
+                                if (result == null) {
+                                    failReason = "NullResult";
+                                } else {
+                                    buffer = result.getHardwareBuffer();
+                                    if (buffer == null) {
+                                        failReason = "NullBuffer";
+                                    } else {
+                                        ColorSpace colorSpace = result.getColorSpace();
+                                        wrapped = Bitmap.wrapHardwareBuffer(buffer, colorSpace);
+                                        if (wrapped == null) {
+                                            failReason = "NullBitmap";
+                                        } else {
+                                            software = wrapped.copy(
+                                                    Bitmap.Config.ARGB_8888, false);
+                                            if (software == null) {
+                                                failReason = "NullCopy";
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                failReason = "Exception";
+                            } finally {
+                                if (wrapped != null) {
+                                    recycleQuietly(wrapped);
+                                }
+                                if (buffer != null) {
+                                    try {
+                                        buffer.close();
+                                    } catch (Throwable ignored) {
+                                        // HardwareBuffer 已关闭/失效时忽略。
+                                    }
+                                }
+                            }
+                            final Bitmap ready = software;
+                            if (ready == null) {
+                                onCaptureFailure(
+                                        seq,
+                                        app,
+                                        -1,
+                                        failReason == null ? "NullBitmap" : failReason);
+                                return;
+                            }
+                            long captureMs = SystemClock.elapsedRealtime() - captureStart;
+                            if (ACTIVE_SEQ.get() != seq) {
+                                recycleQuietly(ready);
+                                return;
+                            }
+                            try {
+                                OCR_EXECUTOR.execute(
+                                        () -> runOcrOnBitmap(
+                                                seq,
+                                                app,
+                                                svc,
+                                                pkg,
+                                                ready,
+                                                taskStart,
+                                                captureMs));
+                            } catch (Throwable t) {
+                                recycleQuietly(ready);
+                                finishRequest(seq, app, R.string.ocr_internal_error,
+                                        "ocr stage=capture reason=ScheduleFailed result=9");
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            onCaptureFailure(seq, app, errorCode, "CaptureFailure");
+                        }
+                    };
+            try {
+                svc.takeScreenshot(
+                        Display.DEFAULT_DISPLAY, CAPTURE_EXECUTOR, callback);
+            } catch (Throwable t) {
+                finishRequest(seq, app, R.string.ocr_capture_failed,
+                        "ocr stage=capture reason=CaptureFailed");
+            }
+        }
+    }
+}

@@ -23,3 +23,10 @@
 -keep class com.cxincx.rstar.AutoEventPipeline {
     static void diagResolution(android.content.Context, java.lang.String);
 }
+
+# ADR-0079：截图 OCR 的 AAR（native OCRRNative / bean 反射）、JNI 入口与磁贴组件。
+# release 当前没有开启 isMinifyEnabled（R8），本段只是未来开启时的保留配置；
+# 开启前仍须按 pitfalls 真机验证 JNI 按名回调与识别链路。
+-keep class com.equationl.ncnnandroidppocr.** { *; }
+-keep class com.cxincx.rstar.AutoOcr { native <methods>; }
+-keep class com.cxincx.rstar.AutoOcrTileService { <init>(); }

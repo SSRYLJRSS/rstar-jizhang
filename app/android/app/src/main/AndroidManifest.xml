@@ -143,6 +143,18 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+        <!-- ADR-0079：快捷设置磁贴入口（P3 唯一 OCR 入口；仅作入口不保活）。
+             必须写完全限定名（AGP namespace 是 com.cxincx.rstar_flutter）。 -->
+        <service
+            android:name="com.cxincx.rstar.AutoOcrTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_rstar"
+            android:label="@string/ocr_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
@@ -165,5 +177,8 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE"/>
         </intent>
+        <!-- ADR-0079：截图 OCR 取前台应用版本号需要查询包可见性（仅查询，无新权限）。 -->
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
     </queries>
 </manifest>

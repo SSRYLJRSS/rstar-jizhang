@@ -1222,7 +1222,7 @@ class AutoPanel private constructor(
         val photosJsonSnap = buildStageManifest()
         try {
             io.execute {
-                val ok = try {
+                val code = try {
                     service.nativeConfirmDraft(
                         draftId,
                         kindNow,
@@ -1234,15 +1234,24 @@ class AutoPanel private constructor(
                         photosJsonSnap,
                     )
                 } catch (_: Throwable) {
-                    false
+                    ConfirmDraftCode.FAILED
                 }
                 uiHandler.post {
                     if (dismissed) return@post
-                    if (ok) {
+                    if (code == ConfirmDraftCode.OK) {
                         dismiss()
                     } else {
                         setSaving(false)
-                        toast(labels.optString("saveFailed"))
+                        val text = when (code) {
+                            ConfirmDraftCode.BOOK_CURRENCY_MISMATCH ->
+                                service.getString(R.string.ocr_confirm_book_currency_mismatch)
+                            ConfirmDraftCode.CURRENCY_UNAVAILABLE ->
+                                service.getString(R.string.ocr_confirm_currency_unavailable)
+                            else -> labels.optString("saveFailed").ifEmpty {
+                                service.getString(R.string.ocr_confirm_failed)
+                            }
+                        }
+                        toast(text)
                     }
                 }
             }

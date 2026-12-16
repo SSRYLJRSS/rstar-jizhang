@@ -138,7 +138,7 @@ public class RstarAccessibilityService extends AccessibilityService {
     native String nativePanelData(long draftId);
 
     /** 悬浮窗「保存」：确认草稿入库（Rust 负责映射/余额/通知；photosJson 为 staging 清单，空串=无照片）。 */
-    native boolean nativeConfirmDraft(long draftId, int kind, long amountCents,
+    native int nativeConfirmDraft(long draftId, int kind, long amountCents,
             long categoryId, long accountId, long targetAccountId, String remark, String photosJson);
 
     /** 悬浮窗「取消」：删除草稿。 */

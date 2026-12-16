@@ -2,6 +2,13 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // ADR-0079：OCR 封装库仅从 JitPack 解析，并用 group 过滤限制可见范围。
+        maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroup("com.github.equationl.paddleocr4android")
+            }
+        }
     }
 }
 
