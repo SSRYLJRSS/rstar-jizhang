@@ -724,6 +724,125 @@ fn current_generation(photo_root: &Path) -> Option<String> {
     Some(generation.to_string())
 }
 
+/// 严格照片代名：`gen-` 前缀、非空余部、仅 ASCII 字母数字/`-`/`_`、总长 ≤128。
+///
+/// 备份导出 `current_photos` 与面板确认写入共用这一口径；Dart 侧历史宽容正则
+/// 允许的 `book_*`/含 `.` 代名不在此列，遇到时保留旧 `CURRENT` 不迁移。
+pub fn is_strict_generation_name(generation: &str) -> bool {
+    generation.len() > 4
+        && generation.len() <= 128
+        && generation.starts_with("gen-")
+        && generation
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 集中确保当前照片代目录：返回 `<photo_root>/<CURRENT>/photos` 绝对路径。
+///
+/// - `CURRENT` 存在且严格合法：复用它并确保 `photos` 目录存在；
+/// - `CURRENT` 存在但非法：返回 `StorageError::Invalid` 且不覆盖旧 `CURRENT`/不动旧代；
+/// - `CURRENT` 缺失：以 `gen-<now_ms>` 为候选用 `create_dir` 独占建代目录，再用
+///   `create_new` 独占创建 `CURRENT` 并写入代名（Android SELinux 禁止应用对
+///   app_data_file 建硬链接，因此不用 hard_link；创建窗口内空内容对并发读者重试等待）。
+///   并发输家只清理自己创建且未发布的空目录，随后回读赢家的 `CURRENT`。
+///
+/// 面板确认写最终照片与备份导出共用这一入口，避免 Kotlin/Dart 各自维护代名规则。
+pub fn ensure_current_photos_dir(photo_root: &Path, now_ms: i64) -> Result<PathBuf, StorageError> {
+    std::fs::create_dir_all(photo_root)?;
+    if photo_root.join(CURRENT_FILE).exists() {
+        let generation = settle_current_generation(photo_root)?
+            .ok_or_else(|| StorageError::Invalid("照片代名非法".into()))?;
+        let photos = photo_root.join(&generation).join("photos");
+        std::fs::create_dir_all(&photos)?;
+        return Ok(photos);
+    }
+    let mut suffix = 0u32;
+    let (owned, generation) = loop {
+        let candidate = if suffix == 0 {
+            format!("gen-{now_ms}")
+        } else {
+            format!("gen-{now_ms}-{suffix}")
+        };
+        match std::fs::create_dir(photo_root.join(&candidate)) {
+            Ok(()) => break (photo_root.join(&candidate), candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix = suffix.saturating_add(1);
+                if suffix > 10_000 {
+                    return Err(StorageError::Invalid("无法创建照片代目录".into()));
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    // 只有独占 create_dir 成功后才走到这里；photos 目录若已存在仍在自己的代目录内。
+    if let Err(error) = std::fs::create_dir(owned.join("photos")) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_dir(owned.join("photos"));
+            let _ = std::fs::remove_dir(&owned);
+            return Err(error.into());
+        }
+    }
+    let cleanup_owned = || {
+        let _ = std::fs::remove_dir(owned.join("photos"));
+        let _ = std::fs::remove_dir(&owned);
+    };
+    let current_path = photo_root.join(CURRENT_FILE);
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&current_path)
+    {
+        Ok(mut file) => {
+            let write_result = file
+                .write_all(generation.as_bytes())
+                .and_then(|_| file.sync_all());
+            drop(file);
+            if let Err(error) = write_result {
+                let _ = std::fs::remove_file(&current_path);
+                cleanup_owned();
+                return Err(error.into());
+            }
+            Ok(owned.join("photos"))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            // 只清理自己创建的代目录（此时应只有空 photos 与代目录本身）；不递归删除。
+            cleanup_owned();
+            let winner = settle_current_generation(photo_root)?
+                .ok_or_else(|| StorageError::Invalid("照片代名非法".into()))?;
+            let photos = photo_root.join(&winner).join("photos");
+            std::fs::create_dir_all(&photos)?;
+            Ok(photos)
+        }
+        Err(error) => {
+            cleanup_owned();
+            Err(error.into())
+        }
+    }
+}
+
+/// 读取严格合法代名；`CURRENT` 存在但为空时短暂重试，等待并发发布者写完代名。
+fn settle_current_generation(photo_root: &Path) -> Result<Option<String>, StorageError> {
+    for attempt in 0..20 {
+        match std::fs::read_to_string(photo_root.join(CURRENT_FILE)) {
+            Ok(text) => {
+                let generation = text.trim();
+                if is_strict_generation_name(generation) {
+                    return Ok(Some(generation.to_string()));
+                }
+                if !generation.is_empty() {
+                    return Ok(None);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+        if attempt < 19 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    Ok(None)
+}
+
 /// 流式计算文件 SHA-256（小写十六进制）。
 pub(crate) fn hash_file(path: &Path) -> Result<String, StorageError> {
     let mut file = File::open(path)?;
@@ -1730,6 +1849,104 @@ mod tests {
             std::fs::read(gen_b_photos.join("book_6").join("a.jpg")).unwrap(),
             b"from-b".as_slice()
         );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn ensure_current_creates_strict_gen_and_is_idempotent() {
+        let root = temp_root("ensure-create");
+        std::fs::create_dir_all(&root).unwrap();
+        let photos = ensure_current_photos_dir(&root, 12345).unwrap();
+        assert_eq!(photos, root.join("gen-12345").join("photos"));
+        assert!(photos.is_dir());
+        let current = std::fs::read_to_string(root.join(CURRENT_FILE)).unwrap();
+        assert_eq!(current, "gen-12345");
+        assert!(is_strict_generation_name(&current));
+        // 再次调用复用同一代，不新建 -1。
+        let again = ensure_current_photos_dir(&root, 12345).unwrap();
+        assert_eq!(again, photos);
+        assert!(!root.join("gen-12345-1").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn ensure_current_reuses_existing_valid_generation() {
+        let root = temp_root("ensure-reuse");
+        let photos = root.join("gen-abc").join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(root.join(CURRENT_FILE), "gen-abc\n").unwrap();
+        let got = ensure_current_photos_dir(&root, 999).unwrap();
+        assert_eq!(got, photos);
+        assert!(!root.join("gen-999").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn ensure_current_rejects_invalid_generation_without_overwriting() {
+        let root = temp_root("ensure-invalid");
+        std::fs::create_dir_all(root.join("book_1").join("photos")).unwrap();
+        std::fs::write(root.join("book_1").join("photos").join("keep.jpg"), b"old").unwrap();
+        let too_long = format!("gen-{}", "a".repeat(130));
+        for bad in [
+            "book_1",
+            "gen-1.2",
+            "",
+            "..",
+            "gen-",
+            "gen-a/b",
+            "GEN-1",
+            too_long.as_str(),
+        ] {
+            std::fs::write(root.join(CURRENT_FILE), bad).unwrap();
+            let err = ensure_current_photos_dir(&root, 777).unwrap_err();
+            assert!(
+                matches!(err, StorageError::Invalid(ref m) if m.contains("照片代名非法")),
+                "bad={bad} err={err:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.join(CURRENT_FILE)).unwrap(),
+                bad
+            );
+            assert!(!root.join("gen-777").exists());
+        }
+        assert!(root.join("book_1").join("photos").join("keep.jpg").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn ensure_current_concurrent_same_ms_keeps_winner_intact() {
+        use std::sync::{Arc, Barrier};
+        let root = temp_root("ensure-concurrent");
+        std::fs::create_dir_all(&root).unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for i in 0..2 {
+            let root = root.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let photos = ensure_current_photos_dir(&root, 5000).unwrap();
+                std::fs::write(photos.join(format!("t{i}.jpg")), b"data").unwrap();
+                photos
+            }));
+        }
+        let mut results = Vec::new();
+        for handle in handles {
+            results.push(handle.join().unwrap());
+        }
+        assert_eq!(results[0], results[1], "两线程应落到同一 CURRENT 代");
+        assert!(results[0].join("t0.jpg").exists());
+        assert!(results[0].join("t1.jpg").exists());
+        let current = std::fs::read_to_string(root.join(CURRENT_FILE)).unwrap();
+        assert!(is_strict_generation_name(&current));
+        let gens: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("gen-"))
+            .collect();
+        assert_eq!(gens.len(), 1, "只能留下被 CURRENT 引用的代目录: {gens:?}");
+        assert_eq!(gens[0], current);
         std::fs::remove_dir_all(&root).ok();
     }
 }

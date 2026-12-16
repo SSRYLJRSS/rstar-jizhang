@@ -304,6 +304,30 @@ pub struct Strings {
     pub quick_panel_title: &'static str,
     /// 快速记账悬浮窗分类区提示：分类可选
     pub quick_panel_choose_category: &'static str,
+    /// 悬浮窗照片区标签
+    pub auto_panel_photos: &'static str,
+    /// 悬浮窗添加照片按钮
+    pub auto_panel_photo_add: &'static str,
+    /// 面板照片来源：拍照
+    pub auto_panel_photo_camera: &'static str,
+    /// 面板照片来源：从相册选择
+    pub auto_panel_photo_gallery: &'static str,
+    /// 悬浮窗删除照片按钮
+    pub auto_panel_photo_delete: &'static str,
+    /// 悬浮窗照片数达上限提示
+    pub auto_panel_photo_limit: &'static str,
+    /// 无法打开相机或相册
+    pub auto_panel_photo_unavailable: &'static str,
+    /// 照片为空或无法读取
+    pub auto_panel_photo_empty: &'static str,
+    /// 照片过大
+    pub auto_panel_photo_too_large: &'static str,
+    /// 照片处理失败，请重试
+    pub auto_panel_photo_failed: &'static str,
+    /// 正在处理照片…
+    pub auto_panel_photo_busy: &'static str,
+    /// 存草稿丢弃面板备注/照片确认
+    pub auto_draft_drop_confirm: &'static str,
     // ---- 回收站（WP-10a）----
     /// 回收站（页面标题 / 首页入口）
     pub recycle: &'static str,
@@ -498,6 +522,18 @@ pub const ZH: Strings = Strings {
     auto_save_failed: "保存失败",
     quick_panel_title: "快速记账",
     quick_panel_choose_category: "选择分类（可选）",
+    auto_panel_photos: "照片",
+    auto_panel_photo_add: "添加照片",
+    auto_panel_photo_camera: "拍照",
+    auto_panel_photo_gallery: "从相册选择",
+    auto_panel_photo_delete: "删除照片",
+    auto_panel_photo_limit: "最多 9 张",
+    auto_panel_photo_unavailable: "无法打开相机或相册",
+    auto_panel_photo_empty: "照片为空或无法读取",
+    auto_panel_photo_too_large: "照片过大",
+    auto_panel_photo_failed: "照片处理失败，请重试",
+    auto_panel_photo_busy: "正在处理照片…",
+    auto_draft_drop_confirm: "备注与照片不会随草稿保存，仍要存入草稿吗？",
     // 回收站（WP-10a）
     recycle: "回收站",
     restore: "恢复",
@@ -655,6 +691,18 @@ pub const EN: Strings = Strings {
     auto_save_failed: "Save failed",
     quick_panel_title: "Quick entry",
     quick_panel_choose_category: "Pick a category (optional)",
+    auto_panel_photos: "Photos",
+    auto_panel_photo_add: "Add photo",
+    auto_panel_photo_camera: "Camera",
+    auto_panel_photo_gallery: "Choose from gallery",
+    auto_panel_photo_delete: "Delete photo",
+    auto_panel_photo_limit: "Up to 9 photos",
+    auto_panel_photo_unavailable: "Can't open camera or gallery",
+    auto_panel_photo_empty: "Photo is empty or unreadable",
+    auto_panel_photo_too_large: "Photo is too large",
+    auto_panel_photo_failed: "Couldn't process photo; try again",
+    auto_panel_photo_busy: "Processing photos…",
+    auto_draft_drop_confirm: "Notes and photos won't be saved with the draft. Save draft anyway?",
     // Recycle bin (WP-10a)
     recycle: "Recycle bin",
     restore: "Restore",

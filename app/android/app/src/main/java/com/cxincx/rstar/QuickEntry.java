@@ -10,6 +10,8 @@ import com.cxincx.rstar_flutter.R;
  *
  * <p>无草稿：点击通知右侧小加号直接弹快速面板，保存时经本类 JNI 以
  * {@code from_src=MANUAL} 记到当前活动账本；不发「已记账」通知、不写幂等键。
+ * 面板备注/照片（ADR-0078）随确认参数传入：{@code photosJson} 是 staging 清单
+ * （无照片传空串），最终落盘与 {@code img_json} 由 Rust 在确认事务内完成。
  *
  * <p>本类不是 Android 组件（拿不到 Service/Context），所以库路径由调用方传入；
  * 面板入口由 {@link RstarAccessibilityService} 静态方法提供，服务未连接时不弹、
@@ -44,7 +46,10 @@ final class QuickEntry {
     private QuickEntry() {}
 
     /**
-     * 手工入库（Rust 侧校验：仍在当前账本、RMB、引用归属、分类与类型一致）。
+     * 手工入库（Rust 侧校验：仍在当前账本、RMB、引用归属、分类与类型一致、照片清单合法）。
+     *
+     * <p>{@code photosJson} 为 staging 清单（无照片传空串）；照片/IO 错误复用
+     * {@link #ERR_PARAM}/{@link #ERR_STORAGE} 结果码，不新增跨语言数值。
      *
      * @return {@link #OK} 或结果码；详情用 {@link #reason(Context, int)} 转用户文案。
      */
@@ -56,7 +61,8 @@ final class QuickEntry {
             long categoryId,
             long accountId,
             long targetAccountId,
-            String remark);
+            String remark,
+            String photosJson);
 
     /**
      * 面板内新建一级分类（ADR-0073）。

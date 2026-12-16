@@ -2,39 +2,57 @@ package com.cxincx.rstar
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
+import com.cxincx.rstar_flutter.R
 import org.json.JSONObject
+import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
- * 自动记账确认悬浮窗（WP-23a2 / ADR-0020；视觉与分类交互见 UI-12）。
+ * 自动记账确认悬浮窗（WP-23a2 / ADR-0020；视觉与分类交互见 UI-12；备注/照片见 ADR-0078）。
  *
  * 由无障碍服务以 `TYPE_ACCESSIBILITY_OVERLAY` 盖在支付页上；数据与入库全部在 Rust：
  * - 数据：`nativePanelData(draftId)` → panel_json；
- * - 保存：`nativeConfirmDraft(...)`（改金额/分类/账户/备注后入库）；
- * - 取消：`nativeDiscardDraft(draftId)`；存草稿 = 直接关闭（草稿本来就在库里）。
+ * - 保存：`nativeConfirmDraft(...)`（金额/分类/账户/备注 + photosJson staging 清单）；
+ * - 取消：`nativeDiscardDraft(draftId)`；存草稿 = 关闭（草稿本来就在库里；面板新填
+ *   备注/照片不随草稿保存，有改动时先确认告知）。
  *
- * 通知常驻栏「+」复用同一面板（ADR-0066）：`"quick": true` 时无草稿、无备注字段，
- * 保存走 `QuickEntry.nativeQuickConfirm(...)`，关闭（遮罩/返回/✕/取消）只关窗。
+ * 通知常驻栏「+」复用同一面板（ADR-0066）：`"quick": true` 时无草稿，但同样提供
+ * 备注与照片，保存走 `QuickEntry.nativeQuickConfirm(...)`，关闭只关窗。
+ *
+ * 照片只在选图时压缩到 `<filesDir>/panel-photo-stage/<photoToken>/`；最终文件与
+ * `details.img_json` 由 Rust 在确认 JNI 内同事务创建。Kotlin 只清理 staging/cache
+ * 临时文件、绝不删除最终照片；关闭收尾按「保存任务 → mediaIo 终止 → 删 session」
+ * 排队，避免保存提交后删图。
  *
  * 这里只做原生 View 渲染与输入收集，不查库、不算余额、不实现判重/幂等。
- * 全部交互（含完整分类选择器）都在同一个悬浮窗实例内，避免多窗口残留。
+ * 全部交互（含完整分类选择器、照片来源/存草稿确认层）都在同一个悬浮窗实例内。
  */
 class AutoPanel private constructor(
     private val service: RstarAccessibilityService,
@@ -51,6 +69,7 @@ class AutoPanel private constructor(
     private lateinit var remarkInput: EditText
     private lateinit var scroll: ScrollView
     private lateinit var body: LinearLayout
+    private lateinit var windowParams: WindowManager.LayoutParams
 
     private lateinit var categorySection: LinearLayout
     private lateinit var categoryHeader: TextView
@@ -64,6 +83,15 @@ class AutoPanel private constructor(
     private lateinit var sourceGrid: GridLayout
     private lateinit var targetGrid: GridLayout
 
+    private lateinit var photoCountLabel: TextView
+    private lateinit var photoAddButton: FrameLayout
+    private lateinit var photoStrip: HorizontalScrollView
+    private lateinit var photoStripRow: LinearLayout
+    private val deleteButtons = mutableListOf<View>()
+    private lateinit var cancelAction: TextView
+    private lateinit var saveAction: TextView
+    private var draftAction: TextView? = null
+
     private val tabViews = mutableListOf<TextView>()
     private val actionButtons = mutableListOf<TextView>()
 
@@ -75,6 +103,26 @@ class AutoPanel private constructor(
     private var targetId: Long = data.optLong("targetAccountId", 0)
     private var saving = false
 
+    /** 当前面板 session 的 staging token（32 hex）；每次面板打开唯一。 */
+    private val photoToken = PanelPhotoStore.newToken()
+    private val photos = mutableListOf<PanelPhoto>()
+    private var photoSeq = 0
+    private var photoBusy = false
+    private var savedScrollY = 0
+    private var overlayAttached = false
+    private var photoSourceSheet: PanelPhotoSourceSheet? = null
+    private var confirmDialog: PanelConfirmDialog? = null
+
+    private data class PendingPhoto(val requestToken: String, val source: String)
+
+    private var pendingPhotoRequest: PendingPhoto? = null
+
+    /** 键盘高度（px）：悬浮窗不被系统 resize，自行抬升面板并收缩滚动区。 */
+    private var imeInsetPx = 0
+
+    /** 滚动区外固定高度的稳定上界，避免面板被窗口约束时读到被挤压的 0 高动作栏。 */
+    private var chromeHeightCache = 0
+
     /**
      * 中部内容高度是否已在本次显示内定下：定高后切档、分类/账户增减只滚动或留白，
      * 不再改 scroll 高度；否则面板会随内容伸缩，且矮下去后回不到原高度。
@@ -84,9 +132,16 @@ class AutoPanel private constructor(
 
     /**
      * 保存/取消要走 JNI 读 SQLite，不能占主线程（通知监听持锁时最长 5 秒 busy_timeout）。
-     * 面板自己的单线程就够：同一时刻只有一个保存动作。
+     * 面板自己的单线程就够：同一时刻只有一个保存动作；dismiss 收尾也排在此队列，
+     * 排在保存任务之后、等 mediaIo 终止再删 staging。
      */
-    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val io = Executors.newSingleThreadExecutor()
+
+    /** 照片压缩与缩略图解码专用后台线程；不等待 io，避免与收尾互相等待。 */
+    private val mediaIo = Executors.newSingleThreadExecutor()
+
+    /** 所有异步结果回主线程；入口检查 dismissed/token，不依赖已 detach 的 root.post。 */
+    private val uiHandler = Handler(Looper.getMainLooper())
 
     /** dismiss 后不再回写 UI；保存线程就绪时可能面板已被关闭/替换。 */
     @Volatile
@@ -128,20 +183,87 @@ class AutoPanel private constructor(
             android.graphics.PixelFormat.TRANSLUCENT,
         )
         params.gravity = Gravity.BOTTOM
+        // 悬浮窗不是 Activity，默认不会给 IME 让位；显式 resize 让导入备注时底部
+        // 取消/保存仍在键盘之上，滚动区按新高度重算（onSizeChanged 解锁一次）。
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        windowParams = params
+        try {
+            io.execute {
+                PanelPhotoStore.purgeStaleSessions(service.filesDir, service.cacheDir)
+            }
+        } catch (_: RejectedExecutionException) {
+            // 极小窗口：面板被立即关闭，跳过过期清理
+        }
         wm.addView(root, params)
+        overlayAttached = true
         return this
     }
 
-    /** 关闭面板：先撤完整选择层与输入法，再移除窗口（服务销毁/保存/取消/关闭共用）。 */
+    /**
+     * 关闭面板并收尾（服务销毁/保存成功/取消/关闭共用）。
+     *
+     * 固定顺序：标记 dismissed → unregister 待取图回调 → 关浮层/输入法/撤窗 →
+     * `mediaIo.shutdown()`（让压缩任务在结束点自清产物）→ 把唯一收尾任务排到 `io`
+     * 队列尾部（先等 mediaIo 终止，再删本 session staging）→ `io.shutdown()`。
+     * 保存 JNI 任务在 `io` 上先于收尾执行，Rust 已决定最终文件去留，Kotlin 永不删最终目录。
+     */
     fun dismiss() {
+        if (dismissed) return
         dismissed = true
-        io.shutdown()
+        pendingPhotoRequest?.let { PanelPhotoResultBus.unregister(it.requestToken) }
+        pendingPhotoRequest = null
+        photoSourceSheet?.close()
+        photoSourceSheet = null
+        confirmDialog?.close()
+        confirmDialog = null
         closePicker()
         hideIme()
+        try {
+            if (overlayAttached || root.isAttachedToWindow) {
+                wm.removeView(root)
+            }
+        } catch (_: Exception) {
+            // 已移除
+        }
+        overlayAttached = false
+        mediaIo.shutdown()
+        val cleanup = Runnable {
+            try {
+                mediaIo.awaitTermination(10, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            PanelPhotoStore.deleteSessionDir(service.filesDir, photoToken)
+        }
+        try {
+            io.execute(cleanup)
+            io.shutdown()
+        } catch (_: RejectedExecutionException) {
+            // io 已因异常关闭：用一次性 daemon 线程做同样的收尾
+            Thread(cleanup, "rstar-panel-cleanup").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
+    private fun detachOverlay() {
+        if (!overlayAttached) return
         try {
             if (root.isAttachedToWindow) wm.removeView(root)
         } catch (_: Exception) {
             // 已移除
+        }
+        overlayAttached = false
+    }
+
+    private fun reattachOverlay() {
+        if (dismissed || overlayAttached) return
+        try {
+            wm.addView(root, windowParams)
+            overlayAttached = true
+        } catch (_: Exception) {
+            // 加窗失败：保持面板关闭，由用户重新唤起
         }
     }
 
@@ -151,7 +273,13 @@ class AutoPanel private constructor(
         root = RootLayout(service).apply {
             setBackgroundColor(theme.scrim)
             isClickable = true // 拦截面板外的点击，避免穿透到支付页
-            setOnClickListener { dismiss() }
+            // 保存中忽略遮罩点击，避免重复提交/关闭竞态
+            setOnClickListener { if (!saving) dismiss() }
+            setOnApplyWindowInsetsListener { _, insets ->
+                updateImeInset()
+                insets
+            }
+            viewTreeObserver.addOnGlobalLayoutListener { updateImeInset() }
         }
         panel = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -346,33 +474,119 @@ class AutoPanel private constructor(
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
         )
 
-        // 备注：快速面板不显示备注字段（入库固定空备注），但仍构造输入框，
-        // 保证保存路径不必区分是否初始化。
+        // 备注：快速与草稿两端都显示（ADR-0078 恢复快速面板备注）；三档类型都保留。
         remarkInput = EditText(service).apply {
             setText(data.optString("remark"))
+            hint = labels.optString("remarkHint")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP or Gravity.START
+            setSingleLine(false)
+            minLines = 1
+            maxLines = 3
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(theme.textPrimary)
             setHintTextColor(theme.textTertiary)
             background = theme.rounded(theme.fill, 12)
             setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9))
-            maxLines = 3
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    // 备注在滚动区靠下：键盘弹出后滚动区会变矮，主动滚到输入框可见。
+                    post {
+                        if (!dismissed) {
+                            scroll.smoothScrollTo(0, (remarkInput.top - theme.dp(6)).coerceAtLeast(0))
+                        }
+                    }
+                }
+            }
         }
-        if (!quick) {
-            body.addView(
-                sectionLabel(labels.optString("remark")),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
-            )
-            body.addView(
-                remarkInput,
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
-            )
-        }
+        body.addView(
+            sectionLabel(labels.optString("remark")),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+        body.addView(
+            remarkInput,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
+        )
+
+        buildPhotoSection()
 
         // 中间内容独立滚动，高度不超过 55% 屏幕；面板每次显示后首次布局按内容定高一次。
         panel.addView(
             scroll,
             LinearLayout.LayoutParams(-1, maxScrollHeight()).apply { topMargin = theme.dp(2) },
         )
+    }
+
+    /** 照片行（标签 + 计数 + 48dp 添加按钮）与横向缩略图条。 */
+    private fun buildPhotoSection() {
+        val photoRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = theme.dp(48)
+        }
+        val photoLabel = tv(labels.optString("photos"), 13f, theme.textSecondary).apply {
+            singleLineEllipsize()
+        }
+        photoRow.addView(photoLabel, LinearLayout.LayoutParams(-2, -2))
+        photoCountLabel = tv("0/${PanelPhotoStore.MAX_PANEL_PHOTOS}", 12f, theme.textTertiary).apply {
+            singleLineEllipsize()
+        }
+        photoRow.addView(
+            photoCountLabel,
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(4) },
+        )
+        photoRow.addView(
+            Space(service),
+            LinearLayout.LayoutParams(0, 1, 1f),
+        )
+        photoAddButton = FrameLayout(service).apply {
+            background = theme.rounded(theme.fill, 12)
+            isClickable = true
+            isFocusable = true
+            contentDescription = labels.optString("photoAdd")
+            setOnClickListener { showPhotoSource() }
+        }
+        val addIcon = ImageView(service).apply {
+            setImageResource(R.drawable.ic_panel_camera)
+            setColorFilter(theme.textSecondary)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        photoAddButton.addView(
+            addIcon,
+            FrameLayout.LayoutParams(theme.dp(20), theme.dp(20)).apply { gravity = Gravity.CENTER },
+        )
+        photoRow.addView(
+            photoAddButton,
+            LinearLayout.LayoutParams(theme.dp(48), theme.dp(48)),
+        )
+        body.addView(
+            photoRow,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+
+        photoStrip = HorizontalScrollView(service).apply {
+            visibility = View.GONE
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(theme.dp(24))
+            setPadding(0, theme.dp(6), 0, theme.dp(6))
+            layoutParams = LinearLayout.LayoutParams(-1, theme.dp(84)).apply {
+                topMargin = theme.dp(4)
+            }
+        }
+        photoStripRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        photoStrip.addView(
+            photoStripRow,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        body.addView(photoStrip)
     }
 
     private fun buildActions() {
@@ -390,16 +604,32 @@ class AutoPanel private constructor(
                 if (quick) dismiss() else discard()
             }
         }
+        cancelAction = cancel
         val draft = actionButton(labels.optString("draft"), primary = false) {
-            // 存草稿：草稿本来就在库里，提示后直接关闭；唯一不删草稿的“关闭”语义。
-            if (!saving) {
+            // 存草稿：草稿本来就在库里，提示后关闭；面板新填备注/照片不随草稿保存，
+            // 有改动时先用确认层告知再关闭（不写库、不改草稿）。
+            if (saving) return@actionButton
+            if (photoBusy || pendingPhotoRequest != null) {
+                toast(labels.optString("photoBusy"))
+                return@actionButton
+            }
+            val remarkNow = remarkInput.text.toString()
+            if (photos.isEmpty() && remarkNow == data.optString("remark")) {
                 toast(labels.optString("draftSaved"))
                 dismiss()
+            } else {
+                showDropConfirm()
             }
         }
         val save = actionButton(labels.optString("save"), primary = true) { save() }
+        saveAction = save
         // 快速面板没有草稿，隐藏「存草稿」，只留取消/保存两键。
-        val buttons = if (quick) listOf(cancel, save) else listOf(cancel, draft, save)
+        val buttons = if (quick) {
+            listOf(cancel, save)
+        } else {
+            draftAction = draft
+            listOf(cancel, draft, save)
+        }
         for (b in buttons) {
             actions.addView(
                 b,
@@ -411,6 +641,7 @@ class AutoPanel private constructor(
             actionButtons.add(b)
         }
         panel.addView(actions)
+        refreshControls()
     }
 
     // ---- 状态 ----
@@ -662,13 +893,292 @@ class AutoPanel private constructor(
         }
     }
 
+    // ---- 面板备注 / 照片（ADR-0078） ----
+
+    private fun canAddPhoto(): Boolean =
+        !saving && !photoBusy && pendingPhotoRequest == null &&
+            photos.size < PanelPhotoStore.MAX_PANEL_PHOTOS && !dismissed
+
+    /** 点添加照片：先收键盘再显示同悬浮窗来源层（拍照/从相册选择）。 */
+    private fun showPhotoSource() {
+        if (!canAddPhoto()) return
+        photoSourceSheet?.close()
+        hideIme()
+        val sheet = PanelPhotoSourceSheet(
+            service,
+            theme,
+            labels,
+            onClose = { photoSourceSheet = null },
+            onPick = { source -> launchPhoto(source) },
+        )
+        photoSourceSheet = sheet
+        sheet.show(root)
+    }
+
+    private fun showDropConfirm() {
+        confirmDialog?.close()
+        val dialog = PanelConfirmDialog(
+            service,
+            theme,
+            labels,
+            onCancel = { confirmDialog = null },
+            onConfirm = {
+                confirmDialog = null
+                toast(labels.optString("draftSaved"))
+                dismiss()
+            },
+        )
+        confirmDialog = dialog
+        dialog.show(root)
+    }
+
+    private fun buildStageManifest(): String {
+        if (photos.isEmpty()) return ""
+        val items = photos.joinToString(",") { "\"$photoToken/${it.seq}.jpg\"" }
+        return "{\"s\":[$items]}"
+    }
+
+    /** 发起系统取图：记录滚动位置、注册结果回调、暂时撤掉悬浮窗让外部 Activity 正常显示。 */
+    private fun launchPhoto(source: String) {
+        if (!canAddPhoto()) return
+        val token = PanelPhotoStore.newToken()
+        savedScrollY = scroll.scrollY
+        pendingPhotoRequest = PendingPhoto(token, source)
+        val registered = PanelPhotoResultBus.register(token) { result ->
+            handlePhotoResult(token, result)
+        }
+        if (!registered) {
+            pendingPhotoRequest = null
+            toast(labels.optString("photoUnavailable"))
+            return
+        }
+        detachOverlay()
+        try {
+            service.startActivity(
+                PanelPhotoActivity.request(service, token, source)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Throwable) {
+            PanelPhotoResultBus.unregister(token)
+            pendingPhotoRequest = null
+            reattachOverlay()
+            scroll.post { if (!dismissed) scroll.scrollTo(0, savedScrollY) }
+            toast(labels.optString("photoUnavailable"))
+        }
+    }
+
+    private fun handlePhotoResult(token: String, result: PanelPhotoResult) {
+        if (dismissed || pendingPhotoRequest?.requestToken != token) {
+            if (result is PanelPhotoResult.Picked) {
+                try {
+                    File(result.sourceTempPath).delete()
+                } catch (_: Throwable) {
+                    // 忽略
+                }
+            }
+            return
+        }
+        pendingPhotoRequest = null
+        reattachOverlay()
+        when (result) {
+            is PanelPhotoResult.Canceled -> {
+                scroll.post { if (!dismissed) scroll.scrollTo(0, savedScrollY) }
+            }
+            is PanelPhotoResult.Error -> {
+                scroll.post { if (!dismissed) scroll.scrollTo(0, savedScrollY) }
+                toast(photoErrorText(result.code))
+            }
+            is PanelPhotoResult.Picked -> {
+                compressPicked(result.sourceTempPath)
+            }
+        }
+    }
+
+    private fun compressPicked(sourcePath: String) {
+        val sourceFile = File(sourcePath)
+        photoBusy = true
+        refreshControls()
+        val seq = photoSeq++
+        try {
+            mediaIo.execute {
+                var stageFile: File? = null
+                val outcome = try {
+                    PanelPhotoStore.compressToStage(service.filesDir, photoToken, seq, sourceFile)
+                        .also { stageFile = it.getOrNull() }
+                } catch (_: Throwable) {
+                    Result.failure(PanelPhotoException(PanelPhotoError.FAILED))
+                } finally {
+                    try {
+                        if (sourceFile.exists()) sourceFile.delete()
+                    } catch (_: Throwable) {
+                        // 忽略
+                    }
+                }
+                uiHandler.post {
+                    if (dismissed) {
+                        stageFile?.let { PanelPhotoStore.deleteStageFile(it) }
+                        return@post
+                    }
+                    photoBusy = false
+                    if (outcome.isSuccess) {
+                        val file = outcome.getOrNull()
+                        if (file != null) {
+                            photos.add(PanelPhoto(seq, file))
+                        }
+                        refreshPhotos()
+                        refreshControls()
+                        scroll.post { if (!dismissed) scroll.fullScroll(View.FOCUS_DOWN) }
+                    } else {
+                        refreshPhotos()
+                        refreshControls()
+                        val code =
+                            (outcome.exceptionOrNull() as? PanelPhotoException)?.code
+                                ?: PanelPhotoError.FAILED
+                        toast(photoErrorText(code))
+                        scroll.post { if (!dismissed) scroll.scrollTo(0, savedScrollY) }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            photoBusy = false
+            refreshControls()
+        }
+    }
+
+    private fun removePhoto(photo: PanelPhoto) {
+        if (saving || photoBusy || dismissed) return
+        if (!photos.remove(photo)) return
+        refreshPhotos()
+        refreshControls()
+        try {
+            mediaIo.execute { PanelPhotoStore.deleteStageFile(photo.file) }
+        } catch (_: RejectedExecutionException) {
+            PanelPhotoStore.deleteStageFile(photo.file)
+        }
+    }
+
+    /** 重建计数/缩略图条；顺序即 photos 顺序即 photosJson 顺序即 img_json 顺序。 */
+    private fun refreshPhotos() {
+        if (!this::photoCountLabel.isInitialized) return
+        photoCountLabel.text = "${photos.size}/${PanelPhotoStore.MAX_PANEL_PHOTOS}"
+        photoStrip.visibility = if (photos.isEmpty()) View.GONE else View.VISIBLE
+        photoStripRow.removeAllViews()
+        deleteButtons.clear()
+        photos.forEachIndexed { index, photo ->
+            val tile = FrameLayout(service).apply {
+                background = theme.rounded(theme.fill, 8)
+                contentDescription = "${labels.optString("photos")} ${index + 1}"
+            }
+            val image = ImageView(service).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            tile.addView(
+                image,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            val delete = FrameLayout(service).apply {
+                isClickable = true
+                isFocusable = true
+                contentDescription = labels.optString("photoDelete")
+                setOnClickListener { removePhoto(photo) }
+            }
+            val deleteIcon = ImageView(service).apply {
+                setImageResource(R.drawable.ic_panel_close)
+                setBackgroundResource(R.drawable.bg_panel_photo_delete)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            delete.addView(
+                deleteIcon,
+                FrameLayout.LayoutParams(theme.dp(22), theme.dp(22)).apply { gravity = Gravity.CENTER },
+            )
+            tile.addView(
+                delete,
+                FrameLayout.LayoutParams(theme.dp(48), theme.dp(48)).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                },
+            )
+            deleteButtons.add(delete)
+            photoStripRow.addView(
+                tile,
+                LinearLayout.LayoutParams(theme.dp(72), theme.dp(72)).apply {
+                    if (index < photos.size - 1) marginEnd = theme.dp(8)
+                },
+            )
+            // 后台生成缩略图，主线程只 setImageBitmap；入口检查 dismissed 与条目仍在。
+            try {
+                mediaIo.execute {
+                    val bitmap = PanelPhotoStore.decodeThumbnail(photo.file, 144)
+                    if (bitmap == null) return@execute
+                    uiHandler.post {
+                        val stillPresent = !dismissed &&
+                            photos.any { it.seq == photo.seq && it.file.absolutePath == photo.file.absolutePath }
+                        if (!stillPresent) {
+                            bitmap.recycle()
+                            return@post
+                        }
+                        val old = (image.drawable as? BitmapDrawable)?.bitmap
+                        image.setImageBitmap(bitmap)
+                        if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                // 面板正在关闭，不再加载缩略图
+            }
+        }
+    }
+
+    /** 根据 saving/photoBusy/pending 更新按钮可用态与文案，避免点击无响应。 */
+    private fun refreshControls() {
+        if (!this::saveAction.isInitialized) return
+        val busy = photoBusy || pendingPhotoRequest != null
+        for (b in actionButtons) {
+            val locked = saving || (busy && (b === saveAction || b === draftAction))
+            b.isEnabled = !locked
+            b.alpha = if (locked) 0.55f else 1f
+        }
+        if (this::remarkInput.isInitialized) remarkInput.isEnabled = !saving
+        if (this::amountInput.isInitialized) amountInput.isEnabled = !saving
+        if (this::photoAddButton.isInitialized) {
+            val full = photos.size >= PanelPhotoStore.MAX_PANEL_PHOTOS
+            val canAdd = !saving && !photoBusy && pendingPhotoRequest == null && !full
+            photoAddButton.isEnabled = canAdd
+            photoAddButton.alpha = if (canAdd) 1f else 0.38f
+            photoAddButton.contentDescription =
+                labels.optString(if (full) "photoLimit" else "photoAdd")
+        }
+        if (this::photoCountLabel.isInitialized) {
+            photoCountLabel.text = "${photos.size}/${PanelPhotoStore.MAX_PANEL_PHOTOS}"
+        }
+        val deleteEnabled = !saving && !photoBusy
+        for (view in deleteButtons) {
+            view.isEnabled = deleteEnabled
+            view.alpha = if (deleteEnabled) 1f else 0.38f
+        }
+    }
+
+    private fun photoErrorText(code: PanelPhotoError): String = when (code) {
+        PanelPhotoError.UNAVAILABLE -> labels.optString("photoUnavailable")
+        PanelPhotoError.EMPTY -> labels.optString("photoEmpty")
+        PanelPhotoError.TOO_LARGE -> labels.optString("photoTooLarge")
+        PanelPhotoError.FAILED -> labels.optString("photoFailed")
+    }
+
     // ---- 保存 / 取消 / 存草稿 / 关闭 ----
 
     /**
-     * 保存：调 Rust 确认入账。保存中禁用所有动作按钮防双击；失败保留面板与全部输入。
+     * 保存：调 Rust 确认入账（带照片 staging 清单）。保存中禁用所有动作按钮防双击；
+     * 失败保留面板、输入与 stage 照片供重试（失败时 Rust 已清理本次新建最终文件）。
      */
     private fun save() {
         if (saving) return
+        if (photoBusy || pendingPhotoRequest != null) {
+            toast(labels.optString("photoBusy"))
+            return
+        }
         val cents = parseCents(amountInput.text.toString())
         if (cents <= 0) {
             toast(labels.optString("invalidAmount"))
@@ -688,6 +1198,7 @@ class AutoPanel private constructor(
         val accountNow = accountId
         val targetNow = if (kind == 2) targetId else 0L
         val remarkNow = remarkInput.text.toString()
+        val photosJsonSnap = buildStageManifest()
         try {
             io.execute {
                 val ok = try {
@@ -699,11 +1210,12 @@ class AutoPanel private constructor(
                         accountNow,
                         targetNow,
                         remarkNow,
+                        photosJsonSnap,
                     )
                 } catch (_: Throwable) {
                     false
                 }
-                root.post {
+                uiHandler.post {
                     if (dismissed) return@post
                     if (ok) {
                         dismiss()
@@ -713,7 +1225,7 @@ class AutoPanel private constructor(
                     }
                 }
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             // 面板已关闭（io 已 shutdown）：用户意图已不成立
             setSaving(false)
         }
@@ -722,8 +1234,8 @@ class AutoPanel private constructor(
     /**
      * 快速面板保存：当前账本手工入库（MANUAL，无草稿/通知/幂等键，ADR-0066）。
      *
-     * 与自动草稿共用同一把「保存中禁用按钮」的锁；成功直接关窗，失败保留输入并显示原因。
-     * 入库走 JNI 读 SQLite，必须在面板自己的 io 线程执行，不能占主线程。
+     * 备注取面板输入，照片传 staging 清单（ADR-0078）；成功直接关窗，失败保留输入与
+     * stage 供重试并显示原因。入库走 JNI 读 SQLite，必须在面板自己的 io 线程执行。
      */
     private fun saveQuick(cents: Long) {
         setSaving(true)
@@ -731,9 +1243,9 @@ class AutoPanel private constructor(
         val categoryNow = categoryId
         val accountNow = accountId
         val targetNow = if (kind == 2) targetId else 0L
-        // 面板没有备注字段，手工入库固定空备注。
-        val remarkNow = ""
-        val dbPath = java.io.File(service.filesDir, "ledger.db").absolutePath
+        val remarkNow = remarkInput.text.toString()
+        val photosJsonSnap = buildStageManifest()
+        val dbPath = File(service.filesDir, "ledger.db").absolutePath
         try {
             io.execute {
                 val code = try {
@@ -746,11 +1258,12 @@ class AutoPanel private constructor(
                         accountNow,
                         targetNow,
                         remarkNow,
+                        photosJsonSnap,
                     )
                 } catch (_: Throwable) {
                     QuickEntry.ERR_STORAGE
                 }
-                root.post {
+                uiHandler.post {
                     if (dismissed) return@post
                     if (code == QuickEntry.OK) {
                         dismiss()
@@ -760,7 +1273,7 @@ class AutoPanel private constructor(
                     }
                 }
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             // 面板已关闭（io 已 shutdown）：用户意图已不成立
             setSaving(false)
         }
@@ -770,6 +1283,7 @@ class AutoPanel private constructor(
     private fun discard() {
         if (saving) return
         saving = true
+        refreshControls()
         val id = draftId
         try {
             io.execute {
@@ -778,26 +1292,73 @@ class AutoPanel private constructor(
                 } catch (_: Throwable) {
                     // 草稿可能已被确认/删除：关闭面板即可
                 }
-                root.post { dismiss() }
+                uiHandler.post { dismiss() }
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             dismiss()
         }
     }
 
     private fun setSaving(on: Boolean) {
         saving = on
-        for (b in actionButtons) {
-            b.isEnabled = !on
-            b.alpha = if (on) 0.55f else 1f
-        }
+        refreshControls()
     }
 
     // ---- 高度策略 ----
 
-    private fun maxScrollHeight(): Int {
+    /** 托盘窗口不被输入法顶起：检测 IME 高度，底部 padding 让面板落在键盘上方。 */
+    private fun updateImeInset() {
+        if (dismissed || !this::root.isInitialized) return
+        val h = root.height
+        if (h <= 0) return
+        val insets = root.rootWindowInsets
+        var ime = 0
+        if (insets != null) {
+            ime = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+        }
+        if (ime == 0) {
+            // 旧系统/未下发 IME inset 时退回到可见区域差值；过滤导航栏高度。
+            val visible = android.graphics.Rect()
+            root.getWindowVisibleDisplayFrame(visible)
+            val frameIme = (h - visible.bottom).coerceAtLeast(0)
+            if (frameIme > h / 6) ime = frameIme
+        }
+        if (ime == imeInsetPx) return
+        imeInsetPx = ime
+        root.setPadding(0, 0, 0, ime)
+        scrollHeightLocked = false
+        root.post {
+            if (!dismissed) {
+                applyScrollHeight()
+                scrollToRemarkIfFocused()
+            }
+        }
+    }
+
+    private fun scrollToRemarkIfFocused() {
+        if (!this::scroll.isInitialized || !this::remarkInput.isInitialized) return
+        if (remarkInput.hasFocus()) {
+            scroll.post {
+                if (!dismissed) {
+                    scroll.smoothScrollTo(0, (remarkInput.top - theme.dp(6)).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    private fun availableScreenHeight(): Int {
         val h = if (root.isLaidOut && root.height > 0) root.height
         else service.resources.displayMetrics.heightPixels
+        return (h - imeInsetPx).coerceAtLeast(0)
+    }
+
+    private fun maxScrollHeight(): Int {
+        val h = availableScreenHeight()
         return (h * 0.55f).toInt()
     }
 
@@ -815,9 +1376,8 @@ class AutoPanel private constructor(
         if (scrollHeightLocked) return
         // 首次布局前 body 还没有实测内容高度，此时算出来的是上限而不是内容。
         if (!body.isLaidOut) return
-        val screenH = if (root.isLaidOut && root.height > 0) root.height
-        else service.resources.displayMetrics.heightPixels
-        val maxByChrome = (screenH - chromeHeight() - theme.dp(4)).coerceAtLeast(theme.dp(96))
+        val screenH = availableScreenHeight()
+        val maxByChrome = (screenH - stableChromeHeight() - theme.dp(4)).coerceAtLeast(theme.dp(96))
         val maxH = minOf((screenH * 0.55f).toInt(), maxByChrome)
         val contentH = body.measuredHeight
         val target = if (contentH in 1 until maxH) contentH else maxH
@@ -843,6 +1403,20 @@ class AutoPanel private constructor(
         return h
     }
 
+    /**
+     * 滚动区外固定高度（带缓存最大值）。
+     *
+     * 面板被窗口高度约束时，排在滚动区之后的底部动作栏会被 LinearLayout 压成 0 高；
+     * 此时直接读 measuredHeight 会低估固定区、算出的滚动区反而更大，形成「越算越挤」。
+     * 固定区本身不随滚动区高度变化，取历次未受挤压测量值的最大值即可稳定收敛
+     * （字体缩小只会让滚动区略短，不会溢出）。
+     */
+    private fun stableChromeHeight(): Int {
+        val measured = chromeHeight()
+        if (measured > chromeHeightCache) chromeHeightCache = measured
+        return maxOf(measured, chromeHeightCache)
+    }
+
     // ---- 小工具 ----
 
     /** 收起输入法；返回是否真的有关联输入法在显示（用于返回键“先收键盘再关窗”）。 */
@@ -855,13 +1429,23 @@ class AutoPanel private constructor(
         return true
     }
 
-    /** 根视图：拦截返回键（先收键盘，再关选择器，最后关面板），窗口尺寸真变化时允许重新定高。 */
+    /** 根视图：拦截返回键（先收键盘，再关确认/来源/选择层，最后关面板），窗口尺寸真变化时允许重新定高。 */
     private inner class RootLayout(context: Context) : FrameLayout(context) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
                     when {
                         hideIme() -> Unit // 先收起输入法，保留面板与输入
+                        confirmDialog != null -> {
+                            val dialog = confirmDialog
+                            confirmDialog = null
+                            dialog?.close()
+                        }
+                        photoSourceSheet != null -> {
+                            val sheet = photoSourceSheet
+                            photoSourceSheet = null
+                            sheet?.close()
+                        }
                         picker != null -> closePicker()
                         saving -> Unit // 保存中忽略，等结果返回
                         else -> dismiss() // 遮罩/返回关闭：不删草稿
@@ -960,7 +1544,6 @@ class AutoPanel private constructor(
          */
         @JvmStatic
         fun show(service: RstarAccessibilityService, draftId: Long, json: String?): AutoPanel? {
-            android.util.Log.d("RSTAR", "panel data len=" + (json?.length ?: -1))
             if (json.isNullOrEmpty()) return null
             if (isKeyguardLocked(service)) {
                 // 锁屏：不弹面板，草稿照常保留，由服务退回通知提醒。

@@ -2091,6 +2091,7 @@ fn create_expense_on(
         remark,
         currency_id,
         currency_rate_x1000,
+        None,
     )
 }
 
@@ -2171,6 +2172,7 @@ pub(crate) fn insert_manual_on(
     remark: String,
     currency_id: i64,
     currency_rate_x1000: i64,
+    img_json: Option<String>,
 ) -> Result<i64, StorageError> {
     ensure_rmb_ledger(conn, book_id)?;
     if amount_cents <= 0 {
@@ -2206,6 +2208,7 @@ pub(crate) fn insert_manual_on(
         account_id: (account_id > 0).then_some(account_id),
         target_account_id: (target_account_id > 0).then_some(target_account_id),
         remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
+        img_json,
         last_update_ms: occurred_at_ms,
         ..Default::default()
     };
@@ -2482,6 +2485,7 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
             input.remark.clone(),
             input.currency_id,
             input.currency_rate_x1000,
+            None,
         )?;
         affected.push(input.account_id);
         affected.push(input.target_account_id);
@@ -2899,6 +2903,7 @@ fn save_detail_combo_on(
             input.remark.clone(),
             input.currency_id,
             input.currency_rate_x1000,
+            None,
         )?;
         affected.push(p.account_id);
         affected.push(target);
@@ -4686,6 +4691,7 @@ fn create_income_on(
         remark,
         currency_id,
         currency_rate_x1000,
+        None,
     )
 }
 
@@ -4743,6 +4749,7 @@ fn create_transfer_on(
         remark,
         currency_id,
         currency_rate_x1000,
+        None,
     )
 }
 
@@ -4803,6 +4810,7 @@ fn create_loan_on(
         remark,
         currency_id,
         currency_rate_x1000,
+        None,
     )
 }
 
@@ -10252,6 +10260,7 @@ pub fn auto_confirm_draft(
             account_id,
             target_account_id,
             &remark,
+            None,
             now_ms,
             rstar_core::i18n::Lang::from_tag(&lang_tag),
         )?;
@@ -10654,11 +10663,7 @@ fn current_photos(photo_root: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>
         })?
         .trim()
         .to_string();
-    if !gen.starts_with("gen-")
-        || !gen
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if !rstar_storage::photo_sync::is_strict_generation_name(&gen) {
         return Err(BridgeError {
             message: "照片代名非法".into(),
         });
@@ -10732,6 +10737,9 @@ pub fn create_rstar_backup(
     let (db_path, _staging, photo_root) = rstar_paths()?;
     with_conn(|conn| {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        if let Some(files_dir) = photo_root.parent() {
+            let _ = crate::panel_photo::reclaim_orphan_panel_photos(conn, files_dir, now_ms);
+        }
         Ok(())
     })?;
     let photos = current_photos(&photo_root)?;
@@ -13680,6 +13688,7 @@ mod tests {
             String::new(),
             RMB_ID,
             1000,
+            None,
         )
         .unwrap();
         assert!(transfer > 0);
@@ -14555,6 +14564,7 @@ mod tests {
             String::new(),
             RMB_ID,
             1000,
+            None,
         )
         .unwrap();
         // RP-31：借贷行允许编辑（保存 paid/还款日），不再被白名单拦截
@@ -19330,6 +19340,7 @@ mod tests {
             String::new(),
             0,
             1000,
+            None,
         );
         let after: i64 = conn
             .query_row(
@@ -24384,6 +24395,121 @@ mod tests {
         assert_eq!(log.lines().count(), 1);
         assert!(log.contains("\"source\":\"purge\""));
         assert!(log.contains("\"detail_id\":803"));
+        set_test_photo_sync_db(None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn insert_manual_on_callers_unchanged() {
+        let root = photo_sync_tmp("manual-callers");
+        set_test_photo_sync_db(Some(root.join("ledger.db")));
+        let (conn, acc, gid, cid) = expense_fixture();
+        // 既有记账入口仍不写图片：insert_manual_on 的新增参数由调用方传 None。
+        let expense = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            gid,
+            cid,
+            acc,
+            1_000,
+            String::new(),
+            RMB_ID,
+            1000,
+        )
+        .unwrap();
+        assert!(DetailRepo::new(&conn)
+            .get(expense)
+            .unwrap()
+            .img_json
+            .is_none());
+
+        let c_repo = CategoryRepo::new(&conn);
+        let income_group = c_repo
+            .list_groups(DEFAULT_BOOK_ID, detail_type::INCOME)
+            .unwrap()
+            .remove(0);
+        let income_cat = c_repo
+            .list_categories_by_group(income_group.id)
+            .unwrap()
+            .remove(0);
+        let income = create_income_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            200,
+            income_group.id,
+            income_cat.id,
+            acc,
+            1_000,
+            String::new(),
+            RMB_ID,
+            1000,
+        )
+        .unwrap();
+        assert!(DetailRepo::new(&conn)
+            .get(income)
+            .unwrap()
+            .img_json
+            .is_none());
+
+        // 快速记账直接传入最终 img_json 时由 insert_manual_on 写入。
+        let key = "book_1/panel_abcdef0123456789abcdef0123456789_0.jpg";
+        let raw = format!("{{\"s\":[\"{key}\"]}}");
+        let quick = insert_manual_on(
+            &conn,
+            detail_type::EXPENSE,
+            DEFAULT_BOOK_ID,
+            300,
+            gid,
+            cid,
+            acc,
+            0,
+            1_000,
+            String::new(),
+            RMB_ID,
+            1000,
+            Some(raw.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .get(quick)
+                .unwrap()
+                .img_json
+                .as_deref(),
+            Some(raw.as_str())
+        );
+
+        // save_detail_full_on 新建/编辑仍经事务内 UPDATE 写 img_json（不依赖 insert 参数）。
+        let mut plain = save_input(acc, gid, cid);
+        plain.img_json = None;
+        let plain_id = save_detail_full_on(&conn, plain).unwrap();
+        assert!(DetailRepo::new(&conn)
+            .get(plain_id)
+            .unwrap()
+            .img_json
+            .is_none());
+        let mut with_img = save_input(acc, gid, cid);
+        with_img.img_json = Some(raw.clone());
+        let img_id = save_detail_full_on(&conn, with_img).unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn)
+                .get(img_id)
+                .unwrap()
+                .img_json
+                .as_deref(),
+            Some(raw.as_str())
+        );
+        let mut cleared = save_input(acc, gid, cid);
+        cleared.edit_id = img_id;
+        cleared.now_ms = 3_000;
+        cleared.img_json = Some(String::new());
+        save_detail_full_on(&conn, cleared).unwrap();
+        assert!(DetailRepo::new(&conn)
+            .get(img_id)
+            .unwrap()
+            .img_json
+            .is_none());
         set_test_photo_sync_db(None);
         std::fs::remove_dir_all(&root).ok();
     }

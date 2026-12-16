@@ -116,6 +116,16 @@ void main() {
     );
   });
 
+  test('refreshPhotoPathCacheFromPlatform 无平台目录时静默保持现有缓存', () async {
+    debugSetPhotoPathCacheForTest('/keep/gen-1', generationName: 'gen-1');
+    await refreshPhotoPathCacheFromPlatform();
+    // 测试环境无 path_provider 平台通道：异常被吞掉，缓存不被清空也不抛错。
+    expect(
+      photoAbsolutePathSync('book_1/a.jpg'),
+      '/keep/gen-1/photos/book_1/a.jpg',
+    );
+  });
+
   test('同步解析：未预热/相对键/前缀/绝对路径', () async {
     expect(photoAbsolutePathSync('book_1/a.jpg'), isNull, reason: '未预热返回 null');
     expect(

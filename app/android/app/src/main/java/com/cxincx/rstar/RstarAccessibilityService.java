@@ -137,9 +137,9 @@ public class RstarAccessibilityService extends AccessibilityService {
     /** 悬浮窗数据（JSON）：草稿面板；draftId=0 为快速记账面板（均由 Rust 组装）。 */
     native String nativePanelData(long draftId);
 
-    /** 悬浮窗「保存」：确认草稿入库（Rust 负责映射/余额/通知）。 */
+    /** 悬浮窗「保存」：确认草稿入库（Rust 负责映射/余额/通知；photosJson 为 staging 清单，空串=无照片）。 */
     native boolean nativeConfirmDraft(long draftId, int kind, long amountCents,
-            long categoryId, long accountId, long targetAccountId, String remark);
+            long categoryId, long accountId, long targetAccountId, String remark, String photosJson);
 
     /** 悬浮窗「取消」：删除草稿。 */
     native void nativeDiscardDraft(long draftId);

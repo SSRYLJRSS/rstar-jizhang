@@ -2,7 +2,7 @@
 
 - 状态：已批准（2026-12-10 owner 明确批准 C 级新增 JNI、无草稿快速面板、
   自定义 RemoteViews 布局）
-- 相关：ADR-0020（自动记账悬浮窗）、ADR-0057（无障碍保活）、ADR-0065（JNI 结果码）
+- 相关：ADR-0020（自动记账悬浮窗）、ADR-0057（无障碍保活）、ADR-0065（JNI 结果码）、ADR-0078（面板备注/照片）
 - 实施：`ServiceKeepAlive`（通知自定义布局）、`QuickEntry` / `QuickEntryReceiver`
   （新类）、`RstarAccessibilityService.showPanelForDraft(0)`、`AutoPanel`（quick 分支）、
   Rust `auto.rs::quick_entry_on` / `auto_jni.rs::nativeQuickConfirm`
@@ -23,15 +23,17 @@
 
 1. **无草稿**：不创建、不进入草稿箱。JNI 只新增 1 个
    `QuickEntry.nativeQuickConfirm(dbPath, bookId, kind, cents, categoryId, accountId,
-   targetAccountId, remark)`，与自动记账的 `nativeConfirmDraft` 完全分离。
+   targetAccountId, remark, photosJson)`，与自动记账的 `nativeConfirmDraft` 完全分离；
+   `photosJson` 为照片 staging 清单（ADR-0078，无照片传空串）。
 2. **账本与来源**：写入**当前活动账本**（`current_book_id`，不是 `auto_config.book_id`），
    `from_src = MANUAL`。入库前重新核对面板回传的 `bookId` 仍是当前账本；不一致返回
    `BOOK` 错误码并提示重开。参照 `api.rs::insert_manual_on` 的公共手工入库路径
    （同一事务内重算余额），但**不复用** `confirm_draft_on`（AUTO 语义）。
 3. **字段**：金额必填（>0）；支出/收入/转账；分类可选（常用 + 完整选择器）；账户可选，
-   未选时用「记账默认项」账户，未配置则用账本首个账户；备注可选（改版后快速面板不再
-   提供备注，见文末改版记录）；时间 = 现在。
-   不做照片/位置/标签/成员/报销/币种/退款/日期。非人民币账本沿用只读止血，拒绝写入。
+   未选时用「记账默认项」账户，未配置则用账本首个账户；备注可选（内联 `EditText`，
+   ADR-0078 恢复提供）；照片可选，最多 9 张，支持拍照 + 相册，与自动草稿面板共用
+   同一套（ADR-0078）；时间 = 现在。
+   仍不做位置/标签/成员/报销/币种/退款/日期。非人民币账本沿用只读止血，拒绝写入。
 4. **不做通知、不做幂等**：成功不弹「已记账」通知，不写 `auto_confirmed:*` /
    `auto_claim:*`。代价是重复点按会各记一笔——这是手工记账的既有语义，明示记录于此。
 5. **锁屏不弹**：沿用 ADR-0020 D6。`QuickEntry.request` 先查 `KeyguardManager`；
@@ -108,7 +110,8 @@
    后续 ADR-0069 按 owner 决定把图标放大到 28dp、`marginEnd` 收到 22dp，固定
    占位 114dp 不变。不再使用 `DecoratedCustomViewStyle`（原因见决策 7）。
 5. **快速面板去掉备注**：只保留金额、支出/收入/转账、分类、账户这些高频字段；
-   保存时 remark 固定传空串。自动记账面板的备注字段不受影响。
+   保存时 remark 固定传空串。自动记账面板的备注字段不受影响。（2026-12-15 已由
+   ADR-0078 撤销：owner 要求快速面板恢复备注，并新增照片。）
 6. **左右可见块等大（2026-12-13 owner 反馈）**：左侧自适应图标视图 28dp、可见
    内容约 28dp，而加号底色原为 32dp 可见块。加号视图与点击热区保持 32×32dp，
    `bg_notification_quick_add.xml` 的 shape 外包 2dp `<inset>`，可见块收为

@@ -561,9 +561,16 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativePan
     let Some(path) = service_db_path(&mut env, &thiz) else {
         return std::ptr::null_mut();
     };
+    let files_dir = service_files_dir(&mut env, &thiz);
     let json = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
-        .and_then(|conn| crate::auto::panel_json(&conn, draft_id, lang).map_err(|e| e.to_string()));
+        .and_then(|conn| {
+            if let Some(dir) = files_dir.as_deref() {
+                let _ =
+                    crate::panel_photo::reclaim_orphan_panel_photos(&conn, dir, wall_clock_ms());
+            }
+            crate::auto::panel_json(&conn, draft_id, lang).map_err(|e| e.to_string())
+        });
     match json {
         Ok(json) => match env.new_string(json) {
             Ok(s) => s.into_raw(),
@@ -594,29 +601,55 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     account_id: jlong,
     target_account_id: jlong,
     remark: JString<'local>,
+    photos_json: JString<'local>,
 ) -> jboolean {
     let Some(path) = service_db_path(&mut env, &thiz) else {
         return 0;
     };
+    let Some(files_dir) = service_files_dir(&mut env, &thiz) else {
+        return 0;
+    };
     let remark = jstring_to_string(&mut env, &remark);
+    let photos_json = jstring_to_string(&mut env, &photos_json);
     let lang = service_lang(&mut env, &thiz);
     let now = wall_clock_ms();
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("悬浮窗确认被恢复门拒绝 draft={draft_id}: {}", error.message);
+            return 0;
+        }
+    };
+    let _panel_lock = crate::panel_photo::lock_panel_photo();
     let result = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
         .and_then(|conn| {
-            crate::auto::confirm_draft_on(
+            let expected_book_id = crate::auto::auto_config(&conn)
+                .map_err(|e| e.to_string())?
+                .book_id;
+            crate::panel_photo::run_confirm_with_photos(
                 &conn,
-                draft_id,
-                kind,
-                amount_cents,
-                category_id,
-                account_id,
-                target_account_id,
-                &remark,
+                &files_dir,
+                expected_book_id,
+                &photos_json,
                 now,
-                lang,
+                |photos| {
+                    crate::auto::confirm_draft_on(
+                        &conn,
+                        draft_id,
+                        kind,
+                        amount_cents,
+                        category_id,
+                        account_id,
+                        target_account_id,
+                        &remark,
+                        photos,
+                        now,
+                        lang,
+                    )
+                },
             )
-            .map_err(|e| e.to_string())
+            .map_err(|error| error.into_storage().to_string())
         });
     match result {
         Ok(crate::auto::StoreResult::Stored { notice, .. }) => {
@@ -652,6 +685,7 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
     account_id: jlong,
     target_account_id: jlong,
     remark: JString<'local>,
+    photos_json: JString<'local>,
 ) -> jint {
     let path = jstring_to_string(&mut env, &db_path);
     if path.is_empty() {
@@ -659,25 +693,65 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
         return crate::auto::quick_result::STORAGE;
     }
     let remark = jstring_to_string(&mut env, &remark);
+    let photos_json = jstring_to_string(&mut env, &photos_json);
     let now = wall_clock_ms();
-    match rstar_storage::open(std::path::Path::new(&path)) {
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("快速记账被恢复门拒绝 book={book_id}: {}", error.message);
+            return crate::auto::quick_result::STORAGE;
+        }
+    };
+    let _panel_lock = crate::panel_photo::lock_panel_photo();
+    let db_path = std::path::Path::new(&path);
+    let Some(files_dir) = db_path.parent() else {
+        log::error!("快速记账账本路径缺少父目录");
+        return crate::auto::quick_result::STORAGE;
+    };
+    match rstar_storage::open(db_path) {
         Ok(conn) => {
-            match crate::auto::quick_entry_on(
+            if let Err(e) = crate::auto::validate_quick_book(&conn, book_id) {
+                log::error!("快速记账账本校验失败 book={book_id} code={}: {e}", e.code);
+                return e.code;
+            }
+            match crate::panel_photo::run_confirm_with_photos(
                 &conn,
+                files_dir,
                 book_id,
-                kind,
-                amount_cents,
-                category_id,
-                account_id,
-                target_account_id,
-                &remark,
+                &photos_json,
                 now,
+                |photos| {
+                    crate::auto::quick_entry_on(
+                        &conn,
+                        book_id,
+                        kind,
+                        amount_cents,
+                        category_id,
+                        account_id,
+                        target_account_id,
+                        &remark,
+                        photos,
+                        now,
+                    )
+                },
             ) {
                 Ok(detail_id) => {
                     log::info!("快速记账已入库 detail={detail_id}");
                     crate::auto::quick_result::OK
                 }
-                Err(e) => {
+                Err(crate::panel_photo::ConfirmError::Photo(
+                    crate::panel_photo::PhotoError::Param(message),
+                )) => {
+                    log::error!("快速记账照片参数非法 book={book_id}: {message}");
+                    crate::auto::quick_result::PARAM
+                }
+                Err(crate::panel_photo::ConfirmError::Photo(
+                    crate::panel_photo::PhotoError::Storage(storage),
+                )) => {
+                    log::error!("快速记账照片落盘失败 book={book_id}: {storage}");
+                    crate::auto::quick_result::STORAGE
+                }
+                Err(crate::panel_photo::ConfirmError::Core(e)) => {
                     log::error!("快速记账失败 book={book_id} code={}: {e}", e.code);
                     e.code
                 }

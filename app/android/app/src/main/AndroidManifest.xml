@@ -133,6 +133,16 @@
         <receiver
             android:name="com.cxincx.rstar.QuickEntryReceiver"
             android:exported="false" />
+        <!-- ADR-0078：面板拍照/相册透明取图 Activity。必须写完全限定名
+             （AGP namespace 是 com.cxincx.rstar_flutter）；不新增权限，
+             相机输出走既有 FileProvider cache 路径。 -->
+        <activity
+            android:name="com.cxincx.rstar.PanelPhotoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
@@ -149,6 +159,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
+        </intent>
+        <!-- ADR-0078：面板拍照通过 ACTION_IMAGE_CAPTURE 启动系统相机；
+             直接 startActivityForResult 并捕获异常，不用 resolveActivity 判定。 -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
         </intent>
     </queries>
 </manifest>

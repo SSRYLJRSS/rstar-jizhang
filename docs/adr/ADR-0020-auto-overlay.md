@@ -23,6 +23,11 @@
 
 ## 影响
 
+- ADR-0078 补记：面板两端（自动草稿与通知常驻栏「+」快速记账）共用备注与照片区
+  （内联备注、拍照 + 相册、最多 9 张）；新增透明 `PanelPhotoActivity` 承接取图，
+  确认 JNI `nativeConfirmDraft` / `nativeQuickConfirm` 末尾带 `photosJson` staging
+  清单；照片暂存 `<filesDir>/panel-photo-stage/`，最终文件与 `details.img_json` 由
+  Rust 在确认 JNI 同事务创建；不新增权限/R8/FRB 公开面。
 - 新增 `AutoPanel.kt`（原生 UI）与 `XxjzAccessibilityService` 的 JNI 方法；
   `java/` 目录的 ≤200 行约束针对旧 egui 桩，Flutter 模块允许（本 ADR 记录例外）。
 - 两套记账 UI（原生面板 / Flutter 记一笔）需同时维护；面板刻意只覆盖高频字段。

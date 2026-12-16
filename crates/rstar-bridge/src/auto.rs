@@ -1633,6 +1633,8 @@ fn resolve_account(
 ///
 /// - `kind` 用户可在面板切换（0/1/2），`amount_cents` 为面板上的最新金额；
 /// - `category_id` / `account_id` / `target_account_id` 为面板选择（0 = 未选，按草稿/默认兜底）；
+/// - `photos_img_json` 为已 materialize 的最终 `{"s":[...]}`（无照片 `None`）；
+///   仅当带照片时，幂等/重复订单分支会按确定性 key 去重合并照片与备注而不新插明细；
 /// - 成功后删除草稿并重算账户余额；返回通知文案（通知关闭时为空串）。
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_draft(
@@ -1662,12 +1664,16 @@ pub fn confirm_draft(
         account_id,
         target_account_id,
         remark,
+        None,
         now_ms,
         lang,
     )
 }
 
 /// 连接级 [`confirm_draft`]（bridge 全局连接直接用）。
+///
+/// `photos_img_json` 是面板照片最终 `{"s":[...]}`（无照片 `None`）；在任何事务/
+/// claim 写入前先校验备注长度与照片 key（只接受当前账本 `panel_<token>_<seq>.jpg`）。
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_draft_on(
     conn: &Connection,
@@ -1678,6 +1684,7 @@ pub fn confirm_draft_on(
     account_id: i64,
     target_account_id: i64,
     remark: &str,
+    photos_img_json: Option<&str>,
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
@@ -1707,9 +1714,29 @@ pub fn confirm_draft_on(
             "该账本使用非人民币币种：当前版本仅支持人民币账本，已禁止写入（只读保护）".into(),
         ));
     }
+    if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
+        return Err(StorageError::Invalid("备注过长".into()));
+    }
+    let photos = crate::panel_photo::validate_final_photos_json(cfg.book_id, photos_img_json)
+        .map_err(crate::panel_photo::photo_err_to_storage)?;
     let confirmed_key = format!("{CONFIRMED_PREFIX}{draft_id}");
     // RP-21：重复/并发确认幂等返回第一次的明细 id。
     if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
+        if photos.is_some() {
+            let tx = rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            merge_panel_photo_and_remark_on(
+                &tx,
+                id,
+                cfg.book_id,
+                photos.as_deref(),
+                remark,
+                now_ms,
+            )?;
+            tx.commit()?;
+        }
         return Ok(StoreResult::Stored {
             detail_id: id,
             notice: String::new(),
@@ -1719,6 +1746,17 @@ pub fn confirm_draft_on(
     // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     if let Some(id) = confirmed_detail(&tx, &confirmed_key)? {
+        if photos.is_some() {
+            merge_panel_photo_and_remark_on(
+                &tx,
+                id,
+                cfg.book_id,
+                photos.as_deref(),
+                remark,
+                now_ms,
+            )?;
+            tx.commit()?;
+        }
         return Ok(StoreResult::Stored {
             detail_id: id,
             notice: String::new(),
@@ -1737,6 +1775,21 @@ pub fn confirm_draft_on(
         {
             tx.rollback()?;
             if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
+                if photos.is_some() {
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        conn,
+                        rusqlite::TransactionBehavior::Immediate,
+                    )?;
+                    merge_panel_photo_and_remark_on(
+                        &tx,
+                        id,
+                        cfg.book_id,
+                        photos.as_deref(),
+                        remark,
+                        now_ms,
+                    )?;
+                    tx.commit()?;
+                }
                 return Ok(StoreResult::Stored {
                     detail_id: id,
                     notice: String::new(),
@@ -1823,6 +1876,7 @@ pub fn confirm_draft_on(
         account_id: acc,
         target_account_id: target,
         remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
+        img_json: photos.clone(),
         last_update_ms: now_ms,
         // 订单号与 CSV 导入共用唯一索引：同订单已存在时下面按幂等处理。
         import_row_key: draft_row_key(&tx, draft_id)?,
@@ -1856,6 +1910,16 @@ pub fn confirm_draft_on(
                 // 该订单号已入账（页面/通知/CSV 已先记）：删掉草稿，返回已存在的明细，
                 // 用户看到的是「已保存」，账本不会出现第二笔。
                 Some(id) => {
+                    if photos.is_some() {
+                        merge_panel_photo_and_remark_on(
+                            &tx,
+                            id,
+                            cfg.book_id,
+                            photos.as_deref(),
+                            remark,
+                            now_ms,
+                        )?;
+                    }
                     delete_draft(&tx, draft_id)?;
                     ConfigRepo::new(&tx).set(&confirmed_key, &format!("{now_ms}:{id}"))?;
                     tx.commit()?;
@@ -1918,6 +1982,82 @@ pub fn confirm_draft_on(
             String::new()
         },
     })
+}
+
+/// 面板备注/合并后备注的字符上限。
+const MAX_PANEL_REMARK_CHARS: usize = 20_000;
+
+/// 幂等/重复订单分支：把面板照片与备注合并进已有明细（不新插、不改金额/账户等）。
+///
+/// 照片按确定性 key 精确字符串去重追加（旧 key 原样保留）；备注空不覆盖、已包含
+/// 新值不重复、否则以全角分号追加；合并后超 20,000 字符或照片 JSON 超 20,000 字节
+/// 返回 `Invalid` 由调用方回滚。
+fn merge_panel_photo_and_remark_on(
+    tx: &Connection,
+    detail_id: i64,
+    expected_book_id: i64,
+    photos: Option<&str>,
+    remark: &str,
+    _now_ms: TimestampMs,
+) -> Result<(), StorageError> {
+    if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
+        return Err(StorageError::Invalid("备注过长".into()));
+    }
+    let detail = DetailRepo::new(tx).get(detail_id).map_err(|e| match e {
+        StorageError::NotFound(..) => StorageError::Invalid("对应明细不存在或已删除".into()),
+        other => other,
+    })?;
+    if detail.deleted || detail.book_id != expected_book_id {
+        return Err(StorageError::Invalid("对应明细不存在或已删除".into()));
+    }
+    let merged_photos = match photos {
+        Some(raw) => {
+            let new_json =
+                crate::panel_photo::validate_final_photos_json(expected_book_id, Some(raw))
+                    .map_err(crate::panel_photo::photo_err_to_storage)?;
+            let mut keys = match detail.img_json.as_deref() {
+                Some(old) if !old.trim().is_empty() => crate::panel_photo::decode_photo_paths(old)
+                    .ok_or_else(|| StorageError::Invalid("已有图片数据非法".into()))?,
+                _ => Vec::new(),
+            };
+            let Some(new_json) = new_json else {
+                return Ok(());
+            };
+            let new_keys = crate::panel_photo::decode_photo_paths(&new_json)
+                .ok_or_else(|| StorageError::Invalid("照片数据非法".into()))?;
+            for key in new_keys {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            let encoded = crate::panel_photo::encode_photo_paths(&keys);
+            if encoded.len() > crate::panel_photo::MAX_PHOTOS_JSON_BYTES {
+                return Err(StorageError::Invalid("照片数据过长".into()));
+            }
+            Some(encoded)
+        }
+        None => detail.img_json.clone(),
+    };
+    let old_remark = detail.remark.as_deref().unwrap_or("").trim().to_string();
+    let trimmed = remark.trim();
+    let merged_remark = if trimmed.is_empty() || old_remark.contains(trimmed) {
+        detail.remark.clone()
+    } else if old_remark.is_empty() {
+        Some(trimmed.to_string())
+    } else {
+        let joined = format!("{old_remark}；{trimmed}");
+        if joined.chars().count() > MAX_PANEL_REMARK_CHARS {
+            return Err(StorageError::Invalid("备注过长".into()));
+        }
+        Some(joined)
+    };
+    if merged_photos != detail.img_json || merged_remark != detail.remark {
+        tx.execute(
+            "UPDATE details SET img_json = ?1, remark = ?2 WHERE id = ?3",
+            rusqlite::params![merged_photos, merged_remark, detail_id],
+        )?;
+    }
+    Ok(())
 }
 
 /// 读取已确认草稿对应的明细 id（无则 None）。
@@ -1996,26 +2136,11 @@ impl QuickEntryError {
     }
 }
 
-/// 快速记账（通知常驻栏「+」）：当前账本手工入库，无草稿、无通知、无幂等键。
+/// 校验快速记账目标账本仍是当前活动账本、存在且为人民币账本。
 ///
-/// 面板回传的 `book_id` 在真正写入前再核对一次：通知里的面板可能停留过账本切换，
-/// 过期 bookId 必须拒绝而不是写进另一个账本。
-///
-/// 校验顺序与 [`crate::api::save_detail_full_on`] 一致：账本 → 引用归属 → 分类类型 →
-/// 手工入库（内部同事务重算余额）。
+/// 供 JNI 在落盘照片前提前确定期望账本，`quick_entry_on` 内部复用同一口径。
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn quick_entry_on(
-    conn: &Connection,
-    book_id: i64,
-    kind: i32,
-    amount_cents: i64,
-    category_id: i64,
-    account_id: i64,
-    target_account_id: i64,
-    remark: &str,
-    now_ms: TimestampMs,
-) -> Result<i64, QuickEntryError> {
+pub(crate) fn validate_quick_book(conn: &Connection, book_id: i64) -> Result<(), QuickEntryError> {
     if book_id != current_book_id(conn) {
         return Err(QuickEntryError::new(
             quick_result::BOOK,
@@ -2042,6 +2167,32 @@ pub(crate) fn quick_entry_on(
             "non-RMB book is read-only",
         ));
     }
+    Ok(())
+}
+
+/// 快速记账（通知常驻栏「+」）：当前账本手工入库，无草稿、无通知、无幂等键。
+///
+/// 面板回传的 `book_id` 在真正写入前再核对一次：通知里的面板可能停留过账本切换，
+/// 过期 bookId 必须拒绝而不是写进另一个账本。`photos_img_json` 为已 materialize
+/// 的最终 `{"s":[...]}`（无照片 `None`），与明细插入同事务写入 `img_json`。
+///
+/// 校验顺序与 [`crate::api::save_detail_full_on`] 一致：账本 → 引用归属 → 分类类型 →
+/// 照片/备注参数 → 手工入库（内部同事务重算余额）。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn quick_entry_on(
+    conn: &Connection,
+    book_id: i64,
+    kind: i32,
+    amount_cents: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    remark: &str,
+    photos_img_json: Option<&str>,
+    now_ms: TimestampMs,
+) -> Result<i64, QuickEntryError> {
+    validate_quick_book(conn, book_id)?;
     if !(0..=2).contains(&kind) {
         return Err(QuickEntryError::new(
             quick_result::PARAM,
@@ -2092,6 +2243,19 @@ pub(crate) fn quick_entry_on(
             ));
         }
     }
+    if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
+        return Err(QuickEntryError::new(quick_result::PARAM, "remark too long"));
+    }
+    let photos = crate::panel_photo::validate_final_photos_json(book_id, photos_img_json).map_err(
+        |error| match error {
+            crate::panel_photo::PhotoError::Param(message) => {
+                QuickEntryError::new(quick_result::PARAM, &message)
+            }
+            crate::panel_photo::PhotoError::Storage(storage) => {
+                QuickEntryError::storage(quick_result::STORAGE, storage)
+            }
+        },
+    )?;
     insert_manual_on(
         conn,
         kind,
@@ -2105,6 +2269,7 @@ pub(crate) fn quick_entry_on(
         remark.to_string(),
         seed::RMB_ID,
         1000,
+        photos,
     )
     .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))
 }
@@ -2188,7 +2353,11 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
           \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
           \"draft\":\"{}\",\"chooseCategory\":\"{}\",\"more\":\"{}\",\
           \"search\":\"{}\",\"all\":\"{}\",\
-          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\"}}}}",
+          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\",\
+          \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
+          \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
+          \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
+          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\"}}}}",
         book_id,
         json_escape(&book.name),
         account_id,
@@ -2212,6 +2381,19 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
         json_escape(s.auto_draft_saved),
         json_escape(s.auto_invalid_amount),
         json_escape(s.auto_save_failed),
+        json_escape(s.remark_hint),
+        json_escape(s.auto_panel_photos),
+        json_escape(s.auto_panel_photo_add),
+        json_escape(s.auto_panel_photo_camera),
+        json_escape(s.auto_panel_photo_gallery),
+        json_escape(s.auto_panel_photo_delete),
+        json_escape(s.auto_panel_photo_limit),
+        json_escape(s.auto_panel_photo_unavailable),
+        json_escape(s.auto_panel_photo_empty),
+        json_escape(s.auto_panel_photo_too_large),
+        json_escape(s.auto_panel_photo_failed),
+        json_escape(s.auto_panel_photo_busy),
+        json_escape(s.auto_draft_drop_confirm),
     ))
 }
 
@@ -2301,7 +2483,11 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
           \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
           \"draft\":\"{}\",\"chooseCategory\":\"{}\",\"more\":\"{}\",\
           \"search\":\"{}\",\"all\":\"{}\",\
-          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\"}}}}",
+          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\",\
+          \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
+          \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
+          \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
+          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\"}}}}",
         draft.id,
         json_escape(&book.name),
         draft.kind,
@@ -2331,6 +2517,19 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
         json_escape(s.auto_draft_saved),
         json_escape(s.auto_invalid_amount),
         json_escape(s.auto_save_failed),
+        json_escape(s.remark_hint),
+        json_escape(s.auto_panel_photos),
+        json_escape(s.auto_panel_photo_add),
+        json_escape(s.auto_panel_photo_camera),
+        json_escape(s.auto_panel_photo_gallery),
+        json_escape(s.auto_panel_photo_delete),
+        json_escape(s.auto_panel_photo_limit),
+        json_escape(s.auto_panel_photo_unavailable),
+        json_escape(s.auto_panel_photo_empty),
+        json_escape(s.auto_panel_photo_too_large),
+        json_escape(s.auto_panel_photo_failed),
+        json_escape(s.auto_panel_photo_busy),
+        json_escape(s.auto_draft_drop_confirm),
     ))
 }
 
@@ -3803,6 +4002,7 @@ mod tests {
             foreign,
             0,
             "",
+            None,
             1_760_000_001_000,
             Lang::Zh
         )
@@ -3817,6 +4017,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "",
+            None,
             1_760_000_002_000,
             Lang::Zh,
         )
@@ -3915,6 +4116,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "",
+            None,
             now + 10,
             Lang::Zh,
         )
@@ -3948,8 +4150,8 @@ mod tests {
             },
         )
         .unwrap();
-        let err =
-            confirm_draft_on(&conn, id, 2, 10_000, 0, 0, 0, "", now + 10, Lang::Zh).unwrap_err();
+        let err = confirm_draft_on(&conn, id, 2, 10_000, 0, 0, 0, "", None, now + 10, Lang::Zh)
+            .unwrap_err();
         assert!(
             matches!(err, StorageError::Invalid(ref m) if m.contains("转出账户")),
             "应要求选择转出账户: {err:?}"
@@ -3998,9 +4200,20 @@ mod tests {
         )
         .unwrap();
         // RP-04：非人民币账本只读，自动确认也不得写入
-        assert!(
-            confirm_draft_on(&conn, id, 0, 100, 0, 0, 0, "", 1_760_000_001_000, Lang::Zh).is_err()
-        );
+        assert!(confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            0,
+            0,
+            "",
+            None,
+            1_760_000_001_000,
+            Lang::Zh
+        )
+        .is_err());
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM details WHERE book_id = 9", [], |r| {
                 r.get(0)
@@ -4435,6 +4648,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "   ",
+            None,
             1_760_000_000_000,
         )
         .unwrap();
@@ -4465,6 +4679,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "",
+            None,
             1,
         )
         .unwrap_err();
@@ -4489,6 +4704,7 @@ mod tests {
             account2,
             0,
             "",
+            None,
             now,
         )
         .unwrap_err();
@@ -4503,6 +4719,7 @@ mod tests {
             account2,
             0,
             "",
+            None,
             now,
         )
         .unwrap_err();
@@ -4523,6 +4740,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "",
+            None,
             1_760_000_000_000,
         )
         .unwrap_err();
@@ -4543,6 +4761,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             target,
             "",
+            None,
             1_760_000_000_000,
         )
         .unwrap();
@@ -4560,6 +4779,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             seed::DEFAULT_ACCOUNT_ID,
             "",
+            None,
             1_760_000_000_000,
         )
         .unwrap_err();
@@ -4573,6 +4793,7 @@ mod tests {
             seed::DEFAULT_ACCOUNT_ID,
             0,
             "",
+            None,
             1_760_000_000_000,
         )
         .unwrap_err();
@@ -4596,6 +4817,7 @@ mod tests {
             0,
             0,
             "",
+            None,
             1_760_000_000_000,
         )
         .unwrap();
@@ -5120,5 +5342,794 @@ mod tests {
         assert!(matches!(store(&a), StoreResult::Stored { .. }));
         assert!(matches!(store(&b), StoreResult::Stored { .. }));
         let _ = std::fs::remove_file(&db);
+    }
+
+    // ---- 面板备注/照片（ADR-0078）----
+
+    fn temp_panel_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-auto-panel-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn panel_token() -> String {
+        "abcdef0123456789abcdef0123456789".to_string()
+    }
+
+    fn write_panel_stage(
+        files_dir: &std::path::Path,
+        token: &str,
+        seq: u32,
+        bytes: &[u8],
+    ) -> String {
+        let dir = files_dir.join("panel-photo-stage").join(token);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{seq}.jpg")), bytes).unwrap();
+        format!("{{\"s\":[\"{token}/{seq}.jpg\"]}}")
+    }
+
+    fn details_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn quick_entry_with_photos_writes_remark_img_json_and_reuses_single_tx() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let files_dir = temp_panel_dir("quick-photo");
+        let token = panel_token();
+        let manifest = write_panel_stage(&files_dir, &token, 0, b"jpeg");
+        let now = 1_760_000_000_000;
+        let id = crate::panel_photo::run_confirm_with_photos(
+            &conn,
+            &files_dir,
+            seed::DEFAULT_BOOK_ID,
+            &manifest,
+            now,
+            |photos| {
+                quick_entry_on(
+                    &conn,
+                    seed::DEFAULT_BOOK_ID,
+                    detail_type::EXPENSE,
+                    1234,
+                    cat,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "合成-午餐",
+                    photos,
+                    now,
+                )
+            },
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.from_src, source::MANUAL);
+        assert_eq!(d.remark.as_deref(), Some("合成-午餐"));
+        assert_eq!(
+            d.img_json.as_deref(),
+            Some(format!("{{\"s\":[\"book_1/panel_{token}_0.jpg\"]}}").as_str())
+        );
+        let bal = AccountRepo::new(&conn)
+            .get(seed::DEFAULT_ACCOUNT_ID)
+            .unwrap()
+            .balance_cents;
+        assert_eq!(bal, -1234, "余额只算一次");
+        assert_eq!(count_config_prefix(&conn, "auto_draft:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+        let target = files_dir
+            .join("rstar-photos/gen-1760000000000/photos/book_1")
+            .join(format!("panel_{token}_0.jpg"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"jpeg");
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn quick_entry_rejects_bad_photos_with_param_and_no_side_effects() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let now = 1_760_000_000_000;
+        let before_balance = AccountRepo::new(&conn)
+            .get(seed::DEFAULT_ACCOUNT_ID)
+            .unwrap()
+            .balance_cents;
+        let token = panel_token();
+        let files_dir = temp_panel_dir("quick-bad");
+        let cross = format!("{{\"s\":[\"book_2/panel_{token}_0.jpg\"]}}");
+        let ten: Vec<String> = (0..10)
+            .map(|i| format!("\"book_1/panel_{token}_{i}.jpg\""))
+            .collect();
+        let ten = format!("{{\"s\":[{}]}}", ten.join(","));
+        let wrong = format!("{{\"s\":[\"book_1/evil_{token}_0.jpg\"]}}");
+        for bad in [cross.as_str(), ten.as_str(), wrong.as_str(), "not json"] {
+            let err = quick_entry_on(
+                &conn,
+                seed::DEFAULT_BOOK_ID,
+                detail_type::EXPENSE,
+                100,
+                cat,
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+                "",
+                Some(bad),
+                now,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, quick_result::PARAM, "bad={bad}");
+        }
+        let long_remark = "a".repeat(20_001);
+        let err = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            &long_remark,
+            None,
+            now,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::PARAM);
+        let err = crate::panel_photo::run_confirm_with_photos::<i64, QuickEntryError, _>(
+            &conn,
+            &files_dir,
+            seed::DEFAULT_BOOK_ID,
+            "{\"s\":[\"bad\"]}",
+            now,
+            |photos| {
+                quick_entry_on(
+                    &conn,
+                    seed::DEFAULT_BOOK_ID,
+                    detail_type::EXPENSE,
+                    100,
+                    cat,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "",
+                    photos,
+                    now,
+                )
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::panel_photo::ConfirmError::Photo(crate::panel_photo::PhotoError::Param(_))
+        ));
+        assert_eq!(details_count(&conn), 0);
+        assert_eq!(
+            AccountRepo::new(&conn)
+                .get(seed::DEFAULT_ACCOUNT_ID)
+                .unwrap()
+                .balance_cents,
+            before_balance
+        );
+        assert!(!files_dir.join("rstar-photos").exists());
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn quick_entry_empty_photos_leaves_img_json_null() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let id = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            Some("{\"s\":[]}"),
+            1_760_000_000_000,
+        )
+        .unwrap();
+        assert!(DetailRepo::new(&conn).get(id).unwrap().img_json.is_none());
+    }
+
+    #[test]
+    fn confirm_draft_with_photos_writes_img_json_and_deletes_draft() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 2345,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "原标题".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let cfg = auto_config(&conn).unwrap();
+        let files_dir = temp_panel_dir("draft-photo");
+        let token = panel_token();
+        let manifest = write_panel_stage(&files_dir, &token, 0, b"img");
+        let result = crate::panel_photo::run_confirm_with_photos(
+            &conn,
+            &files_dir,
+            cfg.book_id,
+            &manifest,
+            now,
+            |photos| {
+                confirm_draft_on(
+                    &conn,
+                    id,
+                    0,
+                    2345,
+                    0,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "合成-备注",
+                    photos,
+                    now + 10,
+                    Lang::Zh,
+                )
+            },
+        )
+        .unwrap();
+        let detail_id = match result {
+            StoreResult::Stored { detail_id, .. } => detail_id,
+            other => panic!("unexpected: {other:?}"),
+        };
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(d.from_src, source::AUTO);
+        assert_eq!(d.remark.as_deref(), Some("合成-备注"));
+        assert_eq!(
+            d.img_json.as_deref(),
+            Some(format!("{{\"s\":[\"book_1/panel_{token}_0.jpg\"]}}").as_str())
+        );
+        assert!(list_drafts(&conn).unwrap().is_empty());
+        let target = files_dir
+            .join(format!("rstar-photos/gen-{now}/photos/book_1"))
+            .join(format!("panel_{token}_0.jpg"));
+        assert!(target.is_file());
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn confirm_draft_bad_photos_preserves_draft_and_claim_and_no_detail() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 2345,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let token = panel_token();
+        let bad = format!("{{\"s\":[\"book_2/panel_{token}_0.jpg\"]}}");
+        assert!(confirm_draft_on(
+            &conn,
+            id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            Some(&bad),
+            now + 10,
+            Lang::Zh,
+        )
+        .is_err());
+        let long_remark = "b".repeat(20_001);
+        assert!(confirm_draft_on(
+            &conn,
+            id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            &long_remark,
+            None,
+            now + 10,
+            Lang::Zh,
+        )
+        .is_err());
+        assert_eq!(list_drafts(&conn).unwrap().len(), 1);
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
+        assert_eq!(details_count(&conn), 0);
+        confirm_draft_on(
+            &conn,
+            id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now + 20,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert_eq!(details_count(&conn), 1);
+    }
+
+    #[test]
+    fn confirm_draft_idempotent_second_confirm_merges_photos_and_remark() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 500,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let first = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now + 10,
+            Lang::Zh,
+        )
+        .unwrap();
+        let detail_id = match first {
+            StoreResult::Stored { detail_id, .. } => detail_id,
+            other => panic!("unexpected: {other:?}"),
+        };
+        let files_dir = temp_panel_dir("draft-idem");
+        let token = panel_token();
+        let manifest = write_panel_stage(&files_dir, &token, 0, b"img");
+        let cfg = auto_config(&conn).unwrap();
+        for i in 0..2 {
+            let result = crate::panel_photo::run_confirm_with_photos(
+                &conn,
+                &files_dir,
+                cfg.book_id,
+                &manifest,
+                now + 20 + i,
+                |photos| {
+                    confirm_draft_on(
+                        &conn,
+                        id,
+                        0,
+                        500,
+                        0,
+                        seed::DEFAULT_ACCOUNT_ID,
+                        0,
+                        "补记",
+                        photos,
+                        now + 20 + i,
+                        Lang::Zh,
+                    )
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                result,
+                StoreResult::Stored { detail_id: got, .. } if got == detail_id
+            ));
+        }
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(
+            d.img_json.as_deref(),
+            Some(format!("{{\"s\":[\"book_1/panel_{token}_0.jpg\"]}}").as_str())
+        );
+        assert_eq!(d.remark.as_deref(), Some("补记"));
+        assert_eq!(details_count(&conn), 1);
+        let gen_dirs: Vec<_> = std::fs::read_dir(files_dir.join("rstar-photos"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("gen-"))
+            .collect();
+        assert_eq!(gen_dirs.len(), 1);
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn confirm_draft_duplicate_order_attaches_photos_and_merges_remark() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 500,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        ConfigRepo::new(&conn)
+            .set(&format!("{DRAFT_ROW_PREFIX}{id}"), "ord-dup")
+            .unwrap();
+        let old_keys: Vec<String> = (0..10).map(|i| format!("book_1/old_{i}.jpg")).collect();
+        let existing_id = DetailRepo::new(&conn)
+            .insert(&rstar_storage::repo::Detail {
+                book_id: 1,
+                detail_type: 0,
+                time_ms: now,
+                amount_cents: 500,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                remark: Some("旧备注".into()),
+                img_json: Some(crate::panel_photo::encode_photo_paths(&old_keys)),
+                last_update_ms: now,
+                import_row_key: Some("ord-dup".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let files_dir = temp_panel_dir("draft-dup");
+        let token = panel_token();
+        let manifest = write_panel_stage(&files_dir, &token, 0, b"img");
+        let cfg = auto_config(&conn).unwrap();
+        let result = crate::panel_photo::run_confirm_with_photos(
+            &conn,
+            &files_dir,
+            cfg.book_id,
+            &manifest,
+            now + 10,
+            |photos| {
+                confirm_draft_on(
+                    &conn,
+                    id,
+                    0,
+                    500,
+                    0,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "新备注",
+                    photos,
+                    now + 10,
+                    Lang::Zh,
+                )
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            result,
+            StoreResult::Stored { detail_id, .. } if detail_id == existing_id
+        ));
+        let d = DetailRepo::new(&conn).get(existing_id).unwrap();
+        let keys = crate::panel_photo::decode_photo_paths(d.img_json.as_deref().unwrap()).unwrap();
+        assert_eq!(keys.len(), 11, "旧 >9 张保留并追加新 key");
+        assert_eq!(keys[10], format!("book_1/panel_{token}_0.jpg"));
+        assert_eq!(d.remark.as_deref(), Some("旧备注；新备注"));
+        assert_eq!(details_count(&conn), 1);
+        assert!(list_drafts(&conn).unwrap().is_empty());
+        assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 1);
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 1);
+        let id2 = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 500,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        ConfigRepo::new(&conn)
+            .set(&format!("{DRAFT_ROW_PREFIX}{id2}"), "ord-dup")
+            .unwrap();
+        let big_old = "x".repeat(19_000);
+        conn.execute(
+            "UPDATE details SET remark = ?1 WHERE id = ?2",
+            rusqlite::params![big_old, existing_id],
+        )
+        .unwrap();
+        let new_remark = "y".repeat(2_000);
+        let photo_json = format!("{{\"s\":[\"book_1/panel_{token}_0.jpg\"]}}");
+        let err = confirm_draft_on(
+            &conn,
+            id2,
+            0,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            &new_remark,
+            Some(&photo_json),
+            now + 30,
+            Lang::Zh,
+        );
+        assert!(err.is_err());
+        assert_eq!(details_count(&conn), 1);
+        assert!(list_drafts(&conn).unwrap().iter().any(|d| d.id == id2));
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 1);
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn confirm_draft_duplicate_order_merge_failure_rolls_back_draft() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 500,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        ConfigRepo::new(&conn)
+            .set(&format!("{DRAFT_ROW_PREFIX}{id}"), "ord-bad")
+            .unwrap();
+        let existing_id = DetailRepo::new(&conn)
+            .insert(&rstar_storage::repo::Detail {
+                book_id: 1,
+                detail_type: 0,
+                time_ms: now,
+                amount_cents: 500,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                img_json: Some("not json".into()),
+                last_update_ms: now,
+                import_row_key: Some("ord-bad".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let token = panel_token();
+        let good = format!("{{\"s\":[\"book_1/panel_{token}_0.jpg\"]}}");
+        let err = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            500,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "新备注",
+            Some(&good),
+            now + 10,
+            Lang::Zh,
+        );
+        assert!(err.is_err());
+        let d = DetailRepo::new(&conn).get(existing_id).unwrap();
+        assert_eq!(d.img_json.as_deref(), Some("not json"));
+        assert!(d.remark.is_none());
+        assert!(list_drafts(&conn).unwrap().iter().any(|d| d.id == id));
+        assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
+        assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+    }
+
+    #[test]
+    fn panel_json_labels_include_photo_and_remark_hint_zh_en() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let draft_id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        for lang in [Lang::Zh, Lang::En] {
+            for json in [
+                panel_json(&conn, 0, lang).unwrap(),
+                panel_json(&conn, draft_id, lang).unwrap(),
+            ] {
+                for key in [
+                    "remarkHint",
+                    "photos",
+                    "photoAdd",
+                    "photoCamera",
+                    "photoGallery",
+                    "photoDelete",
+                    "photoLimit",
+                    "photoUnavailable",
+                    "photoEmpty",
+                    "photoTooLarge",
+                    "photoFailed",
+                    "photoBusy",
+                    "draftDropConfirm",
+                    "remark",
+                ] {
+                    assert!(json.contains(&format!("\"{key}\"")), "missing {key}");
+                }
+            }
+        }
+        let draft_json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
+        assert!(
+            !draft_json.contains("\"bookId\""),
+            "草稿 JSON 保持无 bookId"
+        );
+        let quick_json = panel_json(&conn, 0, Lang::Zh).unwrap();
+        assert!(quick_json.contains("\"remarkHint\":\"点此输入备注…\""));
+        let en = panel_json(&conn, 0, Lang::En).unwrap();
+        assert!(en.contains("\"photoAdd\":\"Add photo\""));
+        assert!(en.contains("Notes and photos won"));
+    }
+
+    #[test]
+    fn confirm_draft_nonempty_photos_without_current_creates_gen_and_recovery_gate_rejects_when_active(
+    ) {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let files_dir = temp_panel_dir("draft-gen");
+        let token = panel_token();
+        let manifest = write_panel_stage(&files_dir, &token, 0, b"img");
+        // 恢复临界区内：JNI 的 try_read 与孤儿回收都被拒绝，不落最终文件。
+        let gate = crate::recovery_gate::enter("test").unwrap();
+        assert!(crate::recovery_gate::try_read().is_err());
+        assert!(crate::panel_photo::reclaim_orphan_panel_photos(&conn, &files_dir, now).is_err());
+        assert!(!files_dir.join("rstar-photos").exists());
+        drop(gate);
+        let cfg = auto_config(&conn).unwrap();
+        let result = crate::panel_photo::run_confirm_with_photos(
+            &conn,
+            &files_dir,
+            cfg.book_id,
+            &manifest,
+            now,
+            |photos| {
+                confirm_draft_on(
+                    &conn,
+                    id,
+                    0,
+                    100,
+                    0,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "",
+                    photos,
+                    now + 10,
+                    Lang::Zh,
+                )
+            },
+        )
+        .unwrap();
+        assert!(matches!(result, StoreResult::Stored { .. }));
+        let current = std::fs::read_to_string(files_dir.join("rstar-photos/CURRENT")).unwrap();
+        assert_eq!(current, format!("gen-{now}"));
+        assert!(rstar_storage::photo_sync::is_strict_generation_name(
+            &current
+        ));
+        let target = files_dir
+            .join(format!("rstar-photos/gen-{now}/photos/book_1"))
+            .join(format!("panel_{token}_0.jpg"));
+        assert!(target.is_file());
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn confirm_draft_stage_manifest_rejects_missing_stage_without_side_effects() {
+        let conn = seeded();
+        let now = 1_760_000_000_000;
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: now,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: now,
+            },
+        )
+        .unwrap();
+        let files_dir = temp_panel_dir("draft-missing");
+        let token = panel_token();
+        let manifest = format!("{{\"s\":[\"{token}/0.jpg\"]}}");
+        let cfg = auto_config(&conn).unwrap();
+        let err = crate::panel_photo::run_confirm_with_photos::<StoreResult, StorageError, _>(
+            &conn,
+            &files_dir,
+            cfg.book_id,
+            &manifest,
+            now,
+            |photos| {
+                confirm_draft_on(
+                    &conn,
+                    id,
+                    0,
+                    100,
+                    0,
+                    seed::DEFAULT_ACCOUNT_ID,
+                    0,
+                    "",
+                    photos,
+                    now + 10,
+                    Lang::Zh,
+                )
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::panel_photo::ConfirmError::Photo(crate::panel_photo::PhotoError::Param(_))
+        ));
+        assert_eq!(details_count(&conn), 0);
+        assert!(list_drafts(&conn).unwrap().iter().any(|d| d.id == id));
+        assert!(!files_dir.join("rstar-photos").exists());
+        std::fs::remove_dir_all(&files_dir).ok();
     }
 }

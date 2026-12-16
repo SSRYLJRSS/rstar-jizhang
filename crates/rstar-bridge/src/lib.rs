@@ -27,6 +27,9 @@ pub(crate) mod auto_result;
 // ADR-0058：自动记账规则增量覆盖层（纯数据；解析器在有 IO 的 bridge 层）
 pub mod rules;
 
+// ADR-0078：面板照片 staging 校验、确定性落盘与孤儿回收（JNI 与宿主单测共用）。
+pub(crate) mod panel_photo;
+
 // JNI 导出仅安卓目标编译（宿主端不引入 jni 依赖，保证宿主三门零开销）
 #[cfg(target_os = "android")]
 pub mod auto_jni;
