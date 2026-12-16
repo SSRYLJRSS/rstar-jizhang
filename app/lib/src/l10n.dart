@@ -3139,6 +3139,9 @@ abstract class RstarStrings {
   /// 编辑币种时小数位不可修改的说明。
   String get fxCurrencyDecimalsImmutable;
 
+  /// 新增币种已落库但后续步骤失败时，小数位已锁定的说明。
+  String get fxCurrencySavedDecimalsLocked;
+
   /// 旧币种小数位未知的审计提示。
   String get fxCurrencyDecimalsUnknownHint;
 
@@ -6100,6 +6103,8 @@ class RstarStringsZh extends RstarStrings {
   String get fxCurrencyInvalidRate => '请输入有效汇率，例如 7.1234';
   @override
   String get fxCurrencyDecimalsImmutable => '已有币种创建后不可修改小数位';
+  @override
+  String get fxCurrencySavedDecimalsLocked => '币种已创建，小数位不可再修改';
   @override
   String get fxCurrencyDecimalsUnknownHint =>
       '旧币种无法确认真实小数位，不能用于新选择或新记账，仅可编辑元数据';
@@ -9218,6 +9223,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get fxCurrencyDecimalsImmutable =>
       'Decimal places cannot be changed after creation';
+  @override
+  String get fxCurrencySavedDecimalsLocked =>
+      'Currency created; decimal places can no longer be changed';
   @override
   String get fxCurrencyDecimalsUnknownHint =>
       'This legacy currency has unknown decimal places and cannot be used for new entries; only metadata can be edited.';

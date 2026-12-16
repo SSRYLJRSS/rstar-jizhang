@@ -3,7 +3,9 @@
 // 扫描器只负责把结构拆成字符串、原文数字 token 与容器；汇率字符串原样交给
 // Rust 解析，避免二进制浮点在中途改写汇率或丢精度。JSON 侧宽容空白、BOM、
 // 字段顺序与未知字段，对语法、括号、字符串与数字写法严格；XML 侧识别 ECB
-// daily 的 `<Cube time='...'>`、`<Cube currency='USD' rate='...'/>`（单/双引号）。
+// daily 的 `<Cube time='...'>`、`<Cube currency='USD' rate='...'/>`（单/双引号），
+// 并用标签栈校验开闭配对以拒绝截断/错配响应。XML 侧是所需 token 扫描而非完整
+// XML 解析器（不解析实体、命名空间与 DTD）。
 library;
 
 import '../rust/api.dart' show FxCatalogEntryInput, FxQuoteInput;
@@ -430,6 +432,7 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
   String? date;
   final quotes = <EcbXmlQuote>[];
   final seen = <String>{};
+  final tagStack = <String>[];
   while (pos < length) {
     final lt = xml.indexOf('<', pos);
     if (lt < 0) break;
@@ -460,9 +463,25 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
       continue;
     }
     if (xml.startsWith('</', lt)) {
-      final end = xml.indexOf('>', lt + 2);
-      if (end < 0) throw const FormatException('unterminated closing tag');
-      pos = end + 1;
+      var i = lt + 2;
+      if (i >= length || !_isXmlNameChar(xml.codeUnitAt(i))) {
+        throw const FormatException('invalid closing XML tag');
+      }
+      while (i < length && _isXmlNameChar(xml.codeUnitAt(i))) {
+        i++;
+      }
+      final closeName = xml.substring(lt + 2, i);
+      while (i < length && _isXmlSpace(xml.codeUnitAt(i))) {
+        i++;
+      }
+      if (i >= length || xml.codeUnitAt(i) != 0x3E) {
+        throw const FormatException('unterminated closing XML tag');
+      }
+      if (tagStack.isEmpty || tagStack.last != closeName) {
+        throw const FormatException('mismatched closing XML tag');
+      }
+      tagStack.removeLast();
+      pos = i + 1;
       continue;
     }
     var i = lt + 1;
@@ -474,6 +493,7 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
     }
     final tagName = xml.substring(lt + 1, i);
     final attrs = <String, String>{};
+    var selfClosing = false;
     while (true) {
       while (i < length && _isXmlSpace(xml.codeUnitAt(i))) {
         i++;
@@ -488,6 +508,7 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
         if (i + 1 >= length || xml.codeUnitAt(i + 1) != 0x3E) {
           throw const FormatException('invalid self-closing XML tag');
         }
+        selfClosing = true;
         i += 2;
         break;
       }
@@ -535,6 +556,7 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
       attrs[attrName] = value;
     }
     pos = i;
+    if (!selfClosing) tagStack.add(tagName);
     if (tagName != 'Cube') continue;
     final time = attrs['time'];
     if (time != null && time.isNotEmpty) {
@@ -556,6 +578,9 @@ EcbXmlDaily parseEcbDailyXml(String xml) {
     }
     if (!seen.add(currency.toUpperCase())) continue;
     quotes.add(EcbXmlQuote(currency: currency, rateDecimal: rate));
+  }
+  if (tagStack.isNotEmpty) {
+    throw FormatException('unclosed XML tag: ${tagStack.last}');
   }
   return EcbXmlDaily(date: date ?? '', quotes: quotes);
 }

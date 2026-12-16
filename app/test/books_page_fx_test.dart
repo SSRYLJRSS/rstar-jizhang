@@ -165,7 +165,7 @@ void main() {
     );
     await tester.enterText(
       find.byKey(const ValueKey<String>('currency.symbolField')),
-      '€',
+      ' € ',
     );
     await tester.tap(
       find.descendant(
@@ -269,6 +269,10 @@ void main() {
     await tester.enterText(
       find.byKey(const ValueKey<String>('currency.nameField')),
       '旧币改',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.symbolField')),
+      '     ',
     );
     await tester.tap(
       find.byKey(const ValueKey<String>('currency.enabledSwitch')),
@@ -477,5 +481,210 @@ void main() {
     );
     expect(api.catalogInputs.single.entries.single.code, 'USD');
     expect(find.text(s.fxCatalogMerged(2, 1, 1)), findsOneWidget);
+  });
+
+  testWidgets('切换联网开关只提交已保存地址，未保存的非法 URL 草稿不拦住开关', (tester) async {
+    api.settings = makeFxSettings(
+      enabled: false,
+      consentVersion: 0,
+      selfHostUrl: 'https://saved.example.com',
+      lastSyncMs: fixedNow.millisecondsSinceEpoch - 3600 * 1000,
+      lastRateDate: '2026-12-15',
+    );
+    await pumpBooks(tester);
+    final field = find.byKey(const ValueKey<String>('fx.selfHostField'));
+    await tester.enterText(field, 'http://insecure.example.com');
+    await tester.tap(find.byKey(const ValueKey<String>('fx.enabledSwitch')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentAgree')));
+    await tester.pumpAndSettle();
+
+    expect(api.acceptConsentVersions, <int>[1]);
+    final input = api.setSettingsInputs.single;
+    expect(input.enabled, isTrue);
+    expect(input.selfHostUrl, 'https://saved.example.com');
+    expect(input.sourceOrder, <String>['frankfurter', 'ecb']);
+    expect(find.text(s.fxErrorInvalidUrl), findsNothing);
+    expect(
+      tester.widget<TextField>(field).controller?.text,
+      'http://insecure.example.com',
+      reason: '保存按钮之外不改写用户输入草稿',
+    );
+  });
+
+  testWidgets('同意成功但保存设置失败：本地保持 consent，下次开启不重复弹同意框', (tester) async {
+    api.settings = makeFxSettings(
+      enabled: false,
+      consentVersion: 0,
+      selfHostUrl: 'https://saved.example.com',
+      lastSyncMs: fixedNow.millisecondsSinceEpoch - 3600 * 1000,
+      lastRateDate: '2026-12-15',
+    );
+    var failOnce = true;
+    api.onSetSettings = (input) async {
+      if (failOnce) {
+        failOnce = false;
+        throw const BridgeError(message: 'FX_ERR:internal: boom detail');
+      }
+      api.settings = makeFxSettings(
+        enabled: input.enabled,
+        consentVersion: api.settings.consentVersion.toInt(),
+        sourceOrder: input.sourceOrder,
+        selfHostUrl: input.selfHostUrl,
+        lastSyncMs: api.settings.lastSyncMs.toInt(),
+        lastRateDate: api.settings.lastRateDate,
+      );
+      return api.settings;
+    };
+    await pumpBooks(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('fx.enabledSwitch')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentAgree')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(s.fxErrorGeneric), findsOneWidget);
+    expect(find.textContaining('boom detail'), findsNothing);
+    expect(api.acceptConsentVersions, <int>[1]);
+    expect(api.setSettingsInputs.length, 1);
+    expect(api.settings.enabled, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey<String>('fx.enabledSwitch')));
+    await tester.pumpAndSettle();
+    expect(find.text(s.fxConsentTitle), findsNothing);
+    expect(api.acceptConsentVersions, <int>[1]);
+    expect(api.setSettingsInputs.length, 2);
+    expect(api.setSettingsInputs.last.enabled, isTrue);
+    expect(api.setSettingsInputs.last.selfHostUrl, 'https://saved.example.com');
+    expect(api.settings.enabled, isTrue);
+  });
+
+  testWidgets('保存币种成功但手动汇率失败后取消：小数位锁定并说明，关闭后重载可见新币种', (tester) async {
+    api.setManualRateError = const BridgeError(
+      message: 'FX_ERR:rate_invalid: secret detail',
+    );
+    await pumpBooks(tester);
+    await openAddCurrency(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.codeField')),
+      'EUR',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.nameField')),
+      '欧元',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.symbolField')),
+      '€',
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('currency.decimals')),
+        matching: find.text('0'),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.rateField')),
+      '7.5',
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('currency.save')));
+    await tester.pumpAndSettle();
+
+    expect(api.saveCurrencyInputs.single.code, 'EUR');
+    expect(api.saveCurrencyInputs.single.symbol, '€');
+    expect(api.saveCurrencyInputs.single.decimals.toInt(), 0);
+    expect(api.manualRateCalls.single.currencyId, 100);
+    expect(
+      find.byKey(const ValueKey<String>('currency.error')),
+      findsOneWidget,
+    );
+    expect(find.text(s.fxErrorRateInvalid), findsOneWidget);
+    expect(find.textContaining('secret detail'), findsNothing);
+    final segmented = tester.widget<SegmentedButton<int>>(
+      find.byKey(const ValueKey<String>('currency.decimals')),
+    );
+    expect(segmented.onSelectionChanged, isNull);
+    expect(segmented.selected, <int>{0});
+    expect(find.text(s.fxCurrencySavedDecimalsLocked), findsOneWidget);
+    expect(find.text(s.fxCurrencyEditTitle), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('currency.tile-100')),
+      findsNothing,
+    );
+
+    // Rust 侧保存币种已落库；模拟该行存在，取消关闭后列表应重载显示。
+    api.currencies = <CurrencyDto>[
+      ...api.currencies,
+      makeCurrency(
+        id: 100,
+        code: 'EUR',
+        name: '欧元',
+        symbol: '€',
+        decimals: 0,
+        auto: false,
+        enabled: false,
+      ),
+    ];
+    final listCalls = api.listCurrenciesCalls;
+    await tester.tap(find.text(s.cancel));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.listCurrenciesCalls, greaterThan(listCalls));
+    expect(
+      find.byKey(const ValueKey<String>('currency.tile-100')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('部分保存后点遮罩关闭同样触发重载', (tester) async {
+    api.setManualRateError = const BridgeError(
+      message: 'FX_ERR:rate_invalid: bad',
+    );
+    await pumpBooks(tester);
+    await openAddCurrency(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.codeField')),
+      'EUR',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.nameField')),
+      '欧元',
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('currency.decimals')),
+        matching: find.text('0'),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('currency.rateField')),
+      '7.5',
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('currency.save')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    api.currencies = <CurrencyDto>[
+      ...api.currencies,
+      makeCurrency(
+        id: 100,
+        code: 'EUR',
+        name: '欧元',
+        symbol: '',
+        decimals: 0,
+        auto: false,
+        enabled: false,
+      ),
+    ];
+    final listCalls = api.listCurrenciesCalls;
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.listCurrenciesCalls, greaterThan(listCalls));
+    expect(
+      find.byKey(const ValueKey<String>('currency.tile-100')),
+      findsOneWidget,
+    );
   });
 }

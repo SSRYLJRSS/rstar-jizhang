@@ -117,7 +117,10 @@ bool isFxSyncDue({required FxSettingsDto settings, required int nowMs}) {
   return delta > ttlHours * 3600 * 1000;
 }
 
-/// 汇率日期是否按「已过期」展示：>48h（跳过周末小时，避免周末误标）或日期非法。
+/// 汇率日期是否按「已过期」展示：按工作日小时累计超过 48 小时或日期非法。
+///
+/// 只累计周一至周五的小时并跳过周六/周日，避免周五发布的汇率在周一被误标；
+/// 48 小时边界本身不算过期，严格超过才返回 true。
 bool isFxRateStale(String rateDate, {DateTime? now}) {
   final start = parseIsoDateOnly(rateDate);
   if (start == null) return true;

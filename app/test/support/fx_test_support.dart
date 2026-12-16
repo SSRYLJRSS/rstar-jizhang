@@ -160,6 +160,8 @@ class FakeFxApi implements RustLibApi {
   int _nextCurrencyId = 100;
 
   BridgeError? saveCurrencyError;
+  BridgeError? setManualRateError;
+  int listCurrenciesCalls = 0;
   Future<FxSettingsDto> Function(FxSettingsInput input)? onSetSettings;
   FxStoreQuotesDto storeQuotesResult = const FxStoreQuotesDto(
     stored: 1,
@@ -262,6 +264,8 @@ class FakeFxApi implements RustLibApi {
           currencyId: (invocation.namedArguments[#currencyId] as int).toInt(),
           rateDecimal: invocation.namedArguments[#rateDecimal] as String,
         ));
+        final manualError = setManualRateError;
+        if (manualError != null) return Future<void>.error(manualError);
         return Future<void>.value();
       case #crateApiFxClearManualRate:
         clearManualCalls.add(
@@ -269,6 +273,7 @@ class FakeFxApi implements RustLibApi {
         );
         return Future<void>.value();
       case #crateApiListCurrencies:
+        listCurrenciesCalls++;
         return Future<List<CurrencyDto>>.value(currencies);
       case #crateApiListBooks:
         return Future<List<BookDto>>.value(books);

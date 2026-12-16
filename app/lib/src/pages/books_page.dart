@@ -254,17 +254,20 @@ class _BooksPageState extends State<BooksPage> {
   bool _isBaseCurrency(CurrencyDto c) =>
       c.isBase || c.id.toInt() == 0 || c.code.trim().toUpperCase() == 'CNY';
 
-  /// 打开币种新增/编辑对话框；保存/清手动后返回 true 时重载。
+  /// 打开币种新增/编辑对话框；保存/清手动返回 true，或对话框内已落库后
+  /// 以任何方式关闭（取消/遮罩/返回）时都重载列表，避免已保存数据不可见。
   Future<void> _openCurrencyForm([CurrencyDto? edit]) async {
+    var persisted = false;
     final changed = await showDialog<bool>(
       context: context,
       builder: (ctx) => _CurrencyFormDialog(
         edit: edit,
         suggestedSort: _currencies.length + 1,
         fx: _fx,
+        onPersisted: () => persisted = true,
       ),
     );
-    if (changed == true && mounted) await _reload();
+    if (mounted && (persisted || changed == true)) await _reload();
   }
 
   /// 删除币种（人民币无入口；仍被引用时由 bridge 拒绝并提示）。
@@ -369,7 +372,13 @@ class _BooksPageState extends State<BooksPage> {
           _fxSaving = true;
           _fxError = null;
         });
-        await _fx.acceptConsent();
+        final accepted = await _fx.acceptConsent();
+        if (!mounted) return;
+        // 同意已由 Rust 落盘；即使后续保存设置失败，本地也保持 consent 状态，
+        // 避免下次开启重复弹同意框。
+        setState(() {
+          _fxSettings = accepted;
+        });
       } catch (e) {
         if (!mounted) return;
         setState(() {
@@ -387,13 +396,14 @@ class _BooksPageState extends State<BooksPage> {
       });
       final updated = await _fx.updateSettings(
         enabled: value,
-        selfHostUrl: _selfHostCtrl.text,
+        // 开关只提交已保存地址；输入框里的草稿由 Save 按钮单独校验保存，
+        // 未保存的非法 URL 不应拦住关闭/开启联网开关。
+        selfHostUrl: current.selfHostUrl,
         sourceOrder: current.sourceOrder,
       );
       if (!mounted) return;
       setState(() {
         _fxSettings = updated;
-        _selfHostCtrl.text = updated.selfHostUrl;
         _fxSaving = false;
       });
       if (value) unawaited(_maybeAutoSync());
@@ -1131,11 +1141,13 @@ class _CurrencyFormDialog extends StatefulWidget {
     required this.edit,
     required this.suggestedSort,
     required this.fx,
+    this.onPersisted,
   });
 
   final CurrencyDto? edit;
   final int suggestedSort;
   final FxService fx;
+  final VoidCallback? onPersisted;
 
   @override
   State<_CurrencyFormDialog> createState() => _CurrencyFormDialogState();
@@ -1164,7 +1176,8 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
   CurrencyDto? get _edit => widget.edit;
   bool get _isEdit => _edit != null;
   bool get _decimalsUnknown => _edit?.decimalsUnknown ?? false;
-  bool get _decimalsLocked => _isEdit || _decimalsUnknown;
+  bool get _decimalsLocked =>
+      _isEdit || _decimalsUnknown || _persistedId != null;
   bool get _canClearManual => _isEdit && _edit!.rateSource == 'manual';
 
   @override
@@ -1210,7 +1223,7 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
     } else {
       _nameError = null;
     }
-    if (_symbolCtrl.text.runes.length > 4) {
+    if (_symbolCtrl.text.trim().runes.length > 4) {
       _symbolError = s.fxCurrencyInvalidSymbol;
       ok = false;
     } else {
@@ -1260,13 +1273,14 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
           // 十进制手动汇率走 fxSetManualRate，避免 ×1000 精度丢失。
           rateX1000: 0,
           sort: sort,
-          symbol: _symbolCtrl.text,
+          symbol: _symbolCtrl.text.trim(),
           decimals: _decimals,
           enabled: _enabled,
           auto: _auto,
         ),
       )).toInt();
       _persistedId = savedId;
+      widget.onPersisted?.call();
       if (rateText.isNotEmpty) {
         await widget.fx.setManualRate(
           currencyId: savedId,
@@ -1312,6 +1326,11 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final e = _edit;
+    final decimalsHint = _isEdit
+        ? s.fxCurrencyDecimalsImmutable
+        : _persistedId != null
+        ? s.fxCurrencySavedDecimalsLocked
+        : s.fxCurrencyDecimalsHint;
     final rateInfoParts = <String>[
       if (e != null && e.rateE8.toInt() > 0)
         s.fxRateLine(e.code, formatFxRateE8(e.rateE8.toInt())),
@@ -1319,7 +1338,11 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
       if (e != null && e.rateDate.isNotEmpty) e.rateDate,
     ];
     return AlertDialog(
-      title: Text(e == null ? s.addCurrency : s.fxCurrencyEditTitle),
+      title: Text(
+        e == null && _persistedId == null
+            ? s.addCurrency
+            : s.fxCurrencyEditTitle,
+      ),
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
@@ -1375,9 +1398,8 @@ class _CurrencyFormDialogState extends State<_CurrencyFormDialog> {
                 Text('$_decimals'),
               const SizedBox(height: Tokens.s4),
               Text(
-                _decimalsLocked
-                    ? s.fxCurrencyDecimalsImmutable
-                    : s.fxCurrencyDecimalsHint,
+                decimalsHint,
+                key: const ValueKey<String>('currency.decimalsHint'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),

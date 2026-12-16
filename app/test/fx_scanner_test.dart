@@ -169,6 +169,9 @@ void main() {
         "<Cube time='2026-12-15'><Cube currency='USD' rate=''/></Cube>",
         "<Cube time='2026-12-15'><Cube time='2026-12-16'/></Cube>",
         '<Cube time=2026-12-15></Cube>',
+        "<Cube time='2026-12-15'><Cube currency='USD' rate='1.0'/>",
+        "<Cube time='2026-12-15'><Cube currency='USD' rate='1.0'/></Envelope>",
+        "<Cube time='2026-12-15'><Cube currency='USD' rate='1.0'></Cube>",
         "<!-- unterminated",
       ];
       for (final sample in samples) {
