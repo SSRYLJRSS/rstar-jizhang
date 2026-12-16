@@ -82,10 +82,12 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
 2. 唯一入口为 `AutoOcrTileService`（快捷设置磁贴 `TileService`）；不新增 App 内
    按钮/悬浮球/外部 intent，**不接 Shizuku**（无 Shizuku SDK/权限/无线调试/ADB）。
 3. **能力扩张**：`res/xml/auto_service_config.xml` 增加
-   `android:canTakeScreenshot="true"`。这是对 ADR-0056 伪装无障碍服务的能力扩张，
-   用户需知情：系统无障碍页可能展示截屏能力；覆盖安装/重开无障碍后授权可能需重新
-   启用（见 `docs/maintenance/pitfalls.md` 装机说明）。缺少该属性会导致
-   `takeScreenshot` 以 `ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS` 失败。
+   `android:canTakeScreenshot="true"`，并订阅 `typeWindowsChanged`（与既有
+   `typeWindowContentChanged`/`typeWindowStateChanged` 一起）用于多源前台确认的
+   应用窗口状态证据。这是对 ADR-0056 伪装无障碍服务的能力扩张，用户需知情：系统
+   无障碍页可能展示截屏能力；覆盖安装/重开无障碍后授权可能需重新启用（见
+   `docs/maintenance/pitfalls.md` 装机说明）。缺少截屏属性会导致 `takeScreenshot`
+   以 `ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS` 失败。
 4. 截屏前门控：服务已连接/未暂停/未锁屏/单飞忙碌与限频/自动收起快捷设置面板并确认
    前台白名单包（`com.tencent.mm`、`com.eg.android.AlipayGphone`）；无法确认不盲截。
    磁贴入口本身在快捷设置/控制中心内，点击时面板必然展开：`AutoOcr` 通过纯逻辑
@@ -94,9 +96,17 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    `TYPE_APPLICATION` 窗口，且观察到活动 `TYPE_SYSTEM` 浮层或窗口列表可读但连续多个
    采样无任何活动窗口时，仅在没有任何活动应用窗口时补发一次 `GLOBAL_ACTION_BACK`
    兜底（避免面板已收起时误退前台页面）；检测到非白名单应用窗口立即返回不支持。
-   窗口扫描结束统一 recycle `AccessibilityWindowInfo`；`ocr_foreground_unknown`
-   文案不再要求用户手动收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally
-   关闭、Bitmap 用完 recycle；不缓存、不落盘。
+   前台确认由纯逻辑 `OcrForegroundResolver` 按多源优先级判定：活动
+   `TYPE_APPLICATION` 窗口根包名 → 无活动 `TYPE_SYSTEM` 浮层并等待收起稳定后的
+   `getRootInActiveWindow()` 包名 → 最近受支持应用
+   `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名（TTL 30s）；仅白名单包
+   可信，SystemUI/输入法事件仅更新诊断不改变可信证据，其它应用的
+   `TYPE_WINDOW_STATE_CHANGED` 使旧证据失效，过期或取不到包名仍报
+   `ForegroundUnknown`，绝不抓错应用。弱信号要求面板收起过渡完成，且每次确认前复核
+   keyguard；确认成功记录 `ocr stage=foreground reason=Ok` 与来源。窗口扫描结束统一
+   recycle `AccessibilityWindowInfo`/根节点；`ocr_foreground_unknown` 文案不再要求
+   用户手动收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally 关闭、
+   Bitmap 用完 recycle；不缓存、不落盘。
 
 ### 3. JNI 契约与结果码
 
@@ -155,11 +165,16 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    Android 侧操作备注：`AutoOcrTileService.updateTile` 的 `Tile.setSubtitle` 仅
    API 29+ 调用（minSdk 24 直接调用会 `NoSuchMethodError`）；看门狗在自动收起面板并
    确认前台、发起截屏后才开始计 5s，且 `nativeOnOcr` 调用前再次核对 `ACTIVE_SEQ`，
-   超时/作废请求不得写库或弹面板；收起/确认的时间与重试状态机在纯逻辑 `OcrShadeGate`
-   （无 Android 依赖，可 JVM 单测），`AccessibilityWindowInfo` 扫描结束统一回收；前台
-   失败诊断追加 `waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/win_count`
-   整数/枚举字段；OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*`
-   数值字段，非 0 结果 `reason` 使用 `OcrResultCode` 枚举名。
+   超时/作废请求不得写库或弹面板；收起状态机在纯逻辑 `OcrShadeGate`，多源前台判定
+   与最近事件证据在纯逻辑 `OcrForegroundResolver`（均无 Android 依赖，可 JVM 单测）；
+   `RstarAccessibilityService.onAccessibilityEvent` 在原有过滤前仅把状态事件交给
+   `AutoOcr.noteForegroundAccessibilityEvent` 记录包名/时间，不读取页面文本；
+   `AccessibilityWindowInfo` 与根节点统一回收；前台失败诊断追加
+   `fg_src/keyguard/app_win/any_active/root_ok/root_pkg/ev_pkg/ev_age_ms/last_ev_pkg/
+   last_ev_age_ms` 及 `win_detail`（每窗口 `t/a/f/r/p/tl`：类型、活动、焦点、根是否存在/
+   包名/标题长度；标题正文可能含页面文字只记长度），均为整数/枚举/包名，不含正文；
+   OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0
+   结果 `reason` 使用 `OcrResultCode` 枚举名。
 
 ### 4. 解析管线、规则与币种（Phase 1 核心）
 
@@ -282,8 +297,11 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    conf_min_permille/rule/result/reason/ms/bbox_clamped/init_ms/capture_ms/ocr_ms/
    total_ms/points_bounds/bmp_w/bmp_h/rotation/dark_permille/bbox_minx/bbox_miny/
    bbox_maxx/bbox_maxy/waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/
-   win_count`（后几项为 U3/黑图与前台收起数值诊断，均为整数/枚举，不含文本/金额/
-   商户/单号）；`result` 非 0 时 `reason` 写 `OcrResultCode` 枚举名而非 `Ok`。诊断
+   win_count/fg_src/keyguard/app_win/any_active/root_ok/root_pkg/ev_pkg/ev_age_ms/
+   last_ev_pkg/last_ev_age_ms/win_detail`（后几项为 U3/黑图与前台收起/多源确认诊断，
+   均为整数/枚举/包名/窗口结构摘要，不含文本正文/金额/商户/单号；`win_detail` 的
+   标题只输出长度不输出正文）；`result` 非 0 时 `reason` 写 `OcrResultCode` 枚举名而非
+   `Ok`。诊断
    不复述侧键值；`OcrDiag` Display/Debug 只输出枚举名。`DraftBill.note`/
    `details.remark` 属账本数据而非诊断，会发生成 `.rstar` 备份，与「不落截图」区分。
 8. **RB2 草稿币种/账本侧键与确认校验**：不改 `AutoDraft` 10 段/panel JSON/FRB/schema。

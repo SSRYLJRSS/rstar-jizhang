@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Display;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Toast;
@@ -56,8 +57,6 @@ final class AutoOcr {
     private static final long WATCHDOG_MS = 5000L;
     /** 最后一次识别后闲置释放模型，避免长期占用 native 内存。 */
     private static final long IDLE_RELEASE_MS = 5L * 60L * 1000L;
-    /** 活动窗口根节点包名取不到时，仅允许最近观察到的白名单包兜底。 */
-    private static final long FOREGROUND_FALLBACK_MAX_AGE_MS = 2000L;
     private static final long FOREGROUND_POLL_MS = 80L;
     /**
      * 窗口列表里长时间没有任何活动窗口时，按面板仍未收起处理。
@@ -65,9 +64,7 @@ final class AutoOcr {
      * 连续多个采样无活动窗口可排除收起过渡的短窗口，避免过早在过渡期发返回键。
      */
     private static final int NO_ACTIVE_WINDOW_STREAK_SAMPLES = 6;
-    private static final String[] SUPPORTED_PACKAGES = {
-        "com.tencent.mm", "com.eg.android.AlipayGphone",
-    };
+    private static final int MAX_DIAG_WINDOWS = 8;
 
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
     private static final AtomicLong REQUEST_SEQ = new AtomicLong(0L);
@@ -88,9 +85,8 @@ final class AutoOcr {
     private static long sLastInitMs = 0L;
     private static volatile boolean sEngineReady = false;
     private static volatile boolean sEngineUnavailable = false;
-    /** 最近一次由活动窗口确认的白名单包，供根节点包名缺失时短时兜底。 */
-    private static volatile String sLastWhitelistPackage = "";
-    private static volatile long sLastWhitelistAtElapsedMs = 0L;
+    /** 多源前台确认与最近受支持应用窗口事件证据。 */
+    private static final OcrForegroundResolver FOREGROUND_RESOLVER = new OcrForegroundResolver();
 
     private AutoOcr() {}
 
@@ -121,6 +117,22 @@ final class AutoOcr {
         Thread t = new Thread(r, name);
         t.setDaemon(true);
         return t;
+    }
+
+    /** 无障碍服务主回调记录窗口状态事件，供前台确认兜底（仅保存包名/时间）。 */
+    static void noteForegroundAccessibilityEvent(String pkg, AccessibilityEvent ev) {
+        if (ev == null) {
+            return;
+        }
+        int eventType = ev.getEventType();
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            return;
+        }
+        FOREGROUND_RESOLVER.recordWindowEvent(
+                pkg,
+                eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                SystemClock.elapsedRealtime());
     }
 
     /**
@@ -252,6 +264,10 @@ final class AutoOcr {
                     "ocr stage=foreground reason=" + fg.reason + fg.diag);
             return;
         }
+        diag(app,
+                "ocr stage=foreground reason=Ok pkg=" + fg.pkg
+                        + " fg_src=" + OcrForegroundResolver.sourceName(fg.source)
+                        + " waited_ms=" + fg.waitedMs);
         long taskStart = SystemClock.elapsedRealtime();
         try {
             ScreenshotApi31.capture(seq, app, svc, fg.pkg, taskStart);
@@ -266,56 +282,67 @@ final class AutoOcr {
     private static ForegroundResult confirmForeground(
             final long seq, final Context app, final RstarAccessibilityService svc) {
         // 磁贴入口本身就在快捷设置/控制中心里，点击时面板必然展开：
-        // 在主线程按状态机反复请求收起，并等待白名单应用窗口重新成为活动窗口。
+        // 在主线程按状态机反复请求收起，并用窗口/活动根/最近事件多源确认白名单前台。
         final long start = SystemClock.elapsedRealtime();
         final OcrShadeGate gate = new OcrShadeGate();
         final AtomicInteger dismissTry = new AtomicInteger(0);
         final AtomicInteger dismissOk = new AtomicInteger(0);
         final AtomicInteger backTry = new AtomicInteger(0);
         final AtomicInteger backOk = new AtomicInteger(0);
-        boolean lastSysActive = false;
-        int lastWinCount = -1;
+        WindowScan lastScan = new WindowScan();
+        lastScan.windowCount = -1;
+        RootProbe lastRoot = new RootProbe();
         int noActiveWindowStreak = 0;
         while (true) {
             long now = SystemClock.elapsedRealtime();
             long elapsed = now - start;
+            boolean keyguardLocked = isKeyguardLocked(app);
             if (ACTIVE_SEQ.get() != seq) {
                 return ForegroundResult.failure(
                         R.string.ocr_foreground_unknown,
                         "Aborted",
-                        foregroundDiag(elapsed, dismissTry, dismissOk, backTry, backOk,
-                                lastSysActive, lastWinCount));
+                        foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
+                                backTry, backOk, lastScan, lastRoot, keyguardLocked));
+            }
+            if (keyguardLocked) {
+                return ForegroundResult.failure(
+                        R.string.ocr_keyguard_locked,
+                        "KeyguardLocked",
+                        foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
+                                backTry, backOk, lastScan, lastRoot, true));
             }
             WindowScan scan = scanWindows(svc);
-            lastWinCount = scan.windowCount;
-            lastSysActive = scan.systemOverlayActive;
-            if (scan.activeAppPkg != null) {
-                if (isSupportedPackage(scan.activeAppPkg)) {
-                    sLastWhitelistPackage = scan.activeAppPkg;
-                    sLastWhitelistAtElapsedMs = now;
-                    return ForegroundResult.ok(scan.activeAppPkg);
-                }
+            RootProbe root = probeRootInActiveWindow(svc);
+            lastScan = scan;
+            lastRoot = root;
+            OcrForegroundResolver.Decision decision = FOREGROUND_RESOLVER.resolve(
+                    elapsed, now, scan.activeAppPkg, root.pkg, scan.systemOverlayActive);
+            if (decision.result == OcrForegroundResolver.RESULT_CONFIRMED) {
+                return ForegroundResult.ok(decision.pkg, decision.source, elapsed);
+            }
+            if (decision.result == OcrForegroundResolver.RESULT_UNSUPPORTED) {
                 return ForegroundResult.failure(
                         R.string.ocr_foreground_unsupported,
                         "ForegroundUnsupported",
-                        foregroundDiag(elapsed, dismissTry, dismissOk, backTry, backOk,
-                                lastSysActive, lastWinCount));
-            }
-            // 根包名取不到：只允许最近 2 秒内由活动窗口确认过的白名单包兜底。
-            String recentPkg = sLastWhitelistPackage;
-            long recentAt = sLastWhitelistAtElapsedMs;
-            if (scan.hadActiveAppWindow
-                    && isSupportedPackage(recentPkg)
-                    && recentAt > 0L
-                    && now - recentAt <= FOREGROUND_FALLBACK_MAX_AGE_MS) {
-                return ForegroundResult.ok(recentPkg);
+                        foregroundDiag(
+                                now,
+                                elapsed,
+                                OcrForegroundResolver.sourceName(decision.source),
+                                svc,
+                                dismissTry,
+                                dismissOk,
+                                backTry,
+                                backOk,
+                                scan,
+                                root,
+                                keyguardLocked));
             }
             if (OcrShadeGate.timedOut(elapsed)) {
                 return ForegroundResult.failure(
                         R.string.ocr_foreground_unknown,
                         "ForegroundUnknown",
-                        foregroundDiag(elapsed, dismissTry, dismissOk, backTry, backOk,
-                                lastSysActive, lastWinCount));
+                        foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
+                                backTry, backOk, scan, root, keyguardLocked));
             }
             if (scan.windowCount > 0 && !scan.anyActiveWindow && !scan.hadActiveAppWindow) {
                 noActiveWindowStreak++;
@@ -400,6 +427,33 @@ final class AutoOcr {
         return out;
     }
 
+    /** 读取活动窗口根节点包名；与 {@code getWindows()} 的窗口根互为独立兜底。 */
+    @SuppressWarnings("deprecation")
+    private static RootProbe probeRootInActiveWindow(RstarAccessibilityService svc) {
+        RootProbe out = new RootProbe();
+        AccessibilityNodeInfo root = null;
+        try {
+            root = svc.getRootInActiveWindow();
+            if (root == null) {
+                return out;
+            }
+            out.present = true;
+            CharSequence cs = root.getPackageName();
+            out.pkg = cs == null ? "" : cs.toString().trim();
+            return out;
+        } catch (Throwable ignored) {
+            return out;
+        } finally {
+            if (root != null) {
+                try {
+                    root.recycle();
+                } catch (Throwable ignored) {
+                    // 已回收或平台不提供时忽略。
+                }
+            }
+        }
+    }
+
     /**
      * 全局动作放主线程执行：与 TileService.onClick 同线程，避免个别 ROM 在
      * 后台线程调用无障碍全局动作时静默忽略收起请求。
@@ -426,20 +480,153 @@ final class AutoOcr {
     }
 
     private static String foregroundDiag(
+            long nowElapsedMs,
             long waitedMs,
+            String fgSrc,
+            RstarAccessibilityService svc,
             AtomicInteger dismissTry,
             AtomicInteger dismissOk,
             AtomicInteger backTry,
             AtomicInteger backOk,
-            boolean sysActive,
-            int winCount) {
+            WindowScan scan,
+            RootProbe root,
+            boolean keyguardLocked) {
+        String evPkg = FOREGROUND_RESOLVER.recentTrustedPackage(nowElapsedMs);
+        long evAge = FOREGROUND_RESOLVER.recentTrustedAgeMs(nowElapsedMs);
+        String lastEvPkg = FOREGROUND_RESOLVER.lastEventPackage();
+        long lastEvAge = FOREGROUND_RESOLVER.lastEventAgeMs(nowElapsedMs);
         return " waited_ms=" + waitedMs
+                + " fg_src=" + fgSrc
+                + " keyguard=" + (keyguardLocked ? 1 : 0)
                 + " dismiss_try=" + dismissTry.get()
                 + " dismiss_ok=" + dismissOk.get()
                 + " back_try=" + backTry.get()
                 + " back_ok=" + backOk.get()
-                + " sys_active=" + (sysActive ? 1 : 0)
-                + " win_count=" + winCount;
+                + " sys_active=" + (scan.systemOverlayActive ? 1 : 0)
+                + " win_count=" + scan.windowCount
+                + " app_win=" + (scan.hadActiveAppWindow ? 1 : 0)
+                + " any_active=" + (scan.anyActiveWindow ? 1 : 0)
+                + " root_ok=" + (root.present ? 1 : 0)
+                + " root_pkg=" + diagPkg(root.pkg)
+                + " ev_pkg=" + diagPkg(evPkg)
+                + " ev_age_ms=" + evAge
+                + " last_ev_pkg=" + diagPkg(lastEvPkg)
+                + " last_ev_age_ms=" + lastEvAge
+                + " win_detail=" + describeWindows(svc);
+    }
+
+    /** 失败快照：每窗口只输出类型/活动/焦点/根是否存在/包名/标题长度。 */
+    @SuppressWarnings("deprecation")
+    private static String describeWindows(RstarAccessibilityService svc) {
+        List<AccessibilityWindowInfo> windows;
+        try {
+            windows = svc.getWindows();
+        } catch (Throwable ignored) {
+            windows = null;
+        }
+        if (windows == null) {
+            return "null";
+        }
+        if (windows.isEmpty()) {
+            return "empty";
+        }
+        StringBuilder sb = new StringBuilder();
+        int described = 0;
+        boolean truncated = false;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) {
+                continue;
+            }
+            try {
+                if (described >= MAX_DIAG_WINDOWS) {
+                    truncated = true;
+                    continue;
+                }
+                int type = -1;
+                int active = 0;
+                int focused = 0;
+                int rootOk = 0;
+                String pkg = "";
+                int titleLen = 0;
+                try {
+                    type = w.getType();
+                } catch (Throwable ignored) {
+                    // 读取失败保留默认值，诊断不因单字段异常丢失整行。
+                }
+                try {
+                    active = w.isActive() ? 1 : 0;
+                } catch (Throwable ignored) {
+                    // 同上。
+                }
+                try {
+                    focused = w.isFocused() ? 1 : 0;
+                } catch (Throwable ignored) {
+                    // 同上。
+                }
+                try {
+                    CharSequence title = w.getTitle();
+                    // 标题正文可能含页面文字，仅记录长度保持脱敏。
+                    titleLen = title == null ? 0 : title.length();
+                } catch (Throwable ignored) {
+                    // 同上。
+                }
+                AccessibilityNodeInfo root = null;
+                try {
+                    root = w.getRoot();
+                    if (root != null) {
+                        rootOk = 1;
+                        CharSequence p = root.getPackageName();
+                        pkg = p == null ? "" : p.toString().trim();
+                    }
+                } catch (Throwable ignored) {
+                    // 根节点读取失败按无根处理。
+                } finally {
+                    if (root != null) {
+                        try {
+                            root.recycle();
+                        } catch (Throwable ignored) {
+                            // 已回收或平台不提供时忽略。
+                        }
+                    }
+                }
+                if (described > 0) {
+                    sb.append('|');
+                }
+                sb.append("t").append(type)
+                        .append("a").append(active)
+                        .append("f").append(focused)
+                        .append("r").append(rootOk)
+                        .append("p").append(diagPkg(pkg))
+                        .append("tl").append(titleLen);
+                described++;
+            } finally {
+                recycleWindow(w);
+            }
+        }
+        if (described == 0) {
+            return "none";
+        }
+        if (truncated) {
+            sb.append("|more");
+        }
+        return sb.toString();
+    }
+
+    private static String diagPkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return "none";
+        }
+        StringBuilder sb = new StringBuilder(Math.min(pkg.length(), 64));
+        for (int i = 0; i < pkg.length() && sb.length() < 64; i++) {
+            char c = pkg.charAt(i);
+            if ((c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '.' || c == '_' || c == ':') {
+                sb.append(c);
+            }
+        }
+        return sb.length() == 0 ? "none" : sb.toString();
     }
 
     private static final class WindowScan {
@@ -448,6 +635,11 @@ final class AutoOcr {
         boolean anyActiveWindow;
         boolean systemOverlayActive;
         int windowCount;
+    }
+
+    private static final class RootProbe {
+        boolean present;
+        String pkg = "";
     }
 
     @SuppressWarnings("deprecation")
@@ -483,18 +675,6 @@ final class AutoOcr {
                 }
             }
         }
-    }
-
-    private static boolean isSupportedPackage(String pkg) {
-        if (pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        for (String supported : SUPPORTED_PACKAGES) {
-            if (supported.equals(pkg)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static void onWatchdog(long seq, Context app) {
@@ -928,20 +1108,36 @@ final class AutoOcr {
         final int errorRes;
         final String reason;
         final String diag;
+        final int source;
+        final long waitedMs;
 
-        private ForegroundResult(String pkg, int errorRes, String reason, String diag) {
+        private ForegroundResult(
+                String pkg,
+                int errorRes,
+                String reason,
+                String diag,
+                int source,
+                long waitedMs) {
             this.pkg = pkg;
             this.errorRes = errorRes;
             this.reason = reason;
             this.diag = diag;
+            this.source = source;
+            this.waitedMs = waitedMs;
         }
 
-        static ForegroundResult ok(String pkg) {
-            return new ForegroundResult(pkg, 0, "Ok", "");
+        static ForegroundResult ok(String pkg, int source, long waitedMs) {
+            return new ForegroundResult(pkg, 0, "Ok", "", source, waitedMs);
         }
 
         static ForegroundResult failure(int errorRes, String reason, String diag) {
-            return new ForegroundResult(null, errorRes, reason, diag == null ? "" : diag);
+            return new ForegroundResult(
+                    null,
+                    errorRes,
+                    reason,
+                    diag == null ? "" : diag,
+                    OcrForegroundResolver.SOURCE_NONE,
+                    0L);
         }
     }
 
