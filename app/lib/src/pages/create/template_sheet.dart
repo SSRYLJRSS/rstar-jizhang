@@ -18,9 +18,13 @@ abstract final class TemplatePickerSheet {
   /// 打开模板面板。
   ///
   /// 返回被点选的模板（应用）；关闭返回 null。
+  ///
+  /// [currencyFor] 按模板自身币种解析展示信息（`currencyId == 0` 为账本主币）；
+  /// 模板金额是模板币种（原币）金额，不能用当前账本作用域币种格式化。
   static Future<TemplateDto?> show({
     required BuildContext context,
     required List<TemplateDto> templates,
+    required CurrencyInfo Function(TemplateDto) currencyFor,
     required Future<void> Function(int id) onDelete,
     required Future<void> Function(TemplateDto updated, String name) onRename,
     required Future<List<TemplateDto>> Function() reload,
@@ -136,7 +140,7 @@ abstract final class TemplatePickerSheet {
                     leading: const Icon(Icons.receipt_long_outlined),
                     title: Text(t.name),
                     subtitle: Text(
-                      '${kindLabel(t.detailType)} · ${moneyTextOf(t.amountCents, currency: CurrencyScope.maybeCurrencyOf(context))}'
+                      '${kindLabel(t.detailType)} · ${moneyTextOf(t.amountCents, currency: currencyFor(t))}'
                       '${t.remark.isEmpty ? '' : ' · ${t.remark}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

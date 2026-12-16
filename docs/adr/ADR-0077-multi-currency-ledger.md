@@ -104,6 +104,7 @@
 10. **Stage 1 轮盘规格**：锚定紧凑弹层（不盖自绘键盘，不复用全高 `PickerSheet` 或先加紧凑参数），`ListWheelScrollView.useDelegate`，行高 48dp，竖屏露 4 行/横屏或高度不足 3 行；分组「常用/最近/全部（可搜索）」，`configs.fx_recent_currency_ids` 记录最近使用（随备份）；滚动仅预览，点「确定」提交，取消/遮罩/返回恢复原币种；无障碍提供候选行点击+确认；Android 原生面板币种留 Stage 2 独立卡。
 11. 需修订 UI 规范随 ADR 获批在 Stage 1 文档同批：`01-target-design.md:67-70`（单位右侧/负号最前）、`02-page-specs.md:82`（金额右对齐）、`00-execution-contract.md:101`（轮盘紧凑弹层例外）、`ui-spec/04-spec-create.md:26,30,31`（移除人民币 chip，改金额右侧币种/轮盘）、`02-page-specs.md:249`（非人民币限制改为审计只读本 CNY 显示）、`ADR-0037` 注记、截图规范 `05-test-acceptance.md:152`。
 12. **旧原币提示串**：`DetailDto.currency_note` 旧串保留不动（旧呈现继续读取），结构化原币提示字段/提示位延到 Stage 2，不在 Stage 1 扩展 DTO 或改写旧串生成逻辑。
+13. **Stage 1 已知限制（非 CNY 主币账本选 CNY）**：C6 resolver 以 `selected_currency_id=0` 表示账本主币，而预置 CNY 行 id 恰为 0；非 CNY 主币账本选 CNY 暂不可用（`selected_currency_id=0` 与 CNY id=0 冲突），Stage 1 轮盘剔除 CNY 行并显示轻提示，**Stage 后续用哨兵值区分主币直记与显式 CNY**（不阻塞本批）。
 
 ### 8. Schema v11、迁移、旧非 RMB 审计门与旧导入
 
@@ -236,7 +237,7 @@
 | ObjectBox 导入 | 含/不含 CNY 源行均写完整 CNY 元数据；非 RMB/外币明细快照/审计正确；旧金额列不变；host-import 实跑 |
 | 自动记账预留 | 未知 `[currency]` section 忽略且解析等于 builtin；常量存在不启用 |
 | FX 源/缓存/隐私 | Frankfurter 数组混合日期、ECB 单引号/派生 EUR（EUR 不存在或软删/非法时跳过不写且不计 stored，n1）/缺 CNY 报错；CNY 永不入表计入 skipped；停用写历史不更新缓存、未知/decimals_unknown 跳过；同事务；失败保留上次成功日期；关闭零请求；仅 HTTPS/禁重定向；catalog 白名单在 Rust（`iso_decimals_supported`） |
-| 显示/输入/轮盘 | 右侧单位/负号最前；0 位 prefill/format/parse；跨账本/旧非 RMB 显示 CNY；320dp/1.5x；轮盘预览/取消/确认/最近/无障碍；guard 测试与 ¥/s.yuan 清零 |
+| 显示/输入/轮盘 | 右侧单位/负号最前；0 位 prefill/format/parse；跨账本/旧非 RMB 显示 CNY；320dp/1.5x；轮盘预览/取消/确认/最近/无障碍；非 CNY 主币账本选 CNY 暂不可用（`selected_currency_id=0` 与 CNY id=0 冲突，已知限制，后续哨兵解决）；guard 测试与 ¥/s.yuan 清零 |
 | 升级提示 | 升级库展示一次后 config 清除，重开不再弹；备份页常驻提示；发布说明含单向升级 |
 | Stage 2 契约 | v3 导出切换、XLSX 5 列、JNI/panel 币种字段/`ERR_CURRENCY=8`、通知正文 |
 

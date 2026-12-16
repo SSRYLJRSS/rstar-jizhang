@@ -682,7 +682,9 @@ class _CreatePageState extends State<CreatePage> {
     await _reloadSelectors(
       prefill: cat > 0 ? (groupId: restored?.$1 ?? 0, categoryId: cat) : null,
     );
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    await _refreshConvertedHint();
   }
 
   /// 弹层统一包装：打开期间隐藏自绘键盘。
@@ -821,6 +823,23 @@ class _CreatePageState extends State<CreatePage> {
 
   // ---- 模板（F1-06）：应用 / 管理 / 从当前明细提取 ----
 
+  /// 模板自身币种信息：0 表示账本主币，用当前账本有效显示币种；否则按 id 查币种字典。
+  CurrencyInfo _templateCurrencyInfo(TemplateDto t) {
+    final rawId = t.currencyId.toInt();
+    if (rawId == 0) return _scopeCurrency ?? CurrencyInfo.cny;
+    for (final c in _currencies) {
+      if (c.id.toInt() == rawId) {
+        return CurrencyInfo(
+          id: c.id.toInt(),
+          code: c.code,
+          symbol: c.symbol,
+          decimals: c.decimals.toInt(),
+        );
+      }
+    }
+    return _scopeCurrency ?? CurrencyInfo.cny;
+  }
+
   /// 打开模板面板；点选后回填表单（不保存、不改任何账）。
   Future<void> _openTemplates() async {
     final info = _info;
@@ -832,6 +851,7 @@ class _CreatePageState extends State<CreatePage> {
         () => TemplatePickerSheet.show(
           context: context,
           templates: list,
+          currencyFor: _templateCurrencyInfo,
           onDelete: (id) => widget.dataSource.deleteTemplate(id),
           onRename: (t, name) =>
               widget.dataSource.saveTemplate(_templateInput(t, name: name)),
@@ -970,10 +990,15 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
+  /// 账本主币是否非 CNY（Stage 1 轮盘因此排除 CNY 行，见 ADR-0077 §7 已知限制）。
+  bool _wheelHidesCny(AppInfo info) {
+    final baseCode = info.displayCurrencyCode.trim().toUpperCase();
+    return baseCode.isNotEmpty && baseCode != 'CNY';
+  }
+
   /// 可进入轮盘的可选币种（非 CNY 主币账本排除 id=0 的 CNY 行，避免与主币直记口径冲突）。
   List<CurrencyDto> _wheelCurrencies(AppInfo info) {
-    final baseCode = info.displayCurrencyCode.trim().toUpperCase();
-    if (baseCode.isEmpty || baseCode == 'CNY') return _currencies;
+    if (!_wheelHidesCny(info)) return _currencies;
     return _currencies
         .where((c) => c.code.trim().toUpperCase() != 'CNY')
         .toList(growable: false);
@@ -997,13 +1022,16 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _pickCurrency() async {
     final info = _info;
     if (info == null || _legacyReadOnly) return;
+    final s = stringsOf(context);
     final picked = await CurrencyWheelPicker.show(
       context: context,
       currencies: _wheelCurrencies(info),
       selectedId: _currencyId,
+      mainCurrencyId: info.currencyId.toInt(),
       recentIds: _recentCurrencyIds,
       anchorKey: _currencyAnchorKey,
       avoidBottom: _keyPadHeight,
+      notice: _wheelHidesCny(info) ? s.fxWheelCnyUnavailable : null,
     );
     if (picked == null || !mounted) return;
     await _recordRecentCurrency(picked);
@@ -1637,6 +1665,7 @@ class _CreatePageState extends State<CreatePage> {
       _parentAmountCents = 0;
       _refundCents = 0;
     });
+    await _refreshConvertedHint();
     _toast(s.duplicateReady);
   }
 

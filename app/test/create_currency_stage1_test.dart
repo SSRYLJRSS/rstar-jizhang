@@ -14,6 +14,7 @@ import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
+import 'package:rstar_flutter/src/pages/create/create_tabs.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/widgets/currency_wheel_picker.dart';
@@ -260,7 +261,6 @@ class _FakeSource implements CreateDataSource {
   final Map<String, String> configs = <String, String>{};
 
   int convertCount = 0;
-  int legacyConvertCount = 0;
   final List<
     ({
       int bookId,
@@ -606,17 +606,23 @@ Future<void> _confirmWheel(WidgetTester tester) async {
 }
 
 Future<void> _saveShot(WidgetTester tester, GlobalKey key, String name) async {
-  final boundary =
-      key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-  if (boundary == null) return;
+  final object = key.currentContext?.findRenderObject();
+  if (object is! RenderRepaintBoundary) {
+    throw StateError('screenshot boundary missing: $name');
+  }
+  final dir = Directory('${Directory.current.path}/../build-cache/shots');
+  final file = File('${dir.path}/$name');
   await tester.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: 1.0);
+    final image = await object.toImage(pixelRatio: 1.0);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null) return;
-    final dir = Directory('${Directory.current.path}/../build-cache/shots');
+    if (data == null) {
+      throw StateError('screenshot encoding failed: $name');
+    }
     dir.createSync(recursive: true);
-    File('${dir.path}/$name').writeAsBytesSync(data.buffer.asUint8List());
+    file.writeAsBytesSync(data.buffer.asUint8List());
   });
+  expect(file.existsSync(), isTrue, reason: 'screenshot missing: $name');
+  expect(file.lengthSync(), greaterThan(0), reason: 'screenshot empty: $name');
 }
 
 void main() {
@@ -841,6 +847,9 @@ void main() {
 
       await tester.tap(find.text('模板'));
       await tester.pumpAndSettle();
+      // 模板列表副标题按模板自身币种（原币）显示，而不是账本主币 CNY。
+      expect(find.textContaining(r'支出 · 100.00 US$ USD'), findsOneWidget);
+      expect(find.textContaining('100.00 ¥ CNY'), findsNothing);
       await tester.tap(find.text('美元早餐'));
       await tester.pumpAndSettle();
 
@@ -978,7 +987,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(source.lastSave!.currencyId, 0);
     expect(source.lastSave!.amountCents, 1200);
-    expect(source.legacyConvertCount, 0);
 
     // 外币选择只走新接口且每次带 localDate；仍无旧换算路径。
     await _pumpPage(tester, source);
@@ -998,7 +1006,6 @@ void main() {
       ),
       isTrue,
     );
-    expect(source.legacyConvertCount, 0);
   });
 
   testWidgets('stage1_non_rmb_book_create_and_save', (
@@ -1023,7 +1030,14 @@ void main() {
     // 非 CNY 主币账本轮盘不暴露与主币直记冲突的 CNY 行。
     await _openWheel(tester);
     await _chooseAllGroup(tester);
-    expect(find.textContaining('CNY'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.item-0')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.notice')),
+      findsOneWidget,
+    );
     expect(find.textContaining('USD'), findsWidgets);
     await tester.tap(
       find.byKey(const ValueKey<String>('currencyWheel.cancel')),
@@ -1039,6 +1053,183 @@ void main() {
     expect(source.saveCount, 1);
     expect(source.lastSave!.currencyId, 0);
     expect(source.lastSave!.amountCents, 1200);
+  });
+
+  testWidgets('stage1_non_rmb_book_wheel_common_has_main', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource(
+      appInfo: _usdBookInfo,
+      currencies: const <CurrencyDto>[_cny, _usd, _eur],
+    );
+    await _pumpPage(
+      tester,
+      source,
+      scopeCurrency: const CurrencyInfo(
+        id: 2,
+        code: 'USD',
+        symbol: r'US$',
+        decimals: 2,
+      ),
+    );
+    await _openWheel(tester);
+    // 非 CNY 主币账本「常用」包含主币 USD，不是空组也不会禁用确定。
+    expect(find.text('没有可用币种'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.item-2')),
+      findsOneWidget,
+    );
+    expect(find.text(r'US$ USD · 美元'), findsOneWidget);
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('currencyWheel.confirm')),
+    );
+    expect(confirm.onPressed, isNotNull);
+    await _confirmWheel(tester);
+    expect(find.byType(CurrencyWheelPicker), findsNothing);
+    expect(find.text(r'US$ USD'), findsOneWidget);
+    expect(source.convertCount, 0);
+  });
+
+  testWidgets('stage1_non_rmb_book_foreign_preview_shows_cross_source', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource(
+      appInfo: _usdBookInfo,
+      currencies: const <CurrencyDto>[_cny, _usd, _eur],
+    );
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 14400,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+          source: 'cross',
+          est: true,
+          displayCode: 'USD',
+          displaySymbol: r'US$',
+        );
+    await _pumpPage(
+      tester,
+      source,
+      scopeCurrency: const CurrencyInfo(
+        id: 2,
+        code: 'USD',
+        symbol: r'US$',
+        decimals: 2,
+      ),
+    );
+    await _openWheel(tester);
+    await _chooseAllGroup(tester);
+    // 非 CNY 主币账本 all 组过滤后为 [USD, EUR]。
+    await _dragWheelSteps(tester, 1);
+    await _confirmWheel(tester);
+    expect(find.text('€ EUR'), findsWidgets);
+    await _enterAmount(tester, '100');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining(r'≈ 144.00 US$ USD'), findsOneWidget);
+    expect(find.textContaining('交叉'), findsOneWidget);
+    expect(find.textContaining('未知来源'), findsNothing);
+    expect(find.textContaining('估算'), findsOneWidget);
+    final call = source.convertCalls.last;
+    expect(call.bookId, 1);
+    expect(call.selectedCurrencyId, 3);
+    expect(call.inputCents, 10000);
+  });
+
+  testWidgets('stage1_switch_kind_refreshes_conversion_preview', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource();
+    source.onConvert = ({
+      required bookId,
+      required selectedCurrencyId,
+      required inputCents,
+      required localDate,
+      required existingCurrencyId,
+    }) => throw const BridgeError(message: 'FX_ERR:rate_missing: no rate');
+    await _pumpPage(tester, source);
+    await _openWheel(tester);
+    await _chooseAllGroup(tester);
+    await _dragWheelSteps(tester, 1);
+    await _confirmWheel(tester);
+    await _enterAmount(tester, '100');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('缺少可用汇率'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('create.conversionError')),
+      findsOneWidget,
+    );
+
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 71234,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+        );
+    await tester.tap(
+      find.descendant(of: find.byType(CreateTabs), matching: find.text('收入')),
+    );
+    await tester.pumpAndSettle();
+
+    // 切档后不沿用上一档的旧错误/旧预览。
+    expect(find.textContaining('缺少可用汇率'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('create.conversionError')),
+      findsNothing,
+    );
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsNothing);
+
+    await _enterAmount(tester, '100');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+  });
+
+  testWidgets('stage1_duplicate_refreshes_conversion_date_preview', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource(
+      editDetail: _detail(
+        currencyId: 2,
+        currencyAmountCents: 10000,
+        amountCents: 71234,
+      ),
+    );
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 71234,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+        );
+    await _pumpPage(tester, source, editId: 5);
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(source.convertCalls.last.localDate, '2026-12-01');
+    final before = source.convertCount;
+
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+
+    expect(source.convertCount, greaterThan(before));
+    expect(source.convertCalls.last.localDate, isNot('2026-12-01'));
+    expect(source.convertCalls.last.existingCurrencyId, 0);
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
   });
 
   testWidgets('stage1_old_non_rmb_readonly_ui', (WidgetTester tester) async {

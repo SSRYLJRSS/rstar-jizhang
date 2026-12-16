@@ -3091,6 +3091,9 @@ abstract class RstarStrings {
   /// 汇率源名称：欧洲央行。
   String get fxRateSourceEcb;
 
+  /// 汇率源名称：交叉汇率（双汇率腿经 CNY 合成）。
+  String get fxRateSourceCross;
+
   /// 汇率源名称：旧版镜像。
   String get fxRateSourceLegacy;
 
@@ -3244,6 +3247,9 @@ abstract class RstarStrings {
   /// 轮盘无可用币种空态。
   String get fxWheelEmpty;
 
+  /// 非 CNY 主币账本轮盘暂不可选 CNY 的轻提示。
+  String get fxWheelCnyUnavailable;
+
   /// 轮盘确认按钮。
   String get fxWheelConfirm;
 
@@ -3263,6 +3269,7 @@ abstract class RstarStrings {
     'manual' => fxRateSourceManual,
     'frankfurter' => fxRateSourceFrankfurter,
     'ecb' => fxRateSourceEcb,
+    'cross' => fxRateSourceCross,
     'legacy_x1000' || 'legacy_invalid' => fxRateSourceLegacy,
     _ => fxRateSourceUnknown,
   };
@@ -6103,6 +6110,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get fxRateSourceEcb => 'ECB';
   @override
+  String get fxRateSourceCross => '交叉';
+  @override
   String get fxRateSourceLegacy => '旧版';
   @override
   String get fxRateSourceUnknown => '未知来源';
@@ -6208,6 +6217,8 @@ class RstarStringsZh extends RstarStrings {
   String get fxWheelRecentEmpty => '暂无最近使用的币种';
   @override
   String get fxWheelEmpty => '没有可用币种';
+  @override
+  String get fxWheelCnyUnavailable => '非 CNY 主币账本暂不可选 CNY';
   @override
   String get fxWheelConfirm => '确定';
   @override
@@ -9241,6 +9252,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get fxRateSourceEcb => 'ECB';
   @override
+  String get fxRateSourceCross => 'Cross';
+  @override
   String get fxRateSourceLegacy => 'Legacy';
   @override
   String get fxRateSourceUnknown => 'Unknown source';
@@ -9355,6 +9368,8 @@ class RstarStringsEn extends RstarStrings {
   String get fxWheelRecentEmpty => 'No recent currencies';
   @override
   String get fxWheelEmpty => 'No currencies available';
+  @override
+  String get fxWheelCnyUnavailable => 'CNY unavailable for non-CNY books';
   @override
   String get fxWheelConfirm => 'Confirm';
   @override

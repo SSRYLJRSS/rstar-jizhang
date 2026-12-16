@@ -26,9 +26,11 @@ class CurrencyWheelPicker extends StatefulWidget {
     super.key,
     required this.currencies,
     required this.selectedId,
+    this.mainCurrencyId = 0,
     this.recentIds = const <int>[],
     this.anchorRect,
     this.avoidBottom = 0,
+    this.notice,
   });
 
   /// 全部币种（内部按 [isSelectableCurrency] 过滤）。
@@ -36,6 +38,9 @@ class CurrencyWheelPicker extends StatefulWidget {
 
   /// 当前选中币种 id（用于初始预览与分组定位）。
   final int selectedId;
+
+  /// 账本主币 id；非 CNY 主币账本可能没有基准币行，需计入「常用」以保证可确认。
+  final int mainCurrencyId;
 
   /// 最近使用币种 id（新到旧）。
   final List<int> recentIds;
@@ -46,14 +51,19 @@ class CurrencyWheelPicker extends StatefulWidget {
   /// 需要让开的底部高度（自绘键盘）；与系统 IME 高度取较大值。
   final double avoidBottom;
 
+  /// 可选轻提示（如非 CNY 主币账本暂不可选 CNY 的已知限制）。
+  final String? notice;
+
   /// 以锚定弹层打开轮盘；返回确认的币种 id，取消/遮罩/返回为 null。
   static Future<int?> show({
     required BuildContext context,
     required List<CurrencyDto> currencies,
     required int selectedId,
+    int mainCurrencyId = 0,
     List<int> recentIds = const <int>[],
     GlobalKey? anchorKey,
     double avoidBottom = 0,
+    String? notice,
   }) {
     Rect? anchorRect;
     final box = anchorKey?.currentContext?.findRenderObject();
@@ -70,9 +80,11 @@ class CurrencyWheelPicker extends StatefulWidget {
       pageBuilder: (BuildContext dialogContext, _, _) => CurrencyWheelPicker(
         currencies: currencies,
         selectedId: selectedId,
+        mainCurrencyId: mainCurrencyId,
         recentIds: recentIds,
         anchorRect: anchorRect,
         avoidBottom: avoidBottom,
+        notice: notice,
       ),
       transitionBuilder:
           (
@@ -134,7 +146,7 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
     switch (group) {
       case _WheelGroup.common:
         return _selectable
-            .where((c) => c.isBase || c.custom)
+            .where((c) => c.id == widget.mainCurrencyId || c.isBase || c.custom)
             .toList(growable: false);
       case _WheelGroup.recent:
         final byId = <int, CurrencyDto>{for (final c in _selectable) c.id: c};
@@ -216,8 +228,12 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
         final rows = (landscape || screenHeight - avoid < 520) ? 3 : 4;
         final panelWidth = math.min(screenWidth - 24, 320.0);
         final minTop = safeTop + 8;
+        final notice = widget.notice ?? '';
         final estimate =
-            152.0 + rows * _rowHeight + (_group == _WheelGroup.all ? 40 : 0);
+            152.0 +
+            (notice.isEmpty ? 0 : 24) +
+            rows * _rowHeight +
+            (_group == _WheelGroup.all ? 40 : 0);
         final anchor = widget.anchorRect;
         final left =
             (anchor == null
@@ -342,6 +358,19 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                                   borderRadius: Tokens.br12,
                                 ),
                               ),
+                            ),
+                          ),
+                        ],
+                        if (notice.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: Tokens.s4),
+                          Text(
+                            notice,
+                            key: const ValueKey<String>('currencyWheel.notice'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: Tokens.fontCaption,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
                         ],
