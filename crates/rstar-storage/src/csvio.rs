@@ -49,9 +49,8 @@ pub const HEADER: &str = "类型,日期,大类,小类,金额,账户,账户2,报�
 pub const HEADER_V2: &str =
     "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家,基准金额,原币金额,汇率x1000";
 
-/// CSV 表头（v3，ADR-0077 §12.3）：第 13 列为 ISO 币种代码，汇率以 e8 与日期/来源记录。
-///
-/// Stage 1 仅落常量与纯解析/校验函数（单测覆盖），导出仍用 [`HEADER_V2`]。
+/// CSV 表头（v3）：第 13 列为 ISO 币种代码，汇率以 e8 与日期/来源记录，
+/// 便于保留更高精度的汇率快照并区分直记与外币行。
 pub const HEADER_V3: &str = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源";
 
 /// CSV 行错误稳定键：币种无法匹配非删币种。
@@ -1998,7 +1997,7 @@ fn parse_row(
     }))
 }
 
-/// v3 汇率来源允许值域（ADR-0077 快照来源）。
+/// v3 汇率来源允许值域（与明细汇率快照来源一致）。
 const V3_RATE_SOURCES: &[&str] = &[
     "identity",
     "manual",
@@ -2010,7 +2009,7 @@ const V3_RATE_SOURCES: &[&str] = &[
     "cross",
 ];
 
-/// v3 单行解析结果（仅纯函数单测使用，不经 bridge/UI/导出）。
+/// `validate_v3_row` 的解析结果：待写入明细的币种、金额与汇率快照字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V3ParsedRow {
     /// 写入明细的币种 id（直记行 = 0）
@@ -2071,9 +2070,8 @@ fn is_valid_iso_date(raw: &str) -> bool {
     (1..=max_day).contains(&day)
 }
 
-/// v3 纯函数：校验一行 19 列 CSV（币种代码、直记/外币规则、half-up 校验、日期/来源值域）。
-///
-/// Stage 1 不经 bridge/UI/映射字段/导出，仅单测覆盖。
+/// v3 纯函数：校验一行 19 列 CSV（币种代码、直记/外币规则、half-up 校验、日期/来源值域），
+/// 校验失败时返回对应的稳定行错误键。
 pub fn validate_v3_row(
     fields: &[String],
     book_currency: &Currency,
@@ -4493,12 +4491,10 @@ mod tests {
 
     #[test]
     fn v3_header_has_19_columns() {
-        let cols: Vec<&str> = HEADER_V3.split(',').collect();
-        assert_eq!(cols.len(), 19);
-        assert_eq!(cols[12], "币种代码");
-        assert_eq!(cols[16], "汇率e8");
-        assert_eq!(cols[17], "汇率日期");
-        assert_eq!(cols[18], "汇率来源");
+        assert_eq!(
+            HEADER_V3,
+            "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源"
+        );
     }
 
     #[test]
@@ -4520,6 +4516,12 @@ mod tests {
             ..Default::default()
         };
         let currencies = vec![cny.clone(), usd];
+        let mut short = v3_record("12.34", "现金", "CNY", "12.34", "", "", "", "");
+        short.truncate(18);
+        assert_eq!(
+            validate_v3_row(&short, &cny, &currencies).unwrap_err(),
+            REASON_V3_ROW_INVALID
+        );
         let ok = validate_v3_row(
             &v3_record("12.34", "现金", "CNY", "12.34", "", "", "", ""),
             &cny,
@@ -4682,6 +4684,24 @@ mod tests {
             )
             .unwrap_err(),
             REASON_V3_FOREIGN_ROW_INVALID
+        );
+        assert_eq!(
+            validate_v3_row(
+                &v3_record(
+                    "100.00",
+                    "现金",
+                    "USD",
+                    "712.34",
+                    "100.00",
+                    "712340000",
+                    "2024-02-29",
+                    "identity",
+                ),
+                &cny,
+                &currencies
+            )
+            .unwrap_err(),
+            REASON_V3_RATE_SOURCE_INVALID
         );
         assert_eq!(
             validate_v3_row(
