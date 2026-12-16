@@ -12,6 +12,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
 import 'package:rstar_flutter/src/pages/auto_bookkeeping_page.dart';
@@ -371,11 +372,15 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   importBatchId: 0,
 );
 
-Widget _app(_FakeGateway gateway) => MaterialApp(
-  locale: const Locale('zh'),
-  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
-  localizationsDelegates: GlobalMaterialLocalizations.delegates,
-  home: AutoBookkeepingPage(gateway: gateway),
+Widget _app(_FakeGateway gateway) => CurrencyScope(
+  currency: CurrencyInfo.cny,
+  legacyAuditReadOnly: false,
+  child: MaterialApp(
+    locale: const Locale('zh'),
+    supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: AutoBookkeepingPage(gateway: gateway),
+  ),
 );
 
 void _useTallSurface(WidgetTester tester) {
@@ -539,8 +544,8 @@ void main() {
     expect(find.text('99'), findsOneWidget);
     expect(find.text('2 条待确认'), findsOneWidget);
     expect(find.text('餐饮'), findsOneWidget);
-    expect(find.text('-¥12.34'), findsOneWidget);
-    expect(find.text('+¥56.78'), findsOneWidget);
+    expect(find.text('-12.34 ¥ CNY'), findsOneWidget);
+    expect(find.text('+56.78 ¥ CNY'), findsOneWidget);
     expect(find.textContaining('现金'), findsWidgets);
     expect(find.textContaining('午饭'), findsOneWidget);
   });

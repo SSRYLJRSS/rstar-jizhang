@@ -7,15 +7,20 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/xxjz_sheet_import_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/xxjz_sheet_import_service.dart';
 
-Widget _app(Widget home) => MaterialApp(
-  theme: buildLightTheme(),
-  locale: const Locale('en'),
-  home: home,
+Widget _app(Widget home) => CurrencyScope(
+  currency: CurrencyInfo.cny,
+  legacyAuditReadOnly: false,
+  child: MaterialApp(
+    theme: buildLightTheme(),
+    locale: const Locale('en'),
+    home: home,
+  ),
 );
 
 /// 竖长画布：让预览页的底部按钮进入可命中范围。
@@ -179,11 +184,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Expenses'), findsOneWidget);
-    expect(find.text('1 entry · ¥8.46'), findsOneWidget);
+    expect(find.text('1 entry · 8.46 ¥ CNY'), findsOneWidget);
     expect(find.text('Income'), findsOneWidget);
-    expect(find.text('1 entry · ¥100.00'), findsOneWidget);
+    expect(find.text('1 entry · 100.00 ¥ CNY'), findsOneWidget);
     expect(find.text('Transfers'), findsOneWidget);
-    expect(find.text('1 entry · ¥5.00'), findsOneWidget);
+    expect(find.text('1 entry · 5.00 ¥ CNY'), findsOneWidget);
     expect(find.text('3 references, 0 missing'), findsOneWidget);
     expect(find.text('Times are interpreted as UTC+8'), findsOneWidget);
     expect(find.text('Start import'), findsOneWidget);
@@ -320,7 +325,7 @@ void main() {
     expect(find.text('Import complete'), findsOneWidget);
     expect(find.text('合成账本 (2)'), findsOneWidget);
     expect(find.text('Imported 3 entries'), findsOneWidget);
-    expect(find.text('Total ¥113.46'), findsOneWidget);
+    expect(find.text('Total 113.46 ¥ CNY'), findsOneWidget);
     expect(find.text('3 photos'), findsOneWidget);
     expect(service.committedTicket, 'ticket-1');
 

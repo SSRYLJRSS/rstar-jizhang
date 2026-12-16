@@ -28,6 +28,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
@@ -77,18 +78,8 @@ Widget _maskText({
 );
 
 /// 解析金额文本为分；空串/非法返回 null（负数允许，用于对账差额显示）。
-int? _parseCentsText(String raw) {
-  final t = raw.trim().replaceAll(',', '');
-  if (t.isEmpty) return null;
-  if (!RegExp(r'^-?\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-  final negative = t.startsWith('-');
-  final body = negative ? t.substring(1) : t;
-  final parts = body.split('.');
-  final yuan = int.parse(parts[0]);
-  final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-  final cents = yuan * 100 + int.parse(frac);
-  return negative ? -cents : cents;
-}
+int? _parseCentsText(String raw, {int decimals = 2}) =>
+    tryParseAmountText(raw.trim().replaceAll(',', ''), decimals: decimals);
 
 /// 净资产 Hero 的 Key（测试几何断言用）。
 const Key accountsNetCardKey = ValueKey<String>('accounts-net-card');
@@ -402,8 +393,14 @@ class AccountsPageState extends State<AccountsPage> {
   /// 对账：输入实际余额，保存差额并在页面提示（成功返回 true）。
   Future<bool> _reconcile(AccountRowDto account) async {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     final controller = TextEditingController(
-      text: formatCents(account.balanceCents),
+      text: moneyTextOf(
+        account.balanceCents,
+        currency: currency,
+        showUnit: false,
+      ),
     );
     final actual = await showDialog<int>(
       context: context,
@@ -412,10 +409,10 @@ class AccountsPageState extends State<AccountsPage> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
           decoration: InputDecoration(
             labelText: s.reconcileActualBalance,
-            prefixText: '¥',
+            suffixText: currency?.unit ?? '',
           ),
         ),
         actions: <Widget>[
@@ -426,7 +423,7 @@ class AccountsPageState extends State<AccountsPage> {
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext)
-                    .pop(_parseCentsText(controller.text)),
+                    .pop(_parseCentsText(controller.text, decimals: decimals)),
             child: Text(s.save),
           ),
         ],
@@ -444,7 +441,8 @@ class AccountsPageState extends State<AccountsPage> {
       if (!mounted) return false;
       final sign = diff >= 0 ? '+' : '-';
       _snack(
-        '${s.reconcileDone} · ${s.reconcileDiff} $sign¥${formatCents(diff.abs())}',
+        '${s.reconcileDone} · ${s.reconcileDiff} '
+        '$sign${moneyTextOf(diff.abs(), currency: currency)}',
       );
       return true;
     } catch (e) {
@@ -685,7 +683,8 @@ class AccountsView extends StatelessWidget {
                     Text(
                       hideAmount
                           ? _maskedAmount
-                          : '${formatMoney(item.usedCents)} / ${formatMoney(item.limitCents)}',
+                          : '${moneyTextOf(item.usedCents, currency: CurrencyScope.maybeCurrencyOf(context))} / '
+                                '${moneyTextOf(item.limitCents, currency: CurrencyScope.maybeCurrencyOf(context))}',
                       style: const TextStyle(fontSize: Tokens.fontLabel),
                     ),
                   ],
@@ -1023,7 +1022,7 @@ class _GroupCard extends StatelessWidget {
                       ),
                       const SizedBox(height: Tokens.s4),
                       Text(
-                        _subtitle(a, s),
+                        _subtitle(a, s, CurrencyScope.maybeCurrencyOf(context)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -1061,14 +1060,18 @@ class _GroupCard extends StatelessWidget {
 
   /// 账户副行：信用卡仅在真实额度 > 0 时显示「已用 / 额度」，
   /// 否则只显示类型（不伪造示例额度）；账单日 / 还款日 > 0 时追加显示。
-  String _subtitle(AccountRowDto a, RstarStrings s) {
+  String _subtitle(AccountRowDto a, RstarStrings s, CurrencyInfo? currency) {
     final String base;
     if (a.kind != _kindCreditCard || a.limitCents <= 0) {
       base = s.accountKindName(a.kind);
     } else {
       final used = a.balanceCents < 0 ? -a.balanceCents : 0;
-      final usedText = hideAmount ? _maskedAmount : formatMoney(used);
-      final limitText = hideAmount ? _maskedAmount : formatMoney(a.limitCents);
+      final usedText = hideAmount
+          ? _maskedAmount
+          : moneyTextOf(used, currency: currency);
+      final limitText = hideAmount
+          ? _maskedAmount
+          : moneyTextOf(a.limitCents, currency: currency);
       base = '${s.creditUsed} $usedText / ${s.creditLimit} $limitText';
     }
     final parts = <String>[base];
@@ -1308,8 +1311,33 @@ class AccountFormSheet extends StatefulWidget {
 
 class _AccountFormSheetState extends State<AccountFormSheet> {
   final TextEditingController _name = TextEditingController();
-  final AmountInput _balance = AmountInput();
-  final AmountInput _limit = AmountInput();
+  late final AmountInput _balance;
+  late final AmountInput _limit;
+  bool _amountsReady = false;
+
+  int get _decimals => CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_amountsReady) return;
+    _amountsReady = true;
+    final d = _decimals;
+    _balance = AmountInput(decimals: d);
+    _limit = AmountInput(decimals: d);
+    final e = widget.edit;
+    if (e != null) {
+      _maxLimitText.text = e.maxLimitCents > 0
+          ? moneyTextOf(
+              e.maxLimitCents,
+              currency: CurrencyScope.maybeCurrencyOf(context),
+              showUnit: false,
+            )
+          : '';
+      if (e.limitCents > 0) prefillCents(_limit, e.limitCents, decimals: d);
+    }
+  }
+
   int _kind = 0;
   bool _includeInNet = true;
   bool _saving = false;
@@ -1378,14 +1406,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       _hideType = e.hideType;
       _cardNum.text = e.cardNum;
       _sharedGroup.text = e.sharedLimitGroup;
-      _maxLimitText.text = e.maxLimitCents > 0
-          ? (e.maxLimitCents / 100).toStringAsFixed(2)
-          : '';
       _expireDate = e.expireDateMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(e.expireDateMs)
           : null;
       _billingDayMode = e.billingDayMode;
-      if (e.limitCents > 0) prefillCents(_limit, e.limitCents);
     }
     // 进表单不自动弹键盘：点「初始余额 / 信用额度」行才展开（E1）。
     _name.addListener(_onNameChanged);
@@ -1521,7 +1545,8 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         repayDate: _repayDate,
         repayDayType: _repayDayType,
         hideType: _hideType,
-        maxLimitCents: _parseCentsText(_maxLimitText.text) ?? 0,
+        maxLimitCents:
+            _parseCentsText(_maxLimitText.text, decimals: _decimals) ?? 0,
         cardNum: _cardNum.text.trim(),
         icon: e?.icon ?? '',
         expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
@@ -1634,6 +1659,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     saveLabel: s.save,
                     enabled: !_saving,
                     onCollapse: _collapseKeypad,
+                    allowDecimal: _decimals == 2,
                   )
                 : const SizedBox.shrink(),
           ),
@@ -1902,12 +1928,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     controller: _maxLimitText,
                     textAlign: TextAlign.end,
                     onTap: _beforeIme,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    keyboardType: TextInputType.numberWithOptions(
+                      decimal: _decimals == 2,
                     ),
                     decoration: cardTrailingInputDecoration(
-                      hint: '0.00',
-                      suffix: s.yuan,
+                      hint: _decimals == 0 ? '0' : '0.00',
+                      suffix:
+                          CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                     ),
                   ),
                 ),
@@ -2053,7 +2080,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                 ),
                 const SizedBox(width: Tokens.s8),
                 Text(
-                  input.isEmpty ? formatCents(0) : input.display,
+                  input.isEmpty ? input.emptyDisplay : input.display,
                   maxLines: 1,
                   style: TextStyle(
                     fontSize: Tokens.fontTitle,
@@ -2066,7 +2093,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                 ),
                 const SizedBox(width: Tokens.s4),
                 Text(
-                  s.yuan,
+                  CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     color: scheme.onSurfaceVariant,
@@ -2116,7 +2143,11 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
         if (fee != null) {
           _type = fee.feeType.toInt().clamp(0, 3);
           if (fee.valueCents > 0) {
-            _amount.text = formatCents(fee.valueCents);
+            _amount.text = moneyTextOf(
+              fee.valueCents,
+              currency: CurrencyScope.maybeCurrencyOf(context),
+              showUnit: false,
+            );
           }
           if (fee.valueCount > 0) _count.text = '${fee.valueCount}';
         }
@@ -2164,7 +2195,10 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
   Future<void> _save() async {
     final s = stringsOf(context);
     final cents = (_type == 0 || _type == 2)
-        ? _parseCentsText(_amount.text)
+        ? _parseCentsText(
+            _amount.text,
+            decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+          )
         : 0;
     final count = (_type == 1 || _type == 3)
         ? int.tryParse(_count.text.trim())
@@ -2269,14 +2303,18 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
                 if (_type == 0 || _type == 2)
                   TextField(
                     controller: _amount,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    keyboardType: TextInputType.numberWithOptions(
+                      decimal:
+                          (CurrencyScope.maybeCurrencyOf(context)?.decimals ??
+                              2) ==
+                          2,
                     ),
                     decoration: InputDecoration(
                       labelText: _type == 0
                           ? s.annualFeeAmount
                           : s.annualFeeTypeAmount,
-                      prefixText: '¥',
+                      suffixText:
+                          CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                     ),
                   )
                 else

@@ -19,6 +19,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../calendar.dart';
+import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
 import '../design/components/card_input.dart';
@@ -640,7 +641,7 @@ class ChartsPageState extends State<ChartsPage> {
                             }),
                           ),
                           title: Text(book.name),
-                          subtitle: Text(book.currencyCode),
+                          subtitle: Text(displayCurrencyForBookDto(book).unit),
                           onTap: () => setSheetState(() {
                             final id = book.id.toInt();
                             if (!local.remove(id)) local.add(id);
@@ -1050,7 +1051,12 @@ class ChartsPageState extends State<ChartsPage> {
               Expanded(
                 child: _merchantText(
                   s.merchantAov,
-                  m.orders == 0 ? '—' : formatCents(m.aov),
+                  m.orders == 0
+                      ? '—'
+                      : moneyTextOf(
+                          m.aov,
+                          currency: CurrencyScope.maybeCurrencyOf(context),
+                        ),
                 ),
               ),
               Expanded(
@@ -1063,7 +1069,7 @@ class ChartsPageState extends State<ChartsPage> {
           ),
           const SizedBox(height: Tokens.s8),
           Text(
-            '${s.merchantNet}：${formatCents(m.net)}',
+            '${s.merchantNet}：${moneyTextOf(m.net, currency: CurrencyScope.maybeCurrencyOf(context))}',
             style: TextStyle(
               fontSize: Tokens.fontCaption,
               color: scheme.onSurfaceVariant,
@@ -1146,7 +1152,12 @@ class ChartsPageState extends State<ChartsPage> {
                     ),
                   ),
                   const SizedBox(width: Tokens.s8),
-                  Text(formatCents(row.value)),
+                  Text(
+                    moneyTextOf(
+                      row.value,
+                      currency: CurrencyScope.maybeCurrencyOf(context),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: Tokens.s4),
@@ -1810,6 +1821,7 @@ class ChartsPageState extends State<ChartsPage> {
       for (final b in _compareBooks) {
         if (b.id.toInt() == id) book = b;
       }
+      final effective = book == null ? null : displayCurrencyForBookDto(book);
       final chart = _compareCharts[id];
       rows.add(
         Padding(
@@ -1818,7 +1830,9 @@ class ChartsPageState extends State<ChartsPage> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  book == null ? '$id' : '${book.name} · ${book.currencyCode}',
+                  book == null || effective == null
+                      ? '$id'
+                      : '${book.name} · ${effective.code}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1832,12 +1846,14 @@ class ChartsPageState extends State<ChartsPage> {
                   chart.expenseCents,
                   kind: MoneyKind.expense,
                   size: MoneySize.label,
+                  currency: effective,
                 ),
                 const SizedBox(width: Tokens.s8),
                 MoneyText(
                   chart.incomeCents,
                   kind: MoneyKind.income,
                   size: MoneySize.label,
+                  currency: effective,
                 ),
               ],
             ],

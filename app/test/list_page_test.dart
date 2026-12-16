@@ -13,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
@@ -1446,7 +1447,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterBatchAndTap(tester, 'moveBook');
-      expect(loadBooksCalls, 1);
+      expect(loadBooksCalls, 2);
       expect(
         find.text('Entries with member splits cannot be transferred'),
         findsNothing,
@@ -1906,5 +1907,40 @@ void main() {
 
       expect(find.byType(PhotoThumbStrip), findsNothing);
     });
+  });
+
+  testWidgets('跨账本钻取旧非 RMB 目标按有效显示币种显示 CNY 并提示只读', (tester) async {
+    const legacyBook = BookDto(
+      id: 8,
+      name: 'Legacy Book',
+      currencyId: 1,
+      currencyCode: 'USD',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 1,
+      legacyAuditReadOnly: true,
+    );
+    await tester.pumpWidget(
+      _listHost(
+        arguments: const <String, Object>{'bookId': 8},
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(id: 1, amountCents: 12345, categoryName: 'Food'),
+        ]),
+        loadBooks: () async => <BookDto>[legacyBook],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(const RstarStringsEn().currencyNonRmbReadOnly),
+      findsOneWidget,
+    );
+    expect(find.text('-123.45 ¥ CNY'), findsWidgets);
+    expect(find.textContaining(r'$'), findsNothing);
+    expect(find.textContaining('USD'), findsNothing);
   });
 }

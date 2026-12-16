@@ -6,12 +6,13 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
+import '../currency.dart';
 import '../design/components/app_card.dart';
+import '../design/components/money_text.dart';
 import '../design/components/card_input.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
-import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
@@ -194,7 +195,12 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                             value: a.id.toInt(),
                             title: Text(a.name),
                             subtitle: Text(
-                              formatCents(a.balanceCents),
+                              moneyTextOf(
+                                a.balanceCents.toInt(),
+                                currency: CurrencyScope.maybeCurrencyOf(
+                                  context,
+                                ),
+                              ),
                               style: TextStyle(color: scheme.onSurfaceVariant),
                             ),
                           ),

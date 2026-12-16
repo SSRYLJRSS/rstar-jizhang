@@ -10,7 +10,8 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../amount.dart' show formatCents;
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
@@ -192,7 +193,10 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
                       ),
                     ),
                     Text(
-                      formatCents(total),
+                      moneyTextOf(
+                        total,
+                        currency: CurrencyScope.maybeCurrencyOf(context),
+                      ),
                       style: TextStyle(
                         fontSize: Tokens.fontLabel,
                         color: scheme.onSurfaceVariant,
@@ -251,7 +255,10 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
                           ),
                         ),
                         Text(
-                          formatCents(a.balanceCents),
+                          moneyTextOf(
+                            a.balanceCents,
+                            currency: CurrencyScope.maybeCurrencyOf(context),
+                          ),
                           style: TextStyle(
                             fontSize: Tokens.fontBody,
                             fontWeight: FontWeight.w500,

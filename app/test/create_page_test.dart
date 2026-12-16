@@ -17,10 +17,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/pages/create/attr_chip.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -500,12 +502,16 @@ class _TwoBookSource extends _EmptyCategorySource {
   ];
 }
 
-Widget _host(Widget child) => MaterialApp(
-  theme: buildLightTheme(),
-  locale: const Locale('zh'),
-  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
-  localizationsDelegates: GlobalMaterialLocalizations.delegates,
-  home: child,
+Widget _host(Widget child) => CurrencyScope(
+  currency: CurrencyInfo.cny,
+  legacyAuditReadOnly: false,
+  child: MaterialApp(
+    theme: buildLightTheme(),
+    locale: const Locale('zh'),
+    supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: child,
+  ),
 );
 
 Future<void> _pumpPage(
@@ -562,7 +568,7 @@ void main() {
 
     await _enterAmount(tester, '12');
     expect(find.text('12'), findsOneWidget);
-    expect(find.text('¥'), findsOneWidget);
+    expect(find.text('¥ CNY'), findsOneWidget);
 
     await _tapVisible(tester, find.text('收入'));
     // 收入档是独立金额缓冲，初始仍为 0.00
@@ -1183,7 +1189,7 @@ void main() {
     await _pumpPage(tester, source, editId: 5);
 
     // 退款行显示已退累计。
-    expect(find.text('¥5.00'), findsOneWidget);
+    expect(find.text('5.00 ¥ CNY'), findsOneWidget);
     await _tapVisible(tester, find.text('退款'));
     expect(find.text('新增退款'), findsOneWidget);
 
@@ -1222,14 +1228,16 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '1');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    expect(find.text('优惠 ¥1.00'), findsOneWidget);
+    expect(find.text('优惠 1.00 ¥ CNY'), findsOneWidget);
 
+    // 带单位的优惠标签变宽后，横向 chip 行需左滑才能露出「手续费」。
+    await tester.drag(find.byType(AttrChipRow).last, const Offset(-240, 0));
+    await tester.pumpAndSettle();
     await _tapVisible(tester, find.text('手续费'));
     await tester.enterText(find.byType(TextField).first, '0.5');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    expect(find.text('手续费 ¥0.50'), findsOneWidget);
-
+    expect(find.text('手续费 0.50 ¥ CNY'), findsOneWidget);
     await _tapVisible(tester, find.text('确认'));
     final input = source.lastSave;
     expect(input, isNotNull);
@@ -1290,5 +1298,47 @@ void main() {
 
     expect(copiedFrom, <int>[2]);
     expect(find.text('已复制 2 个分类组、5 个分类'), findsOneWidget);
+  });
+
+  testWidgets('0 位币种 JPY 输入页显示单位且小数点键禁用', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final source = _FakeCreateDataSource();
+    await tester.pumpWidget(
+      CurrencyScope(
+        currency: const CurrencyInfo(
+          id: 3,
+          code: 'JPY',
+          symbol: 'JP¥',
+          decimals: 0,
+        ),
+        legacyAuditReadOnly: false,
+        child: MaterialApp(
+          theme: buildLightTheme(),
+          locale: const Locale('zh'),
+          supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: CreatePage(dataSource: source),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('JP¥ JPY'), findsOneWidget);
+    expect(find.text('0.00'), findsNothing);
+
+    await tester.tap(find.text('1'));
+    await tester.pump();
+    await tester.tap(find.text('2'));
+    await tester.pump();
+    expect(find.text('12'), findsOneWidget);
+
+    await tester.tap(find.text('.'), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('12'), findsOneWidget);
+
+    await tester.tap(find.text('3'));
+    await tester.pump();
+    expect(find.text('123'), findsOneWidget);
   });
 }

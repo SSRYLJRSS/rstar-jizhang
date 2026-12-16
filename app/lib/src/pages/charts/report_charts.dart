@@ -10,6 +10,7 @@ library;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../currency.dart';
 import '../../design/components/money_text.dart';
 import '../../design/tokens.dart';
 import 'report_models.dart';
@@ -187,7 +188,10 @@ class ReportTrendChart extends StatelessWidget {
                 touchTooltipData: BarTouchTooltipData(
                   getTooltipItem: (group, groupIndex, rod, rodIndex) =>
                       BarTooltipItem(
-                        formatMoney(rod.toY.round()),
+                        moneyTextOf(
+                          rod.toY.round(),
+                          currency: CurrencyScope.maybeCurrencyOf(context),
+                        ),
                         TextStyle(
                           fontSize: Tokens.fontCaption,
                           color: scheme.onInverseSurface,

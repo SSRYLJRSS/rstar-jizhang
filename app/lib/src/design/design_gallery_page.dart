@@ -359,6 +359,7 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                         ),
                         const SizedBox(height: Tokens.s8),
                         KeyPad(
+                          allowDecimal: true,
                           againLabel: '再记',
                           saveLabel: s.save,
                           onDigit: _pushDigit,

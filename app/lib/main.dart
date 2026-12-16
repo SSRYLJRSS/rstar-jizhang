@@ -13,6 +13,7 @@ library;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
+import 'src/currency.dart';
 import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
 import 'src/pages/accounts_page.dart';
@@ -130,11 +131,21 @@ class _RstarAppState extends State<RstarApp> {
           // 路由页、对话框、bottom sheet 都在这一层 MediaQuery 之下，一处设置全应用生效；
           // 包在 MaterialApp 外虽然今天也能被 `MediaQuery.of` 读到（由 View 提供），
           // 但覆盖层在 App 之外，后续任何局部 MediaQuery 都会把它挡掉，语义也更绕。
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(settings.fontScale)),
-            child: child ?? const SizedBox.shrink(),
-          ),
+          builder: (BuildContext context, Widget? child) =>
+              ValueListenableBuilder<CurrencySession>(
+                valueListenable: currencySessionController,
+                builder: (BuildContext context, CurrencySession session, _) =>
+                    CurrencyScope(
+                      currency: session.currency,
+                      legacyAuditReadOnly: session.legacyAuditReadOnly,
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(settings.fontScale),
+                        ),
+                        child: child ?? const SizedBox.shrink(),
+                      ),
+                    ),
+              ),
           // 证据采集用：`--dart-define=RSTAR_START_ROUTE=/design` 把 debug 包直接启动到指定路由；
           // 默认空串 → 走 '/'，release 行为不变（陈列页无法经 am start 传路由）。
           initialRoute: const String.fromEnvironment('RSTAR_START_ROUTE'),

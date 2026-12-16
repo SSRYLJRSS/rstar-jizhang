@@ -464,4 +464,50 @@ void main() {
     expect(find.textContaining('第二本'), findsOneWidget);
     expect(loader.chartCalls.length, before + 1);
   });
+
+  testWidgets('多账本对比旧非 RMB 目标按有效显示币种显示 ¥ CNY 且不出现美元符号与 USD', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 4000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const legacyBook = BookDto(
+      id: 2,
+      name: '旧账本',
+      currencyId: 1,
+      currencyCode: 'USD',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 1,
+      legacyAuditReadOnly: true,
+    );
+    await tester.pumpWidget(
+      _host(
+        ChartsPage(
+          embedded: true,
+          loader: _FakeLoader(),
+          prefsSource: _FakePrefs(const ReportPreferences()),
+          booksLoader: () async => <BookDto>[legacyBook],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('选择账本'));
+    await tester.pumpAndSettle();
+    expect(find.text('¥ CNY'), findsOneWidget);
+    expect(find.textContaining('USD'), findsNothing);
+
+    await tester.tap(find.text('旧账本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('旧账本 · CNY'), findsOneWidget);
+    expect(find.text('1.80 ¥ CNY'), findsOneWidget);
+    expect(find.text('9.99 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining(r'$'), findsNothing);
+    expect(find.textContaining('USD'), findsNothing);
+  });
 }

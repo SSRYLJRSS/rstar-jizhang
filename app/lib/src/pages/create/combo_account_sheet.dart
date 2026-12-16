@@ -6,7 +6,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../amount.dart' show formatCents;
+import '../../amount.dart' show tryParseAmountText;
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
@@ -54,20 +56,35 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
   final Set<int> _selected = <int>{};
   String? _error;
 
+  bool _initialTextReady = false;
+
   @override
   void initState() {
     super.initState();
     for (final a in widget.accounts) {
-      var text = '';
-      for (final p in widget.initial) {
-        if (p.accountId.toInt() == a.id && p.amountCents > 0) {
-          text = (p.amountCents.toInt() / 100).toStringAsFixed(2);
-          break;
-        }
-      }
-      _controllers[a.id] = TextEditingController(text: text);
+      _controllers[a.id] = TextEditingController();
       if (widget.initial.any((p) => p.accountId.toInt() == a.id)) {
         _selected.add(a.id);
+      }
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialTextReady) return;
+    _initialTextReady = true;
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    for (final a in widget.accounts) {
+      for (final p in widget.initial) {
+        if (p.accountId.toInt() == a.id && p.amountCents > 0) {
+          _controllers[a.id]!.text = moneyTextOf(
+            p.amountCents.toInt(),
+            currency: currency,
+            showUnit: false,
+          );
+          break;
+        }
       }
     }
   }
@@ -80,15 +97,14 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
     super.dispose();
   }
 
-  /// 元文本 → 分；空 = 0；非法返回 null。
+  /// 金额文本 → 分；空 = 0；非法返回 null。
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return 0;
-    if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-    final parts = t.split('.');
-    final yuan = int.parse(parts[0]);
-    final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-    return yuan * 100 + int.parse(frac);
+    return tryParseAmountText(
+      t,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
   }
 
   void _splitEvenly() {
@@ -100,8 +116,11 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
         ..clear()
         ..addAll(widget.accounts.map((a) => a.id));
       for (var i = 0; i < widget.accounts.length; i++) {
-        _controllers[widget.accounts[i].id]!.text =
-            ((base + (i == 0 ? rest : 0)) / 100).toStringAsFixed(2);
+        _controllers[widget.accounts[i].id]!.text = moneyTextOf(
+          base + (i == 0 ? rest : 0),
+          currency: CurrencyScope.maybeCurrencyOf(context),
+          showUnit: false,
+        );
       }
       _error = null;
     });
@@ -142,6 +161,8 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     final scheme = Theme.of(context).colorScheme;
     var sum = 0;
     for (final a in widget.accounts) {
@@ -158,8 +179,8 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
             vertical: Tokens.s8,
           ),
           child: Text(
-            '${s.totalLabel} ¥${formatCents(widget.totalCents)}   '
-            '${s.comboAccount} ¥${formatCents(sum)}',
+            '${s.totalLabel} ${moneyTextOf(widget.totalCents, currency: currency)}   '
+            '${s.comboAccount} ${moneyTextOf(sum, currency: currency)}',
             style: TextStyle(
               fontSize: Tokens.fontLabel,
               color: scheme.onSurfaceVariant,
@@ -216,13 +237,13 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
                     controller: _controllers[a.id],
                     enabled: _selected.contains(a.id),
                     textAlign: TextAlign.end,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    keyboardType: TextInputType.numberWithOptions(
+                      decimal: decimals == 2,
                     ),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      prefixText: '¥',
-                      hintText: '0.00',
+                      suffixText: currency?.unit ?? '',
+                      hintText: decimals == 0 ? '0' : '0.00',
                     ),
                     onChanged: (_) => setState(() {}),
                   ),

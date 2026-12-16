@@ -23,7 +23,6 @@ abstract class RstarStrings {
   String get loadFailed; // 加载失败
   String get uncategorized; // 未分类
   String get comingSoon; // 占位页提示前缀
-  String get yuan; // 元
 
   // ---- 首页 ----
   String get todayExpense; // 今日支出
@@ -800,6 +799,7 @@ abstract class RstarStrings {
   String get filterMember; // 成员（筛选项）
   String get filterShop; // 商家（筛选项）
   String get filterCurrency; // 币种（筛选项）
+  String get filterAmountRangeNote; // 金额区间币种说明
   String get filterBx; // 报销（筛选项）
   String get reset; // 重置（高级筛选底部）
   String get ok; // 确定（高级筛选底部）
@@ -1009,7 +1009,7 @@ abstract class RstarStrings {
   /// 币种字段禁用态说明（编辑账本时币种不可改，同 bridge `update_book` 语义）。
   String get currencyLocked;
 
-  /// 新建账本币种说明：多币种语义落地前仅支持人民币。
+  /// 新建账本币种说明：当前新建账本固定人民币基准。
   String get currencyRmbOnly;
 
   /// 已有非人民币账本的只读警告。
@@ -3260,8 +3260,6 @@ class RstarStringsZh extends RstarStrings {
   String get uncategorized => '未分类';
   @override
   String get comingSoon => '将在后续版本接入';
-  @override
-  String get yuan => '元';
 
   @override
   String get todayExpense => '今日支出';
@@ -4343,6 +4341,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get filterCurrency => '币种';
   @override
+  String get filterAmountRangeNote => '金额区间按当前账本有效币种；币种筛选仍按明细原币种过滤';
+  @override
   String get filterBx => '报销';
   @override
   String get reset => '重置';
@@ -4403,7 +4403,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get currencyRmbOnly => '当前版本仅支持人民币账本';
   @override
-  String get currencyNonRmbReadOnly => '该账本使用非人民币币种，当前版本只读：禁止记账/导入/自动记账，数据不会丢失';
+  String get currencyNonRmbReadOnly => '该旧非人民币账本待币种审计：当前只读，并按人民币（CNY）显示';
   @override
   String get deleteBook => '删除账本';
   @override
@@ -5239,8 +5239,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get xxjzSheetTransfer => '转账';
   @override
-  String xxjzSheetCountAmount(int count, String amount) =>
-      '$count 笔 · ¥$amount';
+  String xxjzSheetCountAmount(int count, String amount) => '$count 笔 · $amount';
   @override
   String get xxjzSheetImages => '图片';
   @override
@@ -5288,7 +5287,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String xxjzSheetResultRows(int count) => '已导入 $count 笔';
   @override
-  String xxjzSheetResultAmount(String amount) => '合计 ¥$amount';
+  String xxjzSheetResultAmount(String amount) => '合计 $amount';
   @override
   String xxjzSheetResultPhotos(int count) => '图片 $count 张';
   @override
@@ -6180,8 +6179,6 @@ class RstarStringsEn extends RstarStrings {
   String get uncategorized => 'Uncategorized';
   @override
   String get comingSoon => 'coming in a later release';
-  @override
-  String get yuan => 'CNY';
 
   @override
   String get todayExpense => 'Today expense';
@@ -7308,6 +7305,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get filterCurrency => 'Currency';
   @override
+  String get filterAmountRangeNote =>
+      'Amount range uses the ledger display currency; the currency filter still matches each entry by its original currency.';
+  @override
   String get filterBx => 'Reimbursement';
   @override
   String get reset => 'Reset';
@@ -7376,7 +7376,7 @@ class RstarStringsEn extends RstarStrings {
       'Only CNY ledgers are supported in this version';
   @override
   String get currencyNonRmbReadOnly =>
-      'This ledger uses a non-CNY currency. It is read-only in this version: new entries, imports and auto-bookkeeping are disabled; existing data is preserved.';
+      'This legacy non-CNY ledger is pending currency audit. It is read-only and displayed in CNY.';
   @override
   String get deleteBook => 'Delete book';
   @override
@@ -8290,7 +8290,7 @@ class RstarStringsEn extends RstarStrings {
   String get xxjzSheetTransfer => 'Transfers';
   @override
   String xxjzSheetCountAmount(int count, String amount) =>
-      count == 1 ? '1 entry · ¥$amount' : '$count entries · ¥$amount';
+      count == 1 ? '1 entry · $amount' : '$count entries · $amount';
   @override
   String get xxjzSheetImages => 'Images';
   @override
@@ -8346,7 +8346,7 @@ class RstarStringsEn extends RstarStrings {
   String xxjzSheetResultRows(int count) =>
       count == 1 ? 'Imported 1 entry' : 'Imported $count entries';
   @override
-  String xxjzSheetResultAmount(String amount) => 'Total ¥$amount';
+  String xxjzSheetResultAmount(String amount) => 'Total $amount';
   @override
   String xxjzSheetResultPhotos(int count) =>
       count == 1 ? '1 photo' : '$count photos';

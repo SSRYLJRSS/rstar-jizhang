@@ -20,6 +20,7 @@ import '../cloud/backup_records.dart';
 import '../cloud/cloud_restore.dart';
 import '../cloud/cloud_restore_temp.dart';
 import '../cloud/recovery_coordinator.dart';
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -694,10 +695,11 @@ class _BackupPageState extends State<BackupPage> {
       final pending = ticket;
       ticket = '';
       await runRecoveryExclusive(() async {
-        await commitRstarRestore(
+        final info = await commitRstarRestore(
           ticket: pending,
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
+        syncCurrencySession(info);
         await ensureDb();
         // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
         // 这里再显式刷新一次，保证缓存指向新代。
@@ -757,11 +759,12 @@ class _BackupPageState extends State<BackupPage> {
       );
       if (photoOk != true || !mounted) return false;
       await runRecoveryExclusive(() async {
-        await restoreBackup(
+        final info = await restoreBackup(
           dirs: dirs,
           path: path,
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
+        syncCurrencySession(info);
         await ensureDb();
       });
       return true;

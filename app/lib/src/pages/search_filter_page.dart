@@ -21,7 +21,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
 
-import '../amount.dart' show AmountInput, formatCents;
+import '../amount.dart' show tryParseAmountText;
+import '../currency.dart';
+import '../design/components/money_text.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -48,6 +50,7 @@ class SearchFilterData {
     this.members = const <MemberDto>[],
     this.shops = const <ShopDto>[],
     this.currencies = const <CurrencyDto>[],
+    this.books = const <BookDto>[],
   });
 
   /// 分类树（支出 + 收入）。
@@ -67,6 +70,9 @@ class SearchFilterData {
 
   /// 币种。
   final List<CurrencyDto> currencies;
+
+  /// 账本列表（用于按目标账本有效显示币种解析金额区间单位/小数位）。
+  final List<BookDto> books;
 }
 
 /// 字典加载（生产走现有 list* 接口；测试注入）。
@@ -202,6 +208,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   List<CategoryGroupTreeDto> _tree = const <CategoryGroupTreeDto>[];
   List<AccountDto> _accounts = const <AccountDto>[];
   List<CurrencyDto> _currencies = const <CurrencyDto>[];
+  List<BookDto> _books = const <BookDto>[];
 
   bool _loading = true;
   String? _error;
@@ -291,10 +298,17 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
           bookId: bookId,
           storageType: 1,
         );
+        var books = const <BookDto>[];
+        try {
+          books = await listBooks();
+        } catch (_) {
+          // 账本列表失败不阻断筛选页；金额区间退回当前作用域币种。
+        }
         data = SearchFilterData(
           tree: <CategoryGroupTreeDto>[...expenseTree, ...incomeTree],
           accounts: await listAccounts(bookId: bookId),
           currencies: await listCurrencies(),
+          books: books,
         );
         _bookId = bookId;
         _bookName = bookName;
@@ -304,6 +318,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         _tree = data.tree;
         _accounts = data.accounts;
         _currencies = data.currencies;
+        if (data.books.isNotEmpty) _books = data.books;
         _loading = false;
         _error = null;
         _resolveNames();
@@ -485,6 +500,15 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   // 交互
   // ==========================================================================
 
+  /// 当前筛选账本的有效显示币种（目标书用 displayCurrencyForBook；
+  /// 未取到账本列表时退回根作用域）。
+  CurrencyInfo? _currencyOfBook() {
+    for (final b in _books) {
+      if (b.id.toInt() == _bookId) return displayCurrencyForBookDto(b);
+    }
+    return CurrencyScope.maybeCurrencyOf(context);
+  }
+
   /// 编辑金额下限 / 上限（Sheet 内 TextField，IME 避让交给 PickerSheet）。
   Future<void> _editAmount({required bool isMin}) async {
     final s = stringsOf(context);
@@ -492,7 +516,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     final cents = await PickerSheet.show<int>(
       context: context,
       title: isMin ? s.minAmount : s.maxAmount,
-      child: _AmountSheet(initialCents: current),
+      child: _AmountSheet(initialCents: current, currency: _currencyOfBook()),
     );
     if (cents == null || !mounted) return;
     _changed(() {
@@ -640,10 +664,11 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
 
   /// 账本选择。
   Future<void> _pickBook() async {
-    final books = await listBooks();
+    final books = _books.isNotEmpty ? _books : await listBooks();
     if (!mounted) return;
     final picked = await BookPickerSheet.show(context: context, books: books);
     if (picked == null || !mounted) return;
+    if (_books.isEmpty) setState(() => _books = books);
     await _switchBook(picked);
   }
 
@@ -836,6 +861,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   /// 金额区间 + 日期区间（原版两行：左标题 + 两个按钮 + 中间 `-`）。
   Widget _rangeCard(RstarStrings s) {
     final theme = Theme.of(context);
+    final currency = _currencyOfBook();
     Widget label(String text) => SizedBox(
       width: 96,
       child: Text(
@@ -874,7 +900,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
               label(s.amountRange),
               field(
                 s.minAmount,
-                _minCents > 0 ? formatCents(_minCents) : '',
+                _minCents > 0 ? moneyTextOf(_minCents, currency: currency) : '',
                 () => _editAmount(isMin: true),
               ),
               const Padding(
@@ -883,7 +909,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
               ),
               field(
                 s.maxAmount,
-                _maxCents > 0 ? formatCents(_maxCents) : '',
+                _maxCents > 0 ? moneyTextOf(_maxCents, currency: currency) : '',
                 () => _editAmount(isMin: false),
               ),
             ],
@@ -993,6 +1019,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         GroupedListTile(
           icon: Icons.currency_exchange,
           title: s.filterCurrency,
+          subtitle: s.filterAmountRangeNote,
           trailing: _valueText(
             _currencyCode.isEmpty ? s.all : _currencyCode,
             _currencyCode.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
@@ -1232,9 +1259,10 @@ class PillChip extends StatelessWidget {
 ///
 /// 回传：> 0 的分值；0 = 清除该端（空输入）。
 class _AmountSheet extends StatefulWidget {
-  const _AmountSheet({required this.initialCents});
+  const _AmountSheet({required this.initialCents, this.currency});
 
   final int initialCents;
+  final CurrencyInfo? currency;
 
   @override
   State<_AmountSheet> createState() => _AmountSheetState();
@@ -1242,7 +1270,13 @@ class _AmountSheet extends StatefulWidget {
 
 class _AmountSheetState extends State<_AmountSheet> {
   late final TextEditingController _controller = TextEditingController(
-    text: widget.initialCents > 0 ? formatCents(widget.initialCents) : '',
+    text: widget.initialCents > 0
+        ? moneyTextOf(
+            widget.initialCents,
+            currency: widget.currency,
+            showUnit: false,
+          )
+        : '',
   );
 
   @override
@@ -1251,19 +1285,15 @@ class _AmountSheetState extends State<_AmountSheet> {
     super.dispose();
   }
 
-  /// 文本 → 分（整数运算；非法字符忽略，空串 = 0）。
-  int _parseCents(String text) {
-    final input = AmountInput();
-    for (final char in text.trim().replaceAll(',', '').split('')) {
-      if (char == '.') {
-        input.pushDot();
-        continue;
-      }
-      final code = char.codeUnitAt(0);
-      if (code >= 0x30 && code <= 0x39) input.pushDigit(code - 0x30);
-    }
-    return input.cents;
-  }
+  int get _decimals => widget.currency?.decimals ?? 2;
+
+  /// 文本 → 分（统一解析；非法/空串 = 0）。
+  int _parseCents(String text) =>
+      tryParseAmountText(
+        text.trim().replaceAll(',', ''),
+        decimals: _decimals,
+      ) ??
+      0;
 
   void _submit() => Navigator.of(context).pop(_parseCents(_controller.text));
 
@@ -1279,12 +1309,14 @@ class _AmountSheetState extends State<_AmountSheet> {
           TextField(
             controller: _controller,
             autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: _decimals == 2,
+            ),
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
-              hintText: '0.00',
-              suffixText: s.yuan,
+              hintText: _decimals == 0 ? '0' : '0.00',
+              suffixText: widget.currency?.unit ?? '',
               border: const OutlineInputBorder(),
             ),
           ),

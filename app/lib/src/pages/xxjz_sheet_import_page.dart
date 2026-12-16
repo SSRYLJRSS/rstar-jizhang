@@ -10,7 +10,9 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../design/components/app_card.dart';
+import '../design/components/money_text.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
@@ -315,6 +317,7 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
     final preview = widget.preview;
     final bookName = preview.sameNameExisting
         ? (preview.suggestedBookName == preview.requestedBookName
@@ -341,7 +344,10 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
                   label: s.xxjzSheetExpense,
                   value: s.xxjzSheetCountAmount(
                     preview.expenseCount.toInt(),
-                    formatCents(preview.expenseTotalCents.toInt()),
+                    moneyTextOf(
+                      preview.expenseTotalCents.toInt(),
+                      currency: currency,
+                    ),
                   ),
                 ),
                 _divider(theme),
@@ -349,7 +355,10 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
                   label: s.xxjzSheetIncome,
                   value: s.xxjzSheetCountAmount(
                     preview.incomeCount.toInt(),
-                    formatCents(preview.incomeTotalCents.toInt()),
+                    moneyTextOf(
+                      preview.incomeTotalCents.toInt(),
+                      currency: currency,
+                    ),
                   ),
                 ),
                 if (preview.transferCount > 0) ...[
@@ -358,7 +367,10 @@ class _XxjzSheetPreviewPageState extends State<XxjzSheetPreviewPage> {
                     label: s.xxjzSheetTransfer,
                     value: s.xxjzSheetCountAmount(
                       preview.transferCount.toInt(),
-                      formatCents(preview.transferTotalCents.toInt()),
+                      moneyTextOf(
+                        preview.transferTotalCents.toInt(),
+                        currency: currency,
+                      ),
                     ),
                   ),
                 ],
@@ -469,7 +481,8 @@ class _XxjzSheetResultPageState extends State<XxjzSheetResultPage> {
       if (open != null) {
         await open(id);
       } else {
-        await switchBook(bookId: id);
+        final info = await switchBook(bookId: id);
+        syncCurrencySession(info);
       }
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -528,6 +541,7 @@ class _XxjzSheetResultPageState extends State<XxjzSheetResultPage> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
     final commit = widget.commit;
     final missing = commit.missingImages.toInt();
     return Scaffold(
@@ -558,7 +572,10 @@ class _XxjzSheetResultPageState extends State<XxjzSheetResultPage> {
                 _InfoRow(
                   label: s.xxjzSheetResultRows(commit.imported.toInt()),
                   value: s.xxjzSheetResultAmount(
-                    formatCents(commit.amountSumCents.toInt()),
+                    moneyTextOf(
+                      commit.amountSumCents.toInt(),
+                      currency: currency,
+                    ),
                   ),
                 ),
                 _divider(theme),

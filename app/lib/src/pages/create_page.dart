@@ -21,10 +21,12 @@ import 'package:material_ui/material_ui.dart';
 import '../amount.dart';
 import '../backup_service.dart';
 import '../category_style.dart';
+import '../currency.dart';
 import '../cloud/photo_sync_service.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/key_pad.dart';
+import '../design/components/money_text.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -99,9 +101,23 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 每档独立金额缓冲：原版四档是 ViewPager 的四个页面，各持自己的 tv_amount，
   /// 切档不串值（06-tab-transfer.xml 里转账页初值仍是 0.00）。
-  final Map<EntryKind, AmountInput> _amounts = <EntryKind, AmountInput>{
-    for (final k in EntryKind.values) k: AmountInput(),
-  };
+  late final Map<EntryKind, AmountInput> _amounts;
+  bool _amountsReady = false;
+  CurrencyInfo? _currencyInfo;
+
+  int get _decimals => _currencyInfo?.decimals ?? 2;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _currencyInfo = CurrencyScope.maybeCurrencyOf(context);
+    if (_amountsReady) return;
+    _amountsReady = true;
+    final d = _decimals;
+    _amounts = <EntryKind, AmountInput>{
+      for (final k in EntryKind.values) k: AmountInput(decimals: d),
+    };
+  }
 
   /// 当前档位的金额缓冲（所有既有引用共用此入口）。
   AmountInput get _amount => _amounts[_kind]!;
@@ -405,6 +421,7 @@ class _CreatePageState extends State<CreatePage> {
     if (info == null || info.bookId == book.id) return;
     try {
       final next = await widget.dataSource.switchToBook(book.id);
+      syncCurrencySession(next);
       if (!mounted) return;
       _info = next;
       _selectedGroup = null;
@@ -1011,7 +1028,12 @@ class _CreatePageState extends State<CreatePage> {
         rateX1000: _currencyRate,
       );
       if (!mounted) return;
-      setState(() => _convertedHint = formatCents(r.amountCents));
+      setState(
+        () => _convertedHint = moneyTextOf(
+          r.amountCents,
+          currency: _currencyInfo,
+        ),
+      );
     } catch (_) {
       if (mounted) setState(() => _convertedHint = '');
     }
@@ -1352,6 +1374,7 @@ class _CreatePageState extends State<CreatePage> {
                       // 记账页右下主按钮文案用「确认」，不代表「保存」语义。
                       saveLabel: s.confirm,
                       enabled: !_saving,
+                      allowDecimal: _decimals == 2,
                       onDigit: _pushDigit,
                       onDot: _pushDot,
                       onBackspace: _pushBackspace,
@@ -1569,7 +1592,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 金额区：左对齐、带 `¥`、支出红 / 收入绿 / 转账借贷主文字色。
+  /// 金额区：金额左对齐、单位右侧贴边、支出红 / 收入绿 / 转账借贷主文字色。
   Widget _amountBlock() {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (_kind) {
@@ -1589,20 +1612,21 @@ class _CreatePageState extends State<CreatePage> {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text(
-                '¥',
-                style: TextStyle(
-                  fontSize: Tokens.fontTitle,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
-              ),
-              const SizedBox(width: Tokens.s4),
               Expanded(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: _amountText(color),
+                ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              Text(
+                _currencyInfo?.unit ?? CurrencyInfo.cny.symbol,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: Tokens.fontTitle,
+                  fontWeight: FontWeight.w600,
+                  color: color,
                 ),
               ),
             ],
@@ -1699,7 +1723,7 @@ class _CreatePageState extends State<CreatePage> {
   Widget _amountText(Color color) {
     return Text(
       // 空缓冲显示 0.00（原版大字初值），输入中按原始键入回显
-      _amount.isEmpty ? formatCents(0) : _amount.display,
+      _amount.isEmpty ? _amount.emptyDisplay : _amount.display,
       maxLines: 1,
       // 金额大字不随「字体大小」缩放（WP-21c）：40sp 再放大一档会挤掉同行分类名。
       textScaler: TextScaler.noScaling,
@@ -2757,7 +2781,9 @@ class _CreatePageState extends State<CreatePage> {
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: Text(
-                      hasRefund ? '¥${formatCents(_refundCents)}' : s.noRefund,
+                      hasRefund
+                          ? moneyTextOf(_refundCents, currency: _currencyInfo)
+                          : s.noRefund,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2842,14 +2868,14 @@ class _CreatePageState extends State<CreatePage> {
             _kind == EntryKind.transfer) ...<Widget>[
           AttrChip(
             label: _preferentialCents > 0
-                ? '${s.discountLabel} ¥${formatCents(_preferentialCents)}'
+                ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _currencyInfo)}'
                 : s.discountLabel,
             highlighted: _preferentialCents > 0,
             onTap: _pickPreferential,
           ),
           AttrChip(
             label: _feeCents > 0
-                ? '${s.feeLabel} ¥${formatCents(_feeCents)}'
+                ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _currencyInfo)}'
                 : s.feeLabel,
             highlighted: _feeCents > 0,
             onTap: _pickFee,
@@ -2864,7 +2890,7 @@ class _CreatePageState extends State<CreatePage> {
     for (final c in _currencies) {
       if (c.id == _currencyId) return c.code;
     }
-    return s.yuan;
+    return _currencyInfo?.code ?? CurrencyInfo.cny.code;
   }
 
   /// 毫秒 → 本地 `yyyy-MM-dd`（还款日表单行）。
@@ -2895,9 +2921,22 @@ class _AmountDialog extends StatefulWidget {
 }
 
 class _AmountDialogState extends State<_AmountDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initialCents > 0 ? formatCents(widget.initialCents) : '',
-  );
+  final TextEditingController _controller = TextEditingController();
+  bool _prefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    if (widget.initialCents > 0) {
+      _controller.text = moneyTextOf(
+        widget.initialCents,
+        currency: CurrencyScope.maybeCurrencyOf(context),
+        showUnit: false,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -2908,23 +2947,24 @@ class _AmountDialogState extends State<_AmountDialog> {
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return 0;
-    if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-    final parts = t.split('.');
-    final yuan = int.parse(parts[0]);
-    final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-    return yuan * 100 + int.parse(frac);
+    return tryParseAmountText(
+      t,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     return AlertDialog(
       title: Text(widget.title),
       content: TextField(
         controller: _controller,
         autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: const InputDecoration(prefixText: '¥'),
+        keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
+        decoration: InputDecoration(suffixText: currency?.unit ?? ''),
       ),
       actions: <Widget>[
         TextButton(

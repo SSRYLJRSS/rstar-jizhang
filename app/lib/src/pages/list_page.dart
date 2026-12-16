@@ -23,7 +23,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
 
+import '../amount.dart' show tryParseAmountText;
 import '../calendar.dart';
+import '../currency.dart';
 import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
@@ -453,6 +455,12 @@ class _ListPageState extends State<ListPage> {
   /// 当前账本主币种 id（0 = 人民币；来自 `AppInfo.currencyId`）。
   int _bookCurrencyId = 0;
 
+  /// 钻进其他账本时目标账本的有效显示币种（`displayCurrencyForBook` 结果）。
+  CurrencyInfo? _overrideCurrency;
+
+  /// 钻进其他账本时目标账本是否旧非 RMB 待审计只读。
+  bool _overrideLegacyAuditReadOnly = false;
+
   /// 账单月起算日（1..=31，来自 `AppInfo.month_start`；只用于月份选择器算锚点）。
   int _monthStartDay = 1;
 
@@ -547,6 +555,30 @@ class _ListPageState extends State<ListPage> {
     try {
       final info = widget.initialInfo ?? await ensureDb();
       final bookId = _drill.bookId > 0 ? _drill.bookId : info.bookId;
+      BookDto? targetBook;
+      if (bookId != info.bookId.toInt()) {
+        final canLoadBooks =
+            widget.loadBooks != null || widget.initialInfo == null;
+        if (canLoadBooks) {
+          try {
+            final books = await _queryBooks();
+            for (final b in books) {
+              if (b.id.toInt() == bookId) {
+                targetBook = b;
+                break;
+              }
+            }
+          } catch (_) {
+            // 目标账本信息取不到时不阻断明细加载；沿用当前作用域币种。
+          }
+        }
+      }
+      final overrideCurrency = targetBook == null
+          ? null
+          : displayCurrencyForBookDto(targetBook);
+      final overrideLegacyAuditReadOnly = targetBook == null
+          ? false
+          : legacyAuditReadOnlyForBookDto(targetBook);
       final now = DateTime.now();
       final offset = now.timeZoneOffset.inMilliseconds;
       final MonthDetailDto raw;
@@ -583,7 +615,10 @@ class _ListPageState extends State<ListPage> {
       setState(() {
         _month = filtered;
         _bookId = bookId;
-        _bookCurrencyId = info.currencyId;
+        _bookCurrencyId =
+            targetBook?.currencyId.toInt() ?? info.currencyId.toInt();
+        _overrideCurrency = overrideCurrency;
+        _overrideLegacyAuditReadOnly = overrideLegacyAuditReadOnly;
         _monthStartDay = info.monthStart;
         _catStyles = parseCategoryStyles(styles);
         _selected.retainWhere(alive.contains);
@@ -646,6 +681,7 @@ class _ListPageState extends State<ListPage> {
   /// 组合组详情：列出各分片、逐片跳转、整组编辑/删除。
   Future<void> _openComboGroup(DetailDto detail) async {
     final s = stringsOf(context);
+    final currency = _effectiveCurrency;
     List<DetailDto> parts;
     try {
       parts = await listComboParts(id: detail.id);
@@ -705,7 +741,7 @@ class _ListPageState extends State<ListPage> {
                     ),
                     subtitle: part.remark.isEmpty ? null : Text(part.remark),
                     trailing: Text(
-                      formatMoney(part.amountCents),
+                      moneyTextOf(part.amountCents, currency: currency),
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     onTap: () =>
@@ -1052,7 +1088,8 @@ class _ListPageState extends State<ListPage> {
     RstarStrings s,
   ) {
     final enabled = book.currencyId == 0;
-    final base = '${book.currencyCode} · ${s.monthStartDay} ${book.monthStart}';
+    final effective = displayCurrencyForBookDto(book);
+    final base = '${effective.code} · ${s.monthStartDay} ${book.monthStart}';
     final tile = GroupedListTile(
       key: Key('targetBook_${book.id}'),
       icon: Icons.menu_book_outlined,
@@ -1201,6 +1238,7 @@ class _ListPageState extends State<ListPage> {
       builder: (_) => _SplitDialog(
         title: s.batchSplit,
         originalCents: source!.amountCents,
+        currency: _effectiveCurrency,
         partLabel: s.splitPartAmount,
         cancel: s.cancel,
         save: s.save,
@@ -1521,7 +1559,8 @@ class _ListPageState extends State<ListPage> {
       builder: (BuildContext context, ThemeSettings settings, Widget? _) {
         final compact =
             settings.detailListStyle == ThemeController.detailStyleCompact;
-        return Scaffold(
+        final override = _overrideCurrency;
+        final screen = Scaffold(
           appBar: AppBar(
             title: Text(_title(s)),
             actions: _batch ? _batchActions(s) : _normalActions(s),
@@ -1535,6 +1574,12 @@ class _ListPageState extends State<ListPage> {
                 ),
           bottomNavigationBar: _batch ? _batchBar(s) : null,
           body: _body(s, compact: compact),
+        );
+        if (override == null) return screen;
+        return CurrencyScope(
+          currency: override,
+          legacyAuditReadOnly: _overrideLegacyAuditReadOnly,
+          child: screen,
         );
       },
     );
@@ -1616,6 +1661,18 @@ class _ListPageState extends State<ListPage> {
         children: <Widget>[
           if (_drill.hasWindow) _drillBar(s) else _monthBar(s, month),
           const SizedBox(height: Tokens.s12),
+          if (_overrideLegacyAuditReadOnly ||
+              CurrencyScope.legacyAuditReadOnlyOf(context))
+            Padding(
+              padding: const EdgeInsets.only(bottom: Tokens.s12),
+              child: Text(
+                s.currencyNonRmbReadOnly,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
           _headerCard(s, month),
           const SizedBox(height: Tokens.s12),
           if (month.days.isEmpty)
@@ -1810,6 +1867,10 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
+  /// 当前查看账本的有效显示币种（钻取目标书覆盖优先，否则读根作用域）。
+  CurrencyInfo? get _effectiveCurrency =>
+      _overrideCurrency ?? CurrencyScope.maybeCurrencyOf(context);
+
   /// 单个日分组卡（日期头 + 当日明细行；日期头点击回到本月顶部不做跳转）。
   ///
   /// [compact] 为 true 时交给 [DayGroupCard] 的紧凑样式（无卡片、无当日合计、行高降一档），
@@ -1910,22 +1971,18 @@ class _ListPageState extends State<ListPage> {
     return (income: income, expense: expense, net: income - expense);
   }
 
-  /// 带正负号的金额文本（0 保持 `0.00`，与 [MoneyText] 的显示约定一致）。
-  String _formatSignedMoney(int cents) {
-    if (cents < 0) return '-${formatMoney(-cents)}';
-    if (cents > 0) return '+${formatMoney(cents)}';
-    return formatMoney(0);
-  }
+  /// 带正负号的金额文本（0 保持零值，与 [MoneyText] 的显示约定一致）。
+  String _formatSignedMoney(int cents, CurrencyInfo? currency) =>
+      moneyTextOf(cents, currency: currency, signed: true);
 
   /// 净额金额文本（负数带 `-`，非负不带 `+`）。
-  String _formatNetMoney(int cents) {
-    if (cents < 0) return '-${formatMoney(-cents)}';
-    return formatMoney(cents);
-  }
+  String _formatNetMoney(int cents, CurrencyInfo? currency) =>
+      moneyTextOf(cents, currency: currency);
 
   /// 底栏摘要：`已选 N 笔 · 收入 +x.xx · 支出 -y.yy · 净额 z.zz`；空选只显示笔数。
   Widget _batchSummaryText(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
+    final currency = _effectiveCurrency;
     final base = TextStyle(
       fontSize: Tokens.fontLabel,
       color: scheme.onSurfaceVariant,
@@ -1939,7 +1996,7 @@ class _ListPageState extends State<ListPage> {
         TextSpan(text: '${s.selectedSummary(_selected.length)} · '),
         TextSpan(text: '${s.summaryIncome} '),
         TextSpan(
-          text: _formatSignedMoney(summary.income),
+          text: _formatSignedMoney(summary.income, currency),
           style: TextStyle(
             color: Tokens.incomeOf(context),
             fontWeight: FontWeight.w600,
@@ -1948,7 +2005,7 @@ class _ListPageState extends State<ListPage> {
         const TextSpan(text: ' · '),
         TextSpan(text: '${s.summaryExpense} '),
         TextSpan(
-          text: _formatSignedMoney(-summary.expense),
+          text: _formatSignedMoney(-summary.expense, currency),
           style: TextStyle(
             color: Tokens.expenseOf(context),
             fontWeight: FontWeight.w600,
@@ -1957,7 +2014,7 @@ class _ListPageState extends State<ListPage> {
         const TextSpan(text: ' · '),
         TextSpan(text: '${s.summaryNet} '),
         TextSpan(
-          text: _formatNetMoney(summary.net),
+          text: _formatNetMoney(summary.net, currency),
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
       ];
@@ -2388,6 +2445,7 @@ class _SplitDialog extends StatefulWidget {
   const _SplitDialog({
     required this.title,
     required this.originalCents,
+    this.currency,
     required this.partLabel,
     required this.cancel,
     required this.save,
@@ -2396,6 +2454,7 @@ class _SplitDialog extends StatefulWidget {
 
   final String title;
   final int originalCents;
+  final CurrencyInfo? currency;
   final String Function(int index) partLabel;
   final String cancel;
   final String save;
@@ -2406,17 +2465,23 @@ class _SplitDialog extends StatefulWidget {
 }
 
 class _SplitDialogState extends State<_SplitDialog> {
-  late final TextEditingController _a;
-  late final TextEditingController _b;
+  final TextEditingController _a = TextEditingController();
+  final TextEditingController _b = TextEditingController();
   String? _error;
+  bool _prefilled = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    final currency = _effectiveCurrency;
     final half = widget.originalCents ~/ 2;
-    _a = TextEditingController(text: (half / 100).toStringAsFixed(2));
-    _b = TextEditingController(
-      text: ((widget.originalCents - half) / 100).toStringAsFixed(2),
+    _a.text = moneyTextOf(half, currency: currency, showUnit: false);
+    _b.text = moneyTextOf(
+      widget.originalCents - half,
+      currency: currency,
+      showUnit: false,
     );
   }
 
@@ -2427,21 +2492,17 @@ class _SplitDialogState extends State<_SplitDialog> {
     super.dispose();
   }
 
+  CurrencyInfo? get _effectiveCurrency =>
+      widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
+
+  int get _decimals => _effectiveCurrency?.decimals ?? 2;
+
   int? _cents(String raw) {
     final text = raw.trim();
     if (text.isEmpty) return null;
-    final parts = text.split('.');
-    if (parts.length > 2) return null;
-    final yuan = int.tryParse(parts[0]);
-    if (yuan == null || yuan < 0) return null;
-    var cent = 0;
-    if (parts.length == 2) {
-      if (parts[1].isEmpty || parts[1].length > 2) return null;
-      final f = int.tryParse(parts[1].padRight(2, '0'));
-      if (f == null) return null;
-      cent = f;
-    }
-    return yuan * 100 + cent;
+    final v = tryParseAmountText(text, decimals: _decimals);
+    if (v == null || v < 0) return null;
+    return v;
   }
 
   @override
@@ -2453,13 +2514,17 @@ class _SplitDialogState extends State<_SplitDialog> {
         children: <Widget>[
           TextField(
             controller: _a,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: _decimals == 2,
+            ),
             decoration: InputDecoration(labelText: widget.partLabel(1)),
             onChanged: (_) => setState(() => _error = null),
           ),
           TextField(
             controller: _b,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: _decimals == 2,
+            ),
             decoration: InputDecoration(labelText: widget.partLabel(2)),
             onChanged: (_) => setState(() => _error = null),
           ),

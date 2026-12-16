@@ -88,7 +88,7 @@ git diff -- app/lib app/android/app/src/main/java app/test
 
 - 新中文文案进入 `app/lib/src/l10n.dart`，页面通过当前 `appLanguage()` 文案对象读取。
 - 英文不是机器直译占位；未审核时保留当前语言策略，不发布半成品英文。
-- 金额仍为整数分；只在 UI 边界格式化。
+- 金额仍为整数分；只在 UI 边界格式化；显示与输入统一走 `currency.dart`、`amount.dart` 与 `MoneyText`，按币种小数位与右侧“符号 ISO”单位输出，不得在页面硬编码 `¥`、`s.yuan` 或裸 `formatCents(`/`formatMoney(`（极少数数值格式化登记在 `docs/maintenance/currency-ui-allowlist.md` 并由守护测试校验）。
 - 产品界面不得出现 ADR/RP/UI-xx、bridge、Rust、DTO、后端未就绪、真机、假数据等工程措辞。
 
 ### 5.3 组件复用
@@ -99,6 +99,13 @@ git diff -- app/lib app/android/app/src/main/java app/test
 - 分类图标：`pages/create/category_icon.dart`。
 - 主题：`design/theme.dart` + `design/tokens.dart`。
 - 弹层已用 `PickerSheet<T>`；它已有 safe area、50%～90% 限高和键盘 inset。新选择器必须复用并只在确有需求时扩展它，不引用不存在的 `AppBottomSheet`。
+
+### 5.4 多币种显示与轮盘边界
+
+- 有效显示币种由 Rust 判定，Dart 只经 `displayCurrencyForBook` 映射 `display_currency_*`；跨账本钻取/对比必须用目标书 helper，不得直接取名义 `currencyCode/currencySymbol/currencyDecimals`。
+- `CurrencyScope` 挂在根 `MaterialApp.builder`，由 `CurrencySessionController` 在 ensureDb / openDb / switchBook / restore 后刷新；旧非 RMB 待审计账本只读并按 CNY 显示并给审计提示。
+- 金额输入组件（`AmountInput(decimals:)`、`KeyPad allowDecimal`、`tryParseAmountText`）按 0/2 位币种驱动；0 位币种拒绝小数点。
+- 记一笔币种**轮盘交互、选币保存与新换算接线**是 Stage 1 C7 的例外范围；C5 只提供 `CurrencyInfo`/`AmountInput`/`MoneyText`/`CurrencyScope` 与金额右侧单位，不提前实现轮盘。
 
 ## 6. Android 原生约束
 

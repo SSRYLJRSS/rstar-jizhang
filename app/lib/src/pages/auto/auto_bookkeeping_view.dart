@@ -9,6 +9,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../currency.dart';
 import '../../design/components/app_card.dart';
 import '../../design/components/empty_state.dart';
 import '../../design/components/grouped_list_tile.dart';
@@ -117,7 +118,7 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 记账后通知的当前显示值。
   final bool notify;
 
-  /// 目标账本是否为非人民币（只读警告）。
+  /// 目标账本是否为旧非人民币待审计只读（只读警告）。
   final bool nonRmbBook;
 
   /// 是否有写请求进行中（期间禁用所有开关，防重复提交）。
@@ -747,7 +748,16 @@ class AutoBookkeepingView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: <Widget>[
               Text(
-                '$sign¥${formatCents(draft.amountCents.toInt())}',
+                moneyTextOf(
+                  draft.amountCents.toInt(),
+                  currency: CurrencyScope.maybeCurrencyOf(context),
+                  kind: kind == 0
+                      ? MoneyKind.expense
+                      : kind == 1
+                      ? MoneyKind.income
+                      : MoneyKind.neutral,
+                  signed: kind != 2,
+                ),
                 style: theme.textTheme.titleSmall?.copyWith(color: color),
               ),
               Row(

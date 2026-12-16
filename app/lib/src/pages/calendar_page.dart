@@ -14,6 +14,7 @@ import 'package:tyme/tyme.dart';
 import '../calendar.dart';
 import '../category_style.dart';
 import '../db.dart';
+import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/detail_row.dart';
@@ -401,7 +402,7 @@ class _CalendarPageState extends State<CalendarPage> {
           trailing: selectedGroup == null
               ? null
               : Text(
-                  '${s.expenseShort} ${formatMoney(selectedGroup.expenseCents.toInt())}',
+                  '${s.expenseShort} ${moneyTextOf(selectedGroup.expenseCents.toInt(), currency: CurrencyScope.maybeCurrencyOf(context))}',
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
           padding: const EdgeInsets.fromLTRB(
@@ -605,7 +606,10 @@ class _DayCell extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    formatMoney(expense),
+                    moneyTextOf(
+                      expense,
+                      currency: CurrencyScope.maybeCurrencyOf(context),
+                    ),
                     style: Theme.of(context).textTheme.labelSmall
                         ?.copyWith(color: textColor, fontSize: 9),
                   ),

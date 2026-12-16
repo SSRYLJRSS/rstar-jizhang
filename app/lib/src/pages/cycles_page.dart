@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
 import '../cycles.dart';
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/card_input.dart';
@@ -678,7 +679,7 @@ class CycleCard extends StatelessWidget {
                         cycle.familyTargetCents > 0) ...<Widget>[
                       const SizedBox(height: Tokens.s4),
                       Text(
-                        '${s.familyTarget} ${formatMoney(cycle.familyTargetCents)}',
+                        '${s.familyTarget} ${moneyTextOf(cycle.familyTargetCents.toInt(), currency: CurrencyScope.maybeCurrencyOf(context))}',
                         style: TextStyle(
                           fontSize: Tokens.fontLabel,
                           color: scheme.onSurfaceVariant,
@@ -928,7 +929,23 @@ class _CycleFormSheet extends StatefulWidget {
 class _CycleFormSheetState extends State<_CycleFormSheet> {
   final TextEditingController _name = TextEditingController();
   final TextEditingController _remark = TextEditingController();
-  final AmountInput _amount = AmountInput();
+  late final AmountInput _amount;
+  bool _amountReady = false;
+
+  int get _decimals => CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_amountReady) return;
+    _amountReady = true;
+    final d = _decimals;
+    _amount = AmountInput(decimals: d);
+    final e = widget.edit;
+    if (e != null) {
+      prefillCents(_amount, e.amountCents.toInt(), decimals: d);
+    }
+  }
 
   /// 账单类型（0 支出 / 1 收入；周期不支持转账）。
   int _detailType = 0;
@@ -989,7 +1006,6 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       _name.text = e.name;
       _remark.text = e.remark;
       _detailType = e.detailType.toInt().clamp(0, 1);
-      prefillCents(_amount, e.amountCents.toInt());
       _period = e.period.toInt().clamp(0, 5);
       _num = e.num.toInt() < 1 ? 1 : e.num.toInt();
       _numText.text = '$_num';
@@ -1267,7 +1283,9 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                         ),
                       ),
                       Text(
-                        _amount.display,
+                        _amount.isEmpty
+                            ? _amount.emptyDisplay
+                            : _amount.display,
                         maxLines: 1,
                         style: TextStyle(
                           fontSize: Tokens.fontTitle,
@@ -1280,7 +1298,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                       ),
                       const SizedBox(width: Tokens.s4),
                       Text(
-                        s.yuan,
+                        CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                         style: TextStyle(
                           fontSize: Tokens.fontLabel,
                           color: scheme.onSurfaceVariant,
@@ -1293,6 +1311,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
             ),
             const SizedBox(height: Tokens.s12),
             KeyPad(
+              allowDecimal: _decimals == 2,
               onDigit: (d) {
                 if (_amount.pushDigit(d)) setState(() {});
               },
@@ -1536,25 +1555,6 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
     super.dispose();
   }
 
-  /// 元字符串 → 分（不接受负号/科学计数/超过两位小数）。
-  int? _parseCents(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    final parts = text.split('.');
-    if (parts.length > 2) return null;
-    final yuan = int.tryParse(parts[0]);
-    if (yuan == null || yuan < 0) return null;
-    var cents = 0;
-    if (parts.length == 2) {
-      final frac = parts[1];
-      if (frac.isEmpty || frac.length > 2) return null;
-      final f = int.tryParse(frac.padRight(2, '0'));
-      if (f == null) return null;
-      cents = f;
-    }
-    return yuan * 100 + cents;
-  }
-
   Future<void> _pickFirstRun() async {
     final picked = await showDatePicker(
       context: context,
@@ -1569,7 +1569,10 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
   Future<void> _save() async {
     final s = stringsOf(context);
     final name = _name.text.trim();
-    final total = _parseCents(_total.text);
+    final total = tryParseAmountText(
+      _total.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     final periods = int.tryParse(_periods.text.trim()) ?? 0;
     if (name.isEmpty) {
       _toast(s.enterName);
@@ -1631,7 +1634,10 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final total = _parseCents(_total.text);
+    final total = tryParseAmountText(
+      _total.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     final periods = int.tryParse(_periods.text.trim()) ?? 0;
     final per = total != null && total > 0 && periods > 0
         ? total ~/ periods
@@ -1679,10 +1685,19 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _total,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal:
+                      (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                      2,
                 ),
-                decoration: cardInputDecoration(hint: '0.00', suffix: s.yuan),
+                decoration: cardInputDecoration(
+                  hint:
+                      (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                          0
+                      ? '0'
+                      : '0.00',
+                  suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
+                ),
                 onChanged: (_) => setState(() {}),
               ),
             ),
@@ -1703,7 +1718,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
               Padding(
                 padding: const EdgeInsets.only(top: Tokens.s8),
                 child: Text(
-                  '${s.cycleAmount}: ${(per / 100).toStringAsFixed(2)} ${s.yuan}',
+                  '${s.cycleAmount}: ${moneyTextOf(per, currency: CurrencyScope.maybeCurrencyOf(context))}',
                   style: TextStyle(
                     fontSize: Tokens.fontCaption,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1785,7 +1800,6 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
     final edit = widget.edit;
     if (edit != null) {
       _name.text = edit.name;
-      _target.text = (edit.familyTargetCents / 100).toStringAsFixed(2);
       if (edit.familyFromAccountId > 0) {
         _fromId = edit.familyFromAccountId.toInt();
       }
@@ -1797,29 +1811,28 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
     }
   }
 
+  bool _targetPrefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_targetPrefilled) return;
+    _targetPrefilled = true;
+    final edit = widget.edit;
+    if (edit != null) {
+      _target.text = moneyTextOf(
+        edit.familyTargetCents.toInt(),
+        currency: CurrencyScope.maybeCurrencyOf(context),
+        showUnit: false,
+      );
+    }
+  }
+
   @override
   void dispose() {
     _name.dispose();
     _target.dispose();
     super.dispose();
-  }
-
-  int? _parseCents(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    final parts = text.split('.');
-    if (parts.length > 2) return null;
-    final yuan = int.tryParse(parts[0]);
-    if (yuan == null || yuan < 0) return null;
-    var cents = 0;
-    if (parts.length == 2) {
-      final frac = parts[1];
-      if (frac.isEmpty || frac.length > 2) return null;
-      final f = int.tryParse(frac.padRight(2, '0'));
-      if (f == null) return null;
-      cents = f;
-    }
-    return yuan * 100 + cents;
   }
 
   Future<void> _pickFirstRun() async {
@@ -1836,7 +1849,10 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
   Future<void> _save() async {
     final s = stringsOf(context);
     final name = _name.text.trim();
-    final target = _parseCents(_target.text);
+    final target = tryParseAmountText(
+      _target.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     if (name.isEmpty) {
       _toast(s.enterName);
       return;
@@ -1891,7 +1907,10 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final target = _parseCents(_target.text);
+    final target = tryParseAmountText(
+      _target.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     final canSave =
         _name.text.trim().isNotEmpty &&
         target != null &&
@@ -1936,10 +1955,19 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _target,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+                keyboardType: TextInputType.numberWithOptions(
+                  decimal:
+                      (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                      2,
                 ),
-                decoration: cardInputDecoration(hint: '0.00', suffix: s.yuan),
+                decoration: cardInputDecoration(
+                  hint:
+                      (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                          0
+                      ? '0'
+                      : '0.00',
+                  suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
+                ),
                 onChanged: (_) => setState(() {}),
               ),
             ),

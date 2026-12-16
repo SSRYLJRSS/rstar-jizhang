@@ -7,6 +7,8 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../amount.dart';
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/components/grouped_list_tile.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
@@ -147,6 +149,8 @@ abstract final class MemberSplitSheet {
     required List<MemberShareDto> initial,
   }) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     final scheme = Theme.of(context).colorScheme;
     final selected = <int>{for (final x in initial) x.memberId};
     final controllers = <int, TextEditingController>{};
@@ -154,7 +158,11 @@ abstract final class MemberSplitSheet {
       String text = '';
       for (final x in initial) {
         if (x.memberId == m.id && x.amountCents > 0) {
-          text = formatCents(x.amountCents);
+          text = moneyTextOf(
+            x.amountCents,
+            currency: currency,
+            showUnit: false,
+          );
           break;
         }
       }
@@ -167,19 +175,19 @@ abstract final class MemberSplitSheet {
         orElse: () => members.first,
       );
       selected.add(def.id);
-      controllers[def.id]!.text = formatCents(totalCents);
+      controllers[def.id]!.text = moneyTextOf(
+        totalCents,
+        currency: currency,
+        showUnit: false,
+      );
     }
     String? error;
 
-    /// 元文本 → 分；空 = 0；非法返回 null。
+    /// 金额文本 → 分；空 = 0；非法返回 null。
     int? parseYuan(String raw) {
       final t = raw.trim();
       if (t.isEmpty) return 0;
-      if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-      final parts = t.split('.');
-      final yuan = int.parse(parts[0]);
-      final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-      return yuan * 100 + int.parse(frac);
+      return tryParseAmountText(t, decimals: decimals);
     }
 
     final future = PickerSheet.show<List<MemberShareDto>>(
@@ -209,7 +217,7 @@ abstract final class MemberSplitSheet {
                 child: Row(
                   children: <Widget>[
                     Text(
-                      '${s.splitShareTotal} ¥${formatCents(sum)}',
+                      '${s.splitShareTotal} ${moneyTextOf(sum, currency: currency)}',
                       style: TextStyle(
                         fontSize: Tokens.fontLabel,
                         color: scheme.onSurfaceVariant,
@@ -251,13 +259,13 @@ abstract final class MemberSplitSheet {
                           controller: controllers[m.id],
                           enabled: selected.contains(m.id),
                           textAlign: TextAlign.end,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
+                          keyboardType: TextInputType.numberWithOptions(
+                            decimal: decimals == 2,
                           ),
                           decoration: InputDecoration(
                             isDense: true,
-                            prefixText: '¥',
-                            hintText: '0.00',
+                            suffixText: currency?.unit ?? '',
+                            hintText: decimals == 0 ? '0' : '0.00',
                           ),
                           onChanged: (_) => setSheetState(() {}),
                         ),
@@ -292,8 +300,10 @@ abstract final class MemberSplitSheet {
                           ..clear()
                           ..addAll(members.map((m) => m.id));
                         for (var i = 0; i < members.length; i++) {
-                          controllers[members[i].id]!.text = formatCents(
+                          controllers[members[i].id]!.text = moneyTextOf(
                             base + (i == 0 ? rest : 0),
+                            currency: currency,
+                            showUnit: false,
                           );
                         }
                         error = null;
@@ -440,7 +450,9 @@ abstract final class BookPickerSheet {
             GroupedListTile(
               icon: Icons.menu_book_outlined,
               title: b.name,
-              subtitle: b.isCurrent ? s.currentBook : b.currencyCode,
+              subtitle: b.isCurrent
+                  ? s.currentBook
+                  : displayCurrencyForBookDto(b).unit,
               trailing: b.isCurrent
                   ? Icon(
                       Icons.check,

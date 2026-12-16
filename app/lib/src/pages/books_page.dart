@@ -32,6 +32,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -212,7 +213,8 @@ class _BooksPageState extends State<BooksPage> {
     if (b.isCurrent) return;
     final s = stringsOf(context);
     try {
-      await switchBook(bookId: b.id);
+      final info = await switchBook(bookId: b.id);
+      syncCurrencySession(info);
     } catch (e) {
       if (!mounted) return;
       _toast(userError(e, s, fallback: s.msgSaveFailed));
@@ -807,8 +809,8 @@ class _BooksPageState extends State<BooksPage> {
                     color: b.isCurrent ? scheme.primary : scheme.onSurface,
                   ),
                 ),
-                // RP-04 止血：非人民币账本只读，卡片上明确警告。
-                if (b.currencyId != 0)
+                // 旧非人民币待审计账本只读并按 CNY 显示：卡片上明确提示。
+                if (b.legacyAuditReadOnly)
                   Padding(
                     padding: const EdgeInsets.only(top: Tokens.s4),
                     child: Text(

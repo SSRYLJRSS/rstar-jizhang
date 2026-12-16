@@ -6,10 +6,13 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../budget_period.dart';
+import '../amount.dart' show tryParseAmountText;
+import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
 import '../design/components/card_input.dart';
 import '../design/components/empty_state.dart';
+import '../design/components/money_text.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
@@ -254,6 +257,7 @@ class _BudgetItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
     final scheme = Theme.of(context).colorScheme;
     final item = row.item;
     final target = switch (item.detailType.toInt()) {
@@ -329,7 +333,7 @@ class _BudgetItemCard extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    '${s.budgetUsed} ${formatCents(used)} / ${formatCents(total)}',
+                    '${s.budgetUsed} ${moneyTextOf(used, currency: currency)} / ${moneyTextOf(total, currency: currency)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodyMedium,
@@ -337,8 +341,8 @@ class _BudgetItemCard extends StatelessWidget {
                 ),
                 Text(
                   remaining >= 0
-                      ? '${s.budgetRemaining} ${formatCents(remaining)}'
-                      : '${s.budgetOverspentBy} ${formatCents(-remaining)}',
+                      ? '${s.budgetRemaining} ${moneyTextOf(remaining.toInt(), currency: currency)}'
+                      : '${s.budgetOverspentBy} ${moneyTextOf((-remaining).toInt(), currency: currency)}',
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     color: remaining < 0 ? scheme.error : scheme.primary,
@@ -363,12 +367,12 @@ class _BudgetItemCard extends StatelessWidget {
                   if (item.carryOverCents != 0)
                     _tag(
                       context,
-                      '${s.budgetCarry} ${formatCents(item.carryOverCents.toInt())}',
+                      '${s.budgetCarry} ${moneyTextOf(item.carryOverCents.toInt(), currency: currency)}',
                     ),
                   if (item.transferAmountCents != 0)
                     _tag(
                       context,
-                      '${s.budgetTransfer} ${formatCents(item.transferAmountCents.toInt())}',
+                      '${s.budgetTransfer} ${moneyTextOf(item.transferAmountCents.toInt(), currency: currency)}',
                     ),
                   if (item.showHome) _tag(context, s.budgetShowHome),
                 ],
@@ -495,10 +499,26 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       _groupId = item.groupId.toInt();
       _carry = item.isCarryOver;
       _showHome = item.showHome;
-      _amount.text = formatCents(item.amountCents.toInt());
       _scope = BudgetScopeDto.parse(item.scopeJson);
     }
     _loadDictionaries();
+  }
+
+  bool _amountPrefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_amountPrefilled) return;
+    _amountPrefilled = true;
+    final item = _source;
+    if (item != null) {
+      _amount.text = moneyTextOf(
+        item.amountCents.toInt(),
+        currency: CurrencyScope.maybeCurrencyOf(context),
+        showUnit: false,
+      );
+    }
   }
 
   @override
@@ -532,7 +552,10 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       setState(() => _error = s.budgetItemNameRequired);
       return;
     }
-    final cents = _parseCents(_amount.text);
+    final cents = tryParseAmountText(
+      _amount.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     if (cents == null || cents < 0) {
       setState(() => _error = s.budgetAmountRequired);
       return;
@@ -653,10 +676,19 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
           AppCard(
             child: TextField(
               controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal:
+                    (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                    2,
               ),
-              decoration: cardInputDecoration(label: s.budgetAmount),
+              decoration: cardInputDecoration(
+                label: s.budgetAmount,
+                hint:
+                    (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) == 0
+                    ? '0'
+                    : '0.00',
+                suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
+              ),
               onChanged: (_) => setState(() {}),
             ),
           ),
@@ -844,14 +876,6 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
   }
 }
 
-int? _parseCents(String text) {
-  final t = text.trim();
-  if (t.isEmpty) return null;
-  final value = double.tryParse(t);
-  if (value == null || value < 0) return null;
-  return (value * 100).round();
-}
-
 /// 预算范围编辑态（避免 UI 依赖 JSON 解析库）。
 class BudgetScopeDto {
   /// 创建空范围。
@@ -1025,10 +1049,19 @@ class _BudgetTransferSheetState extends State<_BudgetTransferSheet> {
           AppCard(
             child: TextField(
               controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal:
+                    (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                    2,
               ),
-              decoration: cardInputDecoration(label: s.budgetAmount),
+              decoration: cardInputDecoration(
+                label: s.budgetAmount,
+                hint:
+                    (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) == 0
+                    ? '0'
+                    : '0.00',
+                suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
+              ),
             ),
           ),
           if (_error != null) ...<Widget>[
@@ -1045,7 +1078,10 @@ class _BudgetTransferSheetState extends State<_BudgetTransferSheet> {
 
   Future<void> _save() async {
     final s = stringsOf(context);
-    final cents = _parseCents(_amount.text);
+    final cents = tryParseAmountText(
+      _amount.text,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
     if (_from == null || _to == null || _from == _to) {
       setState(() => _error = s.budgetTransferPick);
       return;

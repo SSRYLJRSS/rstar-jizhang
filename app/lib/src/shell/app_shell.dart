@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../backup_service.dart';
 import '../cloud/photo_sync_service.dart';
+import '../currency.dart';
 import '../cycle_runner.dart';
 import '../db.dart';
 import '../design/components/section_header.dart';
@@ -431,7 +432,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       await switchBookAndRefresh(
         bookId: bookId,
-        doSwitch: (int id) => switchBook(bookId: id),
+        doSwitch: (int id) async {
+          final info = await switchBook(bookId: id);
+          syncCurrencySession(info);
+        },
         refresh: _refreshAll,
       );
     } catch (e) {

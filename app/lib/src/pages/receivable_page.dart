@@ -11,6 +11,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
+import '../amount.dart' show tryParseAmountText;
+import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
@@ -445,7 +447,10 @@ class _ReceivablePageState extends State<ReceivablePage> {
                   ),
                 ),
                 Text(
-                  formatCents(sum),
+                  moneyTextOf(
+                    sum,
+                    currency: CurrencyScope.maybeCurrencyOf(context),
+                  ),
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -561,10 +566,21 @@ class _ConfirmAmountDialog extends StatefulWidget {
 }
 
 class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: (widget.amountCents / 100).toStringAsFixed(2),
-  );
+  final TextEditingController _controller = TextEditingController();
   String? _error;
+  bool _prefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    _controller.text = moneyTextOf(
+      widget.amountCents,
+      currency: CurrencyScope.maybeCurrencyOf(context),
+      showUnit: false,
+    );
+  }
 
   @override
   void dispose() {
@@ -575,16 +591,17 @@ class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return null;
-    if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-    final parts = t.split('.');
-    final yuan = int.parse(parts[0]);
-    final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-    return yuan * 100 + int.parse(frac);
+    return tryParseAmountText(
+      t,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     return AlertDialog(
       title: Text(s.preConfirmTitle),
       content: Column(
@@ -592,17 +609,19 @@ class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            '${s.preConfirmAmount}（${s.totalLabel} ¥${formatCents(widget.amountCents)}）',
+            '${s.preConfirmAmount}（${s.totalLabel} ${moneyTextOf(widget.amountCents, currency: currency)}）',
             style: TextStyle(fontSize: Tokens.fontLabel),
           ),
           const SizedBox(height: Tokens.s8),
           TextField(
             controller: _controller,
             autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: decimals == 2,
+            ),
             decoration: InputDecoration(
-              prefixText: '¥',
-              hintText: '0.00',
+              suffixText: currency?.unit ?? '',
+              hintText: decimals == 0 ? '0' : '0.00',
               errorText: _error,
             ),
           ),

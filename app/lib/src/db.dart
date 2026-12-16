@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'currency.dart';
 import 'photo_store.dart';
 import 'rust/api.dart';
 
@@ -49,6 +50,7 @@ Future<AppInfo> ensureDb() {
 Future<AppInfo> _openOnce() async {
   final dir = await _directoryProvider();
   final info = await _opener(dir);
+  syncCurrencySession(info);
   // 库打开后刷新照片代缓存：`.rstar` 恢复切代后，下一次 ensureDb 就能对齐；
   // 刷新自身吞掉 IO 失败，不影响账本打开。
   await refreshPhotoPathCache(supportDir: Directory(dir));

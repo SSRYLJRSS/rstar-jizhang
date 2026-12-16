@@ -15,6 +15,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -322,6 +323,7 @@ class _RecyclePageState extends State<RecyclePage> {
   Widget _rowCard(RecycleRowDto r, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.maybeCurrencyOf(context);
     final sub = _subtitle(r, s);
     return AppCard(
       margin: const EdgeInsets.only(bottom: Tokens.s8),
@@ -370,18 +372,24 @@ class _RecyclePageState extends State<RecyclePage> {
                                 constraints: BoxConstraints(
                                   maxWidth: amountMax,
                                 ),
-                                child: Text(
-                                  r.amountText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.end,
-                                  style: TextStyle(
-                                    fontSize: Tokens.fontBody,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurface,
-                                    fontFeatures: const <FontFeature>[
-                                      FontFeature.tabularFigures(),
-                                    ],
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    currency == null
+                                        ? r.amountText
+                                        : '${r.amountText} ${currency.unit}',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(
+                                      fontSize: Tokens.fontBody,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.onSurface,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),

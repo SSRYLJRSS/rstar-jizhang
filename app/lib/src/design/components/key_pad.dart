@@ -37,6 +37,7 @@ class AmountKeyPad extends StatelessWidget {
     this.onCalculator,
     this.onToggleSign,
     this.enabled = true,
+    this.allowDecimal = true,
   });
 
   /// 数字键回调。
@@ -53,6 +54,9 @@ class AmountKeyPad extends StatelessWidget {
 
   /// 是否可用。
   final bool enabled;
+
+  /// 是否允许小数点（0 位小数币种传 false；小数点键置灰不可点）。
+  final bool allowDecimal;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +90,10 @@ class AmountKeyPad extends StatelessWidget {
               ),
               const SizedBox(width: Tokens.s4),
               Expanded(
-                child: _Key(label: '.', onTap: enabled ? onDot : null),
+                child: _Key(
+                  label: '.',
+                  onTap: (enabled && allowDecimal) ? onDot : null,
+                ),
               ),
             ],
           ),
@@ -146,6 +153,7 @@ class KeyPad extends StatelessWidget {
     this.enabled = true,
     this.mode = KeyPadMode.full,
     this.onCollapse,
+    this.allowDecimal = true,
   });
 
   /// 数字键回调。
@@ -184,6 +192,9 @@ class KeyPad extends StatelessWidget {
   /// 紧凑档收起回调（非 null 时顶部显示收起条）。
   final VoidCallback? onCollapse;
 
+  /// 是否允许小数点（0 位小数币种传 false）。
+  final bool allowDecimal;
+
   /// 键盘总高（4 行键 + 3 道 4dp 间隙）。
   static const double _totalHeight = Tokens.keyHeight * 4 + Tokens.s4 * 3;
 
@@ -204,6 +215,7 @@ class KeyPad extends StatelessWidget {
                 onCalculator: onCalculator,
                 onToggleSign: onToggleSign,
                 enabled: enabled,
+                allowDecimal: allowDecimal,
               ),
             ),
             const SizedBox(width: Tokens.s4),
@@ -265,6 +277,7 @@ class KeyPad extends StatelessWidget {
                 onCalculator: onCalculator,
                 onToggleSign: onToggleSign,
                 enabled: enabled,
+                allowDecimal: allowDecimal,
               ),
             ),
             const SizedBox(width: Tokens.s4),

@@ -9,6 +9,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../currency.dart';
 import '../../photo/photo_thumb_strip.dart';
 import '../tokens.dart';
 import 'money_text.dart';
@@ -54,6 +55,8 @@ class DetailRow extends StatelessWidget {
     this.onPhotoTap,
     this.onTap,
     this.onLongPress,
+    this.currency,
+    this.showUnit = true,
   });
 
   /// 左侧圆标。
@@ -106,6 +109,12 @@ class DetailRow extends StatelessWidget {
 
   /// 长按回调。
   final VoidCallback? onLongPress;
+
+  /// 显式币种（跨账本钻取传入目标账本 `displayCurrencyForBook` 结果）。
+  final CurrencyInfo? currency;
+
+  /// 是否显示单位；false 才只显示数值。
+  final bool showUnit;
 
   @override
   Widget build(BuildContext context) {
@@ -198,6 +207,8 @@ class DetailRow extends StatelessWidget {
                               size: MoneySize.body,
                               signed: signed,
                               textAlign: TextAlign.end,
+                              currency: currency,
+                              showUnit: showUnit,
                             ),
                             if (meta != null && meta.isNotEmpty) ...<Widget>[
                               const SizedBox(height: Tokens.s4),

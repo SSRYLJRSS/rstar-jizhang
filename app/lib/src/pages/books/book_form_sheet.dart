@@ -13,6 +13,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../currency.dart';
 import '../../design/components/app_card.dart';
 import '../../design/components/card_input.dart';
 import '../../design/components/grouped_list_tile.dart';
@@ -163,7 +164,12 @@ class _BookFormSheetState extends State<BookFormSheet> {
       final e = widget.edit;
       final int bookId;
       if (e != null) {
-        await updateBook(bookId: e.id, name: name, monthStart: _monthStart);
+        final info = await updateBook(
+          bookId: e.id,
+          name: name,
+          monthStart: _monthStart,
+        );
+        syncCurrencySession(info);
         bookId = e.id.toInt();
       } else {
         final info = await insertBook(
@@ -171,6 +177,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
           monthStart: _monthStart,
           currencyId: _currencyId,
         );
+        syncCurrencySession(info);
         bookId = info.bookId.toInt();
       }
       // 封面色（令牌色块）存 configs；封面图标落 books.icon
@@ -272,8 +279,8 @@ class _BookFormSheetState extends State<BookFormSheet> {
                   subtitle: s.currencyRmbOnly,
                 ),
               ),
-            // 已有非人民币账本：明确警告只读（写入路径由 bridge 统一拒绝）。
-            if (_isEdit && _book!.currencyId != 0)
+            // 旧非人民币待审计账本：明确警告只读并按 CNY 显示（写入路径由 bridge 统一拒绝）。
+            if (_isEdit && legacyAuditReadOnlyForBookDto(_book!))
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   Tokens.s8,

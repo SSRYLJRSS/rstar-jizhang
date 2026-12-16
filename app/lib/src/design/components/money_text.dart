@@ -1,14 +1,17 @@
 // 金额文本组件（WP-16）：金额一律以 **int 分** 入参，组件内部只做格式化，绝不重算金额。
 //
-// 展示口径（ADR-0017 D3）：
-// - 千分位 + 固定两位小数：`-1,234.56`、`0.00`、`+88.00`；
+// 展示口径（ADR-0017 D3 / ADR-0077 §7）：
+// - 按币种小数位格式化：2 位 `-1,234.56`、0 位 `-1,234`（half-up）；
+// - 单位（`符号 ISO`，如 `¥ CNY`）统一在数字右侧；符号为空退化代码；
 // - 支出红 / 收入绿 / 中性取 `onSurface`（深浅两档由 Tokens 提供）；
-// - 数字统一 tabular figures（等宽数字），避免列表内数字跳动。
+// - 数字统一 tabular figures（等宽数字），避免列表内数字跳动；
+// - 关键金额用 FittedBox(scaleDown)，单位不被省略。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../amount.dart' show formatCents;
+import '../../currency.dart';
 import '../tokens.dart';
 
 /// 金额语义（只影响颜色与可选正负号，不影响数值）。
@@ -44,11 +47,12 @@ enum MoneySize {
   label,
 }
 
-/// 分 → 千分位两位小数文本：`-123456` → `"-1,234.56"`、`0` → `"0.00"`。
+/// 分 → 千分位文本（无符号；负值只取绝对值）：`-123456` → `"-1,234.56"`。
 ///
-/// 只做字符串拼接（无浮点）；整数部分按每三位插入逗号。
-String formatMoney(int cents) {
-  final plain = formatCents(cents.abs());
+/// [decimals] 2 保持旧输出；0 位按 half-up 输出主单位整数（`12350` → `"124"`）。
+/// [unit] 非空时拼在末尾，如 `1,234.56 ¥ CNY`。只做字符串拼接（无浮点）。
+String formatMoney(int cents, {int decimals = 2, String? unit}) {
+  final plain = formatCents(cents.abs(), decimals: decimals);
   final dot = plain.indexOf('.');
   final integerPart = dot < 0 ? plain : plain.substring(0, dot);
   final fractionPart = dot < 0 ? '' : plain.substring(dot);
@@ -57,7 +61,53 @@ String formatMoney(int cents) {
     if (i > 0 && (integerPart.length - i) % 3 == 0) buffer.write(',');
     buffer.write(integerPart[i]);
   }
-  return '$buffer$fractionPart';
+  final body = '$buffer$fractionPart';
+  if (unit == null || unit.isEmpty) return body;
+  return '$body $unit';
+}
+
+/// 带符号金额文本：负号最前、单位最后；0 恒不带号。
+///
+/// [negative] / [positive] 由调用方按语义决定；两者都 false 时只输出数值。
+String formatMoneySigned(
+  int cents, {
+  required bool negative,
+  bool positive = false,
+  int decimals = 2,
+  String? unit,
+}) {
+  final body = formatMoney(cents.abs(), decimals: decimals, unit: unit);
+  if (cents == 0) return body;
+  if (negative) return '-$body';
+  if (positive) return '+$body';
+  return body;
+}
+
+/// 纯文本入口：按可选 [currency] 输出带单位文本；[currency] 为 null 时保留旧格式
+/// （2 位小数、无单位），供无作用域的旧测试/旧调用兼容。
+String moneyTextOf(
+  int cents, {
+  CurrencyInfo? currency,
+  MoneyKind kind = MoneyKind.neutral,
+  bool signed = false,
+  bool showUnit = true,
+}) {
+  final negative = cents < 0 || (signed && kind == MoneyKind.expense);
+  if (currency == null) {
+    return formatMoneySigned(
+      cents,
+      negative: negative,
+      positive: signed,
+      decimals: 2,
+    );
+  }
+  return formatMoneySigned(
+    cents,
+    negative: negative,
+    positive: signed,
+    decimals: currency.decimals,
+    unit: showUnit ? currency.unit : null,
+  );
 }
 
 /// 金额展示组件：`MoneyText(cents, kind: MoneyKind.expense, size: MoneySize.body, signed: true)`。
@@ -67,7 +117,10 @@ String formatMoney(int cents) {
 /// - [size]：字号档（见 [MoneySize]）；
 /// - [signed]：是否强制带正负号——支出档补 `-`、收入/中性档补 `+`；0 恒不带号；
 /// - [color]：覆盖语义色（深色封面上的白字等）；
-/// - [textAlign]：对齐方式（默认左对齐，父级可改）。
+/// - [textAlign]：对齐方式（默认左对齐，父级可改）；
+/// - [currency]：显式币种（跨账本/对比场景传入目标账本的
+///   `displayCurrencyForBook` 结果；null 时 [build] 读 [CurrencyScope]）；
+/// - [showUnit]：false 时只输出数值（不带 `符号 ISO`）。
 class MoneyText extends StatelessWidget {
   /// 创建金额文本。
   const MoneyText(
@@ -78,6 +131,8 @@ class MoneyText extends StatelessWidget {
     this.signed = false,
     this.color,
     this.textAlign = TextAlign.start,
+    this.currency,
+    this.showUnit = true,
   });
 
   /// 金额（分）。
@@ -98,6 +153,12 @@ class MoneyText extends StatelessWidget {
   /// 文本对齐。
   final TextAlign textAlign;
 
+  /// 显式币种（null 时 build 读当前作用域；无作用域保留旧输出）。
+  final CurrencyInfo? currency;
+
+  /// 是否显示单位（`符号 ISO`）。
+  final bool showUnit;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -108,30 +169,47 @@ class MoneyText extends StatelessWidget {
           MoneyKind.income => Tokens.incomeOf(context),
           MoneyKind.neutral => theme.colorScheme.onSurface,
         };
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      textAlign: textAlign,
-      style: TextStyle(
-        fontSize: _fontSize,
-        fontWeight: _weight,
-        height: Tokens.lineTight,
-        color: resolvedColor,
-        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    final effective = currency ?? CurrencyScope.maybeCurrencyOf(context);
+    final content = _format(effective);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: _alignment,
+      child: Text(
+        content,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+        textAlign: textAlign,
+        style: TextStyle(
+          fontSize: _fontSize,
+          fontWeight: _weight,
+          height: Tokens.lineTight,
+          color: resolvedColor,
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+        ),
       ),
     );
   }
 
-  /// 带符号的展示文本（0 恒为 `0.00`，不带号）。
-  String get text {
-    if (cents == 0) return formatMoney(0);
-    final negative = cents < 0 || (signed && kind == MoneyKind.expense);
-    final body = formatMoney(cents.abs());
-    if (negative) return '-$body';
-    if (signed) return '+$body';
-    return body;
-  }
+  /// 带符号的展示文本（0 恒不带号）。
+  ///
+  /// 固定只基于显式 [currency] 字段计算（不读取 context / [CurrencyScope]）；
+  /// 无显式 [currency] 时保留旧格式（2 位小数、无单位）。
+  String get text => _format(currency);
+
+  String _format(CurrencyInfo? effective) => moneyTextOf(
+    cents,
+    currency: effective,
+    kind: kind,
+    signed: signed,
+    showUnit: showUnit,
+  );
+
+  AlignmentGeometry get _alignment => switch (textAlign) {
+    TextAlign.end || TextAlign.right => Alignment.centerRight,
+    TextAlign.center => Alignment.center,
+    _ => Alignment.centerLeft,
+  };
 
   double get _fontSize => switch (size) {
     MoneySize.display => Tokens.fontDisplay,

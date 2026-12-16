@@ -8,6 +8,9 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../amount.dart' show tryParseAmountText;
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../format.dart';
@@ -30,6 +33,7 @@ abstract final class RefundManageSheet {
     required Future<void> Function(int id) onDelete,
   }) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
     final scheme = Theme.of(context).colorScheme;
     var list = <RefundDto>[...initial];
 
@@ -74,7 +78,9 @@ abstract final class RefundManageSheet {
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(s.delete),
-          content: Text('${s.refundTitle} ¥${formatCents(r.amountCents)}'),
+          content: Text(
+            '${s.refundTitle} ${moneyTextOf(r.amountCents, currency: currency)}',
+          ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -112,8 +118,8 @@ abstract final class RefundManageSheet {
                   vertical: Tokens.s8,
                 ),
                 child: Text(
-                  '${s.refundedTotal} ¥${formatCents(total)} · '
-                  '${s.refundable} ¥${formatCents(remaining)}',
+                  '${s.refundedTotal} ${moneyTextOf(total, currency: currency)} · '
+                  '${s.refundable} ${moneyTextOf(remaining, currency: currency)}',
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     color: scheme.onSurfaceVariant,
@@ -135,10 +141,10 @@ abstract final class RefundManageSheet {
               else
                 for (final r in list)
                   ListTile(
-                    title: Text('¥${formatCents(r.amountCents)}'),
+                    title: Text(moneyTextOf(r.amountCents, currency: currency)),
                     subtitle: Text(
                       '${_dateText(r.timeMs)} · ${r.accountName}'
-                      '${r.differenceCents > 0 ? ' · ${s.refundDifference} ¥${formatCents(r.differenceCents)}' : ''}'
+                      '${r.differenceCents > 0 ? ' · ${s.refundDifference} ${moneyTextOf(r.differenceCents, currency: currency)}' : ''}'
                       '${r.remark.isEmpty ? '' : ' · ${r.remark}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -234,19 +240,35 @@ class _RefundEditor extends StatefulWidget {
 }
 
 class _RefundEditorState extends State<_RefundEditor> {
-  late final TextEditingController _amount = TextEditingController(
-    text: widget.existing == null
-        ? ''
-        : formatCents(widget.existing!.amountCents),
-  );
-  late final TextEditingController _remark = TextEditingController(
-    text: widget.existing?.remark ?? '',
-  );
-  late final TextEditingController _difference = TextEditingController(
-    text: (widget.existing?.differenceCents ?? 0) > 0
-        ? formatCents(widget.existing!.differenceCents)
-        : '',
-  );
+  final TextEditingController _amount = TextEditingController();
+  final TextEditingController _remark = TextEditingController();
+  final TextEditingController _difference = TextEditingController();
+  bool _prefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    _remark.text = widget.existing?.remark ?? '';
+    final existing = widget.existing;
+    if (existing != null) {
+      _amount.text = moneyTextOf(
+        existing.amountCents,
+        currency: currency,
+        showUnit: false,
+      );
+      if (existing.differenceCents > 0) {
+        _difference.text = moneyTextOf(
+          existing.differenceCents,
+          currency: currency,
+          showUnit: false,
+        );
+      }
+    }
+  }
+
   late int _timeMs = widget.existing?.timeMs ?? widget.defaultTimeMs;
   late int _accountId =
       widget.accounts.any((a) => a.id == widget.defaultAccountId)
@@ -265,11 +287,10 @@ class _RefundEditorState extends State<_RefundEditor> {
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return null;
-    if (!RegExp(r'^\d{1,10}(\.\d{0,2})?$').hasMatch(t)) return null;
-    final parts = t.split('.');
-    final yuan = int.parse(parts[0]);
-    final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
-    return yuan * 100 + int.parse(frac);
+    return tryParseAmountText(
+      t,
+      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -326,6 +347,8 @@ class _RefundEditorState extends State<_RefundEditor> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final decimals = currency?.decimals ?? 2;
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       title: Text(widget.existing == null ? s.addRefund : s.refundTitle),
@@ -336,14 +359,14 @@ class _RefundEditorState extends State<_RefundEditor> {
             TextField(
               controller: _amount,
               autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: decimals == 2,
               ),
               decoration: InputDecoration(
                 labelText: s.refundAmount,
-                prefixText: '¥',
+                suffixText: currency?.unit ?? '',
                 helperText:
-                    '${s.refundable} ¥${formatCents(widget.remainingCents)}',
+                    '${s.refundable} ${moneyTextOf(widget.remainingCents, currency: currency)}',
               ),
             ),
             const SizedBox(height: Tokens.s8),
@@ -375,12 +398,12 @@ class _RefundEditorState extends State<_RefundEditor> {
             const SizedBox(height: Tokens.s8),
             TextField(
               controller: _difference,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: decimals == 2,
               ),
               decoration: InputDecoration(
                 labelText: s.refundDifference,
-                prefixText: '¥',
+                suffixText: currency?.unit ?? '',
                 helperText: s.refundDifferenceHint,
               ),
             ),

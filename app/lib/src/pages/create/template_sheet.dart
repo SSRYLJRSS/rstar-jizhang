@@ -6,7 +6,8 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../amount.dart';
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
@@ -135,7 +136,7 @@ abstract final class TemplatePickerSheet {
                     leading: const Icon(Icons.receipt_long_outlined),
                     title: Text(t.name),
                     subtitle: Text(
-                      '${kindLabel(t.detailType)} · ¥${formatCents(t.amountCents)}'
+                      '${kindLabel(t.detailType)} · ${moneyTextOf(t.amountCents, currency: CurrencyScope.maybeCurrencyOf(context))}'
                       '${t.remark.isEmpty ? '' : ' · ${t.remark}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

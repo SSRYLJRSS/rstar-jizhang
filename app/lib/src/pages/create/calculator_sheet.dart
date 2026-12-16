@@ -9,6 +9,8 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../amount.dart';
+import '../../currency.dart';
+import '../../design/components/money_text.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
 
@@ -47,7 +49,18 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   String? _op;
 
   /// 当前输入的右操作数 / 单操作数。
-  final AmountInput _input = AmountInput();
+  late final AmountInput _input;
+  CurrencyInfo? _currency;
+  bool _ready = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _currency = CurrencyScope.maybeCurrencyOf(context);
+    if (_ready) return;
+    _ready = true;
+    _input = AmountInput(decimals: _currency?.decimals ?? 2);
+  }
 
   /// 「=」的结果（非空时展示结果，继续输入则重新开始）。
   int? _result;
@@ -61,10 +74,12 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   /// 当前展示文本。
   String get _display {
     final result = _result;
-    if (result != null) return formatCents(result);
+    if (result != null) {
+      return moneyTextOf(result, currency: _currency, showUnit: false);
+    }
     final op = _op;
     if (op == null) return _input.display;
-    return '${formatCents(_lhs)} $op ${_input.display}';
+    return '${moneyTextOf(_lhs, currency: _currency, showUnit: false)} $op ${_input.display}';
   }
 
   /// 按数字键。

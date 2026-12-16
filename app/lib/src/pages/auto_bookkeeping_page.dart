@@ -506,7 +506,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
 
   bool _isNonRmbBook(AutoPageData data, int bookId) {
     for (final book in data.books) {
-      if (book.id == bookId) return book.currencyId != 0;
+      if (book.id == bookId) return book.legacyAuditReadOnly;
     }
     return false;
   }

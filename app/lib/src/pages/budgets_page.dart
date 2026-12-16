@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart';
 import '../budget_period.dart';
+import '../currency.dart';
 import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
@@ -812,7 +813,7 @@ class BudgetsView extends StatelessWidget {
                 const SizedBox(width: Tokens.s4),
                 Expanded(
                   child: Text(
-                    '${s.budgetOverspentBy} ${formatMoney(-remaining)}',
+                    '${s.budgetOverspentBy} ${moneyTextOf((-remaining).toInt(), currency: CurrencyScope.maybeCurrencyOf(context))}',
                     style: TextStyle(
                       fontSize: Tokens.fontLabel,
                       color: scheme.error,
@@ -1383,7 +1384,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
             Center(
               child: Text(
                 '${s.budgetOverspentBy} '
-                '${formatMoney(-row.remainingCents.toInt())}',
+                '${moneyTextOf(-row.remainingCents.toInt(), currency: CurrencyScope.maybeCurrencyOf(context))}',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: Tokens.fontLabel,
@@ -1396,7 +1397,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
           // 今日额度（Rust 未提供官方口径 → 展示层按剩余/剩余天数推导，见文件头）。
           Center(
             child: Text(
-              '${s.budgetTodayQuota} ${formatMoney(perDay)}',
+              '${s.budgetTodayQuota} ${moneyTextOf(perDay, currency: CurrencyScope.maybeCurrencyOf(context))}',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -1528,7 +1529,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
           ),
           const SizedBox(height: Tokens.s4),
           Text(
-            '${s.budgetDailyAvg} ${formatMoney(perDayCents)}',
+            '${s.budgetDailyAvg} ${moneyTextOf(perDayCents, currency: CurrencyScope.maybeCurrencyOf(context))}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -1544,8 +1545,9 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
 
 /// 剩余百分比（两位小数；`formatCents` 复用为「两位小数格式化」）。
 String _remainPercent(int remainingCents, int limitCents) {
-  if (limitCents <= 0) return formatCents(0);
-  return formatCents((remainingCents * 10000) ~/ limitCents);
+  if (limitCents <= 0) return formatCents(0); // currency-ui-allow: 百分比数值格式化
+  final value = (remainingCents * 10000) ~/ limitCents;
+  return formatCents(value); // currency-ui-allow: 百分比数值格式化
 }
 
 /// 新建/编辑预算表单（PickerSheet 内容；IME 避让由 PickerSheet 提供）。
@@ -1585,8 +1587,24 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
   /// 绑定档位（0 总 / 1 一级 / 2 二级）。
   int _kind = 0;
 
-  /// 限额（分；AmountInput 状态机，无浮点）。
-  final AmountInput _amount = AmountInput();
+  /// 限额（分；AmountInput 状态机，无浮点；按当前币种小数位初始化）。
+  late final AmountInput _amount;
+  bool _amountReady = false;
+
+  int get _decimals => CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_amountReady) return;
+    _amountReady = true;
+    final d = _decimals;
+    _amount = AmountInput(decimals: d);
+    final e = widget.edit;
+    if (e != null) {
+      prefillCents(_amount, e.limitCents.toInt(), decimals: d);
+    }
+  }
 
   /// 绑定的一级 / 二级分类 id（0 = 未选）。
   int _groupId = 0;
@@ -1602,7 +1620,6 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
     final e = widget.edit;
     if (e != null) {
       _kind = e.kind.toInt().clamp(0, 2);
-      prefillCents(_amount, e.limitCents.toInt());
       _groupId = e.classGroupId.toInt();
       _categoryId = e.classCategoryId.toInt();
     } else {
@@ -1724,7 +1741,9 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
                         ),
                       ),
                       Text(
-                        _amount.display,
+                        _amount.isEmpty
+                            ? _amount.emptyDisplay
+                            : _amount.display,
                         maxLines: 1,
                         style: TextStyle(
                           fontSize: Tokens.fontTitle,
@@ -1737,7 +1756,7 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
                       ),
                       const SizedBox(width: Tokens.s4),
                       Text(
-                        s.yuan,
+                        CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                         style: TextStyle(
                           fontSize: Tokens.fontLabel,
                           color: scheme.onSurfaceVariant,
@@ -1750,6 +1769,7 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
             ),
             const SizedBox(height: Tokens.s12),
             KeyPad(
+              allowDecimal: _decimals == 2,
               onDigit: (d) {
                 if (_amount.pushDigit(d)) setState(() {});
               },
