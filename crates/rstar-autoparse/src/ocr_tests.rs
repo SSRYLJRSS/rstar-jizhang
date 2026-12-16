@@ -457,6 +457,32 @@ fn english_time_label_ok() {
 }
 
 #[test]
+fn english_time_requires_hour_minute() {
+    for value in ["2026-12-16", "2026/12/16", "2026-12-16 12"] {
+        let lines = row_pair(&[
+            ("Payment Successful", ""),
+            ("Amount", "US$12.34"),
+            ("Merchant", "Synthetic Cafe"),
+            ("Payment Time", value),
+        ]);
+        assert_eq!(
+            parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
+            OcrParseError::NoTime,
+            "value {value}"
+        );
+    }
+    let lines = row_pair(&[
+        ("Payment Received", ""),
+        ("Amount", "US$12.34"),
+        ("Merchant", "Synthetic Cafe"),
+        ("Transaction Time", "2026-12-16 12:34"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 0));
+}
+
+#[test]
 fn english_unknown_time_no_time() {
     let lines = row_pair(&[
         ("Payment Successful", ""),
@@ -704,6 +730,26 @@ fn currency_classifier_usd_hkd_jpy_eur_gbp_cny() {
         let lines = stack(&["支付金额", text]);
         let got = classify_currency(&lines, Some("GBP")).unwrap();
         assert_eq!(got, expected, "text {text}");
+    }
+}
+
+#[test]
+fn currency_iso_adjacent_digits_detected() {
+    for (text, expected) in [
+        ("USD12.34", "USD"),
+        ("12USD", "USD"),
+        ("12.34USD", "USD"),
+        ("RMB12.34", "CNY"),
+        ("12RMB", "CNY"),
+    ] {
+        let lines = stack(&["支付金额", text]);
+        let got = classify_currency(&lines, Some("GBP")).unwrap();
+        assert_eq!(got, expected, "text {text}");
+    }
+    for text in ["AUSD12", "USDX12", "USDT", "usd12", "12USDX"] {
+        let lines = stack(&["支付金额", text]);
+        let got = classify_currency(&lines, Some("GBP")).unwrap();
+        assert_eq!(got, "GBP", "text {text}");
     }
 }
 

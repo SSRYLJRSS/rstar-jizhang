@@ -37,6 +37,35 @@ final class OcrResultCode {
 
     private OcrResultCode() {}
 
+    /** 结果码 → 稳定枚举名（仅用于脱敏诊断，不进入用户文案）。 */
+    static String name(int code) {
+        switch (code) {
+            case OCR_NOT_RECOGNIZED:
+                return "OCR_NOT_RECOGNIZED";
+            case OCR_DRAFTED:
+                return "OCR_DRAFTED";
+            case OCR_STORED:
+                return "OCR_STORED";
+            case OCR_DUPLICATE:
+                return "OCR_DUPLICATE";
+            case OCR_DISABLED:
+                return "OCR_DISABLED";
+            case OCR_CURRENCY_AMBIGUOUS:
+                return "OCR_CURRENCY_AMBIGUOUS";
+            case OCR_DIRECTION_AMBIGUOUS:
+                return "OCR_DIRECTION_AMBIGUOUS";
+            case OCR_NO_TEXT:
+                return "OCR_NO_TEXT";
+            case OCR_STORAGE_ERROR:
+                return "OCR_STORAGE_ERROR";
+            case OCR_CURRENCY_MISMATCH:
+                return "OCR_CURRENCY_MISMATCH";
+            case OCR_INTERNAL_ERROR:
+            default:
+                return "OCR_INTERNAL_ERROR";
+        }
+    }
+
     /** 结果码 → 用户文案资源；未知码按内部错误兜底，不显示原始错误。 */
     static int messageRes(int code) {
         switch (code) {

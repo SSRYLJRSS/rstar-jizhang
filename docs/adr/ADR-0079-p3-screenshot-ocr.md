@@ -140,7 +140,16 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    （FRB 函数签名/DTO 不变），失败沿用通用本地化 `autoActionFailed`、不露原始
    `FX_ERR:`、草稿保留。Rust `i18n.rs` 新增同名同义键
    `ocr_confirm_book_currency_mismatch`/`ocr_confirm_currency_unavailable` 作文案表与
-   测试对照。
+   测试对照。Android 额外保留 `R.string.ocr_confirm_failed`（zh「保存失败，请重试」/
+   en「Save failed; try again」）仅作 `labels.saveFailed` 为空时的通用兜底（避免弹空
+   Toast）；该键只存在于 Android 资源，与 Rust/Flutter 不双写，不参与结果码映射，
+   已在此登记保留理由。
+   Android 侧操作备注：`AutoOcrTileService.updateTile` 的 `Tile.setSubtitle` 仅
+   API 29+ 调用（minSdk 24 直接调用会 `NoSuchMethodError`）；看门狗在收起通知栏并
+   确认前台、发起截屏后才开始计 5s，且 `nativeOnOcr` 调用前再次核对 `ACTIVE_SEQ`，
+   超时/作废请求不得写库或弹面板；`AccessibilityWindowInfo` 在遍历循环 finally 回收；
+   OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0
+   结果 `reason` 使用 `OcrResultCode` 枚举名。
 
 ### 4. 解析管线、规则与币种（Phase 1 核心）
 
@@ -175,12 +184,15 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
      时锁定）。
 3. **页面时间**：中文模板复用 `common::page_time_ms`（仅标签
    `支付时间/交易时间/创建时间` + 完整年份格式）；英文模板解析
-   `Payment Time/Transaction Time/Created Time` + 完整年份数字格式（含全角数字归一）。
+   `Payment Time/Transaction Time/Created Time` + 完整年份数字格式（含全角数字归一），
+   并要求同时含日期与 `时:分`（秒可选）；仅日期/缺分钟不按 `00:00` 兜底而是 `NoTime`。
    其他标签（`付款时间/下单时间/成交时间`）、相对时间或未知格式 → `NoTime` 不产草稿。
 4. **币种无关分类器 `classify_currency(lines, rule.currency)`**：输出规范化大写
    ISO-4217 代码。中文外币词/`元` 仅在金额行同视觉行/相邻行或币种标签上下文匹配
    （排除商户/备注/广告/普通 pair 值行，先于 `元` 识别，含「元」的外币词不被吞）；
-   英文拉丁币种词、ISO 三字母活跃白名单（去掉重复 PKR 与已退出的 HRK）、符号
+   英文拉丁币种词、ISO 三字母活跃白名单（去掉重复 PKR 与已退出的 HRK；按前后非 ASCII
+   字母的三字母词边界扫描，允许紧邻数字如 `USD12.34`/`12USD`；`RMB` 同边界归 CNY）、
+   符号
    （`US$/HK$/NT$/AU$/A$/CA$/C$/SG$/S$/€/£/円/₩/฿/₹/₽/₺/RM`）按独立 token/词边界
    识别，非币种三字母（`VAT/TAX/NET/FEE/TIP`）不识别；裸 `$` 永远返回
    `CurrencyAmbiguous`，不按 USD 猜、不由模板兜底；`¥/￥/元` 只是模板背书符号，
@@ -192,7 +204,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    JPY 页面会按 CNY 解析（外币账本码 10 拒绝，CNY 账本可能误收）。这是固有歧义
    的可接受残余，写入 U7 验收：样本须区分带 `円/JPY/日元` 与仅 `¥` 者，仅 `¥` 的
    JPY 页不算成功案例。页面广告/备注中的 `USD`/`€` 可能触发保守码 5/10（拒而不误记），
-   同样记录 U7 残余。
+   同样记录 U7 残余。中文外币词依赖金额/币种上下文；当 OCR 漏掉商户标签使含外币词的
+   商户名单行成行时，可能落入上下文字段触发保守码 5/10 或未进入上下文而漏识别，
+   列入 U7 真机样本残余。
 6. **强单号**：`ocr_order_id` 只取强标签（中文
    `交易单号/交易订单号/交易号/商户单号/订单编号`；英文
    `Transaction No./Transaction No/Transaction ID/Order Number`）的配对值；去空白/
@@ -255,9 +269,12 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    `write_diag_line_redacted`：`auto_ocr book=<id> cat_match=<one:ID|ambiguous|none|
    error> amatch=<ID|default:ID|none|error> src=<规则 source>`，无 `cat=`/`acct=` 值、
    无金额/商户/单号/原文。OCR 相关诊断/logcat 字段限白名单：`stage/pkg/version/lines/
-   conf_min_permille/rule/result/reason/ms/bbox_clamped`，诊断不复述侧键值；
-   `OcrDiag` Display/Debug 只输出枚举名。`DraftBill.note`/`details.remark` 属账本
-   数据而非诊断，会发生成 `.rstar` 备份，与「不落截图」区分。
+   conf_min_permille/rule/result/reason/ms/bbox_clamped/init_ms/capture_ms/ocr_ms/
+   total_ms/points_bounds/bmp_w/bmp_h/rotation/dark_permille/bbox_minx/bbox_miny/
+   bbox_maxx/bbox_maxy`（后几项为 U3/黑图数值诊断，均为整数/枚举，不含文本/金额/
+   商户/单号）；`result` 非 0 时 `reason` 写 `OcrResultCode` 枚举名而非 `Ok`。诊断
+   不复述侧键值；`OcrDiag` Display/Debug 只输出枚举名。`DraftBill.note`/
+   `details.remark` 属账本数据而非诊断，会发生成 `.rstar` 备份，与「不落截图」区分。
 8. **RB2 草稿币种/账本侧键与确认校验**：不改 `AutoDraft` 10 段/panel JSON/FRB/schema。
    - OCR 存草稿（含低置信度 `force_draft`）在**同一 IMMEDIATE 事务**内由
      `save_draft_with_row` 分配最终 id 后先清除该 id 残留
@@ -268,14 +285,19 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    - `confirm_draft_on` 删除事务外 `auto_config`/C6/`confirmed_detail` 早退，把 cfg/C6/
      侧键校验/幂等/写入/清理全部放进同一 `BEGIN IMMEDIATE` 事务，顺序固定：
      ① 读一次 `auto_config` + C6 旧非 RMB 门（命中 `LegacyAuditPending`→码 1，保留
-     草稿/侧键，不进入币种校验）；② 读两个侧键：双缺 = 旧非 OCR 草稿走原逻辑；任一
+     草稿/侧键，不进入币种校验）；目标账本行不存在（`QueryReturnedNoRows`）统一按
+     `CurrencyUnavailable`→码 3 处理（含无侧键旧非 OCR 草稿；此前该类旧草稿为
+     `Storage::Invalid`→码 1，属记录在案的行为变更）；② 读两个侧键：双缺 = 旧非 OCR
+     草稿走原逻辑；任一
      缺失/非法/币种非规范大写或不在 ISO 白名单/`book_id` 非十进制或越界/目标账本币种
      查询失败或空或非法 → `CurrencyUnavailable`→码 3（fail-closed，不默认 CNY）；
      合法则严格比较 `cfg.book_id == 侧键 book_id` 且目标账本主币（归一化）= 侧键币种，
      不一致（含同币种不同账本）→ `BookCurrencyMismatch`→码 2；失败均保留草稿/侧键、
      不写明细；③ 幂等 `confirmed_detail` 命中紧随侧键校验，命中时校验/清理侧键并删除
      草稿（照片/备注合并仍按原逻辑），不跳过侧键校验；④ 抢占 claim/校验账户/写明细/
-     写照片/清理草稿与侧键；事务失败草稿与侧键一起保留。
+     写照片/清理草稿与侧键；抢占 claim 冲突回滚后的 tx2 在同一 IMMEDIATE 事务内重新
+     读取 `auto_config` 并重跑 ①/②（C6+侧键）后再合并照片/清理草稿，关闭回滚到重开
+     事务间的目标账本/侧键 TOCTOU 窗口；事务失败草稿与侧键一起保留。
    - `ConfirmDraftError { LegacyAuditPending, BookCurrencyMismatch, CurrencyUnavailable,
      Storage(StorageError) }`；照片 staging 失败经
      `ConfirmError<ConfirmDraftError>` 保留码并只清理本次新建照片文件，草稿/侧键保留。
@@ -284,7 +306,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
      只在不存在活动草稿 `auto_draft:{id}` 时删除侧键（不能只看 `auto_draft_row:{id}`；
      无单号 OCR 草稿没有 row 键但仍有草稿键，侧键必须保留），并扫
      `ocr_draft_currency:*`/`ocr_draft_book:*` 中对应 `auto_draft:{id}` 不存在的孤儿键；
-     不存在按时间 TTL 自动过期删除草稿的路径。
+     损坏草稿键先删该键本身，只有规范形式 `auto_draft:{id}` 才连带清理该 id 的
+     row/侧键（非规范残留如 `auto_draft:0012`/`auto_draft:+12` 不得借解析 id 误删
+     规范草稿）；不存在按时间 TTL 自动过期删除草稿的路径。
 
 ### 6. 隐私与不落盘
 
@@ -319,15 +343,17 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    缺时间/不支持标签/相对时间/英文时间、版本匹配/未知/不匹配、低置信度、强单号
    空格/连字符/断行/短号拒绝、币种分类器全部正反例（含 `US$/HK$/JPY/¥` 模板背书、
    裸 `$`、中文外币词、冲突、非币种三字母、商户外币不劫持、备注 `元` 不背书、`¥1500`
-   残余、`RM` 子串边界、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）。
+   残余、`RM` 子串边界、ISO 三字母紧邻数字边界（`USD12.34`/`12USD`）、英文时间必须
+   日期+时:分（仅日期拒绝）、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）。
    `rstar-bridge` 的 `auto` 测试覆盖：`OCR_PAGE_STATE` 同屏/跨分钟/取消后 TTL/A→B→A/
    长行签名/同商户同额不同交易时间、跨通道 `CrossChannelHit` 三通道与 legacy base、
-   row_key/软删/跨账本/活动草稿、`force_draft`、结果码独立映射（`old_and_ocr_result_
-   codes_not_swapped`、`ocr_result_codes_are_stable` 0–10 等）、parse-first 与 C6
-   顺序、币种匹配/不匹配码 10/歧义码 5/账本币种 fail-closed、C6 identity 快照、
-   脱敏诊断无合成敏感 token、RB2 全部侧键/同事务/确认事务/幂等/清理/孤儿/无单号
-   prune/id 复用/旧草稿不变/`api.rs` 映射/照片错误穿透、`ConfirmDraftCode` 常量和
-   文案键稳定。
+   跨通道同额不同单号日志构造函数无金额、row_key/软删/跨账本/活动草稿、`force_draft`、
+   结果码独立映射（`old_and_ocr_result_codes_not_swapped`、`ocr_result_codes_are_stable`
+   0–10 等）、parse-first 与 C6 顺序、币种匹配/不匹配码 10/歧义码 5/账本币种
+   fail-closed、C6 identity 快照、脱敏诊断无合成敏感 token、RB2 全部侧键/同事务/
+   确认事务/幂等/清理/孤儿/无单号 prune/id 复用/非规范损坏键不误删规范草稿/
+   目标账本缺失码 3（含旧草稿语义）/抢占冲突 tx2 重校验/旧草稿不变/`api.rs` 映射/
+   照片错误穿透、`ConfirmDraftCode` 常量和文案键稳定。
 
 ## 影响（迁移、兼容、测试）
 
@@ -337,8 +363,10 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
 - **JNI 公共边界**：新增一个导出符号；`nativeConfirmDraft` 描述符 `(...)Z→(...)I`
   （Phase 2 同步 Java 声明与 `AutoPanel` 调用；Phase 1 两 ABI `.so` 已重编并通过
   `llvm-nm` 核对新旧符号）。
-- **唯一既有行为修正**：跨通道命中有订单键时保留标记（同订单第 3 通道 12 秒内仍被
-  抑制，属预期修正）；无单号 legacy base 仍消费删除。
+- **既有行为修正**：跨通道命中有订单键时保留标记（同订单第 3 通道 12 秒内仍被
+  抑制，属预期修正）；无单号 legacy base 仍消费删除。目标账本行不存在统一映射
+  `CurrencyUnavailable`→`ConfirmDraftCode` 3（旧非 OCR 草稿此前为通用失败码 1）：
+  均不写入且保留草稿，面板统一提示草稿币种/账本信息不可用。
 - **回滚**：revert 本卡提交重建 APK（移除依赖/仓库/模型资产/Java 类/新 JNI 符号/
   `Channel::Ocr`，`nativeConfirmDraft` 返回类型恢复 boolean/`AutoPanel` 恢复失败分支）；
   重编两 ABI `.so` 并刷新 lock。已生成普通草稿/明细不受损；残留 `ocr_draft_*` 侧键在

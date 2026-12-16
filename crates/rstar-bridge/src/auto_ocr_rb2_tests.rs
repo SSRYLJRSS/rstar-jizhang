@@ -641,6 +641,176 @@ fn ocr_draft_side_keys_written_in_same_tx_or_rollback() {
     assert_eq!(config_prefix_count(&conn, "auto_event:"), 0);
 }
 
+#[test]
+fn prune_drafts_noncanonical_corrupt_key_keeps_canonical_draft() {
+    let _guard = ocr_test_lock();
+    let db = temp_db("rb2_prune_noncanonical");
+    let (book_id, draft_id);
+    {
+        let conn = open_conn(&db);
+        let (book, _) = create_currency_book(&conn, "USD", 0, "rb2_prune_noncanonical");
+        book_id = book;
+        enable_auto(&conn, book_id, "draft");
+        draft_id = create_ocr_draft(
+            &db,
+            &usd_page("prune_noncanonical"),
+            T0,
+            "sig-rb2-prune-noncanonical",
+        );
+    }
+    let conn = open_conn(&db);
+    let repo = ConfigRepo::new(&conn);
+    let canonical_key = format!("{DRAFT_PREFIX}{draft_id}");
+    let canonical_value = repo.get(&canonical_key).unwrap().unwrap();
+    let row_key = format!("{DRAFT_ROW_PREFIX}{draft_id}");
+    repo.set(&row_key, "synthetic-order").unwrap();
+    let noncanonical_zero = format!("{DRAFT_PREFIX}0{draft_id}");
+    let noncanonical_plus = format!("{DRAFT_PREFIX}+{draft_id}");
+    repo.set(&noncanonical_zero, "corrupt").unwrap();
+    repo.set(&noncanonical_plus, "corrupt").unwrap();
+    prune_drafts(&repo).unwrap();
+    assert_eq!(
+        repo.get(&canonical_key).unwrap().as_deref(),
+        Some(canonical_value.as_str())
+    );
+    assert!(get_draft(&conn, draft_id).unwrap().is_some());
+    assert_side_keys(&conn, draft_id, "USD", book_id);
+    assert_eq!(
+        config_value(&conn, &row_key).as_deref(),
+        Some("synthetic-order")
+    );
+    assert!(config_value(&conn, &noncanonical_zero).is_none());
+    assert!(config_value(&conn, &noncanonical_plus).is_none());
+}
+
+#[test]
+fn confirm_draft_missing_target_book_currency_unavailable_code3() {
+    let _guard = ocr_test_lock();
+    let db = temp_db("rb2_missing_book");
+    let (book_id, draft_id);
+    {
+        let conn = open_conn(&db);
+        let (book, _) = create_currency_book(&conn, "USD", 0, "rb2_missing_book");
+        book_id = book;
+        enable_auto(&conn, book_id, "draft");
+        draft_id = create_ocr_draft(&db, &usd_page("missing_book"), T0, "sig-rb2-missing-book");
+    }
+    let conn = open_conn(&db);
+    set_auto_book(&conn, 9_999_999);
+    let draft = get_draft(&conn, draft_id).unwrap().unwrap();
+    let error = confirm_ocr_draft(&conn, draft_id, draft.amount_cents).unwrap_err();
+    assert!(matches!(error, ConfirmDraftError::CurrencyUnavailable(_)));
+    assert_eq!(
+        crate::ocr_result::confirm_error_code(&ConfirmError::Core(error)),
+        crate::ocr_result::CONFIRM_CURRENCY_UNAVAILABLE
+    );
+    assert_eq!(details_in_book(&conn, book_id), 0);
+    assert_eq!(active_details_count(&conn), 0);
+    assert!(get_draft(&conn, draft_id).unwrap().is_some());
+    assert_side_keys(&conn, draft_id, "USD", book_id);
+
+    // 旧非 OCR 草稿（无侧键）同场景语义变更：此前 Storage::Invalid→码1，现统一码3。
+    let legacy = AutoDraft {
+        id: 0,
+        pkg: "com.tencent.mm".into(),
+        kind: 0,
+        amount_cents: 880,
+        time_ms: T0,
+        account_name: String::new(),
+        target_name: String::new(),
+        category_name: String::new(),
+        note: "legacy missing book".into(),
+        created_ms: T0,
+    };
+    let legacy_id = save_draft(&conn, &legacy).unwrap();
+    let legacy_error = confirm_draft_on(
+        &conn,
+        legacy_id,
+        0,
+        880,
+        0,
+        0,
+        0,
+        "",
+        None,
+        T0 + 1_000,
+        Lang::Zh,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        legacy_error,
+        ConfirmDraftError::CurrencyUnavailable(_)
+    ));
+    assert_eq!(
+        crate::ocr_result::confirm_error_code(&ConfirmError::Core(legacy_error)),
+        crate::ocr_result::CONFIRM_CURRENCY_UNAVAILABLE
+    );
+    assert_eq!(active_details_count(&conn), 0);
+    assert!(get_draft(&conn, legacy_id).unwrap().is_some());
+}
+
+#[test]
+fn claim_conflict_tx2_revalidates_target_book_and_side_keys() {
+    let _guard = ocr_test_lock();
+    let db = temp_db("rb2_tx2_revalidate");
+    let (book_usd, draft_id);
+    {
+        let conn = open_conn(&db);
+        let (book, _) = create_currency_book(&conn, "USD", 0, "rb2_tx2_revalidate");
+        book_usd = book;
+        enable_auto(&conn, book_usd, "draft");
+        draft_id = create_ocr_draft(
+            &db,
+            &usd_page("tx2_revalidate"),
+            T0,
+            "sig-rb2-tx2-revalidate",
+        );
+    }
+    let conn = open_conn(&db);
+    let existing_id = insert_auto_detail(&conn, book_usd, 1234, None, T0);
+    let confirmed_key = format!("{CONFIRMED_PREFIX}{draft_id}");
+    ConfigRepo::new(&conn)
+        .set(&confirmed_key, &format!("{}:{existing_id}", T0))
+        .unwrap();
+
+    // 回滚后 tx2 前目标账本被切到 CNY：tx2 重校验拒绝，草稿/侧键保留。
+    let (book_cny, _) = create_currency_book(&conn, "CNY", 0, "rb2_tx2_revalidate_cny");
+    set_auto_book(&conn, book_cny);
+    let error =
+        reconcile_confirmed_claim_on(&conn, draft_id, &confirmed_key, None, "并发备注", T0 + 10)
+            .unwrap_err();
+    assert!(matches!(error, ConfirmDraftError::BookCurrencyMismatch(_)));
+    assert!(get_draft(&conn, draft_id).unwrap().is_some());
+    assert_side_keys(&conn, draft_id, "USD", book_usd);
+    assert_eq!(details_in_book(&conn, book_usd), 1);
+
+    // 目标账本切回后，tx2 前侧键被并发改坏：同样 fail-closed 为码3。
+    set_auto_book(&conn, book_usd);
+    ConfigRepo::new(&conn)
+        .set(&ocr_draft_currency_key(draft_id), "usd")
+        .unwrap();
+    let error =
+        reconcile_confirmed_claim_on(&conn, draft_id, &confirmed_key, None, "并发备注", T0 + 20)
+            .unwrap_err();
+    assert!(matches!(error, ConfirmDraftError::CurrencyUnavailable(_)));
+    assert!(get_draft(&conn, draft_id).unwrap().is_some());
+
+    // 侧键恢复后 tx2 正常结算：合并备注、清理草稿/侧键、不新增明细。
+    ConfigRepo::new(&conn)
+        .set(&ocr_draft_currency_key(draft_id), "USD")
+        .unwrap();
+    let result =
+        reconcile_confirmed_claim_on(&conn, draft_id, &confirmed_key, None, "并发备注", T0 + 30)
+            .unwrap();
+    assert!(matches!(
+        result,
+        StoreResult::Stored { detail_id, .. } if detail_id == existing_id
+    ));
+    assert_draft_absent(&conn, draft_id);
+    assert_side_keys_absent(&conn, draft_id);
+    assert_eq!(details_in_book(&conn, book_usd), 1);
+}
+
 fn find_jpgs(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {

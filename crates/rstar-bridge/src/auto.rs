@@ -487,7 +487,7 @@ pub enum ConfirmDraftError {
     /// OCR 草稿的账本或币种与当前目标不一致。
     #[error("FX_ERR:ocr_draft_book_currency_mismatch: {0}")]
     BookCurrencyMismatch(String),
-    /// OCR 草稿侧键缺失/非法或目标账本主币不可用。
+    /// OCR 草稿侧键缺失/非法、目标账本不存在/已删除，或目标账本主币不可用。
     #[error("FX_ERR:ocr_draft_currency_unavailable: {0}")]
     CurrencyUnavailable(String),
     /// 其它存储/校验错误。
@@ -775,6 +775,11 @@ struct CrossChannelHit {
     keep_marker: bool,
 }
 
+/// 跨通道同额不同单号的诊断日志行（刻意只带 app_key，不带金额/单号/页面文本）。
+fn cross_channel_diff_order_log(app_key: &str) -> String {
+    format!("跨通道同额但单号不同，放行第二笔 app={app_key}")
+}
+
 /// 跨通道互斥检查（必须在入账事务内调用）。
 ///
 /// - 首次写入标记 → 放行；
@@ -822,7 +827,7 @@ fn cross_channel_check(
         // 同额不同单号必然来自另一笔真实交易：先记诊断，再按新键放行。
         for (old_key, old_value) in ConfigRepo::new(tx).list_prefix(&format!("{base}|"))? {
             if old_key != key && other_channel_marker(&old_value, channel, now_ms) {
-                log::info!("跨通道同额但单号不同，放行第二笔 app={app_key}");
+                log::info!("{}", cross_channel_diff_order_log(app_key));
             }
         }
     }
@@ -1193,13 +1198,15 @@ fn prune_drafts(repo: &ConfigRepo<'_>) -> Result<(), StorageError> {
             Some(d) => drafts.push((d.id, d.created_ms)),
             // 段数/数字异常（旧版本升级残留）：删掉，避免列表永远无法渲染。
             None => {
-                if let Some(id) = key
+                let canonical_id = key
                     .strip_prefix(DRAFT_PREFIX)
                     .and_then(|s| s.parse::<i64>().ok())
-                {
+                    .filter(|id| format!("{DRAFT_PREFIX}{id}") == key);
+                // 先删这个损坏键本身；只有规范 key 才连带清理该 id 的 row/侧键，
+                // 避免非规范残留（如 auto_draft:0012）借解析 id 误删规范草稿。
+                repo.delete(&key)?;
+                if let Some(id) = canonical_id {
                     delete_draft_config_keys(repo, id)?;
-                } else {
-                    repo.delete(&key)?;
                 }
             }
         }
@@ -2237,6 +2244,108 @@ pub fn confirm_draft(
     .map_err(ConfirmDraftError::into_storage_error)
 }
 
+/// 确认草稿的写入门禁（C6 旧非 RMB 待审计门）与 OCR 侧键校验。
+///
+/// 必须在写事务内调用；抢占冲突回滚后的 tx2 也再次调用，关闭回滚到重开事务间的
+/// 目标账本/侧键 TOCTOU 窗口。目标账本行不存在统一按 `CurrencyUnavailable`（码 3）
+/// 处理（旧非 OCR 草稿同样走此语义，已在 ADR-0079 记录）。
+fn validate_confirm_target(
+    conn: &Connection,
+    cfg: &AutoConfig,
+    draft_id: i64,
+) -> Result<(), ConfirmDraftError> {
+    // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
+    let (currency, audit): (i64, i64) = match conn.query_row(
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+        [cfg.book_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ) {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(ConfirmDraftError::CurrencyUnavailable(
+                "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
+            ));
+        }
+        Err(e) => return Err(ConfirmDraftError::from(e)),
+    };
+    if currency != seed::RMB_ID && audit == 1 {
+        return Err(ConfirmDraftError::LegacyAuditPending(
+            "legacy non-RMB book awaits currency audit".into(),
+        ));
+    }
+    // OCR 草稿侧键：两个都不存在 → 旧非 OCR 草稿；任一缺失/非法/目标主币不可用 fail-closed。
+    let repo = ConfigRepo::new(conn);
+    let raw_currency = repo.get(&ocr_draft_currency_key(draft_id))?;
+    let raw_book = repo.get(&ocr_draft_book_key(draft_id))?;
+    match (raw_currency.as_deref(), raw_book.as_deref()) {
+        (None, None) => Ok(()),
+        (Some(raw_currency), Some(raw_book)) => {
+            let side_currency = if raw_currency.chars().all(|c| c.is_ascii_uppercase())
+                && rstar_autoparse::ocr::is_iso_currency_code(raw_currency)
+            {
+                Some(raw_currency.to_string())
+            } else {
+                None
+            };
+            let side_book = if !raw_book.is_empty() && raw_book.chars().all(|c| c.is_ascii_digit())
+            {
+                raw_book.parse::<i64>().ok().filter(|id| *id >= 0)
+            } else {
+                None
+            };
+            let (Some(side_currency), Some(side_book)) = (side_currency, side_book) else {
+                return Err(ConfirmDraftError::CurrencyUnavailable(
+                    "draft currency side keys malformed".into(),
+                ));
+            };
+            let book_currency = match lookup_book_currency_code(conn, cfg.book_id) {
+                Ok(Some(code)) => code,
+                Ok(None) | Err(_) => {
+                    return Err(ConfirmDraftError::CurrencyUnavailable(
+                        "target book main currency unavailable".into(),
+                    ));
+                }
+            };
+            if cfg.book_id != side_book || book_currency != side_currency {
+                return Err(ConfirmDraftError::BookCurrencyMismatch(
+                    "draft book or currency no longer matches target book".into(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(ConfirmDraftError::CurrencyUnavailable(
+            "draft currency side keys incomplete".into(),
+        )),
+    }
+}
+
+/// 抢占 claim 冲突后的幂等结算：在 tx2 内重新读取目标账本并重校验 C6/侧键，
+/// 再合并照片/备注、清理草稿后返回已确认明细；任一校验失败整事务回滚。
+fn reconcile_confirmed_claim_on(
+    conn: &Connection,
+    draft_id: i64,
+    confirmed_key: &str,
+    photos: Option<&str>,
+    remark: &str,
+    now_ms: TimestampMs,
+) -> Result<StoreResult, ConfirmDraftError> {
+    let tx2 = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let cfg2 = auto_config(&tx2)?;
+    validate_confirm_target(&tx2, &cfg2, draft_id)?;
+    let Some(id) = confirmed_detail(&tx2, confirmed_key)? else {
+        return Err(StorageError::Invalid("草稿正在确认或已失效，请稍后重试".into()).into());
+    };
+    if photos.is_some() {
+        merge_panel_photo_and_remark_on(&tx2, id, cfg2.book_id, photos, remark, now_ms)?;
+    }
+    delete_draft(&tx2, draft_id)?;
+    tx2.commit()?;
+    Ok(StoreResult::Stored {
+        detail_id: id,
+        notice: String::new(),
+    })
+}
+
 /// 连接级 [`confirm_draft`]（bridge 全局连接直接用）。
 ///
 /// `photos_img_json` 是面板照片最终 `{"s":[...]}`（无照片 `None`）；在任何事务/
@@ -2265,75 +2374,7 @@ pub fn confirm_draft_on(
     // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let cfg = auto_config(&tx)?;
-    // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
-    let (currency, audit): (i64, i64) = match tx.query_row(
-        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
-        [cfg.book_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    ) {
-        Ok(v) => v,
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            return Err(StorageError::Invalid(
-                "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
-            )
-            .into());
-        }
-        Err(e) => return Err(StorageError::from(e).into()),
-    };
-    if currency != seed::RMB_ID && audit == 1 {
-        return Err(ConfirmDraftError::LegacyAuditPending(
-            "legacy non-RMB book awaits currency audit".into(),
-        ));
-    }
-    // OCR 草稿侧键：两个都不存在 → 旧非 OCR 草稿；任一缺失/非法/目标主币不可用 fail-closed。
-    let (raw_currency, raw_book) = {
-        let repo = ConfigRepo::new(&tx);
-        (
-            repo.get(&ocr_draft_currency_key(draft_id))?,
-            repo.get(&ocr_draft_book_key(draft_id))?,
-        )
-    };
-    match (raw_currency.as_deref(), raw_book.as_deref()) {
-        (None, None) => {}
-        (Some(raw_currency), Some(raw_book)) => {
-            let side_currency = if raw_currency.chars().all(|c| c.is_ascii_uppercase())
-                && rstar_autoparse::ocr::is_iso_currency_code(raw_currency)
-            {
-                Some(raw_currency.to_string())
-            } else {
-                None
-            };
-            let side_book = if !raw_book.is_empty() && raw_book.chars().all(|c| c.is_ascii_digit())
-            {
-                raw_book.parse::<i64>().ok().filter(|id| *id >= 0)
-            } else {
-                None
-            };
-            let (Some(side_currency), Some(side_book)) = (side_currency, side_book) else {
-                return Err(ConfirmDraftError::CurrencyUnavailable(
-                    "draft currency side keys malformed".into(),
-                ));
-            };
-            let book_currency = match lookup_book_currency_code(&tx, cfg.book_id) {
-                Ok(Some(code)) => code,
-                Ok(None) | Err(_) => {
-                    return Err(ConfirmDraftError::CurrencyUnavailable(
-                        "target book main currency unavailable".into(),
-                    ));
-                }
-            };
-            if cfg.book_id != side_book || book_currency != side_currency {
-                return Err(ConfirmDraftError::BookCurrencyMismatch(
-                    "draft book or currency no longer matches target book".into(),
-                ));
-            }
-        }
-        _ => {
-            return Err(ConfirmDraftError::CurrencyUnavailable(
-                "draft currency side keys incomplete".into(),
-            ));
-        }
-    }
+    validate_confirm_target(&tx, &cfg, draft_id)?;
     if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
         return Err(StorageError::Invalid("备注过长".into()).into());
     }
@@ -2371,29 +2412,15 @@ pub fn confirm_draft_on(
             if e.code == rusqlite::ErrorCode::ConstraintViolation =>
         {
             tx.rollback()?;
-            if let Some(id) = confirmed_detail(conn, &confirmed_key)? {
-                let tx2 = rusqlite::Transaction::new_unchecked(
-                    conn,
-                    rusqlite::TransactionBehavior::Immediate,
-                )?;
-                if photos.is_some() {
-                    merge_panel_photo_and_remark_on(
-                        &tx2,
-                        id,
-                        cfg.book_id,
-                        photos.as_deref(),
-                        remark,
-                        now_ms,
-                    )?;
-                }
-                delete_draft(&tx2, draft_id)?;
-                tx2.commit()?;
-                return Ok(StoreResult::Stored {
-                    detail_id: id,
-                    notice: String::new(),
-                });
-            }
-            return Err(StorageError::Invalid("草稿正在确认或已失效，请稍后重试".into()).into());
+            // 回滚后到 tx2 之间仍可能有并发写者切换目标账本/改侧键：tx2 内重校验。
+            return reconcile_confirmed_claim_on(
+                conn,
+                draft_id,
+                &confirmed_key,
+                photos.as_deref(),
+                remark,
+                now_ms,
+            );
         }
         Err(e) => return Err(e.into()),
     }

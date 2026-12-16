@@ -1749,36 +1749,35 @@ fn parse_local_datetime_numeric(raw: &str, utc_offset_ms: i64) -> Option<i64> {
     ) {
         i += 1;
     }
-    let (hour, minute, second);
-    if i < chars.len() {
-        hour = parse_uint_chars(&chars, &mut i, 1, 2)?;
-        if chars.get(i) != Some(&':') {
-            return None;
-        }
-        i += 1;
-        minute = parse_uint_chars(&chars, &mut i, 2, 2)?;
-        if chars.get(i) == Some(&':') {
-            i += 1;
-            second = parse_uint_chars(&chars, &mut i, 2, 2)?;
-        } else {
-            second = 0;
-        }
-        if hour > 23 || minute > 59 || second > 59 {
-            return None;
-        }
-        finish_local_ms(
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            utc_offset_ms,
-            &chars[i..],
-        )
-    } else {
-        finish_local_ms(year, month, day, 0, 0, 0, utc_offset_ms, &chars[i..])
+    // 英文模板要求页面时间包含日期与时分（秒可选）；只有日期不按 00:00 兜底。
+    if i >= chars.len() {
+        return None;
     }
+    let hour = parse_uint_chars(&chars, &mut i, 1, 2)?;
+    if chars.get(i) != Some(&':') {
+        return None;
+    }
+    i += 1;
+    let minute = parse_uint_chars(&chars, &mut i, 2, 2)?;
+    let second = if chars.get(i) == Some(&':') {
+        i += 1;
+        parse_uint_chars(&chars, &mut i, 2, 2)?
+    } else {
+        0
+    };
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    finish_local_ms(
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        utc_offset_ms,
+        &chars[i..],
+    )
 }
 
 fn finish_local_ms(
@@ -2016,33 +2015,30 @@ fn scan_symbols(text: &str, explicit: &mut Vec<&'static str>, bare_dollar: &mut 
     }
 }
 
-fn ascii_alnum_runs(text: &str) -> Vec<String> {
-    let mut runs = Vec::new();
-    let mut cur = String::new();
-    for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() {
-            cur.push(ch);
-        } else if !cur.is_empty() {
-            runs.push(std::mem::take(&mut cur));
-        }
-    }
-    if !cur.is_empty() {
-        runs.push(cur);
-    }
-    runs
-}
-
 fn scan_iso_tokens(text: &str, explicit: &mut Vec<&'static str>) {
-    for token in ascii_alnum_runs(text) {
-        if token.len() != 3 || !token.chars().all(|c| c.is_ascii_uppercase()) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 3 {
+        return;
+    }
+    for i in 0..=chars.len() - 3 {
+        let (a, b, c) = (chars[i], chars[i + 1], chars[i + 2]);
+        if !(a.is_ascii_uppercase() && b.is_ascii_uppercase() && c.is_ascii_uppercase()) {
             continue;
         }
+        // 词边界只看 ASCII 字母：数字相邻（USD12.34、12USD）仍是独立币种标记。
+        let before_ok = i == 0 || !chars[i - 1].is_ascii_alphabetic();
+        let after_ok = i + 3 >= chars.len() || !chars[i + 3].is_ascii_alphabetic();
+        if !before_ok || !after_ok {
+            continue;
+        }
+        if a == 'R' && b == 'M' && c == 'B' {
+            add_currency(explicit, "CNY");
+            continue;
+        }
+        let token: String = chars[i..i + 3].iter().collect();
         if let Some(iso) = iso_by_code(&token) {
             add_currency(explicit, iso);
         }
-    }
-    if ascii_alnum_runs(text).iter().any(|t| t == "RMB") {
-        add_currency(explicit, "CNY");
     }
 }
 

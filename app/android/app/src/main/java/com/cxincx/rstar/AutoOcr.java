@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Point;
 import android.hardware.HardwareBuffer;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -50,8 +51,8 @@ final class AutoOcr {
     private static final String TAG = "RstarAutoDiag";
     /** 覆盖系统最低截屏间隔，减少连点触发 ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT。 */
     private static final long MIN_INTERVAL_MS = 1200L;
-    /** 后台任务看门狗：超时释放单飞，避免一次异常卡死后续触发。 */
-    private static final long WATCHDOG_MS = 2500L;
+    /** 截屏发起后的看门狗：覆盖冷启动模型、截屏回调、OCR 与 JNI，超时释放单飞。 */
+    private static final long WATCHDOG_MS = 5000L;
     /** 最后一次识别后闲置释放模型，避免长期占用 native 内存。 */
     private static final long IDLE_RELEASE_MS = 5L * 60L * 1000L;
     /** 收起通知栏后等待前台窗口切换完成的轮询上限。 */
@@ -171,7 +172,6 @@ final class AutoOcr {
         if (!sEngineReady) {
             showToast(app, R.string.ocr_recognizing);
         }
-        MAIN.postDelayed(() -> onWatchdog(seq, app), WATCHDOG_MS);
         try {
             OCR_EXECUTOR.execute(() -> runOcrTask(seq, app, svc));
         } catch (Throwable t) {
@@ -248,6 +248,8 @@ final class AutoOcr {
         long taskStart = SystemClock.elapsedRealtime();
         try {
             ScreenshotApi31.capture(seq, app, svc, fg.pkg, taskStart);
+            // 前台确认不计入看门狗；截屏发起后才开始计时，避免收起通知栏/冷启动误超时。
+            MAIN.postDelayed(() -> onWatchdog(seq, app), WATCHDOG_MS);
         } catch (Throwable t) {
             finishRequest(seq, app, R.string.ocr_capture_failed,
                     "ocr stage=capture reason=CaptureFailed");
@@ -279,50 +281,66 @@ final class AutoOcr {
                     if (w == null) {
                         continue;
                     }
-                    int type;
                     try {
-                        type = w.getType();
-                    } catch (Throwable ignored) {
-                        continue;
-                    }
-                    if (type != AccessibilityWindowInfo.TYPE_APPLICATION) {
-                        continue;
-                    }
-                    boolean active;
-                    try {
-                        active = w.isActive();
+                        int type;
+                        try {
+                            type = w.getType();
+                        } catch (Throwable ignored) {
+                            continue;
+                        }
+                        if (type != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                            continue;
+                        }
+                        boolean active;
+                        try {
+                            active = w.isActive();
+                            if (!active) {
+                                active = w.isFocused();
+                            }
+                        } catch (Throwable ignored) {
+                            active = false;
+                        }
                         if (!active) {
-                            active = w.isFocused();
+                            continue;
                         }
-                    } catch (Throwable ignored) {
-                        active = false;
-                    }
-                    if (!active) {
-                        continue;
-                    }
-                    String pkg = activeWindowPackage(w);
-                    if (!pkg.isEmpty()) {
-                        if (isSupportedPackage(pkg)) {
-                            sLastWhitelistPackage = pkg;
-                            sLastWhitelistAtElapsedMs = now;
-                            return ForegroundResult.ok(pkg);
+                        String pkg = activeWindowPackage(w);
+                        if (!pkg.isEmpty()) {
+                            if (isSupportedPackage(pkg)) {
+                                sLastWhitelistPackage = pkg;
+                                sLastWhitelistAtElapsedMs = now;
+                                return ForegroundResult.ok(pkg);
+                            }
+                            return ForegroundResult.failure(
+                                    R.string.ocr_foreground_unsupported, "ForegroundUnsupported");
                         }
-                        return ForegroundResult.failure(
-                                R.string.ocr_foreground_unsupported, "ForegroundUnsupported");
-                    }
-                    // 根包名取不到：只允许最近 2 秒内由活动窗口确认过的白名单包兜底。
-                    String recentPkg = sLastWhitelistPackage;
-                    long recentAt = sLastWhitelistAtElapsedMs;
-                    if (isSupportedPackage(recentPkg)
-                            && recentAt > 0L
-                            && now - recentAt <= FOREGROUND_FALLBACK_MAX_AGE_MS) {
-                        return ForegroundResult.ok(recentPkg);
+                        // 根包名取不到：只允许最近 2 秒内由活动窗口确认过的白名单包兜底。
+                        String recentPkg = sLastWhitelistPackage;
+                        long recentAt = sLastWhitelistAtElapsedMs;
+                        if (isSupportedPackage(recentPkg)
+                                && recentAt > 0L
+                                && now - recentAt <= FOREGROUND_FALLBACK_MAX_AGE_MS) {
+                            return ForegroundResult.ok(recentPkg);
+                        }
+                    } finally {
+                        recycleWindow(w);
                     }
                 }
             }
             SystemClock.sleep(FOREGROUND_POLL_MS);
         }
         return ForegroundResult.failure(R.string.ocr_foreground_unknown, "ForegroundUnknown");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void recycleWindow(AccessibilityWindowInfo w) {
+        if (w == null) {
+            return;
+        }
+        try {
+            w.recycle();
+        } catch (Throwable ignored) {
+            // 已回收或平台不提供时忽略。
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -467,9 +485,17 @@ final class AutoOcr {
         long ocrStart = SystemClock.elapsedRealtime();
         long ocrMs = 0L;
         int code = OcrResultCode.OCR_INTERNAL_ERROR;
-        String reason = "Ok";
+        String reason = null;
         int lineCount = 0;
         int pointsBounds = 0;
+        int imageWidth = 0;
+        int imageHeight = 0;
+        int rotation = -1;
+        int darkPermille = 0;
+        int bboxMinX = Integer.MAX_VALUE;
+        int bboxMinY = Integer.MAX_VALUE;
+        int bboxMaxX = Integer.MIN_VALUE;
+        int bboxMaxY = Integer.MIN_VALUE;
         try {
             if (ACTIVE_SEQ.get() != seq) {
                 return;
@@ -480,8 +506,10 @@ final class AutoOcr {
                                 + " result=9");
                 return;
             }
-            int imageWidth = bitmap.getWidth();
-            int imageHeight = bitmap.getHeight();
+            imageWidth = bitmap.getWidth();
+            imageHeight = bitmap.getHeight();
+            rotation = displayRotation(app);
+            darkPermille = sampleDarkPermille(bitmap);
             OcrResult result;
             long detectStart = SystemClock.elapsedRealtime();
             try {
@@ -554,6 +582,18 @@ final class AutoOcr {
                                     r = maxX;
                                     b = maxY;
                                     pointsBounds += valid;
+                                    if (l < bboxMinX) {
+                                        bboxMinX = l;
+                                    }
+                                    if (t < bboxMinY) {
+                                        bboxMinY = t;
+                                    }
+                                    if (r > bboxMaxX) {
+                                        bboxMaxX = r;
+                                    }
+                                    if (b > bboxMaxY) {
+                                        bboxMaxY = b;
+                                    }
                                 }
                             }
                             float rawConf = line.getConfidence();
@@ -572,6 +612,12 @@ final class AutoOcr {
             String versionName = versionNameOf(app, pkg);
             long nowMs = System.currentTimeMillis();
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            if (ACTIVE_SEQ.get() != seq) {
+                // 看门狗已超时或请求已作废：绝不调用 nativeOnOcr 写库/弹面板。
+                finishRequest(seq, app, 0,
+                        "ocr stage=ocr pkg=" + pkg + " reason=Aborted result=9");
+                return;
+            }
             try {
                 code = nativeOnOcr(
                         svc,
@@ -589,17 +635,24 @@ final class AutoOcr {
                         imageHeight);
             } catch (Throwable t) {
                 code = OcrResultCode.OCR_INTERNAL_ERROR;
-                reason = "JniException";
+                reason = "JniException:" + OcrResultCode.name(code);
             }
             if (code < OcrResultCode.OCR_NOT_RECOGNIZED
                     || code > OcrResultCode.OCR_CURRENCY_MISMATCH) {
                 code = OcrResultCode.OCR_INTERNAL_ERROR;
-                reason = "InvalidCode";
+                reason = "InvalidCode:" + OcrResultCode.name(code);
+            }
+            if (reason == null) {
+                reason = OcrResultCode.name(code);
             }
         } finally {
             recycleQuietly(bitmap);
         }
         long totalMs = SystemClock.elapsedRealtime() - taskStart;
+        int outBboxMinX = bboxMinX == Integer.MAX_VALUE ? 0 : bboxMinX;
+        int outBboxMinY = bboxMinY == Integer.MAX_VALUE ? 0 : bboxMinY;
+        int outBboxMaxX = bboxMaxX == Integer.MIN_VALUE ? 0 : bboxMaxX;
+        int outBboxMaxY = bboxMaxY == Integer.MIN_VALUE ? 0 : bboxMaxY;
         String line = "ocr stage=ocr pkg=" + pkg
                 + " lines=" + lineCount
                 + " result=" + code
@@ -608,8 +661,68 @@ final class AutoOcr {
                 + " capture_ms=" + captureMs
                 + " ocr_ms=" + ocrMs
                 + " total_ms=" + totalMs
-                + " points_bounds=" + pointsBounds;
+                + " points_bounds=" + pointsBounds
+                + " bmp_w=" + imageWidth
+                + " bmp_h=" + imageHeight
+                + " rotation=" + rotation
+                + " dark_permille=" + darkPermille
+                + " bbox_minx=" + outBboxMinX
+                + " bbox_miny=" + outBboxMinY
+                + " bbox_maxx=" + outBboxMaxX
+                + " bbox_maxy=" + outBboxMaxY;
         finishRequest(seq, app, OcrResultCode.messageRes(code), line);
+    }
+
+    /** 屏幕旋转角（Surface.ROTATION_*），仅用于脱敏诊断；失败记 -1。 */
+    private static int displayRotation(Context app) {
+        if (app == null) {
+            return -1;
+        }
+        try {
+            DisplayManager dm =
+                    (DisplayManager) app.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) {
+                return -1;
+            }
+            Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+            return display == null ? -1 : display.getRotation();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    /** 采样黑像素占比千分比，仅数值诊断黑图；异常/空图记 0。 */
+    private static int sampleDarkPermille(Bitmap bitmap) {
+        if (bitmap == null) {
+            return 0;
+        }
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width <= 0 || height <= 0) {
+            return 0;
+        }
+        int stepX = Math.max(1, width / 16);
+        int stepY = Math.max(1, height / 16);
+        int total = 0;
+        int dark = 0;
+        for (int y = 0; y < height; y += stepY) {
+            for (int x = 0; x < width; x += stepX) {
+                try {
+                    int pixel = bitmap.getPixel(x, y);
+                    int r = (pixel >> 16) & 0xff;
+                    int g = (pixel >> 8) & 0xff;
+                    int b = pixel & 0xff;
+                    int luma = (r * 77 + g * 150 + b * 29) >> 8;
+                    total++;
+                    if (luma < 16) {
+                        dark++;
+                    }
+                } catch (Throwable ignored) {
+                    // 单点读取失败不影响其余采样。
+                }
+            }
+        }
+        return total == 0 ? 0 : (dark * 1000) / total;
     }
 
     @SuppressWarnings("deprecation")

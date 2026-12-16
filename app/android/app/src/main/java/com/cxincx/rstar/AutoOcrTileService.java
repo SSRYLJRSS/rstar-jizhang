@@ -1,6 +1,7 @@
 package com.cxincx.rstar;
 
 import android.content.Context;
+import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.widget.Toast;
@@ -53,10 +54,15 @@ public class AutoOcrTileService extends TileService {
         int reasonRes = AutoOcr.unavailableReasonRes(this);
         if (reasonRes != 0) {
             tile.setState(Tile.STATE_UNAVAILABLE);
-            tile.setSubtitle(getString(reasonRes));
+            // Tile.setSubtitle 仅 API 29+ 存在；minSdk 24 上直接调用会 NoSuchMethodError。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.setSubtitle(getString(reasonRes));
+            }
         } else {
             tile.setState(Tile.STATE_ACTIVE);
-            tile.setSubtitle(getString(R.string.ocr_tile_ready));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.setSubtitle(getString(R.string.ocr_tile_ready));
+            }
         }
         tile.setContentDescription(getString(R.string.ocr_tile_label));
         tile.updateTile();

@@ -755,8 +755,12 @@ fn cross_channel_different_order_log_has_no_amount() {
     let conn = open_conn(&db);
     let details = active_details_count(&conn);
     assert_eq!(details, 0);
-    assert!(diag.iter().all(|line| !line.contains("amount=")));
-    diag.clear();
+    // log::info 不走 on_diag 回调；直接验证实际日志构造函数不含金额/单号。
+    let log_line = cross_channel_diff_order_log("wechat");
+    assert!(log_line.contains("app=wechat"));
+    assert!(!log_line.contains("35.20"));
+    assert!(!log_line.contains("3520"));
+    assert!(!log_line.contains("amount"));
     let code = store_page_code(
         &db,
         WECHAT,
@@ -768,7 +772,6 @@ fn cross_channel_different_order_log_has_no_amount() {
         &mut diag,
     );
     assert_eq!(code, 1);
-    assert!(diag.iter().all(|line| !line.contains("amount=")));
 }
 
 #[test]
