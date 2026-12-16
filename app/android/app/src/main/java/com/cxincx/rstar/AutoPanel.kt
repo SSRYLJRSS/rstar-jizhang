@@ -88,7 +88,6 @@ class AutoPanel private constructor(
     private lateinit var photoStrip: HorizontalScrollView
     private lateinit var photoStripRow: LinearLayout
     private val deleteButtons = mutableListOf<View>()
-    private lateinit var cancelAction: TextView
     private lateinit var saveAction: TextView
     private var draftAction: TextView? = null
 
@@ -228,12 +227,30 @@ class AutoPanel private constructor(
         overlayAttached = false
         mediaIo.shutdown()
         val cleanup = Runnable {
-            try {
+            val terminated = try {
                 mediaIo.awaitTermination(10, TimeUnit.SECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                false
             }
             PanelPhotoStore.deleteSessionDir(service.filesDir, photoToken)
+            if (!terminated) {
+                // 压缩任务超时仍未结束：等它终止后再清一次，避免晚到的 mkdirs/rename
+                // 在本次清理之后重建 session 目录；若进程随后退出，由下次打开面板的
+                // purgeStaleSessions（24h 阈值）兜底，不长期累积。
+                Thread({
+                    try {
+                        mediaIo.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    PanelPhotoStore.deleteSessionDir(service.filesDir, photoToken)
+                }, "rstar-panel-cleanup-late").apply {
+                    isDaemon = true
+                    priority = Thread.MIN_PRIORITY
+                    start()
+                }
+            }
         }
         try {
             io.execute(cleanup)
@@ -604,7 +621,6 @@ class AutoPanel private constructor(
                 if (quick) dismiss() else discard()
             }
         }
-        cancelAction = cancel
         val draft = actionButton(labels.optString("draft"), primary = false) {
             // 存草稿：草稿本来就在库里，提示后关闭；面板新填备注/照片不随草稿保存，
             // 有改动时先用确认层告知再关闭（不写库、不改草稿）。
@@ -1042,6 +1058,11 @@ class AutoPanel private constructor(
         } catch (_: RejectedExecutionException) {
             photoBusy = false
             refreshControls()
+            try {
+                if (sourceFile.exists()) sourceFile.delete()
+            } catch (_: Throwable) {
+                // 忽略
+            }
         }
     }
 

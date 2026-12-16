@@ -44,15 +44,18 @@
 4. **Rust 集中落盘与确认同事务**：新增
    `photo_sync::ensure_current_photos_dir(photo_root, now_ms)` 集中处理严格
    `gen-<millis>` 代名（仅 ASCII 字母数字/`-`/`_`、≤128、无 `.`、不接受
-   `book_*`），`CURRENT` 缺失时用 `create_dir` 独占建代目录 + `create_new` 独占
-   创建 `CURRENT` 写入代名（Android SELinux 拒绝应用对 app_data_file 建硬链接，
-   故不用 hard_link；创建窗口内空内容由并发读者短暂重试等待）发布（并发输家只
-   清理自己未发布目录并回读赢家）；已有非法
-   `CURRENT` 不覆盖、不迁移旧代（Dart 历史宽容代名保留只读兼容，记录为兼容边界）。
+   `book_*`），`CURRENT` 缺失时在进程内发布锁保护下用 `create_dir` 独占建代目录，
+   再把代名写入同目录临时文件并 `sync_all` 后 `rename` 覆盖发布 `CURRENT`
+   （Android SELinux 拒绝应用对 app_data_file 建硬链接，故不用 hard_link；rename
+   是原子替换，读者只会看到完整旧代名/新代名或不存在，不会看到空/半截内容；
+   并发输家只清理自己未发布目录并回读赢家）。空且超过残留阈值的 `CURRENT`
+   （旧版本或崩溃残留）清理后重建；非空非法 `CURRENT` 不覆盖、不迁移旧代
+   （Dart 历史宽容代名保留只读兼容，记录为兼容边界）。
    确认 JNI 先取 `recovery_gate::try_read()` 再取 `panel_photo::PANEL_PHOTO_LOCK`，
    解析 staging 清单 → 回收孤儿 → 按确定性最终 key
    `book_<bookId>/panel_<token>_<seq>.jpg`（不含时间戳）落盘 → 同一事务插明细/
-   合并并写 `img_json`。
+   合并并写 `img_json`。幂等/重复订单合并时空 `photos`（`""`/`{"s":[]}`）等同
+   `None`，仍按规则合并备注。
 5. **幂等与重复订单合并**：同一 stage 重试/并发确认得到同一 key；目标已存在且
    内容一致则复用（不覆盖、不计入失败清理列表），内容不一致报 Invalid 不覆盖。
    既有明细（已确认幂等分支或同订单号冲突分支）在带照片时同事务合并：
@@ -67,10 +70,13 @@
 7. **崩溃孤儿回收**：materialize 写最终文件后、事务提交前进程被杀可能留下未被引用
    `panel_*` 文件；`panel_photo::reclaim_orphan_panel_photos`（及持锁版
    `reclaim_locked`）只处理当前严格合法代下严格命名 `panel_<32hex>_<seq>.jpg` 的
-   普通文件，引用集合取自全部 `details.img_json`（含 `deleted=1` 软删行），仅删除
-   未被引用且 mtime 距当前 ≥10 分钟的孤儿；非 `panel_` 文件、其它代、符号链接、
-   非法 `CURRENT` 一律不动。调用点：打开面板（`nativePanelData`）、确认前、备份
-   导出前（best-effort）。**不声称崩溃瞬间严格零孤儿**：<10 分钟的残余窗口由下次
+   普通文件，并顺带按同一 mtime 阈值清理 `write_final_atomic` 崩溃残留的
+   `.panel_*.tmp`（备份 `collect_photo_files` 也不把该类临时文件当照片打包）；引用
+   集合取自全部 `details.img_json`（含 `deleted=1` 软删行），仅删除未被引用且
+   mtime 距当前 ≥10 分钟的孤儿；非 `panel_` 文件、其它代、符号链接、非普通文件、
+   非法 `CURRENT` 一律不动。best-effort 入口（打开面板 `nativePanelData`、备份
+   导出前）用 `try_lock`，面板锁忙时跳过不阻塞调用方，确认路径持锁调用
+   `reclaim_locked`。**不声称崩溃瞬间严格零孤儿**：<10 分钟的残余窗口由下次
    面板打开/确认/备份导出时回收，纳入验收口径。
 8. **Kotlin 生命周期与收尾顺序**：照片来源/存草稿确认均在同一悬浮窗覆盖层；打开
    来源层前先 `hideIme()`，返回键顺序为 `hideIme → 确认层 → 来源层 → 完整分类
@@ -78,9 +84,10 @@
    校验，旧面板/新面板不串扰。`dismiss()` 固定收尾：标记 dismissed → 注销待取图
    回调 → 关浮层/输入法/撤窗 → `mediaIo.shutdown()`（任务在结束点自清 `.tmp`/
    stage）→ 把唯一收尾任务排入 `io`（排在保存 JNI 任务后，先等 mediaIo 终止再删
-   session 目录）→ `io.shutdown()`；**Kotlin 永不删除 `rstar-photos` 最终文件**。
-   保存中遮罩/返回/✕/取消忽略，按钮禁用、输入不可编辑；`photoBusy`/待取图期间
-   保存/存草稿禁用并提示 `photoBusy`。
+   session 目录；超时未终止时先删一次并起 daemon 晚到线程在其终止后再删，进程
+   退出则由下次打开面板的过期清理兜底）→ `io.shutdown()`；**Kotlin 永不删除
+   `rstar-photos` 最终文件**。保存中遮罩/返回/✕/取消忽略，按钮禁用、输入不可
+   编辑；`photoBusy`/待取图期间保存/存草稿禁用并提示 `photoBusy`。
 9. **「存草稿」语义（owner 决策）**：不保留面板里刚填的备注/照片（只在正式入账/
    保存时持久化）。无照片且备注未改走旧行为（toast + 关闭）；否则弹出同悬浮窗
    确认层告知「备注与照片不会随草稿保存，仍要存入草稿吗？」，取消留在面板，确认
@@ -113,10 +120,13 @@
 - **孤儿回收残余窗口**：进程硬杀在 materialize 与 commit 之间时可能短暂存在未引用
   最终文件；由面板打开/确认/备份前按 10 分钟阈值回收，极端情况下首次备份可能包含
   刚写入 <10 分钟的未引用 `panel_*` 文件，不声称即时零差异。
-- **测试**：storage `photo_sync`（严格代名、复用、非法保留、同毫秒并发独占建目录）；
+- **测试**：storage `photo_sync`（严格代名、复用、非法保留、同毫秒并发独占建目录、
+  `CURRENT` 原子发布并发读者只见完整值、旧空 `CURRENT` 回收与新鲜空值拒绝）；
   bridge `panel_photo`（清单/最终 key 校验、确定性落盘复用/冲突、孤儿回收含软删
-  引用、重试清理）；`auto`（快速/草稿带备注照片、错误码无副作用、幂等/重复订单
-  合并与回滚、labels 中英、草稿无 `bookId`）；Flutter `photo_store_test`；
+  引用与 `.panel_*.tmp`、非普通文件/符号链接保留、锁忙跳过、重试清理）；
+  `auto`（快速/草稿带备注照片、错误码无副作用、幂等/重复订单合并与回滚、空照片
+  合并备注、labels 中英、草稿无 `bookId`）；`api` 备份收集跳过 `.panel_*.tmp`；
+  Flutter `photo_store_test`（含平台刷新启动/resume 切代 bump）；
   设备矩阵见 `docs/ui-migration-v5/05-test-acceptance.md`。
 
 ## 备选与否决理由

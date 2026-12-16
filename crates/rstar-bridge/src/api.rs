@@ -10701,6 +10701,12 @@ fn collect_photo_files(
         if !ty.is_file() {
             continue;
         }
+        let file_name = entry.file_name();
+        let file_name_text = file_name.to_string_lossy();
+        if crate::panel_photo::is_panel_temp_filename(&file_name_text) {
+            // 落盘中途崩溃的 `.panel_*.tmp` 不是照片，不打包进 .rstar 备份。
+            continue;
+        }
         let key = entry
             .path()
             .strip_prefix(base)
@@ -24396,6 +24402,33 @@ mod tests {
         assert!(log.contains("\"source\":\"purge\""));
         assert!(log.contains("\"detail_id\":803"));
         set_test_photo_sync_db(None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn current_photos_skips_panel_atomic_temp_files() {
+        let root = photo_sync_tmp("current-photos-tmp");
+        let photo_root = root.join("rstar-photos");
+        let book_dir = photo_root.join("gen-1/photos/book_1");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-1").unwrap();
+        std::fs::write(
+            book_dir.join("panel_abcdef0123456789abcdef0123456789_0.jpg"),
+            b"final",
+        )
+        .unwrap();
+        std::fs::write(
+            book_dir.join(".panel_abcdef0123456789abcdef0123456789_0.jpg.123-0.tmp"),
+            b"partial",
+        )
+        .unwrap();
+        let photos = current_photos(&photo_root).unwrap();
+        assert_eq!(photos.len(), 1);
+        assert_eq!(
+            photos[0].0,
+            "book_1/panel_abcdef0123456789abcdef0123456789_0.jpg"
+        );
+        assert_eq!(photos[0].1, b"final");
         std::fs::remove_dir_all(&root).ok();
     }
 

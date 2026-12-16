@@ -279,6 +279,11 @@ fn parse_panel_filename(filename: &str) -> Option<(&str, u32)> {
     Some((token, seq))
 }
 
+/// 是否为 [`write_final_atomic`] 落盘中途崩溃留下的隐藏临时文件（`.panel_*.tmp`）。
+pub(crate) fn is_panel_temp_filename(filename: &str) -> bool {
+    filename.starts_with(".panel_") && filename.ends_with(".tmp")
+}
+
 /// 解析 Kotlin 传来的 staging 清单 `photosJson`。
 ///
 /// 空串/null 语义（调用方已把 JNI null 归为空串）与精确 `{"s":[]}` 都视为无照片；
@@ -526,6 +531,7 @@ fn materialize_inner(
 /// 回收当前严格合法代下未被任何明细 `img_json` 引用且 mtime 足够旧的 `panel_*` 文件。
 ///
 /// 供打开面板、确认前与备份导出前调用；持有恢复读锁与面板锁，失败不影响主流程。
+/// 面板锁已忙时跳过（不阻塞 `nativePanelData`/备份导出），由下次调用再回收。
 pub(crate) fn reclaim_orphan_panel_photos(
     conn: &Connection,
     files_dir: &Path,
@@ -533,7 +539,11 @@ pub(crate) fn reclaim_orphan_panel_photos(
 ) -> Result<usize, StorageError> {
     let _gate = crate::recovery_gate::try_read()
         .map_err(|_| StorageError::Invalid("恢复进行中，请稍后".into()))?;
-    let _lock = lock_panel_photo();
+    let _lock = match PANEL_PHOTO_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
+    };
     reclaim_locked(conn, files_dir, now_ms)
 }
 
@@ -581,7 +591,9 @@ pub(crate) fn reclaim_locked(
         };
         for file_entry in files.flatten() {
             let file_name = file_entry.file_name().to_string_lossy().into_owned();
-            if parse_panel_filename(&file_name).is_none() {
+            let is_panel = parse_panel_filename(&file_name).is_some();
+            let is_tmp = is_panel_temp_filename(&file_name);
+            if !is_panel && !is_tmp {
                 continue;
             }
             let path = file_entry.path();
@@ -591,9 +603,11 @@ pub(crate) fn reclaim_locked(
             if meta.file_type().is_symlink() || !meta.is_file() {
                 continue;
             }
-            let key = format!("{book_name}/{file_name}");
-            if refs.contains(&key) {
-                continue;
+            if is_panel {
+                let key = format!("{book_name}/{file_name}");
+                if refs.contains(&key) {
+                    continue;
+                }
             }
             let Some(mtime_ms) = meta
                 .modified()
@@ -1006,7 +1020,10 @@ mod tests {
             .unwrap();
         conn.execute("UPDATE details SET deleted = 1 WHERE id = ?1", [soft_id])
             .unwrap();
-        let removed = reclaim_orphan_panel_photos(&conn, &files_dir, now).unwrap();
+        let removed = {
+            let _lock = lock_panel_photo();
+            reclaim_locked(&conn, &files_dir, now).unwrap()
+        };
         assert_eq!(removed, 1);
         assert!(!orphan.exists());
         assert!(referenced.exists());
@@ -1029,7 +1046,10 @@ mod tests {
             .join(format!("panel_{tok}_0.jpg"));
         std::fs::write(&path, b"x").unwrap();
         assert_eq!(
-            reclaim_orphan_panel_photos(&conn, &files_dir, 100_000_000).unwrap(),
+            {
+                let _lock = lock_panel_photo();
+                reclaim_locked(&conn, &files_dir, 100_000_000).unwrap()
+            },
             0
         );
         assert!(path.exists());
@@ -1116,6 +1136,107 @@ mod tests {
         .unwrap();
         assert_eq!(again, got);
         assert_eq!(std::fs::read(&target).unwrap(), b"jpeg-bytes");
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn reclaim_cleans_old_panel_temp_and_keeps_non_regular_entries() {
+        let conn = rstar_storage::open_memory().unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        let files_dir = temp_files_dir("reclaim-temp");
+        let photo_root = files_dir.join("rstar-photos");
+        let book_dir = photo_root.join("gen-1000/photos/book_1");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-1000").unwrap();
+        let now = 10_000_000i64;
+        let old =
+            std::time::UNIX_EPOCH + std::time::Duration::from_millis((now - 20 * 60 * 1000) as u64);
+        let set_old = |path: &Path| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        };
+        let tok = token();
+        let old_tmp = book_dir.join(format!(".panel_{tok}_0.jpg.123-0.tmp"));
+        let fresh_tmp = book_dir.join(format!(".panel_{tok}_1.jpg.123-1.tmp"));
+        let other_tmp = book_dir.join(".other.tmp");
+        let dir_as_panel = book_dir.join(format!("panel_{tok}_2.jpg"));
+        for path in [&old_tmp, &fresh_tmp, &other_tmp] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        std::fs::create_dir(&dir_as_panel).unwrap();
+        set_old(&old_tmp);
+        set_old(&other_tmp);
+        #[cfg(unix)]
+        let (symlink, symlink_target) = {
+            let target = book_dir.join(format!("panel_{tok}_3.jpg"));
+            std::fs::write(&target, b"real-target").unwrap();
+            let link = book_dir.join(format!(".panel_{tok}_4.jpg.123-4.tmp"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            (link, target)
+        };
+        let removed = {
+            let _lock = lock_panel_photo();
+            reclaim_locked(&conn, &files_dir, now).unwrap()
+        };
+        assert_eq!(removed, 1);
+        assert!(!old_tmp.exists(), "旧 .panel_*.tmp 应回收");
+        assert!(fresh_tmp.exists(), "未到阈值的 .panel_*.tmp 不删");
+        assert!(other_tmp.exists(), "非 .panel_*.tmp 文件不碰");
+        assert!(dir_as_panel.is_dir(), "非普通文件（目录）不删");
+        #[cfg(unix)]
+        {
+            assert!(
+                std::fs::symlink_metadata(&symlink).is_ok(),
+                "符号链接本身不删（不跟随目标）"
+            );
+            assert_eq!(std::fs::read(&symlink_target).unwrap(), b"real-target");
+        }
+        std::fs::remove_dir_all(&files_dir).ok();
+    }
+
+    #[test]
+    fn reclaim_skips_without_blocking_when_panel_lock_busy() {
+        let files_dir = temp_files_dir("reclaim-busy");
+        let photo_root = files_dir.join("rstar-photos");
+        let book_dir = photo_root.join("gen-1000/photos/book_1");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-1000").unwrap();
+        let now = 10_000_000i64;
+        let old =
+            std::time::UNIX_EPOCH + std::time::Duration::from_millis((now - 20 * 60 * 1000) as u64);
+        let old_tmp = book_dir.join(format!(".panel_{}_0.jpg.1-0.tmp", token()));
+        std::fs::write(&old_tmp, b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old_tmp)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let guard = lock_panel_photo();
+        let files_for_thread = files_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let conn = rstar_storage::open_memory().unwrap();
+            let result = reclaim_orphan_panel_photos(&conn, &files_for_thread, now);
+            tx.send(result.map_err(|e| e.to_string())).unwrap();
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("面板锁忙时 reclaim 应跳过而不是阻塞");
+        assert_eq!(got.unwrap(), 0);
+        handle.join().unwrap();
+        drop(guard);
+        assert!(old_tmp.exists(), "跳过时不删除文件");
+        let conn = rstar_storage::open_memory().unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        // 锁释放后下次回收仍可清理（空明细下该临时文件必为孤儿）。
+        let removed = {
+            let _lock = lock_panel_photo();
+            reclaim_locked(&conn, &files_dir, now).unwrap()
+        };
+        assert_eq!(removed, 1);
+        assert!(!old_tmp.exists());
         std::fs::remove_dir_all(&files_dir).ok();
     }
 }

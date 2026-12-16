@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
@@ -123,6 +124,42 @@ void main() {
     expect(
       photoAbsolutePathSync('book_1/a.jpg'),
       '/keep/gen-1/photos/book_1/a.jpg',
+    );
+  });
+
+  test('启动/resume 的平台刷新读到新代时 bump 并切换解析路径', () async {
+    final support = await _supportWithCurrent('gen-1');
+    addTearDown(() => support.delete(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'getApplicationSupportDirectory') {
+            return support.path;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    final current = File('${support.path}/$photoRootName/CURRENT');
+    final base = photoPathRevision.value;
+
+    // 启动路径：_startupTasks 调 refreshPhotoPathCacheFromPlatform()。
+    await refreshPhotoPathCacheFromPlatform();
+    expect(photoPathRevision.value, base + 1);
+    expect(
+      photoAbsolutePathSync('book_1/a.jpg'),
+      '${support.path}/$photoRootName/gen-1/photos/book_1/a.jpg',
+    );
+
+    // resume 路径：原生面板保存可能已切换照片代，同函数刷新应 bump 到新代。
+    await current.writeAsString('gen-2');
+    await refreshPhotoPathCacheFromPlatform();
+    expect(photoPathRevision.value, base + 2);
+    expect(
+      photoAbsolutePathSync('book_1/a.jpg'),
+      '${support.path}/$photoRootName/gen-2/photos/book_1/a.jpg',
     );
   });
 

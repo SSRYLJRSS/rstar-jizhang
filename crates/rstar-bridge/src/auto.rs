@@ -2015,26 +2015,31 @@ fn merge_panel_photo_and_remark_on(
             let new_json =
                 crate::panel_photo::validate_final_photos_json(expected_book_id, Some(raw))
                     .map_err(crate::panel_photo::photo_err_to_storage)?;
-            let mut keys = match detail.img_json.as_deref() {
-                Some(old) if !old.trim().is_empty() => crate::panel_photo::decode_photo_paths(old)
-                    .ok_or_else(|| StorageError::Invalid("已有图片数据非法".into()))?,
-                _ => Vec::new(),
-            };
-            let Some(new_json) = new_json else {
-                return Ok(());
-            };
-            let new_keys = crate::panel_photo::decode_photo_paths(&new_json)
-                .ok_or_else(|| StorageError::Invalid("照片数据非法".into()))?;
-            for key in new_keys {
-                if !keys.contains(&key) {
-                    keys.push(key);
+            match new_json {
+                Some(new_json) => {
+                    let mut keys = match detail.img_json.as_deref() {
+                        Some(old) if !old.trim().is_empty() => {
+                            crate::panel_photo::decode_photo_paths(old)
+                                .ok_or_else(|| StorageError::Invalid("已有图片数据非法".into()))?
+                        }
+                        _ => Vec::new(),
+                    };
+                    let new_keys = crate::panel_photo::decode_photo_paths(&new_json)
+                        .ok_or_else(|| StorageError::Invalid("照片数据非法".into()))?;
+                    for key in new_keys {
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                    let encoded = crate::panel_photo::encode_photo_paths(&keys);
+                    if encoded.len() > crate::panel_photo::MAX_PHOTOS_JSON_BYTES {
+                        return Err(StorageError::Invalid("照片数据过长".into()));
+                    }
+                    Some(encoded)
                 }
+                // 空 Some（""/{"s":[]}）等同 None：仍继续合并备注，不改 img_json。
+                None => detail.img_json.clone(),
             }
-            let encoded = crate::panel_photo::encode_photo_paths(&keys);
-            if encoded.len() > crate::panel_photo::MAX_PHOTOS_JSON_BYTES {
-                return Err(StorageError::Invalid("照片数据过长".into()));
-            }
-            Some(encoded)
         }
         None => detail.img_json.clone(),
     };
@@ -5950,6 +5955,35 @@ mod tests {
         assert!(list_drafts(&conn).unwrap().iter().any(|d| d.id == id));
         assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
         assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+    }
+
+    #[test]
+    fn merge_panel_empty_photos_equals_none_and_still_merges_remark() {
+        let conn = seeded();
+        let old_img = "{\"s\":[\"book_1/old.jpg\"]}".to_string();
+        let detail_id = DetailRepo::new(&conn)
+            .insert(&rstar_storage::repo::Detail {
+                book_id: 1,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 500,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                account_id: Some(seed::DEFAULT_ACCOUNT_ID),
+                img_json: Some(old_img.clone()),
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+        merge_panel_photo_and_remark_on(&conn, detail_id, 1, Some(""), "空图备注", 10).unwrap();
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(d.remark.as_deref(), Some("空图备注"));
+        assert_eq!(d.img_json.as_deref(), Some(old_img.as_str()));
+        merge_panel_photo_and_remark_on(&conn, detail_id, 1, Some("{\"s\":[]}"), "第二条", 20)
+            .unwrap();
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(d.remark.as_deref(), Some("空图备注；第二条"));
+        assert_eq!(d.img_json.as_deref(), Some(old_img.as_str()));
     }
 
     #[test]
