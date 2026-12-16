@@ -44,3 +44,13 @@
 - JSON + serde：引入新依赖，违反零依赖约束；否决。
 - 只从 `configs` 读 `extra_ali_activities`：能修一个点，但无法承载分类/后续活动名单；
   作为 C3 的退化方案保留。
+
+## 预留（多币种 Stage 1）
+
+- Stage 1 只预留 `automap::kind::CURRENCY = "currency"` 常量与 `rules.rs` 的
+  忽略段/旧样例回归测试；`auto_maps` schema 与 CRUD 不变，`[currency]` 等未知
+  section/key 继续按前向兼容忽略，未来可在规则文件追加 `[currency]` 段。
+- 本期不做：`DraftBill`/`ParseOutcome`/`AutoDraft` 编码、通知路径规则接入、
+  panel JSON/JNI、规则 UI/设置入口/占位页/假按钮/l10n 空键。
+- Stage 1 自动确认写入按账本主币直记 identity 快照（不是外币选择），写入门禁与
+  快照回归由 ADR-0077 覆盖。

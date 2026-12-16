@@ -105,4 +105,64 @@ extra = com.example.PayActivity, com.example.OtherActivity
     fn missing_equals_is_an_error() {
         assert!(parse_rules("[categories]\n餐饮\n").is_err());
     }
+
+    #[test]
+    fn currency_sections_are_ignored() {
+        let r = parse_rules(
+            "\
+[currency]
+code = CNY
+decimals = 2
+extra = com.example.ShouldNotBeAdded
+
+[categories]
+咖啡 = 星巴克
+",
+        )
+        .expect("parse");
+        assert_eq!(
+            r,
+            Ruleset {
+                extra_ali_activities: Vec::new(),
+                category_overrides: vec![("咖啡".to_string(), vec!["星巴克".to_string()])],
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_rules_sample_output_is_unchanged() {
+        // 旧规则样例逐字段回归：预留段不得改变既有规则输出。
+        let text = "\
+[meta]
+schema = 1
+version = 2026120701
+
+[alipay.activities]
+extra = com.example.PayActivity, com.example.OtherActivity
+
+[categories]
+咖啡 = 星巴克, 瑞幸
+餐饮 = 外卖, 堂食
+";
+        let r = parse_rules(text).expect("parse");
+        assert_eq!(
+            r,
+            Ruleset {
+                extra_ali_activities: vec![
+                    "com.example.PayActivity".to_string(),
+                    "com.example.OtherActivity".to_string(),
+                ],
+                category_overrides: vec![
+                    (
+                        "咖啡".to_string(),
+                        vec!["星巴克".to_string(), "瑞幸".to_string()],
+                    ),
+                    (
+                        "餐饮".to_string(),
+                        vec!["外卖".to_string(), "堂食".to_string()],
+                    ),
+                ],
+            }
+        );
+    }
 }

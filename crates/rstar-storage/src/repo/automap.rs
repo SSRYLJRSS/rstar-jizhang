@@ -21,6 +21,8 @@ pub mod kind {
     pub const BOOK: &str = "book";
     /// 文本 → 备注
     pub const REMARK: &str = "remark";
+    /// 文本 → 币种 id（预留给自动记账规则扩展）
+    pub const CURRENCY: &str = "currency";
 }
 
 /// 自动记账映射。
