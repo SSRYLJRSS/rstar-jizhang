@@ -218,6 +218,149 @@ public final class OcrForegroundResolverTest {
                 "no trusted package");
     }
 
+    private static void systemUiVariantsAndInputMethodKeepTrustedEvidence() {
+        check(OcrForegroundResolver.isSystemDecorationPackage("com.android.systemui"),
+                "aosp systemui is system decoration");
+        check(OcrForegroundResolver.isSystemDecorationPackage("miui.systemui.plugin"),
+                "oem systemui plugin is system decoration");
+        check(OcrForegroundResolver.isSystemDecorationPackage("com.samsung.android.systemui"),
+                "other oem systemui is system decoration");
+        check(OcrForegroundResolver.isSystemDecorationPackage("MIUI.SystemUI.Plugin"),
+                "systemui match is case-insensitive");
+        check(OcrForegroundResolver.isSystemDecorationPackage("com.sohu.inputmethod.sogou"),
+                "input method is system decoration");
+        check(!OcrForegroundResolver.isSystemDecorationPackage(ALIPAY),
+                "supported app is not decoration");
+        check(!OcrForegroundResolver.isSystemDecorationPackage("com.example.other"),
+                "unknown app is not decoration");
+
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent(ALIPAY, true, 1000L);
+        resolver.recordWindowEvent("miui.systemui.plugin", true, 1100L);
+        resolver.recordWindowEvent("com.android.systemui", true, 1200L);
+        resolver.recordWindowEvent("com.samsung.android.systemui", true, 1300L);
+        resolver.recordWindowEvent("MIUI.SystemUI.Plugin", true, 1400L);
+        resolver.recordWindowEvent("com.sohu.inputmethod.sogou", true, 1500L);
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1600L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED,
+                "oem systemui state changes must not clear trusted app evidence");
+        check(ALIPAY.equals(d.pkg), "alipay remains trusted");
+        check(d.source == OcrForegroundResolver.SOURCE_EVENT, "event source");
+
+        // 只有系统 UI/输入法事件时也不能把它们当可信应用。
+        resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent("miui.systemui.plugin", true, 1000L);
+        resolver.recordWindowEvent("com.android.systemui", true, 1100L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1500L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "systemui events never create trusted evidence");
+    }
+
+    private static void selfPackageDoesNotUpdateOrClearTrustedEvidence() {
+        String self = "com.cxincx.rstar_flutter";
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent(ALIPAY, true, 1000L);
+        resolver.recordWindowEvent(self, self, true, 1100L);
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1500L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED && ALIPAY.equals(d.pkg),
+                "self state change must not clear trusted app evidence");
+
+        resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent(self, self, true, 1000L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1500L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "self state change never creates trusted evidence");
+    }
+
+    private static void bootstrapAndSupportEventDiagnostics() {
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.onServiceConnected();
+        resolver.recordBootstrap("com.example.other", 5000L);
+        check(resolver.bootPackage().isEmpty(), "unsupported bootstrap ignored");
+        resolver.recordBootstrap("miui.systemui.plugin", 5000L);
+        check(resolver.bootPackage().isEmpty(), "systemui bootstrap ignored");
+
+        resolver.recordBootstrap(ALIPAY, 5000L);
+        check(ALIPAY.equals(resolver.bootPackage()), "supported bootstrap recorded");
+        check(resolver.bootAgeMs(5100L) == 100L, "bootstrap age");
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                5100L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED
+                        && d.source == OcrForegroundResolver.SOURCE_BOOTSTRAP,
+                "bootstrap can confirm when live signals/events are unavailable");
+
+        resolver.onServiceConnected();
+        check(resolver.bootPackage().isEmpty(), "service connect clears previous bootstrap");
+        check(resolver.recentTrustedPackage(6000L).isEmpty(),
+                "service connect clears previous trusted evidence");
+
+        resolver.recordWindowEvent(ALIPAY, true, 1000L);
+        resolver.recordWindowEvent("miui.systemui.plugin", true, 1500L);
+        d = resolver.resolve(OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1600L, "", "", false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED && ALIPAY.equals(d.pkg),
+                "trusted event survives oem systemui event");
+        resolver.recordWindowEvent("com.example.other", true, 2000L);
+        d = resolver.resolve(OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                2100L, "", "", false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "unknown app state change still clears trust");
+        check(ALIPAY.equals(resolver.firstSupportedPackage()),
+                "first supported package kept for diagnostics");
+        check(resolver.firstSupportedAgeMs(2100L) == 1100L,
+                "first supported event age");
+        check(ALIPAY.equals(resolver.lastSupportedPackage()),
+                "last supported package kept after invalidation");
+        check(resolver.lastSupportedAgeMs(2100L) == 1100L,
+                "last supported event age");
+        check("com.example.other".equals(resolver.lastEventPackage()),
+                "last observed event package");
+        check(resolver.recentTrustedAgeMs(2100L) == -1L,
+                "invalidated trust has no age");
+    }
+
+    private static void systemDecorRootIsPendingNotUnsupported() {
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent(ALIPAY, true, 1000L);
+        String[] decor = {
+            "com.android.systemui", "miui.systemui.plugin", "com.sohu.inputmethod.sogou",
+        };
+        for (String pkg : decor) {
+            OcrForegroundResolver.Decision d = resolver.resolve(
+                    OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                    1200L,
+                    "",
+                    pkg,
+                    false);
+            check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                    "system decoration root stays pending: " + pkg);
+        }
+    }
+
     public static void main(String[] args) {
         whitelistOnlySupportedPackages();
         windowSignalHasTopPriority();
@@ -226,6 +369,10 @@ public final class OcrForegroundResolverTest {
         eventFallbackRequiresFreshTrustedEvent();
         untrustedEventsAndSystemEvents();
         untrustedWindowEventCannotCreateEvidence();
+        systemUiVariantsAndInputMethodKeepTrustedEvidence();
+        selfPackageDoesNotUpdateOrClearTrustedEvidence();
+        bootstrapAndSupportEventDiagnostics();
+        systemDecorRootIsPendingNotUnsupported();
         System.out.println("OcrForegroundResolverTest PASS");
     }
 }

@@ -39,8 +39,7 @@ public class RstarAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        sInstance = this;
-        mDestroyed = false;
+        sInstance = this; mDestroyed = false;
         if (mPipeline == null) {
             mPipeline = new AutoEventPipeline();
         }
@@ -58,6 +57,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         }
         ServiceDiagnostics.log(this);
         ServiceKeepAlive.start(this);
+        AutoOcr.onForegroundServiceConnected(this);
     }
     @Override
     public void onAccessibilityEvent(AccessibilityEvent ev) {
@@ -66,7 +66,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         }
         CharSequence pkgCs = ev.getPackageName();
         String pkg = pkgCs == null ? "" : pkgCs.toString();
-        AutoOcr.noteForegroundAccessibilityEvent(pkg, ev); // 前台确认兜底证据，仅记录状态事件包名/时间
+        AutoOcr.noteForegroundAccessibilityEvent(pkg, getPackageName(), ev); // 前台确认兜底证据，仅记录状态事件包名/时间
         // ① 自身 UI/输入法/系统 UI 忽略：遍历 Flutter 语义树会占住主线程（曾 ANR）。
         if (pkg.isEmpty()
                 || pkg.equals(getPackageName())

@@ -1,12 +1,15 @@
 package com.cxincx.rstar;
 
+import java.util.Locale;
+
 /**
  * 截图 OCR 前台确认的多源纯逻辑（无 Android 依赖，可 JVM 单测）。
  *
  * <p>信号优先级：活动应用窗口根包名 > 系统浮层不活跃时的活动根包名 > 受支持应用的
- * 最近窗口状态事件。窗口/根信号为当前活跃窗口，低延迟但部分 ROM/应用拿不到根包名；
- * 事件兜底用于两者都取不到包名时，仅信任白名单包、排除系统 UI/输入法干扰，且
- * 非白名单应用的状态切换会使旧证据失效、证据过期后不再确认，避免抓到错误页面。
+ * 最近窗口状态事件（含服务连接时由可用根/窗口得到的 bootstrap 观察）。窗口/根信号为
+ * 当前活跃窗口，低延迟但部分 ROM/应用拿不到根包名；事件兜底用于两者都取不到包名时，
+ * 仅信任白名单包、排除系统 UI/输入法/自身干扰，且其它应用的状态切换会使旧证据失效、
+ * 证据过期后不再确认，避免抓到错误页面。
  */
 final class OcrForegroundResolver {
 
@@ -23,6 +26,7 @@ final class OcrForegroundResolver {
     static final int SOURCE_WINDOW = 1;
     static final int SOURCE_ROOT = 2;
     static final int SOURCE_EVENT = 3;
+    static final int SOURCE_BOOTSTRAP = 4;
 
     private static final String[] SUPPORTED_PACKAGES = {
         "com.tencent.mm", "com.eg.android.AlipayGphone",
@@ -30,8 +34,15 @@ final class OcrForegroundResolver {
 
     private String recentTrustedPkg = "";
     private long recentTrustedAtMs = 0L;
+    private int recentTrustedSource = SOURCE_NONE;
     private String lastEventPkg = "";
     private long lastEventAtMs = 0L;
+    private String firstSupportedPkg = "";
+    private long firstSupportedAtMs = 0L;
+    private String lastSupportedPkg = "";
+    private long lastSupportedAtMs = 0L;
+    private String bootPkg = "";
+    private long bootAtMs = 0L;
 
     static boolean isSupportedPackage(String pkg) {
         if (pkg == null || pkg.isEmpty()) {
@@ -57,14 +68,51 @@ final class OcrForegroundResolver {
                 return "root";
             case SOURCE_EVENT:
                 return "event";
+            case SOURCE_BOOTSTRAP:
+                return "bootstrap";
             default:
                 return "none";
         }
     }
 
-    private static boolean isIgnoredSystemEventPackage(String pkg) {
-        // AOSP SystemUI 与输入法不是前台业务应用；打开通知栏/输入法不改变底下的应用证据。
-        return "com.android.systemui".equals(pkg) || pkg.contains("inputmethod");
+    /**
+     * 系统装饰包：各 OEM/AOSP SystemUI 变体与输入法。它们的事件不改变底下应用证据。
+     * 用通用包名子串判断，不写死任何 ROM 专属包名。
+     */
+    static boolean isSystemDecorationPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        return lower.contains("systemui") || lower.contains("inputmethod");
+    }
+
+    /** 服务连接时重置本次连接的事件/观察证据，避免沿用断连期间的旧应用状态。 */
+    synchronized void onServiceConnected() {
+        recentTrustedPkg = "";
+        recentTrustedAtMs = 0L;
+        recentTrustedSource = SOURCE_NONE;
+        lastEventPkg = "";
+        lastEventAtMs = 0L;
+        firstSupportedPkg = "";
+        firstSupportedAtMs = 0L;
+        lastSupportedPkg = "";
+        lastSupportedAtMs = 0L;
+        bootPkg = "";
+        bootAtMs = 0L;
+    }
+
+    /** 服务连接时由可用信号得到的白名单前台观察；仅接受受支持包，绝不猜包名。 */
+    synchronized void recordBootstrap(String pkg, long nowElapsedMs) {
+        String p = normalizePackage(pkg);
+        if (!isSupportedPackage(p)) {
+            return;
+        }
+        bootPkg = p;
+        bootAtMs = nowElapsedMs;
+        recentTrustedPkg = p;
+        recentTrustedAtMs = nowElapsedMs;
+        recentTrustedSource = SOURCE_BOOTSTRAP;
     }
 
     /**
@@ -76,21 +124,36 @@ final class OcrForegroundResolver {
      */
     synchronized void recordWindowEvent(
             String pkg, boolean stateChanged, long nowElapsedMs) {
+        recordWindowEvent(pkg, "", stateChanged, nowElapsedMs);
+    }
+
+    synchronized void recordWindowEvent(
+            String pkg, String selfPkg, boolean stateChanged, long nowElapsedMs) {
         String p = normalizePackage(pkg);
         lastEventPkg = p;
         lastEventAtMs = nowElapsedMs;
-        if (p.isEmpty() || isIgnoredSystemEventPackage(p)) {
+        if (p.isEmpty()
+                || p.equals(normalizePackage(selfPkg))
+                || isSystemDecorationPackage(p)) {
             return;
         }
         if (isSupportedPackage(p)) {
+            if (firstSupportedAtMs <= 0L) {
+                firstSupportedPkg = p;
+                firstSupportedAtMs = nowElapsedMs;
+            }
+            lastSupportedPkg = p;
+            lastSupportedAtMs = nowElapsedMs;
             recentTrustedPkg = p;
             recentTrustedAtMs = nowElapsedMs;
+            recentTrustedSource = SOURCE_EVENT;
             return;
         }
         if (stateChanged) {
-            // 其它应用（含 launcher/未知应用/自身）成为窗口状态焦点，旧的白名单证据不再可信。
+            // 其它普通应用（含 launcher/未知应用）成为窗口状态焦点，旧的白名单证据不再可信。
             recentTrustedPkg = "";
             recentTrustedAtMs = 0L;
+            recentTrustedSource = SOURCE_NONE;
         }
     }
 
@@ -127,16 +190,18 @@ final class OcrForegroundResolver {
             if (isSupportedPackage(rootPkg)) {
                 return Decision.confirmed(rootPkg, SOURCE_ROOT);
             }
-            if ("com.android.systemui".equals(rootPkg)) {
-                // 活动根仍是系统 UI：浮层可能以未标记为活动窗口的形式存在，继续等待。
+            if (isSystemDecorationPackage(rootPkg)) {
+                // 活动根仍是系统 UI/输入法：浮层可能以未标记为活动窗口的形式存在，继续等待。
                 return Decision.pending();
             }
             return Decision.unsupported(rootPkg, SOURCE_ROOT);
         }
-        if (weakReady && isSupportedPackage(recentTrustedPkg) && recentTrustedAtMs > 0L) {
+        if (weakReady
+                && isSupportedPackage(recentTrustedPkg)
+                && recentTrustedAtMs > 0L) {
             long age = nowElapsedMs - recentTrustedAtMs;
             if (age >= 0L && age <= RECENT_EVENT_TTL_MS) {
-                return Decision.confirmed(recentTrustedPkg, SOURCE_EVENT);
+                return Decision.confirmed(recentTrustedPkg, recentTrustedSource);
             }
         }
         return Decision.pending();
@@ -169,6 +234,39 @@ final class OcrForegroundResolver {
             return -1L;
         }
         return nowElapsedMs - lastEventAtMs;
+    }
+
+    synchronized String firstSupportedPackage() {
+        return firstSupportedPkg;
+    }
+
+    synchronized long firstSupportedAgeMs(long nowElapsedMs) {
+        if (firstSupportedAtMs <= 0L) {
+            return -1L;
+        }
+        return nowElapsedMs - firstSupportedAtMs;
+    }
+
+    synchronized String lastSupportedPackage() {
+        return lastSupportedPkg;
+    }
+
+    synchronized long lastSupportedAgeMs(long nowElapsedMs) {
+        if (lastSupportedAtMs <= 0L) {
+            return -1L;
+        }
+        return nowElapsedMs - lastSupportedAtMs;
+    }
+
+    synchronized String bootPackage() {
+        return bootPkg;
+    }
+
+    synchronized long bootAgeMs(long nowElapsedMs) {
+        if (bootAtMs <= 0L) {
+            return -1L;
+        }
+        return nowElapsedMs - bootAtMs;
     }
 
     static final class Decision {

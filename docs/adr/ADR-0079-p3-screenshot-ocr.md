@@ -95,18 +95,24 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`，等待至多 3s；多次收起后仍无活动
    `TYPE_APPLICATION` 窗口，且观察到活动 `TYPE_SYSTEM` 浮层或窗口列表可读但连续多个
    采样无任何活动窗口时，仅在没有任何活动应用窗口时补发一次 `GLOBAL_ACTION_BACK`
-   兜底（避免面板已收起时误退前台页面）；检测到非白名单应用窗口立即返回不支持。
-   前台确认由纯逻辑 `OcrForegroundResolver` 按多源优先级判定：活动
-   `TYPE_APPLICATION` 窗口根包名 → 无活动 `TYPE_SYSTEM` 浮层并等待收起稳定后的
-   `getRootInActiveWindow()` 包名 → 最近受支持应用
-   `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名（TTL 30s）；仅白名单包
-   可信，SystemUI/输入法事件仅更新诊断不改变可信证据，其它应用的
-   `TYPE_WINDOW_STATE_CHANGED` 使旧证据失效，过期或取不到包名仍报
-   `ForegroundUnknown`，绝不抓错应用。弱信号要求面板收起过渡完成，且每次确认前复核
-   keyguard；确认成功记录 `ocr stage=foreground reason=Ok` 与来源。窗口扫描结束统一
-   recycle `AccessibilityWindowInfo`/根节点；`ocr_foreground_unknown` 文案不再要求
-   用户手动收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally 关闭、
-   Bitmap 用完 recycle；不缓存、不落盘。
+   兜底（避免面板已收起时误退前台页面）；若活动根 `getRootInActiveWindow()` 已给出
+   非系统装饰包名、已有活动应用窗口，或收起全局动作已返回 true（系统确认），抑制该
+   兜底返回键避免把前台页面后退，同时保留收起请求；检测到非白名单应用窗口立即返回
+   不支持。前台确认由纯逻辑
+   `OcrForegroundResolver` 按多源优先级判定：活动 `TYPE_APPLICATION` 窗口根包名 →
+   无活动 `TYPE_SYSTEM` 浮层并等待收起稳定后的 `getRootInActiveWindow()` 包名 →
+   最近受支持应用 `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名
+   （TTL 30s）。仅白名单包可信；系统装饰（包名大小写不敏感包含 `systemui` 或
+   `inputmethod`，覆盖 AOSP 与各 OEM SystemUI/输入法）及自身（服务包名）事件/根
+   不更新也不清除可信应用证据，其它普通应用的 `TYPE_WINDOW_STATE_CHANGED` 使旧证据
+   失效，过期或取不到包名仍报 `ForegroundUnknown`，绝不抓错应用或猜包名盲截。服务
+   连接时重置本次连接证据并尝试用当时可用的窗口/活动根做白名单 bootstrap（仍受
+   同一 TTL/失效规则约束；取不到时 `boot_pkg=none`，不凭空信任）。弱信号要求面板
+   收起过渡完成，且每次确认前复核 keyguard；确认成功记录
+   `ocr stage=foreground reason=Ok` 与来源。窗口扫描结束统一 recycle
+   `AccessibilityWindowInfo`/根节点；`ocr_foreground_unknown` 文案不再要求用户手动
+   收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally 关闭、Bitmap 用完
+   recycle；不缓存、不落盘。
 
 ### 3. JNI 契约与结果码
 
@@ -169,12 +175,16 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    与最近事件证据在纯逻辑 `OcrForegroundResolver`（均无 Android 依赖，可 JVM 单测）；
    `RstarAccessibilityService.onAccessibilityEvent` 在原有过滤前仅把状态事件交给
    `AutoOcr.noteForegroundAccessibilityEvent` 记录包名/时间，不读取页面文本；
+   `RstarAccessibilityService.onServiceConnected` 调用
+   `AutoOcr.onForegroundServiceConnected` 重置并尝试白名单 bootstrap；
    `AccessibilityWindowInfo` 与根节点统一回收；前台失败诊断追加
-   `fg_src/keyguard/app_win/any_active/root_ok/root_pkg/ev_pkg/ev_age_ms/last_ev_pkg/
-   last_ev_age_ms` 及 `win_detail`（每窗口 `t/a/f/r/p/tl`：类型、活动、焦点、根是否存在/
-   包名/标题长度；标题正文可能含页面文字只记长度），均为整数/枚举/包名，不含正文；
-   OCR 诊断补 `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0
-   结果 `reason` 使用 `OcrResultCode` 枚举名。
+   `fg_src/keyguard/app_win/any_active/no_active_streak/sys_seen/root_ok/root_fg/root_pkg/
+   ev_pkg/ev_age_ms/last_ev_pkg/last_ev_age_ms/sup_first_pkg/sup_first_age_ms/
+   sup_last_pkg/sup_last_age_ms/boot_pkg/boot_age_ms` 及 `win_detail`（每窗口
+   `t/a/f/r/p/tl`：类型、活动、焦点、根是否存在/包名/标题长度；标题正文可能含页面文字
+   只记长度），均为整数/枚举/包名，不含正文；OCR 诊断补
+   `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0 结果
+   `reason` 使用 `OcrResultCode` 枚举名。
 
 ### 4. 解析管线、规则与币种（Phase 1 核心）
 
@@ -297,11 +307,12 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    conf_min_permille/rule/result/reason/ms/bbox_clamped/init_ms/capture_ms/ocr_ms/
    total_ms/points_bounds/bmp_w/bmp_h/rotation/dark_permille/bbox_minx/bbox_miny/
    bbox_maxx/bbox_maxy/waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/
-   win_count/fg_src/keyguard/app_win/any_active/root_ok/root_pkg/ev_pkg/ev_age_ms/
-   last_ev_pkg/last_ev_age_ms/win_detail`（后几项为 U3/黑图与前台收起/多源确认诊断，
-   均为整数/枚举/包名/窗口结构摘要，不含文本正文/金额/商户/单号；`win_detail` 的
-   标题只输出长度不输出正文）；`result` 非 0 时 `reason` 写 `OcrResultCode` 枚举名而非
-   `Ok`。诊断
+   win_count/sys_seen/no_active_streak/fg_src/keyguard/app_win/any_active/root_ok/root_fg/
+   root_pkg/ev_pkg/ev_age_ms/last_ev_pkg/last_ev_age_ms/sup_first_pkg/sup_first_age_ms/
+   sup_last_pkg/sup_last_age_ms/boot_pkg/boot_age_ms/win_detail`（后几项为 U3/黑图与前台
+   收起/多源确认诊断，均为整数/枚举/包名/窗口结构摘要，不含文本正文/金额/商户/单号；
+   `win_detail` 的标题只输出长度不输出正文）；`result` 非 0 时 `reason` 写
+   `OcrResultCode` 枚举名而非 `Ok`。诊断
    不复述侧键值；`OcrDiag` Display/Debug 只输出枚举名。`DraftBill.note`/
    `details.remark` 属账本数据而非诊断，会发生成 `.rstar` 备份，与「不落截图」区分。
 8. **RB2 草稿币种/账本侧键与确认校验**：不改 `AutoDraft` 10 段/panel JSON/FRB/schema。

@@ -80,6 +80,17 @@ public final class OcrShadeGateTest {
                 "only dismiss remains after app loses focus again");
     }
 
+    private static void foregroundSignalSuppressesNoActiveWindowBack() {
+        OcrShadeGate gate = new OcrShadeGate();
+        int actions = gate.onSample(OcrShadeGate.BACK_AFTER_MS, true, true);
+        check(actions == OcrShadeGate.ACTION_DISMISS_SHADE,
+                "no-active-window overlay evidence must not send back with foreground signal");
+        check(!gate.isBackSent(), "back stays unsent");
+        int later = gate.onSample(1200L, true, true);
+        check(later == OcrShadeGate.ACTION_DISMISS_SHADE,
+                "scheduled dismiss retry continues without back");
+    }
+
     private static void largeGapEmitsSingleDismiss() {
         OcrShadeGate gate = new OcrShadeGate();
         int actions = gate.onSample(1700L, false, true);
@@ -103,6 +114,7 @@ public final class OcrShadeGateTest {
         backOnlyOnceAndOnlyWithEvidence();
         activeAppSuppressesBackOnly();
         activeAppAfterBackDoesNotResend();
+        foregroundSignalSuppressesNoActiveWindowBack();
         largeGapEmitsSingleDismiss();
         timeoutBoundary();
         System.out.println("OcrShadeGateTest PASS");

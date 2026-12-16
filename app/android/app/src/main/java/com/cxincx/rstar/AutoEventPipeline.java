@@ -461,8 +461,8 @@ final class AutoEventPipeline {
      * 脱敏诊断统一落点（nativeOnEvent、nativeOnOcr 以及 AutoOcr/AutoOcrTileService 的 OCR 行）。
      *
      * <p>nativeOnEvent 行只含账本 id、分类/账户名与命中 id，不含昵称或页面原文；
-     * OCR 行只含数值/枚举白名单字段；写入与 `logDiag` 相同的 logcat 标签和
-     * rstar_diag.log，不改变已有行格式。
+     * OCR 行只含数值/枚举/包名/窗口结构白名单字段，不含页面正文与标题原文；写入与
+     * `logDiag` 相同的 logcat 标签和 rstar_diag.log，不改变已有行格式。
      */
     static void diagResolution(android.content.Context ctx, String msg) {
         if (msg == null) {

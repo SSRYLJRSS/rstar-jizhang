@@ -120,7 +120,8 @@ final class AutoOcr {
     }
 
     /** 无障碍服务主回调记录窗口状态事件，供前台确认兜底（仅保存包名/时间）。 */
-    static void noteForegroundAccessibilityEvent(String pkg, AccessibilityEvent ev) {
+    static void noteForegroundAccessibilityEvent(
+            String pkg, String selfPkg, AccessibilityEvent ev) {
         if (ev == null) {
             return;
         }
@@ -131,8 +132,27 @@ final class AutoOcr {
         }
         FOREGROUND_RESOLVER.recordWindowEvent(
                 pkg,
+                selfPkg,
                 eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 SystemClock.elapsedRealtime());
+    }
+
+    /** 服务连接时重置证据并用可用的窗口/活动根初始化白名单前台 bootstrap。 */
+    static void onForegroundServiceConnected(RstarAccessibilityService svc) {
+        long now = SystemClock.elapsedRealtime();
+        FOREGROUND_RESOLVER.onServiceConnected();
+        if (svc == null) {
+            return;
+        }
+        WindowScan scan = scanWindows(svc);
+        RootProbe root = probeRootInActiveWindow(svc);
+        String pkg = scan.activeAppPkg;
+        if (!OcrForegroundResolver.isSupportedPackage(pkg)) {
+            pkg = root.pkg;
+        }
+        if (OcrForegroundResolver.isSupportedPackage(pkg)) {
+            FOREGROUND_RESOLVER.recordBootstrap(pkg, now);
+        }
     }
 
     /**
@@ -293,6 +313,7 @@ final class AutoOcr {
         lastScan.windowCount = -1;
         RootProbe lastRoot = new RootProbe();
         int noActiveWindowStreak = 0;
+        boolean systemOverlaySeen = false;
         while (true) {
             long now = SystemClock.elapsedRealtime();
             long elapsed = now - start;
@@ -302,19 +323,29 @@ final class AutoOcr {
                         R.string.ocr_foreground_unknown,
                         "Aborted",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, lastScan, lastRoot, keyguardLocked));
+                                backTry, backOk, lastScan, lastRoot, keyguardLocked,
+                                systemOverlaySeen, noActiveWindowStreak));
             }
             if (keyguardLocked) {
                 return ForegroundResult.failure(
                         R.string.ocr_keyguard_locked,
                         "KeyguardLocked",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, lastScan, lastRoot, true));
+                                backTry, backOk, lastScan, lastRoot, true,
+                                systemOverlaySeen, noActiveWindowStreak));
             }
             WindowScan scan = scanWindows(svc);
             RootProbe root = probeRootInActiveWindow(svc);
             lastScan = scan;
             lastRoot = root;
+            if (scan.systemOverlayActive) {
+                systemOverlaySeen = true;
+            }
+            if (scan.windowCount > 0 && !scan.anyActiveWindow && !scan.hadActiveAppWindow) {
+                noActiveWindowStreak++;
+            } else {
+                noActiveWindowStreak = 0;
+            }
             OcrForegroundResolver.Decision decision = FOREGROUND_RESOLVER.resolve(
                     elapsed, now, scan.activeAppPkg, root.pkg, scan.systemOverlayActive);
             if (decision.result == OcrForegroundResolver.RESULT_CONFIRMED) {
@@ -335,23 +366,31 @@ final class AutoOcr {
                                 backOk,
                                 scan,
                                 root,
-                                keyguardLocked));
+                                keyguardLocked,
+                                systemOverlaySeen,
+                                noActiveWindowStreak));
             }
             if (OcrShadeGate.timedOut(elapsed)) {
                 return ForegroundResult.failure(
                         R.string.ocr_foreground_unknown,
                         "ForegroundUnknown",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, scan, root, keyguardLocked));
-            }
-            if (scan.windowCount > 0 && !scan.anyActiveWindow && !scan.hadActiveAppWindow) {
-                noActiveWindowStreak++;
-            } else {
-                noActiveWindowStreak = 0;
+                                backTry, backOk, scan, root, keyguardLocked,
+                                systemOverlaySeen, noActiveWindowStreak));
             }
             boolean overlayEvidence = scan.systemOverlayActive
                     || noActiveWindowStreak >= NO_ACTIVE_WINDOW_STREAK_SAMPLES;
-            int actions = gate.onSample(elapsed, scan.hadActiveAppWindow, overlayEvidence);
+            boolean rootAppForeground = root.present
+                    && !root.pkg.isEmpty()
+                    && !OcrForegroundResolver.isSystemDecorationPackage(root.pkg);
+            // 无活动窗口兜底可能误判“已收起但系统窗口均 inactive”：活动根给出非系统包名、
+            // 已有活动应用窗口，或收起全局动作已被系统确认返回 true 时抑制返回键，
+            // 避免把前台页面后退；面板收起请求本身继续保留。
+            boolean appForegroundSignal = scan.hadActiveAppWindow
+                    || rootAppForeground
+                    || dismissOk.get() > 0;
+            int actions = gate.onSample(
+                    elapsed, appForegroundSignal, overlayEvidence);
             if ((actions & OcrShadeGate.ACTION_DISMISS_SHADE) != 0) {
                 postGlobalAction(
                         svc,
@@ -490,11 +529,16 @@ final class AutoOcr {
             AtomicInteger backOk,
             WindowScan scan,
             RootProbe root,
-            boolean keyguardLocked) {
+            boolean keyguardLocked,
+            boolean systemOverlaySeen,
+            int noActiveWindowStreak) {
         String evPkg = FOREGROUND_RESOLVER.recentTrustedPackage(nowElapsedMs);
         long evAge = FOREGROUND_RESOLVER.recentTrustedAgeMs(nowElapsedMs);
         String lastEvPkg = FOREGROUND_RESOLVER.lastEventPackage();
         long lastEvAge = FOREGROUND_RESOLVER.lastEventAgeMs(nowElapsedMs);
+        boolean rootFg = root.present
+                && !root.pkg.isEmpty()
+                && !OcrForegroundResolver.isSystemDecorationPackage(root.pkg);
         return " waited_ms=" + waitedMs
                 + " fg_src=" + fgSrc
                 + " keyguard=" + (keyguardLocked ? 1 : 0)
@@ -503,15 +547,24 @@ final class AutoOcr {
                 + " back_try=" + backTry.get()
                 + " back_ok=" + backOk.get()
                 + " sys_active=" + (scan.systemOverlayActive ? 1 : 0)
+                + " sys_seen=" + (systemOverlaySeen ? 1 : 0)
                 + " win_count=" + scan.windowCount
                 + " app_win=" + (scan.hadActiveAppWindow ? 1 : 0)
                 + " any_active=" + (scan.anyActiveWindow ? 1 : 0)
+                + " no_active_streak=" + noActiveWindowStreak
                 + " root_ok=" + (root.present ? 1 : 0)
+                + " root_fg=" + (rootFg ? 1 : 0)
                 + " root_pkg=" + diagPkg(root.pkg)
                 + " ev_pkg=" + diagPkg(evPkg)
                 + " ev_age_ms=" + evAge
                 + " last_ev_pkg=" + diagPkg(lastEvPkg)
                 + " last_ev_age_ms=" + lastEvAge
+                + " sup_first_pkg=" + diagPkg(FOREGROUND_RESOLVER.firstSupportedPackage())
+                + " sup_first_age_ms=" + FOREGROUND_RESOLVER.firstSupportedAgeMs(nowElapsedMs)
+                + " sup_last_pkg=" + diagPkg(FOREGROUND_RESOLVER.lastSupportedPackage())
+                + " sup_last_age_ms=" + FOREGROUND_RESOLVER.lastSupportedAgeMs(nowElapsedMs)
+                + " boot_pkg=" + diagPkg(FOREGROUND_RESOLVER.bootPackage())
+                + " boot_age_ms=" + FOREGROUND_RESOLVER.bootAgeMs(nowElapsedMs)
                 + " win_detail=" + describeWindows(svc);
     }
 
