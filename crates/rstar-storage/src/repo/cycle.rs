@@ -684,7 +684,7 @@ pub fn run_cycles_with_schedule(
     let mut touched_accounts: Vec<i64> = Vec::new();
 
     // 先校验全部计划，再写：避免前几个周期已插入、后面才发现伪造序列。
-    let mut prepared: Vec<Option<(Cycle, CycleTemplate, i64, i64)>> = Vec::new();
+    let mut prepared: Vec<Option<(Cycle, CycleTemplate, i64)>> = Vec::new();
     for schedule in schedules {
         if !seen.insert(schedule.cycle_id) {
             return Err(StorageError::Invalid(format!(
@@ -720,28 +720,33 @@ pub fn run_cycles_with_schedule(
             continue;
         };
         let book = b_repo.get(c.book_id)?;
-        // RP-04 止血：非人民币账本不自动补写（与旧引擎同口径）。
-        if book.currency_id != crate::seed::RMB_ID {
+        let audit: i64 = tx.query_row(
+            "SELECT currency_audit FROM books WHERE id = ?1",
+            [c.book_id],
+            |r| r.get(0),
+        )?;
+        // 旧非 RMB 待审计账本只读：周期不自动补写；新非 RMB 与已审计账本可写。
+        if book.currency_id != crate::seed::RMB_ID && audit == 1 {
             report.skipped_import += 1;
             prepared.push(None);
             continue;
         }
         validate_schedule(&c, schedule, now_ms)?;
-        prepared.push(Some((c, tmpl, account_id, book.currency_id)));
+        prepared.push(Some((c, tmpl, account_id)));
     }
 
     for (schedule, item) in schedules.iter().zip(prepared) {
-        let Some((c, tmpl, account_id, currency_id)) = item else {
+        let Some((c, tmpl, account_id)) = item else {
             continue;
         };
         for &occurrence in &schedule.occurrences {
-            d_repo.insert(&Detail {
+            let id = d_repo.insert(&Detail {
                 book_id: c.book_id,
                 detail_type: c.detail_type,
                 from_src: source::CYCLE,
                 time_ms: occurrence,
                 amount_cents: c.amount_cents,
-                currency_id,
+                currency_id: 0,
                 currency_rate_x1000: 1000,
                 group_id: tmpl.group_id,
                 category_id: tmpl.category_id,
@@ -751,6 +756,7 @@ pub fn run_cycles_with_schedule(
                 cycle_id: Some(c.id),
                 ..Default::default()
             })?;
+            d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
             report.generated += 1;
         }
         if !touched_accounts.contains(&account_id) {
@@ -813,8 +819,15 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
             report.skipped_import += 1;
             continue;
         };
-        let currency_id = match b_repo.get(c.book_id) {
-            Ok(b) => b.currency_id,
+        let (currency_id, audit) = match b_repo.get(c.book_id) {
+            Ok(b) => {
+                let audit: i64 = tx.query_row(
+                    "SELECT currency_audit FROM books WHERE id = ?1",
+                    [c.book_id],
+                    |r| r.get(0),
+                )?;
+                (b.currency_id, audit)
+            }
             Err(e) => {
                 // 账本不存在（导入外键修复失败的孤儿行）：跳过并记日志
                 log::error!("周期账单 {} 所属账本 {} 读取失败: {e}", c.id, c.book_id);
@@ -822,8 +835,8 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
                 continue;
             }
         };
-        // RP-04 止血：多币种语义未落地前，非人民币账本不自动补写（只读保护）。
-        if currency_id != crate::seed::RMB_ID {
+        // 旧非 RMB 待审计账本只读：不自动补写；新非 RMB 与已审计账本可写。
+        if currency_id != crate::seed::RMB_ID && audit == 1 {
             report.skipped_import += 1;
             continue;
         }
@@ -832,13 +845,13 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
         let mut batch = 0i32;
         while due(now_ms, &cur) && batch < MAX_CATCHUP_PER_CYCLE {
             let next_time = cur.next_create_ms.unwrap_or(now_ms);
-            d_repo.insert(&Detail {
+            let id = d_repo.insert(&Detail {
                 book_id: cur.book_id,
                 detail_type: cur.detail_type,
                 from_src: source::CYCLE,
                 time_ms: next_time,
                 amount_cents: cur.amount_cents,
-                currency_id,
+                currency_id: 0,
                 currency_rate_x1000: 1000,
                 group_id: tmpl.group_id,
                 category_id: tmpl.category_id,
@@ -848,6 +861,7 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
                 cycle_id: Some(cur.id),
                 ..Default::default()
             })?;
+            d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
             if !touched_accounts.contains(&account_id) {
                 touched_accounts.push(account_id);
             }

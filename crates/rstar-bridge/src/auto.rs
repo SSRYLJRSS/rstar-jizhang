@@ -1163,22 +1163,23 @@ fn store_once_diag(
     if !cfg.enabled || (!package.is_empty() && cfg.app_disabled(package)) {
         return Ok(StoreResult::Disabled);
     }
-    // 非人民币账本只读（与 confirm_draft_on 同一闸门）：自动记账不能绕过写保护。
+    // 写入门禁（与 confirm_draft_on 同一语义）：旧非 RMB 待审计账本只读；
+    // 新非 RMB（audit=0）与已审计确认（audit=2）可写，自动记账不绕过写保护。
     // 账本被删除时同样按「不可写入」处理，否则每笔事件都报错且永远不消费。
-    let currency: i64 = match conn.query_row(
-        "SELECT currency_id FROM books WHERE id = ?1",
+    let (currency, audit): (i64, i64) = match conn.query_row(
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
         [cfg.book_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
-        Ok(c) => c,
+        Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             log::warn!("自动记账目标账本不存在（可能已删除），按只读丢弃");
             return Ok(StoreResult::Disabled);
         }
         Err(e) => return Err(e.into()),
     };
-    if currency != seed::RMB_ID {
-        log::warn!("自动记账目标账本不是人民币，按只读丢弃");
+    if currency != seed::RMB_ID && audit == 1 {
+        log::warn!("自动记账目标账本为旧非 RMB 待审计账本，按只读丢弃");
         return Ok(StoreResult::Disabled);
     }
     let target = AutoTarget {
@@ -1316,7 +1317,16 @@ fn store_once_diag(
             detail.import_row_key = row_key;
             let inserted = DetailRepo::new(&tx).insert(&detail);
             let detail_id = match inserted {
-                Ok(id) => id,
+                Ok(id) => {
+                    DetailRepo::new(&tx).set_currency_snapshot(
+                        id,
+                        100_000_000,
+                        "",
+                        "identity",
+                        false,
+                    )?;
+                    id
+                }
                 Err(e) => {
                     // 只把「同 book_id + 同 import_row_key」的冲突当重复：外键/
                     // NOT NULL 等其它约束错误若也吞成重复，会静默丢账。
@@ -1695,13 +1705,13 @@ pub fn confirm_draft_on(
         return Err(StorageError::Invalid(format!("非法账单类型: {kind}")));
     }
     let cfg = auto_config(conn)?;
-    // RP-04 止血：非人民币账本只读，自动记账确认同样禁止写入。
-    let currency: i64 = match conn.query_row(
-        "SELECT currency_id FROM books WHERE id = ?1",
+    // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
+    let (currency, audit): (i64, i64) = match conn.query_row(
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
         [cfg.book_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
-        Ok(c) => c,
+        Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             return Err(StorageError::Invalid(
                 "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
@@ -1709,9 +1719,13 @@ pub fn confirm_draft_on(
         }
         Err(e) => return Err(e.into()),
     };
-    if currency != seed::RMB_ID {
-        return Err(StorageError::Invalid(
-            "该账本使用非人民币币种：当前版本仅支持人民币账本，已禁止写入（只读保护）".into(),
+    if currency != seed::RMB_ID && audit == 1 {
+        return Err(crate::fx::fx_err(
+            "legacy_audit_pending",
+            format!(
+                "legacy non-RMB book id={} awaits currency audit",
+                cfg.book_id
+            ),
         ));
     }
     if remark.trim().chars().count() > MAX_PANEL_REMARK_CHARS {
@@ -1884,7 +1898,10 @@ pub fn confirm_draft_on(
     };
     let inserted = DetailRepo::new(&tx).insert(&detail);
     let detail_id = match inserted {
-        Ok(id) => id,
+        Ok(id) => {
+            DetailRepo::new(&tx).set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
+            id
+        }
         Err(e) => {
             // 与 store_once 同口径：只有「同 book_id + 同 import_row_key」的冲突
             // 才是「这笔已入账」，其余约束错误必须冒泡，不能伪装成重复。
@@ -2141,7 +2158,7 @@ impl QuickEntryError {
     }
 }
 
-/// 校验快速记账目标账本仍是当前活动账本、存在且为人民币账本。
+/// 校验快速记账目标账本仍是当前活动账本、存在且可写（非旧非 RMB 待审计只读）。
 ///
 /// 供 JNI 在落盘照片前提前确定期望账本，`quick_entry_on` 内部复用同一口径。
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -2152,27 +2169,33 @@ pub(crate) fn validate_quick_book(conn: &Connection, book_id: i64) -> Result<(),
             "current book changed",
         ));
     }
-    let currency: Option<i64> = conn
+    let row: Option<(i64, i64)> = conn
         .query_row(
-            "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
+            "SELECT currency_id, currency_audit FROM books WHERE id = ?1 AND deleted = 0",
             [book_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e.into()))?;
-    let Some(currency) = currency else {
+    let Some((currency, audit)) = row else {
         return Err(QuickEntryError::new(
             quick_result::BOOK,
             "current book missing",
         ));
     };
-    if currency != seed::RMB_ID {
+    if currency != seed::RMB_ID && audit == 1 {
         return Err(QuickEntryError::new(
             quick_result::BOOK,
-            "non-RMB book is read-only",
+            "legacy non-RMB book awaits currency audit",
         ));
     }
     Ok(())
+}
+
+/// UTC 日期 `YYYY-MM-DD`（自动记账直记 identity 只用它满足日期格式校验）。
+fn utc_date_string(ms: i64) -> String {
+    let (y, m, d) = rstar_storage::timeutil::civil_from_days(ms.div_euclid(86_400_000));
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// 快速记账（通知常驻栏「+」）：当前账本手工入库，无草稿、无通知、无幂等键。
@@ -2273,7 +2296,7 @@ pub(crate) fn quick_entry_on(
         now_ms,
         remark.to_string(),
         seed::RMB_ID,
-        1000,
+        &utc_date_string(now_ms),
         photos,
     )
     .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))
@@ -4183,7 +4206,8 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO books(id, name, currency_id) VALUES (9, 'usd-book', 9)",
+            "INSERT INTO books(id, name, currency_id, currency_audit)
+             VALUES (9, 'usd-book', 9, 1)",
             [],
         )
         .unwrap();
@@ -4225,6 +4249,81 @@ mod tests {
             })
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn confirm_draft_on_new_non_rmb_book_writes_identity_snapshot() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name, decimals, decimals_unknown, use,
+                 rate_e8, rate_source, custom)
+             VALUES (9, 'USD', '美元', 2, 0, 1, 712340000, 'manual', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(id, name, currency_id, currency_audit)
+             VALUES (9, 'usd-book', 9, 0)",
+            [],
+        )
+        .unwrap();
+        let account_id = rstar_storage::repo::AccountRepo::new(&conn)
+            .insert(&rstar_storage::repo::Account {
+                book_id: 9,
+                kind: 0,
+                name: "美元现金".into(),
+                currency_id: 9,
+                ..Default::default()
+            })
+            .unwrap();
+        ConfigRepo::new(&conn).set_i64(CONFIG_AUTO_BOOK, 9).unwrap();
+        let id = save_draft(
+            &conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "auto:test".into(),
+                kind: 0,
+                amount_cents: 100,
+                time_ms: 1_760_000_000_000,
+                account_name: "美元现金".into(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: "n".into(),
+                created_ms: 1_760_000_000_000,
+            },
+        )
+        .unwrap();
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            account_id,
+            0,
+            "",
+            None,
+            1_760_000_001_000,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("新非 RMB 账本确认应入库");
+        };
+        let row: (i64, i64, i64, Option<i64>) = conn
+            .query_row(
+                "SELECT book_id, currency_id, currency_rate_x1000, currency_amount_cents
+                 FROM details WHERE id = ?1",
+                [detail_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (9, 0, 1000, None));
+        assert_eq!(
+            rstar_storage::repo::DetailRepo::new(&conn)
+                .currency_snapshot(detail_id)
+                .unwrap(),
+            (100_000_000, String::new(), "identity".into(), false)
+        );
     }
 
     #[test]
@@ -4668,6 +4767,84 @@ mod tests {
         assert_eq!(count_config_prefix(&conn, "auto_draft:"), 0);
         assert_eq!(count_config_prefix(&conn, "auto_confirmed:"), 0);
         assert_eq!(count_config_prefix(&conn, "auto_claim:"), 0);
+    }
+
+    #[test]
+    fn quick_entry_allows_new_non_rmb_book_and_rejects_legacy_non_rmb() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO currencies(id, code, name, decimals, decimals_unknown, use,
+                 rate_e8, rate_source, custom)
+             VALUES (9, 'USD', '美元', 2, 0, 1, 712340000, 'manual', 1)",
+            [],
+        )
+        .unwrap();
+        let book = BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "美元新账本".into(),
+                currency_id: 9,
+                ..Default::default()
+            })
+            .unwrap();
+        let acc = AccountRepo::new(&conn)
+            .insert(&Account {
+                book_id: book,
+                name: "美元现金".into(),
+                currency_id: 9,
+                ..Default::default()
+            })
+            .unwrap();
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, book)
+            .unwrap();
+        let id = quick_entry_on(
+            &conn,
+            book,
+            detail_type::EXPENSE,
+            1234,
+            0,
+            acc,
+            0,
+            "",
+            None,
+            1_760_000_000_000,
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.book_id, book);
+        assert_eq!(d.amount_cents, 1234);
+        assert_eq!(d.currency_id, 0);
+        assert_eq!(d.currency_amount_cents, None);
+        assert_eq!(d.currency_rate_x1000, 1000);
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(id).unwrap(),
+            (100_000_000, String::new(), "identity".into(), false)
+        );
+
+        conn.execute("UPDATE books SET currency_audit = 1 WHERE id = ?1", [book])
+            .unwrap();
+        let err = quick_entry_on(
+            &conn,
+            book,
+            detail_type::EXPENSE,
+            1234,
+            0,
+            acc,
+            0,
+            "",
+            None,
+            1_760_000_000_001,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, quick_result::BOOK);
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE book_id = ?1",
+                [book],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "旧非 RMB 账本快速记账不得新增明细");
     }
 
     /// 金额必须 > 0。

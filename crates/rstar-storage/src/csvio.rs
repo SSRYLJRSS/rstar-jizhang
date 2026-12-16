@@ -748,7 +748,15 @@ fn import_book_from_str_meta(
             import_row_key: row_key,
             ..Default::default()
         };
-        DetailRepo::new(&tx).insert(&detail)?;
+        let row_id = DetailRepo::new(&tx).insert(&detail)?;
+        let (snapshot_e8, snapshot_source, snapshot_est) = import_currency_snapshot(&parsed, v2);
+        DetailRepo::new(&tx).set_currency_snapshot(
+            row_id,
+            snapshot_e8,
+            "",
+            snapshot_source,
+            snapshot_est,
+        )?;
         for id in [Some(parsed.account_id), parsed.target_account_id]
             .into_iter()
             .flatten()
@@ -1639,6 +1647,38 @@ fn parse_row(
         remark: f(8).to_string(),
         shop: f(13).to_string(),
     }))
+}
+
+/// CSV 导入行写入的完整快照（v11）：直记行 identity；v2 外币按基准/原币反推 e8；
+/// 旧行/无法反推时退回 `legacy_x1000` 或 `legacy_invalid`。
+///
+/// 旧 v1/v2 文件缺少高精度 e8 字段时这里只能按旧镜像/无效值保留快照；
+/// 更严格的行级拒绝须由导入校验先拦截，不能依赖本函数兜底。
+fn import_currency_snapshot(parsed: &ParsedRow, v2: bool) -> (i64, &'static str, bool) {
+    use rstar_core::currency::{round_div_half_up, MAX_RATE_E8};
+    if parsed.currency_id == 0 {
+        return (100_000_000, "identity", false);
+    }
+    if v2 {
+        if let (Some(orig), true) = (parsed.currency_amount_cents, parsed.amount_cents != 0) {
+            if orig > 0 {
+                let num = i128::from(parsed.amount_cents).checked_mul(100_000_000);
+                if let Some(e8) = num.and_then(|n| round_div_half_up(n, i128::from(orig)).ok()) {
+                    if (1..=MAX_RATE_E8).contains(&e8) {
+                        return (e8, "csv_v2", true);
+                    }
+                }
+            }
+        }
+    }
+    if (1..=92_233_720_368_547_i64).contains(&parsed.currency_rate_x1000) {
+        if let Some(e8) = parsed.currency_rate_x1000.checked_mul(100_000) {
+            if (1..=MAX_RATE_E8).contains(&e8) {
+                return (e8, "legacy_x1000", true);
+            }
+        }
+    }
+    (0, "legacy_invalid", true)
 }
 
 /// 前置校验：账本必须存在（防误导入到不存在的 book_id）。

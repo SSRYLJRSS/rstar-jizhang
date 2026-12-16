@@ -216,9 +216,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CsvRowIssueDto dco_decode_csv_row_issue_dto(dynamic raw);
 
   @protected
-  CurrencyAmountDto dco_decode_currency_amount_dto(dynamic raw);
-
-  @protected
   CurrencyConversionDto dco_decode_currency_conversion_dto(dynamic raw);
 
   @protected
@@ -824,11 +821,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CsvRowIssueDto sse_decode_csv_row_issue_dto(SseDeserializer deserializer);
-
-  @protected
-  CurrencyAmountDto sse_decode_currency_amount_dto(
-    SseDeserializer deserializer,
-  );
 
   @protected
   CurrencyConversionDto sse_decode_currency_conversion_dto(
@@ -1589,12 +1581,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_csv_row_issue_dto(
     CsvRowIssueDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_currency_amount_dto(
-    CurrencyAmountDto self,
     SseSerializer serializer,
   );
 
