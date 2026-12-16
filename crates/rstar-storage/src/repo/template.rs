@@ -32,13 +32,13 @@ pub struct Template {
 pub struct TemplateFields {
     /// 账单类型 0支出/1收入/2转账/3借贷
     pub detail_type: i32,
-    /// 基准币金额（分）
+    /// 金额（分；新模板为所选币种原币金额，旧导入模板解析后同样回填原币金额）
     pub amount_cents: i64,
-    /// 原币金额（分；`None` = 无原币）
+    /// 原币金额（分；`None` = 主币直记；兼容旧快照字段）
     pub currency_amount_cents: Option<i64>,
     /// 币种 id
     pub currency_id: i64,
-    /// 汇率 ×1000
+    /// 兼容旧快照的汇率 ×1000；仅保留读写兼容，不作为换算权威
     pub currency_rate_x1000: i64,
     /// 一级分类 id（导入模板可能缺失，0 = 由二级分类反查）
     pub group_id: i64,
@@ -94,14 +94,23 @@ impl TemplateFields {
 
     /// 从扁平 JSON 解析；未知/缺失字段取默认值（兼容导入器历史模板）。
     fn from_json(src: &str) -> Self {
+        let currency_id = json_i64(src, "currencyId").unwrap_or(0);
+        let raw_amount = json_i64(src, "amountCents");
+        let raw_currency_amount = json_i64(src, "currencyAmountCents");
+        // 新模板把原币金额存进 amountCents；旧模板 amountCents 是基准币金额，
+        // 原币金额在 currencyAmountCents，外币模板需优先取原币金额。
+        let amount_cents = if currency_id != 0 {
+            raw_currency_amount.or(raw_amount)
+        } else {
+            raw_amount.or(raw_currency_amount)
+        }
+        .unwrap_or(0)
+        .max(0);
         Self {
             detail_type: json_i64(src, "detailType").unwrap_or(0).clamp(0, 3) as i32,
-            amount_cents: json_i64(src, "amountCents")
-                .or_else(|| json_i64(src, "currencyAmountCents"))
-                .unwrap_or(0)
-                .max(0),
-            currency_amount_cents: json_i64(src, "currencyAmountCents"),
-            currency_id: json_i64(src, "currencyId").unwrap_or(0),
+            amount_cents,
+            currency_amount_cents: raw_currency_amount,
+            currency_id,
             currency_rate_x1000: json_i64(src, "currencyRateX1000")
                 .filter(|v| *v > 0)
                 .unwrap_or(1000),
@@ -208,12 +217,14 @@ impl<'a> TemplateRepo<'a> {
 ///
 /// 调用方负责查询标签；退款/报销/支付/来源等字段不在入参里，天然不会被复制。
 pub fn fields_from_detail(d: &crate::repo::Detail, tag_ids: Vec<i64>) -> TemplateFields {
+    // 模板保留所选原币与原币金额；旧汇率列不再作为权威写入。
+    let original_cents = d.currency_amount_cents.unwrap_or(d.amount_cents);
     TemplateFields {
         detail_type: d.detail_type,
-        amount_cents: d.amount_cents,
+        amount_cents: original_cents,
         currency_amount_cents: d.currency_amount_cents,
         currency_id: d.currency_id,
-        currency_rate_x1000: d.currency_rate_x1000,
+        currency_rate_x1000: 1000,
         group_id: d.group_id.unwrap_or(0),
         category_id: d.category_id.unwrap_or(0),
         account_id: d.account_id.unwrap_or(0),
@@ -331,7 +342,7 @@ mod tests {
     fn fields_roundtrip_preserves_values() {
         let f = TemplateFields {
             detail_type: 2,
-            amount_cents: 90_000,
+            amount_cents: 12_500,
             currency_amount_cents: Some(12_500),
             currency_id: 3,
             currency_rate_x1000: 7200,

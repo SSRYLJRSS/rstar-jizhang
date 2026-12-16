@@ -65,6 +65,7 @@ pub(crate) fn map_currency_err(err: CurrencyError) -> StorageError {
 }
 
 /// 账本有效显示币种（`BookDto`/`AppInfo`/`CurrencyConversionDto` 共用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DisplayCurrency {
     pub(crate) code: String,
     pub(crate) symbol: String,
@@ -135,16 +136,6 @@ pub(crate) fn book_currency_audit(conn: &Connection, book_id: i64) -> Result<i64
         }
         other => StorageError::from(other),
     })
-}
-
-/// 读取账本与其审计标记；账本不存在为 `FX_ERR:book_not_found`。
-pub(crate) fn load_book(conn: &Connection, book_id: i64) -> Result<(Book, i64), StorageError> {
-    let book = BookRepo::new(conn).get(book_id).map_err(|e| match e {
-        StorageError::NotFound(..) => fx_err("book_not_found", format!("book id={book_id}")),
-        other => other,
-    })?;
-    let audit = book_currency_audit(conn, book_id)?;
-    Ok((book, audit))
 }
 
 /// 唯一手动汇率写入 helper（`save_currency` 正 rate / `set_currency_rate` /
@@ -345,25 +336,75 @@ fn combine_legs(legs: &[FxRateLegDto]) -> (String, String, bool) {
     }
 }
 
-/// 连接级 [`crate::api::convert_currency_amount`]。
-pub(crate) fn convert_currency_amount_on(
-    conn: &Connection,
-    input: CurrencyConversionInput,
-) -> Result<CurrencyConversionDto, StorageError> {
-    let (book, audit) = load_book(conn, input.book_id)?;
-    // 旧非 RMB 待审计门禁先于 0 金额/identity 短路（ADR §8.4）。
+/// 写入门禁（ADR §8.4）：账本不存在为 `book_not_found`；旧非 RMB 待审计账本
+/// （`currency_id != 0 && currency_audit == 1`）只读返回 `legacy_audit_pending`。
+///
+/// CNY 任意 audit、新非 RMB（audit=0）与已审计确认（audit=2）均可写。
+pub(crate) fn ensure_book_writable(conn: &Connection, book_id: i64) -> Result<Book, StorageError> {
+    let book = BookRepo::new(conn).get(book_id).map_err(|e| match e {
+        StorageError::NotFound(..) => fx_err("book_not_found", format!("book id={book_id}")),
+        other => other,
+    })?;
+    let audit = book_currency_audit(conn, book_id)?;
     if book.currency_id != RMB_ID && audit == 1 {
         return Err(fx_err(
             "legacy_audit_pending",
             format!("legacy non-RMB book id={} awaits currency audit", book.id),
         ));
     }
-    if !is_valid_local_date(&input.local_date) {
+    Ok(book)
+}
+
+/// 明细写入统一换算结果（原币 → 账本主币 + 完整快照 + 旧列镜像）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConvertedAmount {
+    /// 换算后的账本主币金额（分；直记行即输入金额）
+    pub(crate) amount_cents: i64,
+    /// 原币金额（分；直记行 = 0）
+    pub(crate) currency_amount_cents: i64,
+    /// 存入明细的币种 id（直记行 = 0）
+    pub(crate) currency_id: i64,
+    /// 原币 → 账本主币 e8 快照（直记行 1e8）
+    pub(crate) currency_rate_e8: i64,
+    /// 快照日期（直记行空）
+    pub(crate) currency_rate_date: String,
+    /// 快照来源（identity/manual/frankfurter/ecb/legacy_x1000/cross）
+    pub(crate) currency_rate_source: String,
+    /// 快照估算标记
+    pub(crate) currency_rate_est: bool,
+    /// 旧列 `currency_rate_x1000` 镜像：`round_half_up(rate_e8, 100_000)`
+    pub(crate) currency_rate_x1000: i64,
+    /// 所选币种小数位（0 或 2）
+    pub(crate) currency_decimals: i64,
+    /// 账本主币小数位（0 或 2）
+    pub(crate) base_decimals: i64,
+    /// 账本有效显示币种
+    pub(crate) display: DisplayCurrency,
+    /// 本次换算使用的汇率腿
+    pub(crate) rate_legs: Vec<FxRateLegDto>,
+}
+
+/// 内部解析核心：`convert_currency_amount` 与所有明细写入共用同一实现。
+///
+/// `allow_disabled_currency` 仅用于编辑已有明细：保留原行已停用的币种，
+/// 其余校验（存在/未删/小数位合法）不变。
+fn resolve_amount_inner(
+    conn: &Connection,
+    book_id: i64,
+    selected_currency_id: i64,
+    input_cents: i64,
+    local_date: &str,
+    allow_disabled_currency: Option<i64>,
+) -> Result<ConvertedAmount, StorageError> {
+    // 门禁先于 0 金额/identity 短路（ADR §8.4）。
+    let book = ensure_book_writable(conn, book_id)?;
+    if !is_valid_local_date(local_date) {
         return Err(fx_err(
             "rate_invalid",
-            format!("invalid local_date: {}", input.local_date),
+            format!("invalid local_date: {local_date}"),
         ));
     }
+    let audit = book_currency_audit(conn, book.id)?;
     let currencies = currency_map(conn)?;
     let display = display_currency_for_book(book.currency_id, audit, &currencies);
     let base_currency = currencies.get(&book.currency_id);
@@ -387,15 +428,14 @@ pub(crate) fn convert_currency_amount_on(
         }
     };
 
-    let selected_is_main =
-        input.selected_currency_id == 0 || input.selected_currency_id == book.currency_id;
+    let selected_is_main = selected_currency_id == 0 || selected_currency_id == book.currency_id;
     let selected_currency = if selected_is_main {
         None
     } else {
-        let Some(c) = currencies.get(&input.selected_currency_id) else {
+        let Some(c) = currencies.get(&selected_currency_id) else {
             return Err(fx_err(
                 "currency_not_found",
-                format!("currency id={}", input.selected_currency_id),
+                format!("currency id={selected_currency_id}"),
             ));
         };
         if c.decimals_unknown || (c.decimals != 0 && c.decimals != 2) {
@@ -404,7 +444,7 @@ pub(crate) fn convert_currency_amount_on(
                 format!("currency {} decimals unsupported", c.code),
             ));
         }
-        if !c.enabled {
+        if !c.enabled && allow_disabled_currency != Some(c.id) {
             return Err(fx_err(
                 "currency_disabled",
                 format!("currency {} is disabled", c.code),
@@ -416,21 +456,19 @@ pub(crate) fn convert_currency_amount_on(
         .as_ref()
         .map_or(base_decimals, |c| c.decimals);
 
-    if input.input_cents == 0 || selected_is_main {
-        return Ok(CurrencyConversionDto {
-            amount_cents: input.input_cents,
+    if input_cents == 0 || selected_is_main {
+        return Ok(ConvertedAmount {
+            amount_cents: input_cents,
             currency_amount_cents: 0,
             currency_id: RMB_ID,
             currency_rate_e8: RMB_RATE_SCALE_FALLBACK,
             currency_rate_date: String::new(),
             currency_rate_source: "identity".to_string(),
             currency_rate_est: false,
+            currency_rate_x1000: 1000,
             currency_decimals: selected_decimals,
             base_decimals,
-            display_currency_code: display.code,
-            display_currency_symbol: display.symbol,
-            display_currency_decimals: display.decimals,
-            display_legacy_audit_read_only: display.legacy_audit_read_only,
+            display,
             rate_legs: Vec::new(),
         });
     }
@@ -439,7 +477,7 @@ pub(crate) fn convert_currency_amount_on(
     };
 
     let mut legs: Vec<FxRateLegDto> = Vec::new();
-    let selected_resolved = resolve_cny_per_unit(conn, selected, &input.local_date)?;
+    let selected_resolved = resolve_cny_per_unit(conn, selected, local_date)?;
     let from_ratio = selected_resolved.ratio;
     if let Some(leg) = selected_resolved.leg {
         legs.push(leg);
@@ -453,34 +491,99 @@ pub(crate) fn convert_currency_amount_on(
                 format!("book currency id={}", book.currency_id),
             ));
         };
-        let resolved = resolve_cny_per_unit(conn, base, &input.local_date)?;
+        let resolved = resolve_cny_per_unit(conn, base, local_date)?;
         if let Some(leg) = resolved.leg {
             legs.push(leg);
         }
         resolved.ratio
     };
     let ratio = cross_ratio(from_ratio, to_ratio).map_err(map_currency_err)?;
-    let amount =
-        convert_with_ratio(input.input_cents, ratio, base_decimals).map_err(map_currency_err)?;
+    let amount = convert_with_ratio(input_cents, ratio, base_decimals).map_err(map_currency_err)?;
     let rate_e8 = ratio_to_e8(ratio)?;
+    let rate_x1000 = round_div_half_up(i128::from(rate_e8), 100_000).map_err(map_currency_err)?;
 
     let (rate_date, rate_source, rate_est) = combine_legs(&legs);
 
-    Ok(CurrencyConversionDto {
+    Ok(ConvertedAmount {
         amount_cents: amount,
-        currency_amount_cents: input.input_cents,
+        currency_amount_cents: input_cents,
         currency_id: selected.id,
         currency_rate_e8: rate_e8,
         currency_rate_date: rate_date,
         currency_rate_source: rate_source,
         currency_rate_est: rate_est,
+        currency_rate_x1000: rate_x1000,
         currency_decimals: selected.decimals,
         base_decimals,
-        display_currency_code: display.code,
-        display_currency_symbol: display.symbol,
-        display_currency_decimals: display.decimals,
-        display_legacy_audit_read_only: display.legacy_audit_read_only,
+        display,
         rate_legs: legs,
+    })
+}
+
+/// 明细写入统一 resolver：新选择币种要求启用；返回主币金额与完整快照。
+pub(crate) fn resolve_detail_amount(
+    conn: &Connection,
+    book_id: i64,
+    selected_currency_id: i64,
+    input_cents: i64,
+    local_date: &str,
+) -> Result<ConvertedAmount, StorageError> {
+    resolve_amount_inner(
+        conn,
+        book_id,
+        selected_currency_id,
+        input_cents,
+        local_date,
+        None,
+    )
+}
+
+/// 编辑已有明细的 resolver：保留原行已停用的币种（仅当该行原本就用它）。
+pub(crate) fn resolve_detail_amount_for_edit(
+    conn: &Connection,
+    book_id: i64,
+    selected_currency_id: i64,
+    input_cents: i64,
+    local_date: &str,
+    existing_currency_id: i64,
+) -> Result<ConvertedAmount, StorageError> {
+    resolve_amount_inner(
+        conn,
+        book_id,
+        selected_currency_id,
+        input_cents,
+        local_date,
+        (existing_currency_id != 0).then_some(existing_currency_id),
+    )
+}
+
+/// 连接级 [`crate::api::convert_currency_amount`]。
+pub(crate) fn convert_currency_amount_on(
+    conn: &Connection,
+    input: CurrencyConversionInput,
+) -> Result<CurrencyConversionDto, StorageError> {
+    let resolved = resolve_detail_amount(
+        conn,
+        input.book_id,
+        input.selected_currency_id,
+        input.input_cents,
+        &input.local_date,
+    )?;
+    Ok(CurrencyConversionDto {
+        amount_cents: resolved.amount_cents,
+        currency_amount_cents: resolved.currency_amount_cents,
+        currency_id: resolved.currency_id,
+        currency_rate_e8: resolved.currency_rate_e8,
+        currency_rate_date: resolved.currency_rate_date,
+        currency_rate_source: resolved.currency_rate_source,
+        currency_rate_est: resolved.currency_rate_est,
+        currency_decimals: resolved.currency_decimals,
+        base_decimals: resolved.base_decimals,
+        display_currency_code: resolved.display.code,
+        display_currency_symbol: resolved.display.symbol,
+        display_currency_decimals: resolved.display.decimals,
+        display_legacy_audit_read_only: resolved.display.legacy_audit_read_only,
+        rate_legs: resolved.rate_legs,
     })
 }
 

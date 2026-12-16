@@ -410,6 +410,54 @@ impl<'a> DetailRepo<'a> {
         Ok(())
     }
 
+    /// 写入/覆盖汇率快照四列（`currency_rate_e8/date/source/est`）。
+    ///
+    /// `Detail` 结构体保持旧字段面；v11 新列统一走这里，调用方负责与主行同事务。
+    pub fn set_currency_snapshot(
+        &self,
+        id: i64,
+        rate_e8: i64,
+        rate_date: &str,
+        rate_source: &str,
+        rate_est: bool,
+    ) -> Result<(), StorageError> {
+        let n = self.conn.execute(
+            "UPDATE details SET currency_rate_e8 = ?1, currency_rate_date = ?2,
+             currency_rate_source = ?3, currency_rate_est = ?4 WHERE id = ?5",
+            rusqlite::params![
+                rate_e8,
+                rate_date,
+                rate_source,
+                if rate_est { 1 } else { 0 },
+                id
+            ],
+        )?;
+        if n == 0 {
+            return Err(not_found(id, "details"));
+        }
+        Ok(())
+    }
+
+    /// 读取汇率快照四列（复制/合并等保持来源快照时用）。
+    pub fn currency_snapshot(&self, id: i64) -> Result<(i64, String, String, bool), StorageError> {
+        self.conn
+            .query_row(
+                "SELECT currency_rate_e8, currency_rate_date, currency_rate_source,
+                        currency_rate_est
+                 FROM details WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3).map(|v| v != 0)?,
+                    ))
+                },
+            )
+            .map_err(|e| map_no_row(e, id, "details"))
+    }
+
     /// 软删。
     pub fn soft_delete(&self, id: i64) -> Result<(), StorageError> {
         let n = self
