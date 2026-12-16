@@ -81,6 +81,55 @@ String transferErrorText(Object e, RstarStrings s) {
   };
 }
 
+/// 多币种/汇率异常 → 本地化文案（ADR-0077 稳定错误码）。
+///
+/// bridge/Dart FX 层保证错误消息带稳定机器前缀 `FX_ERR:<code>: `；用
+/// `indexOf` 而非 `startsWith`，兼容旧层或包装层留下的脏前缀。只按稳定码映射
+/// 文案，未知码、`internal` 与无前缀异常一律回退 [RstarStrings.fxErrorGeneric]，
+/// 绝不把原始诊断串展示给用户；调用点用 `debugPrint` 记录原始异常。
+String fxErrorText(Object e, RstarStrings s) {
+  final message = e is BridgeError ? e.message : '$e';
+  const marker = 'FX_ERR:';
+  final start = message.indexOf(marker);
+  if (start < 0) return s.fxErrorGeneric;
+  final rest = message.substring(start + marker.length);
+  final colon = rest.indexOf(':');
+  final code = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+  return switch (code) {
+    'rate_missing' => s.fxErrorRateMissing,
+    'rate_invalid' => s.fxErrorRateInvalid,
+    'decimals_unsupported' => s.fxErrorDecimalsUnsupported,
+    'decimals_immutable' => s.fxErrorDecimalsImmutable,
+    'amount_overflow' => s.fxErrorAmountOverflow,
+    'currency_not_found' => s.fxErrorCurrencyNotFound,
+    'currency_disabled' => s.fxErrorCurrencyDisabled,
+    'currency_read_only' => s.fxErrorCurrencyReadOnly,
+    'currency_exists' => s.fxErrorCurrencyExists,
+    'currency_invalid' => s.fxErrorCurrencyInvalid,
+    'book_not_found' => s.fxErrorBookNotFound,
+    'legacy_audit_pending' => s.fxErrorLegacyAuditPending,
+    'invalid_url' => s.fxErrorInvalidUrl,
+    'consent_required' => s.fxErrorConsentRequired,
+    'consent_version' => s.fxErrorConsentVersion,
+    'fx_network' => s.fxErrorNetwork,
+    'internal' => s.fxErrorGeneric,
+    _ => s.fxErrorGeneric,
+  };
+}
+
+/// 汇率 e8 定点（1e8=1.0）→ 十进制展示串，去掉尾随零（整数换算，不经过浮点）。
+String formatFxRateE8(int rateE8) {
+  final negative = rateE8 < 0;
+  final abs = rateE8.abs();
+  final whole = abs ~/ 100000000;
+  final frac = (abs % 100000000)
+      .toString()
+      .padLeft(8, '0')
+      .replaceFirst(RegExp(r'0+$'), '');
+  final prefix = negative ? '-' : '';
+  return frac.isEmpty ? '$prefix$whole' : '$prefix$whole.$frac';
+}
+
 bool _containsAny(String text, List<String> hints) => hints.any(text.contains);
 
 // 分类关键词只用来决定展示哪条通用文案，不改变错误本身。

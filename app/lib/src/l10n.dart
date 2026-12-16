@@ -3026,6 +3026,219 @@ abstract class RstarStrings {
 
   /// 偏好保存失败（已恢复原设置）。
   String get reportPrefSaveFailed;
+
+  // ---- 多币种/汇率（ADR-0077） ----
+  /// 汇率/币种操作失败通用文案（未知码与 internal 回退）。
+  String get fxErrorGeneric;
+
+  /// 缺少可用汇率。
+  String get fxErrorRateMissing;
+
+  /// 汇率格式或取值无效。
+  String get fxErrorRateInvalid;
+
+  /// 不支持的小数位。
+  String get fxErrorDecimalsUnsupported;
+
+  /// 已有币种不可修改小数位。
+  String get fxErrorDecimalsImmutable;
+
+  /// 金额超出可换算范围。
+  String get fxErrorAmountOverflow;
+
+  /// 币种不存在或已删除。
+  String get fxErrorCurrencyNotFound;
+
+  /// 币种已停用。
+  String get fxErrorCurrencyDisabled;
+
+  /// 人民币基准币只读。
+  String get fxErrorCurrencyReadOnly;
+
+  /// 币种代码已存在。
+  String get fxErrorCurrencyExists;
+
+  /// 币种信息不合法。
+  String get fxErrorCurrencyInvalid;
+
+  /// 账本不存在或已删除。
+  String get fxErrorBookNotFound;
+
+  /// 旧非人民币账本待审计只读。
+  String get fxErrorLegacyAuditPending;
+
+  /// 自托管地址无效。
+  String get fxErrorInvalidUrl;
+
+  /// 开启联网汇率前需先同意隐私说明。
+  String get fxErrorConsentRequired;
+
+  /// 隐私同意版本不受支持。
+  String get fxErrorConsentVersion;
+
+  /// 网络请求失败。
+  String get fxErrorNetwork;
+
+  /// 汇率源名称：基准币。
+  String get fxRateSourceBase;
+
+  /// 汇率源名称：手动。
+  String get fxRateSourceManual;
+
+  /// 汇率源名称：Frankfurter。
+  String get fxRateSourceFrankfurter;
+
+  /// 汇率源名称：欧洲央行。
+  String get fxRateSourceEcb;
+
+  /// 汇率源名称：旧版镜像。
+  String get fxRateSourceLegacy;
+
+  /// 汇率源名称：未知来源。
+  String get fxRateSourceUnknown;
+
+  /// 编辑币种对话框标题。
+  String get fxCurrencyEditTitle;
+
+  /// 币种符号标签。
+  String get fxCurrencySymbol;
+
+  /// 小数位标签。
+  String get fxCurrencyDecimals;
+
+  /// 小数位可选范围说明。
+  String get fxCurrencyDecimalsHint;
+
+  /// 启用开关标签。
+  String get fxCurrencyEnabled;
+
+  /// 自动更新汇率开关标签。
+  String get fxCurrencyAuto;
+
+  /// 排序输入标签。
+  String get fxCurrencySort;
+
+  /// 排序输入说明。
+  String get fxCurrencySortHint;
+
+  /// 代码格式错误。
+  String get fxCurrencyInvalidCode;
+
+  /// 名称格式错误。
+  String get fxCurrencyInvalidName;
+
+  /// 符号格式错误。
+  String get fxCurrencyInvalidSymbol;
+
+  /// 排序格式错误。
+  String get fxCurrencyInvalidSort;
+
+  /// 手动汇率格式错误。
+  String get fxCurrencyInvalidRate;
+
+  /// 编辑币种时小数位不可修改的说明。
+  String get fxCurrencyDecimalsImmutable;
+
+  /// 旧币种小数位未知的审计提示。
+  String get fxCurrencyDecimalsUnknownHint;
+
+  /// 旧币种小数位未知短标签。
+  String get fxCurrencyDecimalsUnknownBadge;
+
+  /// 币种停用短标签。
+  String get fxCurrencyDisabledBadge;
+
+  /// 人民币只读标签。
+  String get fxCurrencyReadOnly;
+
+  /// 未设置汇率提示。
+  String get fxCurrencyNoRate;
+
+  /// 手动汇率输入标签。
+  String get fxManualRate;
+
+  /// 手动汇率输入说明。
+  String get fxManualRateHint;
+
+  /// 清除手动汇率按钮。
+  String get fxClearManualRate;
+
+  /// 手动汇率已清除提示。
+  String get fxManualCleared;
+
+  /// 联网汇率设置区标题。
+  String get fxSettingsTitle;
+
+  /// 开启联网汇率开关。
+  String get fxEnabled;
+
+  /// 隐私同意对话框标题。
+  String get fxConsentTitle;
+
+  /// 隐私同意说明正文。
+  String get fxConsentBody;
+
+  /// 同意并开启按钮。
+  String get fxConsentAgree;
+
+  /// 自托管地址输入标签。
+  String get fxSelfHostUrl;
+
+  /// 自托管地址输入说明。
+  String get fxSelfHostHint;
+
+  /// 汇率源顺序标签。
+  String get fxSourceOrder;
+
+  /// 最近同步标签。
+  String get fxLastSync;
+
+  /// 尚未同步提示。
+  String get fxNeverSynced;
+
+  /// 汇率已过期标签。
+  String get fxRateExpired;
+
+  /// 立即刷新按钮。
+  String get fxRefreshNow;
+
+  /// 同步币种目录按钮。
+  String get fxSyncCatalog;
+
+  /// 离线引导文案。
+  String get fxOfflineGuide;
+
+  /// 刷新成功提示。
+  String get fxSyncSuccess;
+
+  /// 没有可更新外币提示。
+  String get fxNoRateCurrencies;
+
+  /// 联网汇率已关闭提示。
+  String get fxDisabled;
+
+  /// 目录同步结果文案。
+  String fxCatalogMerged(int inserted, int updated, int skipped);
+
+  /// 来源标识 → 展示名（空串返回空串；未知来源回退通用标签）。
+  String fxSourceLabel(String source) => switch (source.trim().toLowerCase()) {
+    '' => '',
+    'base' => fxRateSourceBase,
+    'manual' => fxRateSourceManual,
+    'frankfurter' => fxRateSourceFrankfurter,
+    'ecb' => fxRateSourceEcb,
+    'legacy_x1000' || 'legacy_invalid' => fxRateSourceLegacy,
+    _ => fxRateSourceUnknown,
+  };
+
+  /// 币种元信息行（符号+代码 · 小数位）。
+  String fxCurrencyMeta(String symbol, String code, int decimals) {
+    final unit = symbol.isEmpty ? code : '$symbol $code';
+    return '$unit · $decimals';
+  }
+
+  /// 汇率展示行：`1 CODE = rate CNY`。
+  String fxRateLine(String code, String rate) => '1 $code = $rate CNY';
 }
 
 /// 中文文案（默认：目标用户与原 App 均为中文）。
@@ -5810,6 +6023,140 @@ class RstarStringsZh extends RstarStrings {
   String get reportViewDonut => '占比';
   @override
   String get reportPrefSaveFailed => '保存失败，已恢复原设置';
+
+  @override
+  String get fxErrorGeneric => '操作失败，请重试';
+  @override
+  String get fxErrorRateMissing => '缺少可用汇率，请手动设置汇率或联网刷新';
+  @override
+  String get fxErrorRateInvalid => '汇率格式或取值无效';
+  @override
+  String get fxErrorDecimalsUnsupported => '该币种不支持当前小数位设置（仅支持 0 或 2 位）';
+  @override
+  String get fxErrorDecimalsImmutable => '已有币种的小数位创建后不可修改';
+  @override
+  String get fxErrorAmountOverflow => '金额超出可换算范围';
+  @override
+  String get fxErrorCurrencyNotFound => '币种不存在或已删除';
+  @override
+  String get fxErrorCurrencyDisabled => '该币种已停用';
+  @override
+  String get fxErrorCurrencyReadOnly => '人民币为只读基准币，不可修改';
+  @override
+  String get fxErrorCurrencyExists => '币种代码已存在';
+  @override
+  String get fxErrorCurrencyInvalid => '币种信息不完整或格式无效';
+  @override
+  String get fxErrorBookNotFound => '账本不存在或已删除';
+  @override
+  String get fxErrorLegacyAuditPending => '该旧非人民币账本待币种审计，当前只读';
+  @override
+  String get fxErrorInvalidUrl => '自托管地址无效：仅支持 HTTPS 基础地址，且不能包含查询参数或片段';
+  @override
+  String get fxErrorConsentRequired => '请先同意联网汇率隐私说明后再开启';
+  @override
+  String get fxErrorConsentVersion => '隐私同意版本不受支持';
+  @override
+  String get fxErrorNetwork => '网络请求失败，请检查网络或稍后重试';
+
+  @override
+  String get fxRateSourceBase => '基准币';
+  @override
+  String get fxRateSourceManual => '手动';
+  @override
+  String get fxRateSourceFrankfurter => 'Frankfurter';
+  @override
+  String get fxRateSourceEcb => 'ECB';
+  @override
+  String get fxRateSourceLegacy => '旧版';
+  @override
+  String get fxRateSourceUnknown => '未知来源';
+
+  @override
+  String get fxCurrencyEditTitle => '编辑币种';
+  @override
+  String get fxCurrencySymbol => '符号';
+  @override
+  String get fxCurrencyDecimals => '小数位';
+  @override
+  String get fxCurrencyDecimalsHint => '仅支持 0 或 2 位小数；3 位小数币种暂不支持';
+  @override
+  String get fxCurrencyEnabled => '启用';
+  @override
+  String get fxCurrencyAuto => '自动更新汇率';
+  @override
+  String get fxCurrencySort => '排序';
+  @override
+  String get fxCurrencySortHint => '数值越小越靠前；编辑时 0 表示保持现有排序';
+  @override
+  String get fxCurrencyInvalidCode => '代码须为 3 位大写字母';
+  @override
+  String get fxCurrencyInvalidName => '名称不能为空且不超过 32 个字符';
+  @override
+  String get fxCurrencyInvalidSymbol => '符号不能超过 4 个字符';
+  @override
+  String get fxCurrencyInvalidSort => '排序须为非负整数';
+  @override
+  String get fxCurrencyInvalidRate => '请输入有效汇率，例如 7.1234';
+  @override
+  String get fxCurrencyDecimalsImmutable => '已有币种创建后不可修改小数位';
+  @override
+  String get fxCurrencyDecimalsUnknownHint =>
+      '旧币种无法确认真实小数位，不能用于新选择或新记账，仅可编辑元数据';
+  @override
+  String get fxCurrencyDecimalsUnknownBadge => '小数位未知';
+  @override
+  String get fxCurrencyDisabledBadge => '已停用';
+  @override
+  String get fxCurrencyReadOnly => '只读';
+  @override
+  String get fxCurrencyNoRate => '未设置汇率';
+  @override
+  String get fxManualRate => '手动汇率（1 单位 = CNY）';
+  @override
+  String get fxManualRateHint => '留空表示不修改；仅可输入数字与小数点';
+  @override
+  String get fxClearManualRate => '清除手动汇率';
+  @override
+  String get fxManualCleared => '已清除手动汇率';
+  @override
+  String get fxSettingsTitle => '联网汇率';
+  @override
+  String get fxEnabled => '开启联网汇率';
+  @override
+  String get fxConsentTitle => '隐私同意';
+  @override
+  String get fxConsentBody =>
+      '联网汇率仅向汇率源发送所选币种代码，不会上传账本、金额或个人信息。来源：Frankfurter 与欧洲央行（ECB）。';
+  @override
+  String get fxConsentAgree => '同意并开启';
+  @override
+  String get fxSelfHostUrl => '自托管汇率地址（可选）';
+  @override
+  String get fxSelfHostHint => '仅支持 https:// 基础地址，留空使用官方源';
+  @override
+  String get fxSourceOrder => '汇率源顺序';
+  @override
+  String get fxLastSync => '最近同步';
+  @override
+  String get fxNeverSynced => '尚未同步';
+  @override
+  String get fxRateExpired => '已过期';
+  @override
+  String get fxRefreshNow => '立即刷新';
+  @override
+  String get fxSyncCatalog => '同步币种目录';
+  @override
+  String get fxOfflineGuide => '离线或无法联网时仍可手动设置各币种汇率；联网恢复后会自动更新。';
+  @override
+  String get fxSyncSuccess => '汇率已刷新';
+  @override
+  String get fxNoRateCurrencies => '没有需要更新的外币';
+  @override
+  String get fxDisabled => '联网汇率已关闭';
+  @override
+  String fxCatalogMerged(int inserted, int updated, int skipped) =>
+      '目录已同步：新增 $inserted，补全 $updated，跳过 $skipped';
 }
 
 /// 英文文案。
@@ -8778,4 +9125,157 @@ class RstarStringsEn extends RstarStrings {
   String get reportViewDonut => 'Share';
   @override
   String get reportPrefSaveFailed => 'Save failed; previous settings restored';
+
+  @override
+  String get fxErrorGeneric => 'Operation failed. Please try again.';
+  @override
+  String get fxErrorRateMissing =>
+      'No exchange rate available. Set a manual rate or refresh online.';
+  @override
+  String get fxErrorRateInvalid => 'The exchange rate is invalid.';
+  @override
+  String get fxErrorDecimalsUnsupported =>
+      'This currency uses unsupported decimal places (only 0 or 2 are supported).';
+  @override
+  String get fxErrorDecimalsImmutable =>
+      'Decimal places cannot be changed for an existing currency.';
+  @override
+  String get fxErrorAmountOverflow =>
+      'The amount is outside the supported range.';
+  @override
+  String get fxErrorCurrencyNotFound =>
+      'The currency does not exist or was deleted.';
+  @override
+  String get fxErrorCurrencyDisabled => 'This currency is disabled.';
+  @override
+  String get fxErrorCurrencyReadOnly =>
+      'CNY is the read-only base currency and cannot be changed.';
+  @override
+  String get fxErrorCurrencyExists =>
+      'A currency with this code already exists.';
+  @override
+  String get fxErrorCurrencyInvalid => 'Currency details are invalid.';
+  @override
+  String get fxErrorBookNotFound => 'The ledger does not exist or was deleted.';
+  @override
+  String get fxErrorLegacyAuditPending =>
+      'This legacy non-CNY ledger is read-only pending currency audit.';
+  @override
+  String get fxErrorInvalidUrl =>
+      'Invalid self-host URL: use an HTTPS base address without query or fragment.';
+  @override
+  String get fxErrorConsentRequired =>
+      'Accept the online exchange rate privacy notice before enabling.';
+  @override
+  String get fxErrorConsentVersion => 'Unsupported privacy consent version.';
+  @override
+  String get fxErrorNetwork =>
+      'Network request failed. Check your connection or try again.';
+
+  @override
+  String get fxRateSourceBase => 'Base';
+  @override
+  String get fxRateSourceManual => 'Manual';
+  @override
+  String get fxRateSourceFrankfurter => 'Frankfurter';
+  @override
+  String get fxRateSourceEcb => 'ECB';
+  @override
+  String get fxRateSourceLegacy => 'Legacy';
+  @override
+  String get fxRateSourceUnknown => 'Unknown source';
+
+  @override
+  String get fxCurrencyEditTitle => 'Edit currency';
+  @override
+  String get fxCurrencySymbol => 'Symbol';
+  @override
+  String get fxCurrencyDecimals => 'Decimal places';
+  @override
+  String get fxCurrencyDecimalsHint =>
+      'Only 0 or 2 decimal places are supported; 3-decimal currencies are not available.';
+  @override
+  String get fxCurrencyEnabled => 'Enabled';
+  @override
+  String get fxCurrencyAuto => 'Auto-update rate';
+  @override
+  String get fxCurrencySort => 'Sort order';
+  @override
+  String get fxCurrencySortHint =>
+      'Smaller sorts first; 0 keeps the existing order when editing';
+  @override
+  String get fxCurrencyInvalidCode => 'Code must be 3 uppercase letters';
+  @override
+  String get fxCurrencyInvalidName =>
+      'Name is required and must be at most 32 characters';
+  @override
+  String get fxCurrencyInvalidSymbol => 'Symbol must be at most 4 characters';
+  @override
+  String get fxCurrencyInvalidSort =>
+      'Sort order must be a non-negative integer';
+  @override
+  String get fxCurrencyInvalidRate => 'Enter a valid rate, e.g. 7.1234';
+  @override
+  String get fxCurrencyDecimalsImmutable =>
+      'Decimal places cannot be changed after creation';
+  @override
+  String get fxCurrencyDecimalsUnknownHint =>
+      'This legacy currency has unknown decimal places and cannot be used for new entries; only metadata can be edited.';
+  @override
+  String get fxCurrencyDecimalsUnknownBadge => 'Unknown decimals';
+  @override
+  String get fxCurrencyDisabledBadge => 'Disabled';
+  @override
+  String get fxCurrencyReadOnly => 'Read-only';
+  @override
+  String get fxCurrencyNoRate => 'No rate set';
+  @override
+  String get fxManualRate => 'Manual rate (1 unit = CNY)';
+  @override
+  String get fxManualRateHint =>
+      'Leave blank to keep unchanged; digits and a dot only';
+  @override
+  String get fxClearManualRate => 'Clear manual rate';
+  @override
+  String get fxManualCleared => 'Manual rate cleared';
+  @override
+  String get fxSettingsTitle => 'Online exchange rates';
+  @override
+  String get fxEnabled => 'Enable online exchange rates';
+  @override
+  String get fxConsentTitle => 'Privacy consent';
+  @override
+  String get fxConsentBody =>
+      'Online rates only send selected currency codes to the rate source; no ledger data, amounts, or personal information is uploaded. Sources: Frankfurter and the European Central Bank (ECB).';
+  @override
+  String get fxConsentAgree => 'Agree and enable';
+  @override
+  String get fxSelfHostUrl => 'Self-hosted FX URL (optional)';
+  @override
+  String get fxSelfHostHint =>
+      'HTTPS base URL only; leave blank to use the official source.';
+  @override
+  String get fxSourceOrder => 'Rate source order';
+  @override
+  String get fxLastSync => 'Last sync';
+  @override
+  String get fxNeverSynced => 'Never synced';
+  @override
+  String get fxRateExpired => 'Outdated';
+  @override
+  String get fxRefreshNow => 'Refresh now';
+  @override
+  String get fxSyncCatalog => 'Sync currency catalog';
+  @override
+  String get fxOfflineGuide =>
+      'When offline, you can still set manual rates per currency; online updates resume when connected.';
+  @override
+  String get fxSyncSuccess => 'Exchange rates refreshed';
+  @override
+  String get fxNoRateCurrencies => 'No foreign currencies to update';
+  @override
+  String get fxDisabled => 'Online exchange rates are off';
+  @override
+  String fxCatalogMerged(int inserted, int updated, int skipped) =>
+      'Catalog synced: $inserted added, $updated updated, $skipped skipped';
 }
