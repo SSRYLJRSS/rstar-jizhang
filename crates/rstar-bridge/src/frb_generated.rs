@@ -2327,11 +2327,11 @@ fn wire__crate__api__fx_accept_consent_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api__version = <i64>::sse_decode(&mut deserializer);
+            let api_version = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::fx_accept_consent(api__version)?;
+                    let output_ok = crate::api::fx_accept_consent(api_version)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2764,11 +2764,11 @@ fn wire__crate__api__fx_set_settings_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api__input = <crate::api::FxSettingsInput>::sse_decode(&mut deserializer);
+            let api_input = <crate::api::FxSettingsInput>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::fx_set_settings(api__input)?;
+                    let output_ok = crate::api::fx_set_settings(api_input)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
