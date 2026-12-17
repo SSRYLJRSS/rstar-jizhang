@@ -243,6 +243,175 @@ fn wechat_pay_detail_relaxed_fail_closed_cases() {
     assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 1234);
 }
 
+fn wechat_missing_title_standalone_lines(amount: &str, status: &str) -> Vec<OcrLine> {
+    let mut lines = vec![line(amount, 80, 100)];
+    let mut rows = row_pair(&[
+        ("当前状态", status),
+        ("商户全称", "合成商户"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    for l in &mut rows {
+        l.top += 60;
+        l.bottom += 60;
+    }
+    lines.extend(rows);
+    lines
+}
+
+#[test]
+fn wechat_missing_title_detail_variants_positive() {
+    // 缺“账单详情”标题但保留多项详情锚点：bill_detail 兜底解析支出。
+    let labeled = row_pair(&[
+        ("当前状态", "已支付"),
+        ("付款金额", "12.30"),
+        ("商户全称", "合成商户"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &labeled);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.bill_detail"));
+    assert_eq!(parsed.outcome.page, PageKind::BillDetail);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1230);
+    assert_eq!(draft.note, "合成商户");
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+    assert_eq!(draft.source, "auto:wechat:ocr_bill_detail");
+
+    // 缺标题且无金额标签：独立金额行 + 详情上下文仍可解析。
+    let standalone = wechat_missing_title_standalone_lines("-12.30", "已支付");
+    let parsed = parsed_ok(WECHAT, VER, &standalone);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.bill_detail"));
+    assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 1230);
+    assert_eq!(
+        parsed.outcome.draft.as_ref().unwrap().kind,
+        BillKind::Expense
+    );
+
+    // 缺标题但状态为“支付成功”：pay_detail 仍先命中，页型保持 PaySuccess。
+    let pay = wechat_missing_title_standalone_lines("-12.30", "支付成功");
+    let parsed = parsed_ok(WECHAT, VER, &pay);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail"));
+    assert_eq!(parsed.outcome.page, PageKind::PaySuccess);
+    assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 1230);
+}
+
+#[test]
+fn wechat_missing_title_fallback_fail_closed_cases() {
+    // 仅 2 个详情锚点（缺标题又缺其它锚点）：不放宽到无锚点。
+    let mut only_two = row_pair(&[
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    only_two.push(line("-12.30", 80, 300));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &only_two)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 有 3 个锚点但没有时间/单号交易锚点：仍不命中。
+    let mut no_transaction = row_pair(&[
+        ("当前状态", "已支付"),
+        ("商户全称", "合成商户"),
+        ("支付方式", "零钱"),
+    ]);
+    no_transaction.push(line("-12.30", 80, 300));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_transaction)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 缺金额：NoAmount。
+    let no_amount = row_pair(&[
+        ("当前状态", "已支付"),
+        ("商户全称", "合成商户"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_amount)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    // 多个独立金额候选：MultipleAmounts。
+    let mut multiple = wechat_missing_title_standalone_lines("-12.30", "已支付");
+    multiple.push(line("-0.02", 80, 700));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &multiple)).unwrap_err(),
+        OcrParseError::MultipleAmounts
+    );
+
+    // 失败页：仍按 FailedPage 拒绝。
+    let mut failed = wechat_missing_title_standalone_lines("-12.30", "已支付");
+    failed.push(line("支付失败", 80, 700));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &failed)).unwrap_err(),
+        OcrParseError::FailedPage
+    );
+
+    // 列表页（列表锚点 + 多笔金额）：仍按 ListPage 拒绝。
+    let mut list = wechat_missing_title_standalone_lines("-12.30", "已支付");
+    list.push(line("全部账单", 80, 700));
+    list.push(line("-0.02", 80, 760));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &list)).unwrap_err(),
+        OcrParseError::ListPage
+    );
+
+    // 无方向锚点且金额无符号：不猜方向。
+    let unsigned = wechat_missing_title_standalone_lines("12.30", "已完成");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &unsigned)).unwrap_err(),
+        OcrParseError::DirectionAmbiguous
+    );
+
+    // 版本前缀不匹配仍拒绝。
+    let version_bad = wechat_missing_title_standalone_lines("-12.30", "已支付");
+    let parsed = parse_ocr(&input(WECHAT, "7.9.0", &version_bad)).unwrap_err();
+    assert_eq!(parsed, OcrParseError::VersionMismatch);
+}
+
+#[test]
+fn ocr_line_diag_reports_anchors_without_raw_text() {
+    let lines = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let diag = ocr_line_diag(&lines);
+    assert!(diag.has_pay_success);
+    assert!(!diag.has_bill_detail);
+    assert!(diag.has_amount_label);
+    assert!(diag.has_order_label);
+    assert!(diag.has_time);
+    assert!(!diag.has_status);
+    assert!(diag.has_merchant);
+    assert!(!diag.has_pay_method);
+    assert!(!diag.has_failure);
+    assert!(!diag.has_list);
+    assert_eq!(diag.amount_lines, 1);
+    let summary = diag.summary();
+    assert!(summary.contains("has_pay_success=1"));
+    assert!(summary.contains("has_bill_detail=0"));
+    assert!(summary.contains("amount_lines=1"));
+    assert!(!summary.contains("35.20"));
+    assert!(!summary.contains("合成商户"));
+    assert!(!summary.contains("4200001234567890"));
+
+    let bad = ocr_line_diag(&stack(&["支付失败", "全部账单", "账单详情"]));
+    assert!(bad.has_failure);
+    assert!(bad.has_list);
+    assert!(bad.has_bill_detail);
+    assert!(!bad.has_pay_success);
+    assert_eq!(bad.amount_lines, 0);
+}
+
 #[test]
 fn geometry_sorts_shuffled_rows_reading_order() {
     let mut lines = pay_lines("-35.20");

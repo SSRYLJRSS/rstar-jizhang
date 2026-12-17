@@ -361,13 +361,15 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         Ok(parsed) => parsed,
         Err(error) => {
             let code = crate::ocr_result::parse_error_code(&error);
+            let diag = rstar_autoparse::ocr::ocr_line_diag(&lines);
             let line = format!(
-                "auto_ocr stage=parse pkg={} lines={} result={} reason={} bbox_clamped={}",
+                "auto_ocr stage=parse pkg={} lines={} result={} reason={} bbox_clamped={} {}",
                 jni_diag_token(&pkg),
                 lines.len(),
                 code,
                 error.name(),
-                bbox_clamped
+                bbox_clamped,
+                diag.summary()
             );
             auto_write_diag(&mut env, &svc, &line);
             return code;

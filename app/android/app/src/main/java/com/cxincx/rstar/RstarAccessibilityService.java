@@ -115,7 +115,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             // 未成功 startForeground 时忽略
         }
-        dismissPanel();
+        dismissPanel(); AutoOcr.clearFeedback();
         mPanelIo.shutdownNow();
         if (mPipeline != null) {
             mPipeline.shutdown();

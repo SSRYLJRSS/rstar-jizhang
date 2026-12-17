@@ -9,14 +9,14 @@ import java.util.Locale;
  * 最近窗口状态事件（含服务连接时由可用根/窗口得到的 bootstrap 观察）。窗口/根信号为
  * 当前活跃窗口，低延迟但部分 ROM/应用拿不到根包名；事件/连接 bootstrap 兜底用于两者
  * 都取不到包名时，仅信任白名单包、排除系统 UI/输入法/自身干扰。证据长期有效（10 分钟），
- * 不因同页停留超过 30 秒而失效；其它真实应用的状态切换、服务重连或锁屏/系统浮层阻塞
- * 才会使其失效或等待，避免抓到错误页面。
+ * 不因同页停留超过 30 秒而失效；其它真实应用的状态切换会使其失效，服务重连保留证据，
+ * 锁屏/系统浮层阻塞时只等待，避免抓到错误页面。
  */
 final class OcrForegroundResolver {
 
     /**
-     * 受支持应用窗口状态事件与连接 bootstrap 的长期可信时长；切到其他真实应用或服务
-     * 重连会提前清除，锁屏/系统浮层阻塞时只 pending 不确认。
+     * 受支持应用窗口状态事件与连接 bootstrap 的长期可信时长；切到其他真实应用会提前
+     * 清除，服务重连保留原时间戳不刷新，锁屏/系统浮层阻塞时只 pending 不确认。
      */
     static final long RECENT_EVENT_TTL_MS = 10L * 60L * 1000L;
     /** 收起面板后等待弱信号稳定的最短时间，避免面板收起动画中误确认。 */
@@ -91,11 +91,12 @@ final class OcrForegroundResolver {
         return lower.contains("systemui") || lower.contains("inputmethod");
     }
 
-    /** 服务连接时重置本次连接的事件/观察证据，避免沿用断连期间的旧应用状态。 */
+    /**
+     * 服务重连只重置本次连接的诊断字段，不清已观察到的白名单前台证据：
+     * 部分 ROM/应用前台页拿不到窗口/根包名，重连后若清空证据会永远无法确认；
+     * 真实其它应用的状态切换仍会清除证据，TTL 仍按原时间戳计算。
+     */
     synchronized void onServiceConnected() {
-        recentTrustedPkg = "";
-        recentTrustedAtMs = 0L;
-        recentTrustedSource = SOURCE_NONE;
         lastEventPkg = "";
         lastEventAtMs = 0L;
         firstSupportedPkg = "";

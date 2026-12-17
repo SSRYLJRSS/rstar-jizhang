@@ -143,7 +143,17 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
-        <!-- ADR-0079：快捷设置磁贴入口（P3 唯一 OCR 入口；仅作入口不保活）。
+        <!-- ADR-0079：磁贴透明触发页。TileService 用 startActivityAndCollapse 拉起本页，
+             由系统收起快捷设置并让底层应用恢复焦点；不绘制界面、立即 finish。 -->
+        <activity
+            android:name="com.cxincx.rstar.AutoOcrTriggerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+        <!-- ADR-0079：快捷设置磁贴入口（P3 唯一 OCR 触发入口；仅作入口不保活）。
              必须写完全限定名（AGP namespace 是 com.cxincx.rstar_flutter）。 -->
         <service
             android:name="com.cxincx.rstar.AutoOcrTileService"

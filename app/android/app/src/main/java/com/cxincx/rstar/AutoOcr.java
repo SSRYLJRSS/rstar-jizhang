@@ -18,7 +18,6 @@ import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
-import android.widget.Toast;
 
 import com.cxincx.rstar_flutter.R;
 import com.equationl.ncnnandroidppocr.OCR;
@@ -45,7 +44,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>只负责：前置门控、收起通知栏并确认前台白名单包、无障碍 takeScreenshot、
  * HardwareBuffer → 软件 Bitmap 生命周期、ncnn OCR 检测、按行组装 bbox/置信度并调用
- * Rust JNI、结果码 Toast 与脱敏诊断。规则/币种/入库/草稿全部在 Rust；截图与位图只在
+ * Rust JNI、结果小横幅与脱敏诊断。规则/币种/入库/草稿全部在 Rust；截图与位图只在
  * 内存里处理，不落盘、不缓存。
  */
 final class AutoOcr {
@@ -58,6 +57,8 @@ final class AutoOcr {
     /** 最后一次识别后闲置释放模型，避免长期占用 native 内存。 */
     private static final long IDLE_RELEASE_MS = 5L * 60L * 1000L;
     private static final long FOREGROUND_POLL_MS = 80L;
+    /** 透明触发页 finish 后等待系统把焦点/窗口状态还给底层应用，再开始前台确认。 */
+    private static final long TRIGGER_SETTLE_MS = 350L;
     /**
      * 窗口列表里长时间没有任何活动窗口时，按面板仍未收起处理。
      * 个别 ROM 不在无障碍窗口列表标记通知栏/控制中心为活动，但点击磁贴时面板必然展开；
@@ -165,6 +166,9 @@ final class AutoOcr {
         }
         Context rawApp = ctx.getApplicationContext();
         final Context app = rawApp == null ? ctx : rawApp;
+        // 新请求开始先清掉旧结果横幅与旧草稿面板，避免被下一次截屏带进画面。
+        OcrFeedback.clear();
+        dismissExistingPanel();
         if (Build.VERSION.SDK_INT < 31) {
             precheckFail(app, R.string.ocr_requires_android12, "ApiBelow31");
             return;
@@ -194,7 +198,7 @@ final class AutoOcr {
         long last = LAST_ATTEMPT_ELAPSED_MS.get();
         if (!BUSY.compareAndSet(false, true)) {
             diag(app, "ocr stage=precheck reason=Busy result=9");
-            showToast(app, R.string.ocr_busy);
+            showFeedback(app, R.string.ocr_busy);
             return;
         }
         if (last > 0 && now - last < MIN_INTERVAL_MS) {
@@ -207,7 +211,7 @@ final class AutoOcr {
         final long seq = REQUEST_SEQ.incrementAndGet();
         ACTIVE_SEQ.set(seq);
         if (!sEngineReady) {
-            showToast(app, R.string.ocr_recognizing);
+            showFeedback(app, R.string.ocr_recognizing);
         }
         try {
             OCR_EXECUTOR.execute(() -> runOcrTask(seq, app, svc));
@@ -270,10 +274,14 @@ final class AutoOcr {
 
     private static void precheckFail(Context app, int resId, String reason) {
         diag(app, "ocr stage=precheck reason=" + reason);
-        showToast(app, resId);
+        showFeedback(app, resId);
     }
 
     private static void runOcrTask(final long seq, final Context app, final RstarAccessibilityService svc) {
+        if (ACTIVE_SEQ.get() != seq) {
+            return;
+        }
+        waitForTriggerSettle(seq);
         if (ACTIVE_SEQ.get() != seq) {
             return;
         }
@@ -290,6 +298,11 @@ final class AutoOcr {
                         + " waited_ms=" + fg.waitedMs);
         long taskStart = SystemClock.elapsedRealtime();
         try {
+            // 截屏前再次确认旧横幅已从窗口移除，并复核请求仍有效。
+            OcrFeedback.clearBlocking();
+            if (ACTIVE_SEQ.get() != seq) {
+                return;
+            }
             ScreenshotApi31.capture(seq, app, svc, fg.pkg, taskStart);
             // 前台确认不计入看门狗；截屏发起后才开始计时，避免收起通知栏/冷启动误超时。
             MAIN.postDelayed(() -> onWatchdog(seq, app), WATCHDOG_MS);
@@ -297,6 +310,35 @@ final class AutoOcr {
             finishRequest(seq, app, R.string.ocr_capture_failed,
                     "ocr stage=capture reason=CaptureFailed");
         }
+    }
+
+    /** 透明触发页已触发 request 并立即 finish；给系统 350ms 把前台窗口状态还给底层应用。 */
+    private static void waitForTriggerSettle(long seq) {
+        long deadline = SystemClock.elapsedRealtime() + TRIGGER_SETTLE_MS;
+        while (ACTIVE_SEQ.get() == seq) {
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0L) {
+                break;
+            }
+            SystemClock.sleep(Math.min(remaining, 40L));
+        }
+    }
+
+    private static void dismissExistingPanel() {
+        final RstarAccessibilityService svc = RstarAccessibilityService.sInstance;
+        if (svc == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            svc.dismissPanel();
+        } else {
+            MAIN.post(svc::dismissPanel);
+        }
+    }
+
+    /** 无障碍服务销毁时移除结果横幅；由 {@link RstarAccessibilityService#onDestroy()} 调用。 */
+    static void clearFeedback() {
+        OcrFeedback.clear();
     }
 
     private static ForegroundResult confirmForeground(
@@ -735,7 +777,7 @@ final class AutoOcr {
         if (ACTIVE_SEQ.compareAndSet(seq, 0L)) {
             BUSY.set(false);
             diag(app, "ocr stage=watchdog reason=Timeout result=9");
-            showToast(app, R.string.ocr_internal_error);
+            showFeedback(app, R.string.ocr_internal_error);
             scheduleIdleRelease(app);
         }
     }
@@ -749,7 +791,7 @@ final class AutoOcr {
             diag(app, diagLine);
         }
         if (owner) {
-            showToast(app, toastRes);
+            showFeedback(app, toastRes);
             scheduleIdleRelease(app);
         }
     }
@@ -1143,18 +1185,8 @@ final class AutoOcr {
         }
     }
 
-    private static void showToast(Context app, int resId) {
-        if (app == null || resId == 0) {
-            return;
-        }
-        MAIN.post(
-                () -> {
-                    try {
-                        Toast.makeText(app, resId, Toast.LENGTH_SHORT).show();
-                    } catch (Throwable ignored) {
-                        // Toast 失败不影响记账链路。
-                    }
-                });
+    private static void showFeedback(Context app, int resId) {
+        OcrFeedback.show(app, resId);
     }
 
     private static final class ForegroundResult {

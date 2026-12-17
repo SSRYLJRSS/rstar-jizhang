@@ -314,9 +314,19 @@ public final class OcrForegroundResolverTest {
                 "bootstrap can confirm when live signals/events are unavailable");
 
         resolver.onServiceConnected();
-        check(resolver.bootPackage().isEmpty(), "service connect clears previous bootstrap");
-        check(resolver.recentTrustedPackage(6000L).isEmpty(),
-                "service connect clears previous trusted evidence");
+        check(resolver.bootPackage().isEmpty(), "service connect clears previous bootstrap diag");
+        check(ALIPAY.equals(resolver.recentTrustedPackage(6000L)),
+                "service connect keeps previous trusted evidence");
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                6000L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED
+                        && ALIPAY.equals(d.pkg)
+                        && d.source == OcrForegroundResolver.SOURCE_BOOTSTRAP,
+                "reconnect keeps trusted bootstrap until TTL/app switch");
 
         resolver.recordWindowEvent(ALIPAY, true, 1000L);
         resolver.recordWindowEvent("miui.systemui.plugin", true, 1500L);
@@ -409,11 +419,11 @@ public final class OcrForegroundResolverTest {
         check(resolver.recentTrustedPackage(now + 6L).isEmpty(),
                 "cleared trusted evidence has no package");
 
-        // 服务重连 reset 清除事件证据。
+        // 服务重连只清诊断，保留事件可信证据；真实其它应用切换仍会清除。
         resolver.recordWindowEvent(WECHAT, true, now + 10L);
         resolver.onServiceConnected();
-        check(resolver.recentTrustedPackage(now + 11L).isEmpty(),
-                "service reset clears event evidence");
+        check(WECHAT.equals(resolver.recentTrustedPackage(now + 11L)),
+                "service reset keeps trusted event evidence");
         check(resolver.lastEventPackage().isEmpty(), "service reset clears last event diag");
         d = resolver.resolve(
                 OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
@@ -421,8 +431,58 @@ public final class OcrForegroundResolverTest {
                 "",
                 "",
                 false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED
+                        && WECHAT.equals(d.pkg)
+                        && d.source == OcrForegroundResolver.SOURCE_EVENT,
+                "reconnect keeps trusted event confirmation");
+        resolver.recordWindowEvent("com.example.other", true, now + 12L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                now + 13L,
+                "",
+                "",
+                false);
         check(d.result == OcrForegroundResolver.RESULT_PENDING,
-                "service reset prevents stale event confirmation");
+                "real other app still clears after reconnect");
+    }
+
+    private static void triggerAndServiceReconnectKeepTrust() {
+        String self = "com.cxincx.rstar_flutter";
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.recordWindowEvent(ALIPAY, true, 1000L);
+        // 透明触发页属于自身包，状态事件不得覆盖或清除底层白名单应用证据。
+        resolver.recordWindowEvent(self, self, true, 1100L);
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1200L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED && ALIPAY.equals(d.pkg),
+                "trigger activity self event keeps underlying app trust");
+
+        resolver.onServiceConnected();
+        check(ALIPAY.equals(resolver.recentTrustedPackage(1300L)),
+                "service reconnect keeps underlying app trust");
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1300L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED && ALIPAY.equals(d.pkg),
+                "service reconnect still confirms underlying app");
+        check(resolver.lastEventPackage().isEmpty(),
+                "service reconnect resets last event diagnostics");
+        resolver.recordWindowEvent("com.example.other", true, 1400L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                1500L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "other app state change clears after reconnect");
     }
 
     private static void bootstrapExpiryAndKeyguardFailClosed() {
@@ -486,11 +546,11 @@ public final class OcrForegroundResolverTest {
         check(d.result == OcrForegroundResolver.RESULT_PENDING,
                 "system overlay blocks event fallback");
 
-        // 服务重连同时清除 bootstrap 与事件证据。
+        // 服务重连保留可信证据，只重置 bootstrap/事件诊断；TTL 仍按原时间戳计算。
         resolver.onServiceConnected();
         check(resolver.bootPackage().isEmpty(), "service reset clears bootstrap diagnostics");
-        check(resolver.recentTrustedPackage(12_000L).isEmpty(),
-                "service reset clears bootstrap trust");
+        check(ALIPAY.equals(resolver.recentTrustedPackage(12_000L)),
+                "service reset keeps trusted evidence");
         d = resolver.resolve(
                 OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
                 12_000L,
@@ -498,8 +558,26 @@ public final class OcrForegroundResolverTest {
                 "",
                 false,
                 false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED
+                        && ALIPAY.equals(d.pkg)
+                        && d.source == OcrForegroundResolver.SOURCE_EVENT,
+                "service reset still confirms retained event evidence");
+        OcrForegroundResolver bootstrap = new OcrForegroundResolver();
+        bootstrap.onServiceConnected();
+        bootstrap.recordBootstrap(ALIPAY, 5000L);
+        bootstrap.onServiceConnected();
+        check(bootstrap.bootPackage().isEmpty(), "reconnect clears bootstrap diag");
+        check(ALIPAY.equals(bootstrap.recentTrustedPackage(6000L)),
+                "reconnect keeps bootstrap trust");
+        long bootstrapExpired = 5000L + OcrForegroundResolver.RECENT_EVENT_TTL_MS + 1L;
+        d = bootstrap.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                bootstrapExpired,
+                "",
+                "",
+                false);
         check(d.result == OcrForegroundResolver.RESULT_PENDING,
-                "service reset prevents bootstrap confirmation");
+                "reconnect does not refresh bootstrap TTL");
     }
 
     public static void main(String[] args) {
@@ -515,6 +593,7 @@ public final class OcrForegroundResolverTest {
         bootstrapAndSupportEventDiagnostics();
         systemDecorRootIsPendingNotUnsupported();
         eventEvidenceLongLivedBeyondOldTtl();
+        triggerAndServiceReconnectKeepTrust();
         bootstrapExpiryAndKeyguardFailClosed();
         System.out.println("OcrForegroundResolverTest PASS");
     }

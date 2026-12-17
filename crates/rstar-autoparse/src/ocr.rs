@@ -111,6 +111,135 @@ pub struct OcrParseNotes {
     pub low_confidence: bool,
 }
 
+/// 脱敏页面行诊断：只保留锚点布尔与金额行计数，不携带任何 OCR 原文。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OcrLineDiag {
+    /// 是否出现“支付成功”或英文支付成功状态。
+    pub has_pay_success: bool,
+    /// 是否出现“账单详情”标题。
+    pub has_bill_detail: bool,
+    /// 是否出现金额标签（支付金额/付款金额/订单金额/Amount）。
+    pub has_amount_label: bool,
+    /// 是否出现订单号标签。
+    pub has_order_label: bool,
+    /// 是否出现时间标签。
+    pub has_time: bool,
+    /// 是否出现当前状态标签。
+    pub has_status: bool,
+    /// 是否出现商户/商品标签。
+    pub has_merchant: bool,
+    /// 是否出现支付/付款方式标签。
+    pub has_pay_method: bool,
+    /// 是否出现失败/待处理/退款排除词。
+    pub has_failure: bool,
+    /// 是否出现列表页锚点。
+    pub has_list: bool,
+    /// 严格独立金额行数量。
+    pub amount_lines: usize,
+}
+
+impl OcrLineDiag {
+    /// 一行脱敏诊断字段，键名稳定、全为布尔/计数。
+    pub fn summary(&self) -> String {
+        format!(
+            "has_pay_success={} has_bill_detail={} has_amount_label={} has_order_label={} \
+             has_time={} has_status={} has_merchant={} has_pay_method={} has_failure={} \
+             has_list={} amount_lines={}",
+            u8::from(self.has_pay_success),
+            u8::from(self.has_bill_detail),
+            u8::from(self.has_amount_label),
+            u8::from(self.has_order_label),
+            u8::from(self.has_time),
+            u8::from(self.has_status),
+            u8::from(self.has_merchant),
+            u8::from(self.has_pay_method),
+            u8::from(self.has_failure),
+            u8::from(self.has_list),
+            self.amount_lines
+        )
+    }
+}
+
+/// 统计页面锚点与金额行数量用于失败定位；不返回任何行文本。
+pub fn ocr_line_diag(lines: &[OcrLine]) -> OcrLineDiag {
+    let mut diag = OcrLineDiag::default();
+    for line in lines {
+        let text = normalize_fullwidth_ascii(&line.text);
+        if text.contains("支付成功") || text.contains("Payment Successful") {
+            diag.has_pay_success = true;
+        }
+        if text.contains("账单详情") {
+            diag.has_bill_detail = true;
+        }
+        if text.contains("支付金额")
+            || text.contains("付款金额")
+            || text.contains("订单金额")
+            || text.contains("Amount")
+        {
+            diag.has_amount_label = true;
+        }
+        if text.contains("交易单号")
+            || text.contains("交易订单号")
+            || text.contains("订单编号")
+            || text.contains("Transaction No")
+        {
+            diag.has_order_label = true;
+        }
+        if text.contains("支付时间") || text.contains("交易时间") || text.contains("Payment Time")
+        {
+            diag.has_time = true;
+        }
+        if text.contains("当前状态") || text.contains("Current Status") {
+            diag.has_status = true;
+        }
+        if text.contains("商户全称")
+            || text.contains("商户名称")
+            || text.contains("收款方")
+            || text.contains("商品说明")
+            || text.contains("Merchant")
+        {
+            diag.has_merchant = true;
+        }
+        if text.contains("支付方式") || text.contains("付款方式") || text.contains("Payment Method")
+        {
+            diag.has_pay_method = true;
+        }
+        if [
+            "待支付",
+            "支付失败",
+            "已退款",
+            "交易关闭",
+            "处理中",
+            "Payment Failed",
+            "Refunded",
+            "Pending",
+        ]
+        .iter()
+        .any(|anchor| text.contains(anchor))
+        {
+            diag.has_failure = true;
+        }
+        if [
+            "账单列表",
+            "全部账单",
+            "筛选",
+            "本月账单",
+            "搜索",
+            "Transactions",
+            "Filter",
+        ]
+        .iter()
+        .any(|anchor| text.contains(anchor))
+        {
+            diag.has_list = true;
+        }
+        if extract_standalone_amount(&text).is_some() {
+            diag.amount_lines += 1;
+        }
+    }
+    diag
+}
+
 /// 脱敏诊断名：Display/Debug 只输出枚举名，不携带 OCR 文本，也不承担结果码映射。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OcrDiag {
@@ -559,6 +688,12 @@ const ALIPAY_BILL_DETAIL_PAIRS: &[PairSpec] = &[
         optional: true,
     },
 ];
+
+/// 微信支付/账单详情页缺标题时的详情锚点集合；至少命中 3 个且包含时间或单号锚点，
+/// 才允许 `wechat.ocr.bill_detail` 走缺标题兜底，避免无锚点放宽。
+const WECHAT_DETAIL_FALLBACK_ANCHORS: &[&str] =
+    &["当前状态", "商户全称", "支付方式", "支付时间", "交易单号"];
+const WECHAT_TRANSACTION_ANCHORS: &[&str] = &["支付时间", "交易单号"];
 
 const WECHAT_EN_PAIRS: &[PairSpec] = &[
     PairSpec {
@@ -1693,6 +1828,20 @@ struct RuleMatch {
     status_lines: Vec<usize>,
 }
 
+fn wechat_bill_detail_missing_title_lines(ordered: &OrderedLines<'_>) -> Option<Vec<usize>> {
+    let mut hits = Vec::new();
+    let mut has_transaction_anchor = false;
+    for anchor in WECHAT_DETAIL_FALLBACK_ANCHORS {
+        if let Some(idx) = find_first_line(ordered, anchor, RuleLocale::Zh, false) {
+            hits.push(idx);
+            if WECHAT_TRANSACTION_ANCHORS.contains(anchor) {
+                has_transaction_anchor = true;
+            }
+        }
+    }
+    (hits.len() >= 3 && has_transaction_anchor).then_some(hits)
+}
+
 fn match_rule(
     input: &OcrInput<'_>,
     ordered: &OrderedLines<'_>,
@@ -1707,22 +1856,19 @@ fn match_rule(
     let mut saw_failed = false;
     let mut saw_version_mismatch = false;
     for rule in candidates {
-        let mut all_lines = Vec::new();
+        let mut matched_lines = Vec::new();
         let mut all_ok = true;
         for phrase in rule.all_text {
             match find_first_line(ordered, phrase, rule.locale, false) {
-                Some(idx) => all_lines.push(idx),
+                Some(idx) => matched_lines.push(idx),
                 None => {
                     all_ok = false;
                     break;
                 }
             }
         }
-        if !all_ok {
-            continue;
-        }
         let mut status_lines = Vec::new();
-        if !rule.status_any.is_empty() {
+        if all_ok && !rule.status_any.is_empty() {
             let mut any = false;
             for phrase in rule.status_any {
                 let hits = find_all_lines(ordered, phrase, rule.locale, true);
@@ -1733,6 +1879,15 @@ fn match_rule(
             }
             if !any {
                 continue;
+            }
+        }
+        if !all_ok {
+            if rule.id != "wechat.ocr.bill_detail" {
+                continue;
+            }
+            match wechat_bill_detail_missing_title_lines(ordered) {
+                Some(lines) => matched_lines = lines,
+                None => continue,
             }
         }
         let none_hit = rule
@@ -1749,7 +1904,7 @@ fn match_rule(
                 return Ok(RuleMatch {
                     rule,
                     version_unknown: true,
-                    all_lines,
+                    all_lines: matched_lines,
                     status_lines,
                 });
             }
@@ -1760,14 +1915,14 @@ fn match_rule(
             return Ok(RuleMatch {
                 rule,
                 version_unknown: false,
-                all_lines,
+                all_lines: matched_lines,
                 status_lines,
             });
         }
         return Ok(RuleMatch {
             rule,
             version_unknown: false,
-            all_lines,
+            all_lines: matched_lines,
             status_lines,
         });
     }
