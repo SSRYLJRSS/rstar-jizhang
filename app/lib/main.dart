@@ -122,7 +122,8 @@ class _RstarAppState extends State<RstarApp> {
   Future<void> _onMigrationConfirmed() async {
     final dir = _dbDir;
     if (dir == null) return;
-    final s = stringsOf(context);
+    // 不使用 State.context 取文案：它位于 MaterialApp 之上、没有 Localizations；
+    // 原始错误原样抛出，由 MigrationPreviewDialog 在自己的 context 里本地化。
     final MigrationPreviewDto preview;
     try {
       preview = await getMigrationPreview(dir: dir);
@@ -132,14 +133,16 @@ class _RstarAppState extends State<RstarApp> {
           'migration_confirm stage=preview err=${diagErrorSummary(e)}',
         ),
       );
-      throw Exception(migrationErrorText(e, s));
+      rethrow;
     }
     final token = preview.confirmToken;
     if (token.isEmpty) {
       unawaited(
         PlatformChannel.writeDiagLog('migration_confirm stage=token err=empty'),
       );
-      throw Exception(s.migrationErrConfirmationRequired);
+      throw Exception(
+        'MIGRATION_ERR:confirmation_required: missing confirm token',
+      );
     }
     try {
       final info = await confirmMigration(dir: dir, confirmToken: token);
@@ -152,7 +155,7 @@ class _RstarAppState extends State<RstarApp> {
           'migration_confirm stage=confirm err=${diagErrorSummary(e)}',
         ),
       );
-      throw Exception(migrationErrorText(e, s));
+      rethrow;
     }
     if (!mounted) return;
     setState(() => _pendingMigration = false);
