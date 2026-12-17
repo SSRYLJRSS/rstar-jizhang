@@ -2358,6 +2358,27 @@ abstract class RstarStrings {
   String get newLink; // 新建关联
   String get noLinks; // 暂无关联
 
+  /// 关联说明：只归组，不改金额或余额。
+  String get linksIntro;
+
+  /// 关联空态 / 组内空态的步骤引导。
+  String get linksStep1;
+  String get linksStep2;
+  String get linksStep3;
+
+  /// 去明细列表按钮。
+  String get goToDetails;
+
+  /// 新建关联后的引导弹窗。
+  String get linkCreatedTitle;
+  String linkCreatedHint(String name);
+
+  /// 组内明细空态简短引导。
+  String get linkDetailsEmptyHint;
+
+  /// 批量加入关联弹窗说明（含选中笔数）。
+  String batchLinkHint(int count);
+
   /// 钻取/筛选后没有记录。
   String get emptyFilteredDetails;
 
@@ -5763,6 +5784,25 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get noLinks => '暂无关联';
   @override
+  String get linksIntro => '关联只是把几笔账目归到同一个组名，不改变金额或余额';
+  @override
+  String get linksStep1 => '① 去「明细列表」勾选几笔账目';
+  @override
+  String get linksStep2 => '② 点「加入关联」';
+  @override
+  String get linksStep3 => '③ 选已有组或新建组';
+  @override
+  String get goToDetails => '去明细列表';
+  @override
+  String get linkCreatedTitle => '已创建关联';
+  @override
+  String linkCreatedHint(String name) =>
+      '已创建「$name」。到明细列表勾选账目后点「加入关联」，选这个组就能加进去。';
+  @override
+  String get linkDetailsEmptyHint => '这个组里还没有账目。到明细列表勾选账目后点「加入关联」，选这个组就能加进去。';
+  @override
+  String batchLinkHint(int count) => '选择已有分组，或输入名称新建一个，选中的 $count 笔账目会加入该分组';
+  @override
   String get emptyFilteredDetails => '当前条件下没有记录';
   @override
   String get clearConditions => '清除条件';
@@ -9054,6 +9094,28 @@ class RstarStringsEn extends RstarStrings {
   String get newLink => 'New link group';
   @override
   String get noLinks => 'No link groups';
+  @override
+  String get linksIntro =>
+      'A link group just puts entries under one name; it does not change amounts or balances.';
+  @override
+  String get linksStep1 => '1. In Details, select a few entries';
+  @override
+  String get linksStep2 => '2. Tap "Add to group"';
+  @override
+  String get linksStep3 => '3. Pick an existing group or create a new one';
+  @override
+  String get goToDetails => 'Go to Details';
+  @override
+  String get linkCreatedTitle => 'Group created';
+  @override
+  String linkCreatedHint(String name) =>
+      'Created "$name". Select entries in Details, tap "Add to group", and choose this group.';
+  @override
+  String get linkDetailsEmptyHint =>
+      'No entries in this group yet. Select entries in Details, tap "Add to group", and choose this group.';
+  @override
+  String batchLinkHint(int count) =>
+      'Pick an existing group or enter a new name; $count selected ${count == 1 ? 'entry' : 'entries'} will be added to it.';
   @override
   String get emptyFilteredDetails => 'No entries match these conditions';
   @override

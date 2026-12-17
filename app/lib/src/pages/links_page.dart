@@ -20,16 +20,27 @@ import '../rust/api.dart';
 /// 关联页数据加载器（null = bridge；测试可注入）。
 typedef LinksLoader = Future<List<DetailLinkDto>> Function();
 
+/// 新建关联分组（null = bridge；测试可注入）。
+typedef LinkCreateLoader = Future<void> Function(String name);
+
 /// 关联分组管理页。
 class LinksPage extends StatefulWidget {
   /// 创建关联页。
-  const LinksPage({super.key, this.loadLinks, this.loadDetails});
+  const LinksPage({
+    super.key,
+    this.loadLinks,
+    this.loadDetails,
+    this.createLink,
+  });
 
   /// 列表加载器。
   final LinksLoader? loadLinks;
 
   /// 组内明细加载器。
   final Future<List<DetailDto>> Function(int linkId)? loadDetails;
+
+  /// 新建分组加载器。
+  final LinkCreateLoader? createLink;
 
   @override
   State<LinksPage> createState() => _LinksPageState();
@@ -73,42 +84,49 @@ class _LinksPageState extends State<LinksPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<String?> _askName(String title, String initial) async {
-    final controller = TextEditingController(text: initial);
-    final value = await showDialog<String>(
+  Future<String?> _askName(String title, String initial) {
+    return showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(hintText: stringsOf(context).nameHint),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(stringsOf(context).cancel),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: Text(stringsOf(context).save),
-          ),
-        ],
-      ),
+      builder: (_) => _LinkNameDialog(title: title, initial: initial),
     );
-    controller.dispose();
-    return value;
+  }
+
+  void _goToDetails() {
+    Navigator.of(context).pushNamed('/list');
   }
 
   Future<void> _create() async {
     final s = stringsOf(context);
     final name = await _askName(s.newLink, '');
-    if (name == null || name.isEmpty) return;
+    if (name == null || name.isEmpty || !mounted) return;
     try {
-      final info = await ensureDb();
-      await createDetailLink(bookId: info.bookId, name: name);
+      if (widget.createLink != null) {
+        await widget.createLink!(name);
+      } else {
+        final info = await ensureDb();
+        await createDetailLink(bookId: info.bookId, name: name);
+      }
       await _reload();
+      if (!mounted) return;
+      final goDetails = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const Key('linkCreatedDialog'),
+          title: Text(s.linkCreatedTitle),
+          content: Text(s.linkCreatedHint(name)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.close),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.goToDetails),
+            ),
+          ],
+        ),
+      );
+      if (goDetails == true && mounted) _goToDetails();
     } catch (e) {
       _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
@@ -174,10 +192,13 @@ class _LinksPageState extends State<LinksPage> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.linkTitle)),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: widget.loadLinks != null ? null : _create,
+        onPressed: widget.createLink == null && widget.loadLinks != null
+            ? null
+            : _create,
         icon: const Icon(Icons.add),
         label: Text(s.newLink),
       ),
@@ -199,14 +220,43 @@ class _LinksPageState extends State<LinksPage> {
           ? const Center(child: CircularProgressIndicator())
           : _links!.isEmpty
           ? ListView(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+              key: const Key('linksEmptyGuide'),
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s32,
+              ),
               children: <Widget>[
+                _LinksIntroBanner(text: s.linksIntro),
                 EmptyState(
                   message: s.noLinks,
                   illustration: Icon(
                     Icons.link,
                     size: Tokens.iconEmpty,
-                    color: Theme.of(context).colorScheme.outline,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                AppCard(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(s.linksStep1, style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: Tokens.s8),
+                      Text(s.linksStep2, style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: Tokens.s8),
+                      Text(s.linksStep3, style: theme.textTheme.bodyMedium),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: Tokens.s16),
+                Center(
+                  child: FilledButton.icon(
+                    key: const Key('linksGoDetails'),
+                    onPressed: _goToDetails,
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: Text(s.goToDetails),
                   ),
                 ),
               ],
@@ -218,9 +268,15 @@ class _LinksPageState extends State<LinksPage> {
                 Tokens.s16,
                 Tokens.s32 * 2,
               ),
-              itemCount: _links!.length,
+              itemCount: _links!.length + 1,
               itemBuilder: (_, index) {
-                final link = _links![index];
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: Tokens.s12),
+                    child: _LinksIntroBanner(text: s.linksIntro),
+                  );
+                }
+                final link = _links![index - 1];
                 return Padding(
                   padding: const EdgeInsets.only(bottom: Tokens.s12),
                   child: AppCard(
@@ -272,6 +328,85 @@ class _LinksPageState extends State<LinksPage> {
   }
 }
 
+/// 关联命名对话框（自管 controller 生命周期，避免关闭动画期间被提前释放）。
+class _LinkNameDialog extends StatefulWidget {
+  const _LinkNameDialog({required this.title, required this.initial});
+
+  final String title;
+  final String initial;
+
+  @override
+  State<_LinkNameDialog> createState() => _LinkNameDialogState();
+}
+
+class _LinkNameDialogState extends State<_LinkNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(hintText: s.nameHint),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(s.save),
+        ),
+      ],
+    );
+  }
+}
+
+/// 关联页顶部轻量说明条。
+class _LinksIntroBanner extends StatelessWidget {
+  const _LinksIntroBanner({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      padding: const EdgeInsets.all(Tokens.s12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.info_outline, size: Tokens.iconMd, color: color),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LinkDetailsSheet extends StatefulWidget {
   const _LinkDetailsSheet({
     required this.link,
@@ -319,6 +454,12 @@ class _LinkDetailsSheetState extends State<_LinkDetailsSheet> {
     } catch (_) {}
   }
 
+  void _goToDetails() {
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    navigator.pushNamed('/list');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -363,7 +504,27 @@ class _LinkDetailsSheetState extends State<_LinkDetailsSheet> {
             if (rows == null)
               const Center(child: CircularProgressIndicator())
             else if (rows.isEmpty)
-              EmptyState(message: widget.empty)
+              Column(
+                key: const Key('linkDetailsEmptyGuide'),
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EmptyState(message: widget.empty, compact: true),
+                  Text(
+                    s.linkDetailsEmptyHint,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s12),
+                  FilledButton.icon(
+                    key: const Key('linkDetailsGoDetails'),
+                    onPressed: _goToDetails,
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: Text(s.goToDetails),
+                  ),
+                ],
+              )
             else
               Flexible(
                 child: ListView.separated(
