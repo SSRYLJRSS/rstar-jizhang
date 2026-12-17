@@ -14,8 +14,10 @@
 | 全量窗口记录 | `dayGroupsWindow(...)` | 六维构成、日柱的展示层聚合输入 |
 | 月汇总与趋势 | `chartSummary(...)`、`expenseTrendWindows(...)` | 使用显式窗口，不传 0 占位 |
 | 分页明细与全量搜索合计 | `searchDetailsPage(...) -> SearchPageDto` | `rows` 为当前页；`totalCount/totalAmountCents` 为同条件全量结果 |
-| 统一保存 | `saveDetailFull(input: DetailSaveInput)` | 新增/编辑/再记/草稿共用 |
-| 成员分摊 | `listDetailMembers(detailId)`、`setDetailMembers(detailId, shares)`；`DetailDto.hasMemberSplit`（ADR-0076） | 真实金额存在于 `MemberShareDto`，不能用 id 数量平均分配；item 54 方案 B 后新建支出/收入不再写默认分摊 |
+| 统一保存 | `saveDetailFull(input: DetailSaveInput)` | 新增/编辑/再记/草稿共用；ADR-0081 后 `DetailSaveInput` 无标签/商家/分摊金额字段，仅 `counterpartyMemberId`（借贷对方） |
+| 借贷对方与成员 | `list_members`/`save_member`/`delete_member`；`DetailDto.counterpartyMemberId/Name/Deleted`；`DetailSaveInput.counterpartyMemberId` | 成员只服务借贷对方；有 live 成员账本新建/清空/切换 BORROW 必选 live 同账本成员；旧已删对方显示已删除且未改可保存；非借贷传对方 id 拒绝；组合借贷禁止（ADR-0081） |
+| 迁移预检/确认（v12） | `get_migration_preview(dir)`、`confirm_migration(dir, confirm_token)`；`AppInfo.pendingMigration`；`MigrationPreviewDto.cleanup_items`/`announcement_required`/`combo_split_details` | 旧库有数据变化时根级阻塞公告列出删除/清理分类与名称（不限分摊用户）；零变化静默迁移；确认传 token |
+| 旧备份恢复 | `inspect_restore_backup`/`restore_backup(...confirm_token)`、`inspect_bundle`/`confirm_rstar_restore`、`inspect_ledger_restore`/`commit_ledger_restore(...confirm_token)` | 先沙箱预检展示迁移公告，确认后 token 提交；失败/变化回滚原版本、不换库、不 bump epoch |
 | 偏好 | `getConfig/setConfig` | 只存 UI 显示偏好 |
 | 悬浮窗数据 | `nativePanelData(draftId)` 返回的 panel_json、分类树和 `groupName` | 原生只读和渲染 |
 | 悬浮窗入账 | `nativeConfirmDraft` / `nativeDiscardDraft` → Rust | 不在 Kotlin 重写 |
@@ -37,8 +39,8 @@
 | `expenseTrendWindows` | `bookId/windowStarts/windowEnds`；返回 `Int64List`，只优化支出序列 |
 | `searchDetailsPage` | `bookId/keyword/filter: SearchFilterDto/limit/offset`；返回 `SearchPageDto` |
 | `SearchPageDto` | `rows/hasMore/totalCount/totalAmountCents`；没有收入/支出分项 |
-| `saveDetailFull` | 唯一命名参数 `input: DetailSaveInput`；`DetailSaveInput` 含 `memberShares` |
-| `listDetailMembers` / `setDetailMembers` | 按 `detailId` 读取/覆盖 `MemberShareDto`；非空分摊合计必须等于明细金额 |
+| `saveDetailFull` | 唯一命名参数 `input: DetailSaveInput`；ADR-0081 后含 `counterpartyMemberId`（无 `tagIds/shopId/memberShares`） |
+| `list_members` / `save_member` / `delete_member` | 成员 CRUD；默认标记可编辑、任意成员软删；`list_detail_members/set_detail_members` 已删除 |
 | `listAccountsFull` | `bookId`；返回 `AccountsPageDto` |
 | `listBooks` / `switchBook` | 账本列表 / `switchBook(bookId)` |
 | `insertBook` | `name/monthStart/currencyId`；创建后自动切到新账本 |
@@ -132,7 +134,7 @@ balance      == income - expense
 
 若不相等，先查窗口、类型、软删、not_include 和缓存，不用 UI 强行改数字。
 
-## 4. 六维构成聚合
+## 4. 三维构成聚合（ADR-0081）
 
 ### 4.1 输入
 
@@ -142,29 +144,22 @@ balance      == income - expense
 
 - 支出/收入分类树。
 - 账户列表。
-- 标签列表。
-- 成员列表。
-- 商家列表。
 
 账本切换或字典编辑返回后必须失效缓存。
 
 ### 4.2 维度定义
 
+schema v12（ADR-0081）后标签、成员分摊、商家已退场，报表只有三维：
+
 | 维度 | 每条支出记录的归属 | 空值桶 | 占比分母 | 钻取 |
 |---|---|---|---|---|
 | 大类 | `groupId` 对应一级分类 | 未设置分类 | 普通支出总额 | `/list` 的 `groupId` |
 | 小类 | `categoryId` 对应二级分类 | 未设置分类 | 普通支出总额 | `categoryId` |
-| 标签 | `tagIds` 去重后，每个标签各计该笔完整金额 | 无标签 | 所有标签桶金额之和（含无标签） | `tagIds=[id]` |
-| 角色 | `memberIds` 去重后，每个成员各计该笔完整金额 | 未设置成员 | 所有成员桶金额之和（含未设置） | `memberIds=[id]` |
 | 账户 | `accountId` | 未设置账户 | 普通支出总额 | `accountId` |
-| 商家 | `shopId` | 未填写商家 | 普通支出总额 | `shopId` |
 
 重要：
 
-- 标签/成员是**多归属参与金额**，不是分摊金额。一条 100 元记录有两个标签，则两个标签各 100 元；桶合计可以是 200 元。
-- `DetailDto.memberIds` 只有归属 id；真实成员分摊金额存在于 `MemberShareDto`，需通过 `listDetailMembers(detailId)` 逐笔查询，且非空分摊合计必须等于明细金额。首版报表选择“多归属完整金额”，不得按人数平均生成不存在的分摊。
-- 若以后需要“按真实成员分摊金额”的报表，需要另立产品口径、批量读取/性能方案和 ADR；问题不是没有分摊模型，而是当前列表 DTO 不含分摊金额且逐笔读取会产生 N+1。
-- 同一行重复 id 先去重，避免重复累加。
+- 不存在的标签/成员/商家维度与聚合分支不得保留或伪造；借贷/转账/系统行不进普通支出构成。
 - 字典中找不到历史 id 时保留“已删除/未知项（id 不暴露在用户文案中）”桶，不静默丢弃。
 
 ### 4.3 排行、其他与百分比
@@ -181,8 +176,8 @@ balance      == income - expense
 `SearchFilterDto` 的 0 通常表示“不限制”，不能直接表达“tagIds 为空”或“shopId 为 0 且要求只看空值”；该 DTO 也没有独立的收支类型字段。因此报表不要借用全局搜索页拼凑钻取。
 
 - 沿用当前报表 → `/list` 的入口，扩展 ListPage 的 Dart 路由参数与 `_filterMonth` 本地谓词。
-- 普通有效 id 使用对应字段比较；空值桶使用显式 `emptyDimension`，不能用 0 混淆“不限制”。
-- 标签/成员的普通 id 采用“任一命中”；空值分别检查 `tagIds.isEmpty` / `memberIds.isEmpty`。
+- 普通有效 id 使用对应字段比较；空值桶使用显式 `emptyDimension`（`group`/`category`/`account`），不能用 0 混淆“不限制”。
+- 标签/成员/商家维度与参数已删除，旧路由参数忽略。
 - 所有钻取都在同一完整窗口记录上过滤，并重新计算收入/支出/结余；标题标注当前条件。
 - 如果未来要求服务端分页处理超大年窗口，需另立 ADR 扩展查询合同。
 
@@ -195,9 +190,8 @@ bookId        = 当前账本
 startMs/endMs = 当前月、年或日的显式窗口，二者都必须 >0
 title         = 用户可读条件
 detailType    = 0 支出或 1 收入
-groupId/categoryId/accountId/shopId = 当前有效单值桶，0 表示未指定
-tagIds/memberIds = 当前有效多值桶，空列表表示未指定
-emptyDimension = 空字符串，或 group/category/tag/member/account/shop 之一
+groupId/categoryId/accountId = 当前有效单值桶，0 表示未指定
+emptyDimension = 空字符串，或 group/category/account 之一
 ```
 
 ListPage 行为：
@@ -273,9 +267,8 @@ bookId + periodMode + anchor + startMs + endMs + dataRevision
 - UI 校验不能代替 Rust 校验，也不能削弱 Rust 校验。
 - 保存失败保留草稿；成功后才清状态/返回。
 - 再记只重置规定字段；自动草稿不绕过统一保存。
-- 成员分摊遵守 ADR-0035 与 ADR-0076：未显式修改成员时，`memberShares=null` 采用补丁语义；无分摊不处理，单人分摊随金额同步，多人分摊改金额时由 Rust 返回 `Invalid`，不能自动清空、平均或按比例缩放。item 54 方案 B 后新支出/收入不写任何成员分摊；借贷「对方」保留单选成员选择器与原语义。
-- 当前 Flutter `MemberPickerSheet` 是**单选**，并不存在现成的多人分摊金额编辑器。UI-04 只需保留拒绝校验、错误提示和全部输入；若要实现多人编辑器属于新功能，先停止并另批需求，不能伪造“打开现有编辑器重新确认”的流程。
-- 跨账本转移本地预检用只读 `DetailDto.hasMemberSplit` 与 Rust 同口径：仅单个默认成员全额视为无分摊，多人/非默认/金额不符/真实 legacy JSON 仍提示成员分摊不可转移（ADR-0075 §6、ADR-0076 §2）。
+- ADR-0081：支出/收入不写任何成员关联；借贷「对方」是单选 live 同账本成员（有 live 成员必选，旧已删对方未改可保存，`counterpartyMemberId: 0` 清除）；非借贷传对方 id 拒 `MEMBER_ERR:counterparty_not_allowed:`；组合账户禁止借贷（`combo_loan_not_allowed`）；借贷带对方切非借贷仅确认后传 `Some(0)` 同步清除。旧已删对方文案用 `memberDeletedLabel(name)`。
+- 跨账本转移本地预检按 `DetailDto.counterpartyMemberId` 与 Rust 同口径：BORROW 带对方（含旧删）提示 `transferMember`（`TRANSFER_ERR:unsupported_member:`）；无对方且目标账本有 live 成员提示 `transferCounterpartyRequired`；目标无 live 可迁移。
 
 ### 8.2 多账本
 
@@ -305,12 +298,12 @@ bookId + periodMode + anchor + startMs + endMs + dataRevision
 
 1. 普通收入 8,900.00、普通支出 2,405.00，核对结余 6,495.00。
 2. 月初起点非 1 日的跨月账单月。
-3. 一笔转账、一笔借贷、一笔软删、一笔 `not_include=true`。
-4. 一笔两个标签、一笔无标签。
-5. 一笔两个成员、一笔无成员。
-6. 一笔无商家、一个长名称账户。
+3. 一笔转账、一笔带对方借贷、一笔无对方借贷（无 live 成员账本）、一笔软删、一笔 `not_include=true`。
+4. 一笔有账户支出、一笔未设置账户支出（三维构成空值桶）。
+5. 一个已软删成员被旧借贷引用，显示已删除且未改可保存。
+6. 一个长名称账户。
 7. 自然年首尾边界记录。
 8. 超 12 个小类的大类和超过一页的明细。
-9. 单人分摊与多人历史分摊各一笔；多人记录改金额必须保留 Rust Invalid 与 UI 输入，不得静默均摊/清空/缩放。
+9. 旧 v11 升级样本：含真实分摊、单默认全额、旧 BORROW 组合组、标签/商家/旧预算/保存筛选/模板/auto_maps，核对预检公告清单与迁移后 v12 结果。
 
 逐页核对总量、桶量、钻取条数和恢复后的变化。任何不一致都必须回到数据合同定位。

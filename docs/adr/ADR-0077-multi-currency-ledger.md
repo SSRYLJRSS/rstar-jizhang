@@ -1,7 +1,7 @@
 # ADR-0077：多币种账本与汇率（Plan B、高精度汇率与旧非 RMB 审计门）
 
 - 编号说明：契约原稿编号为 ADR-0076，但 0076 已被 `ADR-0076-member-tag-shop-retirement-plan-b.md` 占用，本文顺延为 ADR-0077。
-- 状态：**提议（Proposed，待 owner 最终确认公共边界后批准）**；owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施。
+- 状态：**提议（Proposed，待 owner 最终确认公共边界后批准）**；owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施；后续 schema v12 由 ADR-0081 定义（`detail_members` 无金额仅借贷对方、旧 `member_amount_json` 删除；本 ADR 的 Plan B 金额/汇率/审计/显示语义继续有效）。
 - 相关：ADR-0027（本地日历区间由宿主计算）、ADR-0031（非人民币账本设计门；本 ADR 采用其方案 B 并把短期止血转为长期语义，获批后由文档卡更新 ADR-0031 状态与索引）、ADR-0037（v5.2 UI 视觉）、ADR-0045/0047/0048（只加不删迁移）、ADR-0058（自动记账 INI 规则）、ADR-0075（跨账本转移 v2）
 - 依据：合并方案 `multicurrency-plan-merged-2026-12-15.md`、调查 A/B、三轮两路契约互审（2026-12-15，基线 `origin/main` @ `7f27e8b`；第三轮 UX B1 与 facts R7–R8/n1–n4 已吸收）。Stage 1 实施契约见根目录 `PLAN-mc-stage1-contract-2026-12-15.md`。
 - 范围：本文只定语义与公共边界。**owner 2026-12-15 第二轮拍板 Q1 B 后，原「Stage 2A 外币记账」核心并入 Stage 1**：Stage 1 包含新换算主路径、外币记账/轮盘、新建账本可选启用币种、旧写入门禁按范围解除、CSV v1/v2 收紧（映射页仅保留 v1/v2 字段）；Stage 2 剩余 CSV v3 导出/XLSX/JNI panel/通知与自动记账规则、v3 的 4 个映射字段/下拉与 `CsvColumnMappingDto` 扩字段等；Stage 3 为账本切换币种 `convert_book_currency`。

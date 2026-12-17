@@ -1,6 +1,6 @@
 # ADR-0075：跨账本转移 v2（自动建字典、组合整组随迁、照片复制与稳定错误码）
 
-- 状态：已批准（owner 2026-12-15 最终决定；Rust 侧实施）
+- 状态：已批准（owner 2026-12-15 最终决定；Rust 侧实施）；§6 成员分摊拒绝谓词与标签/商家自动创建部分被 ADR-0081 取代（v12 后成员仅借贷对方：带对方 BORROW 拒 `unsupported_member`，无对方且目标有 live 拒 `TRANSFER_ERR:counterparty_required:`；标签/商家退场）
 - 相关：ADR-0045（组合账户）、ADR-0051（明细商家字段）、ADR-0068（云盘照片增量备份）、ADR-0046（预记）、ADR-0048（拆分/合并）
 - 实施：`crates/rstar-bridge/src/api.rs`（`copy_details_to_book` /
   `move_details_to_book` / `expand_transfer_combos`）、
