@@ -1,6 +1,7 @@
 # ADR-0050：`.rstar` 可选加密、manifest v2 与云上传格式
 
 - 状态：已批准（2026-12-04，用户明确要求“立即备份时询问是否设置密码”）
+- 修订/扩展：v3 加密/v4 明文、自动备份口令门与规则/订阅入包由 [ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md) 扩展；v1/v2 既有决策继续有效。
 - 相关：ADR-0019、ADR-0040、ADR-0042、ADR-0051
 - 实施：`crates/rstar-storage/src/backup_package.rs`、`restore_bundle.rs`、
   `crates/rstar-bridge/src/api.rs`、`app/lib/src/pages/backup_page.dart`

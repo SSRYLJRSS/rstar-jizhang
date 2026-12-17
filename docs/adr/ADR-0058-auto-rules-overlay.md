@@ -1,6 +1,7 @@
 # ADR-0058：自动记账规则增量覆盖层（C3）
 
 - 状态：已批准（2026-12-07 用户明确确认 C1+C2+C3+C4）
+- 修订/扩展：用户覆盖 `auto_overrides.ini` 与订阅规则由 [ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md) 规定；`auto_rules.ini` 不纳入 `.rstar` 备份且恢复不触碰，既有决策继续有效。
 - 相关：`rstar-autoparse`、`rstar-bridge`
 - 实施：`Ruleset`（纯数据）、`parse_with_rules`、`rules.rs`（文件解析）、
   `files/rules/auto_rules.ini`

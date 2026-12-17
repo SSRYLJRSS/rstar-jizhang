@@ -1,6 +1,7 @@
 # ADR-0042：`.rstar` 整组恢复与照片代
 
 - 状态：**已实施 B2（storage 组件 + 启动收敛）**（2026-12-02）
+- 修订/扩展：恢复日志 v2、规则纳入同一整组恢复/回滚与 `RulesRestoreOutcome`/`.rollback-incomplete` 由 [ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md) 扩展；库/照片既有决策继续有效。
 - 相关：`02-backup-restore.md` B2、ADR-0030、ADR-0040、ADR-0041
 - 实施：`crates/rstar-storage/src/restore_bundle.rs`；
   `crates/rstar-bridge/src/api.rs::open_db` 启动钩子
