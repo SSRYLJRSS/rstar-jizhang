@@ -13,6 +13,14 @@ export 'amount.dart' show formatCents;
 /// 异常 → 人读文本（bridge 错误取 message，避免 `Instance of 'BridgeError'`）。
 String errorText(Object e) => e is BridgeError ? e.message : '$e';
 
+/// 诊断日志摘要：原始错误压成单行并截断，避免长数据进入 `rstar_diag.log`。
+String diagErrorSummary(Object e, {int maxChars = 500}) {
+  final raw = errorText(e);
+  final flat = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (flat.length <= maxChars) return flat;
+  return '${flat.substring(0, maxChars)}...';
+}
+
 /// 异常 → 用户可读提示（保存 / 操作失败时展示）。
 ///
 /// 只按可识别的类别给出本地化文案，绝不拼接异常本身的字符串：对

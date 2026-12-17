@@ -5,7 +5,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
+import 'package:rstar_flutter/src/rust/api.dart' show BridgeError;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,5 +72,40 @@ void main() {
     final real = await PlatformChannel.pickFile();
     expect(real.path, '/sdcard/Download/rstar-backup.db');
     expect(real.cacheCopy, isFalse);
+  });
+
+  test('writeDiagLog 透传单行诊断消息', () async {
+    PlatformChannel.debugForceNative = true;
+    addTearDown(() => PlatformChannel.debugForceNative = null);
+    final binaryMessenger = messenger();
+    String? logged;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'writeDiagLog') return false;
+      final args = call.arguments as Map;
+      logged = args['message'] as String?;
+      return true;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    expect(
+      await PlatformChannel.writeDiagLog(
+        '  migration_confirm stage=confirm err=x\n  ',
+      ),
+      isTrue,
+    );
+    expect(logged, 'migration_confirm stage=confirm err=x');
+    expect(await PlatformChannel.writeDiagLog('   '), isFalse);
+  });
+
+  test('diagErrorSummary 压成单行并截断长数据', () {
+    expect(
+      diagErrorSummary(
+        const BridgeError(message: 'MIGRATION_ERR:preview_changed: a\nb'),
+      ),
+      'MIGRATION_ERR:preview_changed: a b',
+    );
+    final long = diagErrorSummary('x' * 600, maxChars: 500);
+    expect(long, '${'x' * 500}...');
+    expect(diagErrorSummary(Exception('boom')), contains('boom'));
   });
 }

@@ -90,6 +90,19 @@ class MainActivity : FlutterActivity() {
                             result.error("diag_failed", e.message, null)
                         }
                     }
+                    // 追加一行诊断日志（Dart 确认失败时记录原始错误，沿现有 DiagLog 通道）。
+                    "writeDiagLog" -> {
+                        val msg = call.argument<String>("message")
+                        if (msg.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            com.cxincx.rstar.AutoDiagnostics.writeDiagLog(
+                                applicationContext,
+                                msg
+                            )
+                            result.success(true)
+                        }
+                    }
                     // B1a：把 rstar_diag.log 复制到 cache，由 Dart 走 SAF 另存。
                     "exportDiagLog" -> {
                         try {

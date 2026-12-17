@@ -44,6 +44,14 @@ public final class AutoDiagnostics {
         return out;
     }
 
+    /** 追加一行诊断日志到 `rstar_diag.log`（异步落盘；失败静默）。 */
+    public static void writeDiagLog(Context ctx, String msg) {
+        if (msg == null || msg.isEmpty()) {
+            return;
+        }
+        DiagLog.line(ctx, msg);
+    }
+
     /** 把诊断日志复制到 cache（供 SAF 另存）；错误码见 {@link DiagLog}。 */
     public static void exportDiagLog(Context ctx, ExportCallback cb) {
         if (cb == null) {
