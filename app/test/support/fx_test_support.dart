@@ -91,6 +91,7 @@ AppInfo makeAppInfo() => const AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 /// 合成账本行。

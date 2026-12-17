@@ -6,7 +6,7 @@
 use rstar_core::detail_type;
 use rstar_storage::repo::{
     Account, AccountRepo, AutoMapRepo, Book, BookRepo, BudgetRepo, CategoryRepo, CurrencyRepo,
-    CycleRepo, Detail, DetailRepo, MemberRepo, ShopRepo, TagRepo,
+    CycleRepo, Detail, DetailRepo, MemberRepo,
 };
 use rstar_storage::{open_memory, seed, timeutil};
 use rusqlite::Connection;
@@ -407,53 +407,7 @@ fn month_summary_with_month_start_25() {
 }
 
 #[test]
-fn tag_link_and_list() {
-    let conn = seeded();
-    let tags = TagRepo::new(&conn);
-    let details = DetailRepo::new(&conn);
-    let tag_id = tags
-        .insert(&rstar_storage::repo::Tag {
-            book_id: 1,
-            name: "出差".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    let d = details
-        .insert(&make_detail(detail_type::EXPENSE, ms2026(1, 15), 100, 1))
-        .unwrap();
-    tags.link_detail(d, tag_id).unwrap();
-    tags.link_detail(d, tag_id).unwrap(); // 幂等
-    let linked = tags.list_for_detail(d).unwrap();
-    assert_eq!(linked.len(), 1);
-    assert_eq!(linked[0].name, "出差");
-    tags.unlink_detail(d, tag_id).unwrap();
-    assert!(tags.list_for_detail(d).unwrap().is_empty());
-}
-
-#[test]
-fn shop_crud_and_find_by_name() {
-    let conn = seeded();
-    let shops = ShopRepo::new(&conn);
-    let id = shops
-        .insert(&rstar_storage::repo::Shop {
-            book_id: 1,
-            name: "测试超市".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    let found = shops.find_by_name(1, "测试超市").unwrap().unwrap();
-    assert_eq!(found.id, id);
-    assert!(shops.find_by_name(1, "不存在").unwrap().is_none());
-    let mut got = shops.get(id).unwrap();
-    got.name = "测试商城".into();
-    shops.update(&got).unwrap();
-    assert_eq!(shops.get(id).unwrap().name, "测试商城");
-    shops.soft_delete(id).unwrap();
-    assert!(shops.find_by_name(1, "测试商城").unwrap().is_none());
-}
-
-#[test]
-fn member_list_and_detail_shares() {
+fn member_list_and_detail_counterparty() {
     let conn = seeded();
     let members = MemberRepo::new(&conn);
     let details = DetailRepo::new(&conn);
@@ -464,42 +418,23 @@ fn member_list_and_detail_shares() {
     let d = details
         .insert(&make_detail(detail_type::EXPENSE, ms2026(1, 15), 9_000, 1))
         .unwrap();
-    members
-        .set_detail_shares(
-            d,
-            &[
-                rstar_storage::repo::DetailMemberShare {
-                    detail_id: d,
-                    member_id: all[0].id,
-                    amount_cents: 6_000,
-                    is_custom: true,
-                },
-                rstar_storage::repo::DetailMemberShare {
-                    detail_id: d,
-                    member_id: all[1].id,
-                    amount_cents: 3_000,
-                    is_custom: false,
-                },
-            ],
-        )
-        .unwrap();
-    let shares = members.list_detail_shares(d).unwrap();
-    assert_eq!(shares.len(), 2);
-    assert_eq!(shares[0].amount_cents, 6_000);
-    assert!(shares[0].is_custom);
-    // 覆盖式写入
-    members
-        .set_detail_shares(
-            d,
-            &[rstar_storage::repo::DetailMemberShare {
-                detail_id: d,
-                member_id: all[2].id,
-                amount_cents: 9_000,
-                is_custom: false,
-            }],
-        )
-        .unwrap();
-    assert_eq!(members.list_detail_shares(d).unwrap().len(), 1);
+    assert!(members.get_detail_counterparty(d).unwrap().is_none());
+    members.set_detail_counterparty(d, Some(all[1].id)).unwrap();
+    let cp = members.get_detail_counterparty(d).unwrap().unwrap();
+    assert_eq!(cp.member_id, all[1].id);
+    assert_eq!(cp.member_name, all[1].name);
+    assert!(!cp.deleted);
+    members.set_detail_counterparty(d, Some(all[2].id)).unwrap();
+    assert_eq!(
+        members
+            .get_detail_counterparty(d)
+            .unwrap()
+            .unwrap()
+            .member_id,
+        all[2].id
+    );
+    members.set_detail_counterparty(d, None).unwrap();
+    assert!(members.get_detail_counterparty(d).unwrap().is_none());
 }
 
 #[test]
@@ -665,7 +600,7 @@ fn file_db_roundtrip_and_version() {
     let path = dir.join("ledger.db");
 
     {
-        let conn = rstar_storage::open(&path).unwrap();
+        let conn = rstar_storage::open_new(&path).unwrap();
         assert_eq!(
             rstar_storage::migrate::current_version(&conn).unwrap(),
             rstar_storage::migrate::SCHEMA_VERSION

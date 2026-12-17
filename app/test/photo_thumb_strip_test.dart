@@ -1,8 +1,6 @@
 // 缩略条：张数、+N、零高度、批量态、320dp、占位/破图与换代重建。
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/detail_row.dart';
@@ -39,11 +37,6 @@ DetailDto _detail({int photoCount = 0, String imgJson = ''}) => DetailDto(
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -64,6 +57,9 @@ DetailDto _detail({int photoCount = 0, String imgJson = ''}) => DetailDto(
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 void _prewarm(String genDir, {String name = 'gen-1'}) =>

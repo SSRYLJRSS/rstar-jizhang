@@ -23,6 +23,10 @@ pub const BACKUP_PREFIX: &str = "rstar-";
 pub const LEGACY_BACKUP_PREFIX: &str = "xxjz-";
 /// 恢复前安全副本前缀。
 pub const SAFETY_PREFIX: &str = "rstar-before-restore-";
+/// v12 迁移前安全备份前缀（与恢复安全副本一起排除在备份列表外）。
+pub const V12_SAFETY_PREFIX: &str = "rstar-before-v12-";
+/// 待确认迁移 sidecar（与主库同目录；pending 状态由 bridge 写入/清理）。
+pub const MIGRATION_SIDECAR_FILE: &str = "rstar-v12-migration-preview.json";
 /// 旧品牌安全副本前缀（不进列表）。
 pub const LEGACY_SAFETY_PREFIX: &str = "xxjz-before-restore-";
 /// 毫秒/小时/分钟。
@@ -188,21 +192,263 @@ pub fn create_snapshot(
     Ok(info)
 }
 
+/// 与主库同目录的 pending 迁移 sidecar 路径。
+pub fn migration_sidecar_path(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(MIGRATION_SIDECAR_FILE)
+}
+
 /// 恢复前安全副本（`rstar-before-restore-<时间戳>.db`；不进备份列表）。
 pub fn create_safety_copy(
     conn: &Connection,
     dir: &Path,
     now_ms: i64,
 ) -> Result<PathBuf, StorageError> {
+    create_safety_copy_with_prefix(conn, dir, SAFETY_PREFIX, now_ms)
+}
+
+/// 生成 v12 迁移前安全备份（`rstar-before-v12-<时间戳>.db`；不进备份列表）。
+pub fn create_v12_safety_copy(
+    conn: &Connection,
+    dir: &Path,
+    now_ms: i64,
+) -> Result<PathBuf, StorageError> {
+    create_safety_copy_with_prefix(conn, dir, V12_SAFETY_PREFIX, now_ms)
+}
+
+/// 原子安全副本：`VACUUM INTO` 唯一 `.tmp` → 校验 → rename 为最终 `.db`。
+///
+/// 失败清理本次 `.tmp`，绝不留下半成品最终文件。
+pub fn create_safety_copy_with_prefix(
+    conn: &Connection,
+    dir: &Path,
+    prefix: &str,
+    now_ms: i64,
+) -> Result<PathBuf, StorageError> {
     std::fs::create_dir_all(dir)?;
-    let mut dest = dir.join(format!("{SAFETY_PREFIX}{}.db", stamp(now_ms)));
+    let base = format!("{prefix}{}", stamp(now_ms));
+    let mut dest = dir.join(format!("{base}.db"));
     let mut n = 1;
     while dest.exists() {
-        dest = dir.join(format!("{SAFETY_PREFIX}{}-{n}.db", stamp(now_ms)));
+        dest = dir.join(format!("{base}-{n}.db"));
         n += 1;
     }
-    vacuum_into(conn, &dest)?;
+    let tmp = dir.join(format!(".{base}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    if let Err(e) = vacuum_into(conn, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = validate_snapshot(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, &dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(dest)
+}
+
+/// 旧备份沙箱预检结果（不改原文件/候选）。
+#[derive(Debug, Clone)]
+pub struct LegacySnapshotInspect {
+    /// 原快照 schema 版本
+    pub original_schema_version: i32,
+    /// 迁移预览（仅 `<12` 存在）
+    pub migration_preview: Option<crate::legacy_v12::MigrationPreview>,
+    /// v11 形状逻辑状态摘要（仅 `<12` 存在）
+    pub logical_state_digest: Option<String>,
+    /// 排序后的删除集合 D（仅 `<12` 存在）
+    pub expected_deleted_ids: Vec<i64>,
+    /// 原快照未删明细数
+    pub detail_count: i64,
+    /// 原快照未删明细金额合计（分）
+    pub amount_sum_cents: i64,
+    /// 账本数
+    pub book_count: i64,
+    /// 当前账本 id（配置缺失/失效时按 `sort,id` 取首个未删账本）
+    pub current_book_id: i64,
+}
+
+/// 在独立沙箱副本上预检旧快照：`<12` 时仅在沙箱 `migrate_up_to(11)` 并分类。
+///
+/// 原文件只读；沙箱目录由调用方创建/清理。
+pub fn inspect_legacy_snapshot(
+    snapshot: &Path,
+    sandbox_dir: &Path,
+) -> Result<LegacySnapshotInspect, StorageError> {
+    validate_snapshot(snapshot)?;
+    let (original_schema_version, detail_count, amount_sum_cents, book_count) = {
+        let conn = Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version = crate::migrate::current_version(&conn)?;
+        let (count, sum): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details WHERE deleted = 0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let books: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+        (version, count, sum, books)
+    };
+    let current_book_id = {
+        let conn = Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let saved: Option<String> = conn
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'current_book_id'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let parsed = saved.and_then(|s| s.parse::<i64>().ok());
+        let valid = parsed.filter(|id| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM books WHERE id = ?1 AND deleted = 0",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+                == 1
+        });
+        valid
+            .or_else(|| {
+                conn.query_row(
+                    "SELECT id FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+            .unwrap_or(1)
+    };
+    let (migration_preview, logical_state_digest, expected_deleted_ids) =
+        if original_schema_version < 12 {
+            std::fs::create_dir_all(sandbox_dir)?;
+            let sandbox = sandbox_dir.join("sandbox.sqlite");
+            std::fs::copy(snapshot, &sandbox)?;
+            let conn = Connection::open(&sandbox)?;
+            if original_schema_version < 11 {
+                crate::migrate::migrate_up_to(&conn, 11)?;
+            }
+            let cls = crate::legacy_v12::classify_v11(&conn)?;
+            let mut preview = cls.preview;
+            preview.source_schema_version = original_schema_version;
+            preview.source_digest = file_sha256(snapshot)?;
+            drop(conn);
+            let _ = std::fs::remove_file(&sandbox);
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", sandbox.display()));
+            }
+            (
+                Some(preview),
+                Some(cls.logical_state_digest),
+                cls.deleted_ids,
+            )
+        } else if original_schema_version > 12 {
+            return Err(StorageError::Invalid(format!(
+                "MIGRATION_ERR:future_version: 备份 schema v{original_schema_version} 高于当前支持"
+            )));
+        } else {
+            (None, None, Vec::new())
+        };
+    Ok(LegacySnapshotInspect {
+        original_schema_version,
+        migration_preview,
+        logical_state_digest,
+        expected_deleted_ids,
+        detail_count,
+        amount_sum_cents,
+        book_count,
+        current_book_id,
+    })
+}
+
+/// 已确认恢复的候选准备结果（独立 work 副本，尚未迁移）。
+#[derive(Debug, Clone)]
+pub struct ConfirmedCandidate {
+    /// 原始备份路径（canonical）
+    pub original: PathBuf,
+    /// 主库同目录 work 副本
+    pub work: PathBuf,
+    /// 原快照 sha256
+    pub source_digest: String,
+    /// 原 schema 版本
+    pub schema_version: i32,
+    /// 原快照未删明细数
+    pub detail_count: i64,
+    /// 原快照未删明细金额合计（分）
+    pub amount_sum_cents: i64,
+}
+
+/// 校验原始 path allowlist 并复制到主库同目录独立 work 副本（不提前迁移）。
+pub fn prepare_confirmed_candidate(
+    backup_roots: &[PathBuf],
+    candidate: &Path,
+    db_path: &Path,
+) -> Result<ConfirmedCandidate, StorageError> {
+    let original = ensure_inside_roots(backup_roots, candidate)?;
+    validate_snapshot(&original)?;
+    let info = read_meta(&original, 0)?;
+    let work = unique_sibling(db_path, "restore");
+    if let Err(e) = std::fs::copy(&original, &work) {
+        let _ = std::fs::remove_file(&work);
+        return Err(StorageError::Invalid(format!(
+            "复制备份到临时文件失败: {e}"
+        )));
+    }
+    let source_digest = match file_sha256(&original) {
+        Ok(d) => d,
+        Err(e) => {
+            remove_with_sidecars(&work);
+            return Err(e);
+        }
+    };
+    Ok(ConfirmedCandidate {
+        original,
+        work,
+        source_digest,
+        schema_version: info.schema_version as i32,
+        detail_count: info.detail_count,
+        amount_sum_cents: info.amount_sum_cents,
+    })
+}
+
+/// 生成用于 pending 迁移预检的只读快照（`VACUUM INTO`，含未 checkpoint WAL）。
+///
+/// 返回 `(快照路径, sha256)`；不修改主库文件内容（只读事务）。
+pub fn create_preview_snapshot(
+    db_path: &Path,
+    dir: &Path,
+) -> Result<(PathBuf, String), StorageError> {
+    std::fs::create_dir_all(dir)?;
+    let dest = dir.join("preview-snapshot.sqlite");
+    let _ = std::fs::remove_file(&dest);
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()]) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(e.into());
+    }
+    drop(conn);
+    let digest = file_sha256(&dest)?;
+    Ok((dest, digest))
+}
+
+/// 完整文件 SHA-256（hex，小写）。
+pub fn file_sha256(path: &Path) -> Result<String, StorageError> {
+    use sha2::{Digest, Sha256};
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", h.finalize()))
 }
 
 /// 生成一致性快照到 `dest`。
@@ -265,6 +511,7 @@ pub fn list_snapshots(dir: &Path) -> Result<Vec<BackupInfo>, StorageError> {
         if !is_backup
             || !name.ends_with(".db")
             || name.starts_with(SAFETY_PREFIX)
+            || name.starts_with(V12_SAFETY_PREFIX)
             || name.starts_with(LEGACY_SAFETY_PREFIX)
         {
             continue;
@@ -470,6 +717,15 @@ fn clear_db_swap_journal(db_path: &Path) {
 ///
 /// 返回是否实际执行了收敛（有自写日志；用于启动后 bump 同步 epoch）。
 pub fn recover_pending_db_swap(db_path: &Path) -> Result<bool, StorageError> {
+    // 旧版本库（1..=11）或存在 pending 迁移 sidecar：不移动/不替换任何文件或日志。
+    if let Ok(version) = crate::peek_version(db_path) {
+        if (1..=11).contains(&version) {
+            return Ok(false);
+        }
+    }
+    if migration_sidecar_path(db_path).exists() {
+        return Ok(false);
+    }
     let journal = db_swap_journal_path(db_path);
     let Ok(text) = std::fs::read_to_string(&journal) else {
         return Ok(false);
@@ -666,17 +922,125 @@ where
     }
 }
 
-/// 在临时副本上执行迁移与完整校验；源备份保持不变。
+/// 校验已迁移到 v12 的候选副本（不对旧候选调用 `migrate()`）。
 fn verify_candidate_copy(work: &Path) -> Result<(), StorageError> {
     let conn = Connection::open(work)?;
     crate::apply_pragmas(&conn, false)?;
-    crate::migrate::migrate(&conn)?;
+    let version = crate::migrate::current_version(&conn)?;
+    if version != 12 {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: 候选 schema v{version} 未迁移到 v12"
+        )));
+    }
     validate_open_connection(&conn)?;
     // 核心读验证：账本/账户/配置可读，避免「表在但内容不可读」。
     let _: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
     let _: i64 = conn.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))?;
     let _: i64 = conn.query_row("SELECT COUNT(*) FROM configs", [], |r| r.get(0))?;
     Ok(())
+}
+
+/// 安装已确认/已迁移到 v12 的候选副本并切换照片代（safety 由调用方先创建）。
+///
+/// 不重复创建 safety、不对旧候选调用 `migrate()`；写换库日志、原子替换、
+/// 重开复验与失败回滚语义同 [`restore_snapshot_with_safety`]。
+pub fn restore_prepared_with_safety<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    work: &Path,
+    safety: &Path,
+    reopen: F,
+) -> Result<(), StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    verify_candidate_copy(work)?;
+    let local_credentials = match slot.as_ref() {
+        Some(conn) => capture_cloud_credentials(conn)?,
+        None => Vec::new(),
+    };
+    let safety = safety.to_path_buf();
+    let work = work.to_path_buf();
+    // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换。
+    //    两次 rename 之间主库会短暂缺席；先写阶段日志，启动时据此收敛。
+    *slot = None;
+    remove_sidecars(db_path);
+    let rollback = unique_sibling(db_path, "rollback");
+    if let Err(e) = write_db_swap_journal(db_path, "renaming_old", &rollback, &work) {
+        remove_with_sidecars(&work);
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("写入恢复日志失败: {e}")));
+    }
+    if let Err(e) = std::fs::rename(db_path, &rollback) {
+        clear_db_swap_journal(db_path);
+        remove_with_sidecars(&work);
+        // 主库未被移动，直接重开恢复服务
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("准备替换主库失败: {e}")));
+    }
+    if let Err(e) = write_db_swap_journal(db_path, "installing", &rollback, &work) {
+        // 旧库已在 rollback：搬回去再报错，不让日志缺失状态下继续换库。
+        let _ = std::fs::rename(&rollback, db_path);
+        clear_db_swap_journal(db_path);
+        remove_with_sidecars(&work);
+        if let Ok(conn) = reopen(db_path) {
+            *slot = Some(conn);
+        }
+        return Err(StorageError::Invalid(format!("写入恢复日志失败: {e}")));
+    }
+    if let Err(e) = std::fs::rename(&work, db_path) {
+        // 主库仍完整躺在 rollback 里，搬回去再重开。
+        let restored = std::fs::rename(&rollback, db_path).is_ok();
+        clear_db_swap_journal(db_path);
+        remove_with_sidecars(&work);
+        let reopened = if restored { reopen(db_path).ok() } else { None };
+        *slot = reopened;
+        return Err(StorageError::Invalid(format!(
+            "替换主库失败: {e}{}",
+            if restored {
+                ""
+            } else {
+                "；回滚文件移动失败"
+            }
+        )));
+    }
+    // 候选已就位：此后崩溃按「已提交」处理（见 recover_pending_db_swap）。
+    let _ = write_db_swap_journal(db_path, "installed", &rollback, &work);
+
+    // 4) 重开新主库并做核心读验证；失败回滚旧库
+    match reopen(db_path) {
+        Ok(conn) => {
+            if let Err(e) = validate_open_connection(&conn) {
+                drop(conn);
+                rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+                return Err(StorageError::Invalid(format!(
+                    "恢复后校验失败，已回滚: {e}"
+                )));
+            }
+            // 恢复后只认本机授权：候选里的外来云凭据一律清掉。
+            if let Err(e) = restore_local_cloud_credentials(&conn, &local_credentials) {
+                drop(conn);
+                rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+                return Err(StorageError::Invalid(format!(
+                    "恢复后写回本机会话失败，已回滚: {e}"
+                )));
+            }
+            *slot = Some(conn);
+            let _ = std::fs::remove_file(&rollback);
+            clear_db_swap_journal(db_path);
+            Ok(())
+        }
+        Err(e) => {
+            rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
+            Err(StorageError::Invalid(format!(
+                "恢复后重新打开失败，已回滚: {e}"
+            )))
+        }
+    }
 }
 
 /// 回滚到恢复前主库并重开；安全副本始终保留。
@@ -939,7 +1303,7 @@ mod tests {
         let (dir, db) = file_db("swap_clean", "main");
         let cand = dir.join("rstar-cand.db");
         marker_db(&cand, "restored");
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         restore_snapshot_with_safety(
             &mut slot,
             &db,
@@ -1101,7 +1465,7 @@ mod tests {
     fn file_db(tag: &str, config: &str) -> (PathBuf, PathBuf) {
         let dir = temp_dir(tag);
         let db = dir.join("ledger.db");
-        let conn = crate::open(&db).unwrap();
+        let conn = crate::testutil::test_open(&db).unwrap();
         seed::seed_default_data(&conn).unwrap();
         ConfigRepo::new(&conn).set("rp12_probe", config).unwrap();
         drop(conn);
@@ -1109,7 +1473,7 @@ mod tests {
     }
 
     fn probe_of(path: &Path) -> String {
-        let conn = crate::open(path).unwrap();
+        let conn = crate::testutil::test_open(path).unwrap();
         ConfigRepo::new(&conn)
             .get("rp12_probe")
             .unwrap()
@@ -1232,7 +1596,7 @@ mod tests {
     fn restore_rejects_incomplete_candidate_and_keeps_current_db_usable() {
         let (dir, db) = file_db("rp12_reject_bad", "main");
         let bad = incomplete_candidate(&dir);
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         let err = restore_snapshot_with(
             &mut slot,
             &db,
@@ -1282,21 +1646,27 @@ mod tests {
             )
             .unwrap();
         }
-        let mut slot = Some(crate::open(&db).unwrap());
-        restore_snapshot_with(
-            &mut slot,
-            &db,
-            std::slice::from_ref(&dir),
-            &cand,
-            &dir,
-            1_764_000_000_111,
-            crate::open,
-        )
-        .unwrap();
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
+        crate::seed::seed_default_data(slot.as_ref().unwrap()).unwrap();
+        let insp = inspect_legacy_snapshot(&cand, &dir.join("inspect")).unwrap();
+        let cc = prepare_confirmed_candidate(std::slice::from_ref(&dir), &cand, &db).unwrap();
+        let preview = insp.migration_preview.unwrap();
+        let expected = crate::migrate_v12::MigrationExpectation::new(
+            insp.original_schema_version,
+            preview.source_digest,
+            insp.logical_state_digest.unwrap_or_default(),
+            insp.expected_deleted_ids,
+        );
+        {
+            let conn = crate::open_confirmed_migration(&cc.work).unwrap();
+            crate::migrate::migrate_candidate_with_expected(&conn, &expected).unwrap();
+        }
+        let safety = create_safety_copy(slot.as_ref().unwrap(), &dir, 1_764_000_000_111).unwrap();
+        restore_prepared_with_safety(&mut slot, &db, &cc.work, &safety, crate::open).unwrap();
         // 主库已是新库 + 新版 schema；候选源文件仍是 v1
         assert_eq!(probe_of(&db), "backup");
         assert_eq!(
-            crate::migrate::current_version(&crate::open(&db).unwrap()).unwrap(),
+            crate::migrate::current_version(&crate::testutil::test_open(&db).unwrap()).unwrap(),
             SCHEMA_VERSION
         );
         assert_eq!(
@@ -1324,7 +1694,7 @@ mod tests {
         ConfigRepo::new(&other).set("rp12_probe", "backup").unwrap();
         let cand = snapshot_of(&other, &dir, "reopen");
 
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         let calls = std::cell::Cell::new(0usize);
         let flaky = |p: &Path| -> Result<Connection, StorageError> {
             let n = calls.get();
@@ -1332,7 +1702,7 @@ mod tests {
             if n == 0 {
                 Err(StorageError::Invalid("模拟 reopen 失败".into()))
             } else {
-                crate::open(p)
+                crate::testutil::test_open(p)
             }
         };
         let err = restore_snapshot_with(
@@ -1397,7 +1767,7 @@ mod tests {
         assert!(ensure_inside_roots(&[dir.clone(), legacy.clone()], &outside_file).is_err());
 
         // 旧目录快照可正常恢复
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         restore_snapshot_with(
             &mut slot,
             &db,
@@ -1473,7 +1843,7 @@ mod tests {
     fn r1b_b11_restore_does_not_adopt_foreign_credentials() {
         let src_dir = temp_dir("r1b11_src");
         let src_path = src_dir.join("ledger.db");
-        let src = crate::open(&src_path).unwrap();
+        let src = crate::testutil::test_open(&src_path).unwrap();
         seed::seed_default_data(&src).unwrap();
         let bak_dir = src_dir.join("backups");
         std::fs::create_dir_all(&bak_dir).unwrap();
@@ -1492,7 +1862,7 @@ mod tests {
 
         let dst_dir = temp_dir("r1b11_dst");
         let dst_path = dst_dir.join("ledger.db");
-        let dst = crate::open(&dst_path).unwrap();
+        let dst = crate::testutil::test_open(&dst_path).unwrap();
         seed::seed_default_data(&dst).unwrap();
         let dst_repo = ConfigRepo::new(&dst);
         dst_repo
@@ -1534,7 +1904,7 @@ mod tests {
     #[test]
     fn restore_without_local_session_writes_no_credentials() {
         let (dir, db) = file_db("restore_no_creds", "main");
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         let cand_src = seeded_conn();
         let cand = snapshot_of(&cand_src, &dir, "cand");
         // 候选里夹带外来授权：未连接的本机恢复后也不能采纳。
@@ -1575,13 +1945,13 @@ mod tests {
     fn restore_failure_keeps_local_cloud_session() {
         let (dir, db) = file_db("restore_fail_creds", "main");
         {
-            let conn = crate::open(&db).unwrap();
+            let conn = crate::testutil::test_open(&db).unwrap();
             let repo = ConfigRepo::new(&conn);
             repo.set("alipan_token_bundle", "{\"refresh\":\"LOCAL_FAIL\"}")
                 .unwrap();
             repo.set("alipan_drive_id", "LOCAL_FAIL_DRIVE").unwrap();
         }
-        let mut slot = Some(crate::open(&db).unwrap());
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
         let cand_src = seeded_conn();
         let cand = snapshot_of(&cand_src, &dir, "cand");
         let calls = std::cell::Cell::new(0);
@@ -1591,7 +1961,7 @@ mod tests {
             if n == 0 {
                 Err(StorageError::Invalid("INJECTED_REOPEN_FAIL".into()))
             } else {
-                crate::open(p)
+                crate::testutil::test_open(p)
             }
         };
         let err = restore_snapshot_with_safety(
@@ -1678,17 +2048,28 @@ mod tests {
 
     fn restore_into_new_db(dir: &Path, cand: &Path) -> Connection {
         let db = dir.join("ledger.db");
-        let mut slot = Some(crate::open(&db).unwrap());
-        restore_snapshot_with_safety(
-            &mut slot,
-            &db,
-            std::slice::from_ref(&dir.to_path_buf()),
-            cand,
+        let mut slot = Some(crate::testutil::test_open(&db).unwrap());
+        crate::seed::seed_default_data(slot.as_ref().unwrap()).unwrap();
+        let insp = inspect_legacy_snapshot(cand, &dir.join("inspect")).unwrap();
+        let cc = prepare_confirmed_candidate(std::slice::from_ref(&dir.to_path_buf()), cand, &db)
+            .unwrap();
+        if let Some(preview) = insp.migration_preview {
+            let expected = crate::migrate_v12::MigrationExpectation::new(
+                insp.original_schema_version,
+                preview.source_digest,
+                insp.logical_state_digest.unwrap_or_default(),
+                insp.expected_deleted_ids,
+            );
+            let conn = crate::open_confirmed_migration(&cc.work).unwrap();
+            crate::migrate::migrate_candidate_with_expected(&conn, &expected).unwrap();
+        }
+        let safety = create_safety_copy(
+            slot.as_ref().unwrap(),
             &dir.join("safety"),
             1_764_000_010_000,
-            crate::open,
         )
         .unwrap();
+        restore_prepared_with_safety(&mut slot, &db, &cc.work, &safety, crate::open).unwrap();
         slot.unwrap()
     }
 
@@ -1699,7 +2080,7 @@ mod tests {
         let before = legacy_detail_rows(&Connection::open(&cand).unwrap());
 
         let conn = restore_into_new_db(&dir, &cand);
-        assert_eq!(crate::migrate::current_version(&conn).unwrap(), 11);
+        assert_eq!(crate::migrate::current_version(&conn).unwrap(), 12);
         // 迁移后旧金额/币种/汇率/软删列逐列不变
         assert_eq!(legacy_detail_rows(&conn), before);
 

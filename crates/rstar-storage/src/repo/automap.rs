@@ -11,12 +11,6 @@ pub mod kind {
     pub const ACCOUNT: &str = "account";
     /// 文本 → 二级分类 id
     pub const CATEGORY: &str = "category";
-    /// 文本 → 商家 id
-    pub const SHOP: &str = "shop";
-    /// 文本 → 标签 id
-    pub const TAG: &str = "tag";
-    /// 文本 → 成员 id
-    pub const MEMBER: &str = "member";
     /// 文本 → 账本 id
     pub const BOOK: &str = "book";
     /// 文本 → 备注

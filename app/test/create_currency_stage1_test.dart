@@ -6,8 +6,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -29,6 +27,7 @@ const AppInfo _cnyInfo = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 const AppInfo _usdBookInfo = AppInfo(
@@ -41,6 +40,7 @@ const AppInfo _usdBookInfo = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 const AppInfo _legacyNonRmbInfo = AppInfo(
@@ -53,6 +53,7 @@ const AppInfo _legacyNonRmbInfo = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 1,
   legacyAuditReadOnly: true,
+  pendingMigration: false,
 );
 
 const List<BookDto> _books = <BookDto>[
@@ -305,7 +306,14 @@ class _FakeSource implements CreateDataSource {
 
   @override
   Future<List<MemberDto>> loadMembers(int bookId) async => const <MemberDto>[
-    MemberDto(id: 1, bookId: 1, name: '自己', isDefault: true, avatarPath: ''),
+    MemberDto(
+      id: 1,
+      bookId: 1,
+      name: '自己',
+      isDefault: true,
+      avatarPath: '',
+      deleted: false,
+    ),
   ];
 
   @override
@@ -466,11 +474,6 @@ DetailDto _detail({
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List.fromList(const <int>[]),
-  memberIds: Int64List.fromList(const <int>[]),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   comboGroupId: 0,
@@ -488,6 +491,9 @@ DetailDto _detail({
   linkId: 0,
   checked: false,
   imgJson: '',
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 TemplateDto _foreignTemplate({int currencyId = 2, int amountCents = 10000}) =>
@@ -505,10 +511,7 @@ TemplateDto _foreignTemplate({int currencyId = 2, int amountCents = 10000}) =>
       categoryId: 100,
       accountId: 1,
       targetAccountId: 0,
-      shopId: 0,
-      shopName: '',
       remark: '模板备注',
-      tagIds: Int64List.fromList(const <int>[]),
     );
 
 Widget _host(

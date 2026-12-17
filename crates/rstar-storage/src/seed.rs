@@ -20,6 +20,8 @@ pub const RMB_ID: i64 = 0;
 pub const DEFAULT_BOOK_ID: i64 = 1;
 /// 默认现金账户 id（首启第一个插入的账户）。
 pub const DEFAULT_ACCOUNT_ID: i64 = 1;
+/// 历史 seed 默认标签/商家分组名（v12 不再插入，迁移按此名排除 seed 噪声）。
+pub const SEED_DEFAULT_GROUP_NAME: &str = "默认分组";
 
 /// 借贷类二级分类名（原 App 用名称区分借入/借出/收款/还款，见调研报告 §4）。
 pub const BORROW_IN: &str = "借入";
@@ -1234,15 +1236,7 @@ pub fn seed_default_data(conn: &Connection) -> Result<(), StorageError> {
             rusqlite::params![DEFAULT_BOOK_ID, name, *is_default as i64],
         )?;
     }
-    // 默认标签/商家分组（h.F / h.C：均叫「默认分组」）
-    tx.execute(
-        "INSERT INTO tag_groups(book_id, name) VALUES (?1, '默认分组')",
-        [DEFAULT_BOOK_ID],
-    )?;
-    tx.execute(
-        "INSERT INTO shop_groups(book_id, name) VALUES (?1, '默认分组')",
-        [DEFAULT_BOOK_ID],
-    )?;
+    // v12：标签/商家退场，不再插入旧分组（ADR-0081）。
     tx.commit()?;
     Ok(())
 }
@@ -1307,10 +1301,14 @@ mod tests {
             ),
             3
         );
-        // 成员 6、标签/商家默认分组各 1
+        // 成员 6；v12 后旧分组表已删除
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM members"), 6);
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM tag_groups"), 1);
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM shop_groups"), 1);
+        let old_tables: i64 = count(
+            &conn,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+               AND name IN ('tag_groups','shop_groups','tags','shops','detail_tags')",
+        );
+        assert_eq!(old_tables, 0);
     }
 
     #[test]

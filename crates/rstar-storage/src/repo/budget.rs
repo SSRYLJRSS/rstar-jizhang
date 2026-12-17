@@ -93,7 +93,7 @@ pub struct BudgetItem {
     pub deleted: bool,
 }
 
-/// 周期预算的五维范围（v7）。维度内 OR、维度间 AND；空 = 不限。
+/// 周期预算的三维范围（v12）。维度内 OR、维度间 AND；空 = 不限。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BudgetScope {
     /// 一级分类（含其下二级分类）
@@ -102,16 +102,10 @@ pub struct BudgetScope {
     pub categories: Vec<i64>,
     /// 出账账户
     pub accounts: Vec<i64>,
-    /// 成员（任一命中）
-    pub members: Vec<i64>,
-    /// 商家
-    pub shops: Vec<i64>,
-    /// 标签（任一命中）
-    pub tags: Vec<i64>,
 }
 
 impl BudgetScope {
-    /// 解析 `scope_json`；空/`NULL` = 不限。只接受本文档定义的六个数组键。
+    /// 解析 `scope_json`；空/`NULL` = 不限。只读 `groups/categories/accounts` 三维，旧键忽略。
     pub fn parse(scope_json: Option<&str>) -> Result<Self, StorageError> {
         let Some(text) = scope_json.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(Self::default());
@@ -120,21 +114,35 @@ impl BudgetScope {
             groups: json_ids(text, "groups")?,
             categories: json_ids(text, "categories")?,
             accounts: json_ids(text, "accounts")?,
-            members: json_ids(text, "members")?,
-            shops: json_ids(text, "shops")?,
-            tags: json_ids(text, "tags")?,
         })
     }
 
     /// 是否所有维度都为空（= 不限）。
     pub fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-            && self.categories.is_empty()
-            && self.accounts.is_empty()
-            && self.members.is_empty()
-            && self.shops.is_empty()
-            && self.tags.is_empty()
+        self.groups.is_empty() && self.categories.is_empty() && self.accounts.is_empty()
     }
+
+    /// 规范 JSON（仅三维；空范围返回 `None`，按现有口径写 `NULL`）。
+    pub fn to_scope_json(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{{\"groups\":{},\"categories\":{},\"accounts\":{}}}",
+            id_array_json(&self.groups),
+            id_array_json(&self.categories),
+            id_array_json(&self.accounts),
+        ))
+    }
+}
+
+fn id_array_json(ids: &[i64]) -> String {
+    let body = ids
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{body}]")
 }
 
 /// 在对象文本内提取 `"key":[1,2]` 的整数数组；缺失键 = 空数组。
@@ -468,7 +476,7 @@ impl<'a> BudgetRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 按五维范围统计区间明细（支出预算口径 / 收入 / 结余）。
+    /// 按三维范围统计区间明细（支出预算口径 / 收入 / 结余）。
     ///
     /// 维度内 OR、维度间 AND；一级分类范围包含其下二级分类；空范围 = 不限。
     /// 支出沿用 `Detail::budget_spent_delta` 的排除口径（报销/待报销/pre 不计）。
@@ -518,29 +526,6 @@ impl<'a> BudgetRepo<'a> {
                 placeholders(scope.accounts.len())
             ));
             params.extend(scope.accounts.iter().map(|v| Value::Integer(*v)));
-        }
-        if !scope.shops.is_empty() {
-            sql.push_str(&format!(
-                " AND d.shop_id IN ({})",
-                placeholders(scope.shops.len())
-            ));
-            params.extend(scope.shops.iter().map(|v| Value::Integer(*v)));
-        }
-        if !scope.tags.is_empty() {
-            sql.push_str(&format!(
-                " AND EXISTS (SELECT 1 FROM detail_tags dt
-                              WHERE dt.detail_id = d.id AND dt.tag_id IN ({}))",
-                placeholders(scope.tags.len())
-            ));
-            params.extend(scope.tags.iter().map(|v| Value::Integer(*v)));
-        }
-        if !scope.members.is_empty() {
-            sql.push_str(&format!(
-                " AND EXISTS (SELECT 1 FROM detail_members dm
-                              WHERE dm.detail_id = d.id AND dm.member_id IN ({}))",
-                placeholders(scope.members.len())
-            ));
-            params.extend(scope.members.iter().map(|v| Value::Integer(*v)));
         }
         let mut stmt = self.conn.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(params.iter()))?;
@@ -685,32 +670,28 @@ mod tests {
              INSERT INTO categories(id, book_id, group_id, name, detail_type)
                  VALUES (911, 1, 901, '早餐', 0), (912, 1, 901, '午餐', 0),
                         (921, 1, 902, '地铁', 0);
-             INSERT INTO tags(id, book_id, name) VALUES (901, 1, 'tag1');
              INSERT INTO details(book_id, detail_type, time_ms, amount_cents, group_id, category_id, account_id, budget_exclude)
                  VALUES (1, 0, 100, 1000, 901, 911, 1, 0),
                         (1, 0, 100, 2000, 901, 912, 1, 0),
                         (1, 0, 100, 4000, 902, 921, 1, 0),
                         (1, 1, 100, 5000, NULL, NULL, 1, 0),
-                        (1, 0, 100, 8000, 901, 911, 1, 1);
-             INSERT INTO detail_tags(detail_id, tag_id) VALUES (1, 901), (5, 901);",
+                        (1, 0, 100, 8000, 901, 911, 1, 1);",
         )
         .unwrap();
-        let scope = BudgetScope::parse(Some(
-            r#"{"groups":[901],"tags":[901],"accounts":[1],"categories":[],"members":[],"shops":[]}"#,
-        ))
-        .unwrap();
-        // 一级分类含子类；tag 与账户维度 AND；收入不计入支出。
+        let scope =
+            BudgetScope::parse(Some(r#"{"groups":[901],"accounts":[1],"categories":[]}"#)).unwrap();
+        // 一级分类含子类；分类与账户维度 AND；收入不计入支出。
         let stats = repo.stats(1, &scope, 0, 200).unwrap();
-        assert_eq!(stats.expense_cents, 1000);
+        assert_eq!(stats.expense_cents, 3000);
         assert_eq!(stats.income_cents, 0);
-        assert_eq!(stats.detail_count, 1);
+        assert_eq!(stats.detail_count, 2);
 
-        // 多标签 OR：同一维度内任一命中。
+        // 多分类 OR：同一维度内任一命中。
         let scope2 = BudgetScope::parse(Some(
-            r#"{"tags":[901,2],"groups":[],"categories":[],"accounts":[],"members":[],"shops":[]}"#,
+            r#"{"groups":[],"categories":[911,921],"accounts":[],"budget_exclude":false}"#,
         ))
         .unwrap();
-        assert_eq!(repo.stats(1, &scope2, 0, 200).unwrap().expense_cents, 1000);
+        assert_eq!(repo.stats(1, &scope2, 0, 200).unwrap().expense_cents, 5000);
     }
 
     #[test]

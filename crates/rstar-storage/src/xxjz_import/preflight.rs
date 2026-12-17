@@ -291,17 +291,84 @@ fn build_workbook_plan_inner(
         );
     }
 
-    let (repaired, dropped) = normalize_member_shares(&mut rows);
+    let repaired = normalize_member_shares(&mut rows);
     if repaired > 0 {
         warnings.push(format!(
             "{repaired} 笔的分摊按净额回补至自己，账务金额未改动。"
         ));
     }
-    if dropped > 0 {
-        warnings.push(format!(
-            "{dropped} 笔的分摊合计无法与金额对上，已按无分摊导入。"
-        ));
+    // 旧成员分摊分类：单默认（自己）全额保留并清空分摊；其它整行按
+    // `legacy_member_split` 跳过并报告。标签/商家列不导入并计数。
+    let mut dropped_by_book: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    let mut member_skip_by_book: BTreeMap<String, i64> = BTreeMap::new();
+    let mut member_skipped_rows: Vec<(String, SkippedRow)> = Vec::new();
+    let mut kept: Vec<MappedRow> = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        let book = row.book().trim().to_string();
+        let tags_count = match &row {
+            MappedRow::Expense(e)
+            | MappedRow::Income(e)
+            | MappedRow::Payable(e)
+            | MappedRow::Receivable(e) => e.tags.len(),
+            MappedRow::Transfer(e) => e.tags.len(),
+            MappedRow::Borrow(e) => e.tags.len(),
+        } as i64;
+        let shop_count = match &row {
+            MappedRow::Expense(e)
+            | MappedRow::Income(e)
+            | MappedRow::Payable(e)
+            | MappedRow::Receivable(e) => e
+                .shop
+                .as_deref()
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false),
+            _ => false,
+        } as i64;
+        let counts = dropped_by_book.entry(book.clone()).or_insert((0, 0));
+        counts.0 += tags_count;
+        counts.1 += shop_count;
+
+        let mut skip_reason: Option<&'static str> = None;
+        {
+            let entry = match &mut row {
+                MappedRow::Expense(entry)
+                | MappedRow::Income(entry)
+                | MappedRow::Payable(entry)
+                | MappedRow::Receivable(entry) => Some(entry),
+                MappedRow::Transfer(_) | MappedRow::Borrow(_) => None,
+            };
+            if let Some(entry) = entry {
+                if entry.role_parse_failed {
+                    skip_reason = Some("旧成员分摊无法解析");
+                } else if !entry.members.is_empty() {
+                    let single_default_full = entry.members.len() == 1
+                        && entry.members[0].name.trim() == SELF_MEMBER
+                        && entry.members[0].amount_cents == entry.amount_cents;
+                    if single_default_full {
+                        entry.members.clear();
+                    } else {
+                        skip_reason = Some("旧成员分摊不支持（多人/非默认/金额不一致）");
+                    }
+                }
+            }
+        }
+        if let Some(reason) = skip_reason {
+            let sheet_name = row.sheet_kind().name().to_string();
+            let source_row = row.source_row();
+            let skipped = SkippedRow {
+                sheet: sheet_name,
+                row: source_row,
+                code: "legacy_member_split".to_string(),
+                reason: reason.to_string(),
+            };
+            skipped_rows.push(skipped.clone());
+            member_skipped_rows.push((book.clone(), skipped));
+            *member_skip_by_book.entry(book).or_insert(0) += 1;
+            continue;
+        }
+        kept.push(row);
     }
+    let rows = kept;
 
     warn_cross_pending_duplicates(&rows, &mut warnings);
 
@@ -322,8 +389,28 @@ fn build_workbook_plan_inner(
         };
         books[index].rows.push(row);
     }
+    for key in member_skip_by_book.keys() {
+        let key = key.trim().to_string();
+        if !books.iter().any(|book| book.book_name.trim() == key) {
+            books.push(ImportPlan {
+                book_name: key,
+                ..Default::default()
+            });
+        }
+    }
     for book in &mut books {
         book.summary = summarize(&book.book_name, &book.rows, ImageReport::default())?;
+        let key = book.book_name.trim().to_string();
+        let (tags_dropped, shops_dropped) = dropped_by_book.get(&key).copied().unwrap_or((0, 0));
+        book.summary.dropped_tags_count = tags_dropped;
+        book.summary.dropped_shops_count = shops_dropped;
+        book.summary.skipped_member_split_count =
+            member_skip_by_book.get(&key).copied().unwrap_or(0);
+        book.skipped_rows = member_skipped_rows
+            .iter()
+            .filter(|(b, _)| b.trim() == key)
+            .map(|(_, row)| row.clone())
+            .collect();
     }
 
     // 一行总览：预览首屏直接给出「导入多少本、三表笔数与合计、跳过哪些表、缺图几张」，
@@ -575,6 +662,7 @@ fn map_sheet(
                 skipped_rows.push(SkippedRow {
                     sheet: sheet.name.clone(),
                     row,
+                    code: String::new(),
                     reason,
                 });
             }
@@ -813,22 +901,14 @@ fn map_entry(
         .map_err(|reason| row_error(sheet, source_row, reason))?;
     // 角色分摊只解析，不在行级拒绝：分摊无法解析或合计对不上时降级为无分摊，
     // 由 [normalize_member_shares] 统一修复并汇总警告；账务金额永远优先。
-    let members = match optional_text(row, table.col("角色"), "角色")
+    let (members, role_parse_failed) = match optional_text(row, table.col("角色"), "角色")
         .map_err(|reason| row_error(sheet, source_row, reason))?
     {
         Some(text) => match parse_role(&text) {
-            Ok(members) => members,
-            Err(reason) => {
-                push_unique(
-                    warnings,
-                    format!(
-                        "工作表「{sheet}」第 {source_row} 行角色分摊无法解析（{reason}），该行按无分摊导入。"
-                    ),
-                );
-                Vec::new()
-            }
+            Ok(members) => (members, false),
+            Err(_) => (Vec::new(), true),
         },
-        None => Vec::new(),
+        None => (Vec::new(), false),
     };
     Ok(EntryRow {
         detail_type,
@@ -849,6 +929,7 @@ fn map_entry(
         remark,
         tags,
         members,
+        role_parse_failed,
         reimbursement,
         images,
         link_name,
@@ -978,14 +1059,10 @@ fn currency_cell(
     }
 }
 
-/// 把成员分摊修到与明细毛额一致；分摊永远不阻塞账务导入。
-///
-/// 源「角色」列合计等于「金额 − 退款」时，把退款额补到「自己」（没有该成员时
-/// 补到份额最大者），不做按比例缩放（ADR-0035）。仍无法对齐时清空该行分摊，
-/// 由调用方汇总成预检警告；`amount_cents` 与 `refund_cents` 始终原样保留。
-fn normalize_member_shares(rows: &mut [MappedRow]) -> (usize, usize) {
+/// 把成员分摊按退款回补到明细毛额（仅回补，不改比例）；无法对齐的行留给
+/// 调用方按旧分摊规则整行跳过并报告 `legacy_member_split`。
+fn normalize_member_shares(rows: &mut [MappedRow]) -> usize {
     let mut repaired = 0usize;
-    let mut dropped = 0usize;
     for row in rows {
         let entry = match row {
             MappedRow::Expense(entry)
@@ -1019,12 +1096,9 @@ fn normalize_member_shares(rows: &mut [MappedRow]) -> (usize, usize) {
                 .amount_cents
                 .saturating_add(entry.refund_cents);
             repaired += 1;
-            continue;
         }
-        entry.members.clear();
-        dropped += 1;
     }
-    (repaired, dropped)
+    repaired
 }
 
 fn parse_role(text: &str) -> Result<Vec<MemberShare>, String> {
@@ -1790,8 +1864,11 @@ mod tests {
         let MappedRow::Expense(expense) = &plan.rows[0] else {
             panic!("expected expense");
         };
-        assert_eq!(expense.members.len(), 1);
-        assert_eq!(expense.members[0].amount_cents, 846);
+        assert!(
+            expense.members.is_empty(),
+            "单默认自己分摊保留行并清空旧分摊"
+        );
+        assert!(plan.skipped_rows.is_empty());
         assert_eq!(expense.currency, "人民币");
         assert_eq!(expense.source_row, 2);
     }
@@ -2207,8 +2284,8 @@ mod tests {
         assert!(entry.not_include);
         assert!(entry.budget_exclude);
         assert_eq!(entry.link_name.as_deref(), Some("L1"));
-        // 角色按净额（846−100=746）导出；退款 100 分回补到「自己」，合计回到毛额。
-        assert_eq!(entry.members[0].amount_cents, 846);
+        // 单默认自己分摊保留行并清空旧分摊；金额与退款逐字保留。
+        assert!(entry.members.is_empty());
         assert!(
             !plan
                 .warnings
@@ -2316,30 +2393,19 @@ mod tests {
     }
 
     #[test]
-    fn splits_and_validates_roles() {
+    fn keeps_single_default_split_and_skips_legacy_multi_member_splits() {
         let sheets = workbook(
             vec![expense_row("测试账本", num(8.46), "自己：5.00，朋友：3.46")],
             Vec::new(),
             Vec::new(),
         );
         let plan = build_plan(&sheets, None).unwrap();
-        let MappedRow::Expense(expense) = &plan.rows[0] else {
-            panic!("expected expense");
-        };
-        assert_eq!(
-            expense.members,
-            vec![
-                MemberShare {
-                    name: "自己".to_string(),
-                    amount_cents: 500,
-                },
-                MemberShare {
-                    name: "朋友".to_string(),
-                    amount_cents: 346,
-                },
-            ]
-        );
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert_eq!(plan.skipped_rows[0].code, "legacy_member_split");
+        assert_eq!(plan.summary.skipped_member_split_count, 1);
 
+        // 同名重复段合并后恰一个默认全额 → 保留行并清空分摊。
         let sheets = workbook(
             vec![expense_row("测试账本", num(8.46), "自己：1.00，自己：7.46")],
             Vec::new(),
@@ -2349,31 +2415,23 @@ mod tests {
         let MappedRow::Expense(expense) = &plan.rows[0] else {
             panic!("expected expense");
         };
-        assert_eq!(expense.members.len(), 1);
-        assert_eq!(expense.members[0].amount_cents, 846);
+        assert!(expense.members.is_empty());
+        assert_eq!(expense.amount_cents, 846);
 
-        // 合计对不上毛额且无退款可回补：不丢账务行，只降级为无分摊并警告。
+        // 合计对不上毛额且无退款可回补：整行按旧成员分摊跳过。
         let sheets = workbook(
             vec![expense_row("测试账本", num(8.46), "自己：5.00")],
             Vec::new(),
             Vec::new(),
         );
         let plan = build_plan(&sheets, None).unwrap();
-        assert!(plan.skipped_rows.is_empty());
-        let MappedRow::Expense(expense) = &plan.rows[0] else {
-            panic!("expected expense");
-        };
-        assert!(expense.members.is_empty());
-        assert_eq!(expense.amount_cents, 846);
-        assert!(
-            plan.warnings.iter().any(|w| w.contains("已按无分摊导入")),
-            "{:?}",
-            plan.warnings
-        );
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert_eq!(plan.skipped_rows[0].code, "legacy_member_split");
     }
 
     #[test]
-    fn refunded_net_role_shares_are_topped_up_to_self() {
+    fn refunded_multi_member_split_is_skipped_with_legacy_code() {
         let mut expense = expense_row("测试账本", num(456.92), "自己：150.00，家人：77.74");
         let refund_col = EXPENSE_HEADER.iter().position(|h| *h == "退款").unwrap();
         let account_col = EXPENSE_HEADER
@@ -2384,32 +2442,14 @@ mod tests {
         expense[account_col] = text("现金");
         let sheets = workbook(vec![expense], Vec::new(), Vec::new());
         let plan = build_plan(&sheets, None).unwrap();
-        let MappedRow::Expense(expense) = &plan.rows[0] else {
-            panic!("expected expense");
-        };
-        // 账务金额与退款原样保留。
-        assert_eq!(expense.amount_cents, 45_692);
-        assert_eq!(expense.refund_cents, 22_918);
-        // 退款补到「自己」，合计回到毛额；不做比例缩放。
-        assert_eq!(expense.members.len(), 2);
-        assert_eq!(expense.members[0].name, "自己");
-        assert_eq!(expense.members[0].amount_cents, 15_000 + 22_918);
-        assert_eq!(expense.members[1].amount_cents, 7_774);
-        assert_eq!(
-            expense.members.iter().map(|m| m.amount_cents).sum::<i64>(),
-            expense.amount_cents
-        );
-        assert!(
-            plan.warnings
-                .iter()
-                .any(|w| w.contains("1 笔的分摊按净额回补至自己")),
-            "{:?}",
-            plan.warnings
-        );
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert_eq!(plan.skipped_rows[0].code, "legacy_member_split");
+        assert_eq!(plan.summary.skipped_member_split_count, 1);
     }
 
     #[test]
-    fn refunded_net_role_without_self_goes_to_largest_share() {
+    fn refunded_net_multi_member_without_self_is_skipped() {
         let mut expense = expense_row("测试账本", num(100.00), "家人：40.00，朋友：30.00");
         let refund_col = EXPENSE_HEADER.iter().position(|h| *h == "退款").unwrap();
         let account_col = EXPENSE_HEADER
@@ -2420,18 +2460,9 @@ mod tests {
         expense[account_col] = text("现金");
         let sheets = workbook(vec![expense], Vec::new(), Vec::new());
         let plan = build_plan(&sheets, None).unwrap();
-        let MappedRow::Expense(expense) = &plan.rows[0] else {
-            panic!("expected expense");
-        };
-        assert_eq!(expense.amount_cents, 10_000);
-        assert_eq!(expense.refund_cents, 3_000);
-        // 没有「自己」：退款的 3000 分补到最大份额（家人）。
-        assert_eq!(expense.members[0].amount_cents, 7_000);
-        assert_eq!(expense.members[1].amount_cents, 3_000);
-        assert_eq!(
-            expense.members.iter().map(|m| m.amount_cents).sum::<i64>(),
-            expense.amount_cents
-        );
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.skipped_rows.len(), 1);
+        assert_eq!(plan.skipped_rows[0].code, "legacy_member_split");
     }
 
     #[test]
@@ -2449,10 +2480,9 @@ mod tests {
     }
 
     #[test]
-    fn full_width_colon_role_is_parsed() {
-        // 中文冒号「：」与英文冒号「:」都按分隔符处理。
+    fn full_width_colon_single_default_role_is_kept_without_shares() {
         let sheets = workbook(
-            vec![expense_row("测试账本", num(14.87), "福利：14.87")],
+            vec![expense_row("测试账本", num(14.87), "自己：14.87")],
             Vec::new(),
             Vec::new(),
         );
@@ -2460,9 +2490,9 @@ mod tests {
         let MappedRow::Expense(expense) = &plan.rows[0] else {
             panic!("expected expense");
         };
-        assert_eq!(expense.members.len(), 1);
-        assert_eq!(expense.members[0].name, "福利");
-        assert_eq!(expense.members[0].amount_cents, 1_487);
+        assert!(expense.members.is_empty());
+        assert_eq!(expense.amount_cents, 1_487);
+        assert!(plan.skipped_rows.is_empty());
     }
 
     #[test]

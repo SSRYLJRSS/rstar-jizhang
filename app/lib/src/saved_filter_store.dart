@@ -5,9 +5,6 @@
 
 import 'dart:convert';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
-
 import 'rust/api.dart';
 
 /// 一条已保存的筛选方案。
@@ -135,10 +132,6 @@ class SavedFilterStore {
       groupId: asInt('groupId'),
       categoryId: asInt('categoryId'),
       accountId: asInt('accountId'),
-      // 旧 bridge DTO 仍要求三字段（S59-2 删除）。
-      tagIds: Int64List(0),
-      memberIds: Int64List(0),
-      shopId: 0,
       currencyId: asInt('currencyId', -1),
       bxState: asInt('bxState', -1),
       hasPhoto: asBool('hasPhoto'),

@@ -1435,7 +1435,7 @@ mod tests {
     }
 
     fn seeded_target(path: &Path) -> Connection {
-        let conn = crate::open(path).unwrap();
+        let conn = crate::testutil::test_open(path).unwrap();
         conn.execute(
             "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
             [],

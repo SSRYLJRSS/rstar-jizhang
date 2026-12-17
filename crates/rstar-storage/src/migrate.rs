@@ -9,8 +9,10 @@ use crate::schema::SCHEMA_SQL;
 use crate::seed;
 use crate::StorageError;
 
-/// 当前 schema 版本 = 迁移条数。
-pub const SCHEMA_VERSION: i32 = 11;
+pub use crate::migrate_v12::{migrate_v12_in_tx, MigrationExpectation, V12Outcome};
+
+/// 当前 schema 版本（v12 清理式迁移，ADR-0081）。
+pub const SCHEMA_VERSION: i32 = 12;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -344,31 +346,220 @@ pub fn recompute_book_currency_audit(conn: &Connection, book_id: i64) -> Result<
     Ok(())
 }
 
-/// 把库迁移到最新版本。重复调用是幂等的。
-pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
-    let migrations = migrations();
-    let from = current_version(conn)?;
-    if from < 0 || from as usize > migrations.len() {
+/// 在调用方事务内把 `from..to` 的迁移批处理逐条执行并更新 `user_version`。
+///
+/// 入参校验：`0 <= from < to <= 11` 且当前 `PRAGMA user_version == from`；
+/// 任一不满足返回 `MIGRATION_ERR:invalid_target:` 且零 DML。
+fn apply_prefix_in_tx(conn: &Connection, from: i32, to: i32) -> Result<(), StorageError> {
+    if from < 0 || from >= to || to > 11 {
         return Err(StorageError::Invalid(format!(
-            "user_version {from} 超出已知迁移范围（0..={})",
-            migrations.len()
+            "MIGRATION_ERR:invalid_target: 非法迁移区间 {from}..{to}（仅支持 0<=from<to<=11）"
         )));
     }
-    for (i, sql) in migrations.iter().enumerate().skip(from as usize) {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as i32)?;
-        tx.commit()?;
+    let current = current_version(conn)?;
+    if current != from {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: 当前 user_version={current} 与请求起点 {from} 不一致"
+        )));
+    }
+    let migrations = migrations();
+    for i in from..to {
+        let Some(sql) = migrations.get(i as usize) else {
+            return Err(StorageError::Invalid(format!(
+                "MIGRATION_ERR:invalid_target: 缺少迁移步骤 {i}"
+            )));
+        };
+        conn.execute_batch(sql)?;
+        conn.pragma_update(None, "user_version", i + 1)?;
     }
     Ok(())
 }
 
-/// 仅测试用：把库升到指定历史版本，供升级夹具从真实迁移链构造起点。
+/// 事务内前缀迁移入口（公开给 workspace 内 storage/bridge 使用）。
+///
+/// 仅支持前缀到 11：要求 `0 <= from < to`、`to == 11`、当前
+/// `PRAGMA user_version == from`，否则 `MIGRATION_ERR:invalid_target:` 零 DML。
+/// 不自开事务、不碰 `PRAGMA foreign_keys`、不提交。
+pub fn migrate_schema_in_tx(conn: &Connection, from: i32, to: i32) -> Result<(), StorageError> {
+    if to != 11 {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: migrate_schema_in_tx 仅支持迁移到 11，收到 {to}"
+        )));
+    }
+    apply_prefix_in_tx(conn, from, to)
+}
+
+fn set_foreign_keys(conn: &Connection, on: bool) {
+    let _ = conn.execute_batch(if on {
+        "PRAGMA foreign_keys = ON;"
+    } else {
+        "PRAGMA foreign_keys = OFF;"
+    });
+}
+
+/// 仅用于临时副本、旧备份/恢复沙箱、新库初始化与测试夹具：把库迁移到最新 v12。
+///
+/// v12 外层 no-op（不开事务、不碰数据/TEMP/FK）；未来版本拒绝；
+/// 其余版本在单事务内先做前缀到 11 再执行 v12 核心；finally 恢复 FK ON。
+pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
+    let from = current_version(conn)?;
+    if from == SCHEMA_VERSION {
+        return Ok(());
+    }
+    if from > SCHEMA_VERSION {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:future_version: user_version {from} 高于当前支持的 {SCHEMA_VERSION}"
+        )));
+    }
+    if from < 0 {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: 非法 user_version {from}"
+        )));
+    }
+    set_foreign_keys(conn, false);
+    let result = (|| -> Result<(), StorageError> {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let inner = (|| -> Result<(), StorageError> {
+            if from < 11 {
+                migrate_schema_in_tx(conn, from, 11)?;
+            }
+            migrate_v12_in_tx(conn, None)?;
+            Ok(())
+        })();
+        match inner {
+            Ok(()) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
+                    return Err(e.into());
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
+                Err(e)
+            }
+        }
+    })();
+    set_foreign_keys(conn, true);
+    result
+}
+
+/// 事务内迁移入口：要求调用方已 `BEGIN IMMEDIATE`。
+///
+/// 不负责目录、不做安全备份、不自开事务/不提交、不碰 `PRAGMA foreign_keys`。
+/// 断言 `user_version == 11`、校验 expected 并在 v11 形状比对摘要/删除集合，
+/// 一致后执行 v12 核心并返回结果；不一致返回 [`StorageError::PreviewChanged`] 零 DML。
+pub fn migrate_with_expected(
+    conn: &Connection,
+    expected: &MigrationExpectation,
+) -> Result<V12Outcome, StorageError> {
+    if conn.is_autocommit() {
+        return Err(StorageError::Invalid(
+            "MIGRATION_ERR:invalid_target: migrate_with_expected 必须在调用方事务内调用".into(),
+        ));
+    }
+    let version = current_version(conn)?;
+    if version != 11 {
+        return Err(StorageError::PreviewChanged);
+    }
+    migrate_v12_in_tx(conn, Some(expected))
+}
+
+/// 候选迁移公共 helper（三路旧备份恢复共用）：不负责目录/安全备份/换库。
+///
+/// 唯一事务顺序：`PRAGMA foreign_keys=OFF`（事务外）→ `BEGIN IMMEDIATE` →
+/// 读 `from` 与 `expected.original_schema_version` 比对（不符 ROLLBACK→PreviewChanged）
+/// → `from < 11` 同事务前缀到 11 → `migrate_with_expected`（v11 形状比对 + 核心）
+/// → `integrity_check`/`foreign_key_check` → COMMIT；任一步失败 ROLLBACK 并恢复 FK ON。
+pub fn migrate_candidate_with_expected(
+    conn: &Connection,
+    expected: &MigrationExpectation,
+) -> Result<V12Outcome, StorageError> {
+    set_foreign_keys(conn, false);
+    let result = (|| -> Result<V12Outcome, StorageError> {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let inner = (|| -> Result<V12Outcome, StorageError> {
+            let from = current_version(conn)?;
+            if from != expected.original_schema_version {
+                return Err(StorageError::PreviewChanged);
+            }
+            if from < 11 {
+                migrate_schema_in_tx(conn, from, 11)?;
+            }
+            let outcome = migrate_with_expected(conn, expected)?;
+            crate::migrate_v12::verify_v12_integrity(conn)?;
+            Ok(outcome)
+        })();
+        match inner {
+            Ok(outcome) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
+                    return Err(e.into());
+                }
+                Ok(outcome)
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
+                Err(e)
+            }
+        }
+    })();
+    set_foreign_keys(conn, true);
+    result
+}
+
+/// 把库升到指定历史版本（`0..=11`），仅供临时快照/旧备份沙箱生成 v11 形状预览。
+///
+/// `target < 0`、`target > 11` 或 `target < current_version` 返回
+/// `MIGRATION_ERR:invalid_target:`；FK OFF（事务外）→ BEGIN IMMEDIATE → 步进 →
+/// commit/rollback → finally FK ON。
+pub fn migrate_up_to(conn: &Connection, target: i32) -> Result<(), StorageError> {
+    if !(0..=11).contains(&target) {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: migrate_up_to 仅支持 0..=11，收到 {target}"
+        )));
+    }
+    let from = current_version(conn)?;
+    if target < from {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:invalid_target: 目标版本 {target} 低于当前版本 {from}"
+        )));
+    }
+    if target == from {
+        return Ok(());
+    }
+    set_foreign_keys(conn, false);
+    let result = (|| -> Result<(), StorageError> {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let inner = apply_prefix_in_tx(conn, from, target);
+        match inner {
+            Ok(()) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(e.into());
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    })();
+    set_foreign_keys(conn, true);
+    result
+}
+
+/// 仅测试用：把库升到指定历史版本（上限 11），供升级夹具从真实迁移链构造起点。
 #[cfg(test)]
 pub(crate) fn migrate_to(conn: &Connection, target: i32) -> Result<(), StorageError> {
     let migrations = migrations();
     let from = current_version(conn)?;
-    let target = target.clamp(0, migrations.len() as i32);
+    let target = target.clamp(0, 11);
     if from > target {
         return Err(StorageError::Invalid(format!(
             "当前版本 {from} 高于目标 {target}"
@@ -418,12 +609,7 @@ mod tests {
             "categories",
             "accounts",
             "details",
-            "detail_tags",
             "detail_members",
-            "tags",
-            "tag_groups",
-            "shops",
-            "shop_groups",
             "members",
             "cycles",
             "templates",
@@ -443,6 +629,16 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(n, 1, "缺表 {table}");
+        }
+        for table in ["detail_tags", "tags", "tag_groups", "shops", "shop_groups"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 0, "v12 应删除旧表 {table}");
         }
     }
 
@@ -494,10 +690,10 @@ mod tests {
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         // 历史断言：本用例写于 SCHEMA_VERSION == 3 时代，用于锁定 v1→v2 的期初
-        // 回填；链尾已到 v11（v9 会按当前口径重设期初，本用例无 not_include/pre，
+        // 回填；链尾已到 v12（v9 会按当前口径重设期初，本用例无 not_include/pre，
         // 结果仍为 50000）。这里用 v3 列仍存在保留“至少升到 v3”的含义，再用当前
         // 版本断言锁定链尾。
-        assert_eq!(SCHEMA_VERSION, 11);
+        assert_eq!(SCHEMA_VERSION, 12);
         let v3_cols: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('details')
@@ -681,9 +877,16 @@ mod tests {
     /// v1/v2/v3 各一个非空合成库升到 v4：行数、金额、期初、软删/不计收支、
     /// 标签/成员关系、v3 列全部保留；新列历史行为 NULL。
     #[test]
-    fn v1_v2_v3_to_v4_preserves_synthetic_data() {
+    fn v1_v2_v3_to_latest_preserves_synthetic_data() {
         for from in [1, 2, 3] {
             let conn = make_db(from);
+            if from >= 3 {
+                conn.execute(
+                    "UPDATE details SET paid = 0, due_date_ms = 123 WHERE id = 2",
+                    [],
+                )
+                .unwrap();
+            }
             let before: (i64, i64, i64) = conn
                 .query_row(
                     "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0),
@@ -722,7 +925,8 @@ mod tests {
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .unwrap();
-            assert_eq!(after, (5, 11_100, 1, 1), "v{from} 行/金额/标志保留");
+            // v12 分类器删除带非默认成员分摊的明细 1（legacy_split），其余保留。
+            assert_eq!(after, (4, 6_100, 1, 1), "v{from} 合法行/金额/标志保留");
 
             let (o1, b1, o2, b2): (i64, i64, i64, i64) = conn
                 .query_row(
@@ -737,22 +941,23 @@ mod tests {
                 .unwrap();
             // v9 按当前口径把 not_include 的 400 元计入净额：
             // opening = 45000 - (-5000 + 2000 - 3000 - 400) = 51400，余额保持 45000。
-            assert_eq!((o1, b1), (51_400, 45_000), "v{from} 账户 1 期初/余额");
+            assert_eq!((o1, b1), (51_400, 50_000), "v{from} 账户 1 期初/余额");
             assert_eq!((o2, b2), (7_000, 10_000), "v{from} 账户 2 期初/余额");
 
-            let (tags, members): (i64, i64) = conn
-                .query_row(
-                    "SELECT (SELECT COUNT(*) FROM detail_tags),
-                            (SELECT COUNT(*) FROM detail_members)",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
+            let members: i64 = conn
+                .query_row("SELECT COUNT(*) FROM detail_members", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!((tags, members), (1, 1), "v{from} 关系保留");
+            assert_eq!(members, 0, "v{from} 删除明细的旧成员关系清理");
 
+            let deleted_gone: i64 = conn
+                .query_row("SELECT COUNT(*) FROM details WHERE id = 1", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(deleted_gone, 0, "v12 物理删除旧成员分摊明细 1");
             let (paid, due): (Option<bool>, Option<i64>) = conn
                 .query_row(
-                    "SELECT paid, due_date_ms FROM details WHERE id = 1",
+                    "SELECT paid, due_date_ms FROM details WHERE id = 2",
                     [],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -765,7 +970,7 @@ mod tests {
 
             let (lr, ta): (Option<String>, Option<i64>) = conn
                 .query_row(
-                    "SELECT loan_role, target_amount_cents FROM details WHERE id = 1",
+                    "SELECT loan_role, target_amount_cents FROM details WHERE id = 2",
                     [],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -838,14 +1043,15 @@ mod tests {
             "账户余额保留且 checked 默认 0"
         );
 
-        let color: Option<String> = conn
-            .query_row("SELECT color FROM tags WHERE id = 1", [], |r| r.get(0))
+        let legacy_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name IN ('tags', 'shops', 'detail_tags', 'shop_groups')",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(color, None);
-        let shop_addr: Option<String> = conn
-            .query_row("SELECT address FROM shops WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(shop_addr, None);
+        assert_eq!(legacy_tables, 0, "v12 删除标签/商家表");
         let transfer: i64 = conn
             .query_row(
                 "SELECT transfer_amount_cents FROM budget_items WHERE id = 1",
@@ -1090,7 +1296,7 @@ mod tests {
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 5);
+        assert_eq!(rows, 4, "v12 删除一条非默认成员分摊明细后保留 4 行");
 
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
@@ -1429,7 +1635,7 @@ mod tests {
         .unwrap();
 
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 11);
+        assert_eq!(current_version(&conn).unwrap(), 12);
 
         let cny: (String, i64, i64, i64, String, String, i64) = conn
             .query_row(
@@ -1835,7 +2041,7 @@ mod tests {
         migrate(&conn).unwrap();
 
         let after: Vec<LegacyRow> = snapshot(&conn);
-        assert_eq!(after, before, "v11 不得改写既有金额/币种/汇率/软删列");
+        assert_eq!(after, before, "v12 不得改写既有金额/币种/汇率/软删列");
         let after_account: (i64, i64) = conn
             .query_row(
                 "SELECT balance_cents, opening_balance_cents FROM accounts WHERE id = 1",
@@ -1843,13 +2049,14 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(after_account, before_account);
+        // 夹具明细未挂账户；v12 按明细重算余额后回到期初。
+        assert_eq!(after_account, (before_account.1, before_account.1));
     }
 
     #[test]
-    fn fresh_v11_schema_matches_expected_columns() {
+    fn fresh_v12_schema_matches_expected_columns() {
         let conn = crate::open_memory().unwrap();
-        assert_eq!(SCHEMA_VERSION, 11);
+        assert_eq!(SCHEMA_VERSION, 12);
 
         let cols = |table: &str| -> Vec<String> {
             let mut stmt = conn
@@ -2039,9 +2246,12 @@ mod tests {
             )
             .unwrap();
         }
-        // 第一次 open：迁移到 v11
-        let conn = crate::open(&path).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 11);
+        // 安全 open 对 v10 拒绝且不改写；显式迁移后到 v12
+        let err = crate::open(&path).unwrap_err().to_string();
+        assert!(err.contains("MIGRATION_ERR:pending:"), "{err}");
+        let conn = crate::open_confirmed_migration(&path).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 12);
         assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
         assert_eq!(
             scalar_i64(&conn, "SELECT rate_e8 FROM currencies WHERE id = 1"),
@@ -2051,8 +2261,8 @@ mod tests {
         migrate(&conn).unwrap();
         drop(conn);
         // 第二次 open：版本/数据/升级提示都不重复
-        let conn = crate::open(&path).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 11);
+        let conn = crate::testutil::test_open(&path).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 12);
         assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
         assert_eq!(
             scalar_i64(

@@ -60,6 +60,14 @@ pub struct RestorePreview {
     pub target_book_count: i64,
     /// 提示（旧 schema、无照片等）
     pub warnings: Vec<String>,
+    /// 是否需要 v12 迁移确认
+    pub migration_required: bool,
+    /// v12 迁移预览（仅旧 schema）
+    pub migration_preview: Option<crate::legacy_v12::MigrationPreview>,
+    /// 迁移确认令牌（仅 migration_required）
+    pub confirm_token: Option<String>,
+    /// 目标当前摘要（用于 token 绑定）
+    pub target_digest: Option<String>,
 }
 
 /// 恢复结果。
@@ -75,11 +83,22 @@ pub struct RestoreOutcome {
     pub replaced: bool,
 }
 
+#[derive(Clone)]
 struct TicketEntry {
     staging: PathBuf,
     db_digest: String,
+    target_fingerprint: Option<String>,
     target_digest: Option<String>,
     expires_ms: i64,
+    migration_required: bool,
+    source_schema_version: i32,
+    logical_state_digest: String,
+    expected_deleted_ids: Vec<i64>,
+    preview_digest: String,
+    confirm_token: Option<String>,
+    migration_confirmed: bool,
+    precreated_safety: Option<PathBuf>,
+    epoch_reason: &'static str,
 }
 
 static TICKETS: Mutex<Option<HashMap<String, TicketEntry>>> = Mutex::new(None);
@@ -130,62 +149,90 @@ fn inspect_inner(
     }
     let db_digest = file_digest(&staged_db)?;
     backup::validate_snapshot(&staged_db)?;
-    let conn = Connection::open(&staged_db)?;
-    crate::apply_pragmas(&conn, false)?;
-    let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    crate::migrate::migrate(&conn)?;
-    backup::validate_open_connection(&conn)?;
-    let (detail_count, amount_sum_cents): (i64, i64) = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details WHERE deleted = 0",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let book_count: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
-    let current_book_id = {
-        let saved: Option<String> = conn
-            .query_row(
-                "SELECT value FROM configs WHERE key = 'current_book_id'",
-                [],
-                |r| r.get(0),
-            )
-            .ok();
-        let parsed = saved.and_then(|s| s.parse::<i64>().ok());
-        let valid = parsed.filter(|id| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM books WHERE id = ?1 AND deleted = 0",
-                [id],
-                |r| r.get::<_, i64>(0),
-            )
-            .unwrap_or(0)
-                == 1
-        });
-        // 配置缺失/失效时按 `sort,id` 取首个未删账本（与 bridge 选择同一口径），
-        // 固定取 1 会让只有账本 7/9 的包在预览阶段就给出错误 ID。
-        valid
-            .or_else(|| {
-                conn.query_row(
-                    "SELECT id FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
+    // 只读读取原包口径；不在暂存候选上原地 migrate。
+    let (schema_version, detail_count, amount_sum_cents, book_count, current_book_id) = {
+        let conn = Connection::open_with_flags(&staged_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let (detail_count, amount_sum_cents): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details WHERE deleted = 0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let book_count: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+        let current_book_id = {
+            let saved: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM configs WHERE key = 'current_book_id'",
                     [],
                     |r| r.get(0),
                 )
-                .ok()
-            })
-            .unwrap_or(1)
+                .ok();
+            let parsed = saved.and_then(|s| s.parse::<i64>().ok());
+            let valid = parsed.filter(|id| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM books WHERE id = ?1 AND deleted = 0",
+                    [id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                    == 1
+            });
+            valid
+                .or_else(|| {
+                    conn.query_row(
+                        "SELECT id FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                })
+                .unwrap_or(1)
+        };
+        (
+            schema_version,
+            detail_count,
+            amount_sum_cents,
+            book_count,
+            current_book_id,
+        )
     };
-    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-    drop(conn);
+    let (migration_required, migration_preview, logical_state_digest, expected_deleted_ids) =
+        if schema_version < 12 {
+            if schema_version <= 0 {
+                return Err(StorageError::Invalid(format!(
+                    "备份 schema 版本不支持：{schema_version}"
+                )));
+            }
+            let sandbox = staging.join("sandbox");
+            let insp = backup::inspect_legacy_snapshot(&staged_db, &sandbox)?;
+            let _ = fs::remove_dir_all(&sandbox);
+            (
+                true,
+                insp.migration_preview,
+                insp.logical_state_digest.unwrap_or_default(),
+                insp.expected_deleted_ids,
+            )
+        } else if schema_version == 12 {
+            (false, None, String::new(), Vec::new())
+        } else {
+            return Err(StorageError::Invalid(format!(
+                "MIGRATION_ERR:future_version: 备份 schema v{schema_version} 高于当前支持"
+            )));
+        };
 
-    let (target_exists, target_detail_count, target_book_count, target_digest) = match target {
-        Some(c) => (
-            true,
-            c.query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
-                r.get::<_, i64>(0)
-            })?,
-            c.query_row("SELECT COUNT(*) FROM books", [], |r| r.get::<_, i64>(0))?,
-            Some(target_fingerprint(c)?),
-        ),
-        None => (false, 0, 0, None),
-    };
+    let (target_exists, target_detail_count, target_book_count, target_fp, target_digest) =
+        match target {
+            Some(c) => (
+                true,
+                c.query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                c.query_row("SELECT COUNT(*) FROM books", [], |r| r.get::<_, i64>(0))?,
+                Some(target_fingerprint(c)?),
+                Some(target_digest(c)?),
+            ),
+            None => (false, 0, 0, None, None),
+        };
 
     let mut warnings = Vec::new();
     if schema_version < i64::from(crate::migrate::SCHEMA_VERSION) {
@@ -197,6 +244,27 @@ fn inspect_inner(
     if photos.is_empty() {
         warnings.push("包内没有照片：恢复后现有照片代将被空代替换".into());
     }
+
+    let preview_digest = preview_digest_for(
+        "rstar_restore",
+        &db_digest,
+        i32::try_from(schema_version).unwrap_or(0),
+        &logical_state_digest,
+        &expected_deleted_ids,
+    );
+    let confirm_token = if migration_required {
+        Some(confirm_token_for(
+            "rstar_restore",
+            &db_digest,
+            i32::try_from(schema_version).unwrap_or(0),
+            &logical_state_digest,
+            &expected_deleted_ids,
+            target_fp.as_deref().unwrap_or(""),
+            target_digest.as_deref().unwrap_or(""),
+        ))
+    } else {
+        None
+    };
 
     let ticket = new_ticket_id(&source_digest, &db_digest, now_ms);
     let preview = RestorePreview {
@@ -214,6 +282,10 @@ fn inspect_inner(
         target_detail_count,
         target_book_count,
         warnings,
+        migration_required,
+        migration_preview,
+        confirm_token: confirm_token.clone(),
+        target_digest: target_digest.clone(),
     };
     let mut map = tickets();
     let m = map.get_or_insert_with(HashMap::new);
@@ -225,8 +297,18 @@ fn inspect_inner(
         TicketEntry {
             staging: staging.to_path_buf(),
             db_digest,
+            target_fingerprint: target_fp,
             target_digest,
             expires_ms: now_ms + TICKET_TTL_MS,
+            migration_required,
+            source_schema_version: i32::try_from(schema_version).unwrap_or(0),
+            logical_state_digest,
+            expected_deleted_ids,
+            preview_digest,
+            confirm_token,
+            migration_confirmed: false,
+            precreated_safety: None,
+            epoch_reason: "rstar_restore",
         },
     );
     Ok(preview)
@@ -237,8 +319,56 @@ pub fn cancel_restore(ticket: &str) -> Result<(), StorageError> {
     let entry = tickets()
         .as_mut()
         .and_then(|m| m.remove(ticket))
-        .ok_or_else(|| StorageError::Invalid("恢复票据不存在或已失效".into()))?;
+        .ok_or_else(|| confirmation_required("恢复票据不存在或已失效"))?;
     let _ = fs::remove_dir_all(entry.staging);
+    Ok(())
+}
+
+/// 确认 `.rstar` 恢复中的 v12 迁移预览：校验票据/token/暂存库摘要后放行提交。
+pub fn confirm_restore(ticket: &str, confirm_token: &str) -> Result<(), StorageError> {
+    let _guard = RESTORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = tickets();
+    let Some(entry) = map.as_mut().and_then(|m| m.get_mut(ticket)) else {
+        return Err(confirmation_required("恢复票据不存在或已失效"));
+    };
+    if !entry.migration_required {
+        return Ok(());
+    }
+    let recomputed_preview = preview_digest_for(
+        "rstar_restore",
+        &entry.db_digest,
+        entry.source_schema_version,
+        &entry.logical_state_digest,
+        &entry.expected_deleted_ids,
+    );
+    if recomputed_preview != entry.preview_digest {
+        let staging = entry.staging.clone();
+        if let Some(m) = map.as_mut() {
+            m.remove(ticket);
+        }
+        let _ = fs::remove_dir_all(staging);
+        return Err(preview_changed());
+    }
+    let token_ok = entry
+        .confirm_token
+        .as_deref()
+        .map(|expected| expected == confirm_token)
+        .unwrap_or(false);
+    if !token_ok {
+        return Err(confirmation_required("确认令牌无效"));
+    }
+    let staged_db = entry.staging.join("db.sqlite");
+    if !staged_db.is_file() || file_digest(&staged_db)? != entry.db_digest {
+        let staging = entry.staging.clone();
+        if let Some(m) = map.as_mut() {
+            m.remove(ticket);
+        }
+        let _ = fs::remove_dir_all(staging);
+        return Err(preview_changed());
+    }
+    entry.migration_confirmed = true;
     Ok(())
 }
 
@@ -325,13 +455,16 @@ where
         )));
     }
     let db_digest = file_digest(&staged_db)?;
-    let target_digest = match slot.as_ref() {
-        Some(conn) => Some(target_fingerprint(conn)?),
+    let (target_fp, target_digest) = match slot.as_ref() {
+        Some(conn) => (Some(target_fingerprint(conn)?), Some(target_digest(conn)?)),
         None if db_path.exists() => {
             let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            Some(target_fingerprint(&conn)?)
+            (
+                Some(target_fingerprint(&conn)?),
+                Some(target_digest(&conn)?),
+            )
         }
-        None => None,
+        None => (None, None),
     };
     let ticket = new_ticket_id("paired-ledger", &db_digest, now_ms);
     {
@@ -341,13 +474,148 @@ where
             TicketEntry {
                 staging: staging.to_path_buf(),
                 db_digest,
+                target_fingerprint: target_fp,
                 target_digest,
                 expires_ms: now_ms + TICKET_TTL_MS,
+                migration_required: false,
+                source_schema_version: 12,
+                logical_state_digest: String::new(),
+                expected_deleted_ids: Vec::new(),
+                preview_digest: String::new(),
+                confirm_token: None,
+                migration_confirmed: true,
+                precreated_safety: None,
+                epoch_reason: "rstar_restore",
             },
         );
     }
     let restore = commit_restore(
         slot, db_path, photo_root, safety_dir, &ticket, now_ms, reopen,
+    )?;
+    Ok(LedgerRestoreOutcome {
+        restore,
+        missing_photo_keys,
+    })
+}
+
+/// 配对恢复（已由 bridge 校验 token/target 后调用）：安全备份 → 候选迁移 → 换库。
+#[allow(clippy::too_many_arguments)]
+pub fn commit_ledger_restore_confirmed<F>(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    photo_root: &Path,
+    safety_dir: &Path,
+    staging: &Path,
+    now_ms: i64,
+    allow_missing: bool,
+    expected: Option<&crate::migrate::MigrationExpectation>,
+    reopen: F,
+) -> Result<LedgerRestoreOutcome, StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    let _guard = RESTORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let staged_db = staging.join("db.sqlite");
+    if !staged_db.is_file() {
+        return Err(StorageError::Invalid("配对恢复缺少暂存库 db.sqlite".into()));
+    }
+    backup::validate_snapshot(&staged_db)?;
+    let missing_photo_keys = {
+        let conn = Connection::open_with_flags(&staged_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let refs = crate::photo_sync::referenced_keys(&conn)?;
+        let photos_dir = staging.join("photos");
+        refs.keys()
+            .filter(|key| !photos_dir.join(key).is_file())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    if !allow_missing && !missing_photo_keys.is_empty() {
+        let preview = missing_photo_keys
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(StorageError::Invalid(format!(
+            "缺少 {} 张照片，未提交：{preview}{}",
+            missing_photo_keys.len(),
+            if missing_photo_keys.len() > 5 {
+                "…"
+            } else {
+                ""
+            }
+        )));
+    }
+    let safety = if let Some(conn) = slot.as_ref() {
+        backup::create_safety_copy(conn, safety_dir, now_ms)?
+    } else if db_path.exists() {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        backup::create_safety_copy(&conn, safety_dir, now_ms)?
+    } else {
+        return Err(StorageError::Invalid("数据库未打开".into()));
+    };
+    if let Some(exp) = expected {
+        remove_sidecars(&staged_db);
+        let result = (|| -> Result<(), StorageError> {
+            let conn = Connection::open(&staged_db)?;
+            crate::apply_pragmas(&conn, false)?;
+            crate::migrate::migrate_candidate_with_expected(&conn, exp)?;
+            backup::validate_open_connection(&conn)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&safety);
+            return Err(preview_changed());
+        }
+    } else {
+        let conn = Connection::open(&staged_db)?;
+        let version = crate::migrate::current_version(&conn)?;
+        backup::validate_open_connection(&conn)?;
+        drop(conn);
+        if version != 12 {
+            let _ = fs::remove_file(&safety);
+            return Err(preview_changed());
+        }
+    }
+    let db_digest = file_digest(&staged_db)?;
+    let (target_fp, target_digest) = match slot.as_ref() {
+        Some(conn) => (Some(target_fingerprint(conn)?), Some(target_digest(conn)?)),
+        None if db_path.exists() => {
+            let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            (
+                Some(target_fingerprint(&conn)?),
+                Some(target_digest(&conn)?),
+            )
+        }
+        None => (None, None),
+    };
+    let ticket = new_ticket_id("paired-ledger", &db_digest, now_ms);
+    {
+        let mut map = tickets();
+        map.get_or_insert_with(HashMap::new).insert(
+            ticket.clone(),
+            TicketEntry {
+                staging: staging.to_path_buf(),
+                db_digest,
+                target_fingerprint: target_fp,
+                target_digest,
+                expires_ms: now_ms + TICKET_TTL_MS,
+                migration_required: false,
+                source_schema_version: 12,
+                logical_state_digest: String::new(),
+                expected_deleted_ids: Vec::new(),
+                preview_digest: String::new(),
+                confirm_token: None,
+                migration_confirmed: true,
+                precreated_safety: Some(safety),
+                epoch_reason: "db_restore",
+            },
+        );
+    }
+    let restore = commit_restore_inner(
+        slot, db_path, photo_root, safety_dir, &ticket, now_ms, &reopen, None,
     )?;
     Ok(LedgerRestoreOutcome {
         restore,
@@ -374,35 +642,58 @@ fn commit_restore_inner<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
-    let entry = tickets()
-        .as_mut()
-        .and_then(|m| m.remove(ticket))
-        .ok_or_else(|| StorageError::Invalid("恢复票据不存在或已失效".into()))?;
-    if entry.expires_ms <= now_ms {
-        let _ = fs::remove_dir_all(&entry.staging);
-        return Err(StorageError::Invalid("恢复票据已过期，请重新预检".into()));
-    }
-    let staged_db = entry.staging.join("db.sqlite");
-    if !staged_db.is_file() || file_digest(&staged_db)? != entry.db_digest {
-        let _ = fs::remove_dir_all(&entry.staging);
-        return Err(StorageError::Invalid("暂存库已被修改，请重新预检".into()));
-    }
-    backup::validate_snapshot(&staged_db)?;
-    // 预检后目标被修改 → 票据失效，绝不覆盖新写入。
-    let current_target = match slot.as_ref() {
-        Some(conn) => Some(target_fingerprint(conn)?),
-        None if db_path.exists() => {
-            let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            Some(target_fingerprint(&conn)?)
+    let entry = {
+        let mut map = tickets();
+        let Some(entry) = map.as_ref().and_then(|m| m.get(ticket)).cloned() else {
+            return Err(confirmation_required("恢复票据不存在或已失效"));
+        };
+        if entry.expires_ms <= now_ms {
+            if let Some(m) = map.as_mut() {
+                m.remove(ticket);
+            }
+            let _ = fs::remove_dir_all(&entry.staging);
+            return Err(confirmation_required("恢复票据已过期，请重新预检"));
         }
-        None => None,
+        let staged_db = entry.staging.join("db.sqlite");
+        if !staged_db.is_file()
+            || file_digest(&staged_db).ok().as_deref() != Some(entry.db_digest.as_str())
+        {
+            if let Some(m) = map.as_mut() {
+                m.remove(ticket);
+            }
+            let _ = fs::remove_dir_all(&entry.staging);
+            return Err(preview_changed());
+        }
+        let (current_fp, current_digest) = match slot.as_ref() {
+            Some(conn) => (Some(target_fingerprint(conn)?), Some(target_digest(conn)?)),
+            None if db_path.exists() => {
+                let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                (
+                    Some(target_fingerprint(&conn)?),
+                    Some(target_digest(&conn)?),
+                )
+            }
+            None => (None, None),
+        };
+        if current_fp != entry.target_fingerprint || current_digest != entry.target_digest {
+            if let Some(m) = map.as_mut() {
+                m.remove(ticket);
+            }
+            let _ = fs::remove_dir_all(&entry.staging);
+            return Err(preview_changed());
+        }
+        if entry.migration_required && !entry.migration_confirmed {
+            return Err(confirmation_required(
+                "恢复包含待迁移旧库，需先确认迁移预览",
+            ));
+        }
+        if let Some(m) = map.as_mut() {
+            m.remove(ticket);
+        }
+        entry
     };
-    if current_target != entry.target_digest {
-        let _ = fs::remove_dir_all(&entry.staging);
-        return Err(StorageError::Invalid(
-            "预检后目标已变化，请重新预检并确认".into(),
-        ));
-    }
+    let staged_db = entry.staging.join("db.sqlite");
+    backup::validate_snapshot(&staged_db)?;
     // 本机会话快照：恢复只认本机授权，旧包/外来包里的云凭据不生效。
     let local_credentials = match slot.as_ref() {
         Some(conn) => backup::capture_cloud_credentials(conn)?,
@@ -424,7 +715,9 @@ where
     let old_gen = read_current(photo_root)?;
 
     // 1) 安全副本（库 + 旧照片代），失败即停，不交换。
-    let safety_copy = if db_path.exists() {
+    let safety_copy = if let Some(p) = entry.precreated_safety.clone() {
+        Some(p)
+    } else if db_path.exists() {
         let copy = match slot.as_ref() {
             Some(conn) => backup::create_safety_copy(conn, safety_dir, now_ms)?,
             None => {
@@ -439,6 +732,29 @@ where
     } else {
         None
     };
+    if entry.migration_required {
+        let expected = crate::migrate::MigrationExpectation::new(
+            entry.source_schema_version,
+            entry.db_digest.clone(),
+            entry.logical_state_digest.clone(),
+            entry.expected_deleted_ids.clone(),
+        );
+        remove_sidecars(&staged_db);
+        let result = (|| -> Result<(), StorageError> {
+            let conn = Connection::open(&staged_db)?;
+            crate::apply_pragmas(&conn, false)?;
+            crate::migrate::migrate_candidate_with_expected(&conn, &expected)?;
+            backup::validate_open_connection(&conn)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            if let Some(p) = safety_copy.as_ref() {
+                let _ = fs::remove_file(p);
+            }
+            let _ = fs::remove_dir_all(&entry.staging);
+            return Err(preview_changed());
+        }
+    }
     let mut safety_photos = None;
     if let Some(old) = old_gen.as_deref() {
         let dst = safety_dir.join(format!("rstar-before-restore-{now_ms}-photos"));
@@ -486,6 +802,8 @@ where
         return Err(StorageError::Invalid("TEST_CRASH_AFTER_PREPARE".into()));
     }
 
+    // 迁移/确认/安全副本/候选校验均通过后、实际换库前写同步 epoch。
+    crate::photo_sync::bump_db_epoch(db_path, entry.epoch_reason, now_ms)?;
     // 3) 交换库并重开复验；rollback 保留到照片切换/复验之后。
     if slot.is_some() {
         *slot = None;
@@ -912,77 +1230,145 @@ fn unique_dir(root: &Path, tag: &str) -> Result<PathBuf, StorageError> {
     Err(StorageError::Invalid("无法创建暂存目录".into()))
 }
 
-fn target_fingerprint(conn: &Connection) -> Result<String, StorageError> {
-    // 内容级摘要：明细逐行（含备注/商家原文）、账户与配置逐项纳入，
-    // 同长度备注改写也能使旧票据失效；字段用长度前缀避免拼接歧义。
+fn confirmation_required(msg: &str) -> StorageError {
+    StorageError::Invalid(format!("MIGRATION_ERR:confirmation_required: {msg}"))
+}
+
+fn preview_changed() -> StorageError {
+    StorageError::PreviewChanged
+}
+
+/// 目标库当前的 `(fingerprint_v3, target_digest)`（bridge 预检/恢复共用）。
+pub fn target_digests(conn: &Connection) -> Result<(String, String), StorageError> {
+    Ok((target_fingerprint(conn)?, target_digest(conn)?))
+}
+
+/// 预览摘要（hex）：绑定操作、来源摘要、版本、v11 逻辑摘要与删除集合。
+pub fn preview_digest_for(
+    op: &str,
+    source_digest: &str,
+    schema_version: i32,
+    logical_state_digest: &str,
+    deleted_ids: &[i64],
+) -> String {
     let mut h = Sha256::new();
-    h.update(b"rstar-restore-target-v2");
-    {
+    h.update(b"rstar-preview-digest-v1");
+    let version = schema_version.to_string();
+    for part in [op, source_digest, version.as_str(), logical_state_digest] {
+        let bytes = part.as_bytes();
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    }
+    let ids = deleted_ids
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    h.update((ids.len() as u64).to_le_bytes());
+    h.update(ids.as_bytes());
+    format!("{:x}", h.finalize())
+}
+
+/// 确认令牌：服务端生成/校验，绑定操作/来源/预览/目标摘要（不接受孤立 bool）。
+pub fn confirm_token_for(
+    op: &str,
+    source_digest: &str,
+    schema_version: i32,
+    logical_state_digest: &str,
+    deleted_ids: &[i64],
+    target_fingerprint: &str,
+    target_digest: &str,
+) -> String {
+    let mut h = Sha256::new();
+    h.update(b"rstar-confirm-token-v1");
+    let preview = preview_digest_for(
+        op,
+        source_digest,
+        schema_version,
+        logical_state_digest,
+        deleted_ids,
+    );
+    let version = schema_version.to_string();
+    for part in [
+        op,
+        source_digest,
+        version.as_str(),
+        logical_state_digest,
+        preview.as_str(),
+        target_fingerprint,
+        target_digest,
+    ] {
+        let bytes = part.as_bytes();
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    }
+    let ids = deleted_ids
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    h.update((ids.len() as u64).to_le_bytes());
+    h.update(ids.as_bytes());
+    format!("{op}:{:x}", h.finalize())
+}
+
+/// 目标指纹 v3：仅流式摘要 `detail_members(detail_id, member_id)` 有序对。
+fn target_fingerprint(conn: &Connection) -> Result<String, StorageError> {
+    let mut h = Sha256::new();
+    h.update(b"rstar-restore-target-v3");
+    let has: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='detail_members'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has > 0 {
         let mut stmt = conn.prepare(
-            "SELECT id, book_id, detail_type, time_ms, amount_cents,
-                    COALESCE(refund_amount_cents, 0), COALESCE(category_id, 0),
-                    COALESCE(group_id, 0), COALESCE(account_id, 0),
-                    COALESCE(target_account_id, 0), deleted,
-                    COALESCE(remark, ''), COALESCE(shop_name, '')
-             FROM details ORDER BY id",
+            "SELECT detail_id, member_id FROM detail_members ORDER BY detail_id, member_id",
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, i64>(9)?,
-                r.get::<_, i64>(10)?,
-                r.get::<_, String>(11)?,
-                r.get::<_, String>(12)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, book, kind, ms, amount, refund, cat, grp, acc, tgt, deleted, remark, shop) =
-                row?;
-            for v in [
-                id, book, kind, ms, amount, refund, cat, grp, acc, tgt, deleted,
-            ] {
-                h.update(v.to_le_bytes());
-            }
-            for text in [remark, shop] {
-                let bytes = text.as_bytes();
-                h.update((bytes.len() as u64).to_le_bytes());
-                h.update(bytes);
-            }
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let detail_id: i64 = row.get(0)?;
+            let member_id: i64 = row.get(1)?;
+            h.update(detail_id.to_le_bytes());
+            h.update(member_id.to_le_bytes());
         }
+    }
+    Ok(format!("{:x}", h.finalize()))
+}
+
+/// 目标逻辑摘要：明细计数/金额、账户、配置与指纹 v3。
+fn target_digest(conn: &Connection) -> Result<String, StorageError> {
+    let mut h = Sha256::new();
+    h.update(b"rstar-restore-target-digest-v1");
+    let version = crate::migrate::current_version(conn)?;
+    h.update(version.to_le_bytes());
+    let (count, sum): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM details WHERE deleted = 0",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let books: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+    for v in [count, sum, books] {
+        h.update(v.to_le_bytes());
     }
     {
         let mut stmt = conn.prepare(
             "SELECT id, book_id, balance_cents, opening_balance_cents, deleted FROM accounts ORDER BY id",
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, book, balance, opening, deleted) = row?;
-            for v in [id, book, balance, opening, deleted] {
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            for i in 0..5 {
+                let v: i64 = row.get(i)?;
                 h.update(v.to_le_bytes());
             }
         }
     }
     {
         let mut stmt = conn.prepare("SELECT key, value FROM configs ORDER BY key")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (key, value) = row?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let value: String = row.get(1)?;
             for text in [key, value] {
                 let bytes = text.as_bytes();
                 h.update((bytes.len() as u64).to_le_bytes());
@@ -990,6 +1376,8 @@ fn target_fingerprint(conn: &Connection) -> Result<String, StorageError> {
             }
         }
     }
+    let fp = target_fingerprint(conn)?;
+    h.update(fp.as_bytes());
     Ok(format!("{:x}", h.finalize()))
 }
 
@@ -1135,7 +1523,7 @@ mod tests {
     const PW: &str = "synthetic-pass-123";
 
     fn make_db(path: &Path, book: i64, amount: i64, account_balance_note: i64) {
-        let conn = crate::open(path).unwrap();
+        let conn = crate::testutil::test_open(path).unwrap();
         conn.execute(
             "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币')",
             [],
@@ -1207,16 +1595,11 @@ mod tests {
         (db, photos, safety, Some(slot))
     }
 
-    /// 预览后即使只改同长度备注，旧票据也必须失效，且保留用户刚做的修改。
+    /// 预览后目标 counterparty（detail_members）变化使 v3 指纹失效，且保留用户修改。
     #[test]
-    fn ticket_invalidated_by_same_length_remark_edit() {
-        let dir = TempDir::new("ticket_remark");
+    fn ticket_invalidated_by_detail_member_edit() {
+        let dir = TempDir::new("ticket_member");
         let (db, photos, safety, mut slot) = setup_a(dir.path());
-        {
-            let conn = slot.as_ref().unwrap();
-            conn.execute("UPDATE details SET remark = 'AAAA'", [])
-                .unwrap();
-        }
         let b_db = dir.path().join("b.db");
         make_db(&b_db, 9, 2500, 0);
         let pkg = build_package(dir.path(), &b_db, &[]);
@@ -1230,8 +1613,16 @@ mod tests {
         .unwrap();
         {
             let conn = slot.as_ref().unwrap();
-            conn.execute("UPDATE details SET remark = 'BBBB'", [])
-                .unwrap();
+            conn.execute(
+                "INSERT INTO members(id, book_id, name) VALUES (1, 1, 'member')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO detail_members(detail_id, member_id) VALUES (100, 1)",
+                [],
+            )
+            .unwrap();
         }
         let err = commit_restore(
             &mut slot,
@@ -1244,12 +1635,16 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("目标已变化"), "{err}");
+        assert!(err.contains("preview_changed"), "{err}");
         let conn = reopen(&db).unwrap();
-        let remark: String = conn
-            .query_row("SELECT remark FROM details LIMIT 1", [], |r| r.get(0))
+        let member: i64 = conn
+            .query_row(
+                "SELECT member_id FROM detail_members WHERE detail_id = 100",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(remark, "BBBB", "用户刚改的备注必须保留");
+        assert_eq!(member, 1, "用户刚改的 counterparty 必须保留");
     }
 
     /// T6：包内只有账本 9 且没有 `current_book_id` 时，预览必须给出 9（而不是固定 1）。
@@ -1797,7 +2192,7 @@ mod tests {
     }
 
     #[test]
-    fn rstar_v10_preview_warns_migration_to_v11() {
+    fn rstar_v10_preview_warns_migration_to_v12() {
         let dir = TempDir::new("preview_v10");
         let b_db = dir.path().join("v10.db");
         {
@@ -1832,8 +2227,8 @@ mod tests {
             preview
                 .warnings
                 .iter()
-                .any(|w| w.contains("v10") && w.contains("v11")),
-            "v10 包预览应提示迁移 v11：{:?}",
+                .any(|w| w.contains("v10") && w.contains("v12")),
+            "v10 包预览应提示迁移 v12：{:?}",
             preview.warnings
         );
     }

@@ -1078,6 +1078,22 @@ class _ImportExportPageState extends State<ImportExportPage> {
           _kvRow(s.importImportedRows(report.imported.toInt()), ''),
           _divider(),
           _kvRow(s.importSkippedRows(report.skipped.toInt()), ''),
+          if (report.skippedMemberSplitCount.toInt() > 0) ...<Widget>[
+            _divider(),
+            _kvRow(
+              s.importSkippedMemberSplit,
+              '${report.skippedMemberSplitCount.toInt()}',
+            ),
+          ],
+          if (report.droppedTagsCount.toInt() +
+                  report.droppedShopsCount.toInt() >
+              0) ...<Widget>[
+            _divider(),
+            _kvRow(
+              s.importDroppedTagsShops,
+              '${report.droppedTagsCount.toInt() + report.droppedShopsCount.toInt()}',
+            ),
+          ],
           if (report.issues.isNotEmpty) ...<Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -1109,7 +1125,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
                   child: Text(
                     s.importIssueLine(
                       issue.line.toInt(),
-                      s.csvRowIssueText(issue.reason),
+                      s.csvRowIssueText(
+                        issue.code.isNotEmpty ? issue.code : issue.reason,
+                      ),
                     ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
@@ -1282,8 +1300,6 @@ class _CsvMappingSheetState extends State<CsvMappingSheet> {
         reimburse: _map['reimburse'] ?? '',
         remark: _map['remark'] ?? '',
         currency: _map['currency'] ?? '',
-        // 旧 bridge DTO 仍要求 shop 字段（S59-2 删除）；商家列已退场。
-        shop: '',
         baseAmount: _map['base'] ?? '',
         originalAmount: _map['original'] ?? '',
         rate: _map['rate'] ?? '',

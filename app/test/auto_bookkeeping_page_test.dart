@@ -8,8 +8,6 @@
 
 import 'dart:async';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -345,11 +343,6 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   currencyNote: '',
   fromSrc: 1,
   bxState: 1,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -370,6 +363,9 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 Widget _app(_FakeGateway gateway) => CurrencyScope(

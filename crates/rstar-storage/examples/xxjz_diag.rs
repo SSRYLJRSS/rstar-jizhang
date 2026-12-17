@@ -291,7 +291,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let generation = "gen-diag";
         std::fs::create_dir_all(root.join(generation).join("photos"))?;
         std::fs::write(root.join("CURRENT"), generation)?;
-        let conn = rstar_storage::open(&root.join("diag.db"))?;
+        let conn = rstar_storage::open_new(&root.join("diag.db"))?;
         // 与首次启动一致：币种/默认账本等基线数据必须先存在（外键依赖）。
         rstar_storage::seed::seed_default_data(&conn)?;
         let options = CommitOptions {

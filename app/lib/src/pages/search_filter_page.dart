@@ -17,8 +17,6 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
 import '../amount.dart' show tryParseAmountText;
@@ -677,10 +675,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     groupId: _groupId,
     categoryId: _categoryId,
     accountId: _accountId,
-    // 旧 bridge DTO 仍要求三字段（S59-2 删除）；ADR-0081 后不再有这些条件。
-    tagIds: Int64List(0),
-    memberIds: Int64List(0),
-    shopId: 0,
     currencyId: _currencyId,
     bxState: _bxState,
     hasPhoto: _hasPhoto,

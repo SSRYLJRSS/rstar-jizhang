@@ -1,8 +1,10 @@
 //! CSV 导出/导入（WP-10a）：列格式对齐原 App 导入模板
 //! （`reference/decoded/import.csv` 表头，见 docs/research/app-data-model.md 数据模型调研）。
 //!
-//! 列格式：v1 14 列 `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家`；
-//! v2（当前导出）在其后追加 `基准金额,原币金额,汇率x1000`，共 17 列（导入兼容两版）。
+//! 列格式（v4，当前导出，14 列）：
+//! `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000`；
+//! 旧 v1（14 列）/v2（17 列）仅在角色/标签/商家三列全空时按原列位兼容导入；
+//! v3（19 列）不支持，整文件拒 `CSV_ERR:v3_unsupported:`。
 //! - 导出：账本全部未删明细 → UTF-8 BOM + 表头 + 数据行（Excel 友好，`\r\n` 行尾）；
 //! - 导入：找到表头行后逐行解析 → `from=IMPORT(4)` 入库 → 涉及账户余额重算；
 //!   异常行（类型/日期/金额/账户不合法）整行跳过并计数，不中断导入；
@@ -49,9 +51,18 @@ pub const HEADER: &str = "类型,日期,大类,小类,金额,账户,账户2,报�
 pub const HEADER_V2: &str =
     "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家,基准金额,原币金额,汇率x1000";
 
-/// CSV 表头（v3）：第 13 列为 ISO 币种代码，汇率以 e8 与日期/来源记录，
-/// 便于保留更高精度的汇率快照并区分直记与外币行。
+/// CSV 表头（v3）：第 13 列为 ISO 币种代码，汇率以 e8 与日期/来源记录。
+/// v12 起不支持 v3 导入，仅用于识别并拒绝（`CSV_ERR:v3_unsupported:`）。
 pub const HEADER_V3: &str = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源";
+
+/// CSV 表头（v4，当前导出，14 列）：删除角色/标签/商家三列。
+pub const HEADER_V4: &str =
+    "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000";
+
+/// 错误码前缀：旧 CSV 已删除列（角色/标签/商家）含数据。
+pub const ERR_LEGACY_REMOVED_COLUMNS: &str = "CSV_ERR:legacy_removed_columns:";
+/// 错误码前缀：v3 CSV 不再支持。
+pub const ERR_V3_UNSUPPORTED: &str = "CSV_ERR:v3_unsupported:";
 
 /// CSV 行错误稳定键：币种无法匹配非删币种。
 pub const REASON_CURRENCY_UNKNOWN: &str = "csv_currency_unknown";
@@ -115,7 +126,7 @@ pub fn export_book_to_string(
 ) -> Result<(String, usize), StorageError> {
     let rows = query_export_rows(conn, book_id)?;
     let mut out = String::from(BOM);
-    out.push_str(HEADER_V2);
+    out.push_str(HEADER_V4);
     out.push_str(LINE_END);
     for r in &rows {
         out.push_str(&build_row(r, utc_offset_ms));
@@ -149,7 +160,7 @@ pub fn export_book_range_to_path(
     let end = (end_ms > 0).then_some(end_ms);
     let rows = query_export_rows_range(conn, book_id, start, end)?;
     let mut out = String::from(BOM);
-    out.push_str(HEADER_V2);
+    out.push_str(HEADER_V4);
     out.push_str(LINE_END);
     let mut sum = 0i64;
     for r in &rows {
@@ -189,8 +200,6 @@ struct ExportRow {
     currency_amount_cents: Option<i64>,
     /// 记录汇率 ×1000
     currency_rate_x1000: i64,
-    /// 商家名快照
-    shop_name: Option<String>,
 }
 
 /// 查询账本全部未删明细并 JOIN 出账户/分类/币种名称（专用查询，不改既有接口）。
@@ -241,7 +250,7 @@ fn query_export_rows_range(
     let display_currency_name = export_display_currency_name(conn, book_id)?;
     let mut stmt = conn.prepare(
         "SELECT d.detail_type, d.time_ms, d.amount_cents, d.bx_state, d.is_reimburse,
-                d.remark, d.shop_name,
+                d.remark,
                 g.name, c.name, a.name, t.name,
                 CASE WHEN d.currency_id = 0 THEN ?4 ELSE cur.name END,
                 d.currency_amount_cents,
@@ -267,14 +276,13 @@ fn query_export_rows_range(
                 bx_state: row.get(3)?,
                 is_reimburse: row.get(4)?,
                 remark: row.get(5)?,
-                shop_name: row.get(6)?,
-                group_name: row.get(7)?,
-                category_name: row.get(8)?,
-                account_name: row.get(9)?,
-                target_name: row.get(10)?,
-                currency_name: row.get(11)?,
-                currency_amount_cents: row.get(12)?,
-                currency_rate_x1000: row.get(13)?,
+                group_name: row.get(6)?,
+                category_name: row.get(7)?,
+                account_name: row.get(8)?,
+                target_name: row.get(9)?,
+                currency_name: row.get(10)?,
+                currency_amount_cents: row.get(11)?,
+                currency_rate_x1000: row.get(12)?,
             })
         },
     )?;
@@ -302,10 +310,10 @@ fn reimburse_to_str(bx_state: i32, is_reimburse: bool) -> &'static str {
     }
 }
 
-/// 一行明细 → CSV 数据行（v2 共 17 列；时间列按本地时区偏移换算）。
+/// 一行明细 → CSV 数据行（v4 共 14 列；时间列按本地时区偏移换算）。
 ///
-/// 金额列（第 5 列）保持 v1 语义 = 原币金额；另追加基准金额/原币金额/记录汇率，
-/// 导入时直接使用历史记录值，不再乘以当前汇率。
+/// 金额列（第 5 列）保持原币金额语义；另带基准金额/原币金额/记录汇率供往返。
+/// 角色/标签/商家列已退场，不再导出。
 fn build_row(r: &ExportRow, utc_offset_ms: i64) -> String {
     let display_amount = r.currency_amount_cents.unwrap_or(r.amount_cents);
     let fields = [
@@ -318,11 +326,8 @@ fn build_row(r: &ExportRow, utc_offset_ms: i64) -> String {
         r.target_name.clone().unwrap_or_default(),
         reimburse_to_str(r.bx_state, r.is_reimburse).to_string(),
         r.remark.clone().unwrap_or_default(),
-        String::new(), // 图片（WP-10a 不导出）
-        String::new(), // 角色（WP-10a 不导出）
-        String::new(), // 标签（WP-10a 不导出）
+        String::new(), // 图片（不导出）
         r.currency_name.clone().unwrap_or_default(),
-        r.shop_name.clone().unwrap_or_default(),
         cents_to_str(r.amount_cents), // 基准金额
         r.currency_amount_cents
             .map(cents_to_str)
@@ -491,6 +496,8 @@ fn normalize_field(s: &str) -> &str {
 pub struct RowIssue {
     /// 原始文件行号（1-based，含模板前置说明行）
     pub line: usize,
+    /// 稳定错误码（空 = 通用/无稳定码）
+    pub code: String,
     /// 未入库原因（不包含原始金额/备注等敏感内容）
     pub reason: String,
 }
@@ -508,6 +515,12 @@ pub struct ImportReport {
     pub batch_id: Option<i64>,
     /// 逐行失败明细（最多保留 200 条，避免异常文件撑爆内存）
     pub issues: Vec<RowIssue>,
+    /// 跳过的旧成员分摊记录数
+    pub skipped_member_split_count: i64,
+    /// 丢弃的标签/标签关联计数
+    pub dropped_tags_count: i64,
+    /// 丢弃的商家/商家关联计数
+    pub dropped_shops_count: i64,
 }
 
 /// 把物理行拼成逻辑 CSV 记录：引号内的换行属于同一字段，不断行。
@@ -573,7 +586,6 @@ fn import_fingerprint(content: &str, mapping: Option<&CsvColumnMapping>) -> Stri
             &m.reimburse,
             &m.remark,
             &m.currency,
-            &m.shop,
             &m.base_amount,
             &m.original_amount,
             &m.rate,
@@ -702,25 +714,90 @@ fn import_book_from_str_meta(
         }
     }
     // 表头定位：其前为模板说明段（原 App 模板带大段指引文字），其后为数据区。
-    // RP-03：v2 表头优先识别；v1 旧文件继续按兼容分支读取。
-    let (header_idx, v2) = content
+    let (header_idx, header_kind) = content
         .lines()
         .enumerate()
         .find_map(|(i, l)| {
             let t = l.trim().trim_start_matches(BOM);
-            if t == HEADER_V2 {
-                Some((i, true))
+            if t == HEADER_V4 {
+                Some((i, 4u8))
+            } else if t == HEADER_V2 {
+                Some((i, 2u8))
+            } else if t == HEADER_V3 {
+                Some((i, 3u8))
             } else if t == HEADER {
-                Some((i, false))
+                Some((i, 1u8))
             } else {
                 None
             }
         })
         .ok_or_else(|| StorageError::Invalid("CSV 缺少表头行".into()))?;
+    if header_kind == 3 {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_V3_UNSUPPORTED} 当前版本不支持 CSV v3，请用当前版本重新导出后再导入"
+        )));
+    }
+    let v4 = header_kind == 4;
+    let v2 = header_kind == 2 || v4;
     // 记录级切分：备注里的换行在导出时被引号包裹，不能按物理行拆成两条。
     let data_records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
+    // 旧格式预扫描：角色/标签/商家三列任一非空 → 整文件拒绝
+    let legacy_cols: &[usize] = if v4 { &[] } else { &[10, 11, 13] };
+    if !legacy_cols.is_empty() {
+        for (_, record) in &data_records {
+            let fields = split_csv_line(record);
+            for &col in legacy_cols {
+                if let Some(value) = fields.get(col) {
+                    if !normalize_field(value).is_empty() {
+                        return Err(StorageError::Invalid(format!(
+                            "{ERR_LEGACY_REMOVED_COLUMNS} 旧版 CSV 的角色/标签/商家列包含数据，当前版本不再支持"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    // 统一成内部 v2 17 列布局供 parse_row 使用
+    let normalized_records: Vec<(usize, Vec<String>)> = if v4 || v2 {
+        data_records
+            .iter()
+            .map(|(line_idx, record)| {
+                let fields = split_csv_line(record);
+                let at = |i: usize| fields.get(i).cloned().unwrap_or_default();
+                let mapped = if v4 {
+                    vec![
+                        at(0),
+                        at(1),
+                        at(2),
+                        at(3),
+                        at(4),
+                        at(5),
+                        at(6),
+                        at(7),
+                        at(8),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        at(10),
+                        String::new(),
+                        at(11),
+                        at(12),
+                        at(13),
+                    ]
+                } else {
+                    fields
+                };
+                (*line_idx, mapped)
+            })
+            .collect()
+    } else {
+        data_records
+            .iter()
+            .map(|(line_idx, record)| (*line_idx, split_csv_line(record)))
+            .collect()
+    };
     let mut report = ImportReport {
-        total: data_records.len(),
+        total: normalized_records.len(),
         ..Default::default()
     };
     // 名称 → id 映射一次性构建（账户）；分类按行内类型列查询
@@ -731,12 +808,9 @@ fn import_book_from_str_meta(
         .collect();
     let book = BookRepo::new(conn).get(book_id)?;
     let ctx = ImportCurrencyCtx::load(conn, book.currency_id)?;
-    let record_fields: Vec<(usize, Vec<String>)> = data_records
-        .iter()
-        .map(|(line_idx, record)| (*line_idx, split_csv_line(record)))
-        .collect();
+    let record_fields = &normalized_records;
     let source_base_id = if v2 {
-        ctx.detect_v2_source_base(&record_fields)
+        ctx.detect_v2_source_base(record_fields)
     } else {
         None
     };
@@ -782,6 +856,7 @@ fn import_book_from_str_meta(
                         .unwrap_or(*line_idx);
                     report.issues.push(RowIssue {
                         line: source_line + 1,
+                        code: "duplicate_row".into(),
                         reason: format!("订单号已导入：{key}"),
                     });
                 }
@@ -805,19 +880,23 @@ fn import_book_from_str_meta(
                     let source_line = line_map
                         .and_then(|m| m.get(record_idx).copied())
                         .unwrap_or(*line_idx);
-                    let reason = match key {
-                        Some(key) => key.to_string(),
-                        None => row_reasons
-                            .and_then(|r| r.get(record_idx))
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| {
-                                "无法解析类型/日期/金额，或账户/分类/币种不一致".into()
-                            }),
+                    let (code, reason) = match key {
+                        Some(key) => (key.to_string(), key.to_string()),
+                        None => {
+                            let reason = row_reasons
+                                .and_then(|r| r.get(record_idx))
+                                .map(|s| s.trim())
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| {
+                                    "无法解析类型/日期/金额，或账户/分类/币种不一致".into()
+                                });
+                            (String::new(), reason)
+                        }
                     };
                     report.issues.push(RowIssue {
                         line: source_line + 1,
+                        code,
                         reason,
                     });
                 }
@@ -837,7 +916,6 @@ fn import_book_from_str_meta(
             category_id: parsed.category_id,
             account_id: Some(parsed.account_id),
             target_account_id: parsed.target_account_id,
-            shop_name: (!parsed.shop.is_empty()).then_some(parsed.shop.clone()),
             remark: (!parsed.remark.is_empty()).then_some(parsed.remark.clone()),
             bx_state: parsed.bx_state,
             is_reimburse: parsed.bx_state != 0,
@@ -984,8 +1062,6 @@ pub struct CsvColumnMapping {
     pub remark: String,
     /// 币种列
     pub currency: String,
-    /// 商家列
-    pub shop: String,
     /// 基准金额列（外币）
     pub base_amount: String,
     /// 原币金额列（外币）
@@ -1084,9 +1160,35 @@ pub fn import_book_from_mapped_str_with(
             )));
         }
     }
-    let mut generated = String::from(HEADER_V2);
-    generated.push_str(LINE_END);
+    if headers.iter().any(|h| h.trim() == HEADER_V3) {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_V3_UNSUPPORTED} 当前版本不支持 CSV v3，请用当前版本重新导出后再导入"
+        )));
+    }
     let records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
+    // 原始 CSV 若含旧列（角色/标签/商家）且任一非空，整文件拒绝
+    let legacy_header_idx: Vec<usize> = headers
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| matches!(h.trim(), "角色" | "标签" | "商家"))
+        .map(|(i, _)| i)
+        .collect();
+    if !legacy_header_idx.is_empty() {
+        for (_, record) in &records {
+            let fields = split_csv_line(record);
+            for &col in &legacy_header_idx {
+                if let Some(value) = fields.get(col) {
+                    if !normalize_field(value).is_empty() {
+                        return Err(StorageError::Invalid(format!(
+                            "{ERR_LEGACY_REMOVED_COLUMNS} 旧版 CSV 的角色/标签/商家列包含数据，当前版本不再支持"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    let mut generated = String::from(HEADER_V4);
+    generated.push_str(LINE_END);
     let mut source_lines: Vec<usize> = Vec::with_capacity(records.len());
     for (line_idx, record) in &records {
         source_lines.push(*line_idx);
@@ -1098,7 +1200,7 @@ pub fn import_book_from_mapped_str_with(
                 .unwrap_or_default()
         };
         // 纯本币文件常只映射一列金额：未映射基准/原币列时把金额同时作为
-        // 基准金额（v2 基准行要求第 5/15 列一致），外币文件仍需显式映射三列。
+        // 基准金额（基准行要求第 5/11 列一致），外币文件仍需显式映射三列。
         let amount_value = pick(&mapping.amount);
         let base_value =
             if mapping.base_amount.trim().is_empty() && mapping.original_amount.trim().is_empty() {
@@ -1117,10 +1219,7 @@ pub fn import_book_from_mapped_str_with(
             pick(&mapping.reimburse),
             pick(&mapping.remark),
             String::new(),
-            String::new(),
-            String::new(),
             pick(&mapping.currency),
-            pick(&mapping.shop),
             base_value,
             pick(&mapping.original_amount),
             pick(&mapping.rate),
@@ -1153,8 +1252,8 @@ const ALIPAY_HEADER_AMOUNT: &[&str] = &["金额（元）", "金额(元)", "金�
 const ALIPAY_HEADER_ACCOUNT: &[&str] = &["收/付款方式", "付款方式", "收付款方式"];
 const ALIPAY_HEADER_STATUS: &[&str] = &["交易状态"];
 const ALIPAY_HEADER_REMARK: &[&str] = &["商品说明", "商品名称"];
-const ALIPAY_HEADER_SHOP: &[&str] = &["交易对方"];
 const ALIPAY_HEADER_ORDER: &[&str] = &["交易订单号", "交易号"];
+const ALIPAY_HEADER_PARTY: &[&str] = &["交易对方"];
 
 /// 在表头里按别名找列（先精确、再忽略大小写）。
 fn alipay_col(headers: &[String], aliases: &[&str]) -> Option<usize> {
@@ -1250,10 +1349,10 @@ pub fn import_alipay_csv_from_str_with(
     let account_col = alipay_col(&headers, ALIPAY_HEADER_ACCOUNT);
     let status_col = alipay_col(&headers, ALIPAY_HEADER_STATUS);
     let remark_col = alipay_col(&headers, ALIPAY_HEADER_REMARK);
-    let shop_col = alipay_col(&headers, ALIPAY_HEADER_SHOP);
     let order_col = alipay_col(&headers, ALIPAY_HEADER_ORDER);
+    let party_col = alipay_col(&headers, ALIPAY_HEADER_PARTY);
     let records = collect_csv_records(content.split('\n').enumerate().skip(header_idx + 1));
-    let mut generated = String::from(HEADER_V2);
+    let mut generated = String::from(HEADER_V4);
     generated.push_str(LINE_END);
     let mut source_lines: Vec<usize> = Vec::with_capacity(records.len());
     let mut reasons: Vec<String> = Vec::with_capacity(records.len());
@@ -1273,11 +1372,11 @@ pub fn import_alipay_csv_from_str_with(
         let raw_amount = at(amount_col);
         let raw_account = account_col.map(at).unwrap_or_default();
         let raw_remark = remark_col.map(at).unwrap_or_default();
-        let raw_shop = shop_col.map(at).unwrap_or_default();
+        let raw_party = party_col.map(at).unwrap_or_default();
         // 业务过滤优先于解析：支付宝流水里「不计收支」（转账/理财/还款）与
         // 退款/关闭交易不是本账本的收支，直接跳过并说明原因。
-        // 退款既可能体现在交易状态，也可能只出现在商品名称/交易对方（导出模板差异）。
-        let refund_text = [raw_status.as_str(), raw_remark.as_str(), raw_shop.as_str()]
+        // 交易对方列按退场口径忽略（不写商家）。
+        let refund_text = [raw_status.as_str(), raw_remark.as_str(), raw_party.as_str()]
             .iter()
             .any(|s| s.contains("退款") || s.contains("退回"));
         let reason = if raw_type.is_empty() {
@@ -1303,7 +1402,7 @@ pub fn import_alipay_csv_from_str_with(
             reasons.push(reason);
             row_keys.push(String::new());
             // 占位行必须非空，否则会被 collect_csv_records 跳过、导致行号错位。
-            let mut skip = vec![String::new(); 17];
+            let mut skip = vec![String::new(); 14];
             skip[0] = "__skip__".into();
             let escaped: Vec<String> = skip.iter().map(|f| csv_escape(f)).collect();
             generated.push_str(&escaped.join(","));
@@ -1344,9 +1443,6 @@ pub fn import_alipay_csv_from_str_with(
             remark_col.map(at).unwrap_or_default(),
             String::new(),
             String::new(),
-            String::new(),
-            String::new(),
-            shop_col.map(at).unwrap_or_default(),
             cleaned_amount,
             String::new(),
             String::new(),
@@ -1608,8 +1704,6 @@ struct ParsedRow {
     is_pre: bool,
     /// 备注
     remark: String,
-    /// 商家
-    shop: String,
 }
 
 /// 单行解析结果：入库行或跳过（稳定错误键；None = 通用说明）。
@@ -1993,7 +2087,6 @@ fn parse_row(
         bx_state,
         is_pre,
         remark: f(8).to_string(),
-        shop: f(13).to_string(),
     }))
 }
 
@@ -2337,7 +2430,7 @@ mod tests {
         let (content, n) = export_book_to_string(&conn, seed::DEFAULT_BOOK_ID, 0).unwrap();
         assert_eq!(n, 0);
         assert!(content.starts_with(BOM));
-        assert!(content.contains(HEADER));
+        assert!(content.contains(HEADER_V4));
     }
 
     /// R1b 审 B8 反例：备注含换行时 CSV 整本往返。
@@ -2651,7 +2744,6 @@ mod tests {
             .unwrap();
         assert!(details.iter().any(|d| d.account_id == Some(bank_id)
             && d.amount_cents == 3000
-            && d.shop_name.as_deref() == Some("餐厅")
             && d.remark.as_deref() == Some("午饭")));
         assert!(details
             .iter()
@@ -2891,7 +2983,7 @@ mod tests {
             })
             .unwrap();
         let (csv, _) = export_book_to_string(&src, seed::DEFAULT_BOOK_ID, 0).unwrap();
-        assert!(csv.contains(HEADER_V2));
+        assert!(csv.contains(HEADER_V4));
         let dst = seeded_conn();
         let dst_usd = add_usd(&dst);
         let report = import_book_from_str(
@@ -3389,7 +3481,7 @@ mod tests {
         let path = dir.join("ledger.csv");
         std::fs::write(&path, ONE_ROW_CSV).unwrap();
         {
-            let conn = crate::open(&db).unwrap();
+            let conn = crate::testutil::test_open(&db).unwrap();
             seed::seed_default_data(&conn).unwrap();
             import_book_from_path(
                 &conn,
@@ -3401,7 +3493,7 @@ mod tests {
             .unwrap();
         }
         // 重开连接 == 重启后的进程。
-        let conn = crate::open(&db).unwrap();
+        let conn = crate::testutil::test_open(&db).unwrap();
         let err = import_book_from_path(
             &conn,
             seed::DEFAULT_BOOK_ID,

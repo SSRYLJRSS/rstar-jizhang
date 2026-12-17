@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 704138945;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -958687452;
 
 // Section: executor
 
@@ -73,40 +73,6 @@ fn wire__crate__api__account_save_input_default_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::AccountSaveInput::default())?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__add_detail_tags_batch_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "add_detail_tags_batch",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_ids = <Vec<i64>>::sse_decode(&mut deserializer);
-            let api_tag_ids = <Vec<i64>>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::add_detail_tags_batch(api_ids, api_tag_ids)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -746,6 +712,7 @@ fn wire__crate__api__commit_ledger_restore_impl(
             let api_staged_photos_dir = <String>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             let api_allow_missing = <bool>::sse_decode(&mut deserializer);
+            let api_confirm_token = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
@@ -754,6 +721,7 @@ fn wire__crate__api__commit_ledger_restore_impl(
                         api_staged_photos_dir,
                         api_now_ms,
                         api_allow_missing,
+                        api_confirm_token,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -863,6 +831,40 @@ fn wire__crate__api__commit_xxjz_sheet_import_impl(
         },
     )
 }
+fn wire__crate__api__confirm_migration_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "confirm_migration",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dir = <String>::sse_decode(&mut deserializer);
+            let api_confirm_token = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::confirm_migration(api_dir, api_confirm_token)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__confirm_pre_detail_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -927,6 +929,41 @@ fn wire__crate__api__confirm_pre_details_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::confirm_pre_details(api_ids, api_now_ms)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__confirm_rstar_restore_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "confirm_rstar_restore",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_ticket = <String>::sse_decode(&mut deserializer);
+            let api_confirm_token = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok =
+                        crate::api::confirm_rstar_restore(api_ticket, api_confirm_token)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1936,72 +1973,6 @@ fn wire__crate__api__delete_detail_refund_impl(
         },
     )
 }
-fn wire__crate__api__delete_shop_group_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "delete_shop_group",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::delete_shop_group(api_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__delete_tag_group_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "delete_tag_group",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::delete_tag_group(api_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__detail_save_input_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2994,6 +2965,39 @@ fn wire__crate__api__get_detail_impl(
         },
     )
 }
+fn wire__crate__api__get_migration_preview_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_migration_preview",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dir = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::get_migration_preview(api_dir)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__home_summary_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3537,80 +3541,6 @@ fn wire__crate__api__insert_member_impl(
         },
     )
 }
-fn wire__crate__api__insert_shop_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "insert_shop",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            let api_group_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            let api_address = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok =
-                        crate::api::insert_shop(api_book_id, api_group_id, api_name, api_address)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__insert_tag_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "insert_tag",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            let api_group_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            let api_color = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok =
-                        crate::api::insert_tag(api_book_id, api_group_id, api_name, api_color)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__insert_template_from_detail_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3640,6 +3570,81 @@ fn wire__crate__api__insert_template_from_detail_impl(
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok =
                         crate::api::insert_template_from_detail(api_detail_id, api_name)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__inspect_ledger_restore_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "inspect_ledger_restore",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_staged_db_path = <String>::sse_decode(&mut deserializer);
+            let api_staged_photos_dir = <String>::sse_decode(&mut deserializer);
+            let api__now_ms = <i64>::sse_decode(&mut deserializer);
+            let api_allow_missing = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::inspect_ledger_restore(
+                        api_staged_db_path,
+                        api_staged_photos_dir,
+                        api__now_ms,
+                        api_allow_missing,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__inspect_restore_backup_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "inspect_restore_backup",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dirs = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BridgeError>((move || {
+                    let output_ok = crate::api::inspect_restore_backup(api_dirs, api_path)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -4310,39 +4315,6 @@ fn wire__crate__api__list_detail_links_impl(
         },
     )
 }
-fn wire__crate__api__list_detail_members_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_detail_members",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_detail_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_detail_members(api_detail_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__list_detail_refunds_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4370,39 +4342,6 @@ fn wire__crate__api__list_detail_refunds_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::list_detail_refunds(api_parent_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__list_detail_tags_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_detail_tags",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_detail_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_detail_tags(api_detail_id)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -4678,138 +4617,6 @@ fn wire__crate__api__list_shared_limits_impl(
         },
     )
 }
-fn wire__crate__api__list_shop_groups_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_shop_groups",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_shop_groups(api_book_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__list_shops_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_shops",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_shops(api_book_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__list_tag_groups_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_tag_groups",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_tag_groups(api_book_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__list_tags_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_tags",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::list_tags(api_book_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__list_templates_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4939,6 +4746,38 @@ fn wire__crate__api__merge_details_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::merge_details(api_input)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__migration_preview_dto_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "migration_preview_dto_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::MigrationPreviewDto::default())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -5718,10 +5557,16 @@ fn wire__crate__api__restore_backup_impl(
             let api_dirs = <Vec<String>>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
+            let api_confirm_token = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::restore_backup(api_dirs, api_path, api_now_ms)?;
+                    let output_ok = crate::api::restore_backup(
+                        api_dirs,
+                        api_path,
+                        api_now_ms,
+                        api_confirm_token,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -6304,76 +6149,6 @@ fn wire__crate__api__save_installment_plan_impl(
         },
     )
 }
-fn wire__crate__api__save_shop_group_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "save_shop_group",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::save_shop_group(api_id, api_book_id, api_name)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__save_tag_group_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "save_tag_group",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            let api_book_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::save_tag_group(api_id, api_book_id, api_name)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__save_template_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6810,40 +6585,6 @@ fn wire__crate__api__set_cycle_enabled_impl(
         },
     )
 }
-fn wire__crate__api__set_detail_members_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "set_detail_members",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_detail_id = <i64>::sse_decode(&mut deserializer);
-            let api_shares = <Vec<crate::api::MemberShareDto>>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::set_detail_members(api_detail_id, api_shares)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__set_detail_photos_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6872,40 +6613,6 @@ fn wire__crate__api__set_detail_photos_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::set_detail_photos(api_detail_id, api_photos_json)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__set_detail_tags_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "set_detail_tags",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_detail_id = <i64>::sse_decode(&mut deserializer);
-            let api_tag_ids = <Vec<i64>>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::set_detail_tags(api_detail_id, api_tag_ids)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -7008,40 +6715,6 @@ fn wire__crate__api__set_member_avatar_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::set_member_avatar(api_id, api_avatar_path)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__set_tag_group_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "set_tag_group",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            let api_group_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::set_tag_group(api_id, api_group_id)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -7372,72 +7045,6 @@ fn wire__crate__api__soft_delete_member_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::BridgeError>((move || {
                     let output_ok = crate::api::soft_delete_member(api_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__soft_delete_shop_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "soft_delete_shop",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::soft_delete_shop(api_id)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__soft_delete_tag_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "soft_delete_tag",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::soft_delete_tag(api_id)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -8055,78 +7662,6 @@ fn wire__crate__api__update_member_impl(
         },
     )
 }
-fn wire__crate__api__update_shop_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "update_shop",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            let api_group_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            let api_address = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok =
-                        crate::api::update_shop(api_id, api_group_id, api_name, api_address)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__update_tag_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "update_tag",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_id = <i64>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            let api_color = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::BridgeError>((move || {
-                    let output_ok = crate::api::update_tag(api_id, api_name, api_color)?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__year_window_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8303,6 +7838,7 @@ impl SseDecode for crate::api::AppInfo {
         let mut var_displayCurrencyDecimals = <i64>::sse_decode(deserializer);
         let mut var_currencyAudit = <i64>::sse_decode(deserializer);
         let mut var_legacyAuditReadOnly = <bool>::sse_decode(deserializer);
+        let mut var_pendingMigration = <bool>::sse_decode(deserializer);
         return crate::api::AppInfo {
             book_id: var_bookId,
             book_name: var_bookName,
@@ -8313,6 +7849,7 @@ impl SseDecode for crate::api::AppInfo {
             display_currency_decimals: var_displayCurrencyDecimals,
             currency_audit: var_currencyAudit,
             legacy_audit_read_only: var_legacyAuditReadOnly,
+            pending_migration: var_pendingMigration,
         };
     }
 }
@@ -8407,6 +7944,41 @@ impl SseDecode for crate::api::BackupFileDto {
             schema_version: var_schemaVersion,
             valid: var_valid,
             legacy: var_legacy,
+        };
+    }
+}
+
+impl SseDecode for crate::api::BackupRestorePreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_migrationRequired = <bool>::sse_decode(deserializer);
+        let mut var_schemaVersion = <i64>::sse_decode(deserializer);
+        let mut var_sourceDigest = <String>::sse_decode(deserializer);
+        let mut var_targetDigest = <String>::sse_decode(deserializer);
+        let mut var_previewDigest = <String>::sse_decode(deserializer);
+        let mut var_confirmToken = <Option<String>>::sse_decode(deserializer);
+        let mut var_migrationPreview =
+            <Option<crate::api::MigrationPreviewDto>>::sse_decode(deserializer);
+        let mut var_detailCount = <i64>::sse_decode(deserializer);
+        let mut var_amountSumCents = <i64>::sse_decode(deserializer);
+        let mut var_bookCount = <i64>::sse_decode(deserializer);
+        let mut var_currentBookId = <i64>::sse_decode(deserializer);
+        let mut var_targetDetailCount = <i64>::sse_decode(deserializer);
+        let mut var_targetBookCount = <i64>::sse_decode(deserializer);
+        return crate::api::BackupRestorePreviewDto {
+            migration_required: var_migrationRequired,
+            schema_version: var_schemaVersion,
+            source_digest: var_sourceDigest,
+            target_digest: var_targetDigest,
+            preview_digest: var_previewDigest,
+            confirm_token: var_confirmToken,
+            migration_preview: var_migrationPreview,
+            detail_count: var_detailCount,
+            amount_sum_cents: var_amountSumCents,
+            book_count: var_bookCount,
+            current_book_id: var_currentBookId,
+            target_detail_count: var_targetDetailCount,
+            target_book_count: var_targetBookCount,
         };
     }
 }
@@ -8798,7 +8370,6 @@ impl SseDecode for crate::api::ComboSaveInput {
         let mut var_groupId = <i64>::sse_decode(deserializer);
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
-        let mut var_shopId = <Option<i64>>::sse_decode(deserializer);
         let mut var_occurredAtMs = <i64>::sse_decode(deserializer);
         let mut var_nowMs = <i64>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
@@ -8807,9 +8378,6 @@ impl SseDecode for crate::api::ComboSaveInput {
         let mut var_imgJson = <String>::sse_decode(deserializer);
         let mut var_currencyId = <i64>::sse_decode(deserializer);
         let mut var_localDate = <String>::sse_decode(deserializer);
-        let mut var_tagIds = <Option<Vec<i64>>>::sse_decode(deserializer);
-        let mut var_memberShares =
-            <Option<Vec<crate::api::MemberShareDto>>>::sse_decode(deserializer);
         let mut var_bxState = <Option<i64>>::sse_decode(deserializer);
         let mut var_notInclude = <Option<bool>>::sse_decode(deserializer);
         let mut var_paid = <Option<bool>>::sse_decode(deserializer);
@@ -8826,7 +8394,6 @@ impl SseDecode for crate::api::ComboSaveInput {
             group_id: var_groupId,
             category_id: var_categoryId,
             target_account_id: var_targetAccountId,
-            shop_id: var_shopId,
             occurred_at_ms: var_occurredAtMs,
             now_ms: var_nowMs,
             remark: var_remark,
@@ -8835,8 +8402,6 @@ impl SseDecode for crate::api::ComboSaveInput {
             img_json: var_imgJson,
             currency_id: var_currencyId,
             local_date: var_localDate,
-            tag_ids: var_tagIds,
-            member_shares: var_memberShares,
             bx_state: var_bxState,
             not_include: var_notInclude,
             paid: var_paid,
@@ -8845,6 +8410,50 @@ impl SseDecode for crate::api::ComboSaveInput {
             fee_cents: var_feeCents,
             fee_included: var_feeIncluded,
             parts: var_parts,
+        };
+    }
+}
+
+impl SseDecode for crate::api::ComboSplitDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <i64>::sse_decode(deserializer);
+        let mut var_bookName = <String>::sse_decode(deserializer);
+        let mut var_timeMs = <i64>::sse_decode(deserializer);
+        let mut var_detailType = <i64>::sse_decode(deserializer);
+        let mut var_amountCents = <i64>::sse_decode(deserializer);
+        let mut var_currencyId = <i64>::sse_decode(deserializer);
+        let mut var_currencyName = <String>::sse_decode(deserializer);
+        let mut var_currencyAmountCents = <i64>::sse_decode(deserializer);
+        let mut var_accountName = <String>::sse_decode(deserializer);
+        let mut var_targetAccountName = <String>::sse_decode(deserializer);
+        let mut var_groupName = <String>::sse_decode(deserializer);
+        let mut var_categoryName = <String>::sse_decode(deserializer);
+        let mut var_remark = <String>::sse_decode(deserializer);
+        let mut var_comboGroupId = <i64>::sse_decode(deserializer);
+        let mut var_comboName = <String>::sse_decode(deserializer);
+        let mut var_counterpartyMemberId = <i64>::sse_decode(deserializer);
+        let mut var_counterpartyMemberName = <String>::sse_decode(deserializer);
+        let mut var_counterpartyMemberDeleted = <bool>::sse_decode(deserializer);
+        return crate::api::ComboSplitDetailDto {
+            id: var_id,
+            book_name: var_bookName,
+            time_ms: var_timeMs,
+            detail_type: var_detailType,
+            amount_cents: var_amountCents,
+            currency_id: var_currencyId,
+            currency_name: var_currencyName,
+            currency_amount_cents: var_currencyAmountCents,
+            account_name: var_accountName,
+            target_account_name: var_targetAccountName,
+            group_name: var_groupName,
+            category_name: var_categoryName,
+            remark: var_remark,
+            combo_group_id: var_comboGroupId,
+            combo_name: var_comboName,
+            counterparty_member_id: var_counterpartyMemberId,
+            counterparty_member_name: var_counterpartyMemberName,
+            counterparty_member_deleted: var_counterpartyMemberDeleted,
         };
     }
 }
@@ -8898,7 +8507,6 @@ impl SseDecode for crate::api::CsvColumnMappingDto {
         let mut var_reimburse = <String>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
         let mut var_currency = <String>::sse_decode(deserializer);
-        let mut var_shop = <String>::sse_decode(deserializer);
         let mut var_baseAmount = <String>::sse_decode(deserializer);
         let mut var_originalAmount = <String>::sse_decode(deserializer);
         let mut var_rate = <String>::sse_decode(deserializer);
@@ -8913,7 +8521,6 @@ impl SseDecode for crate::api::CsvColumnMappingDto {
             reimburse: var_reimburse,
             remark: var_remark,
             currency: var_currency,
-            shop: var_shop,
             base_amount: var_baseAmount,
             original_amount: var_originalAmount,
             rate: var_rate,
@@ -8951,9 +8558,11 @@ impl SseDecode for crate::api::CsvRowIssueDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_line = <i64>::sse_decode(deserializer);
+        let mut var_code = <String>::sse_decode(deserializer);
         let mut var_reason = <String>::sse_decode(deserializer);
         return crate::api::CsvRowIssueDto {
             line: var_line,
+            code: var_code,
             reason: var_reason,
         };
     }
@@ -9251,6 +8860,44 @@ impl SseDecode for crate::api::DayGroupDto {
     }
 }
 
+impl SseDecode for crate::api::DeletedDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <i64>::sse_decode(deserializer);
+        let mut var_bookName = <String>::sse_decode(deserializer);
+        let mut var_timeMs = <i64>::sse_decode(deserializer);
+        let mut var_detailType = <i64>::sse_decode(deserializer);
+        let mut var_amountCents = <i64>::sse_decode(deserializer);
+        let mut var_currencyId = <i64>::sse_decode(deserializer);
+        let mut var_currencyName = <String>::sse_decode(deserializer);
+        let mut var_currencyAmountCents = <i64>::sse_decode(deserializer);
+        let mut var_accountName = <String>::sse_decode(deserializer);
+        let mut var_targetAccountName = <String>::sse_decode(deserializer);
+        let mut var_groupName = <String>::sse_decode(deserializer);
+        let mut var_categoryName = <String>::sse_decode(deserializer);
+        let mut var_remark = <String>::sse_decode(deserializer);
+        let mut var_shareSummary = <String>::sse_decode(deserializer);
+        let mut var_reasonCode = <String>::sse_decode(deserializer);
+        return crate::api::DeletedDetailDto {
+            id: var_id,
+            book_name: var_bookName,
+            time_ms: var_timeMs,
+            detail_type: var_detailType,
+            amount_cents: var_amountCents,
+            currency_id: var_currencyId,
+            currency_name: var_currencyName,
+            currency_amount_cents: var_currencyAmountCents,
+            account_name: var_accountName,
+            target_account_name: var_targetAccountName,
+            group_name: var_groupName,
+            category_name: var_categoryName,
+            remark: var_remark,
+            share_summary: var_shareSummary,
+            reason_code: var_reasonCode,
+        };
+    }
+}
+
 impl SseDecode for crate::api::DetailDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9273,11 +8920,9 @@ impl SseDecode for crate::api::DetailDto {
         let mut var_currencyNote = <String>::sse_decode(deserializer);
         let mut var_fromSrc = <i64>::sse_decode(deserializer);
         let mut var_bxState = <i64>::sse_decode(deserializer);
-        let mut var_tagIds = <Vec<i64>>::sse_decode(deserializer);
-        let mut var_memberIds = <Vec<i64>>::sse_decode(deserializer);
-        let mut var_hasMemberSplit = <bool>::sse_decode(deserializer);
-        let mut var_shopId = <i64>::sse_decode(deserializer);
-        let mut var_shopName = <String>::sse_decode(deserializer);
+        let mut var_counterpartyMemberId = <i64>::sse_decode(deserializer);
+        let mut var_counterpartyMemberName = <String>::sse_decode(deserializer);
+        let mut var_counterpartyMemberDeleted = <bool>::sse_decode(deserializer);
         let mut var_preferentialCents = <i64>::sse_decode(deserializer);
         let mut var_refundCents = <i64>::sse_decode(deserializer);
         let mut var_comboGroupId = <i64>::sse_decode(deserializer);
@@ -9315,11 +8960,9 @@ impl SseDecode for crate::api::DetailDto {
             currency_note: var_currencyNote,
             from_src: var_fromSrc,
             bx_state: var_bxState,
-            tag_ids: var_tagIds,
-            member_ids: var_memberIds,
-            has_member_split: var_hasMemberSplit,
-            shop_id: var_shopId,
-            shop_name: var_shopName,
+            counterparty_member_id: var_counterpartyMemberId,
+            counterparty_member_name: var_counterpartyMemberName,
+            counterparty_member_deleted: var_counterpartyMemberDeleted,
             preferential_cents: var_preferentialCents,
             refund_cents: var_refundCents,
             combo_group_id: var_comboGroupId,
@@ -9372,15 +9015,12 @@ impl SseDecode for crate::api::DetailSaveInput {
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
-        let mut var_shopId = <Option<i64>>::sse_decode(deserializer);
         let mut var_occurredAtMs = <i64>::sse_decode(deserializer);
         let mut var_nowMs = <i64>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
         let mut var_currencyId = <i64>::sse_decode(deserializer);
         let mut var_localDate = <String>::sse_decode(deserializer);
-        let mut var_tagIds = <Option<Vec<i64>>>::sse_decode(deserializer);
-        let mut var_memberShares =
-            <Option<Vec<crate::api::MemberShareDto>>>::sse_decode(deserializer);
+        let mut var_counterpartyMemberId = <Option<i64>>::sse_decode(deserializer);
         let mut var_bxState = <Option<i64>>::sse_decode(deserializer);
         let mut var_notInclude = <Option<bool>>::sse_decode(deserializer);
         let mut var_paid = <Option<bool>>::sse_decode(deserializer);
@@ -9399,14 +9039,12 @@ impl SseDecode for crate::api::DetailSaveInput {
             category_id: var_categoryId,
             account_id: var_accountId,
             target_account_id: var_targetAccountId,
-            shop_id: var_shopId,
             occurred_at_ms: var_occurredAtMs,
             now_ms: var_nowMs,
             remark: var_remark,
             currency_id: var_currencyId,
             local_date: var_localDate,
-            tag_ids: var_tagIds,
-            member_shares: var_memberShares,
+            counterparty_member_id: var_counterpartyMemberId,
             bx_state: var_bxState,
             not_include: var_notInclude,
             paid: var_paid,
@@ -9650,6 +9288,13 @@ impl SseDecode for crate::api::HomeSummary {
     }
 }
 
+impl SseDecode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9689,12 +9334,18 @@ impl SseDecode for crate::api::ImportReportDto {
         let mut var_skipped = <i64>::sse_decode(deserializer);
         let mut var_batchId = <i64>::sse_decode(deserializer);
         let mut var_issues = <Vec<crate::api::CsvRowIssueDto>>::sse_decode(deserializer);
+        let mut var_skippedMemberSplitCount = <i64>::sse_decode(deserializer);
+        let mut var_droppedTagsCount = <i64>::sse_decode(deserializer);
+        let mut var_droppedShopsCount = <i64>::sse_decode(deserializer);
         return crate::api::ImportReportDto {
             total: var_total,
             imported: var_imported,
             skipped: var_skipped,
             batch_id: var_batchId,
             issues: var_issues,
+            skipped_member_split_count: var_skippedMemberSplitCount,
+            dropped_tags_count: var_droppedTagsCount,
+            dropped_shops_count: var_droppedShopsCount,
         };
     }
 }
@@ -9777,6 +9428,35 @@ impl SseDecode for crate::api::LedgerRestoreDto {
             epoch: var_epoch,
             at_ms: var_atMs,
             replaced: var_replaced,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LedgerRestoreInspectDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_migrationRequired = <bool>::sse_decode(deserializer);
+        let mut var_schemaVersion = <i64>::sse_decode(deserializer);
+        let mut var_migrationPreview =
+            <Option<crate::api::MigrationPreviewDto>>::sse_decode(deserializer);
+        let mut var_confirmToken = <Option<String>>::sse_decode(deserializer);
+        let mut var_sourceDigest = <String>::sse_decode(deserializer);
+        let mut var_targetDigest = <String>::sse_decode(deserializer);
+        let mut var_previewDigest = <String>::sse_decode(deserializer);
+        let mut var_missingPhotoKeys = <Vec<String>>::sse_decode(deserializer);
+        let mut var_detailCount = <i64>::sse_decode(deserializer);
+        let mut var_amountSumCents = <i64>::sse_decode(deserializer);
+        return crate::api::LedgerRestoreInspectDto {
+            migration_required: var_migrationRequired,
+            schema_version: var_schemaVersion,
+            migration_preview: var_migrationPreview,
+            confirm_token: var_confirmToken,
+            source_digest: var_sourceDigest,
+            target_digest: var_targetDigest,
+            preview_digest: var_previewDigest,
+            missing_photo_keys: var_missingPhotoKeys,
+            detail_count: var_detailCount,
+            amount_sum_cents: var_amountSumCents,
         };
     }
 }
@@ -9973,6 +9653,18 @@ impl SseDecode for Vec<crate::api::ComboPartInput> {
     }
 }
 
+impl SseDecode for Vec<crate::api::ComboSplitDetailDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ComboSplitDetailDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::CsvRowIssueDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10028,6 +9720,18 @@ impl SseDecode for Vec<crate::api::DayGroupDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::DayGroupDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DeletedDetailDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DeletedDetailDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -10117,13 +9821,15 @@ impl SseDecode for Vec<crate::api::MemberDto> {
     }
 }
 
-impl SseDecode for Vec<crate::api::MemberShareDto> {
+impl SseDecode for Vec<crate::api::MigrationCleanupItemDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut len_ = <i32>::sse_decode(deserializer);
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
-            ans_.push(<crate::api::MemberShareDto>::sse_decode(deserializer));
+            ans_.push(<crate::api::MigrationCleanupItemDto>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -10201,30 +9907,6 @@ impl SseDecode for Vec<crate::api::SharedLimitDto> {
     }
 }
 
-impl SseDecode for Vec<crate::api::ShopDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::ShopDto>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for Vec<crate::api::ShopGroupDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::ShopGroupDto>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<crate::api::SplitPartInput> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10232,30 +9914,6 @@ impl SseDecode for Vec<crate::api::SplitPartInput> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::SplitPartInput>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for Vec<crate::api::TagDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::TagDto>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for Vec<crate::api::TagGroupDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::TagGroupDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -10321,26 +9979,14 @@ impl SseDecode for crate::api::MemberDto {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_isDefault = <bool>::sse_decode(deserializer);
         let mut var_avatarPath = <String>::sse_decode(deserializer);
+        let mut var_deleted = <bool>::sse_decode(deserializer);
         return crate::api::MemberDto {
             id: var_id,
             book_id: var_bookId,
             name: var_name,
             is_default: var_isDefault,
             avatar_path: var_avatarPath,
-        };
-    }
-}
-
-impl SseDecode for crate::api::MemberShareDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_memberId = <i64>::sse_decode(deserializer);
-        let mut var_amountCents = <i64>::sse_decode(deserializer);
-        let mut var_isCustom = <bool>::sse_decode(deserializer);
-        return crate::api::MemberShareDto {
-            member_id: var_memberId,
-            amount_cents: var_amountCents,
-            is_custom: var_isCustom,
+            deleted: var_deleted,
         };
     }
 }
@@ -10353,6 +9999,92 @@ impl SseDecode for crate::api::MergeDetailsInput {
         return crate::api::MergeDetailsInput {
             ids: var_ids,
             remark: var_remark,
+        };
+    }
+}
+
+impl SseDecode for crate::api::MigrationCleanupItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_count = <i64>::sse_decode(deserializer);
+        let mut var_amountCents = <Option<i64>>::sse_decode(deserializer);
+        let mut var_names = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::MigrationCleanupItemDto {
+            kind: var_kind,
+            count: var_count,
+            amount_cents: var_amountCents,
+            names: var_names,
+        };
+    }
+}
+
+impl SseDecode for crate::api::MigrationPreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sourceSchemaVersion = <i32>::sse_decode(deserializer);
+        let mut var_sourceDigest = <String>::sse_decode(deserializer);
+        let mut var_previewDigest = <String>::sse_decode(deserializer);
+        let mut var_confirmToken = <String>::sse_decode(deserializer);
+        let mut var_deletedDetails = <Vec<crate::api::DeletedDetailDto>>::sse_decode(deserializer);
+        let mut var_deletedLiveCount = <i64>::sse_decode(deserializer);
+        let mut var_deletedRecycleCount = <i64>::sse_decode(deserializer);
+        let mut var_remainingDetailsCount = <i64>::sse_decode(deserializer);
+        let mut var_remainingAmountSum = <i64>::sse_decode(deserializer);
+        let mut var_sourceDetailsCount = <i64>::sse_decode(deserializer);
+        let mut var_sourceAmountSum = <i64>::sse_decode(deserializer);
+        let mut var_tagsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_shopsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_tagGroupsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_shopGroupsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_detailTagsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_detailsWithShopClearedCount = <i64>::sse_decode(deserializer);
+        let mut var_budgetItemsCleaned = <Vec<String>>::sse_decode(deserializer);
+        let mut var_savedFiltersCleanedCount = <i64>::sse_decode(deserializer);
+        let mut var_templatesCleanedCount = <i64>::sse_decode(deserializer);
+        let mut var_autoMapsRemovedCount = <i64>::sse_decode(deserializer);
+        let mut var_loanCounterpartiesNormalizedCount = <i64>::sse_decode(deserializer);
+        let mut var_loanCounterpartiesClearedCount = <i64>::sse_decode(deserializer);
+        let mut var_singleDefaultNormalizedCount = <i64>::sse_decode(deserializer);
+        let mut var_comboGroupsSplitClearedCount = <i64>::sse_decode(deserializer);
+        let mut var_deletedWithPhotosCount = <i64>::sse_decode(deserializer);
+        let mut var_comboSplitDetails =
+            <Vec<crate::api::ComboSplitDetailDto>>::sse_decode(deserializer);
+        let mut var_cleanupItems =
+            <Vec<crate::api::MigrationCleanupItemDto>>::sse_decode(deserializer);
+        let mut var_hasChanges = <bool>::sse_decode(deserializer);
+        let mut var_announcementRequired = <bool>::sse_decode(deserializer);
+        return crate::api::MigrationPreviewDto {
+            source_schema_version: var_sourceSchemaVersion,
+            source_digest: var_sourceDigest,
+            preview_digest: var_previewDigest,
+            confirm_token: var_confirmToken,
+            deleted_details: var_deletedDetails,
+            deleted_live_count: var_deletedLiveCount,
+            deleted_recycle_count: var_deletedRecycleCount,
+            remaining_details_count: var_remainingDetailsCount,
+            remaining_amount_sum: var_remainingAmountSum,
+            source_details_count: var_sourceDetailsCount,
+            source_amount_sum: var_sourceAmountSum,
+            tags_removed_count: var_tagsRemovedCount,
+            shops_removed_count: var_shopsRemovedCount,
+            tag_groups_removed_count: var_tagGroupsRemovedCount,
+            shop_groups_removed_count: var_shopGroupsRemovedCount,
+            detail_tags_removed_count: var_detailTagsRemovedCount,
+            details_with_shop_cleared_count: var_detailsWithShopClearedCount,
+            budget_items_cleaned: var_budgetItemsCleaned,
+            saved_filters_cleaned_count: var_savedFiltersCleanedCount,
+            templates_cleaned_count: var_templatesCleanedCount,
+            auto_maps_removed_count: var_autoMapsRemovedCount,
+            loan_counterparties_normalized_count: var_loanCounterpartiesNormalizedCount,
+            loan_counterparties_cleared_count: var_loanCounterpartiesClearedCount,
+            single_default_normalized_count: var_singleDefaultNormalizedCount,
+            combo_groups_split_cleared_count: var_comboGroupsSplitClearedCount,
+            deleted_with_photos_count: var_deletedWithPhotosCount,
+            combo_split_details: var_comboSplitDetails,
+            cleanup_items: var_cleanupItems,
+            has_changes: var_hasChanges,
+            announcement_required: var_announcementRequired,
         };
     }
 }
@@ -10425,22 +10157,11 @@ impl SseDecode for Option<i64> {
     }
 }
 
-impl SseDecode for Option<Vec<crate::api::MemberShareDto>> {
+impl SseDecode for Option<crate::api::MigrationPreviewDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::api::MemberShareDto>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<i64>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<i64>>::sse_decode(deserializer));
+            return Some(<crate::api::MigrationPreviewDto>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -10676,6 +10397,11 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
         let mut var_targetBookCount = <i64>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_migrationRequired = <bool>::sse_decode(deserializer);
+        let mut var_migrationPreview =
+            <Option<crate::api::MigrationPreviewDto>>::sse_decode(deserializer);
+        let mut var_confirmToken = <Option<String>>::sse_decode(deserializer);
+        let mut var_targetDigest = <String>::sse_decode(deserializer);
         return crate::api::RstarRestorePreviewDto {
             ticket: var_ticket,
             source_digest: var_sourceDigest,
@@ -10691,6 +10417,10 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
             target_book_count: var_targetBookCount,
             warnings: var_warnings,
             encrypted: var_encrypted,
+            migration_required: var_migrationRequired,
+            migration_preview: var_migrationPreview,
+            confirm_token: var_confirmToken,
+            target_digest: var_targetDigest,
         };
     }
 }
@@ -10705,9 +10435,6 @@ impl SseDecode for crate::api::SearchFilterDto {
         let mut var_groupId = <i64>::sse_decode(deserializer);
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
-        let mut var_tagIds = <Vec<i64>>::sse_decode(deserializer);
-        let mut var_memberIds = <Vec<i64>>::sse_decode(deserializer);
-        let mut var_shopId = <i64>::sse_decode(deserializer);
         let mut var_currencyId = <i64>::sse_decode(deserializer);
         let mut var_bxState = <i64>::sse_decode(deserializer);
         let mut var_hasPhoto = <bool>::sse_decode(deserializer);
@@ -10723,9 +10450,6 @@ impl SseDecode for crate::api::SearchFilterDto {
             group_id: var_groupId,
             category_id: var_categoryId,
             account_id: var_accountId,
-            tag_ids: var_tagIds,
-            member_ids: var_memberIds,
-            shop_id: var_shopId,
             currency_id: var_currencyId,
             bx_state: var_bxState,
             has_photo: var_hasPhoto,
@@ -10769,42 +10493,6 @@ impl SseDecode for crate::api::SharedLimitDto {
     }
 }
 
-impl SseDecode for crate::api::ShopDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <i64>::sse_decode(deserializer);
-        let mut var_bookId = <i64>::sse_decode(deserializer);
-        let mut var_groupId = <i64>::sse_decode(deserializer);
-        let mut var_groupName = <String>::sse_decode(deserializer);
-        let mut var_name = <String>::sse_decode(deserializer);
-        let mut var_address = <String>::sse_decode(deserializer);
-        let mut var_sort = <i64>::sse_decode(deserializer);
-        return crate::api::ShopDto {
-            id: var_id,
-            book_id: var_bookId,
-            group_id: var_groupId,
-            group_name: var_groupName,
-            name: var_name,
-            address: var_address,
-            sort: var_sort,
-        };
-    }
-}
-
-impl SseDecode for crate::api::ShopGroupDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <i64>::sse_decode(deserializer);
-        let mut var_bookId = <i64>::sse_decode(deserializer);
-        let mut var_name = <String>::sse_decode(deserializer);
-        return crate::api::ShopGroupDto {
-            id: var_id,
-            book_id: var_bookId,
-            name: var_name,
-        };
-    }
-}
-
 impl SseDecode for crate::api::SplitDetailInput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10833,38 +10521,6 @@ impl SseDecode for crate::api::SplitPartInput {
     }
 }
 
-impl SseDecode for crate::api::TagDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <i64>::sse_decode(deserializer);
-        let mut var_bookId = <i64>::sse_decode(deserializer);
-        let mut var_groupId = <i64>::sse_decode(deserializer);
-        let mut var_name = <String>::sse_decode(deserializer);
-        let mut var_color = <String>::sse_decode(deserializer);
-        return crate::api::TagDto {
-            id: var_id,
-            book_id: var_bookId,
-            group_id: var_groupId,
-            name: var_name,
-            color: var_color,
-        };
-    }
-}
-
-impl SseDecode for crate::api::TagGroupDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <i64>::sse_decode(deserializer);
-        let mut var_bookId = <i64>::sse_decode(deserializer);
-        let mut var_name = <String>::sse_decode(deserializer);
-        return crate::api::TagGroupDto {
-            id: var_id,
-            book_id: var_bookId,
-            name: var_name,
-        };
-    }
-}
-
 impl SseDecode for crate::api::TemplateDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10881,10 +10537,7 @@ impl SseDecode for crate::api::TemplateDto {
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
-        let mut var_shopId = <i64>::sse_decode(deserializer);
-        let mut var_shopName = <String>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
-        let mut var_tagIds = <Vec<i64>>::sse_decode(deserializer);
         return crate::api::TemplateDto {
             id: var_id,
             book_id: var_bookId,
@@ -10899,10 +10552,7 @@ impl SseDecode for crate::api::TemplateDto {
             category_id: var_categoryId,
             account_id: var_accountId,
             target_account_id: var_targetAccountId,
-            shop_id: var_shopId,
-            shop_name: var_shopName,
             remark: var_remark,
-            tag_ids: var_tagIds,
         };
     }
 }
@@ -10922,10 +10572,7 @@ impl SseDecode for crate::api::TemplateSaveInput {
         let mut var_categoryId = <i64>::sse_decode(deserializer);
         let mut var_accountId = <i64>::sse_decode(deserializer);
         let mut var_targetAccountId = <i64>::sse_decode(deserializer);
-        let mut var_shopId = <i64>::sse_decode(deserializer);
-        let mut var_shopName = <String>::sse_decode(deserializer);
         let mut var_remark = <String>::sse_decode(deserializer);
-        let mut var_tagIds = <Vec<i64>>::sse_decode(deserializer);
         return crate::api::TemplateSaveInput {
             edit_id: var_editId,
             book_id: var_bookId,
@@ -10939,10 +10586,7 @@ impl SseDecode for crate::api::TemplateSaveInput {
             category_id: var_categoryId,
             account_id: var_accountId,
             target_account_id: var_targetAccountId,
-            shop_id: var_shopId,
-            shop_name: var_shopName,
             remark: var_remark,
-            tag_ids: var_tagIds,
         };
     }
 }
@@ -11228,13 +10872,6 @@ impl SseDecode for crate::api::XxjzSheetUndoDto {
     }
 }
 
-impl SseDecode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
-    }
-}
-
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -11245,108 +10882,108 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__account_save_input_default_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__add_detail_tags_batch_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__add_details_to_link_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__apply_budget_carry_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__auto_apps_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__auto_confirm_draft_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__auto_discard_draft_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__auto_drafts_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__auto_panel_json_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__auto_preview_panel_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__auto_settings_window_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__billing_month_window_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__budget_item_stats_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__cancel_rstar_restore_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__cancel_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__cancel_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__chart_summary_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__combo_save_input_default_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__commit_ledger_restore_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__commit_rstar_restore_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__commit_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__commit_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__add_details_to_link_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__apply_budget_carry_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__auto_apps_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__auto_confirm_draft_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__auto_discard_draft_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__auto_drafts_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__auto_panel_json_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__auto_preview_panel_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__auto_settings_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__auto_settings_window_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__billing_month_window_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__budget_item_stats_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__cancel_rstar_restore_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__cancel_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__cancel_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__chart_summary_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__combo_save_input_default_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__commit_ledger_restore_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__commit_rstar_restore_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__commit_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__commit_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__confirm_migration_impl(port, ptr, rust_vec_len, data_len),
         24 => wire__crate__api__confirm_pre_detail_impl(port, ptr, rust_vec_len, data_len),
         25 => wire__crate__api__confirm_pre_details_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__convert_currency_amount_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__copy_details_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__copy_details_to_book_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__copy_templates_to_book_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__create_detail_link_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__create_expense_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__create_income_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__create_ledger_meta_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__create_loan_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__create_rstar_backup_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__create_transfer_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__credit_fee_progress_impl(port, ptr, rust_vec_len, data_len),
-        39 => {
+        26 => wire__crate__api__confirm_rstar_restore_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__convert_currency_amount_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__copy_details_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__copy_details_to_book_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__copy_templates_to_book_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__create_detail_link_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__create_expense_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__create_income_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__create_ledger_meta_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__create_loan_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__create_rstar_backup_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__create_transfer_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__credit_fee_progress_impl(port, ptr, rust_vec_len, data_len),
+        40 => {
             wire__crate__api__csv_column_mapping_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => wire__crate__api__currency_conversion_dto_default_impl(
+        41 => wire__crate__api__currency_conversion_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__currency_conversion_input_default_impl(
+        42 => wire__crate__api__currency_conversion_input_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__currency_save_input_default_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__day_groups_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__day_groups_window_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__delete_backup_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__delete_budget_group_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__delete_budget_item_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__delete_credit_fee_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__delete_currency_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__delete_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__delete_detail_link_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__delete_detail_refund_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__delete_shop_group_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__delete_tag_group_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__detail_save_input_default_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__execute_cycle_early_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__expand_transfer_combos_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__expense_trend_windows_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__export_csv_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__export_photos_zip_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__export_xlsx_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__fx_accept_consent_impl(port, ptr, rust_vec_len, data_len),
-        63 => {
+        43 => wire__crate__api__currency_save_input_default_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__day_groups_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__day_groups_window_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__delete_backup_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__delete_budget_group_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__delete_budget_item_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__delete_credit_fee_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__delete_currency_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__delete_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__delete_detail_link_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__delete_detail_refund_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__detail_save_input_default_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__execute_cycle_early_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__expand_transfer_combos_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__expense_trend_windows_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__export_csv_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__export_photos_zip_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__export_xlsx_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__fx_accept_consent_impl(port, ptr, rust_vec_len, data_len),
+        62 => {
             wire__crate__api__fx_catalog_entry_input_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        64 => {
+        63 => {
             wire__crate__api__fx_catalog_merge_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        65 => {
+        64 => {
             wire__crate__api__fx_catalog_merge_input_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => wire__crate__api__fx_clear_manual_rate_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__fx_get_settings_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__fx_lookup_rate_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__fx_merge_catalog_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__fx_quote_input_default_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__fx_rate_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__fx_rate_leg_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__fx_record_sync_result_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__fx_set_manual_rate_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__fx_set_settings_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__fx_settings_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__fx_settings_input_default_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__fx_store_quotes_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__fx_store_quotes_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        80 => {
+        65 => wire__crate__api__fx_clear_manual_rate_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__fx_get_settings_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__fx_lookup_rate_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__fx_merge_catalog_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__fx_quote_input_default_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__fx_rate_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__fx_rate_leg_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__fx_record_sync_result_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__fx_set_manual_rate_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__fx_set_settings_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__fx_settings_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__fx_settings_input_default_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__fx_store_quotes_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__fx_store_quotes_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        79 => {
             wire__crate__api__fx_store_quotes_input_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        81 => wire__crate__api__get_config_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__get_credit_fee_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__get_detail_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__get_config_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__get_credit_fee_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__get_detail_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__get_migration_preview_impl(port, ptr, rust_vec_len, data_len),
         84 => wire__crate__api__home_summary_impl(port, ptr, rust_vec_len, data_len),
         85 => wire__crate__api__home_summary_window_impl(port, ptr, rust_vec_len, data_len),
         86 => wire__crate__api__import_alipay_csv_impl(port, ptr, rust_vec_len, data_len),
@@ -11360,9 +10997,9 @@ fn pde_ffi_dispatcher_primary_impl(
         94 => wire__crate__api__insert_cycle_impl(port, ptr, rust_vec_len, data_len),
         95 => wire__crate__api__insert_group_impl(port, ptr, rust_vec_len, data_len),
         96 => wire__crate__api__insert_member_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__insert_shop_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__insert_tag_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__insert_template_from_detail_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__insert_template_from_detail_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__inspect_ledger_restore_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__inspect_restore_backup_impl(port, ptr, rust_vec_len, data_len),
         100 => wire__crate__api__inspect_rstar_backup_impl(port, ptr, rust_vec_len, data_len),
         101 => wire__crate__api__inspect_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
         102 => wire__crate__api__inspect_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
@@ -11382,119 +11019,107 @@ fn pde_ffi_dispatcher_primary_impl(
         116 => wire__crate__api__list_currencies_impl(port, ptr, rust_vec_len, data_len),
         117 => wire__crate__api__list_cycles_impl(port, ptr, rust_vec_len, data_len),
         118 => wire__crate__api__list_detail_links_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__list_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__list_detail_refunds_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__list_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__list_groups_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__list_import_batches_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__list_link_details_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__list_members_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__list_pre_details_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__list_recent_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__list_recycle_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__list_shared_limits_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__list_shop_groups_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__list_shops_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__list_tag_groups_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__list_tags_impl(port, ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__list_templates_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__list_wait_reimburse_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__list_wait_reimburse_page_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__merge_details_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__move_category_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__move_cycle_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__move_details_to_book_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__move_group_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__next_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__open_db_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__parse_yuan_cents_impl(port, ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__photo_snapshot_scan_impl(port, ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__preview_csv_columns_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__purge_recycle_impl(port, ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__recent_remarks_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__reconcile_account_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__reconcile_account_v2_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__refund_save_input_default_impl(port, ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__remove_details_from_link_impl(port, ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__rename_category_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__rename_detail_link_impl(port, ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__rename_group_impl(port, ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__reorder_accounts_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__reorder_categories_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__reorder_groups_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__reprepare_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__retry_cycle_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__rstar_package_encrypted_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__run_cycles_with_schedule_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__run_family_cycle_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__save_account_full_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__save_budget_group_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__save_budget_item_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__save_credit_fee_impl(port, ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__save_currency_impl(port, ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__save_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__save_detail_combo_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__save_detail_refund_impl(port, ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__save_family_cycle_impl(port, ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__save_installment_plan_impl(port, ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__save_shop_group_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__save_tag_group_impl(port, ptr, rust_vec_len, data_len),
-        180 => wire__crate__api__save_template_impl(port, ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__search_details_page_impl(port, ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__set_account_checked_impl(port, ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__set_category_style_impl(port, ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__set_detail_members_impl(port, ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__set_detail_photos_impl(port, ptr, rust_vec_len, data_len),
-        194 => wire__crate__api__set_detail_tags_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__set_details_checked_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__set_details_remark_batch_impl(port, ptr, rust_vec_len, data_len),
-        197 => wire__crate__api__set_member_avatar_impl(port, ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__set_tag_group_impl(port, ptr, rust_vec_len, data_len),
-        199 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
-        201 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__soft_delete_combo_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
-        206 => wire__crate__api__soft_delete_details_impl(port, ptr, rust_vec_len, data_len),
-        207 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
-        209 => wire__crate__api__soft_delete_shop_impl(port, ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__soft_delete_tag_impl(port, ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__soft_delete_template_impl(port, ptr, rust_vec_len, data_len),
-        212 => wire__crate__api__split_detail_impl(port, ptr, rust_vec_len, data_len),
-        213 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
-        214 => {
+        119 => wire__crate__api__list_detail_refunds_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__list_groups_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__list_import_batches_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__list_link_details_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__list_members_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__list_pre_details_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__list_recent_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__list_recycle_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__list_shared_limits_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__list_templates_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__list_wait_reimburse_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__list_wait_reimburse_page_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__merge_details_impl(port, ptr, rust_vec_len, data_len),
+        132 => {
+            wire__crate__api__migration_preview_dto_default_impl(port, ptr, rust_vec_len, data_len)
+        }
+        133 => wire__crate__api__move_category_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__move_cycle_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__move_details_to_book_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__move_group_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__next_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__open_db_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__parse_yuan_cents_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__photo_snapshot_scan_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__preview_csv_columns_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__purge_recycle_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__recent_remarks_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__reconcile_account_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__reconcile_account_v2_impl(port, ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__refund_save_input_default_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__remove_details_from_link_impl(port, ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__rename_category_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__rename_detail_link_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__rename_group_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__reorder_accounts_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__reorder_categories_impl(port, ptr, rust_vec_len, data_len),
+        153 => wire__crate__api__reorder_groups_impl(port, ptr, rust_vec_len, data_len),
+        154 => wire__crate__api__reprepare_xxjz_import_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__restore_recycle_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__retry_cycle_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__rstar_package_encrypted_impl(port, ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__run_cycles_with_schedule_impl(port, ptr, rust_vec_len, data_len),
+        160 => wire__crate__api__run_due_cycles_impl(port, ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__run_family_cycle_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__save_account_full_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__save_budget_group_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__save_budget_item_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__save_credit_fee_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__save_currency_impl(port, ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__save_cycle_v2_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__save_detail_combo_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__save_detail_full_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__save_detail_refund_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__save_family_cycle_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__save_installment_plan_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__save_template_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__search_details_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__search_details_page_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__search_filter_dto_default_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__set_account_checked_impl(port, ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__set_auto_app_enabled_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__set_auto_settings_impl(port, ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__set_bx_state_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__set_category_style_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__set_config_impl(port, ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__set_currency_rate_impl(port, ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__set_cycle_enabled_impl(port, ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__set_detail_photos_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__set_details_checked_impl(port, ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__set_details_remark_batch_impl(port, ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__set_member_avatar_impl(port, ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__soft_delete_account_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__soft_delete_book_impl(port, ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__soft_delete_budget_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__soft_delete_category_impl(port, ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__soft_delete_combo_impl(port, ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__soft_delete_cycle_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__soft_delete_detail_impl(port, ptr, rust_vec_len, data_len),
+        196 => wire__crate__api__soft_delete_details_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__soft_delete_group_impl(port, ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__soft_delete_member_impl(port, ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__soft_delete_template_impl(port, ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__split_detail_impl(port, ptr, rust_vec_len, data_len),
+        201 => wire__crate__api__switch_book_impl(port, ptr, rust_vec_len, data_len),
+        202 => {
             wire__crate__api__template_save_input_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        215 => wire__crate__api__transfer_budget_impl(port, ptr, rust_vec_len, data_len),
-        216 => wire__crate__api__undo_import_batch_impl(port, ptr, rust_vec_len, data_len),
-        217 => wire__crate__api__undo_reconcile_impl(port, ptr, rust_vec_len, data_len),
-        218 => wire__crate__api__undo_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
-        219 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
-        220 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
-        221 => wire__crate__api__update_book_icon_impl(port, ptr, rust_vec_len, data_len),
-        222 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
-        223 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
-        224 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
-        225 => wire__crate__api__update_details_batch_impl(port, ptr, rust_vec_len, data_len),
-        226 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
-        227 => wire__crate__api__update_shop_impl(port, ptr, rust_vec_len, data_len),
-        228 => wire__crate__api__update_tag_impl(port, ptr, rust_vec_len, data_len),
-        229 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
+        203 => wire__crate__api__transfer_budget_impl(port, ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__undo_import_batch_impl(port, ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__undo_reconcile_impl(port, ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__undo_xxjz_sheet_import_impl(port, ptr, rust_vec_len, data_len),
+        207 => wire__crate__api__update_account_impl(port, ptr, rust_vec_len, data_len),
+        208 => wire__crate__api__update_book_impl(port, ptr, rust_vec_len, data_len),
+        209 => wire__crate__api__update_book_icon_impl(port, ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__update_budget_impl(port, ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__update_cycle_impl(port, ptr, rust_vec_len, data_len),
+        212 => wire__crate__api__update_detail_impl(port, ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__update_details_batch_impl(port, ptr, rust_vec_len, data_len),
+        214 => wire__crate__api__update_member_impl(port, ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__year_window_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -11630,6 +11255,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppInfo {
             self.display_currency_decimals.into_into_dart().into_dart(),
             self.currency_audit.into_into_dart().into_dart(),
             self.legacy_audit_read_only.into_into_dart().into_dart(),
+            self.pending_migration.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11726,6 +11352,38 @@ impl flutter_rust_bridge::IntoDart for crate::api::BackupFileDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::BackupFileDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::BackupFileDto> for crate::api::BackupFileDto {
     fn into_into_dart(self) -> crate::api::BackupFileDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::BackupRestorePreviewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.migration_required.into_into_dart().into_dart(),
+            self.schema_version.into_into_dart().into_dart(),
+            self.source_digest.into_into_dart().into_dart(),
+            self.target_digest.into_into_dart().into_dart(),
+            self.preview_digest.into_into_dart().into_dart(),
+            self.confirm_token.into_into_dart().into_dart(),
+            self.migration_preview.into_into_dart().into_dart(),
+            self.detail_count.into_into_dart().into_dart(),
+            self.amount_sum_cents.into_into_dart().into_dart(),
+            self.book_count.into_into_dart().into_dart(),
+            self.current_book_id.into_into_dart().into_dart(),
+            self.target_detail_count.into_into_dart().into_dart(),
+            self.target_book_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::BackupRestorePreviewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::BackupRestorePreviewDto>
+    for crate::api::BackupRestorePreviewDto
+{
+    fn into_into_dart(self) -> crate::api::BackupRestorePreviewDto {
         self
     }
 }
@@ -12127,7 +11785,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::ComboSaveInput {
             self.group_id.into_into_dart().into_dart(),
             self.category_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
             self.occurred_at_ms.into_into_dart().into_dart(),
             self.now_ms.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
@@ -12136,8 +11793,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::ComboSaveInput {
             self.img_json.into_into_dart().into_dart(),
             self.currency_id.into_into_dart().into_dart(),
             self.local_date.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
-            self.member_shares.into_into_dart().into_dart(),
             self.bx_state.into_into_dart().into_dart(),
             self.not_include.into_into_dart().into_dart(),
             self.paid.into_into_dart().into_dart(),
@@ -12153,6 +11808,45 @@ impl flutter_rust_bridge::IntoDart for crate::api::ComboSaveInput {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ComboSaveInput {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::ComboSaveInput> for crate::api::ComboSaveInput {
     fn into_into_dart(self) -> crate::api::ComboSaveInput {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ComboSplitDetailDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.book_name.into_into_dart().into_dart(),
+            self.time_ms.into_into_dart().into_dart(),
+            self.detail_type.into_into_dart().into_dart(),
+            self.amount_cents.into_into_dart().into_dart(),
+            self.currency_id.into_into_dart().into_dart(),
+            self.currency_name.into_into_dart().into_dart(),
+            self.currency_amount_cents.into_into_dart().into_dart(),
+            self.account_name.into_into_dart().into_dart(),
+            self.target_account_name.into_into_dart().into_dart(),
+            self.group_name.into_into_dart().into_dart(),
+            self.category_name.into_into_dart().into_dart(),
+            self.remark.into_into_dart().into_dart(),
+            self.combo_group_id.into_into_dart().into_dart(),
+            self.combo_name.into_into_dart().into_dart(),
+            self.counterparty_member_id.into_into_dart().into_dart(),
+            self.counterparty_member_name.into_into_dart().into_dart(),
+            self.counterparty_member_deleted
+                .into_into_dart()
+                .into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::ComboSplitDetailDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ComboSplitDetailDto>
+    for crate::api::ComboSplitDetailDto
+{
+    fn into_into_dart(self) -> crate::api::ComboSplitDetailDto {
         self
     }
 }
@@ -12213,7 +11907,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::CsvColumnMappingDto {
             self.reimburse.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
             self.currency.into_into_dart().into_dart(),
-            self.shop.into_into_dart().into_dart(),
             self.base_amount.into_into_dart().into_dart(),
             self.original_amount.into_into_dart().into_dart(),
             self.rate.into_into_dart().into_dart(),
@@ -12270,6 +11963,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CsvRowIssueDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.line.into_into_dart().into_dart(),
+            self.code.into_into_dart().into_dart(),
             self.reason.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -12546,6 +12240,37 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::DayGroupDto> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DeletedDetailDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.book_name.into_into_dart().into_dart(),
+            self.time_ms.into_into_dart().into_dart(),
+            self.detail_type.into_into_dart().into_dart(),
+            self.amount_cents.into_into_dart().into_dart(),
+            self.currency_id.into_into_dart().into_dart(),
+            self.currency_name.into_into_dart().into_dart(),
+            self.currency_amount_cents.into_into_dart().into_dart(),
+            self.account_name.into_into_dart().into_dart(),
+            self.target_account_name.into_into_dart().into_dart(),
+            self.group_name.into_into_dart().into_dart(),
+            self.category_name.into_into_dart().into_dart(),
+            self.remark.into_into_dart().into_dart(),
+            self.share_summary.into_into_dart().into_dart(),
+            self.reason_code.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DeletedDetailDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DeletedDetailDto>
+    for crate::api::DeletedDetailDto
+{
+    fn into_into_dart(self) -> crate::api::DeletedDetailDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::DetailDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -12568,11 +12293,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailDto {
             self.currency_note.into_into_dart().into_dart(),
             self.from_src.into_into_dart().into_dart(),
             self.bx_state.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
-            self.member_ids.into_into_dart().into_dart(),
-            self.has_member_split.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
-            self.shop_name.into_into_dart().into_dart(),
+            self.counterparty_member_id.into_into_dart().into_dart(),
+            self.counterparty_member_name.into_into_dart().into_dart(),
+            self.counterparty_member_deleted
+                .into_into_dart()
+                .into_dart(),
             self.preferential_cents.into_into_dart().into_dart(),
             self.refund_cents.into_into_dart().into_dart(),
             self.combo_group_id.into_into_dart().into_dart(),
@@ -12632,14 +12357,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::DetailSaveInput {
             self.category_id.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
             self.occurred_at_ms.into_into_dart().into_dart(),
             self.now_ms.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
             self.currency_id.into_into_dart().into_dart(),
             self.local_date.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
-            self.member_shares.into_into_dart().into_dart(),
+            self.counterparty_member_id.into_into_dart().into_dart(),
             self.bx_state.into_into_dart().into_dart(),
             self.not_include.into_into_dart().into_dart(),
             self.paid.into_into_dart().into_dart(),
@@ -12957,6 +12680,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::ImportReportDto {
             self.skipped.into_into_dart().into_dart(),
             self.batch_id.into_into_dart().into_dart(),
             self.issues.into_into_dart().into_dart(),
+            self.skipped_member_split_count.into_into_dart().into_dart(),
+            self.dropped_tags_count.into_into_dart().into_dart(),
+            self.dropped_shops_count.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13048,6 +12774,35 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::LedgerRestoreDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LedgerRestoreInspectDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.migration_required.into_into_dart().into_dart(),
+            self.schema_version.into_into_dart().into_dart(),
+            self.migration_preview.into_into_dart().into_dart(),
+            self.confirm_token.into_into_dart().into_dart(),
+            self.source_digest.into_into_dart().into_dart(),
+            self.target_digest.into_into_dart().into_dart(),
+            self.preview_digest.into_into_dart().into_dart(),
+            self.missing_photo_keys.into_into_dart().into_dart(),
+            self.detail_count.into_into_dart().into_dart(),
+            self.amount_sum_cents.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::LedgerRestoreInspectDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LedgerRestoreInspectDto>
+    for crate::api::LedgerRestoreInspectDto
+{
+    fn into_into_dart(self) -> crate::api::LedgerRestoreInspectDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::MemberDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -13056,6 +12811,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::MemberDto {
             self.name.into_into_dart().into_dart(),
             self.is_default.into_into_dart().into_dart(),
             self.avatar_path.into_into_dart().into_dart(),
+            self.deleted.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13063,23 +12819,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::MemberDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MemberDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::MemberDto> for crate::api::MemberDto {
     fn into_into_dart(self) -> crate::api::MemberDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::MemberShareDto {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.member_id.into_into_dart().into_dart(),
-            self.amount_cents.into_into_dart().into_dart(),
-            self.is_custom.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MemberShareDto {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::MemberShareDto> for crate::api::MemberShareDto {
-    fn into_into_dart(self) -> crate::api::MemberShareDto {
         self
     }
 }
@@ -13098,6 +12837,90 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::MergeDetailsInput>
     for crate::api::MergeDetailsInput
 {
     fn into_into_dart(self) -> crate::api::MergeDetailsInput {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::MigrationCleanupItemDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.count.into_into_dart().into_dart(),
+            self.amount_cents.into_into_dart().into_dart(),
+            self.names.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::MigrationCleanupItemDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::MigrationCleanupItemDto>
+    for crate::api::MigrationCleanupItemDto
+{
+    fn into_into_dart(self) -> crate::api::MigrationCleanupItemDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::MigrationPreviewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source_schema_version.into_into_dart().into_dart(),
+            self.source_digest.into_into_dart().into_dart(),
+            self.preview_digest.into_into_dart().into_dart(),
+            self.confirm_token.into_into_dart().into_dart(),
+            self.deleted_details.into_into_dart().into_dart(),
+            self.deleted_live_count.into_into_dart().into_dart(),
+            self.deleted_recycle_count.into_into_dart().into_dart(),
+            self.remaining_details_count.into_into_dart().into_dart(),
+            self.remaining_amount_sum.into_into_dart().into_dart(),
+            self.source_details_count.into_into_dart().into_dart(),
+            self.source_amount_sum.into_into_dart().into_dart(),
+            self.tags_removed_count.into_into_dart().into_dart(),
+            self.shops_removed_count.into_into_dart().into_dart(),
+            self.tag_groups_removed_count.into_into_dart().into_dart(),
+            self.shop_groups_removed_count.into_into_dart().into_dart(),
+            self.detail_tags_removed_count.into_into_dart().into_dart(),
+            self.details_with_shop_cleared_count
+                .into_into_dart()
+                .into_dart(),
+            self.budget_items_cleaned.into_into_dart().into_dart(),
+            self.saved_filters_cleaned_count
+                .into_into_dart()
+                .into_dart(),
+            self.templates_cleaned_count.into_into_dart().into_dart(),
+            self.auto_maps_removed_count.into_into_dart().into_dart(),
+            self.loan_counterparties_normalized_count
+                .into_into_dart()
+                .into_dart(),
+            self.loan_counterparties_cleared_count
+                .into_into_dart()
+                .into_dart(),
+            self.single_default_normalized_count
+                .into_into_dart()
+                .into_dart(),
+            self.combo_groups_split_cleared_count
+                .into_into_dart()
+                .into_dart(),
+            self.deleted_with_photos_count.into_into_dart().into_dart(),
+            self.combo_split_details.into_into_dart().into_dart(),
+            self.cleanup_items.into_into_dart().into_dart(),
+            self.has_changes.into_into_dart().into_dart(),
+            self.announcement_required.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::MigrationPreviewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::MigrationPreviewDto>
+    for crate::api::MigrationPreviewDto
+{
+    fn into_into_dart(self) -> crate::api::MigrationPreviewDto {
         self
     }
 }
@@ -13331,6 +13154,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::RstarRestorePreviewDto {
             self.target_book_count.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
+            self.migration_required.into_into_dart().into_dart(),
+            self.migration_preview.into_into_dart().into_dart(),
+            self.confirm_token.into_into_dart().into_dart(),
+            self.target_digest.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13357,9 +13184,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::SearchFilterDto {
             self.group_id.into_into_dart().into_dart(),
             self.category_id.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
-            self.member_ids.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
             self.currency_id.into_into_dart().into_dart(),
             self.bx_state.into_into_dart().into_dart(),
             self.has_photo.into_into_dart().into_dart(),
@@ -13416,44 +13240,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::SharedLimitDto> for crate::ap
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::ShopDto {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.book_id.into_into_dart().into_dart(),
-            self.group_id.into_into_dart().into_dart(),
-            self.group_name.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-            self.address.into_into_dart().into_dart(),
-            self.sort.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ShopDto {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::ShopDto> for crate::api::ShopDto {
-    fn into_into_dart(self) -> crate::api::ShopDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::ShopGroupDto {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.book_id.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ShopGroupDto {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::ShopGroupDto> for crate::api::ShopGroupDto {
-    fn into_into_dart(self) -> crate::api::ShopGroupDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::SplitDetailInput {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -13490,42 +13276,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::SplitPartInput> for crate::ap
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::TagDto {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.book_id.into_into_dart().into_dart(),
-            self.group_id.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-            self.color.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TagDto {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::TagDto> for crate::api::TagDto {
-    fn into_into_dart(self) -> crate::api::TagDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::TagGroupDto {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.book_id.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TagGroupDto {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::TagGroupDto> for crate::api::TagGroupDto {
-    fn into_into_dart(self) -> crate::api::TagGroupDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::TemplateDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -13542,10 +13292,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::TemplateDto {
             self.category_id.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
-            self.shop_name.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13572,10 +13319,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::TemplateSaveInput {
             self.category_id.into_into_dart().into_dart(),
             self.account_id.into_into_dart().into_dart(),
             self.target_account_id.into_into_dart().into_dart(),
-            self.shop_id.into_into_dart().into_dart(),
-            self.shop_name.into_into_dart().into_dart(),
             self.remark.into_into_dart().into_dart(),
-            self.tag_ids.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13927,6 +13671,7 @@ impl SseEncode for crate::api::AppInfo {
         <i64>::sse_encode(self.display_currency_decimals, serializer);
         <i64>::sse_encode(self.currency_audit, serializer);
         <bool>::sse_encode(self.legacy_audit_read_only, serializer);
+        <bool>::sse_encode(self.pending_migration, serializer);
     }
 }
 
@@ -13982,6 +13727,25 @@ impl SseEncode for crate::api::BackupFileDto {
         <i64>::sse_encode(self.schema_version, serializer);
         <bool>::sse_encode(self.valid, serializer);
         <bool>::sse_encode(self.legacy, serializer);
+    }
+}
+
+impl SseEncode for crate::api::BackupRestorePreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.migration_required, serializer);
+        <i64>::sse_encode(self.schema_version, serializer);
+        <String>::sse_encode(self.source_digest, serializer);
+        <String>::sse_encode(self.target_digest, serializer);
+        <String>::sse_encode(self.preview_digest, serializer);
+        <Option<String>>::sse_encode(self.confirm_token, serializer);
+        <Option<crate::api::MigrationPreviewDto>>::sse_encode(self.migration_preview, serializer);
+        <i64>::sse_encode(self.detail_count, serializer);
+        <i64>::sse_encode(self.amount_sum_cents, serializer);
+        <i64>::sse_encode(self.book_count, serializer);
+        <i64>::sse_encode(self.current_book_id, serializer);
+        <i64>::sse_encode(self.target_detail_count, serializer);
+        <i64>::sse_encode(self.target_book_count, serializer);
     }
 }
 
@@ -14223,7 +13987,6 @@ impl SseEncode for crate::api::ComboSaveInput {
         <i64>::sse_encode(self.group_id, serializer);
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
-        <Option<i64>>::sse_encode(self.shop_id, serializer);
         <i64>::sse_encode(self.occurred_at_ms, serializer);
         <i64>::sse_encode(self.now_ms, serializer);
         <String>::sse_encode(self.remark, serializer);
@@ -14232,8 +13995,6 @@ impl SseEncode for crate::api::ComboSaveInput {
         <String>::sse_encode(self.img_json, serializer);
         <i64>::sse_encode(self.currency_id, serializer);
         <String>::sse_encode(self.local_date, serializer);
-        <Option<Vec<i64>>>::sse_encode(self.tag_ids, serializer);
-        <Option<Vec<crate::api::MemberShareDto>>>::sse_encode(self.member_shares, serializer);
         <Option<i64>>::sse_encode(self.bx_state, serializer);
         <Option<bool>>::sse_encode(self.not_include, serializer);
         <Option<bool>>::sse_encode(self.paid, serializer);
@@ -14242,6 +14003,30 @@ impl SseEncode for crate::api::ComboSaveInput {
         <i64>::sse_encode(self.fee_cents, serializer);
         <bool>::sse_encode(self.fee_included, serializer);
         <Vec<crate::api::ComboPartInput>>::sse_encode(self.parts, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ComboSplitDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.book_name, serializer);
+        <i64>::sse_encode(self.time_ms, serializer);
+        <i64>::sse_encode(self.detail_type, serializer);
+        <i64>::sse_encode(self.amount_cents, serializer);
+        <i64>::sse_encode(self.currency_id, serializer);
+        <String>::sse_encode(self.currency_name, serializer);
+        <i64>::sse_encode(self.currency_amount_cents, serializer);
+        <String>::sse_encode(self.account_name, serializer);
+        <String>::sse_encode(self.target_account_name, serializer);
+        <String>::sse_encode(self.group_name, serializer);
+        <String>::sse_encode(self.category_name, serializer);
+        <String>::sse_encode(self.remark, serializer);
+        <i64>::sse_encode(self.combo_group_id, serializer);
+        <String>::sse_encode(self.combo_name, serializer);
+        <i64>::sse_encode(self.counterparty_member_id, serializer);
+        <String>::sse_encode(self.counterparty_member_name, serializer);
+        <bool>::sse_encode(self.counterparty_member_deleted, serializer);
     }
 }
 
@@ -14280,7 +14065,6 @@ impl SseEncode for crate::api::CsvColumnMappingDto {
         <String>::sse_encode(self.reimburse, serializer);
         <String>::sse_encode(self.remark, serializer);
         <String>::sse_encode(self.currency, serializer);
-        <String>::sse_encode(self.shop, serializer);
         <String>::sse_encode(self.base_amount, serializer);
         <String>::sse_encode(self.original_amount, serializer);
         <String>::sse_encode(self.rate, serializer);
@@ -14308,6 +14092,7 @@ impl SseEncode for crate::api::CsvRowIssueDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i64>::sse_encode(self.line, serializer);
+        <String>::sse_encode(self.code, serializer);
         <String>::sse_encode(self.reason, serializer);
     }
 }
@@ -14478,6 +14263,27 @@ impl SseEncode for crate::api::DayGroupDto {
     }
 }
 
+impl SseEncode for crate::api::DeletedDetailDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.book_name, serializer);
+        <i64>::sse_encode(self.time_ms, serializer);
+        <i64>::sse_encode(self.detail_type, serializer);
+        <i64>::sse_encode(self.amount_cents, serializer);
+        <i64>::sse_encode(self.currency_id, serializer);
+        <String>::sse_encode(self.currency_name, serializer);
+        <i64>::sse_encode(self.currency_amount_cents, serializer);
+        <String>::sse_encode(self.account_name, serializer);
+        <String>::sse_encode(self.target_account_name, serializer);
+        <String>::sse_encode(self.group_name, serializer);
+        <String>::sse_encode(self.category_name, serializer);
+        <String>::sse_encode(self.remark, serializer);
+        <String>::sse_encode(self.share_summary, serializer);
+        <String>::sse_encode(self.reason_code, serializer);
+    }
+}
+
 impl SseEncode for crate::api::DetailDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14500,11 +14306,9 @@ impl SseEncode for crate::api::DetailDto {
         <String>::sse_encode(self.currency_note, serializer);
         <i64>::sse_encode(self.from_src, serializer);
         <i64>::sse_encode(self.bx_state, serializer);
-        <Vec<i64>>::sse_encode(self.tag_ids, serializer);
-        <Vec<i64>>::sse_encode(self.member_ids, serializer);
-        <bool>::sse_encode(self.has_member_split, serializer);
-        <i64>::sse_encode(self.shop_id, serializer);
-        <String>::sse_encode(self.shop_name, serializer);
+        <i64>::sse_encode(self.counterparty_member_id, serializer);
+        <String>::sse_encode(self.counterparty_member_name, serializer);
+        <bool>::sse_encode(self.counterparty_member_deleted, serializer);
         <i64>::sse_encode(self.preferential_cents, serializer);
         <i64>::sse_encode(self.refund_cents, serializer);
         <i64>::sse_encode(self.combo_group_id, serializer);
@@ -14548,14 +14352,12 @@ impl SseEncode for crate::api::DetailSaveInput {
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.account_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
-        <Option<i64>>::sse_encode(self.shop_id, serializer);
         <i64>::sse_encode(self.occurred_at_ms, serializer);
         <i64>::sse_encode(self.now_ms, serializer);
         <String>::sse_encode(self.remark, serializer);
         <i64>::sse_encode(self.currency_id, serializer);
         <String>::sse_encode(self.local_date, serializer);
-        <Option<Vec<i64>>>::sse_encode(self.tag_ids, serializer);
-        <Option<Vec<crate::api::MemberShareDto>>>::sse_encode(self.member_shares, serializer);
+        <Option<i64>>::sse_encode(self.counterparty_member_id, serializer);
         <Option<i64>>::sse_encode(self.bx_state, serializer);
         <Option<bool>>::sse_encode(self.not_include, serializer);
         <Option<bool>>::sse_encode(self.paid, serializer);
@@ -14709,6 +14511,13 @@ impl SseEncode for crate::api::HomeSummary {
     }
 }
 
+impl SseEncode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
+    }
+}
+
 impl SseEncode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14738,6 +14547,9 @@ impl SseEncode for crate::api::ImportReportDto {
         <i64>::sse_encode(self.skipped, serializer);
         <i64>::sse_encode(self.batch_id, serializer);
         <Vec<crate::api::CsvRowIssueDto>>::sse_encode(self.issues, serializer);
+        <i64>::sse_encode(self.skipped_member_split_count, serializer);
+        <i64>::sse_encode(self.dropped_tags_count, serializer);
+        <i64>::sse_encode(self.dropped_shops_count, serializer);
     }
 }
 
@@ -14785,6 +14597,22 @@ impl SseEncode for crate::api::LedgerRestoreDto {
         <i64>::sse_encode(self.epoch, serializer);
         <i64>::sse_encode(self.at_ms, serializer);
         <bool>::sse_encode(self.replaced, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LedgerRestoreInspectDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.migration_required, serializer);
+        <i64>::sse_encode(self.schema_version, serializer);
+        <Option<crate::api::MigrationPreviewDto>>::sse_encode(self.migration_preview, serializer);
+        <Option<String>>::sse_encode(self.confirm_token, serializer);
+        <String>::sse_encode(self.source_digest, serializer);
+        <String>::sse_encode(self.target_digest, serializer);
+        <String>::sse_encode(self.preview_digest, serializer);
+        <Vec<String>>::sse_encode(self.missing_photo_keys, serializer);
+        <i64>::sse_encode(self.detail_count, serializer);
+        <i64>::sse_encode(self.amount_sum_cents, serializer);
     }
 }
 
@@ -14948,6 +14776,16 @@ impl SseEncode for Vec<crate::api::ComboPartInput> {
     }
 }
 
+impl SseEncode for Vec<crate::api::ComboSplitDetailDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ComboSplitDetailDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::CsvRowIssueDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14994,6 +14832,16 @@ impl SseEncode for Vec<crate::api::DayGroupDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::DayGroupDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DeletedDetailDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DeletedDetailDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -15068,12 +14916,12 @@ impl SseEncode for Vec<crate::api::MemberDto> {
     }
 }
 
-impl SseEncode for Vec<crate::api::MemberShareDto> {
+impl SseEncode for Vec<crate::api::MigrationCleanupItemDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
-            <crate::api::MemberShareDto>::sse_encode(item, serializer);
+            <crate::api::MigrationCleanupItemDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -15138,52 +14986,12 @@ impl SseEncode for Vec<crate::api::SharedLimitDto> {
     }
 }
 
-impl SseEncode for Vec<crate::api::ShopDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::ShopDto>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for Vec<crate::api::ShopGroupDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::ShopGroupDto>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<crate::api::SplitPartInput> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::SplitPartInput>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for Vec<crate::api::TagDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::TagDto>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for Vec<crate::api::TagGroupDto> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::TagGroupDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -15236,15 +15044,7 @@ impl SseEncode for crate::api::MemberDto {
         <String>::sse_encode(self.name, serializer);
         <bool>::sse_encode(self.is_default, serializer);
         <String>::sse_encode(self.avatar_path, serializer);
-    }
-}
-
-impl SseEncode for crate::api::MemberShareDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.member_id, serializer);
-        <i64>::sse_encode(self.amount_cents, serializer);
-        <bool>::sse_encode(self.is_custom, serializer);
+        <bool>::sse_encode(self.deleted, serializer);
     }
 }
 
@@ -15253,6 +15053,52 @@ impl SseEncode for crate::api::MergeDetailsInput {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<i64>>::sse_encode(self.ids, serializer);
         <String>::sse_encode(self.remark, serializer);
+    }
+}
+
+impl SseEncode for crate::api::MigrationCleanupItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <i64>::sse_encode(self.count, serializer);
+        <Option<i64>>::sse_encode(self.amount_cents, serializer);
+        <Vec<String>>::sse_encode(self.names, serializer);
+    }
+}
+
+impl SseEncode for crate::api::MigrationPreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.source_schema_version, serializer);
+        <String>::sse_encode(self.source_digest, serializer);
+        <String>::sse_encode(self.preview_digest, serializer);
+        <String>::sse_encode(self.confirm_token, serializer);
+        <Vec<crate::api::DeletedDetailDto>>::sse_encode(self.deleted_details, serializer);
+        <i64>::sse_encode(self.deleted_live_count, serializer);
+        <i64>::sse_encode(self.deleted_recycle_count, serializer);
+        <i64>::sse_encode(self.remaining_details_count, serializer);
+        <i64>::sse_encode(self.remaining_amount_sum, serializer);
+        <i64>::sse_encode(self.source_details_count, serializer);
+        <i64>::sse_encode(self.source_amount_sum, serializer);
+        <i64>::sse_encode(self.tags_removed_count, serializer);
+        <i64>::sse_encode(self.shops_removed_count, serializer);
+        <i64>::sse_encode(self.tag_groups_removed_count, serializer);
+        <i64>::sse_encode(self.shop_groups_removed_count, serializer);
+        <i64>::sse_encode(self.detail_tags_removed_count, serializer);
+        <i64>::sse_encode(self.details_with_shop_cleared_count, serializer);
+        <Vec<String>>::sse_encode(self.budget_items_cleaned, serializer);
+        <i64>::sse_encode(self.saved_filters_cleaned_count, serializer);
+        <i64>::sse_encode(self.templates_cleaned_count, serializer);
+        <i64>::sse_encode(self.auto_maps_removed_count, serializer);
+        <i64>::sse_encode(self.loan_counterparties_normalized_count, serializer);
+        <i64>::sse_encode(self.loan_counterparties_cleared_count, serializer);
+        <i64>::sse_encode(self.single_default_normalized_count, serializer);
+        <i64>::sse_encode(self.combo_groups_split_cleared_count, serializer);
+        <i64>::sse_encode(self.deleted_with_photos_count, serializer);
+        <Vec<crate::api::ComboSplitDetailDto>>::sse_encode(self.combo_split_details, serializer);
+        <Vec<crate::api::MigrationCleanupItemDto>>::sse_encode(self.cleanup_items, serializer);
+        <bool>::sse_encode(self.has_changes, serializer);
+        <bool>::sse_encode(self.announcement_required, serializer);
     }
 }
 
@@ -15310,22 +15156,12 @@ impl SseEncode for Option<i64> {
     }
 }
 
-impl SseEncode for Option<Vec<crate::api::MemberShareDto>> {
+impl SseEncode for Option<crate::api::MigrationPreviewDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
-            <Vec<crate::api::MemberShareDto>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<i64>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<i64>>::sse_encode(value, serializer);
+            <crate::api::MigrationPreviewDto>::sse_encode(value, serializer);
         }
     }
 }
@@ -15479,6 +15315,10 @@ impl SseEncode for crate::api::RstarRestorePreviewDto {
         <i64>::sse_encode(self.target_book_count, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
+        <bool>::sse_encode(self.migration_required, serializer);
+        <Option<crate::api::MigrationPreviewDto>>::sse_encode(self.migration_preview, serializer);
+        <Option<String>>::sse_encode(self.confirm_token, serializer);
+        <String>::sse_encode(self.target_digest, serializer);
     }
 }
 
@@ -15492,9 +15332,6 @@ impl SseEncode for crate::api::SearchFilterDto {
         <i64>::sse_encode(self.group_id, serializer);
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.account_id, serializer);
-        <Vec<i64>>::sse_encode(self.tag_ids, serializer);
-        <Vec<i64>>::sse_encode(self.member_ids, serializer);
-        <i64>::sse_encode(self.shop_id, serializer);
         <i64>::sse_encode(self.currency_id, serializer);
         <i64>::sse_encode(self.bx_state, serializer);
         <bool>::sse_encode(self.has_photo, serializer);
@@ -15525,28 +15362,6 @@ impl SseEncode for crate::api::SharedLimitDto {
     }
 }
 
-impl SseEncode for crate::api::ShopDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.id, serializer);
-        <i64>::sse_encode(self.book_id, serializer);
-        <i64>::sse_encode(self.group_id, serializer);
-        <String>::sse_encode(self.group_name, serializer);
-        <String>::sse_encode(self.name, serializer);
-        <String>::sse_encode(self.address, serializer);
-        <i64>::sse_encode(self.sort, serializer);
-    }
-}
-
-impl SseEncode for crate::api::ShopGroupDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.id, serializer);
-        <i64>::sse_encode(self.book_id, serializer);
-        <String>::sse_encode(self.name, serializer);
-    }
-}
-
 impl SseEncode for crate::api::SplitDetailInput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -15562,26 +15377,6 @@ impl SseEncode for crate::api::SplitPartInput {
         <i64>::sse_encode(self.group_id, serializer);
         <i64>::sse_encode(self.category_id, serializer);
         <String>::sse_encode(self.remark, serializer);
-    }
-}
-
-impl SseEncode for crate::api::TagDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.id, serializer);
-        <i64>::sse_encode(self.book_id, serializer);
-        <i64>::sse_encode(self.group_id, serializer);
-        <String>::sse_encode(self.name, serializer);
-        <String>::sse_encode(self.color, serializer);
-    }
-}
-
-impl SseEncode for crate::api::TagGroupDto {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.id, serializer);
-        <i64>::sse_encode(self.book_id, serializer);
-        <String>::sse_encode(self.name, serializer);
     }
 }
 
@@ -15601,10 +15396,7 @@ impl SseEncode for crate::api::TemplateDto {
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.account_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
-        <i64>::sse_encode(self.shop_id, serializer);
-        <String>::sse_encode(self.shop_name, serializer);
         <String>::sse_encode(self.remark, serializer);
-        <Vec<i64>>::sse_encode(self.tag_ids, serializer);
     }
 }
 
@@ -15623,10 +15415,7 @@ impl SseEncode for crate::api::TemplateSaveInput {
         <i64>::sse_encode(self.category_id, serializer);
         <i64>::sse_encode(self.account_id, serializer);
         <i64>::sse_encode(self.target_account_id, serializer);
-        <i64>::sse_encode(self.shop_id, serializer);
-        <String>::sse_encode(self.shop_name, serializer);
         <String>::sse_encode(self.remark, serializer);
-        <Vec<i64>>::sse_encode(self.tag_ids, serializer);
     }
 }
 
@@ -15791,13 +15580,6 @@ impl SseEncode for crate::api::XxjzSheetUndoDto {
         <i64>::sse_encode(self.deleted_photos, serializer);
         <i64>::sse_encode(self.leftover_photo_files, serializer);
         <String>::sse_encode(self.photo_error, serializer);
-    }
-}
-
-impl SseEncode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 

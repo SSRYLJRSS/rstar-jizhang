@@ -1417,6 +1417,16 @@ fn store_once_with_options(
     if crate::recovery_gate::is_active() {
         return Err(StorageError::Invalid("恢复进行中，请稍后".into()).into());
     }
+    // pending 迁移/未确认旧版本库：拒绝自动记账且不收敛/不写入。
+    let version = rstar_storage::peek_version(db_path)?;
+    if (1..=11).contains(&version)
+        || rstar_storage::backup::migration_sidecar_path(db_path).exists()
+    {
+        return Err(StorageError::Invalid(
+            "MIGRATION_ERR:pending: 数据库待确认迁移，自动记账已暂停".into(),
+        )
+        .into());
+    }
     // 先收敛可能中断的普通恢复，避免在缺主文件时把它当空库。
     rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
@@ -2225,6 +2235,14 @@ pub fn confirm_draft(
     // 恢复临界区内不开库/不收敛（换库 window 里的短连接会写丢或破坏回滚链）。
     if crate::recovery_gate::is_active() {
         return Err(StorageError::Invalid("恢复进行中，请稍后".into()));
+    }
+    let version = rstar_storage::peek_version(db_path)?;
+    if (1..=11).contains(&version)
+        || rstar_storage::backup::migration_sidecar_path(db_path).exists()
+    {
+        return Err(StorageError::Invalid(
+            "MIGRATION_ERR:pending: 数据库待确认迁移，自动记账已暂停".into(),
+        ));
     }
     rstar_storage::backup::recover_pending_db_swap(db_path)?;
     let conn = rstar_storage::open(db_path)?;
@@ -3526,6 +3544,14 @@ mod tests {
         assert!(matches!(mapped, MappedDraft::SkipTransfer));
     }
 
+    fn open_test(path: &std::path::Path) -> Connection {
+        if path.exists() {
+            rstar_storage::open(path).unwrap()
+        } else {
+            rstar_storage::open_new(path).unwrap()
+        }
+    }
+
     fn temp_db(tag: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!(
             "rstar_bridge_auto_{}_{}.db",
@@ -3533,7 +3559,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_file(&p);
-        let conn = rstar_storage::open(&p).unwrap();
+        let conn = open_test(&p);
         rstar_storage::seed::seed_default_data(&conn).unwrap();
         // WP-23a：单测默认开启自动记账（生产默认关闭，需用户在设置页打开）
         let cfg = rstar_storage::repo::ConfigRepo::new(&conn);
@@ -3606,7 +3632,7 @@ mod tests {
         .unwrap();
         // RP-21：同一完整事件（同包/同时间/同金额/同备注）无论隔多久都只入一笔
         assert!(matches!(r, StoreResult::Duplicate));
-        let a = rstar_storage::repo::AccountRepo::new(&rstar_storage::open(&db).unwrap())
+        let a = rstar_storage::repo::AccountRepo::new(&open_test(&db))
             .get(seed::DEFAULT_ACCOUNT_ID)
             .unwrap();
         assert_eq!(a.balance_cents, -2345);
@@ -3875,7 +3901,7 @@ mod tests {
         .unwrap() else {
             panic!("草稿模式应返回 Drafted");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         conn.execute_batch(
             "CREATE TRIGGER fail_balance BEFORE UPDATE OF balance_cents ON accounts
              BEGIN SELECT RAISE(ABORT, 'boom'); END;",
@@ -3884,7 +3910,7 @@ mod tests {
         drop(conn);
         let r = confirm_draft(&db, draft_id, 0, 2345, 0, 0, 0, "", now + 1_000, Lang::Zh);
         assert!(r.is_err(), "余额失败应返回错误");
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         assert_eq!(auto_rows(&db), 0, "不得留下半成品明细");
         assert_eq!(list_drafts(&conn).unwrap().len(), 1, "草稿应保留可重试");
         let _ = std::fs::remove_file(&db);
@@ -3950,7 +3976,7 @@ mod tests {
 
     /// 库里自动记账明细条数（直接数 DB，验证「没写库」）。
     fn auto_rows(db: &std::path::Path) -> i64 {
-        let conn = rstar_storage::open(db).unwrap();
+        let conn = open_test(db);
         DetailRepo::new(&conn)
             .count_by_source_range(
                 seed::DEFAULT_BOOK_ID,
@@ -4023,7 +4049,7 @@ mod tests {
     fn gating_off_writes_nothing() {
         let db = temp_db("gate_off");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             rstar_storage::repo::ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_ENABLED, "0")
                 .unwrap();
@@ -4050,7 +4076,7 @@ mod tests {
     fn gating_disabled_app_writes_nothing() {
         let db = temp_db("gate_app");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             rstar_storage::repo::ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_DISABLED_APPS, "wechat")
                 .unwrap();
@@ -4092,7 +4118,7 @@ mod tests {
     fn notify_off_yields_empty_notice() {
         let db = temp_db("gate_notify");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             rstar_storage::repo::ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_NOTIFY, "0")
                 .unwrap();
@@ -4126,7 +4152,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_file(&p);
-        let conn = rstar_storage::open(&p).unwrap();
+        let conn = open_test(&p);
         rstar_storage::seed::seed_default_data(&conn).unwrap();
         rstar_storage::repo::ConfigRepo::new(&conn)
             .set(CONFIG_AUTO_ENABLED, "1")
@@ -4160,7 +4186,7 @@ mod tests {
     fn order_key_is_reused_for_row_dedupe() {
         let db = temp_db_draft("order_key");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_MODE, "save")
                 .unwrap();
@@ -4184,7 +4210,7 @@ mod tests {
         let StoreResult::Stored { detail_id, .. } = r else {
             panic!("首次应入库");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let key: Option<String> = conn
             .query_row(
                 "SELECT import_row_key FROM details WHERE id = ?1",
@@ -4235,7 +4261,7 @@ mod tests {
         let StoreResult::Drafted { draft_id } = r else {
             panic!("草稿模式应返回 Drafted");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         assert_eq!(
             draft_row_key(&conn, draft_id).unwrap().as_deref(),
             Some("wechat:4200009999999999")
@@ -4245,7 +4271,7 @@ mod tests {
         let StoreResult::Stored { detail_id, .. } = r else {
             panic!("确认后应入库");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let key: Option<String> = conn
             .query_row(
                 "SELECT import_row_key FROM details WHERE id = ?1",
@@ -4288,7 +4314,7 @@ mod tests {
     fn same_amount_within_minute_gets_review_hint() {
         let db = temp_db_draft("same_amount_hint");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_MODE, "save")
                 .unwrap();
@@ -4326,7 +4352,7 @@ mod tests {
         let StoreResult::Stored { detail_id, .. } = r else {
             panic!("第二笔应入库");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let remark: Option<String> = conn
             .query_row(
                 "SELECT remark FROM details WHERE id = ?1",
@@ -4373,7 +4399,7 @@ mod tests {
             Lang::Zh,
         )
         .unwrap();
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let drafts = list_drafts(&conn).unwrap();
         let hint = strings(Lang::Zh).auto_remark_same_amount;
         let newest = drafts.first().unwrap();
@@ -4402,7 +4428,7 @@ mod tests {
         };
         // 尚未入库
         assert_eq!(auto_rows(&db), 0);
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let drafts = list_drafts(&conn).unwrap();
         assert_eq!(drafts.len(), 1);
         assert_eq!(drafts[0].pkg, "com.tencent.mm");
@@ -4444,7 +4470,7 @@ mod tests {
         };
         assert!(detail_id > 0);
         assert!(notice.contains("26.00"), "{notice}");
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         assert!(list_drafts(&conn).unwrap().is_empty(), "确认后草稿应删除");
         let rows = DetailRepo::new(&conn)
             .list_by_source(seed::DEFAULT_BOOK_ID, i64::from(source::AUTO), 10)
@@ -4475,7 +4501,7 @@ mod tests {
         let StoreResult::Drafted { draft_id } = r else {
             panic!("应返回草稿");
         };
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         delete_draft(&conn, draft_id).unwrap();
         assert!(list_drafts(&conn).unwrap().is_empty());
         drop(conn);
@@ -5134,7 +5160,7 @@ mod tests {
         .unwrap();
         assert!(matches!(r1, StoreResult::Drafted { .. }));
         assert!(matches!(r2, StoreResult::CrossChannelDuplicate));
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         assert_eq!(list_drafts(&conn).unwrap().len(), 1);
         let _ = std::fs::remove_file(&db);
     }
@@ -5144,7 +5170,7 @@ mod tests {
     fn disabled_does_not_write_channel_marker() {
         let db = temp_db("xchan_disabled");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn)
                 .set(CONFIG_AUTO_ENABLED, "0")
                 .unwrap();
@@ -5279,7 +5305,7 @@ mod tests {
             draft.amount
         );
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn)
                 .set(&key, &format!("{t}:notify"))
                 .unwrap();
@@ -5686,7 +5712,7 @@ mod tests {
         const RP_DETAIL: &str = "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI";
         let db = temp_db("rp_e2e_draft");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn).set(CONFIG_AUTO_MODE, "").unwrap();
         }
         let cases: [(&[&str], i32, &str, &str); 2] = [
@@ -5759,7 +5785,7 @@ mod tests {
             .unwrap();
             assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
         }
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let drafts = list_drafts(&conn).unwrap();
         assert_eq!(drafts.len(), 2);
         for (_, kind, category, account) in cases.iter() {
@@ -5851,7 +5877,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let list = DetailRepo::new(&conn)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
@@ -5871,7 +5897,7 @@ mod tests {
     fn red_packet_both_directions_follow_draft_mode() {
         let db = temp_db("rp_draft_mode");
         {
-            let conn = rstar_storage::open(&db).unwrap();
+            let conn = open_test(&db);
             ConfigRepo::new(&conn).set(CONFIG_AUTO_MODE, "").unwrap();
         }
         let now = 1_760_000_000_000;
@@ -5909,7 +5935,7 @@ mod tests {
         .unwrap();
         assert!(matches!(r, StoreResult::Drafted { .. }), "{r:?}");
 
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let drafts = list_drafts(&conn).unwrap();
         assert_eq!(drafts.len(), 2, "收/发红包都应进草稿箱");
         assert!(drafts.iter().any(|d| d.kind == 1 && d.amount_cents == 1));
@@ -5974,7 +6000,7 @@ mod tests {
                 assert!(matches!(r, StoreResult::Duplicate), "{r:?}");
             }
         }
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let drafts = list_drafts(&conn).unwrap();
         assert_eq!(drafts.len(), 1, "同一笔红包只应有一条草稿");
         assert_eq!(drafts[0].category_name, "红包");
@@ -6012,7 +6038,7 @@ mod tests {
             store(now + 6 * 60_000),
             StoreResult::Stored { .. }
         ));
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let list = DetailRepo::new(&conn)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
@@ -6048,7 +6074,7 @@ mod tests {
             assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
         }
         let hint = strings(Lang::Zh).auto_remark_same_amount;
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let list = DetailRepo::new(&conn)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();
@@ -6091,7 +6117,7 @@ mod tests {
             assert!(matches!(r, StoreResult::Stored { .. }), "{r:?}");
         }
         let hint = strings(Lang::Zh).auto_remark_same_amount;
-        let conn = rstar_storage::open(&db).unwrap();
+        let conn = open_test(&db);
         let list = DetailRepo::new(&conn)
             .list_by_range(seed::DEFAULT_BOOK_ID, 0, i64::MAX)
             .unwrap();

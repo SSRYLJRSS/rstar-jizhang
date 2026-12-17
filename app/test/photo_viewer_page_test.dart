@@ -2,8 +2,6 @@
 
 import 'dart:io';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -44,11 +42,6 @@ DetailDto _detail({
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List.fromList(const <int>[]),
-  memberIds: Int64List.fromList(const <int>[]),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   comboGroupId: comboGroupId,
@@ -66,6 +59,9 @@ DetailDto _detail({
   linkId: 0,
   checked: false,
   imgJson: imgJson,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 DetailDto _withPaths(List<String> paths, {int id = 7}) =>

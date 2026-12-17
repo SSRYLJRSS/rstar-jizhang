@@ -13,8 +13,6 @@
 //
 // 页面数据访问通过 CreateDataSource 注入合成数据，不触碰真实账单与 Rust。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -41,6 +39,7 @@ const AppInfo _appInfo = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 const List<BookDto> _books = <BookDto>[
@@ -81,8 +80,22 @@ const List<CurrencyDto> _currencies = <CurrencyDto>[
 ];
 
 const List<MemberDto> _members = <MemberDto>[
-  MemberDto(id: 1, bookId: 1, name: '自己', isDefault: true, avatarPath: ''),
-  MemberDto(id: 2, bookId: 1, name: '家人', isDefault: false, avatarPath: ''),
+  MemberDto(
+    id: 1,
+    bookId: 1,
+    name: '自己',
+    isDefault: true,
+    avatarPath: '',
+    deleted: false,
+  ),
+  MemberDto(
+    id: 2,
+    bookId: 1,
+    name: '家人',
+    isDefault: false,
+    avatarPath: '',
+    deleted: false,
+  ),
 ];
 
 const List<AccountDto> _accounts = <AccountDto>[
@@ -196,11 +209,6 @@ DetailDto _editDetail({
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List.fromList(const <int>[]),
-  memberIds: Int64List.fromList(const <int>[1, 2]),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: preferentialCents,
   refundCents: refundCents,
   feeCents: feeCents,
@@ -221,6 +229,9 @@ DetailDto _editDetail({
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 /// 合成模板：支出 9 元 / 早餐 / 现金，带备注。
@@ -238,10 +249,7 @@ TemplateDto _template({int amountCents = 900}) => TemplateDto(
   categoryId: 100,
   accountId: 1,
   targetAccountId: 0,
-  shopId: 0,
-  shopName: '',
   remark: '模板备注',
-  tagIds: Int64List.fromList(const <int>[]),
 );
 
 // ---------------------------------------------------------------------------
@@ -965,7 +973,7 @@ void main() {
     final input = source.lastSave;
     expect(input, isNotNull);
     expect(input!.editId, 5);
-    expect(input.memberShares, isNull);
+    expect(input.counterpartyMemberId, 0);
   });
 
   testWidgets('编辑旧分摊支出改金额：不再做分摊合计校验，且不写 memberShares', (
@@ -987,7 +995,7 @@ void main() {
     expect(input, isNotNull);
     expect(input!.editId, 5);
     expect(input.amountCents, 1000);
-    expect(input.memberShares, isNull, reason: 'ADR-0081 后支出不再写成员分摊');
+    expect(input.counterpartyMemberId, 0);
   });
 
   testWidgets('新建支出/收入停用成员/标签/商家入口：不写分摊与隐藏字段', (WidgetTester tester) async {
@@ -1009,9 +1017,7 @@ void main() {
       await _tapVisible(tester, find.text('确认'));
       final input = source.lastSave;
       expect(input, isNotNull, reason: kindLabel);
-      expect(input!.memberShares, isNull, reason: kindLabel);
-      expect(input.tagIds, isNull, reason: kindLabel);
-      expect(input.shopId, isNull, reason: kindLabel);
+      expect(input!.counterpartyMemberId, 0, reason: kindLabel);
     }
   });
 
@@ -1230,7 +1236,7 @@ void main() {
     expect(input, isNotNull);
     expect(input!.preferentialCents, 100);
     expect(input.feeCents, 50);
-    expect(input.memberShares, isNull, reason: '支出新建不再默认写成员分摊');
+    expect(input.counterpartyMemberId, 0);
   });
 
   testWidgets('缺分类账本显示「创建分类」可达入口', (tester) async {

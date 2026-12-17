@@ -22,10 +22,6 @@ DetailDto _detail({
   String categoryName = '',
   int accountId = 0,
   String accountName = '',
-  int shopId = 0,
-  String shopName = '',
-  List<int> tagIds = const <int>[],
-  List<int> memberIds = const <int>[],
   bool includeInBudget = true,
 }) {
   return DetailDto(
@@ -49,11 +45,6 @@ DetailDto _detail({
     currencyNote: '',
     fromSrc: 0,
     bxState: 0,
-    tagIds: Int64List.fromList(tagIds),
-    memberIds: Int64List.fromList(memberIds),
-    hasMemberSplit: false,
-    shopId: shopId,
-    shopName: shopName,
     preferentialCents: 0,
     refundCents: 0,
     feeCents: 0,
@@ -74,6 +65,9 @@ DetailDto _detail({
     mergedIntoId: 0,
 
     importBatchId: 0,
+    counterpartyMemberId: 0,
+    counterpartyMemberName: '',
+    counterpartyMemberDeleted: false,
   );
 }
 
@@ -100,6 +94,7 @@ class _FakeLoader implements ReportDataLoader {
     displayCurrencyDecimals: 2,
     currencyAudit: 0,
     legacyAuditReadOnly: false,
+    pendingMigration: false,
   );
 
   @override
@@ -342,10 +337,6 @@ void main() {
           categoryName: '早餐',
           accountId: 1,
           accountName: '现金',
-          shopId: 1,
-          shopName: '小店',
-          tagIds: <int>[1, 2],
-          memberIds: <int>[1],
         ),
         _detail(id: 2, amountCents: 50, groupId: 8, categoryId: 81),
       ],

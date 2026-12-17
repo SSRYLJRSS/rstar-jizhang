@@ -6,8 +6,6 @@
 // - 无结果提供「清除筛选」；
 // - 筛选页最低金额高于最高金额时行内报错并禁用应用，主按钮显示真实「查看 N 笔」。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
@@ -35,6 +33,7 @@ const AppInfo _info = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 DetailDto _detail(
@@ -64,11 +63,6 @@ DetailDto _detail(
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -89,6 +83,9 @@ DetailDto _detail(
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 SearchFilterDto _emptyFilter({int minCents = 0, int maxCents = 0}) =>
@@ -100,9 +97,6 @@ SearchFilterDto _emptyFilter({int minCents = 0, int maxCents = 0}) =>
       groupId: 0,
       categoryId: 0,
       accountId: 0,
-      tagIds: Int64List(0),
-      memberIds: Int64List(0),
-      shopId: 0,
       currencyId: -1,
       bxState: -1,
       hasPhoto: false,

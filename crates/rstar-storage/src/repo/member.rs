@@ -1,4 +1,4 @@
-//! 成员仓储（原 MemberEntity）+ 明细成员分摊关系表。
+//! 成员仓储（原 MemberEntity）+ 借贷对方引用表（`detail_members` 单行）。
 
 use rusqlite::Connection;
 
@@ -22,17 +22,15 @@ pub struct Member {
     pub deleted: bool,
 }
 
-/// 明细上的成员分摊行。
+/// 明细的借贷对方引用（旧已软删成员仍可显示）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DetailMemberShare {
-    /// 明细 id
-    pub detail_id: i64,
+pub struct DetailCounterparty {
     /// 成员 id
     pub member_id: i64,
-    /// 分摊金额（分）
-    pub amount_cents: i64,
-    /// 是否自定义分摊额
-    pub is_custom: bool,
+    /// 成员名
+    pub member_name: String,
+    /// 成员是否已软删
+    pub deleted: bool,
 }
 
 /// 成员仓储。
@@ -54,15 +52,6 @@ impl<'a> MemberRepo<'a> {
             is_default: row.get("is_default")?,
             avatar_path: row.get("avatar_path")?,
             deleted: row.get("deleted")?,
-        })
-    }
-
-    fn map_share(row: &rusqlite::Row) -> rusqlite::Result<DetailMemberShare> {
-        Ok(DetailMemberShare {
-            detail_id: row.get("detail_id")?,
-            member_id: row.get("member_id")?,
-            amount_cents: row.get("amount_cents")?,
-            is_custom: row.get("is_custom")?,
         })
     }
 
@@ -146,79 +135,80 @@ impl<'a> MemberRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 记录明细的成员分摊（覆盖式：先清后插）。
-    ///
-    /// 不变量：非空分摊的合计必须等于明细金额（分）——编辑页只提交比例或金额，
-    /// 由本方法落库前校验，避免分摊合计与账单金额脱钩。
-    pub fn set_detail_shares(
+    /// 取成员（不存在返回 `None`）。
+    pub fn find(&self, id: i64) -> Result<Option<Member>, StorageError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row("SELECT * FROM members WHERE id = ?1", [id], Self::map)
+            .optional()?)
+    }
+
+    /// 账本内是否存在 live（`deleted=0`）成员。
+    pub fn live_members_exist(&self, book_id: i64) -> Result<bool, StorageError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM members WHERE book_id = ?1 AND deleted = 0",
+            [book_id],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 取明细的借贷对方引用（无引用返回 `None`）。
+    pub fn get_detail_counterparty(
         &self,
         detail_id: i64,
-        shares: &[DetailMemberShare],
+    ) -> Result<Option<DetailCounterparty>, StorageError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT m.id, m.name, m.deleted FROM detail_members dm
+                 JOIN members m ON m.id = dm.member_id
+                 WHERE dm.detail_id = ?1",
+                [detail_id],
+                |r| {
+                    Ok(DetailCounterparty {
+                        member_id: r.get(0)?,
+                        member_name: r.get(1)?,
+                        deleted: r.get::<_, i64>(2)? != 0,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// 取明细的借贷对方成员 id（无引用返回 `None`）。
+    pub fn detail_counterparty_id(&self, detail_id: i64) -> Result<Option<i64>, StorageError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT member_id FROM detail_members WHERE detail_id = ?1",
+                [detail_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// 覆盖写入明细的借贷对方引用（`None` = 清除）。
+    ///
+    /// 不自行开事务；调用方负责原子性与校验。
+    pub fn set_detail_counterparty(
+        &self,
+        detail_id: i64,
+        member_id: Option<i64>,
     ) -> Result<(), StorageError> {
-        if !shares.is_empty() {
-            let amount: i64 = self
-                .conn
-                .query_row(
-                    "SELECT amount_cents FROM details WHERE id = ?1 AND deleted = 0",
-                    [detail_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| map_no_row(e, detail_id, "details"))?;
-            let mut sum: i64 = 0;
-            for s in shares {
-                if s.amount_cents < 0 {
-                    return Err(StorageError::Invalid(format!(
-                        "分摊金额为负: {}",
-                        s.amount_cents
-                    )));
-                }
-                sum = sum
-                    .checked_add(s.amount_cents)
-                    .ok_or_else(|| StorageError::Invalid("分摊金额合计溢出".into()))?;
-            }
-            if sum != amount {
-                return Err(StorageError::Invalid(format!(
-                    "成员分摊合计 {sum} 与明细金额 {amount} 不一致"
-                )));
-            }
-        }
-        // 已在外层事务里调用时不能再次 BEGIN（save_detail_full 的统一事务），
-        // 由外层事务负责原子性；独立调用时才自己开事务。
-        let tx = if self.conn.is_autocommit() {
-            Some(self.conn.unchecked_transaction()?)
-        } else {
-            None
-        };
-        let conn: &Connection = match &tx {
-            Some(t) => t,
-            None => self.conn,
-        };
-        conn.execute(
+        self.conn.execute(
             "DELETE FROM detail_members WHERE detail_id = ?1",
             [detail_id],
         )?;
-        for s in shares {
-            conn.execute(
-                "INSERT INTO detail_members(detail_id, member_id, amount_cents, is_custom)
-                 VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![detail_id, s.member_id, s.amount_cents, s.is_custom],
+        if let Some(member_id) = member_id {
+            self.conn.execute(
+                "INSERT INTO detail_members(detail_id, member_id) VALUES (?1, ?2)",
+                rusqlite::params![detail_id, member_id],
             )?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
         Ok(())
-    }
-
-    /// 取明细的成员分摊行。
-    pub fn list_detail_shares(
-        &self,
-        detail_id: i64,
-    ) -> Result<Vec<DetailMemberShare>, StorageError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT * FROM detail_members WHERE detail_id = ?1 ORDER BY member_id")?;
-        let rows = stmt.query_map([detail_id], Self::map_share)?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }

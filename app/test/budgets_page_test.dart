@@ -356,6 +356,7 @@ void main() {
                 displayCurrencyDecimals: 2,
                 currencyAudit: 0,
                 legacyAuditReadOnly: false,
+                pendingMigration: false,
               ),
               monthStartMs: marchStartMs,
               monthEndMs: aprilStartMs,

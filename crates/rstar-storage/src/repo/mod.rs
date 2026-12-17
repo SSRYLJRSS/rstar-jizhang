@@ -17,8 +17,6 @@ pub mod exchange_rate;
 pub mod link;
 pub mod member;
 pub mod search;
-pub mod shop;
-pub mod tag;
 pub mod template;
 
 pub use account::{Account, AccountRepo};
@@ -33,10 +31,8 @@ pub use cycle::{Cycle, CycleRepo};
 pub use detail::{Detail, DetailRepo, MonthSummary};
 pub use exchange_rate::{ExchangeRate, ExchangeRateRepo, ResolvedRate};
 pub use link::{DetailLink, DetailLinkRepo};
-pub use member::{DetailMemberShare, Member, MemberRepo};
+pub use member::{DetailCounterparty, Member, MemberRepo};
 pub use search::{AmountOp, SearchFilter, SearchRepo, SearchSort};
-pub use shop::{Shop, ShopGroup, ShopRepo};
-pub use tag::{Tag, TagGroup, TagRepo};
 pub use template::{
     fields_from_detail, fields_from_json, fields_to_json, Template, TemplateFields, TemplateRepo,
 };

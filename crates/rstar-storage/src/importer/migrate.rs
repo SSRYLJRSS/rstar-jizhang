@@ -78,8 +78,6 @@ pub(crate) mod ent {
 mod rel {
     /// DetailEntity.members
     pub const DETAIL_MEMBERS: u16 = 1;
-    /// ItemTypeMemberMapEntity.members
-    pub const ITEM_TYPE_MEMBER_MAP: u16 = 4;
     /// DetailEntity.tags
     pub const DETAIL_TAGS: u16 = 5;
 }
@@ -124,12 +122,19 @@ pub struct DetailSkipAudit {
     pub bad_type: usize,
     /// 金额缺失或掩码无有效候选
     pub no_amount: usize,
+    /// 旧成员分摊记录（非单默认全额）跳过
+    pub legacy_member_split: usize,
 }
 
 impl DetailSkipAudit {
     /// 合计。
     pub fn total(&self) -> usize {
-        self.decode + self.no_book + self.no_time + self.bad_type + self.no_amount
+        self.decode
+            + self.no_book
+            + self.no_time
+            + self.bad_type
+            + self.no_amount
+            + self.legacy_member_split
     }
 }
 
@@ -138,9 +143,9 @@ impl DetailSkipAudit {
 pub struct ImportReport {
     /// 按实体统计（按 entity_id 升序）
     pub entities: Vec<EntityStat>,
-    /// 明细↔标签关系重建条数
+    /// 明细↔标签关系重建条数（v12 起恒为 0）
     pub detail_tag_links: usize,
-    /// 明细↔成员关系重建条数
+    /// 明细↔成员借贷对方关系写入条数
     pub detail_member_links: usize,
     /// 因端点缺失被丢弃的关系条数
     pub dropped_links: usize,
@@ -158,6 +163,10 @@ pub struct ImportReport {
     pub balances_recalculated: usize,
     /// 明细未导入分因计数
     pub detail_skips: DetailSkipAudit,
+    /// 丢弃的标签/标签分组计数
+    pub dropped_tags_count: usize,
+    /// 丢弃的商家/商家分组计数
+    pub dropped_shops_count: usize,
     /// 说明性备注（脱敏）
     pub notes: Vec<String>,
 }
@@ -181,10 +190,10 @@ struct IDetail {
     target_amount_cents: Option<i64>,
     /// 借贷角色（ADR-0039 D1；仅 type=3 且分类名可识别时回填）
     loan_role: Option<String>,
-    shop_id: Option<i64>,
     remark: Option<String>,
     img_json: Option<String>,
-    member_amount_json: Option<String>,
+    /// BORROW 唯一同账本对方成员 id（写入 detail_members）
+    counterparty: Option<i64>,
     refund_account_id: Option<i64>,
     refund_amount_cents: Option<i64>,
     bx_state: i32,
@@ -273,20 +282,90 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
     let accounts = import_accounts(&tx, remove(&mut by_entity, ent::ACCOUNT), &fk)?;
     stat(&mut stats, ent::ACCOUNT, "AccountEntity", accounts);
 
-    // 5) 成员/标签/商家
+    // 5) 成员（标签/商家退场：不导入，按丢弃计数）
     let members = import_members(&tx, remove(&mut by_entity, ent::MEMBER), &fk)?;
     stat(&mut stats, ent::MEMBER, "MemberEntity", members);
-    let tag_groups = import_tag_groups(&tx, remove(&mut by_entity, ent::TAG_GROUP), &fk)?;
-    stat(&mut stats, ent::TAG_GROUP, "TagGroupEntity", tag_groups);
-    let tags = import_tags(&tx, remove(&mut by_entity, ent::TAG), &fk)?;
-    stat(&mut stats, ent::TAG, "TagEntity", tags);
-    let shop_groups = import_shop_groups(&tx, remove(&mut by_entity, ent::SHOP_GROUP), &fk)?;
-    stat(&mut stats, ent::SHOP_GROUP, "ShopGroupEntity", shop_groups);
-    let shops = import_shops(&tx, remove(&mut by_entity, ent::SHOP), &fk)?;
-    stat(&mut stats, ent::SHOP, "ShopEntity", shops);
+    let tag_group_recs = remove(&mut by_entity, ent::TAG_GROUP);
+    let tag_recs = remove(&mut by_entity, ent::TAG);
+    let shop_group_recs = remove(&mut by_entity, ent::SHOP_GROUP);
+    let shop_recs = remove(&mut by_entity, ent::SHOP);
+    let mut dropped_tags_count = tag_group_recs.len() + tag_recs.len();
+    let dropped_shops_count = shop_group_recs.len() + shop_recs.len();
+    stat(
+        &mut stats,
+        ent::TAG_GROUP,
+        "TagGroupEntity",
+        EntityStat {
+            entity_id: ent::TAG_GROUP,
+            name: "TagGroupEntity",
+            total: tag_group_recs.len(),
+            imported: 0,
+            skipped: tag_group_recs.len(),
+            repaired: 0,
+        },
+    );
+    stat(
+        &mut stats,
+        ent::TAG,
+        "TagEntity",
+        EntityStat {
+            entity_id: ent::TAG,
+            name: "TagEntity",
+            total: tag_recs.len(),
+            imported: 0,
+            skipped: tag_recs.len(),
+            repaired: 0,
+        },
+    );
+    stat(
+        &mut stats,
+        ent::SHOP_GROUP,
+        "ShopGroupEntity",
+        EntityStat {
+            entity_id: ent::SHOP_GROUP,
+            name: "ShopGroupEntity",
+            total: shop_group_recs.len(),
+            imported: 0,
+            skipped: shop_group_recs.len(),
+            repaired: 0,
+        },
+    );
+    stat(
+        &mut stats,
+        ent::SHOP,
+        "ShopEntity",
+        EntityStat {
+            entity_id: ent::SHOP,
+            name: "ShopEntity",
+            total: shop_recs.len(),
+            imported: 0,
+            skipped: shop_recs.len(),
+            repaired: 0,
+        },
+    );
 
-    // 6) 明细（核心）
-    let details = import_details(&tx, remove(&mut by_entity, ent::DETAIL), &fk)?;
+    // 6) 明细（核心）：预扫描成员关系 + legacy JSON，先分类再写入
+    let mut member_rels: HashMap<i64, Vec<i64>> = HashMap::new();
+    for rel in &dump.relations {
+        if rel.relation_id == rel::DETAIL_MEMBERS {
+            member_rels
+                .entry(rel.source_id as i64)
+                .or_default()
+                .push(rel.target_id as i64);
+        }
+    }
+    for rels in member_rels.values_mut() {
+        rels.sort_unstable();
+        rels.dedup();
+    }
+    let detail_tag_rel_count = dump
+        .relations
+        .iter()
+        .filter(|r| r.relation_id == rel::DETAIL_TAGS)
+        .count();
+    dropped_tags_count += detail_tag_rel_count;
+    let (details, detail_member_links) =
+        import_details(&tx, remove(&mut by_entity, ent::DETAIL), &fk, &member_rels)?;
     stat(&mut stats, ent::DETAIL, "DetailEntity", details.0);
     let repaired_mask = details.1.iter().map(|d| d.repaired).sum::<usize>();
     if repaired_mask > 0 {
@@ -321,17 +400,15 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
     if skipped_detail_rows > 0 {
         notes.push(format!(
             "DetailEntity 有 {skipped_detail_rows} 行未导入（解码 {} / 账本 {} / 时间 {} / \
-             类型 {} / 金额 {}），I2 硬对账将拒绝提交",
+             类型 {} / 金额 {} / 旧分摊 {}），I2 硬对账将拒绝提交",
             details.3.decode,
             details.3.no_book,
             details.3.no_time,
             details.3.bad_type,
-            details.3.no_amount
+            details.3.no_amount,
+            details.3.legacy_member_split
         ));
     }
-
-    // 7) ToMany 关系重建（条数进报告专用字段，不并入实体计数）
-    let links = import_relations(&tx, dump, &details.1)?;
 
     // 8) 周期/模板/预算
     let cycles = import_cycles(&tx, remove(&mut by_entity, ent::CYCLE), &fk)?;
@@ -360,7 +437,6 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
     for (id, kind) in [
         (ent::AUTO_ACCOUNT_MAP, crate::repo::automap::kind::ACCOUNT),
         (ent::AUTO_TYPE_MAP, crate::repo::automap::kind::CATEGORY),
-        (ent::AUTO_SHOP_MAP, crate::repo::automap::kind::SHOP),
         (ent::AUTO_BOOK_MAP, crate::repo::automap::kind::BOOK),
     ] {
         let s = import_auto_maps(&tx, remove(&mut by_entity, id), kind)?;
@@ -368,7 +444,34 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
         auto_maps.imported += s.imported;
         auto_maps.skipped += s.skipped;
     }
-    stat(&mut stats, 0, "Auto*MapEntity(4)", auto_maps);
+    stat(&mut stats, 0, "Auto*MapEntity(3)", auto_maps);
+    // 退场的 shop/tag/member 自动映射：不导入并计入跳过统计
+    for (id, name) in [
+        (ent::AUTO_SHOP_MAP, "AutoShopMapEntity"),
+        (ent::AUTO_TAG_MAP, "AutoTagMapEntity"),
+        (ent::AUTO_MEMBER_MAP, "AutoMemberMapEntity"),
+    ] {
+        let recs = remove(&mut by_entity, id);
+        if !recs.is_empty() {
+            stat(
+                &mut stats,
+                id,
+                name,
+                EntityStat {
+                    entity_id: id,
+                    name,
+                    total: recs.len(),
+                    imported: 0,
+                    skipped: recs.len(),
+                    repaired: 0,
+                },
+            );
+            notes.push(format!(
+                "{name} {} 条未导入（商家/标签/成员自动映射已退场）",
+                recs.len()
+            ));
+        }
+    }
 
     // 10) 配置
     let app_cfg = import_app_config(&tx, remove(&mut by_entity, ent::APP_CONFIG))?;
@@ -431,11 +534,12 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
     let mut entities: Vec<EntityStat> = stats.into_values().collect();
     entities.sort_by_key(|s| s.entity_id);
 
+    let dropped_links = dump.relations.len().saturating_sub(detail_member_links);
     Ok(ImportReport {
         entities,
-        detail_tag_links: links.tags,
-        detail_member_links: links.members,
-        dropped_links: links.dropped,
+        detail_tag_links: 0,
+        detail_member_links,
+        dropped_links,
         aux_index_keys: dump.aux_index_keys,
         other_keys: dump.other_keys,
         source_amount_sum_cents,
@@ -443,6 +547,8 @@ pub fn run(conn: &Connection, dump: &RawDump) -> Result<ImportReport, StorageErr
         db_detail_count,
         balances_recalculated,
         detail_skips: details.3,
+        dropped_tags_count,
+        dropped_shops_count,
         notes,
     })
 }
@@ -912,175 +1018,6 @@ fn import_members(
     Ok(s)
 }
 
-fn import_tag_groups(
-    tx: &Connection,
-    recs: Vec<&RawRecord>,
-    fk: &FkCtx,
-) -> Result<EntityStat, StorageError> {
-    let mut s = EntityStat {
-        entity_id: ent::TAG_GROUP,
-        name: "TagGroupEntity",
-        total: recs.len(),
-        ..Default::default()
-    };
-    let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO tag_groups(id, book_id, name, deleted) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for r in recs {
-        let t = match decode_fb(r) {
-            Ok(t) => t,
-            Err(_) => {
-                s.skipped += 1;
-                continue;
-            }
-        };
-        // pids: 1 id, 2 name, 3 isDelete, 4 bookId, 5 order
-        let Some((book_id, fixed)) = t.get_i64(3)?.and_then(|v| fix_book(v, fk)) else {
-            s.skipped += 1;
-            continue;
-        };
-        s.repaired += usize::from(fixed);
-        stmt.execute(rusqlite::params![
-            r.object_id as i64,
-            book_id,
-            t.get_string(1)?.unwrap_or_default(),
-            t.get_bool(2)?.unwrap_or(false)
-        ])?;
-        s.imported += 1;
-    }
-    Ok(s)
-}
-
-fn import_tags(
-    tx: &Connection,
-    recs: Vec<&RawRecord>,
-    fk: &FkCtx,
-) -> Result<EntityStat, StorageError> {
-    let mut s = EntityStat {
-        entity_id: ent::TAG,
-        name: "TagEntity",
-        total: recs.len(),
-        ..Default::default()
-    };
-    let groups = load_ids(tx, "tag_groups")?;
-    let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO tags(id, book_id, group_id, name, sort, deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    )?;
-    for r in recs {
-        let t = match decode_fb(r) {
-            Ok(t) => t,
-            Err(_) => {
-                s.skipped += 1;
-                continue;
-            }
-        };
-        // pids: 1 id, 2 name, 3 isDelete, 4 bookId, 5 order, 7 groupId
-        //       （6 color、8 isMark、9 markOrder 不导入）
-        let Some((book_id, fixed)) = t.get_i64(3)?.and_then(|v| fix_book(v, fk)) else {
-            s.skipped += 1;
-            continue;
-        };
-        s.repaired += usize::from(fixed);
-        let (group_id, fixed_group) = fix_opt_fk(t.get_i64(6)?, &groups);
-        s.repaired += usize::from(fixed_group);
-        stmt.execute(rusqlite::params![
-            r.object_id as i64,
-            book_id,
-            group_id,
-            t.get_string(1)?.unwrap_or_default(),
-            t.get_i64(4)?.unwrap_or(0),
-            t.get_bool(2)?.unwrap_or(false)
-        ])?;
-        s.imported += 1;
-    }
-    Ok(s)
-}
-
-fn import_shop_groups(
-    tx: &Connection,
-    recs: Vec<&RawRecord>,
-    fk: &FkCtx,
-) -> Result<EntityStat, StorageError> {
-    let mut s = EntityStat {
-        entity_id: ent::SHOP_GROUP,
-        name: "ShopGroupEntity",
-        total: recs.len(),
-        ..Default::default()
-    };
-    let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO shop_groups(id, book_id, name, deleted) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for r in recs {
-        let t = match decode_fb(r) {
-            Ok(t) => t,
-            Err(_) => {
-                s.skipped += 1;
-                continue;
-            }
-        };
-        // pids: 1 id, 2 name, 3 isDelete, 4 bookId, 5 order
-        let Some((book_id, fixed)) = t.get_i64(3)?.and_then(|v| fix_book(v, fk)) else {
-            s.skipped += 1;
-            continue;
-        };
-        s.repaired += usize::from(fixed);
-        stmt.execute(rusqlite::params![
-            r.object_id as i64,
-            book_id,
-            t.get_string(1)?.unwrap_or_default(),
-            t.get_bool(2)?.unwrap_or(false)
-        ])?;
-        s.imported += 1;
-    }
-    Ok(s)
-}
-
-fn import_shops(
-    tx: &Connection,
-    recs: Vec<&RawRecord>,
-    fk: &FkCtx,
-) -> Result<EntityStat, StorageError> {
-    let mut s = EntityStat {
-        entity_id: ent::SHOP,
-        name: "ShopEntity",
-        total: recs.len(),
-        ..Default::default()
-    };
-    let groups = load_ids(tx, "shop_groups")?;
-    let mut stmt = tx.prepare(
-        "INSERT OR REPLACE INTO shops(id, book_id, group_id, name, sort, deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    )?;
-    for r in recs {
-        let t = match decode_fb(r) {
-            Ok(t) => t,
-            Err(_) => {
-                s.skipped += 1;
-                continue;
-            }
-        };
-        // pids: 1 id, 2 name, 3 isDelete, 4 order, 5 bookId, 7 groupId（6 icon 不导入）
-        let Some((book_id, fixed)) = t.get_i64(4)?.and_then(|v| fix_book(v, fk)) else {
-            s.skipped += 1;
-            continue;
-        };
-        s.repaired += usize::from(fixed);
-        let (group_id, fixed_group) = fix_opt_fk(t.get_i64(6)?, &groups);
-        s.repaired += usize::from(fixed_group);
-        stmt.execute(rusqlite::params![
-            r.object_id as i64,
-            book_id,
-            group_id,
-            t.get_string(1)?.unwrap_or_default(),
-            t.get_i64(3)?.unwrap_or(0),
-            t.get_bool(2)?.unwrap_or(false)
-        ])?;
-        s.imported += 1;
-    }
-    Ok(s)
-}
-
 /// 从明细 FlatBuffers 表解码金额（分）。
 ///
 /// 返回 `(金额, 是否走了掩码替代路径)`；金额为 None 表示无法确定
@@ -1121,11 +1058,95 @@ pub fn decode_detail_amount(value: &[u8]) -> Result<Option<i64>, StorageError> {
     Ok(detail_amount_cents(&t)?.0)
 }
 
+fn classify_import_non_borrow(
+    rels: &[i64],
+    legacy_raw: Option<&str>,
+    amount_cents: i64,
+    book_id: i64,
+    members: &HashMap<i64, (i64, bool, bool)>,
+) -> bool {
+    let (legacy_empty, entries, dirty) = crate::legacy_v12::legacy_member_entries(legacy_raw);
+    let is_default_same_book = |mid: i64| {
+        members
+            .get(&mid)
+            .map(|(b, is_default, _deleted)| *b == book_id && *is_default)
+            .unwrap_or(false)
+    };
+    if rels.is_empty() && legacy_empty {
+        return true;
+    }
+    if rels.len() == 1 {
+        if is_default_same_book(rels[0]) {
+            if legacy_empty {
+                return true;
+            }
+            if entries.len() == 1 && !dirty {
+                if let Some((mid, amt)) = entries[0] {
+                    if amt >= 0 && amt == amount_cents && is_default_same_book(mid) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    if rels.is_empty() {
+        if entries.len() == 1 && !dirty {
+            if let Some((mid, amt)) = entries[0] {
+                if amt >= 0 && amt == amount_cents && is_default_same_book(mid) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    false
+}
+
+fn classify_import_borrow(
+    rels: &[i64],
+    legacy_raw: Option<&str>,
+    book_id: i64,
+    members: &HashMap<i64, (i64, bool, bool)>,
+) -> Option<i64> {
+    let same_book = |mid: i64| {
+        members
+            .get(&mid)
+            .map(|(b, _, _)| *b == book_id)
+            .unwrap_or(false)
+    };
+    let r_set: std::collections::BTreeSet<i64> =
+        rels.iter().copied().filter(|m| same_book(*m)).collect();
+    let (_, entries, _dirty) = crate::legacy_v12::legacy_member_entries(legacy_raw);
+    let mut l_set: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    for (mid, amt) in entries.into_iter().flatten() {
+        if amt >= 0 && same_book(mid) {
+            l_set.insert(mid);
+        }
+    }
+    if r_set.len() > 1 {
+        return None;
+    }
+    if r_set.len() == 1 {
+        return r_set.iter().next().copied();
+    }
+    if l_set.len() == 1 {
+        return l_set.iter().next().copied();
+    }
+    None
+}
+
+type ImportDetailsResult = (
+    (EntityStat, Vec<IDetail>, AmountAudit, DetailSkipAudit),
+    usize,
+);
+
 fn import_details(
     tx: &Connection,
     recs: Vec<&RawRecord>,
     fk: &FkCtx,
-) -> Result<(EntityStat, Vec<IDetail>, AmountAudit, DetailSkipAudit), StorageError> {
+    member_rels: &HashMap<i64, Vec<i64>>,
+) -> Result<ImportDetailsResult, StorageError> {
     let mut s = EntityStat {
         entity_id: ent::DETAIL,
         name: "DetailEntity",
@@ -1139,7 +1160,20 @@ fn import_details(
     let type_group_ids = load_ids(tx, "type_groups")?;
     let category_ids = load_ids(tx, "categories")?;
     let account_ids = load_ids(tx, "accounts")?;
-    let shop_ids = load_ids(tx, "shops")?;
+    let members: HashMap<i64, (i64, bool, bool)> = {
+        let mut stmt = tx.prepare("SELECT id, book_id, is_default, deleted FROM members")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                (
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)? != 0,
+                    r.get::<_, i64>(3)? != 0,
+                ),
+            ))
+        })?;
+        rows.collect::<Result<HashMap<_, _>, _>>()?
+    };
     // 旧 type=3 借贷方向只在导入期按分类名回填一次（ADR-0039 D1）；之后余额
     // 只认 loan_role，不再读显示名。
     let category_names: HashMap<i64, String> = {
@@ -1193,23 +1227,42 @@ fn import_details(
             skips.no_amount += 1;
             continue;
         };
+        let legacy_raw = t.get_string(42)?;
+        let empty_rels: Vec<i64> = Vec::new();
+        let rels = member_rels
+            .get(&(r.object_id as i64))
+            .unwrap_or(&empty_rels);
+        let counterparty = if detail_type == rstar_core::detail_type::BORROW {
+            classify_import_borrow(rels, legacy_raw.as_deref(), book_id, &members)
+        } else {
+            if !classify_import_non_borrow(
+                rels,
+                legacy_raw.as_deref(),
+                amount_cents,
+                book_id,
+                &members,
+            ) {
+                s.skipped += 1;
+                skips.legacy_member_split += 1;
+                continue;
+            }
+            None
+        };
         let repaired = usize::from(repaired_mask);
         let currency_amount = t.get_f64_bits(32)?.map(f64::from_bits);
         let refund_amount = t.get_f64_bits(24)?.map(f64::from_bits);
         audit.sum_cents += amount_cents;
         audit.count += 1;
 
-        // 可空外键修复：引用的分类/账户/商家缺失时置 NULL（行不丢）
+        // 可空外键修复：引用的分类/账户缺失时置 NULL（行不丢）
         let (group_id, g_fixed) = fix_opt_fk(t.get_i64(13)?, &type_group_ids);
         let (category_id, c_fixed) = fix_opt_fk(t.get_i64(14)?, &category_ids);
         let (account_id, a_fixed) = fix_opt_fk(t.get_i64(10)?, &account_ids);
         let (target_account_id, t_fixed) = fix_opt_fk(t.get_i64(16)?, &account_ids);
-        let (shop_id, s_fixed) = fix_opt_fk(t.get_i64(36)?, &shop_ids);
         let fk_repairs = usize::from(g_fixed)
             + usize::from(c_fixed)
             + usize::from(a_fixed)
-            + usize::from(t_fixed)
-            + usize::from(s_fixed);
+            + usize::from(t_fixed);
 
         // 借贷角色：只按四个种子名回填；改名/空分类/自定义同名 → NULL，
         // 由 I1 预检报告，不按“最像”猜。
@@ -1253,10 +1306,9 @@ fn import_details(
             target_account_id,
             target_amount_cents,
             loan_role,
-            shop_id,
             remark: t.get_string(6)?,
             img_json: t.get_string(26)?,
-            member_amount_json: t.get_string(42)?,
+            counterparty,
             // 源 0/-100 都不是账户 FK；只保留正的真实账户 id。
             refund_account_id: t.get_i64(25)?.filter(|v| *v > 0),
             refund_amount_cents: refund_amount.map(double_to_cents),
@@ -1286,13 +1338,13 @@ fn import_details(
     let mut stmt = tx.prepare(
         "INSERT OR REPLACE INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents,
              currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
-             account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
-             remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
+             account_id, target_account_id, target_amount_cents, loan_role,
+             remark, img_json, refund_account_id, refund_amount_cents,
              bx_state, is_reimburse, not_include, is_pre, installment, cycle_id, borrow_date,
              last_update_ms, deleted, currency_rate_e8, currency_rate_date, currency_rate_source,
              currency_rate_est)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,?17,?18,?19,
-                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34)",
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
+                 ?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)",
     )?;
     for d in &details {
         // v11 快照：直记 identity；非 0 按旧 rate_x1000 阈值放大，越界/非正标 legacy_invalid。
@@ -1322,10 +1374,8 @@ fn import_details(
             d.target_account_id,
             d.target_amount_cents,
             d.loan_role,
-            d.shop_id,
             d.remark,
             d.img_json,
-            d.member_amount_json,
             d.refund_account_id,
             d.refund_amount_cents,
             d.bx_state,
@@ -1343,71 +1393,19 @@ fn import_details(
             snap_est
         ])?;
     }
-    Ok((s, details, audit, skips))
-}
-
-/// ToMany 关系重建结果。
-struct Links {
-    tags: usize,
-    members: usize,
-    dropped: usize,
-}
-
-fn import_relations(
-    tx: &Connection,
-    dump: &RawDump,
-    details: &[IDetail],
-) -> Result<Links, StorageError> {
-    let detail_ids: std::collections::HashSet<i64> = details.iter().map(|d| d.id).collect();
-    let tag_ids: std::collections::HashSet<i64> = {
-        let mut stmt = tx.prepare("SELECT id FROM tags")?;
-        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    let member_ids: std::collections::HashSet<i64> = {
-        let mut stmt = tx.prepare("SELECT id FROM members")?;
-        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    let mut links = Links {
-        tags: 0,
-        members: 0,
-        dropped: 0,
-    };
-    let mut ins_tag =
-        tx.prepare("INSERT OR IGNORE INTO detail_tags(detail_id, tag_id) VALUES (?1, ?2)")?;
-    let mut ins_member = tx.prepare(
-        "INSERT OR IGNORE INTO detail_members(detail_id, member_id, amount_cents, is_custom)
-         VALUES (?1, ?2, 0, 0)",
-    )?;
-    for rel in &dump.relations {
-        let source = rel.source_id as i64;
-        let target = rel.target_id as i64;
-        match rel.relation_id {
-            rel::DETAIL_TAGS => {
-                if detail_ids.contains(&source) && tag_ids.contains(&target) {
-                    ins_tag.execute(rusqlite::params![source, target])?;
-                    links.tags += 1;
-                } else {
-                    links.dropped += 1;
-                }
+    let mut member_links = 0usize;
+    {
+        let mut link_stmt = tx.prepare(
+            "INSERT OR IGNORE INTO detail_members(detail_id, member_id) VALUES (?1, ?2)",
+        )?;
+        for d in &details {
+            if let Some(member_id) = d.counterparty {
+                link_stmt.execute(rusqlite::params![d.id, member_id])?;
+                member_links += 1;
             }
-            rel::DETAIL_MEMBERS => {
-                if detail_ids.contains(&source) && member_ids.contains(&target) {
-                    ins_member.execute(rusqlite::params![source, target])?;
-                    links.members += 1;
-                } else {
-                    links.dropped += 1;
-                }
-            }
-            // ItemTypeMemberMap rel4 的目标实体本身被跳过（无 schema 落点）。
-            rel::ITEM_TYPE_MEMBER_MAP => links.dropped += 1,
-            // 其余关系（模板成员 rel10/rel11、AutoTagMap rel13 等）属于被
-            // 跳过的实体或可从 ToOne 列派生（tag_groups/type→items），不重建。
-            _ => links.dropped += 1,
         }
     }
-    Ok(links)
+    Ok(((s, details, audit, skips), member_links))
 }
 
 fn import_cycles(
@@ -2148,7 +2146,7 @@ mod tests {
     }
 
     #[test]
-    fn relations_rebuild_tags_and_members() {
+    fn relations_rebuild_members_and_drop_removed_tags() {
         let conn = fresh_db();
         let mut dump = RawDump::default();
         dump.records.push(raw(
@@ -2191,16 +2189,16 @@ mod tests {
         });
         // 端点缺失的关系应被丢弃
         dump.relations.push(super::super::lmdb_reader::RawRelation {
-            relation_id: rel::DETAIL_TAGS,
+            relation_id: rel::DETAIL_MEMBERS,
             source_id: 999,
-            target_id: 6,
+            target_id: 1,
         });
         let report = run(&conn, &dump).unwrap();
-        assert_eq!(report.detail_tag_links, 1);
-        assert_eq!(report.detail_member_links, 1);
-        assert_eq!(report.dropped_links, 1);
-        assert_eq!(db_count(&conn, "detail_tags"), 1);
-        assert_eq!(db_count(&conn, "detail_members"), 1);
+        assert_eq!(report.detail_tag_links, 0);
+        assert_eq!(report.detail_member_links, 0);
+        // 已退场的标签关系、非借贷成员关系与缺失端点关系均不计入有效链接。
+        assert_eq!(report.dropped_links, 3);
+        assert_eq!(db_count(&conn, "detail_members"), 0);
     }
 
     #[test]

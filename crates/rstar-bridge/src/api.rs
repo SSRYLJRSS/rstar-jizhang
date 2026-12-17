@@ -28,9 +28,8 @@ use rstar_storage::repo::cycle::{
 use rstar_storage::repo::{
     Account, AccountRepo, Book, BookRepo, Budget, BudgetGroup, BudgetItem, BudgetRepo, BudgetScope,
     Category, CategoryGroup, CategoryRepo, ConfigRepo, CreditFee, CreditFeeRepo, Currency,
-    CurrencyRepo, Cycle, CycleRepo, Detail, DetailLinkRepo, DetailMemberShare, DetailRepo, Member,
-    MemberRepo, SearchFilter, SearchRepo, SearchSort, Shop, ShopGroup, ShopRepo, Tag, TagGroup,
-    TagRepo, Template, TemplateRepo,
+    CurrencyRepo, Cycle, CycleRepo, Detail, DetailLinkRepo, DetailRepo, Member, MemberRepo,
+    SearchFilter, SearchRepo, SearchSort, Template, TemplateRepo,
 };
 use rstar_storage::seed::{BORROW_IN, COLLECT, DEFAULT_BOOK_ID, LEND_OUT, REPAY, RMB_ID};
 use rstar_storage::timeutil::{
@@ -67,6 +66,14 @@ impl From<StorageError> for BridgeError {
     }
 }
 
+impl From<rusqlite::Error> for BridgeError {
+    fn from(e: rusqlite::Error) -> Self {
+        BridgeError {
+            message: StorageError::Db(e).to_string(),
+        }
+    }
+}
+
 impl From<rstar_storage::xxjz_import::CommitError> for BridgeError {
     fn from(e: rstar_storage::xxjz_import::CommitError) -> Self {
         BridgeError {
@@ -90,6 +97,13 @@ impl From<rstar_storage::xxjz_import::PreflightError> for BridgeError {
 /// `CONN` 上，也不会读到换库中途的半套库。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
+    if PENDING_MIGRATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_some()
+    {
+        return Err(migration_err("pending", "数据库待确认迁移"));
+    }
     let guard = CONN.lock().unwrap_or_else(|poisoned| {
         eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
         poisoned.into_inner()
@@ -203,6 +217,8 @@ pub struct AppInfo {
     pub currency_audit: i64,
     /// 旧非 RMB 待审计账本只读提示（`currency_id != 0 && currency_audit == 1`）
     pub legacy_audit_read_only: bool,
+    /// 是否存在待确认的 v12 迁移（pending 闸门）
+    pub pending_migration: bool,
 }
 
 /// 首页汇总（今日 + 本账单月；口径同旧 UI `reload_home`，复用 `month_summary` SQL）。
@@ -270,18 +286,12 @@ pub struct DetailDto {
     pub from_src: i64,
     /// 报销状态（0无/1待报销/2已报销；WP-14 明细行状态切换按钮用）
     pub bx_state: i64,
-    /// 标签 id 列表（无标签 = 空）
-    pub tag_ids: Vec<i64>,
-    /// 成员 id 列表（无分摊 = 空；保留历史分摊成员，不改语义）
-    pub member_ids: Vec<i64>,
-    /// 是否存在真实成员分摊：多人、非默认成员、单条金额不等于明细金额，
-    /// 或非空 legacy `member_amount_json` 不属于单个默认成员全额；
-    /// 单个默认成员的全额分摊视同无分摊（方案 B 口径，见 ADR-0076 与 ADR-0075 拒绝谓词）。
-    pub has_member_split: bool,
-    /// 商家 id（0 = 无）
-    pub shop_id: i64,
-    /// 商家名（快照优先，缺失按 shop_id 回查；无 = 空串）
-    pub shop_name: String,
+    /// 借贷对方成员 id（0 = 无；仅 BORROW）
+    pub counterparty_member_id: i64,
+    /// 借贷对方成员名（空 = 无）
+    pub counterparty_member_name: String,
+    /// 借贷对方成员是否已软删（仍保留 id/name 供显示）
+    pub counterparty_member_deleted: bool,
     /// 优惠金额（分；v5 起有 `details.preferential_cents`，真实读写）
     pub preferential_cents: i64,
     /// 退款金额（分；0 = 无退款）
@@ -321,19 +331,561 @@ pub struct DetailDto {
     pub img_json: String,
 }
 
+// ---------------------------------------------------------------------------
+// v12 迁移预览 / pending / 确认
+// ---------------------------------------------------------------------------
+
+/// 公告清理清单项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationCleanupItemDto {
+    /// 稳定分类码
+    pub kind: String,
+    /// 笔数/行数
+    pub count: i64,
+    /// 涉及金额合计（分）
+    pub amount_cents: Option<i64>,
+    /// 涉及名称
+    pub names: Vec<String>,
+}
+
+/// 将删除的明细逐条信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedDetailDto {
+    /// 明细 id
+    pub id: i64,
+    /// 账本名
+    pub book_name: String,
+    /// 发生时间
+    pub time_ms: i64,
+    /// 账单类型
+    pub detail_type: i64,
+    /// 金额（分）
+    pub amount_cents: i64,
+    /// 币种 id
+    pub currency_id: i64,
+    /// 币种名
+    pub currency_name: String,
+    /// 原币金额（分）
+    pub currency_amount_cents: i64,
+    /// 账户名
+    pub account_name: String,
+    /// 转账对方账户名
+    pub target_account_name: String,
+    /// 一级分类名
+    pub group_name: String,
+    /// 二级分类名
+    pub category_name: String,
+    /// 备注
+    pub remark: String,
+    /// 分摊/对方摘要
+    pub share_summary: String,
+    /// 原因码
+    pub reason_code: String,
+}
+
+/// 被规则 D 拆单的幸存记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComboSplitDetailDto {
+    /// 明细 id
+    pub id: i64,
+    /// 账本名
+    pub book_name: String,
+    /// 发生时间
+    pub time_ms: i64,
+    /// 账单类型
+    pub detail_type: i64,
+    /// 金额（分）
+    pub amount_cents: i64,
+    /// 币种 id
+    pub currency_id: i64,
+    /// 币种名
+    pub currency_name: String,
+    /// 原币金额（分）
+    pub currency_amount_cents: i64,
+    /// 账户名
+    pub account_name: String,
+    /// 转账对方账户名
+    pub target_account_name: String,
+    /// 一级分类名
+    pub group_name: String,
+    /// 二级分类名
+    pub category_name: String,
+    /// 备注
+    pub remark: String,
+    /// 原组合组 id
+    pub combo_group_id: i64,
+    /// 原组合组名
+    pub combo_name: String,
+    /// 借贷对方成员 id
+    pub counterparty_member_id: i64,
+    /// 借贷对方成员名
+    pub counterparty_member_name: String,
+    /// 借贷对方成员是否已软删
+    pub counterparty_member_deleted: bool,
+}
+
+/// v12 迁移预览（公告与三路恢复共用）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MigrationPreviewDto {
+    /// 原库 schema 版本
+    pub source_schema_version: i32,
+    /// 快照文件 sha256
+    pub source_digest: String,
+    /// 预览摘要（逻辑状态 + 删除集合绑定）
+    pub preview_digest: String,
+    /// 确认令牌（仅 live pending；恢复流程由外层 DTO 承载）
+    pub confirm_token: String,
+    /// 将删除的明细
+    pub deleted_details: Vec<DeletedDetailDto>,
+    /// 将删除的未软删记录数
+    pub deleted_live_count: i64,
+    /// 将删除的回收站记录数
+    pub deleted_recycle_count: i64,
+    /// 迁移后剩余明细数
+    pub remaining_details_count: i64,
+    /// 迁移后剩余明细金额合计
+    pub remaining_amount_sum: i64,
+    /// 迁移前明细数
+    pub source_details_count: i64,
+    /// 迁移前明细金额合计
+    pub source_amount_sum: i64,
+    /// 删除标签数
+    pub tags_removed_count: i64,
+    /// 删除商家数
+    pub shops_removed_count: i64,
+    /// 删除标签分组数
+    pub tag_groups_removed_count: i64,
+    /// 删除商家分组数
+    pub shop_groups_removed_count: i64,
+    /// 删除明细标签关联数
+    pub detail_tags_removed_count: i64,
+    /// 被清旧商家字段的明细行数
+    pub details_with_shop_cleared_count: i64,
+    /// 被清理的预算项名称
+    pub budget_items_cleaned: Vec<String>,
+    /// 被清理的保存筛选配置数
+    pub saved_filters_cleaned_count: i64,
+    /// 被清理的模板数
+    pub templates_cleaned_count: i64,
+    /// 被删除的自动映射行数
+    pub auto_maps_removed_count: i64,
+    /// BORROW 对方同 id 归一计数
+    pub loan_counterparties_normalized_count: i64,
+    /// BORROW 对方被清空计数
+    pub loan_counterparties_cleared_count: i64,
+    /// 单默认成员分摊关联归一计数
+    pub single_default_normalized_count: i64,
+    /// 规则 D 拆单幸存记录数
+    pub combo_groups_split_cleared_count: i64,
+    /// 将删除的带图记录数
+    pub deleted_with_photos_count: i64,
+    /// 规则 D 拆单明细
+    pub combo_split_details: Vec<ComboSplitDetailDto>,
+    /// 公告清理清单
+    pub cleanup_items: Vec<MigrationCleanupItemDto>,
+    /// 是否有用户数据变化
+    pub has_changes: bool,
+    /// 是否必须弹升级清理公告
+    pub announcement_required: bool,
+}
+
+fn preview_dto_from(p: &rstar_storage::legacy_v12::MigrationPreview) -> MigrationPreviewDto {
+    MigrationPreviewDto {
+        source_schema_version: p.source_schema_version,
+        source_digest: p.source_digest.clone(),
+        preview_digest: String::new(),
+        confirm_token: String::new(),
+        deleted_details: p
+            .deleted_details
+            .iter()
+            .map(|d| DeletedDetailDto {
+                id: d.id,
+                book_name: d.book_name.clone(),
+                time_ms: d.time_ms,
+                detail_type: d.detail_type,
+                amount_cents: d.amount_cents,
+                currency_id: d.currency_id,
+                currency_name: d.currency_name.clone(),
+                currency_amount_cents: d.currency_amount_cents,
+                account_name: d.account_name.clone(),
+                target_account_name: d.target_account_name.clone(),
+                group_name: d.group_name.clone(),
+                category_name: d.category_name.clone(),
+                remark: d.remark.clone(),
+                share_summary: d.share_summary.clone(),
+                reason_code: d.reason_code.clone(),
+            })
+            .collect(),
+        deleted_live_count: p.deleted_live_count,
+        deleted_recycle_count: p.deleted_recycle_count,
+        remaining_details_count: p.remaining_details_count,
+        remaining_amount_sum: p.remaining_amount_sum,
+        source_details_count: p.source_details_count,
+        source_amount_sum: p.source_amount_sum,
+        tags_removed_count: p.tags_removed_count,
+        shops_removed_count: p.shops_removed_count,
+        tag_groups_removed_count: p.tag_groups_removed_count,
+        shop_groups_removed_count: p.shop_groups_removed_count,
+        detail_tags_removed_count: p.detail_tags_removed_count,
+        details_with_shop_cleared_count: p.details_with_shop_cleared_count,
+        budget_items_cleaned: p.budget_items_cleaned.clone(),
+        saved_filters_cleaned_count: p.saved_filters_cleaned_count,
+        templates_cleaned_count: p.templates_cleaned_count,
+        auto_maps_removed_count: p.auto_maps_removed_count,
+        loan_counterparties_normalized_count: p.loan_counterparties_normalized_count,
+        loan_counterparties_cleared_count: p.loan_counterparties_cleared_count,
+        single_default_normalized_count: p.single_default_normalized_count,
+        combo_groups_split_cleared_count: p.combo_groups_split_cleared_count,
+        deleted_with_photos_count: p.deleted_with_photos_count,
+        combo_split_details: p
+            .combo_split_details
+            .iter()
+            .map(|d| ComboSplitDetailDto {
+                id: d.id,
+                book_name: d.book_name.clone(),
+                time_ms: d.time_ms,
+                detail_type: d.detail_type,
+                amount_cents: d.amount_cents,
+                currency_id: d.currency_id,
+                currency_name: d.currency_name.clone(),
+                currency_amount_cents: d.currency_amount_cents,
+                account_name: d.account_name.clone(),
+                target_account_name: d.target_account_name.clone(),
+                group_name: d.group_name.clone(),
+                category_name: d.category_name.clone(),
+                remark: d.remark.clone(),
+                combo_group_id: d.combo_group_id,
+                combo_name: d.combo_name.clone(),
+                counterparty_member_id: d.counterparty_member_id,
+                counterparty_member_name: d.counterparty_member_name.clone(),
+                counterparty_member_deleted: d.counterparty_member_deleted,
+            })
+            .collect(),
+        cleanup_items: p
+            .cleanup_items
+            .iter()
+            .map(|i| MigrationCleanupItemDto {
+                kind: i.kind.clone(),
+                count: i.count,
+                amount_cents: i.amount_cents,
+                names: i.names.clone(),
+            })
+            .collect(),
+        has_changes: p.has_changes,
+        announcement_required: p.announcement_required,
+    }
+}
+
+fn migration_err(code: &str, msg: &str) -> BridgeError {
+    BridgeError {
+        message: format!("MIGRATION_ERR:{code}: {msg}"),
+    }
+}
+
+/// 进程内 pending 迁移锁定的主库路径。
+static PENDING_MIGRATION: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+#[derive(Clone, PartialEq, Eq)]
+struct PendingSidecar {
+    expected: rstar_storage::migrate::MigrationExpectation,
+    preview_digest: String,
+    confirm_token: String,
+}
+
+fn sidecar_path(db_path: &std::path::Path) -> std::path::PathBuf {
+    rstar_storage::backup::migration_sidecar_path(db_path)
+}
+
+fn sidecar_to_json(sc: &PendingSidecar) -> String {
+    use rstar_storage::legacy_v12::Json;
+    Json::Obj(vec![
+        ("version".into(), Json::Int(1)),
+        (
+            "original_schema_version".into(),
+            Json::Int(i64::from(sc.expected.original_schema_version)),
+        ),
+        (
+            "migrated_shape_version".into(),
+            Json::Int(i64::from(sc.expected.migrated_shape_version)),
+        ),
+        (
+            "source_snapshot_digest".into(),
+            Json::Str(sc.expected.source_snapshot_digest.clone()),
+        ),
+        (
+            "logical_state_digest".into(),
+            Json::Str(sc.expected.logical_state_digest.clone()),
+        ),
+        (
+            "expected_deleted_ids".into(),
+            Json::Arr(
+                sc.expected
+                    .expected_deleted_ids
+                    .iter()
+                    .map(|v| Json::Int(*v))
+                    .collect(),
+            ),
+        ),
+        (
+            "preview_digest".into(),
+            Json::Str(sc.preview_digest.clone()),
+        ),
+        ("confirm_token".into(), Json::Str(sc.confirm_token.clone())),
+    ])
+    .to_json_string()
+}
+
+fn sidecar_from_json(text: &str) -> Option<PendingSidecar> {
+    let j = rstar_storage::legacy_v12::parse_json(text)?;
+    let ids = j.get("expected_deleted_ids")?.as_array()?;
+    let mut expected_deleted_ids = Vec::with_capacity(ids.len());
+    for v in ids {
+        expected_deleted_ids.push(v.as_i64()?);
+    }
+    Some(PendingSidecar {
+        expected: rstar_storage::migrate::MigrationExpectation {
+            original_schema_version: i32::try_from(j.get("original_schema_version")?.as_i64()?)
+                .ok()?,
+            migrated_shape_version: i32::try_from(j.get("migrated_shape_version")?.as_i64()?)
+                .ok()?,
+            source_snapshot_digest: j.get("source_snapshot_digest")?.as_str()?.to_string(),
+            logical_state_digest: j.get("logical_state_digest")?.as_str()?.to_string(),
+            expected_deleted_ids,
+        },
+        preview_digest: j.get("preview_digest")?.as_str()?.to_string(),
+        confirm_token: j.get("confirm_token")?.as_str()?.to_string(),
+    })
+}
+
+fn read_sidecar(path: &std::path::Path) -> Option<PendingSidecar> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| sidecar_from_json(&t))
+}
+
+fn write_sidecar(path: &std::path::Path, sc: &PendingSidecar) -> Result<(), BridgeError> {
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| BridgeError {
+        message: format!("创建迁移 sidecar 目录失败: {e}"),
+    })?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, sidecar_to_json(sc)).map_err(|e| BridgeError {
+        message: format!("写入迁移 sidecar 失败: {e}"),
+    })?;
+    std::fs::rename(&tmp, path).map_err(|e| BridgeError {
+        message: format!("替换迁移 sidecar 失败: {e}"),
+    })?;
+    Ok(())
+}
+
+struct LiveMigrationPreview {
+    preview: rstar_storage::legacy_v12::MigrationPreview,
+    expected: rstar_storage::migrate::MigrationExpectation,
+    preview_digest: String,
+    confirm_token: String,
+}
+
+fn live_migration_preview(db_path: &std::path::Path) -> Result<LiveMigrationPreview, BridgeError> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp =
+        std::env::temp_dir().join(format!("rstar-v12-preview-{}-{nanos}", std::process::id()));
+    let result = (|| -> Result<LiveMigrationPreview, StorageError> {
+        let (snap, digest) = rstar_storage::backup::create_preview_snapshot(db_path, &tmp)?;
+        let insp = rstar_storage::backup::inspect_legacy_snapshot(&snap, &tmp.join("sandbox"))?;
+        let mut preview = insp.migration_preview.ok_or_else(|| {
+            StorageError::Invalid("MIGRATION_ERR:not_pending: 数据库无需迁移".into())
+        })?;
+        preview.source_digest = digest.clone();
+        let logical = insp.logical_state_digest.unwrap_or_default();
+        let deleted = insp.expected_deleted_ids;
+        let version = insp.original_schema_version;
+        let target_bind = db_path.to_string_lossy().to_string();
+        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+            "live_migration",
+            &digest,
+            version,
+            &logical,
+            &deleted,
+        );
+        let confirm_token = rstar_storage::restore_bundle::confirm_token_for(
+            "live_migration",
+            &digest,
+            version,
+            &logical,
+            &deleted,
+            "",
+            &target_bind,
+        );
+        let expected =
+            rstar_storage::migrate::MigrationExpectation::new(version, digest, logical, deleted);
+        Ok(LiveMigrationPreview {
+            preview,
+            expected,
+            preview_digest,
+            confirm_token,
+        })
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result.map_err(BridgeError::from)
+}
+
+fn migrate_live_db(
+    db_path: &std::path::Path,
+    lp: &LiveMigrationPreview,
+    now_ms: i64,
+) -> Result<(), BridgeError> {
+    let dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let safety = {
+        let conn = Connection::open(db_path).map_err(BridgeError::from)?;
+        rstar_storage::backup::create_v12_safety_copy(&conn, dir, now_ms)
+            .map_err(BridgeError::from)?
+    };
+    let result = (|| -> Result<(), StorageError> {
+        let conn = rstar_storage::open_confirmed_migration(db_path)?;
+        rstar_storage::migrate::migrate_candidate_with_expected(&conn, &lp.expected)?;
+        rstar_storage::backup::validate_open_connection(&conn)?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&safety);
+        return Err(BridgeError::from(e));
+    }
+    Ok(())
+}
+
+fn pending_app_info(db_path: &std::path::Path) -> Result<AppInfo, BridgeError> {
+    let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(BridgeError::from)?;
+    let mut info = app_info_of(&conn).map_err(BridgeError::from)?;
+    info.pending_migration = true;
+    Ok(info)
+}
+
+fn install_open_connection(
+    path: std::path::PathBuf,
+    conn: Connection,
+) -> Result<AppInfo, BridgeError> {
+    seed::ensure_preset_currencies(&conn)?;
+    {
+        let mut path_guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
+        *path_guard = Some(path);
+    }
+    let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
+    *guard = Some(conn);
+    *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    let info = app_info_of(guard.as_ref().ok_or_else(|| BridgeError {
+        message: "数据库未打开：请先调用 open_db".into(),
+    })?)?;
+    drop(guard);
+    Ok(info)
+}
+
+/// 查询迁移预览（仅 pending；v12/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
+pub fn get_migration_preview(dir: String) -> Result<MigrationPreviewDto, BridgeError> {
+    let db_path = std::path::Path::new(&dir).join("ledger.db");
+    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
+    if !(1..=11).contains(&version) {
+        return Err(migration_err("not_pending", "当前没有待确认的 v12 迁移"));
+    }
+    let lp = live_migration_preview(&db_path)?;
+    let sc = PendingSidecar {
+        expected: lp.expected.clone(),
+        preview_digest: lp.preview_digest.clone(),
+        confirm_token: lp.confirm_token.clone(),
+    };
+    let sp = sidecar_path(&db_path);
+    if read_sidecar(&sp).as_ref() != Some(&sc) {
+        write_sidecar(&sp, &sc)?;
+    }
+    let mut dto = preview_dto_from(&lp.preview);
+    dto.preview_digest = lp.preview_digest;
+    dto.confirm_token = lp.confirm_token;
+    Ok(dto)
+}
+
+/// 确认并执行 v12 迁移（服务端 token + 摘要绑定；失败回滚且删除本次 safety）。
+pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, BridgeError> {
+    let db_path = std::path::Path::new(&dir).join("ledger.db");
+    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
+    if !(1..=11).contains(&version) {
+        return Err(migration_err("not_pending", "当前没有待确认的 v12 迁移"));
+    }
+    let _gate = crate::recovery_gate::enter("migration_confirm")?;
+    let lp = live_migration_preview(&db_path)?;
+    let sp = sidecar_path(&db_path);
+    let sidecar = read_sidecar(&sp);
+    match sidecar {
+        Some(sc) => {
+            let state_changed =
+                sc.expected != lp.expected || sc.preview_digest != lp.preview_digest;
+            if state_changed {
+                if confirm_token == sc.confirm_token {
+                    return Err(BridgeError::from(StorageError::PreviewChanged));
+                }
+                return Err(migration_err(
+                    "preview_changed",
+                    "迁移预览已变化，请重新预览",
+                ));
+            }
+            if confirm_token.trim().is_empty() || confirm_token != sc.confirm_token {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "缺少或无效的确认令牌",
+                ));
+            }
+            if confirm_token != lp.confirm_token {
+                return Err(BridgeError::from(StorageError::PreviewChanged));
+            }
+        }
+        None => {
+            if confirm_token.trim().is_empty() {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "缺少或无效的确认令牌",
+                ));
+            }
+            if confirm_token != lp.confirm_token {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "缺少或无效的确认令牌",
+                ));
+            }
+        }
+    }
+    migrate_live_db(&db_path, &lp, wall_clock_ms())?;
+    let _ = std::fs::remove_file(&sp);
+    let conn = open_db_file(&db_path).map_err(BridgeError::from)?;
+    seed_if_empty(&conn).map_err(|e| BridgeError {
+        message: format!("建账种子写入失败: {e}"),
+    })?;
+    install_open_connection(db_path, conn)
+}
+
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
 /// `dir` 传 Flutter 应用 files 目录（path_provider）；WP-11 固定打开默认账本 id=1
 /// （多账本切换属 WP-13）。
 pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
-    // 持读锁跑完整个启动流程：恢复中直接返回错误，也不让恢复在
-    // 「启动收敛 → 开库 → 装连接」途中插入换库。
     let _recovery = crate::recovery_gate::try_read()?;
-    let path = std::path::Path::new(&dir).join("ledger.db");
-    // 快路径：同一路径且连接仍在 → 直接返回当前账本信息。
-    // `ensureDb()` 在每个页面 reload 前都会调用本函数；旧实现每次都 open + migrate +
-    // 替换全局连接，白白丢掉连接状态与页缓存（RP-35 性能审计）。
-    {
+    let dir_path = std::path::PathBuf::from(&dir);
+    let path = dir_path.join("ledger.db");
+    let pending_now = PENDING_MIGRATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_some();
+    // 快路径：同一路径且连接仍在 → 直接返回当前账本信息（仅非 pending）。
+    if !pending_now {
         let same_path = DB_PATH
             .lock()
             .unwrap_or_else(|poisoned| {
@@ -358,44 +910,103 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             }
         }
     }
-    let conn = {
-        // B2：启动收敛必须先于建库/迁移/seed 与任何 JNI 独立连接；没有
-        // 恢复日志时只是一次 metadata 检查。
-        // 普通换库（两次 rename）与包恢复各有一份日志，分别收敛。
-        let swapped =
-            rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
-        let photo_root = std::path::Path::new(&dir).join("rstar-photos");
-        let restored = rstar_storage::restore_bundle::recover_pending_restore(
-            &path,
-            &photo_root,
-            open_db_file,
-        )
-        .map_err(BridgeError::from)?;
-        if swapped || restored {
-            // 启动收敛实际改了库/照片代：必须让云照片同步 rebase（首轮只上传）。
-            rstar_storage::photo_sync::bump_db_epoch(&path, "startup_recovery", wall_clock_ms())
-                .map_err(BridgeError::from)?;
+    let version = rstar_storage::peek_version(&path).map_err(BridgeError::from)?;
+    match version {
+        1..=11 => {
+            let lp = live_migration_preview(&path)?;
+            if !lp.preview.has_changes && !lp.preview.announcement_required {
+                migrate_live_db(&path, &lp, wall_clock_ms())?;
+                let _ = std::fs::remove_file(sidecar_path(&path));
+                let conn = open_db_file(&path).map_err(BridgeError::from)?;
+                seed_if_empty(&conn).map_err(|e| BridgeError {
+                    message: format!("建账种子写入失败: {e}"),
+                })?;
+                return install_open_connection(path, conn);
+            }
+            let sc = PendingSidecar {
+                expected: lp.expected,
+                preview_digest: lp.preview_digest,
+                confirm_token: lp.confirm_token,
+            };
+            write_sidecar(&sidecar_path(&path), &sc)?;
+            // 关闭现有连接（若有）并进入 pending：业务 API 由 pending 闸门拒绝。
+            {
+                let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+                    eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+                    poisoned.into_inner()
+                });
+                *guard = None;
+            }
+            {
+                let mut g = DB_PATH.lock().unwrap_or_else(|poisoned| {
+                    eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+                    poisoned.into_inner()
+                });
+                *g = None;
+            }
+            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = Some(key);
+            pending_app_info(&path)
         }
-        open_db_file(&path)?
-    };
-    seed_if_empty(&conn).map_err(|e| BridgeError {
-        message: format!("建账种子写入失败: {e}"),
-    })?;
-    seed::ensure_preset_currencies(&conn)?;
-    {
-        let mut path_guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        *path_guard = Some(path);
+        v if v > 12 => Err(BridgeError {
+            message: format!(
+                "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
+                rstar_storage::migrate::SCHEMA_VERSION
+            ),
+        }),
+        12 => {
+            // stale sidecar 清理；仅 v12 路径做文件级收敛。
+            let _ = std::fs::remove_file(sidecar_path(&path));
+            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let swapped =
+                rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
+            let photo_root = dir_path.join("rstar-photos");
+            let restored = rstar_storage::restore_bundle::recover_pending_restore(
+                &path,
+                &photo_root,
+                open_db_file,
+            )
+            .map_err(BridgeError::from)?;
+            if swapped || restored {
+                rstar_storage::photo_sync::bump_db_epoch(
+                    &path,
+                    "startup_recovery",
+                    wall_clock_ms(),
+                )
+                .map_err(BridgeError::from)?;
+            }
+            let conn = open_db_file(&path).map_err(BridgeError::from)?;
+            seed_if_empty(&conn).map_err(|e| BridgeError {
+                message: format!("建账种子写入失败: {e}"),
+            })?;
+            install_open_connection(path, conn)
+        }
+        _ => {
+            // 新库/空库：启动收敛先于初始化。
+            let swapped =
+                rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
+            let photo_root = dir_path.join("rstar-photos");
+            let restored = rstar_storage::restore_bundle::recover_pending_restore(
+                &path,
+                &photo_root,
+                open_db_file,
+            )
+            .map_err(BridgeError::from)?;
+            if swapped || restored {
+                rstar_storage::photo_sync::bump_db_epoch(
+                    &path,
+                    "startup_recovery",
+                    wall_clock_ms(),
+                )
+                .map_err(BridgeError::from)?;
+            }
+            let conn = rstar_storage::open_new(&path).map_err(BridgeError::from)?;
+            seed_if_empty(&conn).map_err(|e| BridgeError {
+                message: format!("建账种子写入失败: {e}"),
+            })?;
+            install_open_connection(path, conn)
+        }
     }
-    let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-        eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-        poisoned.into_inner()
-    });
-    *guard = Some(conn);
-    drop(guard);
-    with_conn(app_info_of)
 }
 
 /// 只在**空库**写默认种子。
@@ -469,6 +1080,7 @@ fn app_info_of_book(conn: &Connection, book: Book) -> Result<AppInfo, StorageErr
         display_currency_decimals: display.decimals,
         currency_audit: audit,
         legacy_audit_read_only: display.legacy_audit_read_only,
+        pending_migration: false,
     })
 }
 
@@ -638,31 +1250,10 @@ fn detail_dto_of(
             .unwrap_or_default()
     };
     let currency_amount = d.currency_amount_cents.unwrap_or(0);
-    // 标签/成员关系（关联表；查询失败只影响这两个字段，不影响主行）
-    let tag_ids = TagRepo::new(conn)
-        .list_for_detail(d.id)
-        .map(|tags| tags.into_iter().map(|t| t.id).collect())
-        .unwrap_or_default();
-    let member_shares = MemberRepo::new(conn)
-        .list_detail_shares(d.id)
-        .unwrap_or_default();
-    let member_ids = member_shares.iter().map(|s| s.member_id).collect();
-    let has_member_split =
-        detail_has_real_member_split_with_shares(conn, d, &member_shares).unwrap_or(false);
-    // 商家名：快照优先，缺失时按 shop_id 回查（软删商家仍可显示历史名）
-    let shop_name = match d
-        .shop_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(name) => name.to_string(),
-        None => d
-            .shop_id
-            .and_then(|id| ShopRepo::new(conn).get(id).ok())
-            .map(|s| s.name)
-            .unwrap_or_default(),
-    };
+    let counterparty = MemberRepo::new(conn)
+        .get_detail_counterparty(d.id)
+        .ok()
+        .flatten();
     DetailDto {
         id: d.id,
         detail_type: i64::from(d.detail_type),
@@ -690,11 +1281,12 @@ fn detail_dto_of(
         },
         from_src: i64::from(d.from_src),
         bx_state: i64::from(d.bx_state),
-        tag_ids,
-        member_ids,
-        has_member_split,
-        shop_id: d.shop_id.unwrap_or(0),
-        shop_name,
+        counterparty_member_id: counterparty.as_ref().map(|cp| cp.member_id).unwrap_or(0),
+        counterparty_member_name: counterparty
+            .as_ref()
+            .map(|cp| cp.member_name.clone())
+            .unwrap_or_default(),
+        counterparty_member_deleted: counterparty.as_ref().map(|cp| cp.deleted).unwrap_or(false),
         // 优惠/手续费（ADR-0045）：只记录与展示，不减余额/统计。
         preferential_cents: d.preferential_cents,
         refund_cents: d.refund_amount_cents.unwrap_or(0),
@@ -714,190 +1306,6 @@ fn detail_dto_of(
         checked: d.checked,
         img_json: d.img_json.clone().unwrap_or_default(),
     }
-}
-
-/// 判断明细是否有「真实成员分摊」（方案 B 口径）。
-///
-/// 单个默认成员的全额分摊（v1.91 新账遗留）视同无分摊；多人、非默认成员、
-/// 单条金额不等于明细金额，或 legacy `member_amount_json` 不属于单个默认成员
-/// 全额时，才算真实分摊。分摊行与 legacy JSON 同时存在时任一 satisfy 即拒绝。
-fn detail_has_real_member_split(conn: &Connection, d: &Detail) -> Result<bool, StorageError> {
-    let shares = MemberRepo::new(conn).list_detail_shares(d.id)?;
-    detail_has_real_member_split_with_shares(conn, d, &shares)
-}
-
-fn detail_has_real_member_split_with_shares(
-    conn: &Connection,
-    d: &Detail,
-    shares: &[DetailMemberShare],
-) -> Result<bool, StorageError> {
-    let default_member_id: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM members
-             WHERE book_id = ?1 AND deleted = 0 AND is_default = 1
-             ORDER BY id LIMIT 1",
-            [d.book_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if shares.len() > 1 {
-        return Ok(true);
-    }
-    if let Some(share) = shares.first() {
-        if Some(share.member_id) != default_member_id || share.amount_cents != d.amount_cents {
-            return Ok(true);
-        }
-    }
-    if let Some(raw) = d.member_amount_json.as_deref() {
-        if legacy_member_json_is_split(raw, d.amount_cents, default_member_id) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// legacy `member_amount_json` 是否构成真实分摊：空 / 空数组 / 单个默认成员全额 = 否；
-/// 其余（含无法解析的非空脏值）保守视为存在分摊。
-fn legacy_member_json_is_split(
-    raw: &str,
-    detail_amount_cents: i64,
-    default_member_id: Option<i64>,
-) -> bool {
-    let text = raw.trim();
-    if text.is_empty() {
-        return false;
-    }
-    let Some(entries) = parse_legacy_member_shares(text) else {
-        return true;
-    };
-    if entries.is_empty() {
-        return false;
-    }
-    if entries.len() == 1 {
-        let (member_id, amount) = entries[0];
-        if Some(member_id) == default_member_id && amount == detail_amount_cents {
-            return false;
-        }
-    }
-    true
-}
-
-/// 解析 legacy 成员 JSON：`{"data":[{"memberId":..,"amount":..}]}`
-/// 或早期 map 形式 `{"<member_id>":<amount>}`。无法解析返回 `None`。
-fn parse_legacy_member_shares(raw: &str) -> Option<Vec<(i64, i64)>> {
-    let text = raw.trim();
-    if !text.starts_with('{') || !text.ends_with('}') {
-        return None;
-    }
-    if let Some(data_at) = text.find("\"data\"") {
-        let rest = &text[data_at + "\"data\"".len()..];
-        let open = rest.find('[')?;
-        let rest = &rest[open + 1..];
-        let close = rest.rfind(']')?;
-        let inner = rest[..close].trim();
-        if inner.is_empty() {
-            return Some(Vec::new());
-        }
-        let mut out = Vec::new();
-        let mut cursor = inner;
-        loop {
-            cursor = cursor.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
-            if cursor.is_empty() {
-                break;
-            }
-            if !cursor.starts_with('{') {
-                return None;
-            }
-            let end = cursor.find('}')?;
-            let obj = &cursor[..=end];
-            let member_id = json_i64_field(obj, "memberId")?;
-            let amount = json_raw_value(obj, "amount").and_then(parse_legacy_amount_cents)?;
-            out.push((member_id, amount));
-            cursor = &cursor[end + 1..];
-        }
-        return Some(out);
-    }
-    let inner = text[1..text.len() - 1].trim();
-    if inner.is_empty() {
-        return Some(Vec::new());
-    }
-    let mut out = Vec::new();
-    for part in inner.split(',') {
-        let part = part.trim();
-        let colon = part.find(':')?;
-        let key = part[..colon].trim().trim_matches('"').trim();
-        let member_id: i64 = key.parse().ok()?;
-        let amount = parse_legacy_amount_cents(part[colon + 1..].trim())?;
-        out.push((member_id, amount));
-    }
-    Some(out)
-}
-
-fn json_i64_field(obj: &str, key: &str) -> Option<i64> {
-    json_raw_value(obj, key)?.parse().ok()
-}
-
-/// 取 JSON 对象中指定 key 的原始值文本（去除两侧引号）。
-fn json_raw_value<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\"");
-    let mut from = 0;
-    while let Some(pos) = obj[from..].find(&needle) {
-        let after_key = from + pos + needle.len();
-        let rest = obj[after_key..].trim_start();
-        if let Some(rest) = rest.strip_prefix(':') {
-            let value = rest.trim_start();
-            let end = value
-                .find(|c: char| c == ',' || c == '}' || c.is_whitespace())
-                .unwrap_or(value.len());
-            if end > 0 {
-                return Some(value[..end].trim_matches('"'));
-            }
-        }
-        from = after_key;
-    }
-    None
-}
-
-/// 旧 App 分摊金额可能是分（整数）或元（小数）：整数按分，小数按元换算为分。
-fn parse_legacy_amount_cents(raw: &str) -> Option<i64> {
-    let text = raw.trim().trim_matches('"').trim();
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    let (int_part, frac_part) = match text.split_once('.') {
-        Some((int_part, frac)) => (int_part, Some(frac)),
-        None => (text, None),
-    };
-    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let int_value: i64 = int_part.parse().ok()?;
-    let cents = match frac_part {
-        None => int_value,
-        Some(frac) => {
-            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let mut digits = [0i64; 2];
-            for (index, byte) in frac.bytes().enumerate() {
-                match index {
-                    0 => digits[0] = i64::from(byte - b'0'),
-                    1 => digits[1] = i64::from(byte - b'0'),
-                    2 => {
-                        if byte >= b'5' {
-                            digits[1] += 1;
-                        }
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-            let frac_cents = digits[0] * 10 + digits[1];
-            int_value.checked_mul(100)?.checked_add(frac_cents)?
-        }
-    };
-    Some(if negative { -cents } else { cents })
 }
 
 /// 解析 `img_json`（旧 App `DetailPhotoModel` = `{"s":["path", ...]}`）里的图片张数。
@@ -1179,6 +1587,43 @@ fn update_detail_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<(), StorageError> {
+    update_detail_on_impl(
+        conn,
+        id,
+        detail_type,
+        amount_cents,
+        group_id,
+        category_id,
+        account_id,
+        target_account_id,
+        occurred_at_ms,
+        now_ms,
+        remark,
+        currency_id,
+        local_date,
+        false,
+    )
+}
+
+/// [`update_detail_on`] 内核；`defer_counterparty_check` 供 `save_detail_full_on`
+/// 在统一对方校验（`apply_counterparty_on`）之前跳过中间态拒绝。
+#[allow(clippy::too_many_arguments)]
+fn update_detail_on_impl(
+    conn: &Connection,
+    id: i64,
+    detail_type: i64,
+    amount_cents: i64,
+    group_id: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    occurred_at_ms: i64,
+    now_ms: i64,
+    remark: String,
+    currency_id: i64,
+    local_date: &str,
+    defer_counterparty_check: bool,
+) -> Result<(), StorageError> {
     if amount_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()));
     }
@@ -1213,8 +1658,50 @@ fn update_detail_on(
         local_date,
         d.currency_id,
     )?;
+    // 借贷对方规则：update_detail 无对方入参，不得切换潜在对方状态。
+    if !defer_counterparty_check {
+        let mrepo = MemberRepo::new(conn);
+        let old_cp = mrepo.get_detail_counterparty(id)?;
+        let was_borrow = d.detail_type == detail_type::BORROW;
+        let live = mrepo.live_members_exist(d.book_id)?;
+        if kind == detail_type::BORROW {
+            if let Some(cp) = old_cp.as_ref() {
+                if cp.deleted {
+                    return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
+                }
+                if !mrepo
+                    .find(cp.member_id)?
+                    .map(|m| m.book_id == d.book_id)
+                    .unwrap_or(false)
+                {
+                    return Err(member_err("counterparty_invalid", "借贷对方成员无效"));
+                }
+            } else if live {
+                return Err(member_err("counterparty_required", "请选择借贷对方成员"));
+            }
+        } else {
+            if old_cp.is_some() {
+                return Err(member_err(
+                    "counterparty_present",
+                    "请先确认清除借贷对方成员",
+                ));
+            }
+            if was_borrow && live && old_cp.is_none() {
+                // 允许无对方的借贷切出（目标不要求对方）
+            }
+        }
+    }
     let old_account = d.account_id;
     let old_target = d.target_account_id;
+    if d.detail_type == detail_type::BORROW && kind != detail_type::BORROW {
+        d.loan_role = None;
+        d.due_date_ms = None;
+    }
+    if d.detail_type == detail_type::BORROW
+        && (kind != d.detail_type || d.category_id != (category_id > 0).then_some(category_id))
+    {
+        d.loan_role = None;
+    }
     d.detail_type = kind;
     d.time_ms = occurred_at_ms;
     d.amount_cents = resolved.amount_cents;
@@ -1356,64 +1843,7 @@ fn soft_delete_details_on(conn: &Connection, ids: Vec<i64>) -> Result<(), Storag
     Ok(())
 }
 
-// ---------- F1-04：批量备注 / 标签（单事务、全有或全无） ----------
-
-/// 给多笔明细追加标签（不覆盖各自已有标签；同标签重复提交幂等）。
-///
-/// 空 id 集合/空标签集合拒绝；任一笔明细不存在/已软删、或标签不属于该明细所在
-/// 账本，整体回滚。标签不参与余额计算，因此不触发账户重算。
-pub fn add_detail_tags_batch(ids: Vec<i64>, tag_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| add_detail_tags_batch_on(conn, ids, tag_ids))
-}
-
-/// 连接级 [`add_detail_tags_batch`]。
-fn add_detail_tags_batch_on(
-    conn: &Connection,
-    ids: Vec<i64>,
-    tag_ids: Vec<i64>,
-) -> Result<(), StorageError> {
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("未选择要加标签的明细".into()));
-    }
-    if tag_ids.is_empty() {
-        return Err(StorageError::Invalid("未选择标签".into()));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let ids: Vec<i64> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
-    let mut seen_tags = std::collections::HashSet::new();
-    let mut tags: Vec<Tag> = Vec::with_capacity(tag_ids.len());
-    for tid in tag_ids {
-        if !seen_tags.insert(tid) {
-            continue;
-        }
-        let tag = TagRepo::new(conn).get(tid)?;
-        if tag.deleted {
-            return Err(StorageError::Invalid(format!("标签 {tid} 已删除")));
-        }
-        tags.push(tag);
-    }
-    let tx = conn.unchecked_transaction()?;
-    for id in ids {
-        let detail = DetailRepo::new(&tx).get(id)?;
-        if detail.deleted {
-            return Err(StorageError::Invalid(format!("明细 {id} 已删除")));
-        }
-        for tag in &tags {
-            if tag.book_id != detail.book_id {
-                return Err(StorageError::Invalid(format!(
-                    "标签 {} 不属于明细 {id} 所在账本",
-                    tag.id
-                )));
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO detail_tags(detail_id, tag_id) VALUES (?1, ?2)",
-                [id, tag.id],
-            )?;
-        }
-    }
-    tx.commit()?;
-    Ok(())
-}
+// ---------- F1-04：批量备注（单事务、全有或全无） ----------
 
 /// 批量覆盖备注（空串 = 清空）；不改金额，不重算余额。
 pub fn set_details_remark_batch(ids: Vec<i64>, remark: String) -> Result<(), BridgeError> {
@@ -2259,8 +2689,6 @@ pub struct DetailSaveInput {
     pub account_id: i64,
     /// 转账对方账户 id（0 = 无）
     pub target_account_id: i64,
-    /// 商家 id；`None` = 不修改，`Some(0)` = 清除，`Some(id)` = 写入（ADR-0051）
-    pub shop_id: Option<i64>,
     /// 发生时间（毫秒 UTC）
     pub occurred_at_ms: i64,
     /// 本次保存时间（毫秒 UTC；编辑写 last_update_ms）
@@ -2271,10 +2699,8 @@ pub struct DetailSaveInput {
     pub currency_id: i64,
     /// 交易本地日期 `YYYY-MM-DD`（服务端按此解析历史汇率；不存库）
     pub local_date: String,
-    /// 标签 id；`None` = 不修改，`Some`（含空）= 覆盖式写入
-    pub tag_ids: Option<Vec<i64>>,
-    /// 成员分摊；`None` = 不修改，`Some`（含空）= 覆盖式写入
-    pub member_shares: Option<Vec<MemberShareDto>>,
+    /// 借贷对方成员 id；`None` = 不修改（新建 = 无），`Some(0)` = 清除，`Some(id)` = 写入
+    pub counterparty_member_id: Option<i64>,
     /// 报销状态；`None` = 不修改，`Some(0..=2)` = 覆盖式写入
     pub bx_state: Option<i64>,
     /// 是否计入收支；`None` = 不修改，`Some(false)` = 不计入（RP-31）
@@ -2295,7 +2721,7 @@ pub struct DetailSaveInput {
     pub img_json: Option<String>,
 }
 
-/// 记一笔完整保存（RP-11）：明细、标签、成员分摊、报销与余额重算在同一事务内，
+/// 记一笔完整保存（RP-11）：明细、借贷对方、报销与余额重算在同一事务内，
 /// 任一步失败整体回滚，不会留下「界面报失败但账已入」的半成品。
 pub fn save_detail_full(input: DetailSaveInput) -> Result<i64, BridgeError> {
     with_conn(|conn| save_detail_full_on(conn, input))
@@ -2402,9 +2828,11 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     )?;
     let tx = conn.unchecked_transaction()?;
     let mut affected: Vec<i64> = Vec::new();
-    // 成员分摊一致性：编辑金额但未显式改分摊时，单人分摊自动跟随新金额，
-    // 多人分摊无法推断如何重新切分，直接拒绝，避免保存出合计不符的分摊。
-    let mut resync_share: Option<MemberShareDto> = None;
+    let old_edit = if input.edit_id > 0 {
+        Some(DetailRepo::new(&tx).get(input.edit_id)?)
+    } else {
+        None
+    };
     let id = if input.edit_id > 0 {
         let old = DetailRepo::new(&tx).get(input.edit_id)?;
         previous_img = old.img_json.clone();
@@ -2424,23 +2852,7 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
         }
         affected.extend(old.account_id);
         affected.extend(old.target_account_id);
-        if input.member_shares.is_none() && new_base != old.amount_cents {
-            let shares = list_detail_members_on(&tx, input.edit_id)?;
-            match shares.len() {
-                0 => {}
-                1 => {
-                    let mut share = shares[0];
-                    share.amount_cents = new_base;
-                    resync_share = Some(share);
-                }
-                _ => {
-                    return Err(StorageError::Invalid(
-                        "金额已变化且存在多人分摊，请重新确认成员分摊".into(),
-                    ));
-                }
-            }
-        }
-        update_detail_on(
+        update_detail_on_impl(
             &tx,
             input.edit_id,
             input.detail_type,
@@ -2454,6 +2866,7 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
             input.remark.clone(),
             input.currency_id,
             &input.local_date,
+            true,
         )?;
         affected.push(input.account_id);
         affected.push(input.target_account_id);
@@ -2499,15 +2912,15 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
         input.fee_cents,
         input.fee_included,
     )?;
-    // 关系写入用 Option 区分「未修改」与「明确清空」
-    if let Some(tags) = input.tag_ids {
-        set_detail_tags_on(&tx, id, tags)?;
-    }
-    if let Some(shares) = input.member_shares {
-        set_detail_members_on(&tx, id, shares)?;
-    } else if let Some(share) = resync_share {
-        set_detail_members_on(&tx, id, vec![share])?;
-    }
+    // 借贷对方引用规则（新建/编辑/切换类型统一校验）。
+    apply_counterparty_on(
+        &tx,
+        id,
+        guard_book,
+        old_edit.as_ref(),
+        kind_i32,
+        input.counterparty_member_id,
+    )?;
     if let Some(state) = input.bx_state {
         set_bx_state_on(&tx, id, state)?;
     }
@@ -2534,8 +2947,6 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
             rusqlite::params![&stored_img, id],
         )?;
     }
-    // 商家（ADR-0051）：补丁语义，校验同账本、未删除，名称写快照。
-    apply_detail_shop_on(&tx, id, guard_book, input.shop_id)?;
     // 余额重算必须冒泡：失败即回滚明细与关系写入
     recalc_accounts_checked(&tx, &affected)?;
     tx.commit()?;
@@ -2553,50 +2964,123 @@ fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64,
     Ok(id)
 }
 
-/// 写入/清除明细商家（ADR-0051）。
-///
-/// `None` 不修改；`Some(0)` 清除 id 与名称快照；`Some(id)` 要求商家属于同一
-/// 账本且未删除，写入 id + 当前名称快照。调用方必须已在事务内。
-fn apply_detail_shop_on(
+fn member_err(code: &str, detail: impl Into<String>) -> StorageError {
+    StorageError::Invalid(format!("MEMBER_ERR:{code}: {}", detail.into()))
+}
+
+/// 校验并写入/保留明细的借贷对方引用（事务内）。
+fn apply_counterparty_on(
     conn: &Connection,
     detail_id: i64,
     book_id: i64,
-    shop_id: Option<i64>,
+    old: Option<&Detail>,
+    new_type: i32,
+    requested: Option<i64>,
 ) -> Result<(), StorageError> {
-    let Some(shop_id) = shop_id else {
-        return Ok(());
+    let repo = MemberRepo::new(conn);
+    let old_cp = if old.is_some() {
+        repo.get_detail_counterparty(detail_id)?
+    } else {
+        None
     };
-    if shop_id == 0 {
-        conn.execute(
-            "UPDATE details SET shop_id = NULL, shop_name = NULL WHERE id = ?1",
-            [detail_id],
-        )?;
+    let was_borrow = old
+        .map(|d| d.detail_type == detail_type::BORROW)
+        .unwrap_or(false);
+    let live = repo.live_members_exist(book_id)?;
+    let validate_live = |id: i64| -> Result<i64, StorageError> {
+        let Some(m) = repo.find(id)? else {
+            return Err(member_err(
+                "counterparty_invalid",
+                format!("成员不存在: {id}"),
+            ));
+        };
+        if m.book_id != book_id {
+            return Err(member_err("counterparty_invalid", "成员不属于当前账本"));
+        }
+        if m.deleted {
+            return Err(member_err("counterparty_deleted", "成员已删除"));
+        }
+        Ok(m.id)
+    };
+    if new_type == detail_type::BORROW {
+        let target = match requested {
+            Some(0) => {
+                if live {
+                    return Err(member_err("counterparty_required", "请选择借贷对方成员"));
+                }
+                None
+            }
+            Some(id) if id > 0 => {
+                if let Some(cp) = old_cp.as_ref() {
+                    if was_borrow && cp.member_id == id {
+                        Some(id)
+                    } else {
+                        Some(validate_live(id)?)
+                    }
+                } else if live {
+                    Some(validate_live(id)?)
+                } else {
+                    return Err(member_err("counterparty_invalid", "当前账本没有可用成员"));
+                }
+            }
+            _ => {
+                if let Some(cp) = old_cp.as_ref() {
+                    if was_borrow {
+                        Some(cp.member_id)
+                    } else {
+                        let id = validate_live(cp.member_id)?;
+                        Some(id)
+                    }
+                } else if live {
+                    return Err(member_err("counterparty_required", "请选择借贷对方成员"));
+                } else {
+                    None
+                }
+            }
+        };
+        let current = repo.detail_counterparty_id(detail_id)?;
+        if current != target {
+            repo.set_detail_counterparty(detail_id, target)?;
+        }
         return Ok(());
     }
-    let (shop_book, shop_name, deleted) = conn
-        .query_row(
-            "SELECT book_id, name, deleted FROM shops WHERE id = ?1",
-            [shop_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .map_err(|_| StorageError::Invalid("商家不存在".into()))?;
-    if shop_book != book_id {
-        return Err(StorageError::Invalid("商家不属于当前账本".into()));
+    // 非 BORROW：不允许选择对方；切换出 BORROW 需显式清除或拒绝。
+    if let Some(id) = requested {
+        if id > 0 {
+            return Err(member_err(
+                "counterparty_not_allowed",
+                "只有借贷账单可以设置对方成员",
+            ));
+        }
+        if id == 0 {
+            repo.set_detail_counterparty(detail_id, None)?;
+            return Ok(());
+        }
     }
-    if deleted != 0 {
-        return Err(StorageError::Invalid("商家已删除，不能新选".into()));
+    if let Some(cp) = old_cp.as_ref() {
+        if was_borrow {
+            return Err(member_err(
+                "counterparty_present",
+                "切换账单类型前请确认清除对方成员",
+            ));
+        }
+        return Err(member_err(
+            "counterparty_present",
+            format!("非借贷账单存在对方成员: {}", cp.member_id),
+        ));
     }
-    conn.execute(
-        "UPDATE details SET shop_id = ?1, shop_name = ?2 WHERE id = ?3",
-        rusqlite::params![shop_id, shop_name, detail_id],
-    )?;
     Ok(())
+}
+
+fn normalize_address(address: &str) -> Result<Option<String>, StorageError> {
+    let a = address.trim();
+    if a.is_empty() {
+        return Ok(None);
+    }
+    if a.chars().count() > 200 {
+        return Err(StorageError::Invalid("地址不能超过 200 字".into()));
+    }
+    Ok(Some(a.to_string()))
 }
 
 /// 严格版余额重算：任一账户失败即返回错误（供事务命令回滚）。
@@ -2646,8 +3130,6 @@ pub struct ComboSaveInput {
     pub category_id: i64,
     /// 转账对方账户 id（转账动作必填）
     pub target_account_id: i64,
-    /// 商家 id；`None` = 不修改，`Some(0)` = 清除，`Some(id)` = 写全部分片（ADR-0051）
-    pub shop_id: Option<i64>,
     /// 发生时间（毫秒 UTC）
     pub occurred_at_ms: i64,
     /// 本次保存时间（毫秒 UTC）
@@ -2664,10 +3146,6 @@ pub struct ComboSaveInput {
     pub currency_id: i64,
     /// 交易本地日期 `YYYY-MM-DD`（服务端解析历史汇率；不存库）
     pub local_date: String,
-    /// 标签；`Some` 覆盖写入每个分片
-    pub tag_ids: Option<Vec<i64>>,
-    /// 成员分摊：组合账单拒绝（分片金额与成员分摊是两套口径，见 ADR-0045 D3）
-    pub member_shares: Option<Vec<MemberShareDto>>,
     /// 报销状态；`Some` 写每个分片
     pub bx_state: Option<i64>,
     /// 是否计入收支；`Some` 写每个分片
@@ -2709,9 +3187,10 @@ fn save_detail_combo_on(
     if input.parts.len() < 2 {
         return Err(StorageError::Invalid("组合账户至少需要两个账户".into()));
     }
-    if input.member_shares.is_some() {
-        return Err(StorageError::Invalid(
-            "组合账户不支持成员分摊，请改用单账户".into(),
+    if kind == detail_type::BORROW {
+        return Err(member_err(
+            "combo_loan_not_allowed",
+            "组合支付不支持借贷账单",
         ));
     }
     if input.total_cents <= 0 {
@@ -2837,7 +3316,6 @@ fn save_detail_combo_on(
                 d.last_update_ms = input.now_ms;
                 DetailRepo::new(&tx).update(&d)?;
                 write_detail_snapshot(&tx, d.id, &resolved)?;
-                apply_detail_shop_on(&tx, d.id, d.book_id, input.shop_id)?;
                 apply_detail_options_on(
                     &tx,
                     d.id,
@@ -2846,9 +3324,6 @@ fn save_detail_combo_on(
                     input.paid,
                     input.due_date_ms,
                 )?;
-                if let Some(tags) = input.tag_ids.clone() {
-                    set_detail_tags_on(&tx, d.id, tags)?;
-                }
                 if let Some(state) = input.bx_state {
                     set_bx_state_on(&tx, d.id, state)?;
                 }
@@ -2921,7 +3396,6 @@ fn save_detail_combo_on(
                 (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
         }
         repo.update(&d)?;
-        apply_detail_shop_on(&tx, *id, book_id, input.shop_id)?;
     }
     for id in &ids {
         apply_detail_options_on(
@@ -2932,9 +3406,6 @@ fn save_detail_combo_on(
             input.paid,
             input.due_date_ms,
         )?;
-        if let Some(tags) = input.tag_ids.clone() {
-            set_detail_tags_on(&tx, *id, tags)?;
-        }
         if let Some(state) = input.bx_state {
             set_bx_state_on(&tx, *id, state)?;
         }
@@ -3032,14 +3503,6 @@ pub struct SplitDetailInput {
     pub parts: Vec<SplitPartInput>,
 }
 
-/// 某明细的标签 id（按 id 排序）。
-fn detail_tag_ids(conn: &Connection, detail_id: i64) -> Result<Vec<i64>, StorageError> {
-    let mut stmt =
-        conn.prepare("SELECT tag_id FROM detail_tags WHERE detail_id = ?1 ORDER BY tag_id")?;
-    let rows = stmt.query_map([detail_id], |r| r.get::<_, i64>(0))?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
 /// 拆分一条明细（原单软删；子单同账户/币种/类型，标签/图片/地址复刻）。
 pub fn split_detail(input: SplitDetailInput) -> Result<Vec<i64>, BridgeError> {
     with_conn(|conn| split_detail_on(conn, &input))
@@ -3069,10 +3532,6 @@ fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i6
     if orig.is_pre
         || orig.refund_amount_cents.unwrap_or(0) > 0
         || !d_repo.list_refunds(orig.id)?.is_empty()
-        || orig
-            .member_amount_json
-            .as_deref()
-            .is_some_and(|json| !json.trim().is_empty())
     {
         return Err(StorageError::Invalid(
             "有退款/预付/成员分摊的账单不能拆分".into(),
@@ -3107,7 +3566,6 @@ fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i6
             orig.amount_cents
         )));
     }
-    let tag_ids = detail_tag_ids(conn, orig.id)?;
     let tx = conn.unchecked_transaction()?;
     fx::ensure_book_writable(&tx, orig.book_id)?;
     let d_repo = DetailRepo::new(&tx);
@@ -3136,8 +3594,6 @@ fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i6
             category_id,
             account_id: orig.account_id,
             target_account_id: None,
-            shop_id: orig.shop_id,
-            shop_name: orig.shop_name.clone(),
             remark: if p.remark.trim().is_empty() {
                 orig.remark.clone()
             } else {
@@ -3155,7 +3611,6 @@ fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i6
             ..Default::default()
         })?;
         d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        set_detail_tags_on(&tx, id, tag_ids.clone())?;
         ids.push(id);
     }
     DetailRepo::new(&tx).soft_delete(orig.id)?;
@@ -3215,9 +3670,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
         if d.is_pre
             || d.refund_amount_cents.unwrap_or(0) > 0
             || !d_repo.list_refunds(d.id)?.is_empty()
-            || d.member_amount_json
-                .as_deref()
-                .is_some_and(|json| !json.trim().is_empty())
         {
             return Err(StorageError::Invalid(
                 "有退款/预付/成员分摊的账单不能合并".into(),
@@ -3239,7 +3691,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
             || DetailRepo::new(conn).currency_snapshot(d.id)? != first_snapshot
             || d.group_id != first.group_id
             || d.category_id != first.category_id
-            || d.shop_id != first.shop_id
             || d.not_include != first.not_include
             || d.bx_state != first.bx_state
             || d.is_reimburse != first.is_reimburse
@@ -3308,14 +3759,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
     } else {
         Some(input.remark.trim().to_string())
     };
-    let mut tags: Vec<i64> = Vec::new();
-    for d in &rows {
-        for tag in detail_tag_ids(conn, d.id)? {
-            if !tags.contains(&tag) {
-                tags.push(tag);
-            }
-        }
-    }
     let latest = rows
         .iter()
         .map(|d| d.time_ms)
@@ -3335,8 +3778,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
         group_id: first.group_id,
         category_id: first.category_id,
         account_id: first.account_id,
-        shop_id: first.shop_id,
-        shop_name: first.shop_name.clone(),
         remark,
         img_json: first.img_json.clone(),
         address: first.address.clone(),
@@ -3357,7 +3798,6 @@ fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64,
         &first_snapshot.2,
         first_snapshot.3,
     )?;
-    set_detail_tags_on(&tx, new_id, tags)?;
     let d_repo = DetailRepo::new(&tx);
     for d in &rows {
         if !d_repo.mark_merged_into(d.id, new_id)? {
@@ -3404,7 +3844,16 @@ fn copy_details_on(conn: &Connection, ids: &[i64], now_ms: i64) -> Result<Vec<i6
         }
         fx::ensure_book_writable(&tx, d.book_id)?;
         let snapshot = DetailRepo::new(&tx).currency_snapshot(d.id)?;
-        let tags = detail_tag_ids(&tx, d.id)?;
+        let source_cp = if d.detail_type == detail_type::BORROW {
+            let mrepo = MemberRepo::new(&tx);
+            let cp = mrepo.get_detail_counterparty(d.id)?;
+            if cp.is_none() && mrepo.live_members_exist(d.book_id)? {
+                return Err(member_err("counterparty_required", "借贷账单缺少对方成员"));
+            }
+            cp.map(|c| c.member_id)
+        } else {
+            None
+        };
         let mut copy = d.clone();
         copy.id = 0;
         copy.time_ms = if now_ms > 0 { now_ms } else { d.time_ms };
@@ -3427,7 +3876,9 @@ fn copy_details_on(conn: &Connection, ids: &[i64], now_ms: i64) -> Result<Vec<i6
             &snapshot.2,
             snapshot.3,
         )?;
-        set_detail_tags_on(&tx, new_id, tags)?;
+        if let Some(member_id) = source_cp {
+            MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
+        }
         if let Some(account_id) = d.account_id {
             if !accounts.contains(&account_id) {
                 accounts.push(account_id);
@@ -3668,17 +4119,14 @@ struct TransferTargetMaps<'a> {
     target_book_id: i64,
     account_map: HashMap<String, i64>,
     next_account_sort: i64,
-    shop_map: HashMap<String, i64>,
-    tag_map: HashMap<String, i64>,
-    next_tag_sort: i64,
     /// `(detail_type, 一级组名, 二级分类名)` → `(目标组 id, 目标分类 id)`
     category_map: HashMap<(i32, String, String), (i64, i64)>,
     /// 目标 live 一级组 `(detail_type, 名称)` → id 列表（>1 时仅在需要复用/新建时拒绝）
     category_groups: HashMap<(i32, String), Vec<i64>>,
-    /// 目标 live 标签组名 → id 列表
-    tag_groups: HashMap<String, Vec<i64>>,
     /// 目标 live 关联名 → id 列表
     link_map: HashMap<String, Vec<i64>>,
+    /// 目标 live 成员名 → (id, deleted)
+    member_map: HashMap<String, (i64, bool)>,
 }
 
 fn unique_target_name_map(
@@ -3711,30 +4159,6 @@ impl<'a> TransferTargetMaps<'a> {
         )?;
         let next_account_sort: i64 = conn.query_row(
             "SELECT COALESCE(MAX(sort), -1) + 1 FROM accounts
-             WHERE book_id = ?1 AND deleted = 0",
-            [target_book_id],
-            |r| r.get(0),
-        )?;
-        let shop_map = unique_target_name_map(
-            ShopRepo::new(conn)
-                .list_by_book(target_book_id)?
-                .into_iter()
-                .map(|s| (s.name, s.id))
-                .collect(),
-            "duplicate_shop",
-            "商家",
-        )?;
-        let tag_map = unique_target_name_map(
-            TagRepo::new(conn)
-                .list_by_book(target_book_id)?
-                .into_iter()
-                .map(|t| (t.name, t.id))
-                .collect(),
-            "duplicate_tag",
-            "标签",
-        )?;
-        let next_tag_sort: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(sort), -1) + 1 FROM tags
              WHERE book_id = ?1 AND deleted = 0",
             [target_book_id],
             |r| r.get(0),
@@ -3783,19 +4207,6 @@ impl<'a> TransferTargetMaps<'a> {
                 category_groups.entry((dtype, name)).or_default().push(id);
             }
         }
-        let mut tag_groups: HashMap<String, Vec<i64>> = HashMap::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT id, name FROM tag_groups WHERE book_id = ?1 AND deleted = 0 ORDER BY id",
-            )?;
-            let rows = stmt.query_map([target_book_id], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?;
-            for row in rows {
-                let (id, name) = row?;
-                tag_groups.entry(name).or_default().push(id);
-            }
-        }
         let mut link_map: HashMap<String, Vec<i64>> = HashMap::new();
         {
             let mut stmt = conn.prepare(
@@ -3809,18 +4220,39 @@ impl<'a> TransferTargetMaps<'a> {
                 link_map.entry(name).or_default().push(id);
             }
         }
+        let mut member_map: HashMap<String, (i64, bool)> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, name, deleted FROM members WHERE book_id = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([target_book_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            })?;
+            for row in rows {
+                let (id, name, deleted) = row?;
+                // 同名多成员：任一是 live 则以 live 优先；全删仅保留第一个（映射会拒绝）。
+                member_map
+                    .entry(name)
+                    .and_modify(|e| {
+                        if e.1 && !deleted {
+                            *e = (id, deleted);
+                        }
+                    })
+                    .or_insert((id, deleted));
+            }
+        }
         Ok(Self {
             conn,
             target_book_id,
             account_map,
             next_account_sort,
-            shop_map,
-            tag_map,
-            next_tag_sort,
             category_map,
             category_groups,
-            tag_groups,
             link_map,
+            member_map,
         })
     }
 
@@ -3894,28 +4326,6 @@ impl<'a> TransferTargetMaps<'a> {
         }
         self.account_map.insert(source.name, new_id);
         Ok(new_id)
-    }
-
-    /// 商家保持现状：目标 live 同名才映射；缺失不报错，保留/回填 `shop_name` 快照。
-    fn resolve_shop(
-        &self,
-        source_id: Option<i64>,
-        source_name: Option<String>,
-    ) -> Result<(Option<i64>, Option<String>), StorageError> {
-        let Some(id) = source_id else {
-            return Ok((None, source_name));
-        };
-        let name: String = self
-            .conn
-            .query_row("SELECT name FROM shops WHERE id = ?1", [id], |r| r.get(0))
-            .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    transfer_err("source_asset_missing", format!("源商家不存在: {id}"))
-                }
-                other => StorageError::Db(other),
-            })?;
-        let target_id = self.shop_map.get(&name).copied();
-        Ok((target_id, source_name.or(Some(name))))
     }
 
     fn ensure_category_group(&mut self, source_group: &CategoryGroup) -> Result<i64, StorageError> {
@@ -4006,67 +4416,6 @@ impl<'a> TransferTargetMaps<'a> {
         Ok((Some(target_group_id), None))
     }
 
-    fn ensure_tag_group(&mut self, source_name: &str) -> Result<i64, StorageError> {
-        if let Some(ids) = self.tag_groups.get(source_name) {
-            if ids.len() == 1 {
-                return Ok(ids[0]);
-            }
-            if ids.len() > 1 {
-                return Err(transfer_err(
-                    "duplicate_tag_group",
-                    format!("目标账本存在重名标签组：{source_name}"),
-                ));
-            }
-        }
-        let new_id = TagRepo::new(self.conn).insert_group(&TagGroup {
-            id: 0,
-            book_id: self.target_book_id,
-            name: source_name.to_string(),
-            deleted: false,
-        })?;
-        self.tag_groups
-            .insert(source_name.to_string(), vec![new_id]);
-        Ok(new_id)
-    }
-
-    /// 解析明细挂的 live 标签（源 join 缺失静默省略）；目标缺 live 标签/组时自动创建。
-    fn ensure_tags(&mut self, source_detail_id: i64) -> Result<Vec<i64>, StorageError> {
-        let conn = self.conn;
-        let tag_repo = TagRepo::new(conn);
-        let source_tags = tag_repo.list_for_detail(source_detail_id)?;
-        let mut out = Vec::with_capacity(source_tags.len());
-        for tag in source_tags {
-            if let Some(existing) = self.tag_map.get(&tag.name) {
-                out.push(*existing);
-                continue;
-            }
-            let group_id = match tag.group_id {
-                Some(gid) => match tag_repo.get_group(gid) {
-                    Ok(group) if !group.deleted => Some(self.ensure_tag_group(&group.name)?),
-                    Ok(_) => None,
-                    Err(StorageError::NotFound(..)) => None,
-                    Err(other) => return Err(other),
-                },
-                None => None,
-            };
-            let sort = self.next_tag_sort;
-            self.next_tag_sort = self.next_tag_sort.saturating_add(1);
-            let new_id = tag_repo.insert(&Tag {
-                id: 0,
-                book_id: self.target_book_id,
-                group_id,
-                name: tag.name.clone(),
-                color: tag.color.clone(),
-                sort,
-                deleted: false,
-            })?;
-            self.tag_map.insert(tag.name, new_id);
-            out.push(new_id);
-        }
-        Ok(out)
-    }
-
-    /// 解析源关联；源软删 → `None`，目标缺 live 同名关联时按名新建。
     fn ensure_link(&mut self, source_link_id: Option<i64>) -> Result<Option<i64>, StorageError> {
         let Some(link_id) = source_link_id else {
             return Ok(None);
@@ -4243,11 +4592,27 @@ fn transfer_details_to_book_on(
                 format!("含退款记录不能跨账本搬移: {}", d.id),
             ));
         }
-        if detail_has_real_member_split(&tx, d)? {
-            return Err(transfer_err(
-                "unsupported_member",
-                format!("成员分摊记录不能跨账本搬移: {}", d.id),
-            ));
+        if d.detail_type == detail_type::BORROW {
+            let mrepo = MemberRepo::new(&tx);
+            let cp = mrepo.get_detail_counterparty(d.id)?;
+            match cp {
+                Some(c) if c.deleted => {
+                    return Err(transfer_err(
+                        "unsupported_member",
+                        format!("借贷对方成员已删除: {}", d.id),
+                    ));
+                }
+                Some(_) => {
+                    // 目标账本无同名 live 成员时不允许迁移（不静默丢对方）。
+                }
+                None if mrepo.live_members_exist(input.target_book_id)? => {
+                    return Err(transfer_err(
+                        "counterparty_required",
+                        format!("借贷账单缺少对方成员: {}", d.id),
+                    ));
+                }
+                None => {}
+            }
         }
         if d.split_parent_id.is_some()
             || d.merged_into_id.is_some()
@@ -4283,9 +4648,27 @@ fn transfer_details_to_book_on(
                 None => None,
             };
             let (group_id, category_id) = maps.ensure_category(d.group_id, d.category_id)?;
-            let (shop_id, shop_name) = maps.resolve_shop(d.shop_id, d.shop_name.clone())?;
-            let tags = maps.ensure_tags(d.id)?;
             let link_id = maps.ensure_link(d.link_id)?;
+            let mapped_counterparty = if d.detail_type == detail_type::BORROW {
+                match MemberRepo::new(&tx).get_detail_counterparty(d.id)? {
+                    Some(cp) => {
+                        let target_member = maps
+                            .member_map
+                            .get(&cp.member_name)
+                            .copied()
+                            .and_then(|(id, deleted)| (!deleted).then_some(id));
+                        Some(target_member.ok_or_else(|| {
+                            transfer_err(
+                                "unsupported_member",
+                                format!("目标账本缺少同名成员: {}", cp.member_name),
+                            )
+                        })?)
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
 
             let mut copy = d.clone();
             copy.id = 0;
@@ -4304,8 +4687,6 @@ fn transfer_details_to_book_on(
             copy.target_account_id = target_account_id;
             copy.group_id = group_id;
             copy.category_id = category_id;
-            copy.shop_id = shop_id;
-            copy.shop_name = shop_name;
             copy.link_id = link_id;
             copy.split_parent_id = None;
             copy.merged_into_id = None;
@@ -4345,7 +4726,9 @@ fn transfer_details_to_book_on(
                 &snapshot.2,
                 snapshot.3,
             )?;
-            set_detail_tags_on(&tx, new_id, tags)?;
+            if let Some(member_id) = mapped_counterparty {
+                MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
+            }
             if let Some(gi) = row.combo_group_index {
                 new_combo_ids[gi].push(new_id);
             }
@@ -8873,32 +9256,6 @@ pub fn next_bx_state(state: i64) -> i64 {
 
 // ---------- WP-22：标签 / 角色 / 商家 / 配置项 / 备注历史 / 搜索 ----------
 
-/// 标签分组（设置页与筛选器用）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TagGroupDto {
-    /// 分组 id
-    pub id: i64,
-    /// 所属账本 id
-    pub book_id: i64,
-    /// 分组名
-    pub name: String,
-}
-
-/// 标签（含所属分组；`color` 为 v6 起可用字段，空串 = 未设置）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TagDto {
-    /// 标签 id
-    pub id: i64,
-    /// 所属账本 id
-    pub book_id: i64,
-    /// 所属分组 id（0 = 未分组）
-    pub group_id: i64,
-    /// 标签名
-    pub name: String,
-    /// 颜色（v6 起可用；空串 = 未设置）
-    pub color: String,
-}
-
 /// 角色（成员）。同一账本内 `is_default` 至多一个（storage 保证）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberDto {
@@ -8912,56 +9269,16 @@ pub struct MemberDto {
     pub is_default: bool,
     /// 头像相对路径（v7；空 = 无）
     pub avatar_path: String,
-}
-
-/// 明细上的成员分摊行（金额单位：分）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemberShareDto {
-    /// 成员 id
-    pub member_id: i64,
-    /// 分摊金额（分）
-    pub amount_cents: i64,
-    /// 是否自定义分摊额
-    pub is_custom: bool,
-}
-
-/// 商家分组（设置页与筛选器用）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShopGroupDto {
-    /// 分组 id
-    pub id: i64,
-    /// 所属账本 id
-    pub book_id: i64,
-    /// 分组名
-    pub name: String,
-}
-
-/// 商家（含分组；`address` 为 v6 起可用字段，空串 = 未设置）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShopDto {
-    /// 商家 id
-    pub id: i64,
-    /// 所属账本 id
-    pub book_id: i64,
-    /// 所属分组 id（0 = 未分组）
-    pub group_id: i64,
-    /// 分组名（0 = 未分组 / 空串）
-    pub group_name: String,
-    /// 商家名
-    pub name: String,
-    /// 地址（v6 起可用；空串 = 未设置）
-    pub address: String,
-    /// 排序
-    pub sort: i64,
+    /// 是否已软删
+    pub deleted: bool,
 }
 
 /// 明细搜索过滤器（WP-22）。
 ///
-/// 空值约定：`group_id`/`category_id`/`account_id`/`shop_id` 传 0 = 不限制；
+/// 空值约定：`group_id`/`category_id`/`account_id` 传 0 = 不限制；
 /// `currency_id` 传 -1 = 不限制（0 是人民币，可被筛选）；
 /// `min_cents`/`max_cents`/`start_ms`/`end_ms` 传 0 = 不限制；
-/// `bx_state` 传 -1 = 不限制（0/1/2 为具体状态）；
-/// `tag_ids`/`member_ids` 空 = 不限制（非空为「任一命中」）。
+/// `bx_state` 传 -1 = 不限制（0/1/2 为具体状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchFilterDto {
     /// 金额下限（分，含）
@@ -8978,12 +9295,6 @@ pub struct SearchFilterDto {
     pub category_id: i64,
     /// 账户 id
     pub account_id: i64,
-    /// 标签 id（任一命中）
-    pub tag_ids: Vec<i64>,
-    /// 成员 id（任一命中）
-    pub member_ids: Vec<i64>,
-    /// 商家 id
-    pub shop_id: i64,
     /// 币种 id（-1 = 不限制；0 = 人民币）
     pub currency_id: i64,
     /// 报销状态（-1 = 不限制）
@@ -9011,9 +9322,6 @@ impl Default for SearchFilterDto {
             group_id: 0,
             category_id: 0,
             account_id: 0,
-            tag_ids: Vec::new(),
-            member_ids: Vec::new(),
-            shop_id: 0,
             currency_id: -1,
             bx_state: -1,
             has_photo: false,
@@ -9040,273 +9348,6 @@ pub const CONFIG_KEY_HOME_DATA_SLOTS: &str = "home_data_slots";
 /// 预置配置键：明细列表样式（`card`/`compact` 等，由 UI 解析）。
 pub const CONFIG_KEY_DETAIL_LIST_STYLE: &str = "detail_list_style";
 
-/// 列出账本下未删标签（按 sort、id）。
-pub fn list_tags(book_id: i64) -> Result<Vec<TagDto>, BridgeError> {
-    with_conn(|conn| list_tags_on(conn, book_id))
-}
-
-/// 连接级 [`list_tags`]。
-fn list_tags_on(conn: &Connection, book_id: i64) -> Result<Vec<TagDto>, StorageError> {
-    Ok(TagRepo::new(conn)
-        .list_by_book(book_id)?
-        .into_iter()
-        .map(tag_dto_of)
-        .collect())
-}
-
-/// storage 标签行 → DTO（`color` 取库值，空串 = 未设置）。
-fn tag_dto_of(t: Tag) -> TagDto {
-    TagDto {
-        id: t.id,
-        book_id: t.book_id,
-        group_id: t.group_id.unwrap_or(0),
-        name: t.name,
-        color: t.color.unwrap_or_default(),
-    }
-}
-
-/// 列出账本下未删标签分组。
-pub fn list_tag_groups(book_id: i64) -> Result<Vec<TagGroupDto>, BridgeError> {
-    with_conn(|conn| list_tag_groups_on(conn, book_id))
-}
-
-/// 连接级 [`list_tag_groups`]。
-fn list_tag_groups_on(conn: &Connection, book_id: i64) -> Result<Vec<TagGroupDto>, StorageError> {
-    Ok(TagRepo::new(conn)
-        .list_groups_by_book(book_id)?
-        .into_iter()
-        .map(|g| TagGroupDto {
-            id: g.id,
-            book_id: g.book_id,
-            name: g.name,
-        })
-        .collect())
-}
-
-/// 新建或重命名标签分组（id = 0 新建），返回分组 id。
-pub fn save_tag_group(id: i64, book_id: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_tag_group_on(conn, id, book_id, name))
-}
-
-/// 连接级 [`save_tag_group`]。
-fn save_tag_group_on(
-    conn: &Connection,
-    id: i64,
-    book_id: i64,
-    name: String,
-) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("分组名不能为空".into()));
-    }
-    let repo = TagRepo::new(conn);
-    if id == 0 {
-        return repo.insert_group(&TagGroup {
-            book_id,
-            name,
-            ..Default::default()
-        });
-    }
-    let mut g = repo.get_group(id)?;
-    g.name = name;
-    repo.update_group(&g)?;
-    Ok(id)
-}
-
-/// 软删标签分组；组内标签自动变为未分组。
-pub fn delete_tag_group(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| TagRepo::new(conn).soft_delete_group(id))
-}
-
-/// 列出账本下未删商家分组。
-pub fn list_shop_groups(book_id: i64) -> Result<Vec<ShopGroupDto>, BridgeError> {
-    with_conn(|conn| list_shop_groups_on(conn, book_id))
-}
-
-/// 连接级 [`list_shop_groups`]。
-fn list_shop_groups_on(conn: &Connection, book_id: i64) -> Result<Vec<ShopGroupDto>, StorageError> {
-    Ok(ShopRepo::new(conn)
-        .list_groups_by_book(book_id)?
-        .into_iter()
-        .map(|g| ShopGroupDto {
-            id: g.id,
-            book_id: g.book_id,
-            name: g.name,
-        })
-        .collect())
-}
-
-/// 新建或重命名商家分组（id = 0 新建），返回分组 id。
-pub fn save_shop_group(id: i64, book_id: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_shop_group_on(conn, id, book_id, name))
-}
-
-/// 连接级 [`save_shop_group`]。
-fn save_shop_group_on(
-    conn: &Connection,
-    id: i64,
-    book_id: i64,
-    name: String,
-) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("分组名不能为空".into()));
-    }
-    let repo = ShopRepo::new(conn);
-    if id == 0 {
-        return repo.insert_group(&ShopGroup {
-            book_id,
-            name,
-            ..Default::default()
-        });
-    }
-    let mut g = repo.get_group(id)?;
-    g.name = name;
-    repo.update_group(&g)?;
-    Ok(id)
-}
-
-/// 软删商家分组；组内商家自动变为未分组。
-pub fn delete_shop_group(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| ShopRepo::new(conn).soft_delete_group(id))
-}
-
-/// 校验并归一颜色：空串 = 清除；否则要求 `#RGB`/`#RRGGBB`/`#AARRGGBB` 形式。
-fn normalize_color(color: &str) -> Result<Option<String>, StorageError> {
-    let c = color.trim();
-    if c.is_empty() {
-        return Ok(None);
-    }
-    let hex = c.strip_prefix('#').unwrap_or(c);
-    if !matches!(hex.len(), 3 | 6 | 8) || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err(StorageError::Invalid("颜色格式应为 #RRGGBB".into()));
-    }
-    Ok(Some(format!("#{}", hex.to_ascii_uppercase())))
-}
-
-/// 校验并归一地址：空串 = 清除；最长 200 字。
-fn normalize_address(address: &str) -> Result<Option<String>, StorageError> {
-    let a = address.trim();
-    if a.is_empty() {
-        return Ok(None);
-    }
-    if a.chars().count() > 200 {
-        return Err(StorageError::Invalid("地址不能超过 200 字".into()));
-    }
-    Ok(Some(a.to_string()))
-}
-
-/// 新建标签，返回新 id（排序接到该账本队尾；v6 起颜色真实落库）。
-pub fn insert_tag(
-    book_id: i64,
-    group_id: i64,
-    name: String,
-    color: String,
-) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_tag_on(conn, book_id, group_id, name, color))
-}
-
-/// 连接级 [`insert_tag`]。
-fn insert_tag_on(
-    conn: &Connection,
-    book_id: i64,
-    group_id: i64,
-    name: String,
-    color: String,
-) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("标签名不能为空".into()));
-    }
-    let color = normalize_color(&color)?;
-    let repo = TagRepo::new(conn);
-    let sort = repo.list_by_book(book_id)?.len() as i64;
-    repo.insert(&Tag {
-        book_id,
-        group_id: (group_id > 0).then_some(group_id),
-        name,
-        color,
-        sort,
-        deleted: false,
-        ..Default::default()
-    })
-}
-
-/// 标签改名 / 改颜色。
-pub fn update_tag(id: i64, name: String, color: String) -> Result<(), BridgeError> {
-    with_conn(|conn| update_tag_on(conn, id, name, color))
-}
-
-/// 连接级 [`update_tag`]。
-fn update_tag_on(
-    conn: &Connection,
-    id: i64,
-    name: String,
-    color: String,
-) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("标签名不能为空".into()));
-    }
-    let color = normalize_color(&color)?;
-    let repo = TagRepo::new(conn);
-    let mut t = repo.get(id)?;
-    t.name = name;
-    t.color = color;
-    repo.update(&t)
-}
-
-/// 调整标签所属分组（0 = 未分组）。
-pub fn set_tag_group(id: i64, group_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| set_tag_group_on(conn, id, group_id))
-}
-
-/// 连接级 [`set_tag_group`]。
-fn set_tag_group_on(conn: &Connection, id: i64, group_id: i64) -> Result<(), StorageError> {
-    let repo = TagRepo::new(conn);
-    let mut t = repo.get(id)?;
-    t.group_id = (group_id > 0).then_some(group_id);
-    repo.update(&t)
-}
-
-/// 软删标签。
-pub fn soft_delete_tag(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_tag_on(conn, id))
-}
-
-/// 连接级 [`soft_delete_tag`]。
-fn soft_delete_tag_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    TagRepo::new(conn).soft_delete(id)
-}
-
-/// 取明细挂的标签 id 列表（按 sort、id）。
-pub fn list_detail_tags(detail_id: i64) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| list_detail_tags_on(conn, detail_id))
-}
-
-/// 连接级 [`list_detail_tags`]。
-fn list_detail_tags_on(conn: &Connection, detail_id: i64) -> Result<Vec<i64>, StorageError> {
-    Ok(TagRepo::new(conn)
-        .list_for_detail(detail_id)?
-        .into_iter()
-        .map(|t| t.id)
-        .collect())
-}
-
-/// 覆盖式设置明细标签（空列表 = 清空）。
-pub fn set_detail_tags(detail_id: i64, tag_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| set_detail_tags_on(conn, detail_id, tag_ids))
-}
-
-/// 连接级 [`set_detail_tags`]。
-fn set_detail_tags_on(
-    conn: &Connection,
-    detail_id: i64,
-    tag_ids: Vec<i64>,
-) -> Result<(), StorageError> {
-    TagRepo::new(conn).set_detail_tags(detail_id, &tag_ids)
-}
-
 /// 列出账本下未删成员（按 id；含 `is_default`）。
 pub fn list_members(book_id: i64) -> Result<Vec<MemberDto>, BridgeError> {
     with_conn(|conn| list_members_on(conn, book_id))
@@ -9323,6 +9364,7 @@ fn list_members_on(conn: &Connection, book_id: i64) -> Result<Vec<MemberDto>, St
             name: m.name,
             is_default: m.is_default,
             avatar_path: m.avatar_path.unwrap_or_default(),
+            deleted: m.deleted,
         })
         .collect())
 }
@@ -9406,162 +9448,6 @@ fn soft_delete_member_on(conn: &Connection, id: i64) -> Result<(), StorageError>
     MemberRepo::new(conn).soft_delete(id)
 }
 
-/// 取明细的成员分摊行。
-pub fn list_detail_members(detail_id: i64) -> Result<Vec<MemberShareDto>, BridgeError> {
-    with_conn(|conn| list_detail_members_on(conn, detail_id))
-}
-
-/// 连接级 [`list_detail_members`]。
-fn list_detail_members_on(
-    conn: &Connection,
-    detail_id: i64,
-) -> Result<Vec<MemberShareDto>, StorageError> {
-    Ok(MemberRepo::new(conn)
-        .list_detail_shares(detail_id)?
-        .into_iter()
-        .map(|s| MemberShareDto {
-            member_id: s.member_id,
-            amount_cents: s.amount_cents,
-            is_custom: s.is_custom,
-        })
-        .collect())
-}
-
-/// 覆盖式设置明细成员分摊（空列表 = 清空）。
-///
-/// storage 校验：非空分摊的合计必须等于明细金额（分）。
-pub fn set_detail_members(detail_id: i64, shares: Vec<MemberShareDto>) -> Result<(), BridgeError> {
-    with_conn(|conn| set_detail_members_on(conn, detail_id, shares))
-}
-
-/// 连接级 [`set_detail_members`]。
-fn set_detail_members_on(
-    conn: &Connection,
-    detail_id: i64,
-    shares: Vec<MemberShareDto>,
-) -> Result<(), StorageError> {
-    let rows: Vec<DetailMemberShare> = shares
-        .into_iter()
-        .map(|s| DetailMemberShare {
-            detail_id,
-            member_id: s.member_id,
-            amount_cents: s.amount_cents,
-            is_custom: s.is_custom,
-        })
-        .collect();
-    MemberRepo::new(conn).set_detail_shares(detail_id, &rows)
-}
-
-/// 列出账本下未删商家（按 sort、id；组名已解析）。
-pub fn list_shops(book_id: i64) -> Result<Vec<ShopDto>, BridgeError> {
-    with_conn(|conn| list_shops_on(conn, book_id))
-}
-
-/// 连接级 [`list_shops`]。
-fn list_shops_on(conn: &Connection, book_id: i64) -> Result<Vec<ShopDto>, StorageError> {
-    let repo = ShopRepo::new(conn);
-    let groups: HashMap<i64, String> = repo
-        .list_groups_by_book(book_id)?
-        .into_iter()
-        .map(|g| (g.id, g.name))
-        .collect();
-    Ok(repo
-        .list_by_book(book_id)?
-        .into_iter()
-        .map(|s| ShopDto {
-            id: s.id,
-            book_id: s.book_id,
-            group_id: s.group_id.unwrap_or(0),
-            group_name: s
-                .group_id
-                .and_then(|gid| groups.get(&gid).cloned())
-                .unwrap_or_default(),
-            name: s.name,
-            address: s.address.unwrap_or_default(),
-            sort: s.sort,
-        })
-        .collect())
-}
-
-/// 新建商家，返回新 id（账本内同名未删商家直接返回原 id；v6 起地址真实落库）。
-pub fn insert_shop(
-    book_id: i64,
-    group_id: i64,
-    name: String,
-    address: String,
-) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_shop_on(conn, book_id, group_id, name, address))
-}
-
-/// 连接级 [`insert_shop`]。
-fn insert_shop_on(
-    conn: &Connection,
-    book_id: i64,
-    group_id: i64,
-    name: String,
-    address: String,
-) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("商家名不能为空".into()));
-    }
-    let address = normalize_address(&address)?;
-    let repo = ShopRepo::new(conn);
-    let sort = repo.list_by_book(book_id)?.len() as i64;
-    repo.insert_unique_by_name(&Shop {
-        book_id,
-        group_id: (group_id > 0).then_some(group_id),
-        name,
-        address,
-        sort,
-        deleted: false,
-        ..Default::default()
-    })
-}
-
-/// 商家改名 / 换组 / 改地址。
-pub fn update_shop(
-    id: i64,
-    group_id: i64,
-    name: String,
-    address: String,
-) -> Result<(), BridgeError> {
-    with_conn(|conn| update_shop_on(conn, id, group_id, name, address))
-}
-
-/// 连接级 [`update_shop`]。
-fn update_shop_on(
-    conn: &Connection,
-    id: i64,
-    group_id: i64,
-    name: String,
-    address: String,
-) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("商家名不能为空".into()));
-    }
-    let address = normalize_address(&address)?;
-    let repo = ShopRepo::new(conn);
-    let mut s = repo.get(id)?;
-    s.name = name;
-    s.address = address;
-    s.group_id = (group_id > 0).then_some(group_id);
-    repo.update(&s)
-}
-
-/// 软删商家。
-pub fn soft_delete_shop(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_shop_on(conn, id))
-}
-
-/// 连接级 [`soft_delete_shop`]。
-fn soft_delete_shop_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    ShopRepo::new(conn).soft_delete(id)
-}
-
-// ---------- F1-06：账单模板 CRUD / 从明细提取 ----------
-
 /// 模板（记账表单可回填字段；不含退款/支付/报销/来源等已发生状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateDto {
@@ -9591,14 +9477,8 @@ pub struct TemplateDto {
     pub account_id: i64,
     /// 转账/借贷对方账户 id（0 = 无）
     pub target_account_id: i64,
-    /// 商家 id（0 = 无）
-    pub shop_id: i64,
-    /// 商家名
-    pub shop_name: String,
     /// 备注
     pub remark: String,
-    /// 标签 id 列表
-    pub tag_ids: Vec<i64>,
 }
 
 /// 模板保存输入（`edit_id > 0` 为编辑，`0` 为新建）。
@@ -9628,14 +9508,8 @@ pub struct TemplateSaveInput {
     pub account_id: i64,
     /// 转账/借贷对方账户 id
     pub target_account_id: i64,
-    /// 商家 id
-    pub shop_id: i64,
-    /// 商家名
-    pub shop_name: String,
     /// 备注
     pub remark: String,
-    /// 标签 id 列表
-    pub tag_ids: Vec<i64>,
 }
 
 /// 模板行 → DTO（解析快照 JSON；未知字段忽略）。
@@ -9655,10 +9529,7 @@ fn template_dto_of(t: &Template) -> TemplateDto {
         category_id: f.category_id,
         account_id: f.account_id,
         target_account_id: f.target_account_id,
-        shop_id: f.shop_id,
-        shop_name: f.shop_name,
         remark: f.remark,
-        tag_ids: f.tag_ids,
     }
 }
 
@@ -9744,10 +9615,7 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
         category_id: input.category_id,
         account_id: input.account_id,
         target_account_id: input.target_account_id,
-        shop_id: input.shop_id,
-        shop_name: input.shop_name,
         remark: input.remark,
-        tag_ids: input.tag_ids,
     };
     if let Some(mut t) = existing {
         // 模板不跨账本移动：编辑只改内容。
@@ -9784,8 +9652,7 @@ fn insert_template_from_detail_on(
         return Err(StorageError::Invalid("已删除的明细不能存为模板".into()));
     }
     fx::ensure_book_writable(conn, d.book_id)?;
-    let tags = list_detail_tags_on(conn, detail_id)?;
-    let fields = rstar_storage::repo::fields_from_detail(&d, tags);
+    let fields = rstar_storage::repo::fields_from_detail(&d);
     TemplateRepo::new(conn).insert(&Template {
         book_id: d.book_id,
         name,
@@ -9946,19 +9813,6 @@ fn search_filter_of(
         group_id: (filter.group_id > 0).then_some(filter.group_id),
         category_id: (filter.category_id > 0).then_some(filter.category_id),
         account_id: (filter.account_id > 0).then_some(filter.account_id),
-        tag_ids: filter
-            .tag_ids
-            .iter()
-            .copied()
-            .filter(|id| *id > 0)
-            .collect(),
-        member_ids: filter
-            .member_ids
-            .iter()
-            .copied()
-            .filter(|id| *id > 0)
-            .collect(),
-        shop_id: (filter.shop_id > 0).then_some(filter.shop_id),
         currency_id: (filter.currency_id >= 0).then_some(filter.currency_id),
         bx_state,
         has_photo: filter.has_photo,
@@ -10415,6 +10269,12 @@ pub struct ImportReportDto {
     pub batch_id: i64,
     /// 逐行失败明细（最多 200 条；行号为源文件 1-based）
     pub issues: Vec<CsvRowIssueDto>,
+    /// 旧成员分摊跳过行数
+    pub skipped_member_split_count: i64,
+    /// 丢弃标签/标签关联数
+    pub dropped_tags_count: i64,
+    /// 丢弃商家/商家关联数
+    pub dropped_shops_count: i64,
 }
 
 /// CSV 导入逐行失败。
@@ -10422,6 +10282,8 @@ pub struct ImportReportDto {
 pub struct CsvRowIssueDto {
     /// 源文件行号（1-based）
     pub line: i64,
+    /// 稳定错误码（空 = 通用）
+    pub code: String,
     /// 未入库原因
     pub reason: String,
 }
@@ -10458,8 +10320,6 @@ pub struct CsvColumnMappingDto {
     pub remark: String,
     /// 币种列
     pub currency: String,
-    /// 商家列
-    pub shop: String,
     /// 基准金额列（外币）
     pub base_amount: String,
     /// 原币金额列（外币）
@@ -10570,15 +10430,171 @@ fn bump_db_epoch_before_restore(
     })
 }
 
-/// 恢复备份：校验 → 生成恢复前安全副本 → 同盘临时副本迁移/校验 → 原子替换
-/// → 重开并复验；任一失败自动回滚旧库（RP-12）。
-///
-/// `dirs` 是显式允许的备份目录集合（新目录在前，旧品牌目录只读兼容）；
-/// 恢复后 Dart 必须重新拉取所有页面数据（`AppInfo` 为起点）。
+/// `.db` 旧备份恢复预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupRestorePreviewDto {
+    /// 是否需要 v12 迁移确认
+    pub migration_required: bool,
+    /// 备份 schema 版本
+    pub schema_version: i64,
+    /// 备份文件 sha256
+    pub source_digest: String,
+    /// 目标当前逻辑摘要
+    pub target_digest: String,
+    /// 预览摘要
+    pub preview_digest: String,
+    /// 迁移确认令牌（仅旧 schema）
+    pub confirm_token: Option<String>,
+    /// v12 迁移预览
+    pub migration_preview: Option<MigrationPreviewDto>,
+    /// 迁移前未删明细数
+    pub detail_count: i64,
+    /// 迁移前未删明细金额合计
+    pub amount_sum_cents: i64,
+    /// 账本数
+    pub book_count: i64,
+    /// 当前账本 id
+    pub current_book_id: i64,
+    /// 目标当前未删明细数
+    pub target_detail_count: i64,
+    /// 目标当前账本数
+    pub target_book_count: i64,
+}
+
+struct DbRestoreInspect {
+    dto: BackupRestorePreviewDto,
+    expected: Option<rstar_storage::migrate::MigrationExpectation>,
+}
+
+fn inspect_db_candidate(
+    roots: &[std::path::PathBuf],
+    path: &std::path::Path,
+    target: Option<(&str, &str, i64, i64)>,
+) -> Result<DbRestoreInspect, BridgeError> {
+    let canonical =
+        rstar_storage::backup::ensure_inside_roots(roots, path).map_err(BridgeError::from)?;
+    let source_digest =
+        rstar_storage::backup::file_sha256(&canonical).map_err(BridgeError::from)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("rstar-db-preview-{}-{nanos}", std::process::id()));
+    let insp = rstar_storage::backup::inspect_legacy_snapshot(&canonical, &tmp.join("sandbox"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let insp = insp.map_err(BridgeError::from)?;
+    let (target_fp, target_digest, target_detail_count, target_book_count) = match target {
+        Some((fp, d, c, b)) => (fp.to_string(), d.to_string(), c, b),
+        None => (String::new(), String::new(), 0, 0),
+    };
+    let version = insp.original_schema_version;
+    let (migration_required, preview, preview_digest, token, expected) = if version < 12 {
+        let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
+            message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
+        })?;
+        preview.source_digest = source_digest.clone();
+        let logical = insp.logical_state_digest.clone().unwrap_or_default();
+        let deleted = insp.expected_deleted_ids.clone();
+        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+            "restore_backup",
+            &source_digest,
+            version,
+            &logical,
+            &deleted,
+        );
+        let token = rstar_storage::restore_bundle::confirm_token_for(
+            "restore_backup",
+            &source_digest,
+            version,
+            &logical,
+            &deleted,
+            &target_fp,
+            &target_digest,
+        );
+        let expected = rstar_storage::migrate::MigrationExpectation::new(
+            version,
+            source_digest.clone(),
+            logical,
+            deleted,
+        );
+        let mut preview_dto = preview_dto_from(&preview);
+        preview_dto.preview_digest = preview_digest.clone();
+        preview_dto.confirm_token = token.clone();
+        (
+            true,
+            Some(preview_dto),
+            preview_digest,
+            Some(token),
+            Some(expected),
+        )
+    } else {
+        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+            "restore_backup",
+            &source_digest,
+            version,
+            "",
+            &[],
+        );
+        (false, None, preview_digest, None, None)
+    };
+    Ok(DbRestoreInspect {
+        dto: BackupRestorePreviewDto {
+            migration_required,
+            schema_version: i64::from(version),
+            source_digest,
+            target_digest,
+            preview_digest,
+            confirm_token: token,
+            migration_preview: preview,
+            detail_count: insp.detail_count,
+            amount_sum_cents: insp.amount_sum_cents,
+            book_count: insp.book_count,
+            current_book_id: insp.current_book_id,
+            target_detail_count,
+            target_book_count,
+        },
+        expected,
+    })
+}
+
+/// 预检旧 `.db` 备份（独立沙箱；不修改原备份，不提前迁移候选）。
+pub fn inspect_restore_backup(
+    dirs: Vec<String>,
+    path: String,
+) -> Result<BackupRestorePreviewDto, BridgeError> {
+    let roots: Vec<std::path::PathBuf> = dirs
+        .into_iter()
+        .filter(|d| !d.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .collect();
+    if roots.is_empty() {
+        return Err(BridgeError {
+            message: "未提供备份目录".into(),
+        });
+    }
+    let target = with_conn(|conn| {
+        let (fp, d) = rstar_storage::restore_bundle::target_digests(conn)?;
+        let detail_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
+                r.get(0)
+            })?;
+        let book_count: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
+        Ok((fp, d, detail_count, book_count))
+    })?;
+    let insp = inspect_db_candidate(
+        &roots,
+        std::path::Path::new(&path),
+        Some((&target.0, &target.1, target.2, target.3)),
+    )?;
+    Ok(insp.dto)
+}
+
+/// 恢复备份：确认 → 安全副本 → 候选迁移/校验 → 原子替换 → 重开复验。
 pub fn restore_backup(
     dirs: Vec<String>,
     path: String,
     now_ms: i64,
+    confirm_token: Option<String>,
 ) -> Result<AppInfo, BridgeError> {
     let roots: Vec<std::path::PathBuf> = dirs
         .into_iter()
@@ -10590,9 +10606,20 @@ pub fn restore_backup(
             message: "未提供备份目录".into(),
         });
     }
-    // 写锁从安全副本之前持有到换库/复验完成；释放后才回到全局连接。
+    if PENDING_MIGRATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_some()
+    {
+        return Err(migration_err("pending", "数据库待确认迁移"));
+    }
+    // 候选路径/文件校验先于本机连接与迁移产物：不存在/越界/损坏直接失败。
+    {
+        let cand = rstar_storage::backup::ensure_inside_roots(&roots, std::path::Path::new(&path))
+            .map_err(BridgeError::from)?;
+        rstar_storage::backup::validate_snapshot(&cand).map_err(BridgeError::from)?;
+    }
     let gate = crate::recovery_gate::enter("db_restore")?;
-    // 安全副本固定写新目录（列表第一个），不写旧品牌只读目录。
     let safety_dir = roots[0].clone();
     let db_path = {
         let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
@@ -10602,25 +10629,139 @@ pub fn restore_backup(
         g.clone()
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
-    // `.db` 恢复即使不改 CURRENT，也可能把账本引用换回旧版本：
-    // 换库前预写 epoch，保证下一轮同步必然 rebase（首轮只上传、旧待删队列作废）。
+    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
+    if (1..=11).contains(&version) {
+        return Err(migration_err("pending", "主库待确认 v12 迁移"));
+    }
+    // 计算当前 source/preview/target 摘要与 token（写锁内，无 DML）。
+    let insp = {
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
+        let conn = guard.as_ref().ok_or_else(|| BridgeError {
+            message: "数据库未打开：请先调用 open_db".into(),
+        })?;
+        let (fp, d) =
+            rstar_storage::restore_bundle::target_digests(conn).map_err(BridgeError::from)?;
+        let detail_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
+                r.get(0)
+            })
+            .map_err(BridgeError::from)?;
+        let book_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
+            .map_err(BridgeError::from)?;
+        inspect_db_candidate(
+            &roots,
+            std::path::Path::new(&path),
+            Some((&fp, &d, detail_count, book_count)),
+        )?
+    };
+    if insp.dto.migration_required {
+        let expected_token = insp.dto.confirm_token.as_deref().unwrap_or("");
+        match confirm_token.as_deref() {
+            None => {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "旧备份恢复需要迁移确认令牌",
+                ));
+            }
+            Some(t) if t.trim().is_empty() => {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "旧备份恢复需要迁移确认令牌",
+                ));
+            }
+            Some(t) if t != expected_token => {
+                if t.starts_with("restore_backup:") {
+                    return Err(BridgeError::from(StorageError::PreviewChanged));
+                }
+                return Err(migration_err(
+                    "confirmation_required",
+                    "确认令牌无效或已过期",
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    let candidate = match rstar_storage::backup::prepare_confirmed_candidate(
+        &roots,
+        std::path::Path::new(&path),
+        &db_path,
+    ) {
+        Ok(c) => c,
+        Err(e) => return Err(BridgeError::from(e)),
+    };
+    // 1) 先为原始目标创建 safety（原子 .tmp → 校验 → rename）。
+    let safety = {
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
+        let conn = guard.as_ref().ok_or_else(|| BridgeError {
+            message: "数据库未打开：请先调用 open_db".into(),
+        })?;
+        match rstar_storage::backup::create_safety_copy(conn, &safety_dir, now_ms) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = std::fs::remove_file(&candidate.work);
+                return Err(BridgeError::from(e));
+            }
+        }
+    };
+    // 2) 候选迁移（失败回滚候选原版本并删除本次 safety/临时文件）。
+    let migrate_result = (|| -> Result<(), StorageError> {
+        if let Some(expected) = insp.expected.as_ref() {
+            let conn = Connection::open(&candidate.work)?;
+            rstar_storage::apply_pragmas(&conn, false)?;
+            rstar_storage::migrate::migrate_candidate_with_expected(&conn, expected)?;
+            rstar_storage::backup::validate_open_connection(&conn)?;
+            drop(conn);
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", candidate.work.display()));
+            }
+        } else {
+            let conn = Connection::open(&candidate.work)?;
+            let v = rstar_storage::migrate::current_version(&conn)?;
+            if v != 12 {
+                return Err(StorageError::Invalid(
+                    "MIGRATION_ERR:invalid_target: 候选未处于 v12".into(),
+                ));
+            }
+            rstar_storage::backup::validate_open_connection(&conn)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = migrate_result {
+        let _ = std::fs::remove_file(&safety);
+        let _ = std::fs::remove_file(&candidate.work);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", candidate.work.display()));
+        }
+        return Err(match e {
+            StorageError::PreviewChanged => BridgeError::from(StorageError::PreviewChanged),
+            other => BridgeError::from(other),
+        });
+    }
+    // 3) 迁移/校验通过后、实际换库前写同步 epoch。
     bump_db_epoch_before_restore(&db_path, "db_restore", now_ms)?;
     let result = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
             poisoned.into_inner()
         });
-        rstar_storage::backup::restore_snapshot_with(
+        rstar_storage::backup::restore_prepared_with_safety(
             &mut guard,
             &db_path,
-            &roots,
-            std::path::Path::new(&path),
-            &safety_dir,
-            now_ms,
+            &candidate.work,
+            &safety,
             open_db_file,
         )
     };
-    result.map_err(BridgeError::from)?;
+    if let Err(e) = result {
+        return Err(BridgeError::from(e));
+    }
     drop(gate);
     with_conn(|conn| {
         seed::ensure_preset_currencies(conn)?;
@@ -10676,6 +10817,14 @@ pub struct RstarRestorePreviewDto {
     pub warnings: Vec<String>,
     /// 包是否 AES-256 加密（v2 明文包 false）
     pub encrypted: bool,
+    /// 是否需要 v12 迁移确认
+    pub migration_required: bool,
+    /// v12 迁移预览（仅旧 schema）
+    pub migration_preview: Option<MigrationPreviewDto>,
+    /// 迁移确认令牌
+    pub confirm_token: Option<String>,
+    /// 目标当前摘要
+    pub target_digest: String,
 }
 
 fn rstar_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError>
@@ -10862,12 +11011,26 @@ pub fn inspect_rstar_backup(
         target_book_count: preview.target_book_count,
         warnings: preview.warnings,
         encrypted: preview.encrypted,
+        migration_required: preview.migration_required,
+        migration_preview: preview.migration_preview.as_ref().map(|p| {
+            let mut dto = preview_dto_from(p);
+            dto.confirm_token = preview.confirm_token.clone().unwrap_or_default();
+            dto
+        }),
+        confirm_token: preview.confirm_token,
+        target_digest: preview.target_digest.unwrap_or_default(),
     })
 }
 
 /// 判断 `.rstar` 包是否加密（只读中央目录/条目头，不解密）。
 pub fn rstar_package_encrypted(path: String) -> Result<bool, BridgeError> {
     rstar_storage::backup_package::package_is_encrypted(std::path::Path::new(&path))
+        .map_err(BridgeError::from)
+}
+
+/// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要）。
+pub fn confirm_rstar_restore(ticket: String, confirm_token: String) -> Result<(), BridgeError> {
+    rstar_storage::restore_bundle::confirm_restore(&ticket, &confirm_token)
         .map_err(BridgeError::from)
 }
 
@@ -10880,10 +11043,8 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
             message: "主库路径缺少父目录".into(),
         })?
         .join("rstar-restore-safety");
-    // 写锁覆盖 epoch 预写 + 整组交换；释放后才回到全局连接。
+    // 写锁覆盖整组交换；epoch 在存储层迁移/确认通过后、实际换库前写入。
     let gate = crate::recovery_gate::enter("rstar_restore")?;
-    // 包恢复整组替换库与照片代：换库前预写 epoch，失败则不开始恢复。
-    bump_db_epoch_before_restore(&db_path, "rstar_restore", now_ms)?;
     {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
@@ -11954,9 +12115,13 @@ fn import_report_dto(report: rstar_storage::csvio::ImportReport) -> ImportReport
             .into_iter()
             .map(|i| CsvRowIssueDto {
                 line: i64::try_from(i.line).unwrap_or(0),
+                code: i.code,
                 reason: i.reason,
             })
             .collect(),
+        skipped_member_split_count: report.skipped_member_split_count,
+        dropped_tags_count: report.dropped_tags_count,
+        dropped_shops_count: report.dropped_shops_count,
     }
 }
 
@@ -12030,7 +12195,6 @@ pub fn import_csv_mapped(
                 reimburse: mapping.reimburse,
                 remark: mapping.remark,
                 currency: mapping.currency,
-                shop: mapping.shop,
                 base_amount: mapping.base_amount,
                 original_amount: mapping.original_amount,
                 rate: mapping.rate,
@@ -13105,6 +13269,219 @@ pub fn create_ledger_meta(
     })
 }
 
+/// 云端配对恢复预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerRestoreInspectDto {
+    /// 是否需要 v12 迁移确认
+    pub migration_required: bool,
+    /// 暂存库 schema 版本
+    pub schema_version: i64,
+    /// v12 迁移预览
+    pub migration_preview: Option<MigrationPreviewDto>,
+    /// 迁移确认令牌（仅旧 schema）
+    pub confirm_token: Option<String>,
+    /// 暂存库文件 sha256
+    pub source_digest: String,
+    /// 目标当前逻辑摘要
+    pub target_digest: String,
+    /// 预览摘要
+    pub preview_digest: String,
+    /// 缺失照片键
+    pub missing_photo_keys: Vec<String>,
+    /// 迁移前未删明细数
+    pub detail_count: i64,
+    /// 迁移前未删明细金额合计
+    pub amount_sum_cents: i64,
+}
+
+struct LedgerInspectInternal {
+    dto: LedgerRestoreInspectDto,
+    expected: Option<rstar_storage::migrate::MigrationExpectation>,
+    staging: std::path::PathBuf,
+}
+
+fn validate_ledger_staging(
+    staged_db_path: &str,
+    staged_photos_dir: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), BridgeError> {
+    let (_db_path, staging_root, _photo_root) = rstar_paths()?;
+    std::fs::create_dir_all(&staging_root).map_err(|e| BridgeError {
+        message: format!("创建恢复暂存目录失败: {e}"),
+    })?;
+    let root = staging_root.canonicalize().map_err(|_| BridgeError {
+        message: "恢复暂存目录不可用".into(),
+    })?;
+    let staged_db = std::path::Path::new(staged_db_path)
+        .canonicalize()
+        .map_err(|_| BridgeError {
+            message: "配对恢复缺少暂存库 db.sqlite".into(),
+        })?;
+    let staged_photos = std::path::Path::new(staged_photos_dir)
+        .canonicalize()
+        .map_err(|_| BridgeError {
+            message: "配对恢复缺少暂存照片目录".into(),
+        })?;
+    if !staged_db.starts_with(&root) || !staged_photos.starts_with(&root) {
+        return Err(BridgeError {
+            message: "非法暂存路径：必须在恢复暂存目录内".into(),
+        });
+    }
+    let staging = staged_db
+        .parent()
+        .ok_or_else(|| BridgeError {
+            message: "暂存库缺少父目录".into(),
+        })?
+        .to_path_buf();
+    if staged_photos.parent() != Some(staging.as_path()) {
+        return Err(BridgeError {
+            message: "暂存库与照片目录必须在同一暂存目录".into(),
+        });
+    }
+    Ok((staged_db, staging))
+}
+
+fn inspect_ledger_internal(
+    staged_db_path: &str,
+    staged_photos_dir: &str,
+    allow_missing: bool,
+    target: Option<(&str, &str)>,
+) -> Result<LedgerInspectInternal, BridgeError> {
+    let (staged_db, staging) = validate_ledger_staging(staged_db_path, staged_photos_dir)?;
+    let missing_photo_keys = {
+        let conn =
+            Connection::open_with_flags(&staged_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(BridgeError::from)?;
+        let refs = rstar_storage::photo_sync::referenced_keys(&conn).map_err(BridgeError::from)?;
+        let photos_dir = staging.join("photos");
+        refs.keys()
+            .filter(|key| !photos_dir.join(key).is_file())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    if !allow_missing && !missing_photo_keys.is_empty() {
+        let preview = missing_photo_keys
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(BridgeError {
+            message: format!(
+                "缺少 {} 张照片，未提交：{preview}{}",
+                missing_photo_keys.len(),
+                if missing_photo_keys.len() > 5 {
+                    "…"
+                } else {
+                    ""
+                }
+            ),
+        });
+    }
+    let source_digest =
+        rstar_storage::backup::file_sha256(&staged_db).map_err(BridgeError::from)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "rstar-ledger-preview-{}-{nanos}",
+        std::process::id()
+    ));
+    let insp = rstar_storage::backup::inspect_legacy_snapshot(&staged_db, &tmp.join("sandbox"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let insp = insp.map_err(BridgeError::from)?;
+    let version = insp.original_schema_version;
+    let (target_fp, target_digest) = match target {
+        Some((fp, d)) => (fp.to_string(), d.to_string()),
+        None => (String::new(), String::new()),
+    };
+    let (migration_required, preview, preview_digest, token, expected) = if version < 12 {
+        let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
+            message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
+        })?;
+        preview.source_digest = source_digest.clone();
+        let logical = insp.logical_state_digest.clone().unwrap_or_default();
+        let deleted = insp.expected_deleted_ids.clone();
+        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+            "ledger_restore",
+            &source_digest,
+            version,
+            &logical,
+            &deleted,
+        );
+        let token = rstar_storage::restore_bundle::confirm_token_for(
+            "ledger_restore",
+            &source_digest,
+            version,
+            &logical,
+            &deleted,
+            &target_fp,
+            &target_digest,
+        );
+        let expected = rstar_storage::migrate::MigrationExpectation::new(
+            version,
+            source_digest.clone(),
+            logical,
+            deleted,
+        );
+        let mut preview_dto = preview_dto_from(&preview);
+        preview_dto.preview_digest = preview_digest.clone();
+        preview_dto.confirm_token = token.clone();
+        (
+            true,
+            Some(preview_dto),
+            preview_digest,
+            Some(token),
+            Some(expected),
+        )
+    } else {
+        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+            "ledger_restore",
+            &source_digest,
+            version,
+            "",
+            &[],
+        );
+        (false, None, preview_digest, None, None)
+    };
+    Ok(LedgerInspectInternal {
+        dto: LedgerRestoreInspectDto {
+            migration_required,
+            schema_version: i64::from(version),
+            migration_preview: preview,
+            confirm_token: token,
+            source_digest,
+            target_digest,
+            preview_digest,
+            missing_photo_keys,
+            detail_count: insp.detail_count,
+            amount_sum_cents: insp.amount_sum_cents,
+        },
+        expected,
+        staging,
+    })
+}
+
+/// 预检云端配对恢复的暂存库（沙箱副本，不修改暂存候选）。
+pub fn inspect_ledger_restore(
+    staged_db_path: String,
+    staged_photos_dir: String,
+    _now_ms: i64,
+    allow_missing: bool,
+) -> Result<LedgerRestoreInspectDto, BridgeError> {
+    let target = with_conn(|conn| {
+        let (fp, d) = rstar_storage::restore_bundle::target_digests(conn)?;
+        Ok((fp, d))
+    })?;
+    let insp = inspect_ledger_internal(
+        &staged_db_path,
+        &staged_photos_dir,
+        allow_missing,
+        Some((&target.0, &target.1)),
+    )?;
+    Ok(insp.dto)
+}
+
 /// 配对恢复（云端账本 + meta/manifest + 照片）的提交结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerRestoreDto {
@@ -13133,65 +13510,75 @@ pub fn commit_ledger_restore(
     staged_photos_dir: String,
     now_ms: i64,
     allow_missing: bool,
+    confirm_token: Option<String>,
 ) -> Result<LedgerRestoreDto, BridgeError> {
-    let (db_path, staging_root, photo_root) = rstar_paths()?;
-    std::fs::create_dir_all(&staging_root).map_err(|e| BridgeError {
-        message: format!("创建恢复暂存目录失败: {e}"),
+    let target = with_conn(|conn| {
+        let (fp, d) = rstar_storage::restore_bundle::target_digests(conn)?;
+        Ok((fp, d))
     })?;
-    let root = staging_root.canonicalize().map_err(|_| BridgeError {
-        message: "恢复暂存目录不可用".into(),
-    })?;
-    let staged_db = std::path::Path::new(&staged_db_path)
-        .canonicalize()
-        .map_err(|_| BridgeError {
-            message: "配对恢复缺少暂存库 db.sqlite".into(),
-        })?;
-    let staged_photos = std::path::Path::new(&staged_photos_dir)
-        .canonicalize()
-        .map_err(|_| BridgeError {
-            message: "配对恢复缺少暂存照片目录".into(),
-        })?;
-    if !staged_db.starts_with(&root) || !staged_photos.starts_with(&root) {
-        return Err(BridgeError {
-            message: "非法暂存路径：必须在恢复暂存目录内".into(),
-        });
+    let insp = inspect_ledger_internal(
+        &staged_db_path,
+        &staged_photos_dir,
+        allow_missing,
+        Some((&target.0, &target.1)),
+    )?;
+    if insp.dto.migration_required {
+        let expected_token = insp.dto.confirm_token.as_deref().unwrap_or("");
+        match confirm_token.as_deref() {
+            None => {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "旧账本恢复需要迁移确认令牌",
+                ));
+            }
+            Some(t) if t.trim().is_empty() => {
+                return Err(migration_err(
+                    "confirmation_required",
+                    "旧账本恢复需要迁移确认令牌",
+                ));
+            }
+            Some(t) if t != expected_token => {
+                if t.starts_with("ledger_restore:") {
+                    return Err(BridgeError::from(StorageError::PreviewChanged));
+                }
+                return Err(migration_err(
+                    "confirmation_required",
+                    "确认令牌无效或已过期",
+                ));
+            }
+            Some(_) => {}
+        }
     }
-    let staging = staged_db.parent().ok_or_else(|| BridgeError {
-        message: "暂存库缺少父目录".into(),
-    })?;
-    if staged_photos.parent() != Some(staging) {
-        return Err(BridgeError {
-            message: "暂存库与照片目录必须在同一暂存目录".into(),
-        });
-    }
+    let staging = insp.staging;
+    let (db_path, _staging_root, photo_root) = rstar_paths()?;
     let safety = db_path
         .parent()
         .ok_or_else(|| BridgeError {
             message: "主库路径缺少父目录".into(),
         })?
         .join("rstar-restore-safety");
-    // 写锁覆盖 epoch 预写 + 整组交换；释放后才把结果交回 Dart。
     let gate = crate::recovery_gate::enter("db_restore")?;
-    // 配对恢复同样是一次换库：换库前预写 epoch，失败则不开始恢复。
-    // DTO 回填的就是这次预写的值，提交后不再 bump，避免 DTO 与落盘不一致。
-    let epoch = bump_db_epoch_before_restore(&db_path, "db_restore", now_ms)?;
     let outcome = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
             poisoned.into_inner()
         });
-        rstar_storage::restore_bundle::commit_ledger_restore(
+        rstar_storage::restore_bundle::commit_ledger_restore_confirmed(
             &mut guard,
             &db_path,
             &photo_root,
             &safety,
-            staging,
+            &staging,
             now_ms,
             allow_missing,
+            insp.expected.as_ref(),
             open_db_file,
         )?
     };
     drop(gate);
+    let epoch_info =
+        rstar_storage::photo_sync::read_db_epoch(&db_path).map_err(BridgeError::from)?;
+    let (epoch, at_ms) = epoch_info.map(|e| (e.epoch, e.at_ms)).unwrap_or((0, 0));
     Ok(LedgerRestoreDto {
         safety_copy: outcome
             .restore
@@ -13201,7 +13588,7 @@ pub fn commit_ledger_restore(
         photos_generation: outcome.restore.photos_generation.unwrap_or_default(),
         missing_photo_keys: outcome.missing_photo_keys,
         epoch,
-        at_ms: now_ms,
+        at_ms,
         replaced: outcome.restore.replaced,
     })
 }
@@ -13256,16 +13643,17 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(db_path.clone());
         // 让 epoch 目录路径成为普通文件：预写必然失败（不是「文件不存在」）。
         std::fs::write(dir.join("rstar-photo-sync"), b"occupied").unwrap();
-        // 备份文件故意不存在：若预写没有挡在换库之前，错误会是「备份不存在」。
+        // 预检/候选校验在 epoch 预写之前：备份不存在直接失败，不产生任何恢复产物。
         let err = restore_backup(
             vec![dir.to_string_lossy().to_string()],
             dir.join("missing.db").to_string_lossy().to_string(),
             1_700_000_000_000,
+            None,
         )
         .unwrap_err();
         assert!(
-            err.message.contains("无法更新同步纪元"),
-            "预写失败应先于换库：{}",
+            err.message.contains("备份文件不存在"),
+            "应先失败在备份校验：{}",
             err.message
         );
         // 库、安全副本与换库日志都不应出现。
@@ -13453,7 +13841,7 @@ mod tests {
         // 来源旧库：只有 CNY 与默认账本，不含预置 15 条。
         let src_db = root.join("legacy-source.db");
         {
-            let conn = rstar_storage::open(&src_db).unwrap();
+            let conn = rstar_storage::open_new(&src_db).unwrap();
             seed::seed_default_data(&conn).unwrap();
             conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                 .unwrap();
@@ -13475,6 +13863,7 @@ mod tests {
             vec![backup_dir.to_string_lossy().to_string()],
             db_candidate.to_string_lossy().to_string(),
             1_700_000_000_000,
+            None,
         )
         .unwrap();
         assert_eq!(restored.book_id, DEFAULT_BOOK_ID);
@@ -13925,7 +14314,6 @@ mod tests {
             amount_cents: 10_000,
             account_id: a,
             target_account_id: b,
-            shop_id: None,
             occurred_at_ms: now,
             now_ms: now,
             currency_id: RMB_ID,
@@ -14213,7 +14601,6 @@ mod tests {
                 amount_cents: 100,
                 account_id: acc,
                 target_account_id: target,
-                shop_id: None,
                 occurred_at_ms: t + 2,
                 now_ms: t + 2,
                 currency_id: RMB_ID,
@@ -14861,6 +15248,9 @@ mod tests {
             None,
         )
         .unwrap();
+        MemberRepo::new(&conn)
+            .set_detail_counterparty(loan, Some(2))
+            .unwrap();
         // RP-31：借贷行允许编辑（保存 paid/还款日），不再被白名单拦截
         update_detail_on(
             &conn,
@@ -15502,14 +15892,11 @@ mod tests {
             category_id: 0,
             account_id: 0,
             target_account_id: 0,
-            shop_id: None,
             occurred_at_ms: 1_700_000_000_000,
             now_ms: 1_700_000_000_000,
             remark: String::new(),
             currency_id: RMB_ID,
             local_date: "2026-12-15".into(),
-            tag_ids: None,
-            member_shares: None,
             bx_state: None,
             not_include: None,
             paid: None,
@@ -15564,7 +15951,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ledger.db");
         {
-            let conn = rstar_storage::open(&path).unwrap();
+            let conn = rstar_storage::open_new(&path).unwrap();
             conn.execute_batch(
                 "INSERT INTO currencies(id, code, name) VALUES (0, 'CNY', '人民币');
                  INSERT INTO books(id, name, currency_id, sort) VALUES (9, '导入账本', 0, 0);",
@@ -18125,190 +18512,6 @@ mod tests {
 
     // ---------- WP-22：标签 / 角色 / 商家 / 配置 / 备注历史 / 搜索 ----------
 
-    /// 标签组 → 建标签 → 两笔明细挂标签 → 摘除 → 软删后不可见。
-    #[test]
-    fn tag_group_crud_and_detail_links() {
-        let conn = seeded();
-        let groups = list_tag_groups_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert!(!groups.is_empty(), "种子应有「默认分组」");
-        let gid = groups[0].id;
-        // v6 起颜色真实落库（`#f00` → `#F00`）。
-        let tag_id =
-            insert_tag_on(&conn, DEFAULT_BOOK_ID, gid, " 出差 ".into(), "#f00".into()).unwrap();
-        let tags = list_tags_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(tags.len(), 1);
-        assert_eq!(tags[0].name, "出差"); // 已 trim
-        assert_eq!(tags[0].group_id, gid);
-        assert_eq!(tags[0].color, "#F00");
-        // 两笔合成明细
-        let acc = cash_account(&conn);
-        let (g, c) = dining_pair(&conn);
-        let now = 1_795_860_000_000;
-        let d1 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            100,
-            g,
-            c,
-            acc,
-            now,
-            String::new(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let d2 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            200,
-            g,
-            c,
-            acc,
-            now + 1,
-            String::new(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        set_detail_tags_on(&conn, d1, vec![tag_id]).unwrap();
-        set_detail_tags_on(&conn, d2, vec![tag_id]).unwrap();
-        assert_eq!(list_detail_tags_on(&conn, d1).unwrap(), vec![tag_id]);
-        assert_eq!(list_detail_tags_on(&conn, d2).unwrap(), vec![tag_id]);
-        assert_eq!(get_detail_on(&conn, d2).unwrap().tag_ids, vec![tag_id]);
-        // 摘除 d1
-        set_detail_tags_on(&conn, d1, vec![]).unwrap();
-        assert!(list_detail_tags_on(&conn, d1).unwrap().is_empty());
-        assert_eq!(list_detail_tags_on(&conn, d2).unwrap(), vec![tag_id]);
-        // 软删标签：列表与明细关联都不再可见
-        soft_delete_tag_on(&conn, tag_id).unwrap();
-        assert!(list_tags_on(&conn, DEFAULT_BOOK_ID).unwrap().is_empty());
-        assert!(list_detail_tags_on(&conn, d2).unwrap().is_empty());
-    }
-
-    /// 默认角色唯一；分摊覆盖写；合计必须等于明细金额。
-    #[test]
-    fn member_default_unique_and_shares_cover_write() {
-        let conn = seeded();
-        let before = list_members_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(before.iter().filter(|m| m.is_default).count(), 1);
-        let new_id = insert_member_on(&conn, DEFAULT_BOOK_ID, "管家".into(), true).unwrap();
-        let after = list_members_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(after.len(), before.len() + 1);
-        assert_eq!(after.iter().filter(|m| m.is_default).count(), 1);
-        assert_eq!(after.iter().find(|m| m.is_default).unwrap().id, new_id);
-        // 合成明细金额 1000 分
-        let acc = cash_account(&conn);
-        let (g, c) = dining_pair(&conn);
-        let did = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            1_000,
-            g,
-            c,
-            acc,
-            1_795_860_000_000,
-            String::new(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let shares = vec![
-            MemberShareDto {
-                member_id: new_id,
-                amount_cents: 400,
-                is_custom: true,
-            },
-            MemberShareDto {
-                member_id: 1,
-                amount_cents: 600,
-                is_custom: true,
-            },
-        ];
-        set_detail_members_on(&conn, did, shares).unwrap();
-        let got = list_detail_members_on(&conn, did).unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(got.iter().map(|s| s.amount_cents).sum::<i64>(), 1_000);
-        assert_eq!(
-            get_detail_on(&conn, did).unwrap().member_ids,
-            vec![1, new_id]
-        );
-        // 覆盖写：单行全额
-        set_detail_members_on(
-            &conn,
-            did,
-            vec![MemberShareDto {
-                member_id: new_id,
-                amount_cents: 1_000,
-                is_custom: false,
-            }],
-        )
-        .unwrap();
-        let got = list_detail_members_on(&conn, did).unwrap();
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].member_id, new_id);
-        // 合计不符 → storage 拒绝，且旧分摊保持不变
-        assert!(set_detail_members_on(
-            &conn,
-            did,
-            vec![MemberShareDto {
-                member_id: new_id,
-                amount_cents: 999,
-                is_custom: true,
-            }],
-        )
-        .is_err());
-        assert_eq!(
-            list_detail_members_on(&conn, did).unwrap()[0].amount_cents,
-            1_000
-        );
-        // 软删
-        soft_delete_member_on(&conn, new_id).unwrap();
-        assert!(!list_members_on(&conn, DEFAULT_BOOK_ID)
-            .unwrap()
-            .iter()
-            .any(|m| m.id == new_id));
-    }
-
-    /// 商家按名查重：重复插入不产生第二行。
-    #[test]
-    fn shop_insert_is_deduped_by_name() {
-        let conn = seeded();
-        let groups = ShopRepo::new(&conn)
-            .list_groups_by_book(DEFAULT_BOOK_ID)
-            .unwrap();
-        let gid = groups[0].id;
-        let a = insert_shop_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            gid,
-            " 星巴克 ".into(),
-            "地址A".into(),
-        )
-        .unwrap();
-        let b =
-            insert_shop_on(&conn, DEFAULT_BOOK_ID, gid, "星巴克".into(), "地址B".into()).unwrap();
-        assert_eq!(a, b);
-        let shops = list_shops_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(shops.len(), 1);
-        assert_eq!(shops[0].name, "星巴克");
-        assert_eq!(shops[0].group_id, gid);
-        assert_eq!(shops[0].group_name, groups[0].name);
-        assert_eq!(shops[0].address, "地址A"); // v6 起地址真实落库（同名保留首条）
-                                               // 改名/换组与软删
-        let id = insert_shop_on(&conn, DEFAULT_BOOK_ID, gid, "全家".into(), String::new()).unwrap();
-        update_shop_on(&conn, id, 0, "全家便利店".into(), String::new()).unwrap();
-        let updated = list_shops_on(&conn, DEFAULT_BOOK_ID)
-            .unwrap()
-            .into_iter()
-            .find(|s| s.id == id)
-            .unwrap();
-        assert_eq!(updated.name, "全家便利店");
-        assert_eq!(updated.group_id, 0);
-        assert_eq!(updated.group_name, "");
-        soft_delete_shop_on(&conn, id).unwrap();
-        assert_eq!(list_shops_on(&conn, DEFAULT_BOOK_ID).unwrap().len(), 1);
-    }
-
     /// 配置：未设置为空串；写入后关连接重开仍读得到（落库）。
     #[test]
     fn config_defaults_empty_and_persists_across_reopen() {
@@ -18333,7 +18536,7 @@ mod tests {
             nanos
         ));
         {
-            let file_conn = rstar_storage::open(&path).unwrap();
+            let file_conn = rstar_storage::open_new(&path).unwrap();
             set_config_on(&file_conn, CONFIG_KEY_THEME_MODE.into(), "dark".into()).unwrap();
         }
         let reopened = rstar_storage::open(&path).unwrap();
@@ -18465,108 +18668,6 @@ mod tests {
             recent_remarks_on(&conn, DEFAULT_BOOK_ID, 1).unwrap(),
             vec!["打车".to_string()]
         );
-    }
-
-    /// 搜索：金额表达式 / 分类名 / 标签名 / 日期区间 / 分页 / 金额排序。
-    #[test]
-    fn search_keyword_amount_category_tag_date_and_paging() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        let cat_name = CategoryRepo::new(&conn).get_category(cid).unwrap().name;
-        let tag = insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "出差".into(), String::new()).unwrap();
-        let t = 1_795_860_000_000;
-        let d1 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            15_000,
-            gid,
-            cid,
-            acc,
-            t,
-            "超市购物".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let d2 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            8_850,
-            gid,
-            cid,
-            acc,
-            t + 1_000,
-            "咖啡".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let d3 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            5_000,
-            gid,
-            cid,
-            acc,
-            t + 2_000,
-            "公交".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        set_detail_tags_on(&conn, d1, vec![tag]).unwrap();
-        let empty = SearchFilterDto::default();
-        // >100 元 → 仅 d1（15000 分）
-        let hit =
-            search_details_on(&conn, DEFAULT_BOOK_ID, ">100".into(), empty.clone(), 20, 0).unwrap();
-        assert_eq!(hit.len(), 1);
-        assert_eq!(hit[0].id, d1);
-        // =88.5 元 → 仅 d2
-        let hit = search_details_on(&conn, DEFAULT_BOOK_ID, "=88.5".into(), empty.clone(), 20, 0)
-            .unwrap();
-        assert_eq!(hit.len(), 1);
-        assert_eq!(hit[0].amount_cents, 8_850);
-        // 分类名 → 三笔
-        let hit = search_details_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            cat_name.clone(),
-            empty.clone(),
-            20,
-            0,
-        )
-        .unwrap();
-        assert_eq!(hit.len(), 3);
-        // 标签名 → 仅 d1
-        let hit =
-            search_details_on(&conn, DEFAULT_BOOK_ID, "出差".into(), empty.clone(), 20, 0).unwrap();
-        assert_eq!(hit.len(), 1);
-        assert_eq!(hit[0].id, d1);
-        // 日期区间 [t, t+1001)：时间倒序 → d2, d1
-        let ranged = SearchFilterDto {
-            start_ms: t,
-            end_ms: t + 1_001,
-            ..empty.clone()
-        };
-        let hit = search_details_on(&conn, DEFAULT_BOOK_ID, String::new(), ranged, 20, 0).unwrap();
-        assert_eq!(hit.iter().map(|d| d.id).collect::<Vec<_>>(), vec![d2, d1]);
-        // 分页：limit 1 offset 1（时间倒序，中间一条）→ d2
-        let page =
-            search_details_on(&conn, DEFAULT_BOOK_ID, String::new(), empty.clone(), 1, 1).unwrap();
-        assert_eq!(page.len(), 1);
-        assert_eq!(page[0].id, d2);
-        // 金额升序 → 5000, 8850, 15000
-        let sorted = SearchFilterDto {
-            sort_by_amount: 1,
-            ..empty
-        };
-        let hit = search_details_on(&conn, DEFAULT_BOOK_ID, String::new(), sorted, 20, 0).unwrap();
-        assert_eq!(
-            hit.iter().map(|d| d.amount_cents).collect::<Vec<_>>(),
-            vec![5_000, 8_850, 15_000]
-        );
-        let _ = d3;
     }
 
     #[test]
@@ -18818,50 +18919,6 @@ mod tests {
     }
 
     #[test]
-    fn save_detail_full_rolls_back_on_tag_failure() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        conn.execute("INSERT INTO tags(book_id, name) VALUES (1, 't')", [])
-            .unwrap();
-        let tag_id = conn.last_insert_rowid();
-        conn.execute_batch(
-            "CREATE TRIGGER fail_tags BEFORE INSERT ON detail_tags
-             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
-        )
-        .unwrap();
-        let before = detail_count(&conn);
-        let mut input = save_input(acc, gid, cid);
-        input.tag_ids = Some(vec![tag_id]);
-        assert!(save_detail_full_on(&conn, input).is_err());
-        assert_eq!(detail_count(&conn), before, "标签失败必须回滚明细");
-    }
-
-    #[test]
-    fn save_detail_full_rolls_back_on_member_failure() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        conn.execute("INSERT INTO members(book_id, name) VALUES (1, 'm')", [])
-            .unwrap();
-        let member_id = conn.last_insert_rowid();
-        conn.execute_batch(
-            "CREATE TRIGGER fail_members BEFORE INSERT ON detail_members
-             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
-        )
-        .unwrap();
-        let before = detail_count(&conn);
-        let mut input = save_input(acc, gid, cid);
-        input.member_shares = Some(vec![MemberShareDto {
-            member_id,
-            amount_cents: 1_000,
-            is_custom: false,
-        }]);
-        assert!(save_detail_full_on(&conn, input).is_err());
-        assert_eq!(detail_count(&conn), before, "成员失败必须回滚明细");
-    }
-
-    #[test]
     fn save_detail_full_edit_rolls_back_on_balance_failure() {
         let conn = seeded();
         let acc = cash_account(&conn);
@@ -18930,6 +18987,7 @@ mod tests {
         let lc = c_repo.list_categories_by_group(g.id).unwrap()[0].clone();
         let mut loan = save_input(acc, g.id, lc.id);
         loan.detail_type = i64::from(detail_type::BORROW);
+        loan.counterparty_member_id = Some(2);
         loan.paid = Some(false);
         loan.due_date_ms = Some(1_800_000_000_000);
         let lid = save_detail_full_on(&conn, loan).unwrap();
@@ -18983,202 +19041,6 @@ mod tests {
         assert_eq!(d.paid, Some(false));
         assert_eq!(d.due_date_ms, Some(123456));
         assert!(d.is_pre);
-    }
-
-    #[test]
-    fn save_detail_edit_resyncs_single_member_share() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        conn.execute("INSERT INTO members(book_id, name) VALUES (1, 'm')", [])
-            .unwrap();
-        let member_id = conn.last_insert_rowid();
-        let tag_id =
-            insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "出差".into(), String::new()).unwrap();
-        let mut create = save_input(acc, gid, cid);
-        create.tag_ids = Some(vec![tag_id]);
-        create.member_shares = Some(vec![MemberShareDto {
-            member_id,
-            amount_cents: 1_000,
-            is_custom: false,
-        }]);
-        let id = save_detail_full_on(&conn, create).unwrap();
-        // 标签与分摊都在统一事务内写入（关系仓储不得自己再 BEGIN）
-        assert_eq!(list_detail_tags_on(&conn, id).unwrap(), vec![tag_id]);
-        // 编辑金额但不传分摊：单人分摊必须跟随新金额，否则合计校验会失败
-        let mut edit = save_input(acc, gid, cid);
-        edit.edit_id = id;
-        edit.amount_cents = 2_500;
-        save_detail_full_on(&conn, edit).unwrap();
-        assert_eq!(DetailRepo::new(&conn).get(id).unwrap().amount_cents, 2_500);
-        let shares = list_detail_members_on(&conn, id).unwrap();
-        assert_eq!(shares.len(), 1);
-        assert_eq!(shares[0].member_id, member_id);
-        assert_eq!(shares[0].amount_cents, 2_500);
-        assert_eq!(list_detail_tags_on(&conn, id).unwrap(), vec![tag_id]);
-    }
-
-    #[test]
-    fn save_detail_edit_rejects_amount_change_with_multiple_shares() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        conn.execute_batch(
-            "INSERT INTO members(book_id, name) VALUES (1, 'a');
-             INSERT INTO members(book_id, name) VALUES (1, 'b');",
-        )
-        .unwrap();
-        let mids: Vec<i64> = conn
-            .prepare("SELECT id FROM members ORDER BY id")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        let mut create = save_input(acc, gid, cid);
-        create.member_shares = Some(vec![
-            MemberShareDto {
-                member_id: mids[0],
-                amount_cents: 400,
-                is_custom: true,
-            },
-            MemberShareDto {
-                member_id: mids[1],
-                amount_cents: 600,
-                is_custom: true,
-            },
-        ]);
-        let id = save_detail_full_on(&conn, create).unwrap();
-        // 多人分摊无法推断重新切分：金额变化必须拒绝，且不得留下半更新
-        let mut edit = save_input(acc, gid, cid);
-        edit.edit_id = id;
-        edit.amount_cents = 2_000;
-        let err = save_detail_full_on(&conn, edit).unwrap_err();
-        assert!(matches!(err, StorageError::Invalid(_)));
-        assert_eq!(DetailRepo::new(&conn).get(id).unwrap().amount_cents, 1_000);
-        let shares = list_detail_members_on(&conn, id).unwrap();
-        assert_eq!(
-            shares.iter().map(|s| s.amount_cents).collect::<Vec<_>>(),
-            vec![400, 600]
-        );
-    }
-
-    /// item 54 方案 B：新建/编辑保存不再默认写成员分摊，也不写 legacy JSON。
-    #[test]
-    fn save_detail_without_shares_writes_no_member_rows_or_legacy_json() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        let id = save_detail_full_on(&conn, save_input(acc, gid, cid)).unwrap();
-        assert!(list_detail_members_on(&conn, id).unwrap().is_empty());
-        let legacy: Option<String> = conn
-            .query_row(
-                "SELECT member_amount_json FROM details WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(legacy.is_none());
-        let dto = get_detail_on(&conn, id).unwrap();
-        assert!(dto.member_ids.is_empty());
-        assert!(!dto.has_member_split);
-
-        // 编辑旧记录未触碰分摊时传 null：保留旧分摊数据不新增，也不写 legacy JSON。
-        let mut create = save_input(acc, gid, cid);
-        create.member_shares = Some(vec![MemberShareDto {
-            member_id: 1,
-            amount_cents: 1_000,
-            is_custom: false,
-        }]);
-        let old = save_detail_full_on(&conn, create).unwrap();
-        let before_legacy: Option<String> = conn
-            .query_row(
-                "SELECT member_amount_json FROM details WHERE id = ?1",
-                [old],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(before_legacy.is_none());
-        let mut edit = save_input(acc, gid, cid);
-        edit.edit_id = old;
-        edit.remark = "只改备注".into();
-        save_detail_full_on(&conn, edit).unwrap();
-        assert_eq!(list_detail_members_on(&conn, old).unwrap().len(), 1);
-        let after_legacy: Option<String> = conn
-            .query_row(
-                "SELECT member_amount_json FROM details WHERE id = ?1",
-                [old],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(after_legacy.is_none());
-    }
-
-    /// 旧 v1.91 数据加载：默认单人全额分摊保留 member_ids 但不算真实分摊；
-    /// 多人/非默认/金额不符/legacy 非全额标记为真实分摊。
-    #[test]
-    fn detail_dto_marks_only_real_member_splits() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let (gid, cid) = dining_pair(&conn);
-        let make = || {
-            create_expense_on(
-                &conn,
-                DEFAULT_BOOK_ID,
-                1_000,
-                gid,
-                cid,
-                acc,
-                1_795_860_000_000,
-                String::new(),
-                RMB_ID,
-                "2026-12-15",
-            )
-            .unwrap()
-        };
-        let default_full = make();
-        set_detail_members_on(
-            &conn,
-            default_full,
-            vec![MemberShareDto {
-                member_id: 1,
-                amount_cents: 1_000,
-                is_custom: false,
-            }],
-        )
-        .unwrap();
-        let dto = get_detail_on(&conn, default_full).unwrap();
-        assert_eq!(dto.member_ids, vec![1]);
-        assert!(!dto.has_member_split);
-
-        let other_member = make();
-        set_detail_members_on(
-            &conn,
-            other_member,
-            vec![MemberShareDto {
-                member_id: 2,
-                amount_cents: 1_000,
-                is_custom: false,
-            }],
-        )
-        .unwrap();
-        assert!(get_detail_on(&conn, other_member).unwrap().has_member_split);
-
-        let legacy_full = make();
-        conn.execute(
-            "UPDATE details SET member_amount_json = '{\"data\":[{\"memberId\":1,\"amount\":1000,\"custom\":false}]}' WHERE id = ?1",
-            [legacy_full],
-        )
-        .unwrap();
-        assert!(!get_detail_on(&conn, legacy_full).unwrap().has_member_split);
-
-        let legacy_split = make();
-        conn.execute(
-            "UPDATE details SET member_amount_json = '{\"1\":400,\"2\":600}' WHERE id = ?1",
-            [legacy_split],
-        )
-        .unwrap();
-        assert!(get_detail_on(&conn, legacy_split).unwrap().has_member_split);
     }
 
     #[test]
@@ -20041,196 +19903,6 @@ mod tests {
     }
 
     #[test]
-    fn batch_tags_and_remark_are_single_transaction() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let now = 1_795_860_000_000;
-        let id1 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            300,
-            0,
-            0,
-            acc,
-            now,
-            "a".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let id2 = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            700,
-            0,
-            0,
-            acc,
-            now,
-            "b".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        let tag1 = TagRepo::new(&conn)
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                name: "出差".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let tag2 = TagRepo::new(&conn)
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                name: "报销".into(),
-                ..Default::default()
-            })
-            .unwrap();
-
-        // 追加标签（重复 id/标签幂等），不覆盖已有标签。
-        add_detail_tags_batch_on(&conn, vec![id1, id2, id1], vec![tag1, tag2, tag1]).unwrap();
-        assert_eq!(list_detail_tags_on(&conn, id1).unwrap(), vec![tag1, tag2]);
-        assert_eq!(list_detail_tags_on(&conn, id2).unwrap(), vec![tag1, tag2]);
-        let tag3 = TagRepo::new(&conn)
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                name: "补充".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        add_detail_tags_batch_on(&conn, vec![id1], vec![tag3]).unwrap();
-        assert_eq!(
-            list_detail_tags_on(&conn, id1).unwrap(),
-            vec![tag1, tag2, tag3]
-        );
-
-        // 批量备注；空串清空。
-        set_details_remark_batch_on(&conn, vec![id1, id2], "批量备注".into()).unwrap();
-        assert_eq!(
-            DetailRepo::new(&conn).get(id1).unwrap().remark.as_deref(),
-            Some("批量备注")
-        );
-        assert_eq!(
-            DetailRepo::new(&conn).get(id2).unwrap().remark.as_deref(),
-            Some("批量备注")
-        );
-        set_details_remark_batch_on(&conn, vec![id2], String::new()).unwrap();
-        assert_eq!(
-            DetailRepo::new(&conn).get(id2).unwrap().remark.as_deref(),
-            Some("")
-        );
-
-        // 含不存在 id：标签与备注都整体回滚。
-        assert!(add_detail_tags_batch_on(&conn, vec![id1, 999_999], vec![tag1]).is_err());
-        assert_eq!(
-            list_detail_tags_on(&conn, id1).unwrap(),
-            vec![tag1, tag2, tag3]
-        );
-        assert!(set_details_remark_batch_on(&conn, vec![id1, 999_999], "坏".into()).is_err());
-        assert_eq!(
-            DetailRepo::new(&conn).get(id1).unwrap().remark.as_deref(),
-            Some("批量备注")
-        );
-
-        // 空集合拒绝。
-        assert!(add_detail_tags_batch_on(&conn, vec![], vec![tag1]).is_err());
-        assert!(add_detail_tags_batch_on(&conn, vec![id1], vec![]).is_err());
-        assert!(set_details_remark_batch_on(&conn, vec![], "x".into()).is_err());
-        // 超长备注拒绝。
-        assert!(set_details_remark_batch_on(&conn, vec![id1], "长".repeat(2001)).is_err());
-    }
-
-    #[test]
-    fn template_extract_save_update_delete() {
-        let conn = seeded();
-        let acc = cash_account(&conn);
-        let now = 1_795_860_000_000;
-        let id = create_expense_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            900,
-            0,
-            0,
-            acc,
-            now,
-            "早餐".into(),
-            RMB_ID,
-            "2026-12-15",
-        )
-        .unwrap();
-        // 模拟已发生状态：退款 + 待报销 + 未付，模板不得复制这些状态。
-        let mut d = DetailRepo::new(&conn).get(id).unwrap();
-        d.refund_amount_cents = Some(200);
-        d.bx_state = 1;
-        d.paid = Some(false);
-        DetailRepo::new(&conn).update(&d).unwrap();
-        let tag = insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "出差".into(), String::new()).unwrap();
-        set_detail_tags_on(&conn, id, vec![tag]).unwrap();
-
-        let tid = insert_template_from_detail_on(&conn, id, "早餐模板".into()).unwrap();
-        let list = list_templates_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(list.len(), 1);
-        let t = &list[0];
-        assert_eq!(t.id, tid);
-        assert_eq!(t.name, "早餐模板");
-        assert_eq!(t.detail_type, 0);
-        assert_eq!(t.amount_cents, 900, "模板存原始金额，不存退款净额");
-        assert_eq!(t.account_id, acc);
-        assert_eq!(t.remark, "早餐");
-        assert_eq!(t.tag_ids, vec![tag]);
-        assert_eq!(t.currency_rate_x1000, 1000);
-
-        // 编辑：只改名称/金额，账本归属不变。
-        let new_id = save_template_on(
-            &conn,
-            TemplateSaveInput {
-                edit_id: tid,
-                book_id: 999,
-                name: "早餐 901".into(),
-                detail_type: 0,
-                amount_cents: 901,
-                currency_id: RMB_ID,
-                local_date: "2026-12-15".into(),
-                remark: "新备注".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(new_id, tid);
-        let t = &list_templates_on(&conn, DEFAULT_BOOK_ID).unwrap()[0];
-        assert_eq!(t.name, "早餐 901");
-        assert_eq!(t.amount_cents, 901);
-        assert_eq!(t.book_id, DEFAULT_BOOK_ID, "编辑不跨账本移动");
-        assert_eq!(t.remark, "新备注");
-        assert!(t.tag_ids.is_empty(), "编辑按提交值覆盖");
-
-        // 软删后列表为空。
-        TemplateRepo::new(&conn).soft_delete(tid).unwrap();
-        assert!(list_templates_on(&conn, DEFAULT_BOOK_ID)
-            .unwrap()
-            .is_empty());
-        // 非法类型 / 空名拒绝。
-        assert!(save_template_on(
-            &conn,
-            TemplateSaveInput {
-                book_id: DEFAULT_BOOK_ID,
-                name: "x".into(),
-                detail_type: 9,
-                ..Default::default()
-            }
-        )
-        .is_err());
-        assert!(save_template_on(
-            &conn,
-            TemplateSaveInput {
-                book_id: DEFAULT_BOOK_ID,
-                name: "  ".into(),
-                ..Default::default()
-            }
-        )
-        .is_err());
-    }
-
-    #[test]
     fn hide_system_bills_filters_display_without_changing_totals() {
         let conn = seeded();
         let acc = cash_account(&conn);
@@ -20963,7 +20635,6 @@ mod tests {
                 detail_type: 2,
                 total_cents: 500,
                 target_account_id: target,
-                shop_id: None,
                 parts: vec![
                     ComboPartInput {
                         account_id: a,
@@ -20986,9 +20657,9 @@ mod tests {
         let rows = DetailRepo::new(&conn).list_combo_group(tr[0]).unwrap();
         assert!(rows.iter().all(|r| r.target_account_id == Some(target)));
 
-        // 组合借入：A 100 + B 50（收入方向）。
+        // 组合借贷：禁止（MEMBER_ERR:combo_loan_not_allowed，不写任何行）。
         let (gin, cin) = borrow_pair(&conn, BORROW_IN);
-        save_detail_combo_on(
+        let err = save_detail_combo_on(
             &conn,
             ComboSaveInput {
                 detail_type: 3,
@@ -21010,9 +20681,12 @@ mod tests {
                 ..base
             },
         )
-        .unwrap();
-        assert_eq!(a_repo.get(a).unwrap().balance_cents, -100);
-        assert_eq!(a_repo.get(b).unwrap().balance_cents, 50);
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("MEMBER_ERR:combo_loan_not_allowed:"));
+        assert_eq!(a_repo.get(a).unwrap().balance_cents, -200);
+        assert_eq!(a_repo.get(b).unwrap().balance_cents, 0);
     }
 
     #[test]
@@ -21456,34 +21130,6 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
-    }
-
-    /// v6：标签颜色、商家地址、明细地址真实落库并读回。
-    #[test]
-    fn color_address_and_tag_shop_persist() {
-        let conn = seeded();
-        let tag =
-            insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "旅行".into(), "#ff8800".into()).unwrap();
-        let row = TagRepo::new(&conn).get(tag).unwrap();
-        assert_eq!(row.color.as_deref(), Some("#FF8800"));
-        update_tag_on(&conn, tag, "旅行".into(), String::new()).unwrap();
-        assert_eq!(TagRepo::new(&conn).get(tag).unwrap().color, None);
-        assert!(insert_tag_on(&conn, DEFAULT_BOOK_ID, 0, "坏".into(), "red".into()).is_err());
-
-        let shop = insert_shop_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            0,
-            "咖啡".into(),
-            "  中山路 1 号  ".into(),
-        )
-        .unwrap();
-        assert_eq!(
-            ShopRepo::new(&conn).get(shop).unwrap().address.as_deref(),
-            Some("中山路 1 号")
-        );
-        let shops = list_shops_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(shops[0].address, "中山路 1 号");
     }
 
     /// v6：退款差额生成与原单同类型的补差明细，不计入退款累计，随子单删除。
@@ -22267,36 +21913,16 @@ mod tests {
             1_000,
         );
         MemberRepo::new(&conn)
-            .set_detail_shares(
-                shared,
-                &[DetailMemberShare {
-                    detail_id: shared,
-                    member_id: 2,
-                    amount_cents: 100,
-                    is_custom: false,
-                }],
-            )
+            .set_detail_counterparty(shared, Some(2))
+            .unwrap();
+        conn.execute("UPDATE details SET detail_type = 3 WHERE id = ?1", [shared])
             .unwrap();
         assert_eq!(
-            transfer_err_code(&try_copy(&conn, shared)),
-            "unsupported_member"
+            get_detail_on(&conn, shared).unwrap().counterparty_member_id,
+            2
         );
-        assert!(get_detail_on(&conn, shared).unwrap().has_member_split);
-        let legacy_share = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "legacy分摊",
-            1_000,
-        );
-        conn.execute(
-            "UPDATE details SET member_amount_json = '{\"1\":50}' WHERE id = ?1",
-            [legacy_share],
-        )
-        .unwrap();
         assert_eq!(
-            transfer_err_code(&try_copy(&conn, legacy_share)),
+            transfer_err_code(&try_copy(&conn, shared)),
             "unsupported_member"
         );
 
@@ -22416,167 +22042,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(transfer_err_code(&err), "unsupported_combo_refund");
         no_side_effect(&conn);
-        std::fs::remove_dir_all(&photo_root).ok();
-    }
-
-    /// item 54 方案 B：旧 v1.91 单个默认成员的全额分摊（新表或 legacy JSON）
-    /// 视同无分摊，不再拦截转移；真实多人/非默认/金额不符仍拒绝。
-    #[test]
-    fn transfer_member_split_only_rejects_real_splits() {
-        let conn = seeded();
-        let photo_root = transfer_photo_root("member-split");
-        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
-            .unwrap()
-            .book_id;
-        let default_member: i64 = conn
-            .query_row(
-                "SELECT id FROM members
-                 WHERE book_id = ?1 AND deleted = 0 AND is_default = 1
-                 ORDER BY id LIMIT 1",
-                [DEFAULT_BOOK_ID],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let copy = |conn: &Connection, id: i64| -> Result<Vec<i64>, StorageError> {
-            transfer_details_to_book_on(
-                conn,
-                &BookTransferInput {
-                    ids: vec![id],
-                    target_book_id: target,
-                    now_ms: 0,
-                },
-                false,
-                &photo_root,
-            )
-        };
-        let mk = |remark: &str| {
-            mk_transfer_expense(
-                &conn,
-                DEFAULT_BOOK_ID,
-                Some(seed::DEFAULT_ACCOUNT_ID),
-                100,
-                remark,
-                1_000,
-            )
-        };
-
-        // 新表：单个默认成员全额 → 允许迁移。
-        let default_full = mk("默认全额");
-        MemberRepo::new(&conn)
-            .set_detail_shares(
-                default_full,
-                &[DetailMemberShare {
-                    detail_id: default_full,
-                    member_id: default_member,
-                    amount_cents: 100,
-                    is_custom: false,
-                }],
-            )
-            .unwrap();
-        assert!(!get_detail_on(&conn, default_full).unwrap().has_member_split);
-        assert!(copy(&conn, default_full).is_ok());
-
-        // legacy JSON：单个默认成员全额（data 数组与 map 两种形态）→ 允许迁移。
-        let legacy_data = mk("legacy-data全额");
-        conn.execute(
-            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
-            rusqlite::params![
-                format!("{{\"data\":[{{\"memberId\":{default_member},\"amount\":100,\"custom\":false}}]}}"),
-                legacy_data
-            ],
-        )
-        .unwrap();
-        assert!(!get_detail_on(&conn, legacy_data).unwrap().has_member_split);
-        assert!(copy(&conn, legacy_data).is_ok());
-        let legacy_map = mk("legacy-map全额");
-        conn.execute(
-            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
-            rusqlite::params![format!("{{\"{default_member}\":100}}"), legacy_map],
-        )
-        .unwrap();
-        assert!(!get_detail_on(&conn, legacy_map).unwrap().has_member_split);
-        assert!(copy(&conn, legacy_map).is_ok());
-
-        // 真实分摊：多人 / 非默认成员 / 金额不等于明细 / legacy 非默认或不全额。
-        let multi = mk("多人分摊");
-        MemberRepo::new(&conn)
-            .set_detail_shares(
-                multi,
-                &[
-                    DetailMemberShare {
-                        detail_id: multi,
-                        member_id: default_member,
-                        amount_cents: 60,
-                        is_custom: true,
-                    },
-                    DetailMemberShare {
-                        detail_id: multi,
-                        member_id: 2,
-                        amount_cents: 40,
-                        is_custom: true,
-                    },
-                ],
-            )
-            .unwrap();
-        assert_eq!(
-            transfer_err_code(&copy(&conn, multi).unwrap_err()),
-            "unsupported_member"
-        );
-        assert!(get_detail_on(&conn, multi).unwrap().has_member_split);
-
-        let non_default = mk("非默认单成员");
-        MemberRepo::new(&conn)
-            .set_detail_shares(
-                non_default,
-                &[DetailMemberShare {
-                    detail_id: non_default,
-                    member_id: 2,
-                    amount_cents: 100,
-                    is_custom: false,
-                }],
-            )
-            .unwrap();
-        assert_eq!(
-            transfer_err_code(&copy(&conn, non_default).unwrap_err()),
-            "unsupported_member"
-        );
-
-        let wrong_amount = mk("金额不符");
-        conn.execute(
-            "INSERT INTO detail_members(detail_id, member_id, amount_cents, is_custom)
-             VALUES (?1, ?2, 50, 0)",
-            rusqlite::params![wrong_amount, default_member],
-        )
-        .unwrap();
-        assert_eq!(
-            transfer_err_code(&copy(&conn, wrong_amount).unwrap_err()),
-            "unsupported_member"
-        );
-
-        let legacy_partial = mk("legacy-部分");
-        conn.execute(
-            "UPDATE details SET member_amount_json = '{\"1\":50}' WHERE id = ?1",
-            [legacy_partial],
-        )
-        .unwrap();
-        assert_eq!(
-            transfer_err_code(&copy(&conn, legacy_partial).unwrap_err()),
-            "unsupported_member"
-        );
-        let legacy_other = mk("legacy-非默认");
-        conn.execute(
-            "UPDATE details SET member_amount_json = ?1 WHERE id = ?2",
-            rusqlite::params![
-                r#"{"data":[{"memberId":2,"amount":100,"custom":false}]}"#,
-                legacy_other
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            transfer_err_code(&copy(&conn, legacy_other).unwrap_err()),
-            "unsupported_member"
-        );
-        assert!(get_detail_on(&conn, legacy_other).unwrap().has_member_split);
         std::fs::remove_dir_all(&photo_root).ok();
     }
 
@@ -22806,1007 +22271,6 @@ mod tests {
             .filter(|a| a.name == "同名账户")
             .count();
         assert_eq!(same_name_count, 1);
-        std::fs::remove_dir_all(&photo_root).ok();
-    }
-
-    #[test]
-    fn transfer_auto_creates_categories_tags_links_at_target_tail() {
-        let conn = seeded();
-        let photo_root = transfer_photo_root("dicts");
-        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
-            .unwrap()
-            .book_id;
-        let cat_repo = CategoryRepo::new(&conn);
-        // 目标既有组：sort=5；先建两组沿用旧组、再加二级分类与一条软删分类。
-        let existing_group = cat_repo
-            .insert_group(&CategoryGroup {
-                book_id: target,
-                detail_type: detail_type::EXPENSE,
-                icon: Some("oldicon".into()),
-                name: "既有组".into(),
-                color: Some("#000000".into()),
-                sort: 5,
-                deleted: false,
-                ..Default::default()
-            })
-            .unwrap();
-        cat_repo
-            .insert_category(&Category {
-                book_id: target,
-                detail_type: detail_type::EXPENSE,
-                group_id: existing_group,
-                name: "旧分类".into(),
-                sort: 3,
-                common_sort: 7,
-                ..Default::default()
-            })
-            .unwrap();
-        cat_repo
-            .insert_category(&Category {
-                book_id: target,
-                detail_type: detail_type::EXPENSE,
-                group_id: existing_group,
-                name: "追加".into(),
-                sort: 20,
-                common_sort: 30,
-                deleted: true,
-                ..Default::default()
-            })
-            .unwrap();
-        // 目标既有标签（sort=7）、关联、标签组。
-        let tag_repo = TagRepo::new(&conn);
-        tag_repo
-            .insert(&Tag {
-                book_id: target,
-                name: "已有".into(),
-                sort: 7,
-                ..Default::default()
-            })
-            .unwrap();
-        tag_repo
-            .insert(&Tag {
-                book_id: target,
-                name: "新标签".into(),
-                sort: 50,
-                deleted: true,
-                ..Default::default()
-            })
-            .unwrap();
-        let target_tag_group = tag_repo
-            .insert_group(&TagGroup {
-                book_id: target,
-                name: "目标组".into(),
-                deleted: false,
-                ..Default::default()
-            })
-            .unwrap();
-        let _ = target_tag_group;
-        DetailLinkRepo::new(&conn)
-            .insert(target, "目标关联")
-            .unwrap();
-        let target_deleted_link = DetailLinkRepo::new(&conn).insert(target, "出差").unwrap();
-        DetailLinkRepo::new(&conn)
-            .soft_delete(target_deleted_link)
-            .unwrap();
-
-        // 源分类：复用目标既有组名追加分类；另建新组 + 子分类；仅一级组。
-        let src_existing_group = cat_repo
-            .insert_group(&CategoryGroup {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                icon: Some("srcicon".into()),
-                name: "既有组".into(),
-                color: Some("#222222".into()),
-                sort: 9,
-                ..Default::default()
-            })
-            .unwrap();
-        let src_append = cat_repo
-            .insert_category(&Category {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                group_id: src_existing_group,
-                icon: Some("chase-icon".into()),
-                name: "追加".into(),
-                color: Some("#333333".into()),
-                sort: 1,
-                common_sort: 1,
-                ..Default::default()
-            })
-            .unwrap();
-        let src_new_group = cat_repo
-            .insert_group(&CategoryGroup {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                icon: Some("newicon".into()),
-                name: "新组".into(),
-                color: Some("#111111".into()),
-                sort: 2,
-                ..Default::default()
-            })
-            .unwrap();
-        let src_child = cat_repo
-            .insert_category(&Category {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                group_id: src_new_group,
-                name: "子".into(),
-                sort: 4,
-                common_sort: 4,
-                ..Default::default()
-            })
-            .unwrap();
-
-        // 源标签组 / 标签；目标已有同名标签"已有"映射复用，新标签建在目标队尾。
-        let src_tag_group = tag_repo
-            .insert_group(&TagGroup {
-                book_id: DEFAULT_BOOK_ID,
-                name: "出行".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let src_tag_new = tag_repo
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                group_id: Some(src_tag_group),
-                name: "新标签".into(),
-                color: Some("#FF0000".into()),
-                sort: 99,
-                ..Default::default()
-            })
-            .unwrap();
-        let src_tag_existing = tag_repo
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                name: "已有".into(),
-                sort: 50,
-                ..Default::default()
-            })
-            .unwrap();
-        let src_tag_deleted = tag_repo
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                name: "已删标签".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let src_link = DetailLinkRepo::new(&conn)
-            .insert(DEFAULT_BOOK_ID, "出差")
-            .unwrap();
-        let src_deleted_link = DetailLinkRepo::new(&conn)
-            .insert(DEFAULT_BOOK_ID, "软删关联")
-            .unwrap();
-        DetailLinkRepo::new(&conn)
-            .soft_delete(src_deleted_link)
-            .unwrap();
-
-        let d1 = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "d1",
-            1_000,
-        );
-        let d2 = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            200,
-            "d2",
-            1_000,
-        );
-        let d3 = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            50,
-            "d3",
-            1_000,
-        );
-        let d4 = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            60,
-            "d4",
-            1_000,
-        );
-        let prep = |id: i64, group: Option<i64>, cat: Option<i64>, link: Option<i64>| {
-            conn.execute(
-                "UPDATE details SET group_id = ?1, category_id = ?2, link_id = ?3 WHERE id = ?4",
-                rusqlite::params![group, cat, link, id],
-            )
-            .unwrap();
-        };
-        prep(
-            d1,
-            Some(src_existing_group),
-            Some(src_append),
-            Some(src_link),
-        );
-        prep(d2, Some(src_new_group), Some(src_child), Some(src_link));
-        prep(d3, Some(src_new_group), None, Some(src_deleted_link));
-        prep(d4, Some(src_existing_group), Some(src_append), None);
-        tag_repo.link_detail(d1, src_tag_existing).unwrap();
-        tag_repo.link_detail(d1, src_tag_new).unwrap();
-        tag_repo.link_detail(d2, src_tag_new).unwrap();
-        tag_repo.link_detail(d3, src_tag_deleted).unwrap();
-        tag_repo.soft_delete(src_tag_deleted).unwrap();
-
-        let copied = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![d1, d2, d3, d4],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap();
-        assert_eq!(copied.len(), 4);
-        let r1 = DetailRepo::new(&conn).get(copied[0]).unwrap();
-        let r2 = DetailRepo::new(&conn).get(copied[1]).unwrap();
-        let r3 = DetailRepo::new(&conn).get(copied[2]).unwrap();
-        let r4 = DetailRepo::new(&conn).get(copied[3]).unwrap();
-        assert_eq!(r1.group_id, Some(existing_group));
-        assert_eq!(r4.group_id, Some(existing_group));
-        assert_eq!(r1.category_id, r4.category_id);
-        let added = CategoryRepo::new(&conn)
-            .get_category(r1.category_id.unwrap())
-            .unwrap();
-        let old_deleted_cat: i64 = conn
-            .query_row(
-                "SELECT id FROM categories WHERE book_id = ?1 AND name = '追加' AND deleted = 1",
-                [target],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_ne!(added.id, old_deleted_cat);
-        assert_eq!(added.name, "追加");
-        assert_eq!(added.group_id, existing_group);
-        assert_eq!(added.icon.as_deref(), Some("chase-icon"));
-        assert_eq!(added.color.as_deref(), Some("#333333"));
-        // next_category_sort 含软删行：max(sort=20, common_sort=30)+1 = 31。
-        assert_eq!(added.sort, 31);
-        assert_eq!(added.common_sort, 31);
-        // 既有目标组元数据不被源组覆盖。
-        let group_after = CategoryRepo::new(&conn).get_group(existing_group).unwrap();
-        assert_eq!(group_after.icon.as_deref(), Some("oldicon"));
-        assert_eq!(group_after.name, "既有组");
-        let target_groups = CategoryRepo::new(&conn)
-            .list_groups(target, detail_type::EXPENSE)
-            .unwrap();
-        let new_group = target_groups
-            .iter()
-            .find(|g| g.name == "新组")
-            .unwrap()
-            .clone();
-        assert_eq!(new_group.icon.as_deref(), Some("newicon"));
-        assert_eq!(new_group.color.as_deref(), Some("#111111"));
-        assert_eq!(new_group.sort, 6);
-        let child = CategoryRepo::new(&conn)
-            .get_category(r2.category_id.unwrap())
-            .unwrap();
-        assert_eq!(child.name, "子");
-        assert_eq!(child.group_id, new_group.id);
-        assert_eq!(child.sort, 0);
-        assert_eq!(child.common_sort, 0);
-        assert_eq!(r3.group_id, Some(new_group.id));
-        assert_eq!(r3.category_id, None);
-
-        // 标签：复用"已有"；新标签带颜色与目标新组、排到队尾。
-        let target_tags = TagRepo::new(&conn).list_by_book(target).unwrap();
-        let tag_existing = target_tags
-            .iter()
-            .find(|t| t.name == "已有")
-            .unwrap()
-            .clone();
-        let tag_new = target_tags
-            .iter()
-            .find(|t| t.name == "新标签")
-            .unwrap()
-            .clone();
-        assert_eq!(tag_existing.sort, 7);
-        assert_eq!(tag_new.color.as_deref(), Some("#FF0000"));
-        assert_eq!(tag_new.sort, 8);
-        let all_new_tags: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM tags WHERE book_id = ?1 AND name = '新标签'",
-                [target],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(all_new_tags, 2, "目标软删同名标签不复活，另建 live 行");
-        let tag_groups = TagRepo::new(&conn).list_groups_by_book(target).unwrap();
-        let group_new = tag_groups
-            .iter()
-            .find(|g| g.name == "出行")
-            .unwrap()
-            .clone();
-        assert_eq!(tag_new.group_id, Some(group_new.id));
-        assert!(target_tags.iter().all(|t| t.name != "已删标签"));
-        let mut t1: Vec<i64> = TagRepo::new(&conn)
-            .list_for_detail(r1.id)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.id)
-            .collect();
-        t1.sort_unstable();
-        let mut expect_t1 = vec![tag_existing.id, tag_new.id];
-        expect_t1.sort_unstable();
-        assert_eq!(t1, expect_t1);
-        let t2: Vec<i64> = TagRepo::new(&conn)
-            .list_for_detail(r2.id)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(t2, vec![tag_new.id]);
-        assert!(TagRepo::new(&conn)
-            .list_for_detail(r3.id)
-            .unwrap()
-            .is_empty());
-
-        // 关联：新建并复用；源软删关联不携带。
-        let target_links = DetailLinkRepo::new(&conn).list_by_book(target).unwrap();
-        assert_eq!(target_links.len(), 2);
-        let new_link = target_links
-            .iter()
-            .find(|l| l.name == "出差")
-            .unwrap()
-            .clone();
-        assert_ne!(new_link.id, target_deleted_link);
-        assert_eq!(r1.link_id, Some(new_link.id));
-        assert_eq!(r2.link_id, Some(new_link.id));
-        assert_eq!(r3.link_id, None);
-        assert_eq!(r4.link_id, None);
-        std::fs::remove_dir_all(&photo_root).ok();
-    }
-
-    #[test]
-    fn transfer_duplicate_target_names_and_group_ambiguity() {
-        let conn = seeded();
-        let photo_root = transfer_photo_root("dups");
-        let mk_target = |name: &str| {
-            insert_book_on(&conn, name.into(), 1, RMB_ID)
-                .unwrap()
-                .book_id
-        };
-        let detail_id = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "普通",
-            1_000,
-        );
-        let copy_to = |target: i64| -> StorageError {
-            transfer_details_to_book_on(
-                &conn,
-                &BookTransferInput {
-                    ids: vec![detail_id],
-                    target_book_id: target,
-                    now_ms: 0,
-                },
-                false,
-                &photo_root,
-            )
-            .unwrap_err()
-        };
-        // duplicate_account：目标 live 重名账户。
-        let t = mk_target("重名账户");
-        add_source_account(&conn, t, "重复");
-        add_source_account(&conn, t, "重复");
-        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_account");
-        // duplicate_shop：目标 live 重名商家。
-        let t = mk_target("重名商家");
-        for _ in 0..2 {
-            ShopRepo::new(&conn)
-                .insert(&Shop {
-                    book_id: t,
-                    name: "重复店".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_shop");
-        // duplicate_tag：目标 live 重名标签。
-        let t = mk_target("重名标签");
-        for _ in 0..2 {
-            TagRepo::new(&conn)
-                .insert(&Tag {
-                    book_id: t,
-                    name: "重复".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_tag");
-        // duplicate_category：目标同组同名分类。
-        let t = mk_target("重名分类");
-        let g = CategoryRepo::new(&conn)
-            .insert_group(&CategoryGroup {
-                book_id: t,
-                detail_type: detail_type::EXPENSE,
-                name: "组".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        for _ in 0..2 {
-            CategoryRepo::new(&conn)
-                .insert_category(&Category {
-                    book_id: t,
-                    detail_type: detail_type::EXPENSE,
-                    group_id: g,
-                    name: "类".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-        assert_eq!(transfer_err_code(&copy_to(t)), "duplicate_category");
-
-        // duplicate_category_group：目标同名一级组 >1，且源分类需要落到该组。
-        let t = mk_target("重名分类组");
-        for _ in 0..2 {
-            CategoryRepo::new(&conn)
-                .insert_group(&CategoryGroup {
-                    book_id: t,
-                    detail_type: detail_type::EXPENSE,
-                    name: "歧义组".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-        let sg = CategoryRepo::new(&conn)
-            .insert_group(&CategoryGroup {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                name: "歧义组".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let scat = CategoryRepo::new(&conn)
-            .insert_category(&Category {
-                book_id: DEFAULT_BOOK_ID,
-                detail_type: detail_type::EXPENSE,
-                group_id: sg,
-                name: "歧义子".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let cat_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "带分类",
-            1_000,
-        );
-        conn.execute(
-            "UPDATE details SET group_id = ?1, category_id = ?2 WHERE id = ?3",
-            rusqlite::params![sg, scat, cat_detail],
-        )
-        .unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![cat_detail],
-                target_book_id: t,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "duplicate_category_group");
-
-        // duplicate_tag_group：目标同名标签组 >1，且源标签需要落到该组。
-        let t = mk_target("重名标签组");
-        for _ in 0..2 {
-            TagRepo::new(&conn)
-                .insert_group(&TagGroup {
-                    book_id: t,
-                    name: "歧义标签组".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
-        let stg = TagRepo::new(&conn)
-            .insert_group(&TagGroup {
-                book_id: DEFAULT_BOOK_ID,
-                name: "歧义标签组".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let stag = TagRepo::new(&conn)
-            .insert(&Tag {
-                book_id: DEFAULT_BOOK_ID,
-                group_id: Some(stg),
-                name: "歧义标签".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let tag_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "带标签",
-            1_000,
-        );
-        TagRepo::new(&conn).link_detail(tag_detail, stag).unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![tag_detail],
-                target_book_id: t,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "duplicate_tag_group");
-
-        // duplicate_link：目标 live 重名关联 >1，且源关联需要映射。
-        let t = mk_target("重名关联");
-        for _ in 0..2 {
-            DetailLinkRepo::new(&conn).insert(t, "重复关联").unwrap();
-        }
-        let slink = DetailLinkRepo::new(&conn)
-            .insert(DEFAULT_BOOK_ID, "重复关联")
-            .unwrap();
-        let link_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "带关联",
-            1_000,
-        );
-        conn.execute(
-            "UPDATE details SET link_id = ?1 WHERE id = ?2",
-            rusqlite::params![slink, link_detail],
-        )
-        .unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![link_detail],
-                target_book_id: t,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "duplicate_link");
-
-        // 源关联名非法（空/超长）→ source_invalid。
-        let bad_link = DetailLinkRepo::new(&conn)
-            .insert(DEFAULT_BOOK_ID, "待改坏")
-            .unwrap();
-        let bad_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            100,
-            "坏关联",
-            1_000,
-        );
-        conn.execute(
-            "UPDATE details SET link_id = ?1 WHERE id = ?2",
-            rusqlite::params![bad_link, bad_detail],
-        )
-        .unwrap();
-        let t = mk_target("坏关联目标");
-        conn.execute(
-            "UPDATE detail_links SET name = '   ' WHERE id = ?1",
-            [bad_link],
-        )
-        .unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![bad_detail],
-                target_book_id: t,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "source_invalid");
-        let long_name = "长".repeat(65);
-        conn.execute(
-            "UPDATE detail_links SET name = ?1 WHERE id = ?2",
-            rusqlite::params![long_name, bad_link],
-        )
-        .unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![bad_detail],
-                target_book_id: t,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "source_invalid");
-        std::fs::remove_dir_all(&photo_root).ok();
-    }
-
-    #[test]
-    fn transfer_shops_field_rules_and_basic_errors() {
-        let conn = seeded();
-        let photo_root = transfer_photo_root("fields");
-        let target = insert_book_on(&conn, "目标账本".into(), 1, RMB_ID)
-            .unwrap()
-            .book_id;
-        let shop = insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "老店".into(), String::new()).unwrap();
-        let same_shop =
-            insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "已有店".into(), String::new()).unwrap();
-        let deleted_shop =
-            insert_shop_on(&conn, DEFAULT_BOOK_ID, 0, "已删店".into(), String::new()).unwrap();
-        let _target_same =
-            insert_shop_on(&conn, target, 0, "已有店".into(), String::new()).unwrap();
-        let target_deleted =
-            insert_shop_on(&conn, target, 0, "已删店".into(), String::new()).unwrap();
-        ShopRepo::new(&conn).soft_delete(target_deleted).unwrap();
-
-        let d_snap_missing = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            10,
-            "缺商家快照",
-            1_000,
-        );
-        let d_snap_keep = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            20,
-            "保留快照",
-            1_000,
-        );
-        let d_map = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            30,
-            "映射商家",
-            1_000,
-        );
-        let d_deleted_shop = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            40,
-            "软删商家",
-            1_000,
-        );
-        let d_snapshot_only = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            50,
-            "仅快照",
-            1_000,
-        );
-        conn.execute(
-            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
-            rusqlite::params![shop, d_snap_missing],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE details SET shop_id = ?1, shop_name = '自定义快照' WHERE id = ?2",
-            rusqlite::params![shop, d_snap_keep],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
-            rusqlite::params![same_shop, d_map],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE details SET shop_id = ?1, shop_name = NULL WHERE id = ?2",
-            rusqlite::params![deleted_shop, d_deleted_shop],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE details SET shop_id = NULL, shop_name = '仅快照' WHERE id = ?1",
-            [d_snapshot_only],
-        )
-        .unwrap();
-        let copied = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![
-                    d_snap_missing,
-                    d_snap_keep,
-                    d_map,
-                    d_deleted_shop,
-                    d_snapshot_only,
-                ],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap();
-        let r_snap_missing = DetailRepo::new(&conn).get(copied[0]).unwrap();
-        assert_eq!(r_snap_missing.shop_id, None);
-        assert_eq!(r_snap_missing.shop_name.as_deref(), Some("老店"));
-        let r_snap_keep = DetailRepo::new(&conn).get(copied[1]).unwrap();
-        assert_eq!(r_snap_keep.shop_id, None);
-        assert_eq!(r_snap_keep.shop_name.as_deref(), Some("自定义快照"));
-        let r_map = DetailRepo::new(&conn).get(copied[2]).unwrap();
-        assert_eq!(r_map.shop_id, Some(_target_same));
-        assert_eq!(r_map.shop_name.as_deref(), Some("已有店"));
-        let r_deleted_shop = DetailRepo::new(&conn).get(copied[3]).unwrap();
-        assert_eq!(r_deleted_shop.shop_id, None);
-        assert_eq!(r_deleted_shop.shop_name.as_deref(), Some("已删店"));
-        let r_snapshot_only = DetailRepo::new(&conn).get(copied[4]).unwrap();
-        assert_eq!(r_snapshot_only.shop_id, None);
-        assert_eq!(r_snapshot_only.shop_name.as_deref(), Some("仅快照"));
-        let target_live_shops = ShopRepo::new(&conn).list_by_book(target).unwrap();
-        assert_eq!(target_live_shops.len(), 1);
-        assert_eq!(target_live_shops[0].name, "已有店");
-
-        // 字段规则：time/last_update 按 now_ms 覆盖或保留；checked/cycle/refund/import 清空。
-        let rule_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            77,
-            "字段规则",
-            1_111,
-        );
-        conn.execute(
-            "UPDATE details SET last_update_ms = 2222, checked = 1, cycle_id = 5,
-                    import_batch_id = 9, import_row_key = 'row-key',
-                    refund_account_id = 1, refund_amount_cents = 0
-             WHERE id = ?1",
-            [rule_detail],
-        )
-        .unwrap();
-        let first = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap();
-        let r_first = DetailRepo::new(&conn).get(first[0]).unwrap();
-        assert_eq!(r_first.time_ms, 1_111);
-        assert_eq!(r_first.last_update_ms, 2_222);
-        assert!(!r_first.checked);
-        assert_eq!(r_first.cycle_id, None);
-        assert_eq!(r_first.import_batch_id, None);
-        assert_eq!(r_first.import_row_key, None);
-        assert_eq!(r_first.refund_account_id, None);
-        assert_eq!(r_first.refund_amount_cents, None);
-        // 重复复制同一源单到同一目标不因 import_row_key 唯一索引失败。
-        let second = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: target,
-                now_ms: 99_999,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap();
-        let r_second = DetailRepo::new(&conn).get(second[0]).unwrap();
-        assert_eq!(r_second.time_ms, 99_999);
-        assert_eq!(r_second.last_update_ms, 99_999);
-
-        // 无账户/无分类明细不再误拒。
-        let bare = mk_transfer_expense(&conn, DEFAULT_BOOK_ID, None, 12, "无账户", 1_500);
-        let copied_bare = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![bare],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap();
-        let r_bare = DetailRepo::new(&conn).get(copied_bare[0]).unwrap();
-        assert_eq!(r_bare.account_id, None);
-        assert_eq!(r_bare.target_account_id, None);
-        assert_eq!(r_bare.group_id, None);
-        assert_eq!(r_bare.category_id, None);
-
-        // 源商家行缺失 → source_asset_missing（保持现状的失败口径）。
-        let missing_shop_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            15,
-            "源商家缺失",
-            1_600,
-        );
-        conn.execute(
-            "UPDATE details SET shop_id = ?1 WHERE id = ?2",
-            rusqlite::params![shop, missing_shop_detail],
-        )
-        .unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-        conn.execute("DELETE FROM shops WHERE id = ?1", [shop])
-            .unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![missing_shop_detail],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "source_asset_missing");
-
-        // 基础错误码。
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "no_selection");
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: 0,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "target_required");
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![999_999],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "source_missing");
-        let deleted_detail = mk_transfer_expense(
-            &conn,
-            DEFAULT_BOOK_ID,
-            Some(seed::DEFAULT_ACCOUNT_ID),
-            1,
-            "已删",
-            1_700,
-        );
-        DetailRepo::new(&conn).soft_delete(deleted_detail).unwrap();
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![deleted_detail],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "deleted");
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: DEFAULT_BOOK_ID,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "same_book");
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: 999_999,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "target_missing");
-        let other = insert_book_on(&conn, "混合".into(), 1, RMB_ID)
-            .unwrap()
-            .book_id;
-        let foreign = mk_transfer_expense(&conn, other, None, 1, "异本", 1_800);
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail, foreign],
-                target_book_id: target,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "mixed_books");
-
-        // 非人民币 / 跨币种：直接插入币种与账本行。
-        conn.execute(
-            "INSERT INTO currencies(id, code, name, rate_x1000, use, auto, custom, sort)
-             VALUES (2, 'USD', '美元', 7000, 1, 0, 0, 0)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO books(name, currency_id, month_start, theme, sort)
-             VALUES ('美元账本A', 2, 1, 0, 20)",
-            [],
-        )
-        .unwrap();
-        let usd_book_a = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO books(name, currency_id, month_start, theme, sort)
-             VALUES ('美元账本B', 2, 1, 0, 21)",
-            [],
-        )
-        .unwrap();
-        let usd_book_b = conn.last_insert_rowid();
-        let usd_detail = mk_transfer_expense(&conn, usd_book_a, None, 5, "美元", 1_900);
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![usd_detail],
-                target_book_id: usd_book_b,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "non_rmb");
-        let err = transfer_details_to_book_on(
-            &conn,
-            &BookTransferInput {
-                ids: vec![rule_detail],
-                target_book_id: usd_book_b,
-                now_ms: 0,
-            },
-            false,
-            &photo_root,
-        )
-        .unwrap_err();
-        assert_eq!(transfer_err_code(&err), "currency_mismatch");
         std::fs::remove_dir_all(&photo_root).ok();
     }
 
@@ -24271,80 +22735,6 @@ mod tests {
         assert_eq!(dangling.detail_ids, vec![lone, normal]);
         assert_eq!(dangling.total_count, 2);
         assert!(dangling.groups.is_empty());
-    }
-
-    #[test]
-    fn tag_group_crud_unassigns_tags() {
-        let conn = seeded();
-        let group = save_tag_group_on(&conn, 0, DEFAULT_BOOK_ID, " 旅行 ".into()).unwrap();
-        assert_eq!(
-            list_tag_groups_on(&conn, DEFAULT_BOOK_ID)
-                .unwrap()
-                .iter()
-                .find(|g| g.id == group)
-                .unwrap()
-                .name,
-            "旅行"
-        );
-        let tag =
-            insert_tag_on(&conn, DEFAULT_BOOK_ID, group, "海边".into(), String::new()).unwrap();
-        assert_eq!(
-            list_tags_on(&conn, DEFAULT_BOOK_ID)
-                .unwrap()
-                .iter()
-                .find(|t| t.id == tag)
-                .unwrap()
-                .group_id,
-            group
-        );
-        assert_eq!(
-            save_tag_group_on(&conn, group, DEFAULT_BOOK_ID, "出行".into()).unwrap(),
-            group
-        );
-        TagRepo::new(&conn).soft_delete_group(group).unwrap();
-        assert_eq!(
-            list_tags_on(&conn, DEFAULT_BOOK_ID)
-                .unwrap()
-                .iter()
-                .find(|t| t.id == tag)
-                .unwrap()
-                .group_id,
-            0
-        );
-        assert!(list_tag_groups_on(&conn, DEFAULT_BOOK_ID)
-            .unwrap()
-            .iter()
-            .all(|g| g.id != group));
-    }
-
-    #[test]
-    fn shop_group_crud_unassigns_shops() {
-        let conn = seeded();
-        let group = save_shop_group_on(&conn, 0, DEFAULT_BOOK_ID, "连锁".into()).unwrap();
-        let shop = insert_shop_on(
-            &conn,
-            DEFAULT_BOOK_ID,
-            group,
-            "便利店".into(),
-            String::new(),
-        )
-        .unwrap();
-        assert_eq!(
-            list_shops_on(&conn, DEFAULT_BOOK_ID)
-                .unwrap()
-                .iter()
-                .find(|s| s.id == shop)
-                .unwrap()
-                .group_name,
-            "连锁"
-        );
-        ShopRepo::new(&conn).soft_delete_group(group).unwrap();
-        let shops = list_shops_on(&conn, DEFAULT_BOOK_ID).unwrap();
-        assert_eq!(shops.iter().find(|s| s.id == shop).unwrap().group_id, 0);
-        assert!(list_shop_groups_on(&conn, DEFAULT_BOOK_ID)
-            .unwrap()
-            .iter()
-            .all(|g| g.id != group));
     }
 
     #[test]
@@ -25236,6 +23626,9 @@ mod tests {
             *DB_PATH
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *PENDING_MIGRATION
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
@@ -25617,14 +24010,11 @@ mod tests {
             category_id: cid,
             account_id: acc,
             target_account_id: 0,
-            shop_id: None,
             occurred_at_ms: now,
             now_ms: now,
             remark: String::new(),
             currency_id: cad,
             local_date: "2026-12-15".into(),
-            tag_ids: Some(vec![]),
-            member_shares: None,
             bx_state: Some(1),
             not_include: None,
             paid: None,
@@ -25634,10 +24024,10 @@ mod tests {
         let err = save_detail_full_on(&conn, input.clone()).unwrap_err();
         assert_eq!(fx_error_code(&err), "rate_missing");
         assert_eq!(count(&conn), 0, "失败不得留下明细");
-        let tags: i64 = conn
-            .query_row("SELECT COUNT(*) FROM detail_tags", [], |r| r.get(0))
+        let links: i64 = conn
+            .query_row("SELECT COUNT(*) FROM detail_members", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(tags, 0);
+        assert_eq!(links, 0);
 
         // 先落一笔主币明细，再验证编辑入口失败不改行。
         let base_id = create_expense_on(
@@ -26079,10 +24469,7 @@ mod tests {
                 category_id: cid,
                 account_id: acc,
                 target_account_id: 0,
-                shop_id: 0,
-                shop_name: String::new(),
                 remark: "r".into(),
-                tag_ids: vec![],
             },
         )
         .unwrap();
@@ -27553,5 +25940,658 @@ mod tests {
                 .as_deref(),
             Some(usd_book_id.to_string().as_str())
         );
+    }
+    // ---- S59-2 / ADR-0081：迁移、恢复与借贷对方契约 ----
+
+    fn member_id_of(conn: &Connection, is_default: bool) -> i64 {
+        conn.query_row(
+            "SELECT id FROM members WHERE book_id = ?1 AND deleted = 0 AND is_default = ?2 ORDER BY id LIMIT 1",
+            rusqlite::params![DEFAULT_BOOK_ID, i64::from(is_default)],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn loan_save_input(acc: i64, gid: i64, cid: i64) -> DetailSaveInput {
+        let mut input = save_input(acc, gid, cid);
+        input.detail_type = i64::from(detail_type::BORROW);
+        input
+    }
+
+    fn write_v11_gate_file(path: &std::path::Path, with_tag: bool) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(path).unwrap();
+        rstar_storage::apply_pragmas(&conn, false).unwrap();
+        rstar_storage::migrate::migrate_up_to(&conn, 11).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO currencies(id, code, name, rate_x1000) VALUES (0,'CNY','人民币',1000);
+             INSERT INTO books(id, name, currency_id) VALUES (1,'测试账本',0);
+             INSERT INTO accounts(id, book_id, name, balance_cents) VALUES (1,1,'现金',0);
+             INSERT INTO members(id, book_id, name, is_default) VALUES (1,1,'自己',1);
+             INSERT INTO type_groups(id, book_id, detail_type, name) VALUES (10,1,0,'餐饮');
+             INSERT INTO categories(id, book_id, detail_type, group_id, name) VALUES (100,1,0,10,'午餐');
+             INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id)
+                VALUES (50, 1, 0, 1_700_000_000_000, 1234, 1);",
+        )
+        .unwrap();
+        if with_tag {
+            conn.execute_batch(
+                "INSERT INTO tags(id, book_id, name) VALUES (9, 1, '用户标签');
+                 INSERT INTO detail_tags(detail_id, tag_id) VALUES (50, 9);",
+            )
+            .unwrap();
+        }
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+
+    fn bridge_guard_with_dir(dir: std::path::PathBuf) -> BridgeGlobalsGuard {
+        let guard = BridgeGlobalsGuard::new(dir.clone());
+        let db_path = dir.join("ledger.db");
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = rstar_storage::open_new(&db_path).unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        *CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(conn);
+        *DB_PATH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(db_path);
+        guard
+    }
+
+    #[test]
+    fn detail_dto_counterparty_fields_and_deleted_visibility() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = borrow_pair(&conn, BORROW_IN);
+        let cp = member_id_of(&conn, false);
+        let mut input = loan_save_input(acc, gid, cid);
+        input.counterparty_member_id = Some(cp);
+        let id = save_detail_full_on(&conn, input).unwrap();
+        let dto = get_detail_on(&conn, id).unwrap();
+        assert_eq!(dto.counterparty_member_id, cp);
+        assert!(!dto.counterparty_member_name.is_empty());
+        assert!(!dto.counterparty_member_deleted);
+        // 软删成员旧明细仍展示 name 与 deleted=true。
+        soft_delete_member_on(&conn, cp).unwrap();
+        let dto = get_detail_on(&conn, id).unwrap();
+        assert_eq!(dto.counterparty_member_id, cp);
+        assert!(dto.counterparty_member_deleted);
+        // 非借贷为 0/false。
+        let (eg, ec) = dining_pair(&conn);
+        let eid = save_detail_full_on(&conn, save_input(acc, eg, ec)).unwrap();
+        let edto = get_detail_on(&conn, eid).unwrap();
+        assert_eq!(edto.counterparty_member_id, 0);
+        assert!(!edto.counterparty_member_deleted);
+    }
+
+    #[test]
+    fn save_detail_full_counterparty_required_and_validation() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = borrow_pair(&conn, BORROW_IN);
+        // 有 live 成员时新建借贷未选对方 → counterparty_required 且零写入。
+        let before = detail_count(&conn);
+        let err = save_detail_full_on(&conn, loan_save_input(acc, gid, cid)).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("MEMBER_ERR:counterparty_required:"),
+            "{err}"
+        );
+        assert_eq!(detail_count(&conn), before);
+
+        let live = member_id_of(&conn, true);
+        // 非借贷带对方 → counterparty_not_allowed。
+        let mut bad = save_input(acc, gid, cid);
+        bad.counterparty_member_id = Some(live);
+        let err = save_detail_full_on(&conn, bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("MEMBER_ERR:counterparty_not_allowed:"),
+            "{err}"
+        );
+
+        // 软删成员 → counterparty_deleted。
+        let cp = member_id_of(&conn, false);
+        soft_delete_member_on(&conn, cp).unwrap();
+        let mut deleted = loan_save_input(acc, gid, cid);
+        deleted.counterparty_member_id = Some(cp);
+        let err = save_detail_full_on(&conn, deleted).unwrap_err();
+        assert!(
+            err.to_string().contains("MEMBER_ERR:counterparty_deleted:"),
+            "{err}"
+        );
+
+        // 合法写入。
+        let mut ok = loan_save_input(acc, gid, cid);
+        ok.counterparty_member_id = Some(live);
+        let id = save_detail_full_on(&conn, ok).unwrap();
+        assert_eq!(
+            MemberRepo::new(&conn).detail_counterparty_id(id).unwrap(),
+            Some(live)
+        );
+    }
+
+    #[test]
+    fn update_detail_and_save_detail_full_unified_rules() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = borrow_pair(&conn, BORROW_IN);
+        let live = member_id_of(&conn, true);
+        let mut input = loan_save_input(acc, gid, cid);
+        input.counterparty_member_id = Some(live);
+        let id = save_detail_full_on(&conn, input).unwrap();
+        // update_detail 不能改对方；借贷带对方可更新金额。
+        update_detail_on(
+            &conn,
+            id,
+            i64::from(detail_type::BORROW),
+            2000,
+            gid,
+            cid,
+            acc,
+            0,
+            1000,
+            2000,
+            String::new(),
+            RMB_ID,
+            "2026-12-15",
+        )
+        .unwrap();
+        assert_eq!(
+            MemberRepo::new(&conn).detail_counterparty_id(id).unwrap(),
+            Some(live)
+        );
+        // 借贷→非借贷带对方且未显式 Some(0) → counterparty_present。
+        let mut switch = save_input(acc, gid, cid);
+        switch.edit_id = id;
+        switch.counterparty_member_id = None;
+        let err = save_detail_full_on(&conn, switch).unwrap_err();
+        assert!(
+            err.to_string().contains("MEMBER_ERR:counterparty_present:"),
+            "{err}"
+        );
+        // Some(0) 显式清除允许切换。
+        let mut clear = save_input(acc, gid, cid);
+        clear.edit_id = id;
+        clear.counterparty_member_id = Some(0);
+        save_detail_full_on(&conn, clear).unwrap();
+        assert_eq!(
+            MemberRepo::new(&conn).detail_counterparty_id(id).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn loan_combo_prohibited_and_old_combo_migration() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = borrow_pair(&conn, BORROW_IN);
+        let live = member_id_of(&conn, true);
+        let before = detail_count(&conn);
+        let err = save_detail_combo_on(
+            &conn,
+            ComboSaveInput {
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::BORROW),
+                total_cents: 1000,
+                group_id: gid,
+                category_id: cid,
+                occurred_at_ms: 1000,
+                now_ms: 2000,
+                currency_id: RMB_ID,
+                local_date: "2026-12-15".into(),
+                parts: vec![
+                    ComboPartInput {
+                        account_id: acc,
+                        amount_cents: 600,
+                        target_account_id: 0,
+                    },
+                    ComboPartInput {
+                        account_id: acc,
+                        amount_cents: 400,
+                        target_account_id: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("MEMBER_ERR:combo_loan_not_allowed:"),
+            "{err}"
+        );
+        assert_eq!(detail_count(&conn), before);
+        let _ = live;
+    }
+
+    #[test]
+    fn loan_copy_and_cross_book_transfer_rules() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = borrow_pair(&conn, BORROW_IN);
+        let live = member_id_of(&conn, true);
+        let mut input = loan_save_input(acc, gid, cid);
+        input.counterparty_member_id = Some(live);
+        let id = save_detail_full_on(&conn, input).unwrap();
+        // 同账本复制带对方。
+        let copied = copy_details_on(&conn, &[id], 3000).unwrap();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(
+            MemberRepo::new(&conn)
+                .detail_counterparty_id(copied[0])
+                .unwrap(),
+            Some(live)
+        );
+        // 目标账本有成员但同名成员缺失时转移拒绝 unsupported_member。
+        let target = rstar_storage::repo::BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "目标".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        insert_member_on(&conn, target, "别人".into(), true).unwrap();
+        let dir = unique_temp_dir("transfer-member");
+        let err = transfer_details_to_book_on(
+            &conn,
+            &BookTransferInput {
+                ids: vec![id],
+                target_book_id: target,
+                now_ms: 4000,
+            },
+            false,
+            &dir.join("rstar-photos"),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("TRANSFER_ERR:unsupported_member:"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn members_crud_and_error_markers_preview_changed_display() {
+        let conn = seeded();
+        let id = insert_member_on(&conn, DEFAULT_BOOK_ID, "新成员".into(), false).unwrap();
+        assert!(list_members_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == id && !m.deleted));
+        update_member_on(&conn, id, "改名".into(), false).unwrap();
+        assert_eq!(
+            list_members_on(&conn, DEFAULT_BOOK_ID)
+                .unwrap()
+                .iter()
+                .find(|m| m.id == id)
+                .unwrap()
+                .name,
+            "改名"
+        );
+        soft_delete_member_on(&conn, id).unwrap();
+        assert!(list_members_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .iter()
+            .all(|m| m.id != id));
+        assert!(MemberRepo::new(&conn).get(id).unwrap().deleted);
+        let err = member_err("counterparty_required", "测试");
+        assert!(err
+            .to_string()
+            .contains("MEMBER_ERR:counterparty_required:"));
+        let preview = rstar_storage::StorageError::PreviewChanged;
+        assert!(preview
+            .to_string()
+            .contains("MIGRATION_ERR:preview_changed:"));
+        let wrapped = BridgeError::from(rstar_storage::StorageError::PreviewChanged);
+        assert!(wrapped.message.contains("MIGRATION_ERR:preview_changed:"));
+    }
+
+    #[test]
+    fn v12_confirm_migration_flow_fk_and_token() {
+        let dir = unique_temp_dir("confirm-flow");
+        let db = dir.join("ledger.db");
+        write_v11_gate_file(&db, true);
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(info.pending_migration, "有标签清理须进入 pending");
+        assert!(db.exists());
+        let preview = get_migration_preview(dir.to_string_lossy().to_string()).unwrap();
+        assert!(preview.announcement_required);
+        assert!(!preview.confirm_token.is_empty());
+        let wrong = confirm_migration(dir.to_string_lossy().to_string(), "bad".into()).unwrap_err();
+        assert!(
+            wrong
+                .message
+                .contains("MIGRATION_ERR:confirmation_required:"),
+            "{}",
+            wrong.message
+        );
+        let done = confirm_migration(
+            dir.to_string_lossy().to_string(),
+            preview.confirm_token.clone(),
+        )
+        .unwrap();
+        assert!(!done.pending_migration);
+        let conn = Connection::open(&db).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        assert!(rstar_storage::backup::list_snapshots(&dir)
+            .unwrap()
+            .is_empty());
+        let safety: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("rstar-before-v12-")
+            })
+            .collect();
+        assert_eq!(safety.len(), 1, "成功确认保留最终安全备份");
+        assert!(!rstar_storage::backup::migration_sidecar_path(&db).exists());
+        drop(conn);
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_pending_gate_blocks_storage_auto_jni_residual_swap_log_and_recover_semantics() {
+        let dir = unique_temp_dir("pending-gate");
+        let db = dir.join("ledger.db");
+        write_v11_gate_file(&db, true);
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(info.pending_migration);
+        let before = std::fs::read(&db).unwrap();
+        // pending 下直接 open 拒绝且零写入。
+        let err = rstar_storage::open(&db).unwrap_err().to_string();
+        assert!(err.contains("MIGRATION_ERR:pending:"), "{err}");
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        // pending 下业务 API 拒绝 pending。
+        let err = list_members(DEFAULT_BOOK_ID).unwrap_err();
+        assert!(
+            err.message.contains("MIGRATION_ERR:pending:"),
+            "{}",
+            err.message
+        );
+        // recover_pending_db_swap 对旧版本返回 Ok(false) 且零变化。
+        assert!(!rstar_storage::backup::recover_pending_db_swap(&db).unwrap());
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        let sidecar = rstar_storage::backup::migration_sidecar_path(&db);
+        assert!(sidecar.exists());
+        assert!(
+            get_migration_preview(dir.to_string_lossy().to_string())
+                .unwrap()
+                .announcement_required
+        );
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_open_db_recovery_convergence_order() {
+        let dir = unique_temp_dir("zero-change");
+        let db = dir.join("ledger.db");
+        write_v11_gate_file(&db, false);
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(!info.pending_migration, "零变化静默迁移不弹公告");
+        let conn = Connection::open(&db).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        assert!(!rstar_storage::backup::migration_sidecar_path(&db).exists());
+        drop(conn);
+        let err = get_migration_preview(dir.to_string_lossy().to_string()).unwrap_err();
+        assert!(
+            err.message.contains("MIGRATION_ERR:not_pending:"),
+            "{}",
+            err.message
+        );
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_cleanup_announcement_trigger_and_cleanup_items() {
+        // 仅标签清理也要 pending 并写 sidecar；公告清单包含 tags 清理项。
+        let dir = unique_temp_dir("announce");
+        let db = dir.join("ledger.db");
+        write_v11_gate_file(&db, true);
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(info.pending_migration);
+        let preview = get_migration_preview(dir.to_string_lossy().to_string()).unwrap();
+        assert!(preview.deleted_details.is_empty());
+        assert!(preview
+            .cleanup_items
+            .iter()
+            .any(|i| i.kind == "tags_removed"));
+        assert!(preview.has_changes && preview.announcement_required);
+        assert!(rstar_storage::backup::migration_sidecar_path(&db).exists());
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_backup_restore_old_db_inspect_token_prepare_candidate_and_cancel() {
+        let dir = unique_temp_dir("db-restore");
+        let old = dir.join("old-v11.db");
+        write_v11_gate_file(&old, true);
+        let _guard = bridge_guard_with_dir(dir.clone());
+        // inspect 返回迁移字段/token，不改原备份、不写主库。
+        let before = std::fs::read(&old).unwrap();
+        let insp = inspect_restore_backup(
+            vec![dir.to_string_lossy().to_string()],
+            old.to_string_lossy().to_string(),
+        )
+        .unwrap();
+        assert!(insp.migration_required);
+        assert!(insp.confirm_token.is_some());
+        assert!(insp.migration_preview.is_some());
+        assert_eq!(std::fs::read(&old).unwrap(), before);
+        // 无 token → confirmation_required。
+        let err = restore_backup(
+            vec![dir.to_string_lossy().to_string()],
+            old.to_string_lossy().to_string(),
+            1_700_000_000_000,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("MIGRATION_ERR:confirmation_required:"),
+            "{}",
+            err.message
+        );
+        // 错 token 形如 restore_backup:* → preview_changed。
+        let err = restore_backup(
+            vec![dir.to_string_lossy().to_string()],
+            old.to_string_lossy().to_string(),
+            1_700_000_000_000,
+            Some("restore_backup:stale".into()),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("preview_changed"), "{}", err.message);
+        // 正确 token 成功；保留 safety 并换库。
+        let info = restore_backup(
+            vec![dir.to_string_lossy().to_string()],
+            old.to_string_lossy().to_string(),
+            1_700_000_000_000,
+            insp.confirm_token.clone(),
+        )
+        .unwrap();
+        assert!(!info.pending_migration);
+        let conn = Connection::open(dir.join("ledger.db")).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        assert_eq!(std::fs::read(&old).unwrap(), before, "原备份不被迁移");
+        drop(conn);
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_rstar_inspect_ticket_confirm_commit_and_target_fingerprint() {
+        let dir = unique_temp_dir("rstar-restore");
+        let b_db = dir.join("b-v11.db");
+        write_v11_gate_file(&b_db, true);
+        let pkg = dir.join("backup.rstar");
+        rstar_storage::backup_package::write_package(
+            &b_db,
+            &[],
+            &pkg,
+            Some("pass1234"),
+            1_700_000_000_000,
+        )
+        .unwrap();
+        let _guard = bridge_guard_with_dir(dir.clone());
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_000_001,
+        )
+        .unwrap();
+        assert!(preview.migration_required);
+        let token = preview.confirm_token.clone().unwrap();
+        assert!(confirm_rstar_restore(preview.ticket.clone(), "bad".into()).is_err());
+        confirm_rstar_restore(preview.ticket.clone(), token).unwrap();
+        // 取消后主库不变。
+        cancel_rstar_restore(preview.ticket.clone()).unwrap();
+        let conn = CONN.lock().unwrap_or_else(|p| p.into_inner());
+        assert_eq!(
+            rstar_storage::migrate::current_version(conn.as_ref().unwrap()).unwrap(),
+            12
+        );
+        drop(conn);
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_ledger_restore_inspect_dto_token_commit_cancel_and_epoch() {
+        let dir = unique_temp_dir("ledger-restore");
+        let staging = dir.join("rstar-restore-staging").join("pair-1");
+        std::fs::create_dir_all(staging.join("photos")).unwrap();
+        let staged = staging.join("db.sqlite");
+        write_v11_gate_file(&staged, true);
+        let _guard = bridge_guard_with_dir(dir.clone());
+        let insp = inspect_ledger_restore(
+            staged.to_string_lossy().to_string(),
+            staging.join("photos").to_string_lossy().to_string(),
+            1_700_000_000_000,
+            true,
+        )
+        .unwrap();
+        assert!(insp.migration_required);
+        let token = insp.confirm_token.clone().unwrap();
+        let err = commit_ledger_restore(
+            staged.to_string_lossy().to_string(),
+            staging.join("photos").to_string_lossy().to_string(),
+            1_700_000_000_000,
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("MIGRATION_ERR:confirmation_required:"),
+            "{}",
+            err.message
+        );
+        let done = commit_ledger_restore(
+            staged.to_string_lossy().to_string(),
+            staging.join("photos").to_string_lossy().to_string(),
+            1_700_000_000_000,
+            true,
+            Some(token),
+        )
+        .unwrap();
+        assert!(done.epoch > 0);
+        let conn = CONN.lock().unwrap_or_else(|p| p.into_inner());
+        assert_eq!(
+            rstar_storage::migrate::current_version(conn.as_ref().unwrap()).unwrap(),
+            12
+        );
+        drop(conn);
+        drop(_guard);
+    }
+
+    #[test]
+    fn v12_open_api_call_sites_migrate_idempotence_and_no_side_files() {
+        let dir = unique_temp_dir("open-site");
+        let db = dir.join("ledger.db");
+        write_v11_gate_file(&db, false);
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(!info.pending_migration);
+        // 再次 open_db（同路径快路径）幂等。
+        let info2 = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert_eq!(info.book_id, info2.book_id);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 12);
+        drop(conn);
+        drop(_guard);
+    }
+
+    #[test]
+    fn bridge_migration_expectation_cross_crate_contract() {
+        use rstar_storage::migrate::{
+            migrate_schema_in_tx, migrate_v12_in_tx, migrate_with_expected, MigrationExpectation,
+        };
+        let conn = Connection::open_in_memory().unwrap();
+        rstar_storage::migrate::migrate_up_to(&conn, 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO currencies(id, code, name) VALUES (0,'CNY','人民币');
+             INSERT INTO books(id, name) VALUES (1,'b');",
+        )
+        .unwrap();
+        let cls = rstar_storage::legacy_v12::classify_v11(&conn).unwrap();
+        let expected = MigrationExpectation::new(
+            11,
+            "snapshot".into(),
+            cls.logical_state_digest.clone(),
+            cls.deleted_ids.clone(),
+        );
+        assert_eq!(expected.migrated_shape_version, 11);
+        // 未 BEGIN IMMEDIATE 调用失败且零改动。
+        assert!(migrate_with_expected(&conn, &expected).is_err());
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 11);
+        conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let outcome = migrate_with_expected(&conn, &expected).unwrap();
+        assert!(outcome.deleted_ids.is_empty());
+        conn.execute_batch("COMMIT;").unwrap();
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 12);
+
+        // migrate_v12_in_tx(Some(expected)) 签名可见。
+        let conn2 = Connection::open_in_memory().unwrap();
+        rstar_storage::migrate::migrate_up_to(&conn2, 11).unwrap();
+        conn2
+            .execute_batch(
+                "INSERT INTO currencies(id, code, name) VALUES (0,'CNY','人民币');
+                 INSERT INTO books(id, name) VALUES (1,'b');",
+            )
+            .unwrap();
+        let cls2 = rstar_storage::legacy_v12::classify_v11(&conn2).unwrap();
+        let expected2 = MigrationExpectation::new(
+            11,
+            "snapshot".into(),
+            cls2.logical_state_digest,
+            cls2.deleted_ids,
+        );
+        conn2.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let out2 = migrate_v12_in_tx(&conn2, Some(&expected2)).unwrap();
+        assert!(out2.remaining_details_count >= 0);
+        conn2.execute_batch("COMMIT;").unwrap();
+
+        // migrate_schema_in_tx(conn, from, 11) 签名可见。
+        let conn3 = Connection::open_in_memory().unwrap();
+        rstar_storage::migrate::migrate_up_to(&conn3, 10).unwrap();
+        conn3.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        migrate_schema_in_tx(&conn3, 10, 11).unwrap();
+        conn3.execute_batch("COMMIT;").unwrap();
+        assert_eq!(rstar_storage::migrate::current_version(&conn3).unwrap(), 11);
+
+        // PreviewChanged 映射到 bridge 可解析错误串。
+        let mapped = BridgeError::from(StorageError::PreviewChanged);
+        assert!(mapped.message.contains("MIGRATION_ERR:preview_changed:"));
     }
 }

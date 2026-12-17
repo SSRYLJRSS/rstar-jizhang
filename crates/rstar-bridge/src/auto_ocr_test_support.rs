@@ -30,7 +30,7 @@ pub(crate) fn unique_token(tag: &str) -> String {
 pub(crate) fn temp_db(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("rstar_ocr_{}_{}.db", tag, unique_token("db")));
     let _ = std::fs::remove_file(&path);
-    let conn = rstar_storage::open(&path).unwrap();
+    let conn = rstar_storage::open_new(&path).unwrap();
     rstar_storage::seed::seed_default_data(&conn).unwrap();
     path
 }

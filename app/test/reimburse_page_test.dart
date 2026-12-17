@@ -7,8 +7,6 @@
 //
 // 通过注入 loader 提供合成明细，不触达 bridge 与真实账单。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/amount_palette.dart';
@@ -46,11 +44,6 @@ DetailDto _detail({
   currencyNote: '',
   fromSrc: 0,
   bxState: bxState,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -71,6 +64,9 @@ DetailDto _detail({
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 ReimbursePageDto _pendingPage(

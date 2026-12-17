@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
+import 'package:rstar_flutter/src/rust/api.dart' show LedgerRestoreInspectDto;
 
 class _FakeFile {
   _FakeFile(this.file, this.bytes);
@@ -128,11 +129,32 @@ class _FakeBridge implements LedgerRestoreBridge {
   }
 
   @override
+  Future<LedgerRestoreInspectDto> inspectStaged({
+    required String stagedDbPath,
+    required String stagedPhotosDir,
+    required int nowMs,
+    required bool allowMissing,
+  }) async {
+    return LedgerRestoreInspectDto(
+      migrationRequired: false,
+      schemaVersion: 12,
+      confirmToken: null,
+      sourceDigest: 'src',
+      targetDigest: 'target',
+      previewDigest: 'preview',
+      missingPhotoKeys: const <String>[],
+      detailCount: snapshot.photos.length,
+      amountSumCents: 0,
+    );
+  }
+
+  @override
   Future<LedgerRestoreCommit> commit({
     required String stagedDbPath,
     required String stagedPhotosDir,
     required int nowMs,
     required bool allowMissing,
+    String? confirmToken,
   }) async {
     commitCalls++;
     lastDbPath = stagedDbPath;

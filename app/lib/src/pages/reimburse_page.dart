@@ -14,8 +14,6 @@
 // 空态给出真实动作（去记一笔 / 查看待报销），不放假按钮。
 library;
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
@@ -53,9 +51,6 @@ SearchFilterDto _doneFilter() => SearchFilterDto(
   groupId: 0,
   categoryId: 0,
   accountId: 0,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  shopId: 0,
   currencyId: -1,
   bxState: 2,
   hasPhoto: false,

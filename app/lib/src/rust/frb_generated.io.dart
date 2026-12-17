@@ -52,6 +52,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BackupFileDto dco_decode_backup_file_dto(dynamic raw);
 
   @protected
+  BackupRestorePreviewDto dco_decode_backup_restore_preview_dto(dynamic raw);
+
+  @protected
   BatchUpdateInput dco_decode_batch_update_input(dynamic raw);
 
   @protected
@@ -136,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MergeDetailsInput dco_decode_box_autoadd_merge_details_input(dynamic raw);
 
   @protected
+  MigrationPreviewDto dco_decode_box_autoadd_migration_preview_dto(dynamic raw);
+
+  @protected
   RefundSaveInput dco_decode_box_autoadd_refund_save_input(dynamic raw);
 
   @protected
@@ -196,6 +202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ComboSaveInput dco_decode_combo_save_input(dynamic raw);
 
   @protected
+  ComboSplitDetailDto dco_decode_combo_split_detail_dto(dynamic raw);
+
+  @protected
   CreditFeeDto dco_decode_credit_fee_dto(dynamic raw);
 
   @protected
@@ -242,6 +251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DayGroupDto dco_decode_day_group_dto(dynamic raw);
+
+  @protected
+  DeletedDetailDto dco_decode_deleted_detail_dto(dynamic raw);
 
   @protected
   DetailDto dco_decode_detail_dto(dynamic raw);
@@ -292,6 +304,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HomeSummary dco_decode_home_summary(dynamic raw);
 
   @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
@@ -308,6 +323,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LedgerRestoreDto dco_decode_ledger_restore_dto(dynamic raw);
+
+  @protected
+  LedgerRestoreInspectDto dco_decode_ledger_restore_inspect_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -360,6 +378,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ComboPartInput> dco_decode_list_combo_part_input(dynamic raw);
 
   @protected
+  List<ComboSplitDetailDto> dco_decode_list_combo_split_detail_dto(dynamic raw);
+
+  @protected
   List<CsvRowIssueDto> dco_decode_list_csv_row_issue_dto(dynamic raw);
 
   @protected
@@ -373,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DayGroupDto> dco_decode_list_day_group_dto(dynamic raw);
+
+  @protected
+  List<DeletedDetailDto> dco_decode_list_deleted_detail_dto(dynamic raw);
 
   @protected
   List<DetailDto> dco_decode_list_detail_dto(dynamic raw);
@@ -396,7 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemberDto> dco_decode_list_member_dto(dynamic raw);
 
   @protected
-  List<MemberShareDto> dco_decode_list_member_share_dto(dynamic raw);
+  List<MigrationCleanupItemDto> dco_decode_list_migration_cleanup_item_dto(
+    dynamic raw,
+  );
 
   @protected
   List<PhotoRefDto> dco_decode_list_photo_ref_dto(dynamic raw);
@@ -420,19 +446,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SharedLimitDto> dco_decode_list_shared_limit_dto(dynamic raw);
 
   @protected
-  List<ShopDto> dco_decode_list_shop_dto(dynamic raw);
-
-  @protected
-  List<ShopGroupDto> dco_decode_list_shop_group_dto(dynamic raw);
-
-  @protected
   List<SplitPartInput> dco_decode_list_split_part_input(dynamic raw);
-
-  @protected
-  List<TagDto> dco_decode_list_tag_dto(dynamic raw);
-
-  @protected
-  List<TagGroupDto> dco_decode_list_tag_group_dto(dynamic raw);
 
   @protected
   List<TemplateDto> dco_decode_list_template_dto(dynamic raw);
@@ -454,10 +468,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemberDto dco_decode_member_dto(dynamic raw);
 
   @protected
-  MemberShareDto dco_decode_member_share_dto(dynamic raw);
+  MergeDetailsInput dco_decode_merge_details_input(dynamic raw);
 
   @protected
-  MergeDetailsInput dco_decode_merge_details_input(dynamic raw);
+  MigrationCleanupItemDto dco_decode_migration_cleanup_item_dto(dynamic raw);
+
+  @protected
+  MigrationPreviewDto dco_decode_migration_preview_dto(dynamic raw);
 
   @protected
   MonthDetailDto dco_decode_month_detail_dto(dynamic raw);
@@ -475,10 +492,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
-  List<MemberShareDto>? dco_decode_opt_list_member_share_dto(dynamic raw);
-
-  @protected
-  Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+  MigrationPreviewDto? dco_decode_opt_box_autoadd_migration_preview_dto(
+    dynamic raw,
+  );
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
@@ -526,22 +542,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SharedLimitDto dco_decode_shared_limit_dto(dynamic raw);
 
   @protected
-  ShopDto dco_decode_shop_dto(dynamic raw);
-
-  @protected
-  ShopGroupDto dco_decode_shop_group_dto(dynamic raw);
-
-  @protected
   SplitDetailInput dco_decode_split_detail_input(dynamic raw);
 
   @protected
   SplitPartInput dco_decode_split_part_input(dynamic raw);
-
-  @protected
-  TagDto dco_decode_tag_dto(dynamic raw);
-
-  @protected
-  TagGroupDto dco_decode_tag_group_dto(dynamic raw);
 
   @protected
   TemplateDto dco_decode_template_dto(dynamic raw);
@@ -613,6 +617,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BackupFileDto sse_decode_backup_file_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupRestorePreviewDto sse_decode_backup_restore_preview_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   BatchUpdateInput sse_decode_batch_update_input(SseDeserializer deserializer);
@@ -725,6 +734,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MigrationPreviewDto sse_decode_box_autoadd_migration_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RefundSaveInput sse_decode_box_autoadd_refund_save_input(
     SseDeserializer deserializer,
   );
@@ -799,6 +813,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ComboSaveInput sse_decode_combo_save_input(SseDeserializer deserializer);
 
   @protected
+  ComboSplitDetailDto sse_decode_combo_split_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CreditFeeDto sse_decode_credit_fee_dto(SseDeserializer deserializer);
 
   @protected
@@ -859,6 +878,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DayGroupDto sse_decode_day_group_dto(SseDeserializer deserializer);
 
   @protected
+  DeletedDetailDto sse_decode_deleted_detail_dto(SseDeserializer deserializer);
+
+  @protected
   DetailDto sse_decode_detail_dto(SseDeserializer deserializer);
 
   @protected
@@ -915,6 +937,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HomeSummary sse_decode_home_summary(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
@@ -933,6 +958,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LedgerRestoreDto sse_decode_ledger_restore_dto(SseDeserializer deserializer);
+
+  @protected
+  LedgerRestoreInspectDto sse_decode_ledger_restore_inspect_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -1005,6 +1035,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ComboSplitDetailDto> sse_decode_list_combo_split_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<CsvRowIssueDto> sse_decode_list_csv_row_issue_dto(
     SseDeserializer deserializer,
   );
@@ -1022,6 +1057,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DayGroupDto> sse_decode_list_day_group_dto(SseDeserializer deserializer);
+
+  @protected
+  List<DeletedDetailDto> sse_decode_list_deleted_detail_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DetailDto> sse_decode_list_detail_dto(SseDeserializer deserializer);
@@ -1055,7 +1095,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemberDto> sse_decode_list_member_dto(SseDeserializer deserializer);
 
   @protected
-  List<MemberShareDto> sse_decode_list_member_share_dto(
+  List<MigrationCleanupItemDto> sse_decode_list_migration_cleanup_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -1085,23 +1125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ShopDto> sse_decode_list_shop_dto(SseDeserializer deserializer);
-
-  @protected
-  List<ShopGroupDto> sse_decode_list_shop_group_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<SplitPartInput> sse_decode_list_split_part_input(
     SseDeserializer deserializer,
   );
-
-  @protected
-  List<TagDto> sse_decode_list_tag_dto(SseDeserializer deserializer);
-
-  @protected
-  List<TagGroupDto> sse_decode_list_tag_group_dto(SseDeserializer deserializer);
 
   @protected
   List<TemplateDto> sse_decode_list_template_dto(SseDeserializer deserializer);
@@ -1123,10 +1149,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemberDto sse_decode_member_dto(SseDeserializer deserializer);
 
   @protected
-  MemberShareDto sse_decode_member_share_dto(SseDeserializer deserializer);
+  MergeDetailsInput sse_decode_merge_details_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
-  MergeDetailsInput sse_decode_merge_details_input(
+  MigrationCleanupItemDto sse_decode_migration_cleanup_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MigrationPreviewDto sse_decode_migration_preview_dto(
     SseDeserializer deserializer,
   );
 
@@ -1148,12 +1181,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
-  List<MemberShareDto>? sse_decode_opt_list_member_share_dto(
+  MigrationPreviewDto? sse_decode_opt_box_autoadd_migration_preview_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -1205,22 +1235,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SharedLimitDto sse_decode_shared_limit_dto(SseDeserializer deserializer);
 
   @protected
-  ShopDto sse_decode_shop_dto(SseDeserializer deserializer);
-
-  @protected
-  ShopGroupDto sse_decode_shop_group_dto(SseDeserializer deserializer);
-
-  @protected
   SplitDetailInput sse_decode_split_detail_input(SseDeserializer deserializer);
 
   @protected
   SplitPartInput sse_decode_split_part_input(SseDeserializer deserializer);
-
-  @protected
-  TagDto sse_decode_tag_dto(SseDeserializer deserializer);
-
-  @protected
-  TagGroupDto sse_decode_tag_group_dto(SseDeserializer deserializer);
 
   @protected
   TemplateDto sse_decode_template_dto(SseDeserializer deserializer);
@@ -1274,9 +1292,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   XxjzSheetUndoDto sse_decode_xxjz_sheet_undo_dto(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -1314,6 +1329,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_backup_file_dto(BackupFileDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_backup_restore_preview_dto(
+    BackupRestorePreviewDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_batch_update_input(
@@ -1451,6 +1472,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_migration_preview_dto(
+    MigrationPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_refund_save_input(
     RefundSaveInput self,
     SseSerializer serializer,
@@ -1556,6 +1583,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_combo_split_detail_dto(
+    ComboSplitDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_credit_fee_dto(CreditFeeDto self, SseSerializer serializer);
 
   @protected
@@ -1631,6 +1664,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_day_group_dto(DayGroupDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_deleted_detail_dto(
+    DeletedDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_detail_dto(DetailDto self, SseSerializer serializer);
 
   @protected
@@ -1703,6 +1742,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_home_summary(HomeSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
@@ -1729,6 +1771,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_ledger_restore_dto(
     LedgerRestoreDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_restore_inspect_dto(
+    LedgerRestoreInspectDto self,
     SseSerializer serializer,
   );
 
@@ -1823,6 +1871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_combo_split_detail_dto(
+    List<ComboSplitDetailDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_csv_row_issue_dto(
     List<CsvRowIssueDto> self,
     SseSerializer serializer,
@@ -1849,6 +1903,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_day_group_dto(
     List<DayGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_deleted_detail_dto(
+    List<DeletedDetailDto> self,
     SseSerializer serializer,
   );
 
@@ -1895,8 +1955,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_member_share_dto(
-    List<MemberShareDto> self,
+  void sse_encode_list_migration_cleanup_item_dto(
+    List<MigrationCleanupItemDto> self,
     SseSerializer serializer,
   );
 
@@ -1940,26 +2000,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_shop_dto(List<ShopDto> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_shop_group_dto(
-    List<ShopGroupDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_split_part_input(
     List<SplitPartInput> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_tag_dto(List<TagDto> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_tag_group_dto(
-    List<TagGroupDto> self,
     SseSerializer serializer,
   );
 
@@ -1991,14 +2033,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_member_dto(MemberDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_member_share_dto(
-    MemberShareDto self,
+  void sse_encode_merge_details_input(
+    MergeDetailsInput self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_merge_details_input(
-    MergeDetailsInput self,
+  void sse_encode_migration_cleanup_item_dto(
+    MigrationCleanupItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_migration_preview_dto(
+    MigrationPreviewDto self,
     SseSerializer serializer,
   );
 
@@ -2027,14 +2075,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_member_share_dto(
-    List<MemberShareDto>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_prim_i_64_strict(
-    Int64List? self,
+  void sse_encode_opt_box_autoadd_migration_preview_dto(
+    MigrationPreviewDto? self,
     SseSerializer serializer,
   );
 
@@ -2108,12 +2150,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_shop_dto(ShopDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_shop_group_dto(ShopGroupDto self, SseSerializer serializer);
-
-  @protected
   void sse_encode_split_detail_input(
     SplitDetailInput self,
     SseSerializer serializer,
@@ -2124,12 +2160,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SplitPartInput self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_tag_dto(TagDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_tag_group_dto(TagGroupDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_template_dto(TemplateDto self, SseSerializer serializer);
@@ -2193,9 +2223,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     XxjzSheetUndoDto self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class

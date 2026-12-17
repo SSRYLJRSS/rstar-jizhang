@@ -38,6 +38,7 @@ AppInfo _info({
   displayCurrencyDecimals: displayDecimals,
   currencyAudit: audit,
   legacyAuditReadOnly: currencyId != 0 && audit == 1,
+  pendingMigration: false,
 );
 
 void main() {

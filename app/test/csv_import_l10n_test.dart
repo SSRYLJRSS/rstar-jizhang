@@ -126,7 +126,6 @@ void main() {
       reimburse: '报销',
       remark: '备注',
       currency: '币种',
-      shop: '商家',
       baseAmount: '基准金额',
       originalAmount: '原币金额',
       rate: '汇率x1000',

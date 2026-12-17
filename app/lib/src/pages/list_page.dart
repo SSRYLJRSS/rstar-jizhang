@@ -996,7 +996,7 @@ class _ListPageState extends State<ListPage> {
       if (row.splitParentId != 0 || row.mergedIntoId != 0) {
         return s.transferSplitMerge;
       }
-      if (row.hasMemberSplit) return s.transferMember;
+      if (row.counterpartyMemberId != 0) return s.transferMember;
     }
     return null;
   }

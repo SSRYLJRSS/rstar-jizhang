@@ -20,6 +20,16 @@ import 'rust/api.dart';
 /// 进行中的打开请求（仅用于合并并发首开，不缓存已完成结果）。
 Future<AppInfo>? _inflight;
 
+/// 最近一次 ensureDb 使用的数据目录（根迁移闸门/恢复确认复用）。
+String? _currentDir;
+
+/// 当前数据目录（尚未打开时为 null）。
+String? get currentDbDir => _currentDir;
+
+/// 解析当前数据目录；确保目录 provider 与 ensureDb 一致。
+Future<String> resolveDbDir() async =>
+    _currentDir ?? await _directoryProvider();
+
 /// 实际取目录的实现（测试可替换）。
 Future<String> Function() _directoryProvider = _defaultDirectory;
 
@@ -49,6 +59,7 @@ Future<AppInfo> ensureDb() {
 
 Future<AppInfo> _openOnce() async {
   final dir = await _directoryProvider();
+  _currentDir = dir;
   final info = await _opener(dir);
   syncCurrencySession(info);
   // 库打开后刷新照片代缓存：`.rstar` 恢复切代后，下一次 ensureDb 就能对齐；

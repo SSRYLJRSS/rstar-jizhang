@@ -21,6 +21,7 @@ AppInfo _info(int bookId) => AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 void main() {

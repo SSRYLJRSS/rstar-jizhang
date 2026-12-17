@@ -2,8 +2,6 @@
 //
 // 全部使用合成 DTO 与固定币种 scope，不触碰 Rust、数据库或真实账单。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -64,9 +62,6 @@ SearchFilterDto _emptyFilter({int minCents = 0, int maxCents = 0}) =>
       groupId: 0,
       categoryId: 0,
       accountId: 0,
-      tagIds: Int64List(0),
-      memberIds: Int64List(0),
-      shopId: 0,
       currencyId: -1,
       bxState: -1,
       hasPhoto: false,
@@ -401,9 +396,6 @@ void main() {
               groupId: 0,
               categoryId: 0,
               accountId: 0,
-              tagIds: Int64List.fromList(const <int>[]),
-              memberIds: Int64List.fromList(const <int>[]),
-              shopId: 0,
               currencyId: -1,
               bxState: -1,
               hasPhoto: false,

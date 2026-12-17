@@ -756,6 +756,54 @@ abstract class RstarStrings {
   String get counterpartyPresent; // 借贷带对方需先清除
   String get comboLoanNotAllowed; // 组合账户禁止借贷
   String get transferCounterpartyRequired; // 转移借贷需先选择对方
+  String get migrationErrPending;
+  String get migrationErrConfirmationRequired;
+  String get migrationErrPreviewChanged;
+  String get migrationErrNotPending;
+  String get migrationErrFutureVersion;
+  String get migrationErrInvalidTarget;
+  String get migrationErrGeneric;
+  String get csvLegacyRemovedColumns;
+  String get csvV3Unsupported;
+  String get csvErrGeneric;
+  String get importSkippedMemberSplit;
+  String get importDroppedTagsShops;
+  String get memberErrGeneric;
+  String get migrationDialogTitle;
+  String get migrationDialogDeletedTitle;
+  String get migrationDialogCleanupTitle;
+  String get migrationDialogComboSplitTitle;
+  String get migrationDialogLoading;
+  String get migrationDialogLoadFailed;
+  String get migrationDialogConfirmFailed;
+  String get migrationDialogConfirm;
+  String get migrationDialogExit;
+  String get migrationV12Title;
+  String get migrationV12Intro;
+  String get migrationV12DeletedTitle;
+  String get migrationV12DeletedHint;
+  String get migrationV12ShareSummaryMembers;
+  String get migrationV12ReasonLegacySplit;
+  String get migrationV12ReasonCorruptShare;
+  String get migrationV12ReasonComboCascade;
+  String get migrationV12ReasonRefundCascade;
+  String get migrationV12TagShopTitle;
+  String get migrationV12TagShopBody;
+  String get migrationV12BudgetTitle;
+  String get migrationV12BudgetBody;
+  String get migrationV12CleanupMemberSplit;
+  String get migrationV12CleanupLoanCounterparty;
+  String get migrationV12CleanupComboSplit;
+  String get migrationV12CleanupSavedFilters;
+  String get migrationV12CleanupTemplates;
+  String get migrationV12CleanupAutoMaps;
+  String migrationV12CleanupCount(int count, String showName);
+  String get migrationV12Confirm;
+  String get migrationV12Exit;
+  String get migrationV12Retry;
+  String get migrationV12Failed;
+  String migrationDeletedReasonText(String code);
+  String migrationCleanupKindText(String kind);
   String get msgNoAccount; // 还没有账户
   String get msgLocationDisabled; // 请开启定位服务
   String get msgLocationDenied; // 未获得定位权限
@@ -4248,6 +4296,153 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get transferCounterpartyRequired => '目标账本有成员时，借贷需先选择对方';
   @override
+  String get migrationErrPending => '数据待确认升级，请先完成升级';
+  @override
+  String get migrationErrConfirmationRequired => '需要先确认升级，请重新预览';
+  @override
+  String get migrationErrPreviewChanged => '数据已发生变化，请重新预览后再确认';
+  @override
+  String get migrationErrNotPending => '当前没有待确认的升级';
+  @override
+  String get migrationErrFutureVersion => '数据来自更高版本的 App，无法打开';
+  @override
+  String get migrationErrInvalidTarget => '无法执行该升级操作';
+  @override
+  String get migrationErrGeneric => '数据升级失败，请重试';
+  @override
+  String get csvLegacyRemovedColumns => '旧版 CSV 的角色/标签/商家列包含数据，当前版本不再支持';
+  @override
+  String get csvV3Unsupported => '当前版本不支持 CSV v3，请用当前版本重新导出后再导入';
+  @override
+  String get csvErrGeneric => 'CSV 文件不受支持';
+  @override
+  String get importSkippedMemberSplit => '已跳过旧成员分摊记录';
+  @override
+  String get importDroppedTagsShops => '已丢弃旧标签/商家数据';
+  @override
+  String get memberErrGeneric => '成员操作失败';
+  @override
+  String get migrationDialogTitle => '数据升级确认';
+  @override
+  String get migrationDialogDeletedTitle => '将被删除的记录';
+  @override
+  String get migrationDialogCleanupTitle => '将被清理的数据';
+  @override
+  String get migrationDialogComboSplitTitle => '将拆分的组合记账';
+  @override
+  String get migrationDialogLoading => '正在生成升级预览…';
+  @override
+  String get migrationDialogLoadFailed => '无法加载升级预览';
+  @override
+  String get migrationDialogConfirmFailed => '确认升级失败';
+  @override
+  String get migrationDialogConfirm => '确认升级';
+  @override
+  String get migrationDialogExit => '暂不升级，退出';
+  @override
+  String get migrationV12Title => '数据升级确认';
+  @override
+  String get migrationV12Intro =>
+      '本次升级不可逆，升级后旧版 App 无法打开。以下旧版数据将被删除或清理，请先截图留存；升级后请按合规方式只重记属于自己的部分。';
+  @override
+  String get migrationV12DeletedTitle => '将被删除的记录';
+  @override
+  String get migrationV12DeletedHint =>
+      '旧成员分摊记录不再支持，以下记录将被永久删除（照片文件不删除，建议自行留存）。';
+  @override
+  String get migrationV12ShareSummaryMembers => '成员分摊';
+  @override
+  String get migrationV12ReasonLegacySplit => '旧成员分摊记录';
+  @override
+  String get migrationV12ReasonCorruptShare => '损坏的成员分摊记录';
+  @override
+  String get migrationV12ReasonComboCascade => '组合同组连带删除';
+  @override
+  String get migrationV12ReasonRefundCascade => '退款子单连带删除';
+  @override
+  String get migrationV12TagShopTitle => '标签与商家';
+  @override
+  String get migrationV12TagShopBody => '标签、商家及其分组和明细关联将被清理；用户自建空分组也计入。';
+  @override
+  String get migrationV12BudgetTitle => '旧预算隐藏范围';
+  @override
+  String get migrationV12BudgetBody => '预算项的旧版成员/标签/商家隐藏范围将被清理，只保留分类/账户维度。';
+  @override
+  String get migrationV12CleanupMemberSplit => '成员分摊关联';
+  @override
+  String get migrationV12CleanupLoanCounterparty => '借贷对方';
+  @override
+  String get migrationV12CleanupComboSplit => '组合记账组已拆分';
+  @override
+  String get migrationV12CleanupSavedFilters => '保存的筛选';
+  @override
+  String get migrationV12CleanupTemplates => '模板';
+  @override
+  String get migrationV12CleanupAutoMaps => '自动映射';
+  @override
+  String migrationV12CleanupCount(int count, String showName) =>
+      showName.isEmpty ? '共 $count 笔' : '共 $count 笔 · $showName';
+  @override
+  String get migrationV12Confirm => '我已了解，继续升级';
+  @override
+  String get migrationV12Exit => '暂不升级，退出';
+  @override
+  String get migrationV12Retry => '重试';
+  @override
+  String get migrationV12Failed => '升级失败，请重试';
+  @override
+  String migrationDeletedReasonText(String code) {
+    switch (code) {
+      case 'legacy_split':
+        return migrationV12ReasonLegacySplit;
+      case 'corrupt_share':
+        return migrationV12ReasonCorruptShare;
+      case 'combo_cascade':
+        return migrationV12ReasonComboCascade;
+      case 'refund_cascade':
+        return migrationV12ReasonRefundCascade;
+      default:
+        return '旧版记录';
+    }
+  }
+
+  @override
+  String migrationCleanupKindText(String kind) {
+    switch (kind) {
+      case 'non_borrow_split_records_deleted':
+        return '旧成员分摊记录';
+      case 'loan_counterparties_cleared':
+        return migrationV12CleanupLoanCounterparty;
+      case 'member_split_links_cleaned':
+        return migrationV12CleanupMemberSplit;
+      case 'combo_groups_split_cleared':
+        return migrationV12CleanupComboSplit;
+      case 'tags_removed':
+        return '删除标签';
+      case 'tag_groups_removed':
+        return '删除标签分组';
+      case 'detail_tag_links_removed':
+        return '删除明细标签关联';
+      case 'shops_removed':
+        return '删除商家';
+      case 'shop_groups_removed':
+        return '删除商家分组';
+      case 'detail_shop_fields_cleared':
+        return '清除明细商家字段';
+      case 'budget_items_scope_cleaned':
+        return '清理预算范围旧字段';
+      case 'saved_filter_fields_cleaned':
+        return '清理保存筛选旧字段';
+      case 'template_fields_cleaned':
+        return '清理模板旧字段';
+      case 'auto_maps_removed':
+        return migrationV12CleanupAutoMaps;
+      default:
+        return kind;
+    }
+  }
+
+  @override
   String get msgNoAccount => '还没有账户';
   @override
   String get msgLocationDisabled => '请开启定位服务';
@@ -7263,6 +7458,161 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get transferCounterpartyRequired =>
       'Select a counterparty for loans before transferring to a book with members';
+  @override
+  String get migrationErrPending => 'Data upgrade is pending confirmation';
+  @override
+  String get migrationErrConfirmationRequired =>
+      'Please confirm the data upgrade from a fresh preview';
+  @override
+  String get migrationErrPreviewChanged =>
+      'Data changed after preview; review the preview again';
+  @override
+  String get migrationErrNotPending => 'There is no pending upgrade';
+  @override
+  String get migrationErrFutureVersion =>
+      'This data comes from a newer app version and cannot be opened';
+  @override
+  String get migrationErrInvalidTarget =>
+      'This upgrade operation is not available';
+  @override
+  String get migrationErrGeneric => 'Data upgrade failed, please retry';
+  @override
+  String get csvLegacyRemovedColumns =>
+      'The legacy role/tag/shop CSV columns contain data and are no longer supported';
+  @override
+  String get csvV3Unsupported =>
+      'CSV v3 is no longer supported; export again with this version';
+  @override
+  String get csvErrGeneric => 'Unsupported CSV file';
+  @override
+  String get importSkippedMemberSplit => 'Legacy member split rows skipped';
+  @override
+  String get importDroppedTagsShops => 'Legacy tag/shop data dropped';
+  @override
+  String get memberErrGeneric => 'Member operation failed';
+  @override
+  String get migrationDialogTitle => 'Confirm data upgrade';
+  @override
+  String get migrationDialogDeletedTitle => 'Records to be deleted';
+  @override
+  String get migrationDialogCleanupTitle => 'Data to be cleaned up';
+  @override
+  String get migrationDialogComboSplitTitle => 'Combined entries to split';
+  @override
+  String get migrationDialogLoading => 'Building upgrade preview…';
+  @override
+  String get migrationDialogLoadFailed => 'Could not load upgrade preview';
+  @override
+  String get migrationDialogConfirmFailed => 'Could not confirm upgrade';
+  @override
+  String get migrationDialogConfirm => 'Confirm upgrade';
+  @override
+  String get migrationDialogExit => 'Not now, exit';
+  @override
+  String get migrationV12Title => 'Confirm data upgrade';
+  @override
+  String get migrationV12Intro =>
+      'This upgrade cannot be undone, and older app versions cannot open the data. The legacy data below will be deleted or cleaned up; take screenshots first and re-enter only your own part afterward.';
+  @override
+  String get migrationV12DeletedTitle => 'Records to be deleted';
+  @override
+  String get migrationV12DeletedHint =>
+      'Legacy member split records are no longer supported and will be permanently deleted (photo files are kept; save copies if needed).';
+  @override
+  String get migrationV12ShareSummaryMembers => 'Member split';
+  @override
+  String get migrationV12ReasonLegacySplit => 'Legacy member split';
+  @override
+  String get migrationV12ReasonCorruptShare => 'Corrupt member split';
+  @override
+  String get migrationV12ReasonComboCascade => 'Removed with combo group';
+  @override
+  String get migrationV12ReasonRefundCascade => 'Removed with refund child';
+  @override
+  String get migrationV12TagShopTitle => 'Tags and merchants';
+  @override
+  String get migrationV12TagShopBody =>
+      'Tags, merchants, their groups and entry links will be cleaned up; user-created empty groups count too.';
+  @override
+  String get migrationV12BudgetTitle => 'Legacy budget hidden scopes';
+  @override
+  String get migrationV12BudgetBody =>
+      'Legacy member/tag/merchant hidden scopes on budget items will be cleaned up, keeping category/account dimensions.';
+  @override
+  String get migrationV12CleanupMemberSplit => 'Member split links';
+  @override
+  String get migrationV12CleanupLoanCounterparty => 'Loan counterparty';
+  @override
+  String get migrationV12CleanupComboSplit => 'Combined entries split';
+  @override
+  String get migrationV12CleanupSavedFilters => 'Saved filters';
+  @override
+  String get migrationV12CleanupTemplates => 'Templates';
+  @override
+  String get migrationV12CleanupAutoMaps => 'Auto mappings';
+  @override
+  String migrationV12CleanupCount(int count, String showName) =>
+      showName.isEmpty ? '$count items' : '$count items · $showName';
+  @override
+  String get migrationV12Confirm => 'I understand, continue';
+  @override
+  String get migrationV12Exit => 'Not now, exit';
+  @override
+  String get migrationV12Retry => 'Retry';
+  @override
+  String get migrationV12Failed => 'Upgrade failed, please retry';
+  @override
+  String migrationDeletedReasonText(String code) {
+    switch (code) {
+      case 'legacy_split':
+        return migrationV12ReasonLegacySplit;
+      case 'corrupt_share':
+        return migrationV12ReasonCorruptShare;
+      case 'combo_cascade':
+        return migrationV12ReasonComboCascade;
+      case 'refund_cascade':
+        return migrationV12ReasonRefundCascade;
+      default:
+        return 'Legacy record';
+    }
+  }
+
+  @override
+  String migrationCleanupKindText(String kind) {
+    switch (kind) {
+      case 'non_borrow_split_records_deleted':
+        return 'Legacy member split records';
+      case 'loan_counterparties_cleared':
+        return migrationV12CleanupLoanCounterparty;
+      case 'member_split_links_cleaned':
+        return migrationV12CleanupMemberSplit;
+      case 'combo_groups_split_cleared':
+        return migrationV12CleanupComboSplit;
+      case 'tags_removed':
+        return 'Tags removed';
+      case 'tag_groups_removed':
+        return 'Tag groups removed';
+      case 'detail_tag_links_removed':
+        return 'Entry tag links removed';
+      case 'shops_removed':
+        return 'Shops removed';
+      case 'shop_groups_removed':
+        return 'Shop groups removed';
+      case 'detail_shop_fields_cleared':
+        return 'Entry shop fields cleared';
+      case 'budget_items_scope_cleaned':
+        return 'Legacy budget scopes cleaned';
+      case 'saved_filter_fields_cleaned':
+        return 'Legacy saved filter fields cleaned';
+      case 'template_fields_cleaned':
+        return 'Legacy template fields cleaned';
+      case 'auto_maps_removed':
+        return migrationV12CleanupAutoMaps;
+      default:
+        return kind;
+    }
+  }
+
   @override
   String get msgNoAccount => 'No accounts yet';
   @override

@@ -16,7 +16,7 @@ use rstar_storage::xxjz_import::{
     commit_plan, undo_xxjz_sheet_import, CommitOptions, EntryRow, ImportPlan, ImportSummary,
     MappedRow, MemberShare, ReimburseState, SOURCE_XLS,
 };
-use rstar_storage::{backup, open, open_memory, photo_sync, seed};
+use rstar_storage::{backup, open, open_memory, open_new, photo_sync, seed};
 use rusqlite::Connection;
 
 /// 合成提交时刻：2026-01-01T00:00:00Z。
@@ -75,6 +75,7 @@ fn make_entry(book: &str, account: &str, amount_cents: i64, row: usize) -> Entry
             name: "自己".to_string(),
             amount_cents,
         }],
+        role_parse_failed: false,
         reimbursement: ReimburseState::None,
         images: vec![],
         link_name: None,
@@ -178,7 +179,7 @@ fn import_then_soft_delete_balance_consistent() {
 #[test]
 fn snapshot_restore_amount_reconcile() {
     let work_dir = make_temp_root("backup");
-    let conn = open(&work_dir.join("ledger.db")).unwrap();
+    let conn = open_new(&work_dir.join("ledger.db")).unwrap();
     seed::seed_default_data(&conn).unwrap();
 
     let repo = DetailRepo::new(&conn);

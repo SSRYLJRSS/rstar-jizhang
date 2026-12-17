@@ -3,8 +3,6 @@
 // 页面只依赖注入的 loader/confirmer/deleter，不启动 Rust；Rust 侧事务口径由
 // bridge `pre_entries_stay_out_until_confirmed` 覆盖。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -36,11 +34,6 @@ DetailDto _row({
   currencyNote: '',
   fromSrc: 0,
   bxState: 0,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -61,6 +54,9 @@ DetailDto _row({
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 Widget _host(Widget child) => MaterialApp(

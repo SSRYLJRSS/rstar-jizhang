@@ -4,7 +4,7 @@
 //! 合计并逐行读回校验。撤销按 `(book_id, batch_id)` 物理删除整本新账本，不读
 //! `current_book_id`。设计见 ADR-0067。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,13 +19,12 @@ use crate::repo::category::{Category, CategoryGroup, CategoryRepo};
 use crate::repo::config::ConfigRepo;
 use crate::repo::detail::{Detail, DetailRepo};
 use crate::repo::link::DetailLinkRepo;
-use crate::repo::member::{DetailMemberShare, MemberRepo};
-use crate::repo::tag::{Tag, TagRepo};
+use crate::repo::member::MemberRepo;
 use crate::repo::Account;
 use crate::xxjz_import::images::{validate_basename, ImageIndex, ResolveOutcome};
 use crate::xxjz_import::model::{
-    BorrowRow, EntryRow, ImportPlan, MappedRow, MemberShare, PreflightError, ReimburseState,
-    SheetKind, TransferRow, WorkbookPlan, SELF_MEMBER,
+    BorrowRow, EntryRow, ImportPlan, MappedRow, PreflightError, ReimburseState, SheetKind,
+    TransferRow, WorkbookPlan, SELF_MEMBER,
 };
 use crate::xxjz_import::preflight::{inspect_workbook_with_options, PreflightOptions};
 use crate::StorageError;
@@ -92,6 +91,12 @@ pub struct CommitReport {
     pub photos_renamed: usize,
     /// 找不到的图片引用数（按引用次数计，不按唯一 basename）。
     pub missing_images: usize,
+    /// 因旧成员分摊跳过的行数
+    pub skipped_member_split_count: i64,
+    /// 丢弃的标签计数
+    pub dropped_tags_count: i64,
+    /// 丢弃的商家计数
+    pub dropped_shops_count: i64,
 }
 
 /// 撤销结果。
@@ -268,6 +273,9 @@ fn merge_reports(mut reports: Vec<CommitReport>) -> CommitReport {
         photos_reused: 0,
         photos_renamed: 0,
         missing_images: 0,
+        skipped_member_split_count: 0,
+        dropped_tags_count: 0,
+        dropped_shops_count: 0,
     };
     for report in &reports {
         merged.imported += report.imported;
@@ -277,6 +285,9 @@ fn merge_reports(mut reports: Vec<CommitReport>) -> CommitReport {
         merged.photos_reused += report.photos_reused;
         merged.photos_renamed += report.photos_renamed;
         merged.missing_images += report.missing_images;
+        merged.skipped_member_split_count += report.skipped_member_split_count;
+        merged.dropped_tags_count += report.dropped_tags_count;
+        merged.dropped_shops_count += report.dropped_shops_count;
     }
     merged
 }
@@ -456,10 +467,10 @@ fn commit_one_book(
         })?,
     };
 
-    let batch_id = insert_batch(tx, book_id, plan.rows.len(), options)?;
+    let skipped = plan.skipped_rows.len();
+    let batch_id = insert_batch(tx, book_id, plan.rows.len() + skipped, options)?;
     let (account_ids, accounts) = create_accounts(tx, book_id, plan)?;
     let member_ids = create_members(tx, book_id, plan)?;
-    let tag_ids = create_tags(tx, book_id, plan)?;
     let link_ids = ensure_links(tx, book_id, plan)?;
     let mut catalog = Catalog::default();
 
@@ -474,7 +485,6 @@ fn commit_one_book(
             book_id,
             batch_id,
             account_ids: &account_ids,
-            member_ids: &member_ids,
             link_ids: &link_ids,
             catalog: &mut catalog,
             now_ms: options.now_ms,
@@ -495,11 +505,8 @@ fn commit_one_book(
                 | MappedRow::Income(entry)
                 | MappedRow::Payable(entry)
                 | MappedRow::Receivable(entry) => {
-                    let shares = member_shares_or_none(entry);
-                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json, &shares)?;
+                    let (id, detail) = ctx.insert_entry(sheet, entry, img_json)?;
                     expected.push(detail);
-                    link_tags(tx, id, &entry.tags, &tag_ids)?;
-                    set_member_shares(tx, id, &shares, &member_ids)?;
                     // 预记（应付/应收）在结算前不进余额，也不生成退款子单。
                     if entry.refund_cents > 0
                         && !matches!(sheet, SheetKind::Payable | SheetKind::Receivable)
@@ -508,16 +515,22 @@ fn commit_one_book(
                     }
                 }
                 MappedRow::Transfer(entry) => {
-                    let (id, detail) = ctx.insert_transfer(entry, img_json)?;
+                    let (_id, detail) = ctx.insert_transfer(entry, img_json)?;
                     expected.push(detail);
-                    link_tags(tx, id, &entry.tags, &tag_ids)?;
                 }
                 MappedRow::Borrow(entry) => {
                     let (id, detail) = ctx.insert_borrow(entry, img_json)?;
                     expected.push(detail);
-                    link_tags(tx, id, &entry.tags, &tag_ids)?;
-                    let shares = borrow_members(entry);
-                    set_member_shares(tx, id, &shares, &member_ids)?;
+                    if let Some(name) = entry
+                        .member
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                    {
+                        if let Some(member_id) = member_ids.get(name) {
+                            MemberRepo::new(tx).set_detail_counterparty(id, Some(*member_id))?;
+                        }
+                    }
                 }
             }
         }
@@ -526,10 +539,12 @@ fn commit_one_book(
     let imported = plan.rows.len();
     let imported_i64 =
         i64::try_from(imported).map_err(|_| CommitError::Invalid("行数超出范围".to_string()))?;
+    let skipped_i64 =
+        i64::try_from(skipped).map_err(|_| CommitError::Invalid("行数超出范围".to_string()))?;
     tx.execute(
-        "UPDATE import_batches SET imported = ?1, skipped = 0, status = 1
-         WHERE id = ?2 AND book_id = ?3",
-        rusqlite::params![imported_i64, batch_id, book_id],
+        "UPDATE import_batches SET imported = ?1, skipped = ?2, status = 1
+         WHERE id = ?3 AND book_id = ?4",
+        rusqlite::params![imported_i64, skipped_i64, batch_id, book_id],
     )?;
 
     let configs = ConfigRepo::new(tx);
@@ -559,7 +574,7 @@ fn commit_one_book(
         same_name_existing,
         name_adjusted,
         imported,
-        skipped: 0,
+        skipped,
         amount_sum_cents,
         source_fingerprint: fingerprint.to_string(),
         photo_generation: photos.generation.clone(),
@@ -567,6 +582,9 @@ fn commit_one_book(
         photos_reused: photos.reused,
         photos_renamed: photos.renamed,
         missing_images,
+        skipped_member_split_count: plan.summary.skipped_member_split_count,
+        dropped_tags_count: plan.summary.dropped_tags_count,
+        dropped_shops_count: plan.summary.dropped_shops_count,
     })
 }
 
@@ -755,14 +773,8 @@ fn create_members(
     let mut ids: HashMap<String, i64> = HashMap::new();
     for row in &plan.rows {
         let names: Vec<&str> = match row {
-            MappedRow::Expense(entry)
-            | MappedRow::Income(entry)
-            | MappedRow::Payable(entry)
-            | MappedRow::Receivable(entry) => {
-                entry.members.iter().map(|m| m.name.as_str()).collect()
-            }
             MappedRow::Borrow(entry) => entry.member.iter().map(String::as_str).collect(),
-            MappedRow::Transfer(_) => continue,
+            _ => continue,
         };
         for name in names {
             let name = name.trim();
@@ -787,43 +799,6 @@ fn create_members(
                 rusqlite::params![book_id, name, name == SELF_MEMBER],
             )?;
             ids.insert(name.to_string(), conn.last_insert_rowid());
-        }
-    }
-    Ok(ids)
-}
-
-fn create_tags(
-    conn: &Connection,
-    book_id: i64,
-    plan: &ImportPlan,
-) -> Result<HashMap<String, i64>, CommitError> {
-    let mut ids: HashMap<String, i64> = HashMap::new();
-    for row in &plan.rows {
-        for tag in row_tags(row) {
-            let name = tag.trim();
-            if name.is_empty() {
-                return Err(CommitError::Invalid("标签名为空".to_string()));
-            }
-            if ids.contains_key(name) {
-                continue;
-            }
-            if let Some(id) = existing_entity_id(
-                conn,
-                "SELECT id FROM tags WHERE book_id = ?1 AND name = ?2 AND deleted = 0
-                 ORDER BY id LIMIT 1",
-                book_id,
-                name,
-            )? {
-                ids.insert(name.to_string(), id);
-                continue;
-            }
-            let id = TagRepo::new(conn).insert(&Tag {
-                book_id,
-                name: name.to_string(),
-                sort: i64::try_from(ids.len()).unwrap_or(i64::MAX),
-                ..Default::default()
-            })?;
-            ids.insert(name.to_string(), id);
         }
     }
     Ok(ids)
@@ -977,10 +952,8 @@ struct NewDetail {
     refund_amount_cents: Option<i64>,
     not_include: bool,
     budget_exclude: bool,
-    shop_name: Option<String>,
     remark: Option<String>,
     img_json: Option<String>,
-    member_amount_json: Option<String>,
     bx_state: i32,
     loan_role: Option<String>,
     is_pre: bool,
@@ -1017,7 +990,6 @@ struct InsertCtx<'a> {
     book_id: i64,
     batch_id: i64,
     account_ids: &'a HashMap<String, i64>,
-    member_ids: &'a HashMap<String, i64>,
     link_ids: &'a HashMap<String, i64>,
     catalog: &'a mut Catalog,
     now_ms: i64,
@@ -1029,7 +1001,6 @@ impl InsertCtx<'_> {
         sheet: SheetKind,
         entry: &EntryRow,
         img_json: Option<String>,
-        members: &[MemberShare],
     ) -> Result<(i64, ExpectedDetail), CommitError> {
         let (expected_type, pending) = match sheet {
             SheetKind::Expense => (detail_type::EXPENSE, false),
@@ -1064,7 +1035,6 @@ impl InsertCtx<'_> {
             &entry.category,
         )?;
         let bx_state = reimburse_state(entry.reimbursement);
-        let member_amount_json = build_member_json(members, self.member_ids)?;
         let refund_account_id = match entry.refund_account.as_deref().map(str::trim) {
             Some(name) if entry.refund_cents > 0 && !name.is_empty() => Some(
                 *self
@@ -1088,10 +1058,8 @@ impl InsertCtx<'_> {
             refund_amount_cents,
             not_include: entry.not_include,
             budget_exclude: entry.budget_exclude,
-            shop_name: entry.shop.clone(),
             remark: entry.remark.clone(),
             img_json,
-            member_amount_json,
             bx_state,
             loan_role: None,
             is_pre: pending,
@@ -1119,8 +1087,6 @@ impl InsertCtx<'_> {
             "借贷",
             &entry.role_name,
         )?;
-        let members = borrow_members(entry);
-        let member_amount_json = build_member_json(&members, self.member_ids)?;
         let new = NewDetail {
             detail_type: detail_type::BORROW,
             time_ms: entry.time_ms,
@@ -1134,10 +1100,8 @@ impl InsertCtx<'_> {
             refund_amount_cents: None,
             not_include: false,
             budget_exclude: false,
-            shop_name: None,
             remark: entry.remark.clone(),
             img_json,
-            member_amount_json,
             bx_state: 0,
             loan_role: Some(entry.loan_role.clone()),
             is_pre: false,
@@ -1269,10 +1233,8 @@ impl InsertCtx<'_> {
             refund_amount_cents: None,
             not_include: false,
             budget_exclude: false,
-            shop_name: None,
             remark: entry.remark.clone(),
             img_json,
-            member_amount_json: None,
             bx_state: 0,
             loan_role: None,
             is_pre: false,
@@ -1305,10 +1267,8 @@ impl InsertCtx<'_> {
             refund_amount_cents: new.refund_amount_cents,
             not_include: new.not_include,
             budget_exclude: new.budget_exclude,
-            shop_name: new.shop_name,
             remark: new.remark,
             img_json: new.img_json.clone(),
-            member_amount_json: new.member_amount_json,
             preferential_cents: new.preferential_cents,
             bx_state: new.bx_state,
             is_reimburse: new.bx_state != 0,
@@ -1358,113 +1318,6 @@ fn reimburse_state(state: ReimburseState) -> i32 {
     }
 }
 
-/// 分摊只在合计等于毛额时落库，否则降级为无分摊。
-///
-/// 预检已把带退款的分摊回补到毛额；这里是提交层的最后兜底，确保任何来源的
-/// 计划都不会因为分摊不变量而让整笔账务导入失败（ADR-0067）。
-fn member_shares_or_none(entry: &EntryRow) -> Vec<MemberShare> {
-    let total: i64 = entry.members.iter().map(|member| member.amount_cents).sum();
-    if !entry.members.is_empty() && total == entry.amount_cents {
-        entry.members.clone()
-    } else {
-        Vec::new()
-    }
-}
-
-/// 借贷对象落成员：全额一条份额；空对象按无成员导入。
-fn borrow_members(entry: &BorrowRow) -> Vec<MemberShare> {
-    entry
-        .member
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(|name| {
-            vec![MemberShare {
-                name: name.to_string(),
-                amount_cents: entry.amount_cents,
-            }]
-        })
-        .unwrap_or_default()
-}
-
-fn build_member_json(
-    members: &[MemberShare],
-    member_ids: &HashMap<String, i64>,
-) -> Result<Option<String>, CommitError> {
-    if members.is_empty() {
-        return Ok(None);
-    }
-    if members.len() == 1 && members[0].name.trim() == SELF_MEMBER {
-        return Ok(None);
-    }
-    let mut out = String::from("{\"data\":[");
-    for (index, member) in members.iter().enumerate() {
-        let name = member.name.trim();
-        let member_id = *member_ids
-            .get(name)
-            .ok_or_else(|| CommitError::Invalid(format!("成员「{name}」未创建")))?;
-        if index > 0 {
-            out.push(',');
-        }
-        out.push_str(&format!(
-            "{{\"memberId\":{member_id},\"amount\":{},\"custom\":false}}",
-            member.amount_cents
-        ));
-    }
-    out.push_str("]}");
-    Ok(Some(out))
-}
-
-fn set_member_shares(
-    conn: &Connection,
-    detail_id: i64,
-    members: &[MemberShare],
-    member_ids: &HashMap<String, i64>,
-) -> Result<(), CommitError> {
-    if members.is_empty() {
-        return Ok(());
-    }
-    let mut shares = Vec::with_capacity(members.len());
-    for member in members {
-        let name = member.name.trim();
-        let member_id = *member_ids
-            .get(name)
-            .ok_or_else(|| CommitError::Invalid(format!("成员「{name}」未创建")))?;
-        shares.push(DetailMemberShare {
-            detail_id,
-            member_id,
-            amount_cents: member.amount_cents,
-            is_custom: false,
-        });
-    }
-    MemberRepo::new(conn).set_detail_shares(detail_id, &shares)?;
-    Ok(())
-}
-
-fn link_tags(
-    conn: &Connection,
-    detail_id: i64,
-    tags: &[String],
-    tag_ids: &HashMap<String, i64>,
-) -> Result<(), CommitError> {
-    if tags.is_empty() {
-        return Ok(());
-    }
-    let mut ids = Vec::with_capacity(tags.len());
-    let mut seen = HashSet::new();
-    for tag in tags {
-        let name = tag.trim();
-        let id = *tag_ids
-            .get(name)
-            .ok_or_else(|| CommitError::Invalid(format!("标签「{name}」未创建")))?;
-        if seen.insert(id) {
-            ids.push(id);
-        }
-    }
-    TagRepo::new(conn).set_detail_tags(detail_id, &ids)?;
-    Ok(())
-}
-
 fn row_account_names(row: &MappedRow) -> Vec<&str> {
     match row {
         MappedRow::Expense(entry)
@@ -1487,17 +1340,6 @@ fn row_account_names(row: &MappedRow) -> Vec<&str> {
             vec![entry.from_account.as_str(), entry.to_account.as_str()]
         }
         MappedRow::Borrow(entry) => vec![entry.account.as_str()],
-    }
-}
-
-fn row_tags(row: &MappedRow) -> &[String] {
-    match row {
-        MappedRow::Expense(entry)
-        | MappedRow::Income(entry)
-        | MappedRow::Payable(entry)
-        | MappedRow::Receivable(entry) => &entry.tags,
-        MappedRow::Transfer(entry) => &entry.tags,
-        MappedRow::Borrow(entry) => &entry.tags,
     }
 }
 
@@ -2173,6 +2015,7 @@ mod tests {
     use crate::repo::AccountRepo;
     use crate::testutil::seeded_conn;
     use crate::xxjz_import::model::ImportSummary;
+    use crate::xxjz_import::model::MemberShare;
 
     struct TempRoot(PathBuf);
 
@@ -2242,6 +2085,7 @@ mod tests {
                 name: "自己".to_string(),
                 amount_cents: amount,
             }],
+            role_parse_failed: false,
             reimbursement: ReimburseState::None,
             images: Vec::new(),
             link_name: None,
@@ -2312,7 +2156,7 @@ mod tests {
     }
 
     #[test]
-    fn refunded_split_commits_with_gross_shares_and_keeps_amounts() {
+    fn refunded_split_commits_amounts_without_legacy_member_shares() {
         let conn = seeded_conn();
         let root = TempRoot::new("refund-gross");
         let mut row = entry("退款分摊", "现金", 45_692, 2);
@@ -2336,24 +2180,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.imported, 1);
-        let (amount, refund, member_json): (i64, i64, Option<String>) = conn
+        let (amount, refund): (i64, i64) = conn
             .query_row(
-                "SELECT amount_cents, COALESCE(refund_amount_cents, 0), member_amount_json
+                "SELECT amount_cents, COALESCE(refund_amount_cents, 0)
                  FROM details WHERE book_id = ?1",
                 [report.book_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
         assert_eq!((amount, refund), (45_692, 22_918));
-        assert!(member_json.is_some());
-        let shares: i64 = conn
-            .query_row(
-                "SELECT COALESCE(SUM(amount_cents), 0) FROM detail_members",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(shares, 45_692);
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM detail_members", &[]),
+            0,
+            "提交层不再写旧成员分摊"
+        );
     }
 
     #[test]
@@ -2392,7 +2232,7 @@ mod tests {
     }
 
     #[test]
-    fn preflight_then_commit_repairs_refunded_split_end_to_end() {
+    fn preflight_keeps_single_default_role_then_commit_imports_without_shares() {
         use crate::xxjz_import::preflight::{build_workbook_plan_with_options, PreflightOptions};
         use crate::xxjz_import::{Cell, Sheet};
 
@@ -2420,7 +2260,7 @@ mod tests {
             Cell::Number(456.92),
             Cell::Text("现金".to_string()),
             Cell::Text("人民币".to_string()),
-            Cell::Text("自己：150.00，家人：77.74".to_string()),
+            Cell::Text("自己：456.92".to_string()),
             Cell::Number(229.18),
             Cell::Text("现金".to_string()),
         ];
@@ -2436,35 +2276,28 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(
-            workbook.warnings.iter().any(|w| w.contains("回补至自己")),
-            "{:?}",
-            workbook.warnings
-        );
+        assert_eq!(workbook.books.len(), 1);
+        assert_eq!(workbook.books[0].rows.len(), 1);
 
         let conn = seeded_conn();
         let root = TempRoot::new("e2e-refund");
         let report = commit_workbook(&conn, &workbook, None, &options(&root)).unwrap();
         assert_eq!(report.imported, 1);
         assert_eq!(report.amount_sum_cents, 45_692);
-        let (amount, refund, member_json): (i64, i64, Option<String>) = conn
+        let (amount, refund): (i64, i64) = conn
             .query_row(
-                "SELECT amount_cents, COALESCE(refund_amount_cents, 0), member_amount_json
+                "SELECT amount_cents, COALESCE(refund_amount_cents, 0)
                  FROM details WHERE import_batch_id = ?1",
                 [report.batch_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
         assert_eq!((amount, refund), (45_692, 22_918));
-        assert!(member_json.is_some());
-        let shares: i64 = conn
-            .query_row(
-                "SELECT COALESCE(SUM(amount_cents), 0) FROM detail_members",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(shares, 45_692);
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM detail_members", &[]),
+            0,
+            "单默认自己分摊被清空，不写 detail_members"
+        );
     }
 
     #[test]

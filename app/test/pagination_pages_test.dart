@@ -4,8 +4,6 @@
 
 import 'dart:async';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
@@ -34,11 +32,6 @@ DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
   currencyNote: '',
   fromSrc: 0,
   bxState: 1,
-  tagIds: Int64List(0),
-  memberIds: Int64List(0),
-  hasMemberSplit: false,
-  shopId: 0,
-  shopName: '',
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -59,6 +52,9 @@ DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
   mergedIntoId: 0,
 
   importBatchId: 0,
+  counterpartyMemberId: 0,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 const AppInfo _info = AppInfo(
@@ -71,6 +67,7 @@ const AppInfo _info = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 SearchPageDto _searchPage(

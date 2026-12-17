@@ -96,6 +96,7 @@ void main() {
               displayCurrencyDecimals: 2,
               currencyAudit: 0,
               legacyAuditReadOnly: false,
+              pendingMigration: false,
             ),
             tree: _tree(),
           ),

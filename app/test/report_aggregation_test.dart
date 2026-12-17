@@ -2,8 +2,6 @@
 //
 // 全部使用合成数据，不打开数据库、不调用 bridge。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/pages/charts/report_models.dart';
@@ -49,11 +47,6 @@ DetailDto detail({
     currencyNote: '',
     fromSrc: 0,
     bxState: 0,
-    tagIds: Int64List.fromList(tagIds),
-    memberIds: Int64List.fromList(memberIds),
-    hasMemberSplit: false,
-    shopId: shopId,
-    shopName: shopName,
     preferentialCents: 0,
     refundCents: refundCents,
     feeCents: 0,
@@ -74,6 +67,9 @@ DetailDto detail({
     mergedIntoId: 0,
 
     importBatchId: 0,
+    counterpartyMemberId: 0,
+    counterpartyMemberName: '',
+    counterpartyMemberDeleted: false,
   );
 }
 
@@ -88,10 +84,6 @@ List<DetailDto> sampleRows() => <DetailDto>[
     categoryName: '早餐',
     accountId: 1,
     accountName: '现金',
-    shopId: 1,
-    shopName: '小店',
-    tagIds: <int>[1, 2],
-    memberIds: <int>[1, 2],
   ),
   // 50：无分类/无账户/无商家/无标签/无成员。
   detail(id: 2, amountCents: 50),
@@ -118,9 +110,6 @@ List<DetailDto> sampleRows() => <DetailDto>[
     categoryId: 999,
     accountId: 2,
     accountName: '旧账户',
-    shopId: 2,
-    shopName: '旧商家',
-    tagIds: <int>[1],
   ),
   // 行内重复 id：tag 1 / member 1 只计一次完整金额 10。
   detail(
@@ -131,10 +120,6 @@ List<DetailDto> sampleRows() => <DetailDto>[
     categoryName: '午餐',
     accountId: 1,
     accountName: '现金',
-    shopId: 1,
-    shopName: '小店',
-    tagIds: <int>[1, 1],
-    memberIds: <int>[1, 1],
   ),
 ];
 

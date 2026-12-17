@@ -119,8 +119,10 @@ pub struct EntryRow {
     pub remark: Option<String>,
     /// 标签显示名。
     pub tags: Vec<String>,
-    /// 角色份额。
+    /// 角色份额（预检分类后：单默认全额保留行并清空；其它整行跳过）。
     pub members: Vec<MemberShare>,
+    /// 角色分摊解析失败（整行按 `legacy_member_split` 跳过）。
+    pub role_parse_failed: bool,
     /// 报销状态。
     pub reimbursement: ReimburseState,
     /// 图片 basename，保持源单元格顺序。
@@ -373,6 +375,12 @@ pub struct ImportSummary {
     pub not_include_rows: usize,
     /// 带「关联标记」的明细条数。
     pub linked_rows: usize,
+    /// 因旧成员分摊跳过的行数
+    pub skipped_member_split_count: i64,
+    /// 丢弃的标签计数
+    pub dropped_tags_count: i64,
+    /// 丢弃的商家计数
+    pub dropped_shops_count: i64,
     /// 不同关联标记的组数（按账本内名称去重）。
     pub link_groups: usize,
     /// 优惠大于 0 的支出条数。
@@ -405,6 +413,8 @@ pub struct SkippedRow {
     pub sheet: String,
     /// 源行号（1 起，表头为第 1 行）。
     pub row: usize,
+    /// 稳定错误码（空 = 通用）
+    pub code: String,
     /// 具体原因。
     pub reason: String,
 }

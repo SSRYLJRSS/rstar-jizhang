@@ -31,6 +31,7 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../migration_preview_dialog.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import 'widgets/cloud_account_section.dart';
@@ -38,6 +39,15 @@ import 'widgets/paired_restore_section.dart';
 import 'widgets/photo_sync_card.dart';
 import 'widgets/upload_settings_card.dart';
 import '../rust/api.dart';
+
+String _cloudRestoreErrorText(Object e, RstarStrings s) {
+  final raw = errorText(e);
+  if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
+  if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
+  if (raw.contains('CSV_ERR:')) return csvErrorText(e, s);
+  if (raw.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
+  return raw;
+}
 
 /// 云盘页数据快照（生产由 token/网络 + 本地目录组装；测试注入合成数据）。
 class CloudSnapshot {
@@ -689,6 +699,17 @@ class _CloudPageState extends State<CloudPage> {
         await _photoRestore.cancel(preview);
         return;
       }
+      final migrationPreview = preview.migrationPreview;
+      if (preview.migrationRequired && migrationPreview != null) {
+        final migrated = await showMigrationPreviewDialog(
+          context,
+          preview: migrationPreview,
+        );
+        if (!migrated || !mounted) {
+          await _photoRestore.cancel(preview);
+          return;
+        }
+      }
       var allowMissing = false;
       if (preview.missingPhotoKeys.isNotEmpty) {
         final sample = preview.missingPhotoKeys.take(5).join(', ');
@@ -749,7 +770,7 @@ class _CloudPageState extends State<CloudPage> {
           await _photoRestore.cancel(preview);
         } catch (_) {}
       }
-      _toast('${s.photoRestoreFailed}：${errorText(e)}');
+      _toast('${s.photoRestoreFailed}：${_cloudRestoreErrorText(e, s)}');
     } finally {
       if (mounted) {
         setState(() {

@@ -31,6 +31,7 @@ const AppInfo _info = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 DetailDto _detail({
@@ -41,11 +42,6 @@ DetailDto _detail({
   int groupId = 0,
   int categoryId = 0,
   int accountId = 0,
-  int shopId = 0,
-  String shopName = '',
-  List<int> tagIds = const <int>[],
-  List<int> memberIds = const <int>[],
-  bool hasMemberSplit = false,
   String remark = '',
   bool includeInBudget = true,
   bool? countsInRegularStats,
@@ -54,6 +50,7 @@ DetailDto _detail({
   int comboGroupId = 0,
   int splitParentId = 0,
   int mergedIntoId = 0,
+  int counterpartyMemberId = 0,
   int photoCount = 0,
   String imgJson = '',
   String categoryName = 'Food',
@@ -83,11 +80,6 @@ DetailDto _detail({
   currencyNote: '',
   fromSrc: fromSrc,
   bxState: 0,
-  tagIds: Int64List.fromList(tagIds),
-  memberIds: Int64List.fromList(memberIds),
-  hasMemberSplit: hasMemberSplit,
-  shopId: shopId,
-  shopName: shopName,
   preferentialCents: 0,
   refundCents: refundCents,
   feeCents: 0,
@@ -108,6 +100,9 @@ DetailDto _detail({
   mergedIntoId: mergedIntoId,
 
   importBatchId: 0,
+  counterpartyMemberId: counterpartyMemberId,
+  counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
 );
 
 BookDto _book(
@@ -1310,7 +1305,7 @@ void main() {
       await _tapBatchAction(tester, action);
     }
 
-    testWidgets('结构预检：退款/系统行/组合退款/拆分合并/成员分摊本地拦下，不查账本不发命令', (tester) async {
+    testWidgets('结构预检：退款/系统行/组合退款/拆分合并/借贷对方本地拦下，不查账本不发命令', (tester) async {
       final cases = <(String, DetailDto, String)>[
         (
           'fromSrc=5 退款来源',
@@ -1348,13 +1343,8 @@ void main() {
           'Split or merged entries cannot be transferred',
         ),
         (
-          'hasMemberSplit=true 真实分摊',
-          _detail(
-            id: 1,
-            categoryName: 'Food',
-            memberIds: <int>[3, 4],
-            hasMemberSplit: true,
-          ),
+          'counterpartyMemberId!=0 借贷对方',
+          _detail(id: 1, categoryName: 'Food', counterpartyMemberId: 2),
           'Entries with a loan counterparty cannot be transferred',
         ),
       ];
@@ -1385,20 +1375,13 @@ void main() {
       }
     });
 
-    testWidgets('旧单人默认分摊（hasMemberSplit=false）本地预检放行，进入目标账本选择器', (
-      tester,
-    ) async {
+    testWidgets('无借贷对方本地预检放行，进入目标账本选择器', (tester) async {
       var loadBooksCalls = 0;
       await tester.pumpWidget(
         _listHost(
           arguments: const <String, Object>{'bookId': 8},
           loadMonth: _monthLoader(<DetailDto>[
-            _detail(
-              id: 1,
-              categoryName: 'Food',
-              memberIds: <int>[1],
-              hasMemberSplit: false,
-            ),
+            _detail(id: 1, categoryName: 'Food'),
           ]),
           loadBooks: () async {
             loadBooksCalls++;
@@ -1779,15 +1762,7 @@ void main() {
       _listHost(
         locale: const Locale('zh'),
         loadMonth: _monthLoader(<DetailDto>[
-          _detail(
-            id: 1,
-            amountCents: 100,
-            categoryName: '餐饮',
-            tagIds: <int>[1, 2],
-            shopId: 9,
-            shopName: '合成商家',
-            remark: '合成备注',
-          ),
+          _detail(id: 1, amountCents: 100, categoryName: '餐饮', remark: '合成备注'),
         ]),
       ),
     );

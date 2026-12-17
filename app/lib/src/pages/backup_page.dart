@@ -30,9 +30,19 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../migration_preview_dialog.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+
+String _restoreErrorText(Object e, RstarStrings s) {
+  final raw = errorText(e);
+  if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
+  if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
+  if (raw.contains('CSV_ERR:')) return csvErrorText(e, s);
+  if (raw.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
+  return raw;
+}
 
 /// 备份页本地快照（生产由本地目录 + 配置组装；测试注入合成数据）。
 class BackupSnapshot {
@@ -644,6 +654,24 @@ class _BackupPageState extends State<BackupPage> {
         ticket = '';
         return false;
       }
+      final migrationPreview = preview.migrationPreview;
+      if (preview.migrationRequired && migrationPreview != null) {
+        final migrated = await showMigrationPreviewDialog(
+          context,
+          preview: migrationPreview,
+          onConfirm: () async {
+            await confirmRstarRestore(
+              ticket: ticket,
+              confirmToken: preview.confirmToken ?? '',
+            );
+          },
+        );
+        if (!migrated || !mounted) {
+          await cancelRstarRestore(ticket: ticket);
+          ticket = '';
+          return false;
+        }
+      }
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -712,7 +740,7 @@ class _BackupPageState extends State<BackupPage> {
           await cancelRstarRestore(ticket: ticket);
         } catch (_) {}
       }
-      _toast('${s.rstarRestoreFailed}：${errorText(e)}');
+      _toast('${s.rstarRestoreFailed}：${_restoreErrorText(e, s)}');
       return false;
     }
   }
@@ -726,6 +754,24 @@ class _BackupPageState extends State<BackupPage> {
     final s = stringsOf(context);
     try {
       final support = await getApplicationSupportDirectory();
+      String? confirmToken;
+      try {
+        final inspected = await inspectRestoreBackup(dirs: dirs, path: path);
+        final migrationPreview = inspected.migrationPreview;
+        if (inspected.migrationRequired && migrationPreview != null) {
+          if (!mounted) return false;
+          final migrated = await showMigrationPreviewDialog(
+            context,
+            preview: migrationPreview,
+          );
+          if (!migrated || !mounted) return false;
+          confirmToken = inspected.confirmToken;
+        }
+      } catch (e) {
+        if (!mounted) return false;
+        _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
+        return false;
+      }
       // `.db` 不含照片：恢复前预检引用/缺失，缺失不阻断但必须提示「仅账本」。
       final check = await precheckSnapshotPhotos(
         dbPath: path,
@@ -763,13 +809,14 @@ class _BackupPageState extends State<BackupPage> {
           dirs: dirs,
           path: path,
           nowMs: DateTime.now().millisecondsSinceEpoch,
+          confirmToken: confirmToken,
         );
         syncCurrencySession(info);
         await ensureDb();
       });
       return true;
     } catch (e) {
-      _toast('${s.backupRestoreFailed}：${errorText(e)}');
+      _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
       return false;
     }
   }

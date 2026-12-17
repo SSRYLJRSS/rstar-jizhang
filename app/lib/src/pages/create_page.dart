@@ -13,8 +13,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -480,8 +478,8 @@ class _CreatePageState extends State<CreatePage> {
     _refundCents = d.refundCents;
     _preferentialCents = d.preferentialCents;
     _feeCents = d.feeCents;
-    final memberIds = <int>[for (final id in d.memberIds) id.toInt()];
-    if (memberIds.isNotEmpty) _selectedMemberId = memberIds.first;
+    final cp = d.counterpartyMemberId.toInt();
+    if (cp > 0) _selectedMemberId = cp;
   }
 
   /// 切换账本：重新加载账本维度字典并清空已选（顶栏「账本名 ▾」）。
@@ -861,10 +859,7 @@ class _CreatePageState extends State<CreatePage> {
         categoryId: t.categoryId,
         accountId: t.accountId,
         targetAccountId: t.targetAccountId,
-        shopId: 0,
-        shopName: '',
         remark: t.remark,
-        tagIds: Int64List(0),
       );
 
   /// 应用模板：只回填表单，明细数与余额不变（保存前取消即无副作用）。
@@ -1316,14 +1311,11 @@ class _CreatePageState extends State<CreatePage> {
             groupId: _selectedGroup ?? 0,
             categoryId: _selectedCategory ?? 0,
             targetAccountId: _selectedTarget ?? 0,
-            shopId: null,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
             currencyId: _saveCurrencyId,
             localDate: _fullDate(_occurredMs),
-            tagIds: null,
-            memberShares: null,
             bxState: writeBx ? _bxState : null,
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
                 ? !_includeInBudget
@@ -1357,21 +1349,6 @@ class _CreatePageState extends State<CreatePage> {
           ),
         );
       } else {
-        // 借贷「对方」在旧 bridge 契约下仍以单条全额成员分摊落库（S59-2 切
-        // counterparty_member_id）；支出/收入不再写任何成员分摊。
-        List<MemberShareDto>? loanShares;
-        if (_kind == EntryKind.loan && _selectedMemberId != null) {
-          final baseCents = await _baseCentsFor(cents, info);
-          loanShares = <MemberShareDto>[
-            MemberShareDto(
-              memberId: _selectedMemberId!,
-              amountCents: baseCents,
-              isCustom: false,
-            ),
-          ];
-        }
-        final writeMembers =
-            loanShares != null && (_memberTouched || editId == null);
         // RP-11：明细 + 成员 + 报销 + 余额在同一 Rust 事务内提交；
         // 任一步失败整体回滚，UI 不再连续发多个独立写请求。
         await widget.dataSource.saveDetail(
@@ -1388,14 +1365,16 @@ class _CreatePageState extends State<CreatePage> {
                 (_kind == EntryKind.transfer || _kind == EntryKind.loan)
                 ? (_selectedTarget ?? 0)
                 : 0,
-            shopId: null,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
             currencyId: _saveCurrencyId,
             localDate: _fullDate(_occurredMs),
-            tagIds: null,
-            memberShares: writeMembers ? loanShares : null,
+            counterpartyMemberId: _kind == EntryKind.loan
+                ? ((_memberTouched || editId == null)
+                      ? (_selectedMemberId ?? 0)
+                      : null)
+                : 0,
             bxState: writeBx ? _bxState : null,
             // RP-31：选项按补丁语义写入；不适用类型传 null，避免误写。
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
@@ -1467,17 +1446,6 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 当前金额的账本主币金额（主币直返；外币经统一换算入口）。
-  Future<int> _baseCentsFor(int cents, AppInfo info) async {
-    if (_isMainSelection) return cents;
-    final r = await widget.dataSource.convertAmount(
-      bookId: info.bookId.toInt(),
-      selectedCurrencyId: _currencyId,
-      inputCents: cents,
-      localDate: _fullDate(_occurredMs),
-      existingCurrencyId: _existingCurrencyId,
-    );
-    return r.amountCents.toInt();
-  }
 
   /// 统一错误出口：复位加载/保存态并提示。
   void _fail(String message) {

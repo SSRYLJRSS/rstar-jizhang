@@ -69,7 +69,7 @@ impl SearchSort {
 pub struct SearchFilter {
     /// 账本 id（必填）
     pub book_id: i64,
-    /// 关键词：文本按 备注/分类名/组名/标签名/商家名 模糊匹配；
+    /// 关键词：文本按 备注/分类名/组名 模糊匹配；
     /// 以比较符开头（`>100` 等）时按金额精确比较
     pub keyword: String,
     /// 金额下限（分，含）
@@ -86,12 +86,6 @@ pub struct SearchFilter {
     pub category_id: Option<i64>,
     /// 账户 id（仅匹配出账账户 `details.account_id`）
     pub account_id: Option<i64>,
-    /// 标签 id（任一命中）
-    pub tag_ids: Vec<i64>,
-    /// 成员 id（任一命中）
-    pub member_ids: Vec<i64>,
-    /// 商家 id
-    pub shop_id: Option<i64>,
     /// 币种 id（0 = 人民币，可筛选）
     pub currency_id: Option<i64>,
     /// 报销状态（0无/1待报销/2已报销）
@@ -140,7 +134,6 @@ impl<'a> SearchRepo<'a> {
              FROM details d
              LEFT JOIN categories c ON c.id = d.category_id
              LEFT JOIN type_groups g ON g.id = d.group_id
-             LEFT JOIN shops s ON s.id = d.shop_id
              {where_sql}"
         );
         let (total_count, total_amount_cents) = self.conn.query_row(
@@ -153,7 +146,6 @@ impl<'a> SearchRepo<'a> {
             "SELECT d.* FROM details d
              LEFT JOIN categories c ON c.id = d.category_id
              LEFT JOIN type_groups g ON g.id = d.group_id
-             LEFT JOIN shops s ON s.id = d.shop_id
              {where_sql}"
         );
         sql.push_str(f.sort.order_by());
@@ -197,7 +189,7 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
         sql.push_str(" AND d.detail_type <> 4");
     }
 
-    // 关键词：金额表达式优先，否则文本模糊匹配（含标签名 EXISTS 子查询）
+    // 关键词：金额表达式优先，否则按备注/分类/分组文本模糊匹配
     let keyword = f.keyword.trim();
     if !keyword.is_empty() {
         if let Some((op, cents)) = parse_amount_expr(keyword) {
@@ -210,15 +202,9 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
             sql.push_str(
                 " AND (d.remark LIKE ? ESCAPE '\\'
                     OR (c.name LIKE ? ESCAPE '\\' AND c.deleted = 0)
-                    OR (g.name LIKE ? ESCAPE '\\' AND g.deleted = 0)
-                    OR (s.name LIKE ? ESCAPE '\\' AND s.deleted = 0)
-                    OR d.shop_name LIKE ? ESCAPE '\\'
-                    OR EXISTS (SELECT 1 FROM detail_tags dt
-                               JOIN tags t ON t.id = dt.tag_id
-                               WHERE dt.detail_id = d.id AND t.deleted = 0
-                                 AND t.name LIKE ? ESCAPE '\\'))",
+                    OR (g.name LIKE ? ESCAPE '\\' AND g.deleted = 0))",
             );
-            for _ in 0..6 {
+            for _ in 0..3 {
                 args.push(Value::Text(pattern.clone()));
             }
         }
@@ -252,10 +238,6 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
         sql.push_str(" AND d.account_id = ?");
         args.push(Value::Integer(v));
     }
-    if let Some(v) = f.shop_id {
-        sql.push_str(" AND d.shop_id = ?");
-        args.push(Value::Integer(v));
-    }
     if let Some(v) = f.currency_id {
         sql.push_str(" AND d.currency_id = ?");
         args.push(Value::Integer(v));
@@ -276,34 +258,7 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
     if f.has_preferential {
         sql.push_str(" AND d.preferential_cents > 0");
     }
-    if !f.tag_ids.is_empty() {
-        sql.push_str(
-            " AND EXISTS (SELECT 1 FROM detail_tags dt
-                          WHERE dt.detail_id = d.id AND dt.tag_id IN (",
-        );
-        push_placeholders(&mut sql, &mut args, &f.tag_ids);
-        sql.push_str("))");
-    }
-    if !f.member_ids.is_empty() {
-        sql.push_str(
-            " AND EXISTS (SELECT 1 FROM detail_members dm
-                          WHERE dm.detail_id = d.id AND dm.member_id IN (",
-        );
-        push_placeholders(&mut sql, &mut args, &f.member_ids);
-        sql.push_str("))");
-    }
     (sql, args)
-}
-
-/// 追加 `?, ?, ...` 并同步压入参数（只拼占位符）。
-fn push_placeholders(sql: &mut String, args: &mut Vec<Value>, ids: &[i64]) {
-    for (i, id) in ids.iter().enumerate() {
-        if i > 0 {
-            sql.push(',');
-        }
-        sql.push('?');
-        args.push(Value::Integer(*id));
-    }
 }
 
 /// 把 `>100` / `>=100` / `<50` / `<=50` / `=88.5` 解析为 `(操作符, 分)`。
@@ -507,13 +462,7 @@ mod tests {
         )
         .unwrap();
         let cid = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO shops (book_id, name, deleted) VALUES (?1, '已删商家甲', 0)",
-            [book],
-        )
-        .unwrap();
-        let sid = conn.last_insert_rowid();
-        // 一条可见明细引用这三个维度，备注保持普通文本。
+        // 一条可见明细引用分组/分类维度，备注保持普通文本。
         DetailRepo::new(&conn)
             .insert(&Detail {
                 book_id: book,
@@ -526,16 +475,15 @@ mod tests {
                 account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
                 group_id: Some(gid),
                 category_id: Some(cid),
-                shop_id: Some(sid),
                 remark: Some("普通备注乙".into()),
                 last_update_ms: 1_000,
                 ..Default::default()
             })
             .unwrap();
-        for table in ["type_groups", "categories", "shops"] {
+        for table in ["type_groups", "categories"] {
             conn.execute(
-                &format!("UPDATE {table} SET deleted = 1 WHERE id IN (?1, ?2, ?3)"),
-                rusqlite::params![gid, cid, sid],
+                &format!("UPDATE {table} SET deleted = 1 WHERE id IN (?1, ?2)"),
+                rusqlite::params![gid, cid],
             )
             .unwrap();
         }

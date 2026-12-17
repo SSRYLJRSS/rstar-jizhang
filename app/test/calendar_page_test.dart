@@ -3,8 +3,6 @@
 // - 日格展示支出并作为热力强度来源；
 // - 点某天只展示该日明细；默认选中今天（窗口内）。
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
@@ -23,6 +21,7 @@ const AppInfo _info = AppInfo(
   displayCurrencyDecimals: 2,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
+  pendingMigration: false,
 );
 
 DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
@@ -47,11 +46,6 @@ DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
       currencyNote: '',
       fromSrc: 0,
       bxState: 0,
-      tagIds: Int64List(0),
-      memberIds: Int64List(0),
-      hasMemberSplit: false,
-      shopId: 0,
-      shopName: '',
       preferentialCents: 0,
       refundCents: 0,
       feeCents: 0,
@@ -72,6 +66,9 @@ DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
       mergedIntoId: 0,
 
       importBatchId: 0,
+      counterpartyMemberId: 0,
+      counterpartyMemberName: '',
+      counterpartyMemberDeleted: false,
     );
 
 DayGroupDto _day(int day, int expense, List<DetailDto> rows) => DayGroupDto(

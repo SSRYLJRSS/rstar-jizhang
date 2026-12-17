@@ -172,23 +172,18 @@ impl<'a> BookRepo<'a> {
 ///
 /// id 为库内 i64 主键，格式化进 SQL 无注入风险（execute_batch 不支持绑定参数）。
 /// 删除顺序必须满足 FK：budget_items → budgets → budget_groups；
-/// tags → tag_groups；shops → shop_groups；categories → type_groups。
+/// categories → type_groups。
 /// 另有 v6/v7 新增子表：details.link_id → detail_links、details.import_batch_id
 /// （无 FK）、credit_fees.account_id → accounts，漏删会因 FK 失败使整库删除回滚。
 pub(crate) fn purge_in_tx(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let batch = format!(
-        "DELETE FROM detail_tags WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
-         DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
+        "DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
          DELETE FROM details WHERE book_id = {id};
          DELETE FROM detail_links WHERE book_id = {id};
          DELETE FROM import_batches WHERE book_id = {id};
          DELETE FROM budget_items WHERE book_id = {id};
          DELETE FROM budgets WHERE book_id = {id};
          DELETE FROM budget_groups WHERE book_id = {id};
-         DELETE FROM tags WHERE book_id = {id};
-         DELETE FROM tag_groups WHERE book_id = {id};
-         DELETE FROM shops WHERE book_id = {id};
-         DELETE FROM shop_groups WHERE book_id = {id};
          DELETE FROM members WHERE book_id = {id};
          DELETE FROM cycles WHERE book_id = {id};
          DELETE FROM templates WHERE book_id = {id};

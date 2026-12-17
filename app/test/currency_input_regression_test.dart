@@ -34,9 +34,30 @@ const List<AccountDto> _accounts = <AccountDto>[
 ];
 
 const List<MemberDto> _members = <MemberDto>[
-  MemberDto(id: 1, bookId: 1, name: '甲', isDefault: true, avatarPath: ''),
-  MemberDto(id: 2, bookId: 1, name: '乙', isDefault: false, avatarPath: ''),
-  MemberDto(id: 3, bookId: 1, name: '丙', isDefault: false, avatarPath: ''),
+  MemberDto(
+    id: 1,
+    bookId: 1,
+    name: '甲',
+    isDefault: true,
+    avatarPath: '',
+    deleted: false,
+  ),
+  MemberDto(
+    id: 2,
+    bookId: 1,
+    name: '乙',
+    isDefault: false,
+    avatarPath: '',
+    deleted: false,
+  ),
+  MemberDto(
+    id: 3,
+    bookId: 1,
+    name: '丙',
+    isDefault: false,
+    avatarPath: '',
+    deleted: false,
+  ),
 ];
 
 Widget _host(

@@ -119,6 +119,7 @@ class _FakeBookApi implements RustLibApi {
             displayCurrencyDecimals: 2,
             currencyAudit: 0,
             legacyAuditReadOnly: false,
+            pendingMigration: false,
           ),
         );
       case #crateApiUpdateBookIcon:

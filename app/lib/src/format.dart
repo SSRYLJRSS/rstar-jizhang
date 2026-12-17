@@ -70,6 +70,7 @@ String transferErrorText(Object e, RstarStrings s) {
     'unsupported_refund' => s.transferRefund,
     'unsupported_split_merge' => s.transferSplitMerge,
     'unsupported_member' => s.transferMember,
+    'counterparty_required' => s.transferCounterpartyRequired,
     'unsupported_pre' => s.transferPre,
     'unsupported_system' => s.transferSystem,
     'photo_generation_missing' ||
@@ -78,6 +79,53 @@ String transferErrorText(Object e, RstarStrings s) {
     'photo_io' => s.transferPhotoFailed,
     'internal' => s.transferFailed,
     _ => s.transferFailed,
+  };
+}
+
+String _stableCode(Object e, String marker) {
+  final message = e is BridgeError ? e.message : '$e';
+  final start = message.indexOf(marker);
+  if (start < 0) return '';
+  final rest = message.substring(start + marker.length);
+  final colon = rest.indexOf(':');
+  return (colon < 0 ? rest : rest.substring(0, colon)).trim();
+}
+
+/// 成员/借贷对方错误 → 本地化文案（`MEMBER_ERR:<code>:`）。
+String memberErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'MEMBER_ERR:');
+  return switch (code) {
+    'counterparty_required' => s.counterpartyRequired,
+    'counterparty_deleted' => s.counterpartyDeleted,
+    'counterparty_invalid' => s.counterpartyInvalid,
+    'counterparty_not_allowed' => s.counterpartyNotAllowed,
+    'counterparty_present' => s.counterpartyPresent,
+    'combo_loan_not_allowed' => s.comboLoanNotAllowed,
+    _ => s.memberErrGeneric,
+  };
+}
+
+/// 迁移/升级错误 → 本地化文案（`MIGRATION_ERR:<code>:`）。
+String migrationErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'MIGRATION_ERR:');
+  return switch (code) {
+    'pending' => s.migrationErrPending,
+    'confirmation_required' => s.migrationErrConfirmationRequired,
+    'preview_changed' => s.migrationErrPreviewChanged,
+    'not_pending' => s.migrationErrNotPending,
+    'future_version' => s.migrationErrFutureVersion,
+    'invalid_target' => s.migrationErrInvalidTarget,
+    _ => s.migrationErrGeneric,
+  };
+}
+
+/// CSV 旧格式错误 → 本地化文案（`CSV_ERR:<code>:`）。
+String csvErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'CSV_ERR:');
+  return switch (code) {
+    'legacy_removed_columns' => s.csvLegacyRemovedColumns,
+    'v3_unsupported' => s.csvV3Unsupported,
+    _ => s.csvErrGeneric,
   };
 }
 

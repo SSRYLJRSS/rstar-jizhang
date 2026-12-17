@@ -16,7 +16,13 @@ import 'dart:io';
 import 'dart:math';
 
 import '../rust/api.dart'
-    show commitLedgerRestore, createLedgerMeta, photoSnapshotScan;
+    show
+        LedgerRestoreInspectDto,
+        MigrationPreviewDto,
+        commitLedgerRestore,
+        createLedgerMeta,
+        inspectLedgerRestore,
+        photoSnapshotScan;
 import 'alipan.dart' show AlipanClient;
 import 'photo_sync.dart';
 import 'photo_sync_index.dart';
@@ -271,12 +277,21 @@ abstract class LedgerRestoreBridge {
     required int manifestVersion,
   });
 
+  /// 预检暂存库（沙箱，不原地迁移）并返回迁移预览/令牌。
+  Future<LedgerRestoreInspectDto> inspectStaged({
+    required String stagedDbPath,
+    required String stagedPhotosDir,
+    required int nowMs,
+    required bool allowMissing,
+  });
+
   /// 原子提交暂存库与照片，返回 epoch/代/缺失键。
   Future<LedgerRestoreCommit> commit({
     required String stagedDbPath,
     required String stagedPhotosDir,
     required int nowMs,
     required bool allowMissing,
+    String? confirmToken,
   });
 }
 
@@ -342,17 +357,32 @@ class RustLedgerRestoreBridge implements LedgerRestoreBridge {
   }
 
   @override
+  Future<LedgerRestoreInspectDto> inspectStaged({
+    required String stagedDbPath,
+    required String stagedPhotosDir,
+    required int nowMs,
+    required bool allowMissing,
+  }) => inspectLedgerRestore(
+    stagedDbPath: stagedDbPath,
+    stagedPhotosDir: stagedPhotosDir,
+    nowMs: nowMs,
+    allowMissing: allowMissing,
+  );
+
+  @override
   Future<LedgerRestoreCommit> commit({
     required String stagedDbPath,
     required String stagedPhotosDir,
     required int nowMs,
     required bool allowMissing,
+    String? confirmToken,
   }) async {
     final dto = await commitLedgerRestore(
       stagedDbPath: stagedDbPath,
       stagedPhotosDir: stagedPhotosDir,
       nowMs: nowMs,
       allowMissing: allowMissing,
+      confirmToken: confirmToken,
     );
     return LedgerRestoreCommit(
       epoch: dto.epoch.toInt(),
@@ -386,6 +416,12 @@ class LedgerRestorePreview {
     required this.generation,
     required this.keySetSha256,
     required this.scan,
+    this.migrationRequired = false,
+    this.migrationPreview,
+    this.confirmToken,
+    this.sourceDigest = '',
+    this.targetDigest = '',
+    this.previewDigest = '',
   });
 
   /// 账本文件名。
@@ -438,6 +474,24 @@ class LedgerRestorePreview {
 
   /// 扫描结果（键/引用数）。
   final PhotoScanSnapshot scan;
+
+  /// 是否需要 v12 迁移确认。
+  final bool migrationRequired;
+
+  /// v12 迁移预览（仅旧 schema）。
+  final MigrationPreviewDto? migrationPreview;
+
+  /// 迁移确认令牌（仅旧 schema）。
+  final String? confirmToken;
+
+  /// 暂存库文件 sha256。
+  final String sourceDigest;
+
+  /// 目标当前逻辑摘要。
+  final String targetDigest;
+
+  /// 预览摘要。
+  final String previewDigest;
 
   /// 是否有缺图。
   bool get hasMissingPhotos => missingPhotoKeys.isNotEmpty;
@@ -701,15 +755,21 @@ class LedgerRestoreService {
         // 扫描目录清理失败不影响提交（提交只用 db.sqlite 与 photos/）。
       }
 
+      final inspect = await bridge.inspectStaged(
+        stagedDbPath: stagedDb.path,
+        stagedPhotosDir: stagedPhotos.path,
+        nowMs: _now(),
+        allowMissing: missing.isNotEmpty,
+      );
       return LedgerRestorePreview(
         ledgerName: ledgerFile.name,
         ledgerFile: ledgerFile,
         metaFile: metaFile,
         meta: meta,
         metaMissing: meta == null,
-        detailCount: meta?.detailCount ?? 0,
-        amountSumCents: meta?.amountSumCents ?? 0,
-        schemaVersion: meta?.schemaVersion ?? 0,
+        detailCount: meta?.detailCount ?? inspect.detailCount.toInt(),
+        amountSumCents: meta?.amountSumCents ?? inspect.amountSumCents.toInt(),
+        schemaVersion: meta?.schemaVersion ?? inspect.schemaVersion.toInt(),
         photoCount: scan.photos.length,
         missingPhotoKeys: missing,
         warnings: warnings,
@@ -719,6 +779,12 @@ class LedgerRestoreService {
         generation: scan.generation,
         keySetSha256: keySetSha,
         scan: scan,
+        migrationRequired: inspect.migrationRequired,
+        migrationPreview: inspect.migrationPreview,
+        confirmToken: inspect.confirmToken,
+        sourceDigest: inspect.sourceDigest,
+        targetDigest: inspect.targetDigest,
+        previewDigest: inspect.previewDigest,
       );
     } catch (_) {
       try {
@@ -746,6 +812,7 @@ class LedgerRestoreService {
       stagedPhotosDir: preview.stagedPhotosDir,
       nowMs: _now(),
       allowMissing: allowMissing,
+      confirmToken: preview.confirmToken,
     );
     // 恢复是换库：强制 rebase，首轮只上传、不删除。
     final index = await store.rebase(

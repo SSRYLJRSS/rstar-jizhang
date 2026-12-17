@@ -40,16 +40,10 @@ pub struct Detail {
     pub target_amount_cents: Option<i64>,
     /// 借贷角色（ADR-0039 D1；`None` = 未识别/非借贷）
     pub loan_role: Option<String>,
-    /// 商家
-    pub shop_id: Option<i64>,
-    /// 商家名快照
-    pub shop_name: Option<String>,
     /// 备注
     pub remark: Option<String>,
     /// 图片 JSON
     pub img_json: Option<String>,
-    /// 成员分摊 JSON
-    pub member_amount_json: Option<String>,
     /// 退款账户
     pub refund_account_id: Option<i64>,
     /// 退款金额（分）
@@ -197,11 +191,8 @@ impl<'a> DetailRepo<'a> {
             target_account_id: row.get("target_account_id")?,
             target_amount_cents: row.get("target_amount_cents")?,
             loan_role: row.get("loan_role")?,
-            shop_id: row.get("shop_id")?,
-            shop_name: row.get("shop_name")?,
             remark: row.get("remark")?,
             img_json: row.get("img_json")?,
-            member_amount_json: row.get("member_amount_json")?,
             refund_account_id: row.get("refund_account_id")?,
             refund_amount_cents: row.get("refund_amount_cents")?,
             preferential_cents: row.get("preferential_cents")?,
@@ -250,15 +241,15 @@ impl<'a> DetailRepo<'a> {
         self.conn.execute(
             "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents,
                  currency_id, currency_amount_cents, currency_rate_x1000, group_id, category_id,
-                 account_id, target_account_id, target_amount_cents, loan_role, shop_id, shop_name,
-                 remark, img_json, member_amount_json, refund_account_id, refund_amount_cents,
+                 account_id, target_account_id, target_amount_cents, loan_role,
+                 remark, img_json, refund_account_id, refund_amount_cents,
                  bx_state, is_reimburse, not_include, budget_exclude, paid, due_date_ms, is_pre,
                  installment, cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
                  fee_included, combo_group_id, combo_name, split_parent_id, merged_into_id,
                  import_batch_id, link_id, checked, address, deleted, import_row_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
-                     ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                     ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
+                     ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -274,11 +265,8 @@ impl<'a> DetailRepo<'a> {
                 d.target_account_id,
                 d.target_amount_cents,
                 loan_role,
-                d.shop_id,
-                d.shop_name,
                 d.remark,
                 d.img_json,
-                d.member_amount_json,
                 d.refund_account_id,
                 d.refund_amount_cents,
                 d.bx_state,
@@ -346,16 +334,16 @@ impl<'a> DetailRepo<'a> {
              amount_cents = ?5, currency_id = ?6, currency_amount_cents = ?7,
              currency_rate_x1000 = ?8, group_id = ?9, category_id = ?10, account_id = ?11,
              target_account_id = ?12, target_amount_cents = ?13, loan_role = ?14,
-             shop_id = ?15, shop_name = ?16, remark = ?17, img_json = ?18,
-             member_amount_json = ?19, refund_account_id = ?20, refund_amount_cents = ?21,
-             bx_state = ?22, is_reimburse = ?23, not_include = ?24, budget_exclude = ?25,
-             paid = ?26, due_date_ms = ?27, is_pre = ?28, installment = ?29, cycle_id = ?30,
-             borrow_date = ?31, last_update_ms = ?32, deleted = ?33,
-             preferential_cents = ?34, fee_cents = ?35, fee_included = ?36,
-             combo_group_id = ?37, combo_name = ?38, split_parent_id = ?39,
-             merged_into_id = ?40, import_batch_id = ?41, link_id = ?42,
-             checked = ?43, address = ?44
-             WHERE id = ?45",
+             remark = ?15, img_json = ?16,
+             refund_account_id = ?17, refund_amount_cents = ?18,
+             bx_state = ?19, is_reimburse = ?20, not_include = ?21, budget_exclude = ?22,
+             paid = ?23, due_date_ms = ?24, is_pre = ?25, installment = ?26, cycle_id = ?27,
+             borrow_date = ?28, last_update_ms = ?29, deleted = ?30,
+             preferential_cents = ?31, fee_cents = ?32, fee_included = ?33,
+             combo_group_id = ?34, combo_name = ?35, split_parent_id = ?36,
+             merged_into_id = ?37, import_batch_id = ?38, link_id = ?39,
+             checked = ?40, address = ?41
+             WHERE id = ?42",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -371,11 +359,8 @@ impl<'a> DetailRepo<'a> {
                 d.target_account_id,
                 d.target_amount_cents,
                 loan_role,
-                d.shop_id,
-                d.shop_name,
                 d.remark,
                 d.img_json,
-                d.member_amount_json,
                 d.refund_account_id,
                 d.refund_amount_cents,
                 d.bx_state,
@@ -544,7 +529,7 @@ impl<'a> DetailRepo<'a> {
     }
 
     /// 彻底删除（物理 DELETE；WP-10a 仅回收站内允许）。
-    /// `detail_tags` / `detail_members` 由外键 ON DELETE CASCADE 一并清理。
+    /// `detail_members` 借贷对方引用由外键 ON DELETE CASCADE 一并清理。
     pub fn purge(&self, id: i64) -> Result<(), StorageError> {
         let n = self
             .conn

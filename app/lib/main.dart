@@ -11,9 +11,16 @@
 library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import 'src/currency.dart';
+import 'src/db.dart';
+import 'src/format.dart';
+import 'src/l10n.dart';
+import 'src/migration_preview_dialog.dart';
+import 'src/rust/api.dart'
+    show MigrationPreviewDto, confirmMigration, getMigrationPreview;
 import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
 import 'src/pages/accounts_page.dart';
@@ -74,11 +81,66 @@ class _RstarAppState extends State<RstarApp> {
   /// Android 12+ 系统主色（ARGB）；null = 未取到/低版本。
   int? _systemAccent;
 
+  /// 根迁移闸门是否已检查。
+  bool _gateChecked = false;
+
+  /// 是否处于 v12 待确认迁移状态。
+  bool _pendingMigration = false;
+
+  /// 待确认迁移的数据目录。
+  String? _dbDir;
+
   @override
   void initState() {
     super.initState();
     ThemeController.instance.settings.addListener(_syncDynamicAccent);
     _syncDynamicAccent();
+    _checkMigrationGate();
+  }
+
+  /// 启动前先打开数据库（或确认为 pending）：pending 时不构建路由/AppShell。
+  Future<void> _checkMigrationGate() async {
+    try {
+      final info = await ensureDb();
+      if (!mounted) return;
+      setState(() {
+        _gateChecked = true;
+        _pendingMigration = info.pendingMigration;
+        _dbDir = currentDbDir;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _gateChecked = true;
+        _pendingMigration = false;
+      });
+    }
+  }
+
+  Future<void> _onMigrationConfirmed() async {
+    final dir = _dbDir;
+    if (dir == null) return;
+    final s = stringsOf(context);
+    final MigrationPreviewDto preview;
+    try {
+      preview = await getMigrationPreview(dir: dir);
+    } catch (e) {
+      throw Exception(migrationErrorText(e, s));
+    }
+    final token = preview.confirmToken;
+    if (token.isEmpty) {
+      throw Exception(s.migrationErrConfirmationRequired);
+    }
+    try {
+      final info = await confirmMigration(dir: dir, confirmToken: token);
+      syncCurrencySession(info);
+      await ensureDb();
+      await refreshPhotoPathCacheFromPlatform();
+    } catch (e) {
+      throw Exception(migrationErrorText(e, s));
+    }
+    if (!mounted) return;
+    setState(() => _pendingMigration = false);
   }
 
   @override
@@ -130,21 +192,34 @@ class _RstarAppState extends State<RstarApp> {
           // 路由页、对话框、bottom sheet 都在这一层 MediaQuery 之下，一处设置全应用生效；
           // 包在 MaterialApp 外虽然今天也能被 `MediaQuery.of` 读到（由 View 提供），
           // 但覆盖层在 App 之外，后续任何局部 MediaQuery 都会把它挡掉，语义也更绕。
-          builder: (BuildContext context, Widget? child) =>
-              ValueListenableBuilder<CurrencySession>(
-                valueListenable: currencySessionController,
-                builder: (BuildContext context, CurrencySession session, _) =>
-                    CurrencyScope(
-                      currency: session.currency,
-                      legacyAuditReadOnly: session.legacyAuditReadOnly,
-                      child: MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(settings.fontScale),
-                        ),
-                        child: child ?? const SizedBox.shrink(),
+          builder: (BuildContext context, Widget? child) {
+            if (!_gateChecked) {
+              return const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              );
+            }
+            if (_pendingMigration) {
+              return _MigrationGatePage(
+                dir: _dbDir,
+                onConfirm: _onMigrationConfirmed,
+                onQuit: () => SystemNavigator.pop(),
+              );
+            }
+            return ValueListenableBuilder<CurrencySession>(
+              valueListenable: currencySessionController,
+              builder: (BuildContext context, CurrencySession session, _) =>
+                  CurrencyScope(
+                    currency: session.currency,
+                    legacyAuditReadOnly: session.legacyAuditReadOnly,
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        textScaler: TextScaler.linear(settings.fontScale),
                       ),
+                      child: child ?? const SizedBox.shrink(),
                     ),
-              ),
+                  ),
+            );
+          },
           // 证据采集用：`--dart-define=RSTAR_START_ROUTE=/design` 把 debug 包直接启动到指定路由；
           // 默认空串 → 走 '/'，release 行为不变（陈列页无法经 am start 传路由）。
           initialRoute: const String.fromEnvironment('RSTAR_START_ROUTE'),
@@ -198,6 +273,80 @@ class _RstarAppState extends State<RstarApp> {
           },
         );
       },
+    );
+  }
+}
+
+/// 根级 pending 迁移阻塞页：只加载预览并展示阻塞对话框，不构建 AppShell。
+class _MigrationGatePage extends StatefulWidget {
+  const _MigrationGatePage({
+    required this.dir,
+    required this.onConfirm,
+    required this.onQuit,
+  });
+
+  final String? dir;
+  final Future<void> Function() onConfirm;
+  final VoidCallback onQuit;
+
+  @override
+  State<_MigrationGatePage> createState() => _MigrationGatePageState();
+}
+
+class _MigrationGatePageState extends State<_MigrationGatePage> {
+  MigrationPreviewDto? _preview;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final dir = widget.dir;
+    if (dir == null) {
+      if (mounted) setState(() => _error = 'migration_err');
+      return;
+    }
+    try {
+      final preview = await getMigrationPreview(dir: dir);
+      if (mounted) setState(() => _preview = preview);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = migrationErrorText(e, stringsOf(context)));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final preview = _preview;
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: Center(
+          child: preview != null
+              ? MigrationPreviewDialog(
+                  preview: preview,
+                  onConfirm: widget.onConfirm,
+                  onCancel: () async => widget.onQuit(),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (_error == null)
+                      Text(s.migrationDialogLoading)
+                    else
+                      Text(s.migrationDialogLoadFailed),
+                    const SizedBox(height: 8),
+                    if (_error != null)
+                      TextButton(onPressed: _load, child: Text(s.retry)),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

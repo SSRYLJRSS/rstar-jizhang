@@ -48,14 +48,8 @@ pub struct TemplateFields {
     pub account_id: i64,
     /// 转账对方/借贷对方账户 id
     pub target_account_id: i64,
-    /// 商家 id
-    pub shop_id: i64,
-    /// 商家名快照
-    pub shop_name: String,
     /// 备注
     pub remark: String,
-    /// 标签 id 列表
-    pub tag_ids: Vec<i64>,
 }
 
 impl TemplateFields {
@@ -65,17 +59,10 @@ impl TemplateFields {
             Some(v) => v.to_string(),
             None => "null".into(),
         };
-        let tags = self
-            .tag_ids
-            .iter()
-            .map(|v| v.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
         format!(
             "{{\"detailType\":{},\"amountCents\":{},\"currencyAmountCents\":{},\
              \"currencyId\":{},\"currencyRateX1000\":{},\"groupId\":{},\"categoryId\":{},\
-             \"accountId\":{},\"targetAccountId\":{},\"shopId\":{},\"shopName\":\"{}\",\
-             \"remark\":\"{}\",\"tagIds\":[{}]}}",
+             \"accountId\":{},\"targetAccountId\":{},\"remark\":\"{}\"}}",
             self.detail_type,
             self.amount_cents,
             currency_amount,
@@ -85,10 +72,7 @@ impl TemplateFields {
             self.category_id,
             self.account_id,
             self.target_account_id,
-            self.shop_id,
-            json_escape(&self.shop_name),
             json_escape(&self.remark),
-            tags
         )
     }
 
@@ -123,10 +107,7 @@ impl TemplateFields {
             target_account_id: json_i64(src, "targetAccountId")
                 .or_else(|| json_i64(src, "account2Id"))
                 .unwrap_or(0),
-            shop_id: json_i64(src, "shopId").unwrap_or(0),
-            shop_name: json_str(src, "shopName").unwrap_or_default(),
             remark: json_str(src, "remark").unwrap_or_default(),
-            tag_ids: json_i64_array(src, "tagIds"),
         }
     }
 }
@@ -215,8 +196,8 @@ impl<'a> TemplateRepo<'a> {
 
 /// 明细 → 模板快照（只取白名单字段）。
 ///
-/// 调用方负责查询标签；退款/报销/支付/来源等字段不在入参里，天然不会被复制。
-pub fn fields_from_detail(d: &crate::repo::Detail, tag_ids: Vec<i64>) -> TemplateFields {
+/// 退款/报销/支付/来源等字段不在入参里，天然不会被复制；标签/商家已退场。
+pub fn fields_from_detail(d: &crate::repo::Detail) -> TemplateFields {
     // 模板保留所选原币与原币金额；旧汇率列不再作为权威写入。
     let original_cents = d.currency_amount_cents.unwrap_or(d.amount_cents);
     TemplateFields {
@@ -229,10 +210,7 @@ pub fn fields_from_detail(d: &crate::repo::Detail, tag_ids: Vec<i64>) -> Templat
         category_id: d.category_id.unwrap_or(0),
         account_id: d.account_id.unwrap_or(0),
         target_account_id: d.target_account_id.unwrap_or(0),
-        shop_id: d.shop_id.unwrap_or(0),
-        shop_name: d.shop_name.clone().unwrap_or_default(),
         remark: d.remark.clone().unwrap_or_default(),
-        tag_ids,
     }
 }
 
@@ -314,24 +292,6 @@ fn json_str(src: &str, key: &str) -> Option<String> {
     None
 }
 
-/// 读整数数组（`[1,2,3]`；缺失返回空）。
-fn json_i64_array(src: &str, key: &str) -> Vec<i64> {
-    let Some(idx) = value_start(src, key) else {
-        return Vec::new();
-    };
-    let rest = src[idx..].trim_start();
-    let Some(rest) = rest.strip_prefix('[') else {
-        return Vec::new();
-    };
-    let Some(end) = rest.find(']') else {
-        return Vec::new();
-    };
-    rest[..end]
-        .split(',')
-        .filter_map(|s| s.trim().parse::<i64>().ok())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -350,10 +310,7 @@ mod tests {
             category_id: 22,
             account_id: 33,
             target_account_id: 44,
-            shop_id: 55,
-            shop_name: "商\"家\\店".into(),
             remark: "line1\nline2\ttab".into(),
-            tag_ids: vec![1, 2, 3],
         };
         let json = f.to_json();
         assert_eq!(TemplateFields::from_json(&json), f);
@@ -376,7 +333,6 @@ mod tests {
         assert_eq!(f.remark, "旧模板");
         // 已发生状态不进入快照结构
         assert_eq!(f.group_id, 0);
-        assert!(f.tag_ids.is_empty());
     }
 
     #[test]

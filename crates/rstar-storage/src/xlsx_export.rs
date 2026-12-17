@@ -90,8 +90,6 @@ type Row = (
     String,
     String,
     String,
-    String,
-    String,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -112,11 +110,7 @@ fn sheet_rows(
                 COALESCE(c.name, '') AS cat_name,
                 COALESCE(a1.name, '') AS account_name,
                 COALESCE(a2.name, '') AS target_name,
-                COALESCE(d.shop_name, '') AS shop_name,
                 COALESCE(d.remark, '') AS remark,
-                COALESCE((SELECT group_concat(t.name, ' / ')
-                          FROM detail_tags dt JOIN tags t ON t.id = dt.tag_id
-                          WHERE dt.detail_id = d.id AND t.deleted = 0), '') AS tags,
                 CASE d.bx_state WHEN 1 THEN '待报销' WHEN 2 THEN '已报销' ELSE '' END AS bx,
                 CASE d.not_include WHEN 1 THEN '是' ELSE '' END AS not_include,
                 CASE d.paid WHEN 0 THEN '未付' ELSE '已付' END AS paid
@@ -125,7 +119,6 @@ fn sheet_rows(
          LEFT JOIN categories c ON c.id = d.category_id
          LEFT JOIN accounts a1 ON a1.id = d.account_id
          LEFT JOIN accounts a2 ON a2.id = d.target_account_id
-         LEFT JOIN shops s ON s.id = d.shop_id
          WHERE d.book_id = ?2 AND d.deleted = 0 AND d.detail_type = ?3
            AND d.is_pre = ?4",
     );
@@ -163,8 +156,6 @@ fn sheet_rows(
             r.get(7)?,
             r.get(8)?,
             r.get(9)?,
-            r.get(10)?,
-            r.get(11)?,
         ))
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -178,9 +169,7 @@ fn sheet_xml(name: &str, rows: &[Row]) -> String {
         "二级分类",
         "账户",
         "对方账户",
-        "商家",
         "备注",
-        "标签",
         "报销",
         "不计收支",
         "收付",
@@ -200,7 +189,7 @@ fn sheet_xml(name: &str, rows: &[Row]) -> String {
         xml.push_str(&text_cell(0, r, &row.0));
         xml.push_str(&number_cell(1, r, &money(row.1)));
         for (ci, value) in [
-            &row.2, &row.3, &row.4, &row.5, &row.6, &row.7, &row.8, &row.9, &row.10, &row.11,
+            &row.2, &row.3, &row.4, &row.5, &row.6, &row.7, &row.8, &row.9,
         ]
         .iter()
         .enumerate()
