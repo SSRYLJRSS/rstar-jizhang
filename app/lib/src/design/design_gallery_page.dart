@@ -405,35 +405,39 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                   ),
                 ]),
                 _section('DayGroupCard 日分组卡', <Widget>[
-                  DayGroupCard(
-                    dateLabel: '11-29 周日',
-                    incomeCents: 880000,
-                    expenseCents: 667,
-                    onHeaderTap: () => _flash('点击日期头'),
-                    children: <Widget>[
-                      DetailRow(
-                        avatar: CategoryAvatar(
-                          icon: Icons.free_breakfast_outlined,
-                          color: Tokens.categoryPalette[0],
+                  CurrencyScope(
+                    currency: CurrencyInfo.cny,
+                    legacyAuditReadOnly: false,
+                    child: DayGroupCard(
+                      dateLabel: '11-29 周日',
+                      incomeCents: 880000,
+                      expenseCents: 667,
+                      onHeaderTap: () => _flash('点击日期头'),
+                      children: <Widget>[
+                        DetailRow(
+                          avatar: CategoryAvatar(
+                            icon: Icons.free_breakfast_outlined,
+                            color: Tokens.categoryPalette[0],
+                          ),
+                          title: '早餐',
+                          subtitle: '今天 10:31 · 包子铺 · 现金',
+                          tags: const <String>['工作日'],
+                          amountCents: 667,
+                          amountKind: MoneyKind.expense,
                         ),
-                        title: '早餐',
-                        subtitle: '今天 10:31 · 包子铺 · 现金',
-                        tags: const <String>['工作日'],
-                        amountCents: 667,
-                        amountKind: MoneyKind.expense,
-                      ),
-                      DetailRow(
-                        avatar: CategoryAvatar(
-                          icon: Icons.payments_outlined,
-                          color: Tokens.categoryPalette[2],
+                        DetailRow(
+                          avatar: CategoryAvatar(
+                            icon: Icons.payments_outlined,
+                            color: Tokens.categoryPalette[2],
+                          ),
+                          title: '工资',
+                          subtitle: '今天 09:00 · 公司 · 储蓄卡',
+                          marks: const <String>['待报销'],
+                          amountCents: 880000,
+                          amountKind: MoneyKind.income,
                         ),
-                        title: '工资',
-                        subtitle: '今天 09:00 · 公司 · 储蓄卡',
-                        marks: const <String>['待报销'],
-                        amountCents: 880000,
-                        amountKind: MoneyKind.income,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ]),
                 _section('StatTile 统计小格', <Widget>[

@@ -24,6 +24,8 @@ import '../currency.dart';
 import '../design/components/money_text.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
+import '../design/components/currency_amount_block.dart';
+import '../design/components/currency_pill.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
@@ -825,6 +827,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   Widget _rangeCard(RstarStrings s) {
     final theme = Theme.of(context);
     final currency = _currencyOfBook();
+    final code = (currency ?? CurrencyScope.currencyOf(context)).code;
     Widget label(String text) => SizedBox(
       width: 96,
       child: Text(
@@ -858,12 +861,24 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     return AppCard(
       child: Column(
         children: <Widget>[
+          CardCurrencyHeader(
+            label: s.amountRange,
+            code: code,
+            tier: CurrencyPillTier.small,
+            labelStyle: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: Tokens.s8),
           Row(
             children: <Widget>[
-              label(s.amountRange),
               field(
                 s.minAmount,
-                _minCents > 0 ? moneyTextOf(_minCents, currency: currency) : '',
+                _minCents > 0
+                    ? moneyTextOf(
+                        _minCents,
+                        currency: currency,
+                        showUnit: false,
+                      )
+                    : '',
                 () => _editAmount(isMin: true),
               ),
               const Padding(
@@ -872,7 +887,13 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
               ),
               field(
                 s.maxAmount,
-                _maxCents > 0 ? moneyTextOf(_maxCents, currency: currency) : '',
+                _maxCents > 0
+                    ? moneyTextOf(
+                        _maxCents,
+                        currency: currency,
+                        showUnit: false,
+                      )
+                    : '',
                 () => _editAmount(isMin: false),
               ),
             ],

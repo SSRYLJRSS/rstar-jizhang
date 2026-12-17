@@ -17,10 +17,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../calendar.dart';
 import '../category_style.dart';
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/currency_amount_block.dart';
+import '../design/components/currency_pill.dart';
 import '../design/components/day_group_card.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
@@ -344,6 +347,7 @@ class HomePageState extends State<HomePage> {
   Widget _heroBlock(RstarStrings s, HomeSummary summary) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.currencyOf(context);
     // 本月结余 = 收入 − 支出（bridge 未提供该字段，Dart 侧整型相减）
     final balance = summary.monthIncomeCents - summary.monthExpenseCents;
     return AppCard(
@@ -351,9 +355,11 @@ class HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            s.monthBalance,
-            style: TextStyle(
+          CardCurrencyHeader(
+            label: s.monthBalance,
+            code: currency.code,
+            tier: CurrencyPillTier.balance,
+            labelStyle: TextStyle(
               fontSize: Tokens.fontLabel,
               color: scheme.onSurfaceVariant,
             ),
@@ -363,6 +369,7 @@ class HomePageState extends State<HomePage> {
             balance,
             size: MoneySize.display,
             kind: balance < 0 ? MoneyKind.expense : MoneyKind.neutral,
+            showUnit: false,
           ),
           const SizedBox(height: Tokens.s16),
           Row(
@@ -434,6 +441,7 @@ class HomePageState extends State<HomePage> {
     final now = DateTime.now();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.currencyOf(context);
     final dateLabel =
         '${dayHeaderText(now.month, now.day)} ${s.weekday(now.weekday - 1)}';
     return AppCard(
@@ -441,35 +449,71 @@ class HomePageState extends State<HomePage> {
       onTap: () => _open('/calendar'),
       child: SizedBox(
         height: _todayCardHeight,
-        child: Row(
-          children: <Widget>[
-            // 功能图标中性色（v5.2）
-            Icon(
-              Icons.calendar_month_outlined,
-              size: Tokens.iconMd,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: Tokens.s8),
-            Expanded(
-              child: Text(
-                dateLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium,
-              ),
-            ),
-            _TodayTotal(
-              label: s.incomeShort,
-              cents: summary.todayIncomeCents,
-              kind: MoneyKind.income,
-            ),
-            const SizedBox(width: Tokens.s12),
-            _TodayTotal(
-              label: s.expenseShort,
-              cents: summary.todayExpenseCents,
-              kind: MoneyKind.expense,
-            ),
-          ],
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // 右侧组非弹性且封顶，日期是唯一 Expanded；短金额时右组收缩贴右，
+            // 长金额时只缩放收支数字，胶囊不参与缩放。
+            final maxRight = constraints.maxWidth * 0.6;
+            return Row(
+              children: <Widget>[
+                // 功能图标中性色（v5.2）
+                Icon(
+                  Icons.calendar_month_outlined,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        dateLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Tokens.s8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxRight),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _TodayTotal(
+                                label: s.incomeShort,
+                                cents: summary.todayIncomeCents,
+                                kind: MoneyKind.income,
+                              ),
+                              const SizedBox(width: Tokens.s8),
+                              _TodayTotal(
+                                label: s.expenseShort,
+                                cents: summary.todayExpenseCents,
+                                kind: MoneyKind.expense,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: Tokens.s8),
+                      CurrencyPill(currency.code, tier: CurrencyPillTier.small),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -639,6 +683,7 @@ class HomePageState extends State<HomePage> {
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
+      detail: detail,
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
@@ -729,6 +774,7 @@ class HomePageState extends State<HomePage> {
     final spent = page.monthSpentCents.toInt();
     final hasTotal = page.hasTotalBudget;
     final remaining = total - spent;
+    final currency = CurrencyScope.currencyOf(context);
     // 功能图标中性色（v5.2）
     final neutral = scheme.onSurfaceVariant;
 
@@ -810,6 +856,13 @@ class HomePageState extends State<HomePage> {
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
+                const SizedBox(width: Tokens.s8),
+                CurrencyPill(currency.code, tier: CurrencyPillTier.small),
+              ],
+            ),
+            const SizedBox(height: Tokens.s8),
+            Row(
+              children: <Widget>[
                 Text(
                   s.budgetRemaining,
                   style: TextStyle(
@@ -819,15 +872,19 @@ class HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(width: Tokens.s4),
                 // 窄屏/大字号下让金额缩放，而不是把「剩余」这一行撑溢出
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: MoneyText(
-                      remaining,
-                      size: MoneySize.title,
-                      kind: remaining < 0
-                          ? MoneyKind.expense
-                          : MoneyKind.neutral,
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: MoneyText(
+                        remaining,
+                        size: MoneySize.title,
+                        kind: remaining < 0
+                            ? MoneyKind.expense
+                            : MoneyKind.neutral,
+                        showUnit: false,
+                      ),
                     ),
                   ),
                 ),
@@ -850,7 +907,11 @@ class HomePageState extends State<HomePage> {
                       Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: MoneyText(spent, size: MoneySize.label),
+                          child: MoneyText(
+                            spent,
+                            size: MoneySize.label,
+                            showUnit: false,
+                          ),
                         ),
                       ),
                       Text(
@@ -863,7 +924,11 @@ class HomePageState extends State<HomePage> {
                       Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: MoneyText(total, size: MoneySize.label),
+                          child: MoneyText(
+                            total,
+                            size: MoneySize.label,
+                            showUnit: false,
+                          ),
                         ),
                       ),
                     ],
@@ -889,7 +954,11 @@ class HomePageState extends State<HomePage> {
                       Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: MoneyText(perDay, size: MoneySize.label),
+                          child: MoneyText(
+                            perDay,
+                            size: MoneySize.label,
+                            showUnit: false,
+                          ),
                         ),
                       ),
                     ],
@@ -1008,7 +1077,12 @@ class _HeroStat extends StatelessWidget {
         // 两列等分，窄屏（320dp）下长金额按比例缩小
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: MoneyText(cents, kind: kind, size: MoneySize.title),
+          child: MoneyText(
+            cents,
+            kind: kind,
+            size: MoneySize.title,
+            showUnit: false,
+          ),
         ),
       ],
     );
@@ -1080,6 +1154,7 @@ class _TodayTotal extends StatelessWidget {
     final color = kind == MoneyKind.income
         ? Tokens.incomeOf(context)
         : Tokens.expenseOf(context);
+    // 缩放由外层收支组统一负责（FittedBox 只包数字，胶囊不参与缩放）。
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -1092,7 +1167,7 @@ class _TodayTotal extends StatelessWidget {
           ),
         ),
         const SizedBox(width: Tokens.s4),
-        MoneyText(cents, kind: kind, size: MoneySize.label),
+        MoneyText(cents, kind: kind, size: MoneySize.label, showUnit: false),
       ],
     );
   }

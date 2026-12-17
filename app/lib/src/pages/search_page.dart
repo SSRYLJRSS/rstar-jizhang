@@ -19,8 +19,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/card_input.dart';
+import '../design/components/currency_pill.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -681,6 +683,7 @@ class _SearchPageState extends State<SearchPage> {
   Widget _resultView(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.currencyOf(context);
     return CustomScrollView(
       controller: _scroll,
       slivers: <Widget>[
@@ -697,28 +700,53 @@ class _SearchPageState extends State<SearchPage> {
                 horizontal: Tokens.s4,
                 vertical: Tokens.s8,
               ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      '${s.searchResultSummary(_totalCount)} · '
-                      '${s.totalLabel} ',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: scheme.onSurfaceVariant,
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  // 右侧组非弹性且封顶，摘要占剩余宽度；短金额时数字 + 胶囊贴右。
+                  final maxRight = constraints.maxWidth * 0.6;
+                  return Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '${s.searchResultSummary(_totalCount)} · '
+                          '${s.totalLabel} ',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontLabel,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: Tokens.s4),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: MoneyText(_totalCents, size: MoneySize.label),
-                    ),
-                  ),
-                ],
+                      const SizedBox(width: Tokens.s8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxRight),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: MoneyText(
+                                  _totalCents,
+                                  size: MoneySize.label,
+                                  currency: currency,
+                                  showUnit: false,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: Tokens.s8),
+                            CurrencyPill(
+                              currency.code,
+                              tier: CurrencyPillTier.small,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

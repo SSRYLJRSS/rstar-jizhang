@@ -17,6 +17,8 @@ import '../db.dart';
 import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/currency_amount_block.dart';
+import '../design/components/currency_pill.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -280,6 +282,7 @@ class _CalendarPageState extends State<CalendarPage> {
               .reduce((a, b) => a > b ? a : b);
     final income = month.incomeCents.toInt();
     final expense = month.expenseCents.toInt();
+    final currency = CurrencyScope.currencyOf(context);
     final selected = _selected;
     final selectedKey = selected == null
         ? ''
@@ -300,28 +303,40 @@ class _CalendarPageState extends State<CalendarPage> {
             horizontal: Tokens.s16,
             vertical: Tokens.s12,
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Expanded(
-                child: _SummaryCell(
-                  label: s.incomeShort,
-                  cents: income,
-                  kind: MoneyKind.income,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  CurrencyPill(currency.code, tier: CurrencyPillTier.small),
+                ],
               ),
-              Expanded(
-                child: _SummaryCell(
-                  label: s.expenseShort,
-                  cents: expense,
-                  kind: MoneyKind.expense,
-                ),
-              ),
-              Expanded(
-                child: _SummaryCell(
-                  label: s.summaryBalance,
-                  cents: income - expense,
-                  kind: MoneyKind.neutral,
-                ),
+              const SizedBox(height: Tokens.s8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SummaryCell(
+                      label: s.incomeShort,
+                      cents: income,
+                      kind: MoneyKind.income,
+                    ),
+                  ),
+                  Expanded(
+                    child: _SummaryCell(
+                      label: s.expenseShort,
+                      cents: expense,
+                      kind: MoneyKind.expense,
+                    ),
+                  ),
+                  Expanded(
+                    child: _SummaryCell(
+                      label: s.summaryBalance,
+                      cents: income - expense,
+                      kind: MoneyKind.neutral,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -336,6 +351,17 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
           child: Column(
             children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    s.expenseShort,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                  const Spacer(),
+                  CurrencyPill(currency.code, tier: CurrencyPillTier.small),
+                ],
+              ),
+              const SizedBox(height: Tokens.s8),
               Row(
                 children: <Widget>[
                   for (var i = 0; i < 7; i++)
@@ -365,6 +391,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     _DayCell(
                       day: day,
                       group: groups['${day.year}-${day.month}-${day.day}'],
+                      currency: currency,
                       maxExpenseCents: maxExpense,
                       inMonth:
                           day.month == window.startLocal.month ||
@@ -387,9 +414,11 @@ class _CalendarPageState extends State<CalendarPage> {
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: Tokens.s4),
-                  Text(
-                    s.calendarHeatmapHint,
-                    style: Theme.of(context).textTheme.labelSmall,
+                  Expanded(
+                    child: Text(
+                      s.calendarHeatmapHint,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
                 ],
               ),
@@ -397,20 +426,42 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         ),
         const SizedBox(height: Tokens.s12),
-        SectionHeader(
-          selected == null ? '' : dayHeaderText(selected.month, selected.day),
-          trailing: selectedGroup == null
-              ? null
-              : Text(
-                  '${s.expenseShort} ${moneyTextOf(selectedGroup.expenseCents.toInt(), currency: CurrencyScope.maybeCurrencyOf(context))}',
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s4,
-            Tokens.s8,
-            Tokens.s4,
-            Tokens.s8,
-          ),
+        LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // trailing 有界，长金额时只缩放数字（胶囊不缩放），标题仍有剩余宽度。
+            final maxTrailing = constraints.maxWidth * 0.6;
+            return SectionHeader(
+              selected == null
+                  ? ''
+                  : dayHeaderText(selected.month, selected.day),
+              trailing: selectedGroup == null
+                  ? null
+                  : ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxTrailing),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            '${s.expenseShort} ',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          Flexible(
+                            child: CurrencyInlineAmount(
+                              selectedGroup.expenseCents.toInt(),
+                              currency: currency,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s4,
+                Tokens.s8,
+                Tokens.s4,
+                Tokens.s8,
+              ),
+            );
+          },
         ),
         if (selectedGroup == null || selectedGroup.rows.isEmpty)
           AppCard(
@@ -460,6 +511,7 @@ class _CalendarPageState extends State<CalendarPage> {
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
+      detail: detail,
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null
@@ -510,7 +562,7 @@ class _SummaryCell extends StatelessWidget {
       children: <Widget>[
         Text(label, style: Theme.of(context).textTheme.labelSmall),
         const SizedBox(height: Tokens.s4),
-        MoneyText(cents, kind: kind, size: MoneySize.body),
+        MoneyText(cents, kind: kind, size: MoneySize.body, showUnit: false),
       ],
     );
   }
@@ -521,6 +573,7 @@ class _DayCell extends StatelessWidget {
   const _DayCell({
     required this.day,
     required this.group,
+    required this.currency,
     required this.maxExpenseCents,
     required this.inMonth,
     required this.isToday,
@@ -531,6 +584,7 @@ class _DayCell extends StatelessWidget {
 
   final DateTime day;
   final DayGroupDto? group;
+  final CurrencyInfo currency;
   final int maxExpenseCents;
   final bool inMonth;
   final bool isToday;
@@ -543,6 +597,7 @@ class _DayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final s = stringsOf(context);
     final expense = group?.expenseCents.toInt() ?? 0;
     final ratio = maxExpenseCents <= 0
         ? 0.0
@@ -551,10 +606,17 @@ class _DayCell extends StatelessWidget {
         ? scheme.surfaceContainerHighest.withValues(alpha: 0.35)
         : scheme.primary.withValues(alpha: 0.10 + 0.55 * ratio);
     final textColor = ratio > 0.6 ? scheme.onPrimary : scheme.onSurface;
+    final dateLabel = '${day.year}-${day.month}-${day.day}';
+    // 格内不放胶囊，语义补上支出数值与币种口径。
+    final semanticLabel = expense <= 0
+        ? dateLabel
+        : '$dateLabel ${s.expenseShort} '
+              '${moneyTextOf(expense, currency: currency, showUnit: false)} '
+              '${currency.code}';
     return Semantics(
       selected: selected,
       button: true,
-      label: '${day.year}-${day.month}-${day.day}',
+      label: semanticLabel,
       child: InkWell(
         onTap: onTap,
         borderRadius: Tokens.br8,
@@ -572,50 +634,50 @@ class _DayCell extends StatelessWidget {
             ),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Text(
-                '${day.day}',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: inMonth ? textColor : scheme.onSurfaceVariant,
-                  fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  holidayOverride == null
-                      ? lunarLabelOf(day)
-                      : '${lunarLabelOf(day)}${holidayOverride! ? ' 休' : ' 班'}',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 8,
-                    color: holidayOverride == true
-                        ? scheme.error
-                        : holidayOverride == false
-                        ? scheme.primary
-                        : inMonth
-                        ? textColor.withValues(alpha: 0.8)
-                        : scheme.onSurfaceVariant,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '${day.day}',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: inMonth ? textColor : scheme.onSurfaceVariant,
+                    fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
-              ),
-              if (expense > 0) ...<Widget>[
-                const SizedBox(height: 2),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    moneyTextOf(
-                      expense,
-                      currency: CurrencyScope.maybeCurrencyOf(context),
+                    holidayOverride == null
+                        ? lunarLabelOf(day)
+                        : '${lunarLabelOf(day)}${holidayOverride! ? ' 休' : ' 班'}',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 8,
+                      color: holidayOverride == true
+                          ? scheme.error
+                          : holidayOverride == false
+                          ? scheme.primary
+                          : inMonth
+                          ? textColor.withValues(alpha: 0.8)
+                          : scheme.onSurfaceVariant,
                     ),
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: textColor, fontSize: 9),
                   ),
                 ),
+                if (expense > 0) ...<Widget>[
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      moneyTextOf(expense, currency: currency, showUnit: false),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: textColor, fontSize: 9),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
