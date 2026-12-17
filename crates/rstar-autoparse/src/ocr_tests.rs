@@ -75,6 +75,24 @@ fn pay_lines(amount: &str) -> Vec<OcrLine> {
     ])
 }
 
+/// 新微信支付成功页：有“支付成功”头部与独立金额行，但没有“支付金额”标签。
+fn wechat_pay_success_standalone_lines(amount: &str) -> Vec<OcrLine> {
+    let mut lines = vec![line("支付成功", 80, 100), line(amount, 80, 160)];
+    let mut rows = row_pair(&[
+        ("当前状态", "支付成功"),
+        ("商户全称", "合成商户"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "420000234520261216"),
+    ]);
+    for l in &mut rows {
+        l.top += 180;
+        l.bottom += 180;
+    }
+    lines.extend(rows);
+    lines
+}
+
 fn simple_pay_page(amount: &str) -> Vec<OcrLine> {
     row_pair(&[
         ("支付成功", ""),
@@ -146,6 +164,83 @@ fn wechat_pay_detail_next_line_layout() {
     assert_eq!(draft.note, "美团外卖");
     assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
     assert_eq!(ocr_order_id(&lines).as_deref(), Some("420000234520261216"));
+}
+
+#[test]
+fn wechat_pay_detail_old_and_new_layouts_positive() {
+    // 旧页面：支付成功 + 支付金额标签配对。
+    let old = parsed_ok(WECHAT, VER, &pay_lines("-35.20"));
+    assert_eq!(old.rule_id, Some("wechat.ocr.pay_detail"));
+    assert_eq!(old.outcome.draft.as_ref().unwrap().amount, 3520);
+
+    // 新页面：没有“支付金额”标签，由独立金额行 + 详情上下文兜底；带符号/无符号均可。
+    for amount in ["¥35.20", "-35.20"] {
+        let lines = wechat_pay_success_standalone_lines(amount);
+        let parsed = parsed_ok(WECHAT, VER, &lines);
+        assert_eq!(
+            parsed.rule_id,
+            Some("wechat.ocr.pay_detail"),
+            "amount {amount}"
+        );
+        assert_eq!(parsed.outcome.page, PageKind::PaySuccess);
+        let draft = parsed.outcome.draft.as_ref().unwrap();
+        assert_eq!(draft.kind, BillKind::Expense);
+        assert_eq!(draft.amount, 3520);
+        assert_eq!(draft.note, "合成商户");
+        assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+        assert_eq!(draft.source, "auto:wechat:ocr_pay_detail");
+    }
+}
+
+#[test]
+fn wechat_pay_detail_relaxed_fail_closed_cases() {
+    // 无金额。
+    let no_amount = row_pair(&[
+        ("支付成功", ""),
+        ("当前状态", "支付成功"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_amount)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    // 有独立金额但无详情上下文：不猜。
+    let no_context = stack(&["支付成功", "-0.01"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_context)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    // 多个独立金额候选：歧义。
+    let mut multiple = wechat_pay_success_standalone_lines("-35.20");
+    multiple.push(line("-0.02", 80, 700));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &multiple)).unwrap_err(),
+        OcrParseError::MultipleAmounts
+    );
+
+    // 失败页仍拒绝。
+    let mut failed = wechat_pay_success_standalone_lines("-35.20");
+    failed.push(line("支付失败", 80, 700));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &failed)).unwrap_err(),
+        OcrParseError::FailedPage
+    );
+
+    // 列表页仍拒绝。
+    let list = stack(&["支付成功", "-35.20", "全部账单", "-0.01"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &list)).unwrap_err(),
+        OcrParseError::ListPage
+    );
+
+    // 英文页面只走英文规则，不命中中文 pay_detail。
+    let en = english_lines_with_amount("Payment Successful", "US$12.34");
+    let parsed = parsed_ok(WECHAT, VER, &en);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail_en"));
+    assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 1234);
 }
 
 #[test]
@@ -832,11 +927,16 @@ fn bare_number_rejected() {
         classify_currency(&lines, None).unwrap_err(),
         OcrParseError::CurrencyAmbiguous
     );
-    let page = stack(&["支付成功", "35.20", "支付时间", "2026-12-16 12:34:56"]);
+    // 无标签裸数字没有详情上下文时不猜；有支付时间等上下文时按新微信页兜底。
+    let page = stack(&["支付成功", "35.20"]);
     assert_eq!(
         parse_ocr(&input(WECHAT, VER, &page)).unwrap_err(),
-        OcrParseError::NoRule
+        OcrParseError::NoAmount
     );
+    let page_with_ctx = stack(&["支付成功", "35.20", "支付时间", "2026-12-16 12:34:56"]);
+    let parsed = parsed_ok(WECHAT, VER, &page_with_ctx);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail"));
+    assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 3520);
     let page2 = stack(&["支付成功", "支付金额", "支付时间", "2026-12-16 12:34:56"]);
     assert_eq!(
         parse_ocr(&input(WECHAT, VER, &page2)).unwrap_err(),

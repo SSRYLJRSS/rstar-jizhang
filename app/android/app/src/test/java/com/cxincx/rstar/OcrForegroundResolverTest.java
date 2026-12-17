@@ -361,6 +361,147 @@ public final class OcrForegroundResolverTest {
         }
     }
 
+    private static void eventEvidenceLongLivedBeyondOldTtl() {
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        long eventAt = 1000L;
+        resolver.recordWindowEvent(ALIPAY, true, eventAt);
+        for (long delta : new long[] {31_000L, 5L * 60_000L}) {
+            long now = eventAt + delta;
+            OcrForegroundResolver.Decision d = resolver.resolve(
+                    OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                    now,
+                    "",
+                    "",
+                    false);
+            check(d.result == OcrForegroundResolver.RESULT_CONFIRMED,
+                    "event beyond old 30s TTL still confirms at " + delta);
+            check(ALIPAY.equals(d.pkg), "event pkg stays alipay");
+            check(d.source == OcrForegroundResolver.SOURCE_EVENT, "event source");
+            check(ALIPAY.equals(resolver.recentTrustedPackage(now)),
+                    "trusted package remains available at " + delta);
+        }
+
+        // 超过旧 30s 后，systemui / 输入法 / 自身事件仍不更新也不清除可信证据。
+        long now = eventAt + 5L * 60_000L;
+        resolver.recordWindowEvent("com.android.systemui", true, now + 1L);
+        resolver.recordWindowEvent("com.sohu.inputmethod.sogou", true, now + 2L);
+        resolver.recordWindowEvent(
+                "com.cxincx.rstar_flutter", "com.cxincx.rstar_flutter", true, now + 3L);
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                now + 4L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_CONFIRMED && ALIPAY.equals(d.pkg),
+                "systemui/ime/self events keep long-lived trusted evidence");
+
+        // 其它普通应用的真实 WINDOW_STATE_CHANGED 仍立即清除证据。
+        resolver.recordWindowEvent("com.example.other", true, now + 5L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                now + 6L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "other app state change clears long-lived trusted evidence");
+        check(resolver.recentTrustedPackage(now + 6L).isEmpty(),
+                "cleared trusted evidence has no package");
+
+        // 服务重连 reset 清除事件证据。
+        resolver.recordWindowEvent(WECHAT, true, now + 10L);
+        resolver.onServiceConnected();
+        check(resolver.recentTrustedPackage(now + 11L).isEmpty(),
+                "service reset clears event evidence");
+        check(resolver.lastEventPackage().isEmpty(), "service reset clears last event diag");
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                now + 11L,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "service reset prevents stale event confirmation");
+    }
+
+    private static void bootstrapExpiryAndKeyguardFailClosed() {
+        OcrForegroundResolver resolver = new OcrForegroundResolver();
+        resolver.onServiceConnected();
+        long bootAt = 5000L;
+        resolver.recordBootstrap(ALIPAY, bootAt);
+        for (long delta : new long[] {31_000L, 5L * 60_000L}) {
+            long now = bootAt + delta;
+            OcrForegroundResolver.Decision d = resolver.resolve(
+                    OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                    now,
+                    "",
+                    "",
+                    false);
+            check(d.result == OcrForegroundResolver.RESULT_CONFIRMED,
+                    "bootstrap beyond old 30s TTL still confirms at " + delta);
+            check(d.source == OcrForegroundResolver.SOURCE_BOOTSTRAP, "bootstrap source");
+            check(ALIPAY.equals(d.pkg), "bootstrap pkg");
+        }
+        long expired = bootAt + OcrForegroundResolver.RECENT_EVENT_TTL_MS + 1L;
+        check(resolver.recentTrustedPackage(expired).isEmpty(),
+                "bootstrap trusted evidence expires after long TTL");
+        OcrForegroundResolver.Decision d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                expired,
+                "",
+                "",
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "expired bootstrap must not confirm");
+
+        // 锁屏 fail-closed：即使窗口/根/事件看似白名单或浮层不活跃，keyguard=true 也 pending。
+        resolver.recordWindowEvent(ALIPAY, true, 10_000L);
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                11_000L,
+                ALIPAY,
+                WECHAT,
+                false,
+                true);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING, "keyguard blocks window");
+        check(d.pkg == null, "keyguard does not return package");
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                11_000L,
+                "",
+                "",
+                false,
+                true);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING, "keyguard blocks event");
+
+        // 系统浮层阻塞时，即使有可信事件也保持 pending。
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                11_000L,
+                "",
+                "",
+                true,
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "system overlay blocks event fallback");
+
+        // 服务重连同时清除 bootstrap 与事件证据。
+        resolver.onServiceConnected();
+        check(resolver.bootPackage().isEmpty(), "service reset clears bootstrap diagnostics");
+        check(resolver.recentTrustedPackage(12_000L).isEmpty(),
+                "service reset clears bootstrap trust");
+        d = resolver.resolve(
+                OcrForegroundResolver.WEAK_SIGNAL_MIN_ELAPSED_MS,
+                12_000L,
+                "",
+                "",
+                false,
+                false);
+        check(d.result == OcrForegroundResolver.RESULT_PENDING,
+                "service reset prevents bootstrap confirmation");
+    }
+
     public static void main(String[] args) {
         whitelistOnlySupportedPackages();
         windowSignalHasTopPriority();
@@ -373,6 +514,8 @@ public final class OcrForegroundResolverTest {
         selfPackageDoesNotUpdateOrClearTrustedEvidence();
         bootstrapAndSupportEventDiagnostics();
         systemDecorRootIsPendingNotUnsupported();
+        eventEvidenceLongLivedBeyondOldTtl();
+        bootstrapExpiryAndKeyguardFailClosed();
         System.out.println("OcrForegroundResolverTest PASS");
     }
 }

@@ -101,14 +101,17 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    不支持。前台确认由纯逻辑
    `OcrForegroundResolver` 按多源优先级判定：活动 `TYPE_APPLICATION` 窗口根包名 →
    无活动 `TYPE_SYSTEM` 浮层并等待收起稳定后的 `getRootInActiveWindow()` 包名 →
-   最近受支持应用 `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名
-   （TTL 30s）。仅白名单包可信；系统装饰（包名大小写不敏感包含 `systemui` 或
+   受支持应用 `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名或服务连接
+   bootstrap（长期可信 10 分钟，不再 30s 无条件过期；同页停留超过 30s 仍可重复点击）。
+   仅白名单包可信；系统装饰（包名大小写不敏感包含 `systemui` 或
    `inputmethod`，覆盖 AOSP 与各 OEM SystemUI/输入法）及自身（服务包名）事件/根
    不更新也不清除可信应用证据，其它普通应用的 `TYPE_WINDOW_STATE_CHANGED` 使旧证据
-   失效，过期或取不到包名仍报 `ForegroundUnknown`，绝不抓错应用或猜包名盲截。服务
-   连接时重置本次连接证据并尝试用当时可用的窗口/活动根做白名单 bootstrap（仍受
-   同一 TTL/失效规则约束；取不到时 `boot_pkg=none`，不凭空信任）。弱信号要求面板
-   收起过渡完成，且每次确认前复核 keyguard；确认成功记录
+   失效；服务重连重置全部证据；锁屏或活动 `TYPE_SYSTEM` 浮层阻塞时返回 pending，
+   过期或取不到包名仍报 `ForegroundUnknown`，绝不抓错应用或猜包名盲截。服务
+   连接时重置本次连接证据并尝试用当时可用的窗口/活动根做白名单 bootstrap（受
+   同一长期可信时长/失效规则约束；取不到时 `boot_pkg=none`，不凭空信任）。弱信号
+   要求面板收起过渡完成，且每次确认前复核 keyguard（resolver 亦带 keyguard fail-closed
+   门）；确认成功记录
    `ocr stage=foreground reason=Ok` 与来源。窗口扫描结束统一 recycle
    `AccessibilityWindowInfo`/根节点；`ocr_foreground_unknown` 文案不再要求用户手动
    收起通知栏。截屏只用内存软件位图，HardwareBuffer 在 finally 关闭、Bitmap 用完
@@ -171,7 +174,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    Android 侧操作备注：`AutoOcrTileService.updateTile` 的 `Tile.setSubtitle` 仅
    API 29+ 调用（minSdk 24 直接调用会 `NoSuchMethodError`）；看门狗在自动收起面板并
    确认前台、发起截屏后才开始计 5s，且 `nativeOnOcr` 调用前再次核对 `ACTIVE_SEQ`，
-   超时/作废请求不得写库或弹面板；收起状态机在纯逻辑 `OcrShadeGate`，多源前台判定
+   超时/作废请求不得写库或弹面板；前台失败、截屏失败、看门狗超时等所有路径均用
+   CAS 将 `ACTIVE_SEQ` 归零并释放 `BUSY`，避免重复点击卡死且后续触发可重新进入前台
+   确认；收起状态机在纯逻辑 `OcrShadeGate`，多源前台判定
    与最近事件证据在纯逻辑 `OcrForegroundResolver`（均无 Android 依赖，可 JVM 单测）；
    `RstarAccessibilityService.onAccessibilityEvent` 在原有过滤前仅把状态事件交给
    `AutoOcr.noteForegroundAccessibilityEvent` 记录包名/时间，不读取页面文本；
@@ -198,6 +203,10 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
 2. **五条内置常量规则**（字段形状与 v1 JSON 对齐，便于 P1 导出）：
    - 中文 3 条：`wechat.ocr.pay_detail`（`version_prefix: Some("8.0.")`）、
      `wechat.ocr.bill_detail`、`alipay.ocr.bill_detail`；模板币种 `Some("CNY")`。
+     `wechat.ocr.pay_detail` 命中只要求 `支付成功`（真实支付成功页不一定有
+     `支付金额` 标签）：旧页有 `支付金额` 配对仍走配对；新页无标签时由下面的无标签
+     独立金额兜底 + 详情上下文确认，仍拒绝列表/失败页、多个候选金额、无详情上下文；
+     `wechat.ocr.bill_detail` 仍由 `账单详情` 命中（规则顺序保持 pay_detail 优先）。
      `alipay.ocr.bill_detail` 的商户/账户配对支持 `商户名称/收款方/商品说明` 与
      `付款方式`；配对值去除尾部 UI 箭头（`>`/`›`/`→`），避免 `账户余额 >` 带噪声。
    - 英文 2 条（合成测试、U7 真机待验，不宣称真实英文页面已验收）：
@@ -261,7 +270,7 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    + 恰好两位小数 + 可选 `元`」的文本；符号/货币符可在数字前互换顺序。日期时间、纯数字
    订单号、商品说明等含其他字符的行不会命中；`商品说明` 可作商户/备注候选且其值行不参与
    金额扫描。唯一候选且页面存在详情上下文锚点（`账单详情/支付时间/交易时间/付款方式/
-   支付方式/商品说明/当前状态/商户名称/收款方/交易单号/交易订单号/订单编号`）才接受，
+   支付方式/商品说明/当前状态/商户名称/商户全称/收款方/交易单号/交易订单号/订单编号`）才接受，
    否则 `NoAmount`；多个独立候选直接 `MultipleAmounts`。方向按上面的显式符号/状态锚点
    规则；独立金额行参与低置信度统计。诊断仍只输出枚举/计数，不打印 OCR 原文。
 
@@ -398,7 +407,11 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    残余、`RM` 子串边界、ISO 三字母紧邻数字边界（`USD12.34`/`12USD`）、英文时间必须
    日期+时:分（仅日期拒绝）、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）；
    以及账单详情独立 `-0.01`/符号/千分位/`商品说明`/日期时间/付款方式、`交易成功` 方向、
-   微信收入不反转、仅日期/订单号/商品说明/无上下文锚点/多候选反例与独立行低置信度。
+   微信收入不反转、仅日期/订单号/商品说明/无上下文锚点/多候选反例与独立行低置信度、
+   微信支付成功旧/新页（无 `支付金额` 标签独立金额正例、无金额/无上下文/多候选/失败页/
+   列表页/英文不走此规则反例）。Android JVM 测试覆盖 `OcrForegroundResolver` 的
+   31s/5min 长期事件与 bootstrap 确认、10 分钟边界、切其它 app/服务重连清除、
+   systemui/输入法/自身不清除、锁屏与系统浮层 pending。
    `rstar-bridge` 的 `auto` 测试覆盖：`OCR_PAGE_STATE` 同屏/跨分钟/取消后 TTL/A→B→A/
    长行签名/同商户同额不同交易时间、跨通道 `CrossChannelHit` 三通道与 legacy base、
    跨通道同额不同单号日志构造函数无金额、row_key/软删/跨账本/活动草稿、`force_draft`、

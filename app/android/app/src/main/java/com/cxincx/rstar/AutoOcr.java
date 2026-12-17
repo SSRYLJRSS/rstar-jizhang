@@ -347,7 +347,8 @@ final class AutoOcr {
                 noActiveWindowStreak = 0;
             }
             OcrForegroundResolver.Decision decision = FOREGROUND_RESOLVER.resolve(
-                    elapsed, now, scan.activeAppPkg, root.pkg, scan.systemOverlayActive);
+                    elapsed, now, scan.activeAppPkg, root.pkg, scan.systemOverlayActive,
+                    keyguardLocked);
             if (decision.result == OcrForegroundResolver.RESULT_CONFIRMED) {
                 return ForegroundResult.ok(decision.pkg, decision.source, elapsed);
             }

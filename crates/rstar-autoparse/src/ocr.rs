@@ -600,7 +600,9 @@ pub static OCR_RULES: &[OcrRule] = &[
         packages: &["com.tencent.mm"],
         mode: "ocr",
         version_prefix: Some("8.0."),
-        all_text: &["支付成功", "支付金额"],
+        // 真实支付成功页不一定有“支付金额”标签；金额可由独立金额行兜底，
+        // 无标签且缺详情上下文/多候选时仍由 parse_ocr fail-closed。
+        all_text: &["支付成功"],
         status_any: &[],
         none_text: &[
             "待支付",
@@ -2286,6 +2288,7 @@ const STANDALONE_AMOUNT_CONTEXT_ANCHORS: &[&str] = &[
     "商品说明",
     "当前状态",
     "商户名称",
+    "商户全称",
     "收款方",
     "交易单号",
     "交易订单号",

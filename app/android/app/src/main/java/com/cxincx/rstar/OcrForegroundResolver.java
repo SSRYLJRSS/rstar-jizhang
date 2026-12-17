@@ -7,14 +7,18 @@ import java.util.Locale;
  *
  * <p>信号优先级：活动应用窗口根包名 > 系统浮层不活跃时的活动根包名 > 受支持应用的
  * 最近窗口状态事件（含服务连接时由可用根/窗口得到的 bootstrap 观察）。窗口/根信号为
- * 当前活跃窗口，低延迟但部分 ROM/应用拿不到根包名；事件兜底用于两者都取不到包名时，
- * 仅信任白名单包、排除系统 UI/输入法/自身干扰，且其它应用的状态切换会使旧证据失效、
- * 证据过期后不再确认，避免抓到错误页面。
+ * 当前活跃窗口，低延迟但部分 ROM/应用拿不到根包名；事件/连接 bootstrap 兜底用于两者
+ * 都取不到包名时，仅信任白名单包、排除系统 UI/输入法/自身干扰。证据长期有效（10 分钟），
+ * 不因同页停留超过 30 秒而失效；其它真实应用的状态切换、服务重连或锁屏/系统浮层阻塞
+ * 才会使其失效或等待，避免抓到错误页面。
  */
 final class OcrForegroundResolver {
 
-    /** 最近受支持应用窗口事件的可信时长；切到其他应用会提前失效。 */
-    static final long RECENT_EVENT_TTL_MS = 30_000L;
+    /**
+     * 受支持应用窗口状态事件与连接 bootstrap 的长期可信时长；切到其他真实应用或服务
+     * 重连会提前清除，锁屏/系统浮层阻塞时只 pending 不确认。
+     */
+    static final long RECENT_EVENT_TTL_MS = 10L * 60L * 1000L;
     /** 收起面板后等待弱信号稳定的最短时间，避免面板收起动画中误确认。 */
     static final long WEAK_SIGNAL_MIN_ELAPSED_MS = 1500L;
 
@@ -172,6 +176,29 @@ final class OcrForegroundResolver {
             String activeAppWindowPkg,
             String rootInActiveWindowPkg,
             boolean systemOverlayActive) {
+        return resolve(
+                elapsedMs,
+                nowElapsedMs,
+                activeAppWindowPkg,
+                rootInActiveWindowPkg,
+                systemOverlayActive,
+                false);
+    }
+
+    /**
+     * 同上，并带上锁屏门控：锁屏时即使窗口/根/事件看似白名单也绝不确认，返回 pending。
+     */
+    synchronized Decision resolve(
+            long elapsedMs,
+            long nowElapsedMs,
+            String activeAppWindowPkg,
+            String rootInActiveWindowPkg,
+            boolean systemOverlayActive,
+            boolean keyguardLocked) {
+        if (keyguardLocked) {
+            // 锁屏/系统浮层阻塞时 fail-closed，不读取旧证据确认。
+            return Decision.pending();
+        }
         String winPkg = normalizePackage(activeAppWindowPkg);
         if (!winPkg.isEmpty()) {
             // 活动应用窗口包名是当前窗口状态中最直接的信号，优先于旧事件。
