@@ -10793,6 +10793,9 @@ impl SseDecode for crate::api::RstarBackupDto {
         let mut var_createdMs = <i64>::sse_decode(deserializer);
         let mut var_photoCount = <i64>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_formatVersion = <u32>::sse_decode(deserializer);
+        let mut var_ruleOverrideIncluded = <bool>::sse_decode(deserializer);
+        let mut var_ruleSubscriptionCount = <i64>::sse_decode(deserializer);
         return crate::api::RstarBackupDto {
             path: var_path,
             name: var_name,
@@ -10800,6 +10803,9 @@ impl SseDecode for crate::api::RstarBackupDto {
             created_ms: var_createdMs,
             photo_count: var_photoCount,
             encrypted: var_encrypted,
+            format_version: var_formatVersion,
+            rule_override_included: var_ruleOverrideIncluded,
+            rule_subscription_count: var_ruleSubscriptionCount,
         };
     }
 }
@@ -10826,6 +10832,12 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
             <Option<crate::api::MigrationPreviewDto>>::sse_decode(deserializer);
         let mut var_confirmToken = <Option<String>>::sse_decode(deserializer);
         let mut var_targetDigest = <String>::sse_decode(deserializer);
+        let mut var_formatVersion = <u32>::sse_decode(deserializer);
+        let mut var_rulesInBackup = <bool>::sse_decode(deserializer);
+        let mut var_ruleOverridePresent = <bool>::sse_decode(deserializer);
+        let mut var_ruleSubscriptionCount = <i64>::sse_decode(deserializer);
+        let mut var_rulesRestoreMode =
+            <crate::api::RstarRulesRestoreMode>::sse_decode(deserializer);
         return crate::api::RstarRestorePreviewDto {
             ticket: var_ticket,
             source_digest: var_sourceDigest,
@@ -10845,6 +10857,23 @@ impl SseDecode for crate::api::RstarRestorePreviewDto {
             migration_preview: var_migrationPreview,
             confirm_token: var_confirmToken,
             target_digest: var_targetDigest,
+            format_version: var_formatVersion,
+            rules_in_backup: var_rulesInBackup,
+            rule_override_present: var_ruleOverridePresent,
+            rule_subscription_count: var_ruleSubscriptionCount,
+            rules_restore_mode: var_rulesRestoreMode,
+        };
+    }
+}
+
+impl SseDecode for crate::api::RstarRulesRestoreMode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::RstarRulesRestoreMode::Replace,
+            1 => crate::api::RstarRulesRestoreMode::KeepLocalLegacy,
+            _ => unreachable!("Invalid variant for RstarRulesRestoreMode: {}", inner),
         };
     }
 }
@@ -13780,6 +13809,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::RstarBackupDto {
             self.created_ms.into_into_dart().into_dart(),
             self.photo_count.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
+            self.format_version.into_into_dart().into_dart(),
+            self.rule_override_included.into_into_dart().into_dart(),
+            self.rule_subscription_count.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13812,6 +13844,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::RstarRestorePreviewDto {
             self.migration_preview.into_into_dart().into_dart(),
             self.confirm_token.into_into_dart().into_dart(),
             self.target_digest.into_into_dart().into_dart(),
+            self.format_version.into_into_dart().into_dart(),
+            self.rules_in_backup.into_into_dart().into_dart(),
+            self.rule_override_present.into_into_dart().into_dart(),
+            self.rule_subscription_count.into_into_dart().into_dart(),
+            self.rules_restore_mode.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13824,6 +13861,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::RstarRestorePreviewDto>
     for crate::api::RstarRestorePreviewDto
 {
     fn into_into_dart(self) -> crate::api::RstarRestorePreviewDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RstarRulesRestoreMode {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Replace => 0.into_dart(),
+            Self::KeepLocalLegacy => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::RstarRulesRestoreMode
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RstarRulesRestoreMode>
+    for crate::api::RstarRulesRestoreMode
+{
+    fn into_into_dart(self) -> crate::api::RstarRulesRestoreMode {
         self
     }
 }
@@ -16199,6 +16257,9 @@ impl SseEncode for crate::api::RstarBackupDto {
         <i64>::sse_encode(self.created_ms, serializer);
         <i64>::sse_encode(self.photo_count, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
+        <u32>::sse_encode(self.format_version, serializer);
+        <bool>::sse_encode(self.rule_override_included, serializer);
+        <i64>::sse_encode(self.rule_subscription_count, serializer);
     }
 }
 
@@ -16223,6 +16284,27 @@ impl SseEncode for crate::api::RstarRestorePreviewDto {
         <Option<crate::api::MigrationPreviewDto>>::sse_encode(self.migration_preview, serializer);
         <Option<String>>::sse_encode(self.confirm_token, serializer);
         <String>::sse_encode(self.target_digest, serializer);
+        <u32>::sse_encode(self.format_version, serializer);
+        <bool>::sse_encode(self.rules_in_backup, serializer);
+        <bool>::sse_encode(self.rule_override_present, serializer);
+        <i64>::sse_encode(self.rule_subscription_count, serializer);
+        <crate::api::RstarRulesRestoreMode>::sse_encode(self.rules_restore_mode, serializer);
+    }
+}
+
+impl SseEncode for crate::api::RstarRulesRestoreMode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::RstarRulesRestoreMode::Replace => 0,
+                crate::api::RstarRulesRestoreMode::KeepLocalLegacy => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

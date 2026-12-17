@@ -1226,15 +1226,42 @@ pub fn refresh_watched(rules_dir: &Path, force_rebuild: bool) -> Result<WatchedR
     refresh_locked_internal(rules_dir, force_rebuild)
 }
 
-/// 恢复临界区内的内部无门重载（M4 `Committed`/`RolledBack` 重建使用）：
+/// 恢复临界区内的内部无门重载（规则 `Committed`/`RolledBack` 重建使用）：
 /// 不取恢复门、不调公开入口；写盘成功后才置有效。
 pub fn reload_subscriptions_locked(rules_dir: &Path) -> Result<WatchedRefresh, String> {
     refresh_locked_internal(rules_dir, true)
 }
 
 /// 将状态置失效并移出旧快照（恢复提交前调用）。
+///
+/// 每次调用都递增 `invalid_seq`（即使此前已失效），保证新的失效 version
+/// 与旧有效 version 及此前失效值都不同；`last_valid_version` 保持不变。
 pub fn invalidate_for_recovery(rules_dir: &Path, opid: &str) {
-    with_watched(|state| mark_invalid_locked(state, Some(rules_dir), opid));
+    with_watched(|state| {
+        state.invalid_seq = state.invalid_seq.wrapping_add(1).max(1);
+        state.valid = false;
+        state.watch.clear();
+        state.notice.clear();
+        state.ocr.clear();
+        state.initialized = true;
+        state.rules_dir = Some(rules_dir.to_path_buf());
+        remove_or_stale_snapshot(rules_dir, opid);
+    });
+}
+
+/// 进程内是否处于待救援状态（`rescue_blocked`）。
+pub fn rescue_blocked() -> bool {
+    with_watched(|state| state.rescue_blocked)
+}
+
+/// 立即在进程内置 `rescue_blocked=true`、失效并移出旧快照（不依赖磁盘标记）。
+pub fn mark_rescue_blocked(rules_dir: &Path) {
+    let opid = format!("{}", wall_clock_ms());
+    with_watched(|state| {
+        state.rescue_blocked = true;
+        state.rules_dir = Some(rules_dir.to_path_buf());
+        mark_invalid_locked(state, Some(rules_dir), &opid);
+    });
 }
 
 /// 保存/恢复路径标记同步：`open_db` 启动时检查 `.rollback-incomplete`。
@@ -1246,9 +1273,7 @@ pub fn sync_marker_on_open_db(rules_dir: &Path) {
     with_watched(|state| {
         state.rescue_blocked = true;
         state.rules_dir = Some(rules_dir.to_path_buf());
-        if state.valid || state.invalid_seq == 0 {
-            mark_invalid_locked(state, Some(rules_dir), &format!("{}", wall_clock_ms()));
-        }
+        mark_invalid_locked(state, Some(rules_dir), &format!("{}", wall_clock_ms()));
     });
 }
 
@@ -1309,6 +1334,9 @@ pub fn native_watched_version() -> u64 {
 /// JNI `nativeIsWatchedPackage` 兼容回退：有效状态查 watch；否则回退内置活跃集合。
 pub fn jni_is_watched_package(pkg: &str) -> bool {
     let fallback = || ActiveWatchFallback::contains(pkg);
+    if crate::recovery_gate::is_active() {
+        return fallback();
+    }
     let state_info = with_watched(|state| {
         if !state.initialized || !state.valid || state.rescue_blocked {
             return None;
@@ -2003,5 +2031,84 @@ mod tests {
             .unwrap_err(),
             "too_many_subscriptions"
         );
+    }
+
+    #[test]
+    fn recovery_invalidation_forces_unique_versions_and_marker_sync() {
+        reset_watched_state_for_tests();
+        let files_dir = temp_dir("recovery-files");
+        let dir = files_dir.join("rules");
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = sample_pack_json("rec.pack", 1, "com.example.pay", "a11y", "example.pay");
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let r1 = refresh_watched(&dir, false).unwrap();
+        assert_eq!(r1.version, 1);
+        assert!(snapshot_path(&dir).is_file());
+
+        // 失效：每次递增 invalid_seq，version 高位置 1 且互不相同；快照移出
+        invalidate_for_recovery(&dir, "op1");
+        let v_inv1 = native_watched_version();
+        assert_ne!(v_inv1 & INVALID_HIGH_BIT, 0);
+        assert!(!snapshot_path(&dir).exists());
+        invalidate_for_recovery(&dir, "op2");
+        let v_inv2 = native_watched_version();
+        assert_ne!(v_inv2 & INVALID_HIGH_BIT, 0);
+        assert_ne!(v_inv1, v_inv2);
+
+        // 恢复后强制重建：version = last_valid_version + 1，恢复有效
+        let rebuilt = reload_subscriptions_locked(&dir).unwrap();
+        assert_eq!(rebuilt.version, 2);
+        assert_eq!(native_watched_version(), 2);
+        let snap = std::fs::read_to_string(snapshot_path(&dir)).unwrap();
+        assert!(snap.contains("version=2\n"));
+        assert!(snap.contains("watch=com.example.pay\n"));
+
+        // 恢复门活动：native_refresh_watched 返回失效高 bit，白名单回退内置集合
+        {
+            let gate = crate::recovery_gate::enter("test_refresh_gate").unwrap();
+            let v = native_refresh_watched(&files_dir);
+            assert_ne!(v & INVALID_HIGH_BIT, 0, "{v}");
+            assert!(jni_is_watched_package("com.tencent.mm"));
+            // 自定义订阅包在恢复门内按内置集合判定（false）
+            assert!(!jni_is_watched_package("com.example.pay"));
+            drop(gate);
+        }
+
+        // 标记存在：即使先前已失效仍须移出旧快照并置 rescue_blocked
+        invalidate_for_recovery(&dir, "op3");
+        std::fs::write(snapshot_path(&dir), "stale-snapshot").unwrap();
+        std::fs::write(dir.join(ROLLBACK_INCOMPLETE_MARKER), "schema=1\n").unwrap();
+        sync_marker_on_open_db(&dir);
+        assert!(rescue_blocked());
+        assert!(!snapshot_path(&dir).exists());
+        assert!(refresh_watched(&dir, false).is_err());
+        let v = native_watched_version();
+        assert_ne!(v & INVALID_HIGH_BIT, 0);
+        let vn = native_refresh_watched(&files_dir);
+        assert_ne!(vn & INVALID_HIGH_BIT, 0);
+        assert!(rescue_blocked());
+
+        // native_refresh_watched 见标记也返回高 bit 且不写快照
+        reset_watched_state_for_tests();
+        let vn2 = native_refresh_watched(&files_dir);
+        assert_ne!(vn2 & INVALID_HIGH_BIT, 0);
+        assert!(!snapshot_path(&dir).exists());
+        assert!(rescue_blocked());
+
+        // 清除标记与 rescue_blocked 后恢复正常
+        std::fs::remove_file(dir.join(ROLLBACK_INCOMPLETE_MARKER)).unwrap();
+        reset_watched_state_for_tests();
+        let ok = refresh_watched(&dir, false).unwrap();
+        assert_eq!(ok.version, 1);
     }
 }

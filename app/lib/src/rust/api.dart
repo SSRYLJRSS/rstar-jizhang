@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_on`, `read_sidecar`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn`, `write_detail_snapshot`, `write_sidecar`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`, `XxjzSheetTicketState`, `XxjzTicketState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`, `XxjzSheetTicketState`, `XxjzTicketState`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// 查询迁移预览（仅 pending；v12/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
 Future<MigrationPreviewDto> getMigrationPreview({required String dir}) =>
@@ -1289,7 +1289,9 @@ Future<AppInfo> restoreBackup({
   confirmToken: confirmToken,
 );
 
-/// 创建 `.rstar` 备份；`password=None` 生成 v2 明文包，`Some` 生成 v1 AES-256。
+/// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
+///
+/// 从读库/照片/受管规则到 `write_package` 成功或失败返回全程持恢复门读锁。
 Future<RstarBackupDto> createRstarBackup({
   required String dir,
   String? password,
@@ -1301,7 +1303,7 @@ Future<RstarBackupDto> createRstarBackup({
 );
 
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
-/// `password=None` 只适用于 v2 明文包；加密包缺口令会报错。
+/// `password=None` 只适用于 v2/v4 明文包；加密包缺口令会报错。
 Future<RstarRestorePreviewDto> inspectRstarBackup({
   required String path,
   String? password,
@@ -1326,6 +1328,9 @@ Future<void> confirmRstarRestore({
 );
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
+///
+/// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
+/// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
 Future<AppInfo> commitRstarRestore({
   required String ticket,
   required PlatformInt64 nowMs,
@@ -7284,8 +7289,17 @@ class RstarBackupDto {
   /// 包内照片数
   final PlatformInt64 photoCount;
 
-  /// 是否 WinZip AES-256 加密（v1 加密包 true，v2 明文包 false）
+  /// 是否 WinZip AES-256 加密（v1/v3 加密包 true，v2/v4 明文包 false）
   final bool encrypted;
+
+  /// 包格式版本（1/2/3/4）
+  final int formatVersion;
+
+  /// 是否包含规则覆盖文件
+  final bool ruleOverrideIncluded;
+
+  /// 包内受管订阅数
+  final PlatformInt64 ruleSubscriptionCount;
 
   const RstarBackupDto({
     required this.path,
@@ -7294,6 +7308,9 @@ class RstarBackupDto {
     required this.createdMs,
     required this.photoCount,
     required this.encrypted,
+    required this.formatVersion,
+    required this.ruleOverrideIncluded,
+    required this.ruleSubscriptionCount,
   });
 
   @override
@@ -7303,7 +7320,10 @@ class RstarBackupDto {
       sizeBytes.hashCode ^
       createdMs.hashCode ^
       photoCount.hashCode ^
-      encrypted.hashCode;
+      encrypted.hashCode ^
+      formatVersion.hashCode ^
+      ruleOverrideIncluded.hashCode ^
+      ruleSubscriptionCount.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7315,7 +7335,10 @@ class RstarBackupDto {
           sizeBytes == other.sizeBytes &&
           createdMs == other.createdMs &&
           photoCount == other.photoCount &&
-          encrypted == other.encrypted;
+          encrypted == other.encrypted &&
+          formatVersion == other.formatVersion &&
+          ruleOverrideIncluded == other.ruleOverrideIncluded &&
+          ruleSubscriptionCount == other.ruleSubscriptionCount;
 }
 
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
@@ -7374,6 +7397,21 @@ class RstarRestorePreviewDto {
   /// 目标当前摘要
   final String targetDigest;
 
+  /// 包格式版本（1/2/3/4）
+  final int formatVersion;
+
+  /// 包内是否携带规则段
+  final bool rulesInBackup;
+
+  /// 包内是否包含覆盖文件
+  final bool ruleOverridePresent;
+
+  /// 包内受管订阅数
+  final PlatformInt64 ruleSubscriptionCount;
+
+  /// 规则恢复模式
+  final RstarRulesRestoreMode rulesRestoreMode;
+
   const RstarRestorePreviewDto({
     required this.ticket,
     required this.sourceDigest,
@@ -7393,6 +7431,11 @@ class RstarRestorePreviewDto {
     this.migrationPreview,
     this.confirmToken,
     required this.targetDigest,
+    required this.formatVersion,
+    required this.rulesInBackup,
+    required this.ruleOverridePresent,
+    required this.ruleSubscriptionCount,
+    required this.rulesRestoreMode,
   });
 
   @override
@@ -7414,7 +7457,12 @@ class RstarRestorePreviewDto {
       migrationRequired.hashCode ^
       migrationPreview.hashCode ^
       confirmToken.hashCode ^
-      targetDigest.hashCode;
+      targetDigest.hashCode ^
+      formatVersion.hashCode ^
+      rulesInBackup.hashCode ^
+      ruleOverridePresent.hashCode ^
+      ruleSubscriptionCount.hashCode ^
+      rulesRestoreMode.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7438,7 +7486,21 @@ class RstarRestorePreviewDto {
           migrationRequired == other.migrationRequired &&
           migrationPreview == other.migrationPreview &&
           confirmToken == other.confirmToken &&
-          targetDigest == other.targetDigest;
+          targetDigest == other.targetDigest &&
+          formatVersion == other.formatVersion &&
+          rulesInBackup == other.rulesInBackup &&
+          ruleOverridePresent == other.ruleOverridePresent &&
+          ruleSubscriptionCount == other.ruleSubscriptionCount &&
+          rulesRestoreMode == other.rulesRestoreMode;
+}
+
+/// `.rstar` 规则恢复模式（v3/v4 整组替换；旧 v1/v2 保留本机）。
+enum RstarRulesRestoreMode {
+  /// v3/v4：整体替换受管规则集合。
+  replace,
+
+  /// v1/v2：保留本机规则设置。
+  keepLocalLegacy,
 }
 
 /// 应用生效视图。

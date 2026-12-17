@@ -10937,8 +10937,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RstarBackupDto dco_decode_rstar_backup_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return RstarBackupDto(
       path: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -10946,6 +10946,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       createdMs: dco_decode_i_64(arr[3]),
       photoCount: dco_decode_i_64(arr[4]),
       encrypted: dco_decode_bool(arr[5]),
+      formatVersion: dco_decode_u_32(arr[6]),
+      ruleOverrideIncluded: dco_decode_bool(arr[7]),
+      ruleSubscriptionCount: dco_decode_i_64(arr[8]),
     );
   }
 
@@ -10953,8 +10956,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return RstarRestorePreviewDto(
       ticket: dco_decode_String(arr[0]),
       sourceDigest: dco_decode_String(arr[1]),
@@ -10976,7 +10979,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ),
       confirmToken: dco_decode_opt_String(arr[16]),
       targetDigest: dco_decode_String(arr[17]),
+      formatVersion: dco_decode_u_32(arr[18]),
+      rulesInBackup: dco_decode_bool(arr[19]),
+      ruleOverridePresent: dco_decode_bool(arr[20]),
+      ruleSubscriptionCount: dco_decode_i_64(arr[21]),
+      rulesRestoreMode: dco_decode_rstar_rules_restore_mode(arr[22]),
     );
+  }
+
+  @protected
+  RstarRulesRestoreMode dco_decode_rstar_rules_restore_mode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RstarRulesRestoreMode.values[raw as int];
   }
 
   @protected
@@ -14394,6 +14408,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_createdMs = sse_decode_i_64(deserializer);
     var var_photoCount = sse_decode_i_64(deserializer);
     var var_encrypted = sse_decode_bool(deserializer);
+    var var_formatVersion = sse_decode_u_32(deserializer);
+    var var_ruleOverrideIncluded = sse_decode_bool(deserializer);
+    var var_ruleSubscriptionCount = sse_decode_i_64(deserializer);
     return RstarBackupDto(
       path: var_path,
       name: var_name,
@@ -14401,6 +14418,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       createdMs: var_createdMs,
       photoCount: var_photoCount,
       encrypted: var_encrypted,
+      formatVersion: var_formatVersion,
+      ruleOverrideIncluded: var_ruleOverrideIncluded,
+      ruleSubscriptionCount: var_ruleSubscriptionCount,
     );
   }
 
@@ -14429,6 +14449,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_confirmToken = sse_decode_opt_String(deserializer);
     var var_targetDigest = sse_decode_String(deserializer);
+    var var_formatVersion = sse_decode_u_32(deserializer);
+    var var_rulesInBackup = sse_decode_bool(deserializer);
+    var var_ruleOverridePresent = sse_decode_bool(deserializer);
+    var var_ruleSubscriptionCount = sse_decode_i_64(deserializer);
+    var var_rulesRestoreMode = sse_decode_rstar_rules_restore_mode(
+      deserializer,
+    );
     return RstarRestorePreviewDto(
       ticket: var_ticket,
       sourceDigest: var_sourceDigest,
@@ -14448,7 +14475,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       migrationPreview: var_migrationPreview,
       confirmToken: var_confirmToken,
       targetDigest: var_targetDigest,
+      formatVersion: var_formatVersion,
+      rulesInBackup: var_rulesInBackup,
+      ruleOverridePresent: var_ruleOverridePresent,
+      ruleSubscriptionCount: var_ruleSubscriptionCount,
+      rulesRestoreMode: var_rulesRestoreMode,
     );
+  }
+
+  @protected
+  RstarRulesRestoreMode sse_decode_rstar_rules_restore_mode(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RstarRulesRestoreMode.values[inner];
   }
 
   @protected
@@ -17283,6 +17324,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.createdMs, serializer);
     sse_encode_i_64(self.photoCount, serializer);
     sse_encode_bool(self.encrypted, serializer);
+    sse_encode_u_32(self.formatVersion, serializer);
+    sse_encode_bool(self.ruleOverrideIncluded, serializer);
+    sse_encode_i_64(self.ruleSubscriptionCount, serializer);
   }
 
   @protected
@@ -17312,6 +17356,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_String(self.confirmToken, serializer);
     sse_encode_String(self.targetDigest, serializer);
+    sse_encode_u_32(self.formatVersion, serializer);
+    sse_encode_bool(self.rulesInBackup, serializer);
+    sse_encode_bool(self.ruleOverridePresent, serializer);
+    sse_encode_i_64(self.ruleSubscriptionCount, serializer);
+    sse_encode_rstar_rules_restore_mode(self.rulesRestoreMode, serializer);
+  }
+
+  @protected
+  void sse_encode_rstar_rules_restore_mode(
+    RstarRulesRestoreMode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

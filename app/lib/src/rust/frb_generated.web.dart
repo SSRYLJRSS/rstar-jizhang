@@ -556,6 +556,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw);
 
   @protected
+  RstarRulesRestoreMode dco_decode_rstar_rules_restore_mode(dynamic raw);
+
+  @protected
   RuleAppDto dco_decode_rule_app_dto(dynamic raw);
 
   @protected
@@ -1306,6 +1309,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RstarRestorePreviewDto sse_decode_rstar_restore_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RstarRulesRestoreMode sse_decode_rstar_rules_restore_mode(
     SseDeserializer deserializer,
   );
 
@@ -2291,6 +2299,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rstar_restore_preview_dto(
     RstarRestorePreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_rules_restore_mode(
+    RstarRulesRestoreMode self,
     SseSerializer serializer,
   );
 

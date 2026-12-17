@@ -97,6 +97,14 @@ impl From<rstar_storage::xxjz_import::PreflightError> for BridgeError {
 /// `CONN` 上，也不会读到换库中途的半套库。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
+    with_conn_locked(f)
+}
+
+/// 不取恢复门的连接 helper：仅供已持有 `recovery_gate::try_read()` 的
+/// 备份创建等长临界区使用，避免嵌套取门。
+fn with_conn_locked<T>(
+    f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+) -> Result<T, BridgeError> {
     if PENDING_MIGRATION
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -872,6 +880,86 @@ pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, 
     install_open_connection(db_path, conn)
 }
 
+fn recover_restore_on_open(
+    db_path: &std::path::Path,
+    photo_root: &std::path::Path,
+    rules_dir: &std::path::Path,
+    rescue_pending_before: bool,
+) -> Result<rstar_storage::restore_bundle::RecoveryOutcome, BridgeError> {
+    match rstar_storage::restore_bundle::recover_pending_restore_status(
+        db_path,
+        photo_root,
+        Some(rules_dir),
+        open_db_file,
+    ) {
+        Ok(outcome) => {
+            if outcome.rescue_blocked
+                || rescue_pending_before
+                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
+                || crate::subscription::rescue_blocked()
+            {
+                crate::subscription::mark_rescue_blocked(rules_dir);
+                return Err(BridgeError {
+                    message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入"
+                        .into(),
+                });
+            }
+            Ok(outcome)
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if rescue_pending_before
+                || crate::subscription::rescue_blocked()
+                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
+                || msg.contains("rollback_incomplete")
+                || msg.contains("rules_")
+            {
+                crate::subscription::mark_rescue_blocked(rules_dir);
+                let _ = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+                    rules_dir,
+                    "open_db",
+                    wall_clock_ms(),
+                );
+                let message = if msg.contains("rollback_incomplete") {
+                    msg
+                } else {
+                    format!("rollback_incomplete: {msg}")
+                };
+                return Err(BridgeError { message });
+            }
+            Err(e.into())
+        }
+    }
+}
+
+fn rebuild_snapshot_after_recovery(
+    rules_dir: &std::path::Path,
+    outcome: rstar_storage::restore_bundle::RulesRestoreOutcome,
+) -> Result<(), BridgeError> {
+    use rstar_storage::restore_bundle::RulesRestoreOutcome;
+    if !matches!(
+        outcome,
+        RulesRestoreOutcome::Committed | RulesRestoreOutcome::RolledBack
+    ) {
+        return Ok(());
+    }
+    if crate::subscription::rescue_blocked()
+        || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
+    {
+        crate::subscription::mark_rescue_blocked(rules_dir);
+        return Err(BridgeError {
+            message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入".into(),
+        });
+    }
+    if let Err(e) = crate::subscription::reload_subscriptions_locked(rules_dir) {
+        crate::subscription::invalidate_for_recovery(rules_dir, "rebuild");
+        return Err(BridgeError {
+            message: format!("规则重建失败: {e}"),
+        });
+    }
+    Ok(())
+}
+
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
 ///
 /// `dir` 传 Flutter 应用 files 目录（path_provider）；WP-11 固定打开默认账本 id=1
@@ -879,15 +967,18 @@ pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, 
 pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
     let dir_path = std::path::PathBuf::from(&dir);
+    let rules_dir = dir_path.join("rules");
     // ADR-0082：启动时同步待救援标记（只置位；见标记则失效并移出旧快照，不扫描残 live）。
-    crate::subscription::sync_marker_on_open_db(&dir_path.join("rules"));
+    crate::subscription::sync_marker_on_open_db(&rules_dir);
+    let rescue_pending = crate::subscription::rescue_blocked()
+        || rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
     let path = dir_path.join("ledger.db");
     let pending_now = PENDING_MIGRATION
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .is_some();
-    // 快路径：同一路径且连接仍在 → 直接返回当前账本信息（仅非 pending）。
-    if !pending_now {
+    // 快路径：同一路径且连接仍在 → 直接返回当前账本信息（仅非 pending、无待救援）。
+    if !pending_now && !rescue_pending {
         let same_path = DB_PATH
             .lock()
             .unwrap_or_else(|poisoned| {
@@ -963,13 +1054,8 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             let swapped =
                 rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
             let photo_root = dir_path.join("rstar-photos");
-            let restored = rstar_storage::restore_bundle::recover_pending_restore(
-                &path,
-                &photo_root,
-                open_db_file,
-            )
-            .map_err(BridgeError::from)?;
-            if swapped || restored {
+            let recovery = recover_restore_on_open(&path, &photo_root, &rules_dir, rescue_pending)?;
+            if swapped || recovery.recovered {
                 rstar_storage::photo_sync::bump_db_epoch(
                     &path,
                     "startup_recovery",
@@ -981,20 +1067,17 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             seed_if_empty(&conn).map_err(|e| BridgeError {
                 message: format!("建账种子写入失败: {e}"),
             })?;
-            install_open_connection(path, conn)
+            let info = install_open_connection(path, conn)?;
+            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
+            Ok(info)
         }
         _ => {
             // 新库/空库：启动收敛先于初始化。
             let swapped =
                 rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
             let photo_root = dir_path.join("rstar-photos");
-            let restored = rstar_storage::restore_bundle::recover_pending_restore(
-                &path,
-                &photo_root,
-                open_db_file,
-            )
-            .map_err(BridgeError::from)?;
-            if swapped || restored {
+            let recovery = recover_restore_on_open(&path, &photo_root, &rules_dir, rescue_pending)?;
+            if swapped || recovery.recovered {
                 rstar_storage::photo_sync::bump_db_epoch(
                     &path,
                     "startup_recovery",
@@ -1006,7 +1089,9 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             seed_if_empty(&conn).map_err(|e| BridgeError {
                 message: format!("建账种子写入失败: {e}"),
             })?;
-            install_open_connection(path, conn)
+            let info = install_open_connection(path, conn)?;
+            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
+            Ok(info)
         }
     }
 }
@@ -10382,14 +10467,10 @@ pub fn create_backup(
     now_ms: i64,
     app_version: String,
 ) -> Result<BackupFileDto, BridgeError> {
-    // 恢复中不生成快照：连接可能正被换库，快照会读到半套状态。
-    if crate::recovery_gate::is_active() {
-        return Err(BridgeError {
-            message: "恢复进行中，请稍后".into(),
-        });
-    }
+    // 从读库到快照写入完成全程持读门：恢复写门期间被拒，反之亦然。
+    let _recovery = crate::recovery_gate::try_read()?;
     let dir = std::path::PathBuf::from(dir);
-    with_conn(|conn| {
+    with_conn_locked(|conn| {
         let info = rstar_storage::backup::create_snapshot(conn, &dir, now_ms, &app_version)?;
         Ok(backup_dto(info))
     })
@@ -10771,6 +10852,15 @@ pub fn restore_backup(
     })
 }
 
+/// `.rstar` 规则恢复模式（v3/v4 整组替换；旧 v1/v2 保留本机）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RstarRulesRestoreMode {
+    /// v3/v4：整体替换受管规则集合。
+    Replace,
+    /// v1/v2：保留本机规则设置。
+    KeepLocalLegacy,
+}
+
 /// `.rstar` 加密备份文件（创建结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RstarBackupDto {
@@ -10784,8 +10874,14 @@ pub struct RstarBackupDto {
     pub created_ms: i64,
     /// 包内照片数
     pub photo_count: i64,
-    /// 是否 WinZip AES-256 加密（v1 加密包 true，v2 明文包 false）
+    /// 是否 WinZip AES-256 加密（v1/v3 加密包 true，v2/v4 明文包 false）
     pub encrypted: bool,
+    /// 包格式版本（1/2/3/4）
+    pub format_version: u32,
+    /// 是否包含规则覆盖文件
+    pub rule_override_included: bool,
+    /// 包内受管订阅数
+    pub rule_subscription_count: i64,
 }
 
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
@@ -10827,6 +10923,16 @@ pub struct RstarRestorePreviewDto {
     pub confirm_token: Option<String>,
     /// 目标当前摘要
     pub target_digest: String,
+    /// 包格式版本（1/2/3/4）
+    pub format_version: u32,
+    /// 包内是否携带规则段
+    pub rules_in_backup: bool,
+    /// 包内是否包含覆盖文件
+    pub rule_override_present: bool,
+    /// 包内受管订阅数
+    pub rule_subscription_count: i64,
+    /// 规则恢复模式
+    pub rules_restore_mode: RstarRulesRestoreMode,
 }
 
 fn rstar_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError>
@@ -10927,20 +11033,165 @@ fn collect_photo_files(
     Ok(())
 }
 
-/// 创建 `.rstar` 备份；`password=None` 生成 v2 明文包，`Some` 生成 v1 AES-256。
+fn normalize_rule_error_message(message: String) -> BridgeError {
+    const CODES: [&str; 5] = [
+        "rules_backup_too_large",
+        "rules_backup_too_many",
+        "rules_backup_entry_invalid",
+        "rules_backup_corrupt",
+        "rules_target_changed",
+    ];
+    for code in CODES {
+        if message.contains(code) {
+            return BridgeError {
+                message: code.to_string(),
+            };
+        }
+    }
+    BridgeError { message }
+}
+
+fn map_rstar_error(e: rstar_storage::StorageError) -> BridgeError {
+    normalize_rule_error_message(e.to_string())
+}
+
+fn map_rstar_bridge_error(e: BridgeError) -> BridgeError {
+    normalize_rule_error_message(e.message)
+}
+
+struct BackupRules {
+    override_bytes: Option<Vec<u8>>,
+    subscriptions: Vec<(String, Vec<u8>)>,
+}
+
+fn rule_slot_error(code: &str) -> BridgeError {
+    BridgeError {
+        message: code.to_string(),
+    }
+}
+
+fn read_managed_file_for_backup(
+    path: &std::path::Path,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, BridgeError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(rule_slot_error("rules_backup_entry_invalid"));
+    }
+    if meta.len() > limit {
+        return Err(rule_slot_error("rules_backup_too_large"));
+    }
+    let mut f =
+        std::fs::File::open(path).map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+    let before = f
+        .metadata()
+        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+    if !before.is_file() {
+        return Err(rule_slot_error("rules_backup_entry_invalid"));
+    }
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    (&mut f)
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+    if bytes.len() as u64 > limit {
+        return Err(rule_slot_error("rules_backup_too_large"));
+    }
+    if before.len() != meta.len() || before.len() != bytes.len() as u64 {
+        return Err(rule_slot_error("rules_backup_entry_invalid"));
+    }
+    let after = std::fs::symlink_metadata(path)
+        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+    if after.file_type().is_symlink() || !after.is_file() || after.len() != bytes.len() as u64 {
+        return Err(rule_slot_error("rules_backup_entry_invalid"));
+    }
+    Ok(Some(bytes))
+}
+
+fn collect_rules_for_backup(rules_dir: &std::path::Path) -> Result<BackupRules, BridgeError> {
+    match std::fs::symlink_metadata(rules_dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            return Err(rule_slot_error("rules_backup_entry_invalid"))
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BackupRules {
+                override_bytes: None,
+                subscriptions: Vec::new(),
+            })
+        }
+        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
+    }
+    let override_bytes = read_managed_file_for_backup(
+        &rules_dir.join("auto_overrides.ini"),
+        rstar_storage::backup_package::MAX_RULE_OVERRIDE_BYTES,
+    )?;
+    let mut names: Vec<String> = Vec::new();
+    let subs_dir = rules_dir.join("subscriptions");
+    match std::fs::symlink_metadata(&subs_dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            return Err(rule_slot_error("rules_backup_entry_invalid"))
+        }
+        Ok(_) => {
+            let entries = std::fs::read_dir(&subs_dir)
+                .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+            for entry in entries {
+                let entry = entry.map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
+                let name_os = entry.file_name();
+                let Some(name) = name_os.to_str() else {
+                    continue;
+                };
+                if rstar_storage::backup_package::is_valid_subscription_file_name(name) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
+    }
+    names.sort();
+    if names.len() > rstar_storage::backup_package::MAX_RULE_SUBSCRIPTIONS {
+        return Err(rule_slot_error("rules_backup_too_many"));
+    }
+    let mut subscriptions = Vec::with_capacity(names.len());
+    let mut total = override_bytes.as_ref().map(|b| b.len() as u64).unwrap_or(0);
+    for name in names {
+        let bytes = read_managed_file_for_backup(
+            &subs_dir.join(&name),
+            rstar_storage::backup_package::MAX_RULE_SUB_BYTES,
+        )?
+        .ok_or_else(|| rule_slot_error("rules_backup_entry_invalid"))?;
+        total = total
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| rule_slot_error("rules_backup_too_large"))?;
+        if total > rstar_storage::backup_package::MAX_RULES_TOTAL_BYTES {
+            return Err(rule_slot_error("rules_backup_too_large"));
+        }
+        subscriptions.push((name, bytes));
+    }
+    Ok(BackupRules {
+        override_bytes,
+        subscriptions,
+    })
+}
+
+/// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
+///
+/// 从读库/照片/受管规则到 `write_package` 成功或失败返回全程持恢复门读锁。
 pub fn create_rstar_backup(
     dir: String,
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
-    // 恢复中不打包：库与照片代正在整组替换，包会是不一致的一组。
-    if crate::recovery_gate::is_active() {
-        return Err(BridgeError {
-            message: "恢复进行中，请稍后".into(),
-        });
-    }
+    // 整段持读门：恢复写门期间被拒，备份持门期间恢复 enter 失败。
+    let _recovery = crate::recovery_gate::try_read()?;
     let (db_path, _staging, photo_root) = rstar_paths()?;
-    with_conn(|conn| {
+    with_conn_locked(|conn| {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         if let Some(files_dir) = photo_root.parent() {
             let _ = crate::panel_photo::reclaim_orphan_panel_photos(conn, files_dir, now_ms);
@@ -10948,6 +11199,10 @@ pub fn create_rstar_backup(
         Ok(())
     })?;
     let photos = current_photos(&photo_root)?;
+    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let rules = collect_rules_for_backup(&files_dir.join("rules"))?;
     let dest_dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dest_dir).map_err(|e| BridgeError {
         message: format!("创建备份目录失败: {e}"),
@@ -10961,13 +11216,29 @@ pub fn create_rstar_backup(
             bytes: bytes.as_slice(),
         })
         .collect();
+    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = rules
+        .subscriptions
+        .iter()
+        .map(
+            |(name, bytes)| rstar_storage::backup_package::RuleSubscriptionInput {
+                file_name: name.as_str(),
+                bytes: bytes.as_slice(),
+            },
+        )
+        .collect();
+    let rule_input = rstar_storage::backup_package::RuleInput {
+        override_bytes: rules.override_bytes.as_deref(),
+        subscriptions: &sub_inputs,
+    };
     let written = rstar_storage::backup_package::write_package(
         &db_path,
         &inputs,
+        &rule_input,
         &dest,
         password.as_deref(),
         now_ms,
-    )?;
+    )
+    .map_err(map_rstar_error)?;
     let size = std::fs::metadata(&written.path)
         .map(|m| i64::try_from(m.len()).unwrap_or(0))
         .unwrap_or(0);
@@ -10978,26 +11249,36 @@ pub fn create_rstar_backup(
         created_ms: now_ms,
         photo_count: i64::try_from(written.manifest.photos.len()).unwrap_or(0),
         encrypted: written.manifest.encrypted,
+        format_version: written.manifest.version,
+        rule_override_included: written.manifest.rule_override.is_some(),
+        rule_subscription_count: i64::try_from(written.manifest.rule_subscription_count())
+            .unwrap_or(i64::MAX),
     })
 }
 
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
-/// `password=None` 只适用于 v2 明文包；加密包缺口令会报错。
+/// `password=None` 只适用于 v2/v4 明文包；加密包缺口令会报错。
 pub fn inspect_rstar_backup(
     path: String,
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarRestorePreviewDto, BridgeError> {
-    let (_db_path, staging, _photo_root) = rstar_paths()?;
+    let (db_path, staging, _photo_root) = rstar_paths()?;
+    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let rules_dir = files_dir.join("rules");
     let preview = with_conn(|conn| {
         rstar_storage::restore_bundle::inspect_bundle(
             std::path::Path::new(&path),
             password.as_deref(),
             &staging,
             Some(conn),
+            Some(&rules_dir),
             now_ms,
         )
-    })?;
+    })
+    .map_err(map_rstar_bridge_error)?;
     Ok(RstarRestorePreviewDto {
         ticket: preview.ticket,
         source_digest: preview.source_digest,
@@ -11021,6 +11302,18 @@ pub fn inspect_rstar_backup(
         }),
         confirm_token: preview.confirm_token,
         target_digest: preview.target_digest.unwrap_or_default(),
+        format_version: preview.format_version,
+        rules_in_backup: preview.rules_in_backup,
+        rule_override_present: preview.rule_override_present,
+        rule_subscription_count: i64::try_from(preview.rule_subscription_count).unwrap_or(i64::MAX),
+        rules_restore_mode: match preview.rules_restore_mode {
+            rstar_storage::restore_bundle::RuleRestoreMode::Replace => {
+                RstarRulesRestoreMode::Replace
+            }
+            rstar_storage::restore_bundle::RuleRestoreMode::KeepLocalLegacy => {
+                RstarRulesRestoreMode::KeepLocalLegacy
+            }
+        },
     })
 }
 
@@ -11037,17 +11330,30 @@ pub fn confirm_rstar_restore(ticket: String, confirm_token: String) -> Result<()
 }
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
+///
+/// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
+/// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
 pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, BridgeError> {
+    use rstar_storage::restore_bundle::RulesRestoreOutcome;
     let (db_path, _staging, photo_root) = rstar_paths()?;
-    let safety = db_path
-        .parent()
-        .ok_or_else(|| BridgeError {
-            message: "主库路径缺少父目录".into(),
-        })?
-        .join("rstar-restore-safety");
+    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let safety = files_dir.join("rstar-restore-safety");
+    let rules_dir = files_dir.join("rules");
     // 写锁覆盖整组交换；epoch 在存储层迁移/确认通过后、实际换库前写入。
     let gate = crate::recovery_gate::enter("rstar_restore")?;
-    {
+    let rules_swap = rstar_storage::restore_bundle::ticket_rules_swap(&ticket, now_ms)
+        .map_err(map_rstar_error)?;
+    let marker_before =
+        rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
+    if rules_swap {
+        crate::rules::clear_rules_cache();
+        crate::overrides::clear_overrides_cache();
+        crate::subscription::clear_subscription_caches();
+        crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
+    }
+    let attempt = {
         let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
             eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
             poisoned.into_inner()
@@ -11056,11 +11362,88 @@ pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, Brid
             &mut guard,
             &db_path,
             &photo_root,
+            Some(&rules_dir),
             &safety,
             &ticket,
             now_ms,
             open_db_file,
-        )?;
+        )
+    };
+    // guard 在块结束释放；后续内部无门重载不取恢复门。
+    match attempt.rules_outcome {
+        RulesRestoreOutcome::NotApplicable => {
+            attempt.result.map_err(map_rstar_error)?;
+        }
+        RulesRestoreOutcome::Committed => {
+            attempt.result.map_err(map_rstar_error)?;
+            if rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir) {
+                crate::subscription::mark_rescue_blocked(&rules_dir);
+                return Err(BridgeError {
+                    message: "rollback_incomplete: 待救援标记仍存在，规则未置有效".into(),
+                });
+            }
+            crate::subscription::clear_rescue_blocked();
+            if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
+                crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
+                return Err(BridgeError {
+                    message: format!("规则重建失败: {e}"),
+                });
+            }
+        }
+        RulesRestoreOutcome::NotChanged | RulesRestoreOutcome::RolledBack => {
+            let original = match attempt.result {
+                Ok(_) => None,
+                Err(e) => Some(map_rstar_error(e)),
+            };
+            if marker_before {
+                crate::subscription::mark_rescue_blocked(&rules_dir);
+            }
+            if !marker_before {
+                if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
+                    crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
+                    if let Some(orig) = original {
+                        return Err(orig);
+                    }
+                    return Err(BridgeError {
+                        message: format!("规则重建失败: {e}"),
+                    });
+                }
+            }
+            if let Some(orig) = original {
+                return Err(orig);
+            }
+            return Err(BridgeError {
+                message: "restore_failed".into(),
+            });
+        }
+        RulesRestoreOutcome::RollbackIncomplete => {
+            // 绝不重载/写快照/置有效；保证失效、旧快照移出、标记与进程内 rescue_blocked。
+            crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
+            let marker_result = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+                &rules_dir, &ticket, now_ms,
+            );
+            crate::subscription::mark_rescue_blocked(&rules_dir);
+            let base = match attempt.result {
+                Err(e) => BridgeError {
+                    message: e.to_string(),
+                },
+                Ok(_) => BridgeError {
+                    message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入"
+                        .into(),
+                },
+            };
+            if let Err(marker_err) = marker_result {
+                let _ = marker_err;
+                return Err(BridgeError {
+                    message: if base.message.contains("rollback_incomplete") {
+                        base.message
+                    } else {
+                        format!("rollback_incomplete: 待救援标记写入失败: {}", base.message)
+                    },
+                });
+            }
+            return Err(base);
+        }
     }
     drop(gate);
     with_conn(|conn| {
@@ -14188,6 +14571,7 @@ mod tests {
         rstar_storage::backup_package::write_package(
             &src_db,
             &[],
+            &rstar_storage::backup_package::RuleInput::empty(),
             &pkg_path,
             None,
             1_700_000_100_000,
@@ -26749,6 +27133,7 @@ mod tests {
         rstar_storage::backup_package::write_package(
             &b_db,
             &[],
+            &rstar_storage::backup_package::RuleInput::empty(),
             &pkg,
             Some("pass1234"),
             1_700_000_000_000,
@@ -26902,5 +27287,476 @@ mod tests {
         // PreviewChanged 映射到 bridge 可解析错误串。
         let mapped = BridgeError::from(StorageError::PreviewChanged);
         assert!(mapped.message.contains("MIGRATION_ERR:preview_changed:"));
+    }
+
+    fn m4_pack_json(id: &str, version: u64, pkg: &str, mode: &str) -> String {
+        format!(
+            r#"{{
+  "schema": 1,
+  "id": "{id}",
+  "name": "Synthetic rules",
+  "version": {version},
+  "minEngine": 1,
+  "updateUrl": "https://example.com/rules.json",
+  "apps": [
+    {{
+      "packageNames": ["{pkg}"],
+      "name": "Example",
+      "scenes": [
+        {{"id": "example.pay", "name": "Pay", "nameEn": "Pay", "aliases": ["p"]}}
+      ],
+      "rules": [
+        {{
+          "id": "example.rule",
+          "name": "Example rule",
+          "mode": "{mode}",
+          "scene": "example.pay",
+          "when": {{"all": [{{"text": "PAY_OK"}}]}},
+          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
+          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
+        }}
+      ]
+    }}
+  ]
+}}"#
+        )
+    }
+
+    fn m4_wrapper(id: &str, pkg: &str) -> (String, Vec<u8>) {
+        let tmp = unique_temp_dir("m4-wrap");
+        let raw = m4_pack_json(id, 1, pkg, "a11y");
+        crate::subscription::import_pack(
+            &tmp,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let mut entries: Vec<_> = std::fs::read_dir(tmp.join("subscriptions"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let entry = entries.pop().unwrap();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let bytes = std::fs::read(entry.path()).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
+        (name, bytes)
+    }
+
+    fn m4_source_db(path: &std::path::Path, marker: &str) {
+        let conn = rstar_storage::open_new(path).unwrap();
+        seed::seed_default_data(&conn).unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO configs(key, value) VALUES ('m4_marker', ?1)",
+            [marker],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+
+    fn m4_write_pkg(
+        src_db: &std::path::Path,
+        pkg: &std::path::Path,
+        ov: Option<&[u8]>,
+        sub: Option<(&str, &[u8])>,
+        password: Option<&str>,
+    ) {
+        let subs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = sub
+            .into_iter()
+            .map(
+                |(n, b)| rstar_storage::backup_package::RuleSubscriptionInput {
+                    file_name: n,
+                    bytes: b,
+                },
+            )
+            .collect();
+        let input = rstar_storage::backup_package::RuleInput {
+            override_bytes: ov,
+            subscriptions: &subs,
+        };
+        rstar_storage::backup_package::write_package(
+            src_db,
+            &[],
+            &input,
+            pkg,
+            password,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    }
+
+    fn m4_config(key: &str) -> Option<String> {
+        let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .as_ref()?
+            .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .ok()
+    }
+
+    #[test]
+    fn rstar_backup_includes_managed_rules_and_dto_fields() {
+        let root = unique_temp_dir("m4-bkp");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let ov = b"[meta]\nschema = 1\n";
+        std::fs::write(rules_dir.join("auto_overrides.ini"), ov).unwrap();
+        let (sub_name, sub_bytes) = m4_wrapper("backup.pack", "com.example.pay");
+        std::fs::write(sub_dir.join(&sub_name), &sub_bytes).unwrap();
+        std::fs::write(sub_dir.join("unknown.tmp"), b"not-managed").unwrap();
+        std::fs::write(rules_dir.join("local-note.txt"), b"keep-local").unwrap();
+
+        let out_dir = root.join("backups");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let dto = create_rstar_backup(
+            out_dir.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_100_000,
+        )
+        .unwrap();
+        assert_eq!(dto.format_version, 3);
+        assert!(dto.encrypted);
+        assert!(dto.rule_override_included);
+        assert_eq!(dto.rule_subscription_count, 1);
+        let pkg_path = std::path::PathBuf::from(&dto.path);
+        let manifest =
+            rstar_storage::backup_package::verify_package(&pkg_path, Some("pass1234")).unwrap();
+        assert_eq!(manifest.version, 3);
+        assert!(manifest.rule_override_present());
+        assert_eq!(manifest.rule_subscription_count(), 1);
+        assert!(manifest.rule_subscriptions[0].entry.ends_with(&sub_name));
+        let extracted = root.join("extracted");
+        rstar_storage::backup_package::extract_rules(&pkg_path, Some("pass1234"), &extracted)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(extracted.join("auto_overrides.ini")).unwrap(),
+            ov
+        );
+        assert_eq!(
+            std::fs::read(extracted.join("subscriptions").join(&sub_name)).unwrap(),
+            sub_bytes
+        );
+        assert!(!extracted.join("subscriptions").join("unknown.tmp").exists());
+
+        let plain = create_rstar_backup(
+            out_dir.to_string_lossy().to_string(),
+            None,
+            1_700_000_100_001,
+        )
+        .unwrap();
+        assert_eq!(plain.format_version, 4);
+        assert!(!plain.encrypted);
+        assert!(plain.rule_override_included);
+        assert_eq!(plain.rule_subscription_count, 1);
+        let plain_manifest =
+            rstar_storage::backup_package::verify_package(std::path::Path::new(&plain.path), None)
+                .unwrap();
+        assert_eq!(plain_manifest.version, 4);
+        assert_eq!(plain_manifest.rule_subscription_count(), 1);
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_restore_v3_replaces_rules_and_forced_snapshot_version() {
+        let root = unique_temp_dir("m4-restore");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), b"old-override").unwrap();
+        let (old_sub, old_bytes) = m4_wrapper("old.pack", "com.old.pay");
+        std::fs::write(sub_dir.join(&old_sub), &old_bytes).unwrap();
+        std::fs::write(sub_dir.join("unknown.tmp"), b"keep").unwrap();
+        let first = crate::subscription::refresh_watched(&rules_dir, false).unwrap();
+        assert_eq!(first.version, 1);
+        let snap1 = std::fs::read_to_string(rules_dir.join("watched_snapshot.txt")).unwrap();
+        assert!(snap1.contains("watch=com.old.pay\n"), "{snap1}");
+
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "from-backup");
+        let (new_sub, new_bytes) = m4_wrapper("new.pack", "com.example.pay");
+        let new_ov = b"[meta]\nschema = 1\n";
+        let pkg = root.join("rules-v3.rstar");
+        m4_write_pkg(
+            &src_db,
+            &pkg,
+            Some(new_ov),
+            Some((&new_sub, &new_bytes)),
+            Some("pass1234"),
+        );
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert_eq!(preview.format_version, 3);
+        assert!(preview.rules_in_backup);
+        assert!(preview.rule_override_present);
+        assert_eq!(preview.rule_subscription_count, 1);
+        assert_eq!(preview.rules_restore_mode, RstarRulesRestoreMode::Replace);
+        let info = commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap();
+        assert_eq!(info.book_id, DEFAULT_BOOK_ID);
+        assert_eq!(m4_config("m4_marker").as_deref(), Some("from-backup"));
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            new_ov
+        );
+        assert_eq!(std::fs::read(sub_dir.join(&new_sub)).unwrap(), new_bytes);
+        assert!(!sub_dir.join(&old_sub).exists());
+        assert_eq!(std::fs::read(sub_dir.join("unknown.tmp")).unwrap(), b"keep");
+        let snap2 = std::fs::read_to_string(rules_dir.join("watched_snapshot.txt")).unwrap();
+        assert!(snap2.contains("version=2\n"), "{snap2}");
+        assert!(snap2.contains("watch=com.example.pay\n"), "{snap2}");
+        assert!(!snap2.contains("watch=com.old.pay\n"), "{snap2}");
+        assert_eq!(crate::subscription::native_watched_version(), 2);
+        let safety_rules = live
+            .join("rstar-restore-safety")
+            .join("rstar-before-restore-1700000000200-rules");
+        assert_eq!(
+            std::fs::read(safety_rules.join("auto_overrides.ini")).unwrap(),
+            b"old-override"
+        );
+        assert_eq!(
+            std::fs::read(safety_rules.join(&old_sub)).unwrap(),
+            old_bytes
+        );
+        assert!(safety_rules.join("meta.json").is_file());
+
+        // 同内容再恢复仍强制升版（last_valid_version+1）
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let dto = create_rstar_backup(
+            backups.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_100_000,
+        )
+        .unwrap();
+        let preview2 =
+            inspect_rstar_backup(dto.path.clone(), Some("pass1234".into()), 1_700_000_100_100)
+                .unwrap();
+        assert!(preview2.rules_in_backup);
+        assert_eq!(preview2.rule_subscription_count, 1);
+        commit_rstar_restore(preview2.ticket, 1_700_000_100_200).unwrap();
+        let snap3 = std::fs::read_to_string(rules_dir.join("watched_snapshot.txt")).unwrap();
+        assert!(snap3.contains("version=3\n"), "{snap3}");
+        assert!(snap3.contains("watch=com.example.pay\n"), "{snap3}");
+        assert_eq!(crate::subscription::native_watched_version(), 3);
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_restore_reload_failure_keeps_invalid_no_snapshot() {
+        let root = unique_temp_dir("m4-reload-fail");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        crate::subscription::refresh_watched(&rules_dir, false).unwrap();
+        assert!(rules_dir.join("watched_snapshot.txt").is_file());
+
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "bad-rules");
+        let bad_name = format!("{}.json", "a".repeat(64));
+        let pkg = root.join("bad.rstar");
+        m4_write_pkg(
+            &src_db,
+            &pkg,
+            None,
+            Some((&bad_name, b"{bad json")),
+            Some("pass1234"),
+        );
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        // 让快照原子写临时文件路径成为目录：恢复已提交但重建快照必失败
+        std::fs::create_dir_all(rules_dir.join(".watched_snapshot.txt.tmp")).unwrap();
+        let err = commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap_err();
+        assert!(err.message.contains("规则重建失败"), "{}", err.message);
+        assert!(
+            !rules_dir.join("watched_snapshot.txt").exists(),
+            "加载失败不得留下快照"
+        );
+        let v = crate::subscription::native_watched_version();
+        assert_ne!(v & crate::subscription::INVALID_HIGH_BIT, 0, "{v}");
+        assert_eq!(
+            std::fs::read(rules_dir.join("subscriptions").join(&bad_name)).unwrap(),
+            b"{bad json"
+        );
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_backup_error_codes_and_recovery_gate() {
+        let root = unique_temp_dir("m4-codes");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let live_s = live.to_string_lossy().to_string();
+        let backups_s = backups.to_string_lossy().to_string();
+
+        // 恢复门写锁期间：备份/旧备份被拒；JNI 刷新返回失效高 bit，白名单回退内置集合
+        {
+            let gate = crate::recovery_gate::enter("test_backup_gate").unwrap();
+            let e = create_rstar_backup(backups_s.clone(), None, 1_700_000_000_000).unwrap_err();
+            assert!(e.message.contains("恢复进行中"), "{}", e.message);
+            let e2 =
+                create_backup(backups_s.clone(), 1_700_000_000_000, "test".into()).unwrap_err();
+            assert!(e2.message.contains("恢复进行中"), "{}", e2.message);
+            let v = crate::subscription::native_refresh_watched(&live);
+            assert_ne!(v & crate::subscription::INVALID_HIGH_BIT, 0, "{v}");
+            assert!(crate::subscription::jni_is_watched_package(
+                "com.tencent.mm"
+            ));
+            drop(gate);
+        }
+
+        // 受管规则上限/类型错误映射稳定码
+        let max = rstar_storage::backup_package::MAX_RULE_OVERRIDE_BYTES as usize;
+        std::fs::write(rules_dir.join("auto_overrides.ini"), vec![b'x'; max + 1]).unwrap();
+        let e = create_rstar_backup(backups_s.clone(), None, 1_700_000_000_001).unwrap_err();
+        assert_eq!(e.message, "rules_backup_too_large");
+        std::fs::remove_file(rules_dir.join("auto_overrides.ini")).unwrap();
+
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let mut names = Vec::new();
+        for i in 0..(rstar_storage::backup_package::MAX_RULE_SUBSCRIPTIONS + 1) {
+            let name = format!("{:064x}.json", i);
+            std::fs::write(sub_dir.join(&name), b"{}").unwrap();
+            names.push(name);
+        }
+        let e = create_rstar_backup(backups_s.clone(), None, 1_700_000_000_002).unwrap_err();
+        assert_eq!(e.message, "rules_backup_too_many");
+        for name in names {
+            let _ = std::fs::remove_file(sub_dir.join(&name));
+        }
+        std::fs::remove_dir(&sub_dir).unwrap();
+        std::fs::write(&sub_dir, b"not-a-dir").unwrap();
+        let e = create_rstar_backup(backups_s.clone(), None, 1_700_000_000_003).unwrap_err();
+        assert_eq!(e.message, "rules_backup_entry_invalid");
+        std::fs::remove_file(&sub_dir).unwrap();
+
+        // 预检后目标规则变化：rules_target_changed，且 NotChanged 分支重建旧快照并升版
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), b"old1").unwrap();
+        let (_old_sub, old_bytes) = m4_wrapper("old.pack", "com.old.pay");
+        let old_sub = format!("{}.json", "b".repeat(64));
+        std::fs::write(sub_dir.join(&old_sub), &old_bytes).unwrap();
+        let r1 = crate::subscription::refresh_watched(&rules_dir, false).unwrap();
+        assert_eq!(r1.version, 1);
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "target-change");
+        let (new_sub, new_bytes) = m4_wrapper("new.pack", "com.example.pay");
+        let pkg = root.join("change.rstar");
+        m4_write_pkg(
+            &src_db,
+            &pkg,
+            Some(b"new"),
+            Some((&new_sub, &new_bytes)),
+            Some("pass1234"),
+        );
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), b"OLD1").unwrap();
+        let e = commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap_err();
+        assert_eq!(e.message, "rules_target_changed");
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            b"OLD1"
+        );
+        let snap = std::fs::read_to_string(rules_dir.join("watched_snapshot.txt")).unwrap();
+        assert!(snap.contains("version=2\n"), "{snap}");
+        assert_eq!(crate::subscription::native_watched_version(), 2);
+        let _ = live_s;
+        drop(_guard);
+    }
+
+    #[test]
+    fn open_db_with_rescue_marker_returns_severe_and_does_not_create_db() {
+        let root1 = unique_temp_dir("m4-marker-open");
+        let live1 = root1.join("live");
+        std::fs::create_dir_all(&live1).unwrap();
+        {
+            let _guard = BridgeGlobalsGuard::new(root1.clone());
+            crate::subscription::reset_watched_state_for_tests();
+            open_db(live1.to_string_lossy().to_string()).unwrap();
+            let rules_dir = live1.join("rules");
+            std::fs::create_dir_all(&rules_dir).unwrap();
+            crate::subscription::refresh_watched(&rules_dir, false).unwrap();
+            rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+                &rules_dir,
+                "manual",
+                1_700_000_000_000,
+            )
+            .unwrap();
+            let err = open_db(live1.to_string_lossy().to_string()).unwrap_err();
+            assert!(
+                err.message.contains("rollback_incomplete"),
+                "{}",
+                err.message
+            );
+            assert!(rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir));
+            assert!(!rules_dir.join("watched_snapshot.txt").exists());
+            assert!(crate::subscription::rescue_blocked());
+            let v = crate::subscription::native_watched_version();
+            assert_ne!(v & crate::subscription::INVALID_HIGH_BIT, 0, "{v}");
+        }
+        // 没有主库但已有待救援标记：open_db 返回严重错误且不创建 ledger.db
+        let root2 = unique_temp_dir("m4-marker-nodb");
+        let live2 = root2.join("live");
+        let rules2 = live2.join("rules");
+        std::fs::create_dir_all(&rules2).unwrap();
+        rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+            &rules2,
+            "manual2",
+            1_700_000_000_001,
+        )
+        .unwrap();
+        {
+            let _guard = BridgeGlobalsGuard::new(root2.clone());
+            crate::subscription::reset_watched_state_for_tests();
+            let err = open_db(live2.to_string_lossy().to_string()).unwrap_err();
+            assert!(
+                err.message.contains("rollback_incomplete"),
+                "{}",
+                err.message
+            );
+            assert!(!live2.join("ledger.db").exists());
+            assert!(rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules2));
+        }
     }
 }
