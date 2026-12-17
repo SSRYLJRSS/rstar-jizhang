@@ -7,11 +7,20 @@
 use rstar_core::{BillKind, DraftBill, TimestampMs};
 
 mod alipay;
+pub mod catalog;
 mod common;
 mod mapping;
 pub mod ocr;
 mod others;
+pub mod overrides;
+pub mod v1export;
+pub mod v1json;
+pub mod v1rules;
 mod wechat;
+
+pub use catalog::{RuleMode, SceneId};
+pub use v1export::{export_builtin_v1_json, BuiltinSceneText};
+pub use v1rules::V1RulePack;
 
 pub use common::{
     dedup_identity, find_order_id, find_strong_order_id, fingerprint, is_amount_text,
@@ -102,6 +111,25 @@ impl Ruleset {
     }
 }
 
+/// 用户覆盖导致的阻断原因（ADR-0082）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleBlock {
+    /// 场景被用户关闭。
+    SceneDisabled,
+    /// 声明方式被用户关闭。
+    ModeDisabled,
+}
+
+impl RuleBlock {
+    /// 稳定 snake_case 诊断名。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RuleBlock::SceneDisabled => "scene_disabled",
+            RuleBlock::ModeDisabled => "mode_disabled",
+        }
+    }
+}
+
 /// 解析结果：页面类型 + 账单草稿 + 映射提示（账户/分类名，由存储层按名解析成 id）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseOutcome {
@@ -115,6 +143,10 @@ pub struct ParseOutcome {
     pub category_name: Option<String>,
     /// 商户/对方名（进备注）
     pub merchant: Option<String>,
+    /// 显式稳定场景 id（ADR-0082；`Unknown` 表示无场景/忽略页）。
+    pub scene_id: SceneId,
+    /// 用户覆盖阻断原因（阻断时 draft 已清空）。
+    pub blocked: Option<RuleBlock>,
 }
 
 /// 规则引擎入口。
@@ -147,6 +179,91 @@ fn unknown() -> ParseOutcome {
         target_account_name: None,
         category_name: None,
         merchant: None,
+        scene_id: SceneId::Unknown,
+        blocked: None,
+    }
+}
+
+/// 候选来源（a11y 候选接口，ADR-0082）：内置 `Ruleset` 只承载无障碍规则。
+pub struct RuleCandidates<'a> {
+    /// 内置 a11y 规则集（`None` = 无内置兜底）。
+    pub builtin: Option<&'a Ruleset>,
+    /// 启用订阅的已编译规则包。
+    pub subscriptions: &'a [V1RulePack],
+}
+
+impl<'a> RuleCandidates<'a> {
+    /// 仅内置候选（无订阅）。
+    pub fn builtin_only(rules: &'a Ruleset) -> Self {
+        Self {
+            builtin: Some(rules),
+            subscriptions: &[],
+        }
+    }
+}
+
+/// 应用场景/方式覆盖阻断（保留 scene_id 供诊断，清空草稿）。
+fn apply_override_block(
+    mut outcome: ParseOutcome,
+    pkg: &str,
+    mode: RuleMode,
+    overrides: &overrides::Overrides,
+) -> ParseOutcome {
+    if outcome.scene_id == SceneId::Unknown {
+        return outcome;
+    }
+    let scene_id = outcome.scene_id.as_str().to_string();
+    let reason = if !overrides.scene_enabled(pkg, &scene_id) {
+        Some(RuleBlock::SceneDisabled)
+    } else if !overrides.mode_enabled(pkg, &scene_id, mode) {
+        Some(RuleBlock::ModeDisabled)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        outcome.draft = None;
+        outcome.blocked = Some(reason);
+    }
+    outcome
+}
+
+/// 带用户覆盖的 a11y 解析（内置规则，无订阅薄封装）。
+pub fn parse_with_overrides(
+    input: PageInput<'_>,
+    rules: &Ruleset,
+    overrides: &overrides::Overrides,
+) -> ParseOutcome {
+    parse_candidates_with_overrides(input, &RuleCandidates::builtin_only(rules), overrides)
+}
+
+/// a11y 候选解析：订阅优先、内置兜底，并应用场景/方式覆盖（ADR-0082）。
+pub fn parse_candidates_with_overrides(
+    input: PageInput<'_>,
+    candidates: &RuleCandidates<'_>,
+    overrides: &overrides::Overrides,
+) -> ParseOutcome {
+    let package = input.package;
+    for pack in candidates.subscriptions {
+        if let Some(result) = v1rules::eval_a11y(pack, &input, overrides) {
+            let outcome = ParseOutcome {
+                page: result.page,
+                draft: Some(result.draft),
+                account_name: result.account_name,
+                target_account_name: result.target_account_name,
+                category_name: result.category_name,
+                merchant: result.merchant,
+                scene_id: result.scene_id,
+                blocked: None,
+            };
+            return apply_override_block(outcome, package, RuleMode::A11y, overrides);
+        }
+    }
+    match candidates.builtin {
+        Some(rules) => {
+            let outcome = parse_with_rules(input, rules);
+            apply_override_block(outcome, package, RuleMode::A11y, overrides)
+        }
+        None => unknown(),
     }
 }
 
@@ -190,13 +307,17 @@ pub fn parse_with_rules(input: PageInput<'_>, rules: &Ruleset) -> ParseOutcome {
 }
 
 fn parse_alipay(input: PageInput<'_>) -> ParseOutcome {
-    let (page, recordable) =
-        alipay::classify(input.activity, input.texts, input.extra_ali_activities);
+    let (page, recordable, scene_id) = alipay::classify_scene(
+        input.package,
+        input.activity,
+        input.texts,
+        input.extra_ali_activities,
+    );
     if !recordable {
         return unknown();
     }
     let account_name = alipay::find_account(input.texts).map(|a| alipay::normalize_account(&a));
-    build_outcome(input, page, account_name)
+    build_outcome(input, page, account_name, scene_id)
 }
 
 fn parse_wechat(input: PageInput<'_>) -> ParseOutcome {
@@ -213,8 +334,9 @@ fn parse_wechat(input: PageInput<'_>) -> ParseOutcome {
     if page == PageKind::Unknown {
         return unknown();
     }
+    let scene_id = wechat::scene_for(input.activity, input.texts, page);
     let account_name = wechat::find_account(input.texts);
-    build_outcome(input, page, account_name)
+    build_outcome(input, page, account_name, scene_id)
 }
 
 /// 红包草稿：方向由页面强标记决定，金额取自红包专用提取，分类/账户按 owner 口径。
@@ -223,6 +345,11 @@ fn parse_wechat(input: PageInput<'_>) -> ParseOutcome {
 /// 发：合并句 `N个红包共X元` → 支出、分类「礼金红包」、账户留空走自动记账默认账户。
 /// 落库策略（草稿/直接入账）与其它页面一致，由 `auto_mode` 决定。
 fn build_red_packet_outcome(input: PageInput<'_>, rp: wechat::RedPacket) -> ParseOutcome {
+    let scene_id = match rp {
+        wechat::RedPacket::Receive { .. } => SceneId::WechatRedPacketReceive,
+        wechat::RedPacket::Send { .. } => SceneId::WechatRedPacketSend,
+        wechat::RedPacket::NotRecordable => return unknown(),
+    };
     let (page, kind, amount, account, category, note) = match rp {
         wechat::RedPacket::Receive {
             amount_cents,
@@ -271,15 +398,34 @@ fn build_red_packet_outcome(input: PageInput<'_>, rp: wechat::RedPacket) -> Pars
         target_account_name: None,
         category_name: Some(category.to_string()),
         merchant: Some(note),
+        scene_id,
+        blocked: None,
     }
 }
 
 /// 其它 App（云闪付/京东/淘宝天猫/美团/抖音/拼多多/数币）解析管线。
 /// 解析体直接产出方向/金额/账户/备注，分类走关键词映射表。
+fn other_scene(target: others::Target) -> SceneId {
+    match target {
+        others::Target::DouyinPay => SceneId::DouyinPaySuccess,
+        others::Target::DouyinDetail => SceneId::DouyinBillDetail,
+        others::Target::JdPay => SceneId::JdPaySuccess,
+        others::Target::JdDetail => SceneId::JdBillDetail,
+        others::Target::Meituan => SceneId::MeituanBillDetail,
+        others::Target::Pdd => SceneId::PddBillDetail,
+        others::Target::DcepPay => SceneId::DcepPaySuccess,
+        others::Target::DcepDetail => SceneId::DcepBillDetail,
+        others::Target::Taobao => SceneId::TaobaoPaySuccess,
+        others::Target::UnionPayPay => SceneId::UnionpayPaySuccess,
+        others::Target::UnionPayDetail => SceneId::UnionpayBillDetail,
+    }
+}
+
 fn parse_other(input: PageInput<'_>) -> ParseOutcome {
     let Some((page, target)) = others::classify(input.package, input.activity, input.texts) else {
         return unknown();
     };
+    let scene_id = other_scene(target);
     let Some(parsed) = others::parse(target, input.package, input.texts) else {
         // 页面命中但解析失败（原「[auto]解析失败」）：仅透出页面类型
         return ParseOutcome {
@@ -289,6 +435,8 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
             target_account_name: None,
             category_name: None,
             merchant: None,
+            scene_id,
+            blocked: None,
         };
     };
     let detail_like = page == PageKind::BillDetail;
@@ -306,6 +454,8 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
                 target_account_name: None,
                 category_name: None,
                 merchant: None,
+                scene_id,
+                blocked: None,
             };
         }
     }
@@ -343,6 +493,8 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
         target_account_name: parsed.account2.filter(|a| !a.is_empty()),
         category_name: category_name.map(str::to_string),
         merchant: parsed.shop.or(parsed.remark),
+        scene_id,
+        blocked: None,
     }
 }
 
@@ -412,6 +564,7 @@ fn build_outcome(
     input: PageInput<'_>,
     page: PageKind,
     account_name: Option<String>,
+    scene_id: SceneId,
 ) -> ParseOutcome {
     let detail_like = page == PageKind::BillDetail || common::has_contains(input.texts, "收款详情");
     let page_time = if detail_like {
@@ -428,6 +581,8 @@ fn build_outcome(
                 target_account_name: None,
                 category_name: None,
                 merchant: None,
+                scene_id,
+                blocked: None,
             };
         }
     }
@@ -439,6 +594,8 @@ fn build_outcome(
             target_account_name: None,
             category_name: None,
             merchant: None,
+            scene_id,
+            blocked: None,
         };
     };
     let Some(signed) = common::parse_amount(&amount_text) else {
@@ -449,6 +606,8 @@ fn build_outcome(
             target_account_name: None,
             category_name: None,
             merchant: None,
+            scene_id,
+            blocked: None,
         };
     };
     // 0 元不是一笔有效账单（如「¥0.00」占位）；与 parse_other 的金额过滤对齐。
@@ -461,6 +620,8 @@ fn build_outcome(
             target_account_name: None,
             category_name: None,
             merchant: None,
+            scene_id,
+            blocked: None,
         };
     }
     let amount = signed.abs();
@@ -473,6 +634,8 @@ fn build_outcome(
             target_account_name: None,
             category_name: None,
             merchant: None,
+            scene_id,
+            blocked: None,
         };
     }
     let kind = match page {
@@ -525,6 +688,8 @@ fn build_outcome(
         target_account_name: None,
         category_name: category_name.map(|s| s.to_string()),
         merchant,
+        scene_id,
+        blocked: None,
     }
 }
 
@@ -546,6 +711,110 @@ fn short_pkg(pkg: &str) -> String {
 /// `texts[0]` 是通知标题，其余是正文（Java 侧可能合并 text/bigText/subText）。
 /// 退款、待支付、失败、营销、聊天一律忽略（2026-12-09 产品决定）。
 pub fn parse_notification(
+    package: &str,
+    texts: &[String],
+    now_ms: TimestampMs,
+    hour: u32,
+) -> ParseOutcome {
+    parse_notification_builtin(package, texts, now_ms, hour)
+}
+
+/// 带用户覆盖的通知解析（无订阅薄封装，ADR-0082）。
+pub fn parse_notification_with_overrides(
+    package: &str,
+    texts: &[String],
+    now_ms: TimestampMs,
+    hour: u32,
+    overrides: &overrides::Overrides,
+) -> ParseOutcome {
+    parse_notification_candidates_with_overrides(
+        package,
+        texts,
+        now_ms,
+        hour,
+        &RuleCandidates {
+            builtin: None,
+            subscriptions: &[],
+        },
+        overrides,
+    )
+}
+
+/// 通知候选解析：订阅优先、内置兜底，并应用场景/方式覆盖（ADR-0082）。
+pub fn parse_notification_candidates_with_overrides(
+    package: &str,
+    texts: &[String],
+    now_ms: TimestampMs,
+    hour: u32,
+    candidates: &RuleCandidates<'_>,
+    overrides: &overrides::Overrides,
+) -> ParseOutcome {
+    if texts.is_empty() {
+        return unknown();
+    }
+    let title = texts[0].trim();
+    let body = texts[1..].join(" ");
+    let joined = format!("{title} {body}");
+    for pack in candidates.subscriptions {
+        if !subscription_notification_content_allowed(&joined) {
+            break;
+        }
+        if let Some(result) = v1rules::eval_notification(pack, package, texts, now_ms, overrides) {
+            let outcome = ParseOutcome {
+                page: result.page,
+                draft: Some(result.draft),
+                account_name: result.account_name,
+                target_account_name: result.target_account_name,
+                category_name: result.category_name,
+                merchant: result.merchant,
+                scene_id: result.scene_id,
+                blocked: None,
+            };
+            return apply_override_block(outcome, package, RuleMode::Notice, overrides);
+        }
+    }
+    let outcome = parse_notification_builtin(package, texts, now_ms, hour);
+    apply_override_block(outcome, package, RuleMode::Notice, overrides)
+}
+
+fn subscription_notification_content_allowed(joined: &str) -> bool {
+    if NOTIF_DENY_STATUS.iter().any(|k| joined.contains(k)) {
+        return false;
+    }
+    let paid = NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
+    if !paid && NOTIF_DENY_MARKETING.iter().any(|k| joined.contains(k)) {
+        return false;
+    }
+    true
+}
+
+fn notification_scene(package: &str, kind: BillKind) -> SceneId {
+    match (package, kind) {
+        ("com.tencent.mm", BillKind::Expense) => SceneId::WechatPaySuccess,
+        ("com.tencent.mm", BillKind::Income) => SceneId::WechatReceive,
+        ("com.eg.android.AlipayGphone", BillKind::Expense) => SceneId::AlipayPaySuccess,
+        ("com.eg.android.AlipayGphone", BillKind::Income) => SceneId::AlipayReceive,
+        ("com.jingdong.app.mall" | "com.jd.jrapp" | "com.jd.waimai", BillKind::Expense) => {
+            SceneId::JdPaySuccess
+        }
+        ("com.jingdong.app.mall" | "com.jd.jrapp" | "com.jd.waimai", BillKind::Income) => {
+            SceneId::JdReceive
+        }
+        (
+            "com.sankuai.meituan" | "com.sankuai.meituan.takeoutnew" | "com.dianping.v1",
+            BillKind::Expense,
+        ) => SceneId::MeituanBillDetail,
+        (
+            "com.sankuai.meituan" | "com.sankuai.meituan.takeoutnew" | "com.dianping.v1",
+            BillKind::Income,
+        ) => SceneId::MeituanReceive,
+        (p, BillKind::Income) if p.starts_with("com.ss.android.ugc") => SceneId::DouyinReceive,
+        (p, BillKind::Expense) if p.starts_with("com.ss.android.ugc") => SceneId::DouyinPaySuccess,
+        _ => SceneId::Unknown,
+    }
+}
+
+fn parse_notification_builtin(
     package: &str,
     texts: &[String],
     now_ms: TimestampMs,
@@ -583,6 +852,7 @@ pub fn parse_notification(
     } else {
         PageKind::PaySuccess
     };
+    let scene_id = notification_scene(package, kind);
     let draft = DraftBill {
         kind,
         amount,
@@ -602,6 +872,8 @@ pub fn parse_notification(
         target_account_name: None,
         category_name: category_name.map(|s| s.to_string()),
         merchant,
+        scene_id,
+        blocked: None,
     }
 }
 
@@ -2206,5 +2478,217 @@ mod tests {
             now,
             8 * 3_600_000
         ));
+    }
+
+    fn sample_subscription_pack(mode: &str, scene: &str) -> V1RulePack {
+        let json = format!(
+            r#"{{
+  "schema": 1,
+  "id": "test.pack",
+  "name": "Test pack",
+  "version": 1,
+  "minEngine": 1,
+  "apps": [
+    {{
+      "packageNames": ["com.example.pay"],
+      "name": "Example",
+      "scenes": [{{"id": "{scene}", "name": "Scene", "nameEn": "Scene", "aliases": []}}],
+      "rules": [
+        {{
+          "id": "test.rule",
+          "name": "Test rule",
+          "mode": "{mode}",
+          "scene": "{scene}",
+          "when": {{"all": [{{"text": "PAY_OK"}}]}},
+          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
+          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
+        }}
+      ]
+    }}
+  ]
+}}"#
+        );
+        let value = crate::v1json::parse(&json).expect("json");
+        crate::v1rules::compile_pack(&value).expect("compile")
+    }
+
+    #[test]
+    fn parse_outcomes_carry_explicit_scene_ids() {
+        let now = 1_760_000_000_000;
+        let alipay_texts = v(&["支付成功", "¥23.45", "交易方式", "余额", "完成"]);
+        let out = parse(input(alipay::PKG_ALIPAY, "x", &alipay_texts, now, 12));
+        assert_eq!(out.scene_id, SceneId::AlipayPaySuccess);
+        assert!(out.blocked.is_none());
+
+        let wechat_texts = v(&["支付成功", "¥23.45", "支付方式", "零钱", "完成"]);
+        let out = parse(input(wechat::PKG_WECHAT, "x", &wechat_texts, now, 12));
+        assert_eq!(out.scene_id, SceneId::WechatPaySuccess);
+
+        let notice = parse_notification(
+            wechat::PKG_WECHAT,
+            &v(&["微信支付", "支付成功 ¥12.34"]),
+            now,
+            12,
+        );
+        assert_eq!(notice.scene_id, SceneId::WechatPaySuccess);
+    }
+
+    #[test]
+    fn candidates_subscription_priority_and_override_blocks() {
+        let texts = v(&["PAY_OK", "AMOUNT", "12.34"]);
+        let input = PageInput {
+            package: "com.example.pay",
+            activity: "Example",
+            texts: &texts,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 0,
+            hour: 12,
+            extra_ali_activities: &[],
+        };
+        let pack = sample_subscription_pack("a11y", "example.pay");
+        let packs = vec![pack];
+        let candidates = RuleCandidates {
+            builtin: None,
+            subscriptions: &packs,
+        };
+        let out = parse_candidates_with_overrides(
+            input.clone(),
+            &candidates,
+            &overrides::Overrides::empty(),
+        );
+        assert!(out.blocked.is_none());
+        assert_eq!(out.draft.as_ref().map(|d| d.amount), Some(1234));
+        assert_eq!(
+            out.scene_id,
+            SceneId::Subscription("example.pay".to_string())
+        );
+
+        let scene_off = overrides::Overrides {
+            loaded: true,
+            apps: vec![],
+            scenes: vec![overrides::SceneOverride {
+                pkg_spec: "com.example.pay".to_string(),
+                scene_id: "example.pay".to_string(),
+                enabled: Some(false),
+                modes_off: vec![],
+            }],
+        };
+        let out = parse_candidates_with_overrides(input.clone(), &candidates, &scene_off);
+        assert_eq!(out.blocked, Some(RuleBlock::SceneDisabled));
+        assert!(out.draft.is_none());
+        assert_eq!(
+            out.scene_id,
+            SceneId::Subscription("example.pay".to_string())
+        );
+
+        let mode_off = overrides::Overrides {
+            loaded: true,
+            apps: vec![],
+            scenes: vec![overrides::SceneOverride {
+                pkg_spec: "com.example.pay".to_string(),
+                scene_id: "example.pay".to_string(),
+                enabled: Some(true),
+                modes_off: vec![RuleMode::A11y],
+            }],
+        };
+        let out = parse_candidates_with_overrides(input.clone(), &candidates, &mode_off);
+        assert_eq!(out.blocked, Some(RuleBlock::ModeDisabled));
+        assert!(out.draft.is_none());
+
+        // 内置规则同样受场景覆盖阻断（保留 scene_id）。
+        let builtin_texts = v(&["支付成功", "¥23.45", "交易方式", "余额", "完成"]);
+        let builtin_input = PageInput {
+            package: alipay::PKG_ALIPAY,
+            activity: "x",
+            texts: &builtin_texts,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 0,
+            hour: 12,
+            extra_ali_activities: &[],
+        };
+        let rules = Ruleset::builtin();
+        let scene_off = overrides::Overrides {
+            loaded: true,
+            apps: vec![],
+            scenes: vec![overrides::SceneOverride {
+                pkg_spec: alipay::PKG_ALIPAY.to_string(),
+                scene_id: SceneId::AlipayPaySuccess.as_str().to_string(),
+                enabled: Some(false),
+                modes_off: vec![],
+            }],
+        };
+        let out = parse_with_overrides(builtin_input, &rules, &scene_off);
+        assert_eq!(out.blocked, Some(RuleBlock::SceneDisabled));
+        assert_eq!(out.scene_id, SceneId::AlipayPaySuccess);
+        assert!(out.draft.is_none());
+    }
+
+    #[test]
+    fn notification_candidates_subscription_and_overrides() {
+        let texts = v(&["PAY_OK", "AMOUNT", "9.90"]);
+        let pack = sample_subscription_pack("notice", "example.pay");
+        let packs = vec![pack];
+        let candidates = RuleCandidates {
+            builtin: None,
+            subscriptions: &packs,
+        };
+        let out = parse_notification_candidates_with_overrides(
+            "com.example.pay",
+            &texts,
+            1_760_000_000_000,
+            12,
+            &candidates,
+            &overrides::Overrides::empty(),
+        );
+        assert!(out.blocked.is_none());
+        assert_eq!(out.draft.as_ref().map(|d| d.amount), Some(990));
+        assert_eq!(
+            out.scene_id,
+            SceneId::Subscription("example.pay".to_string())
+        );
+
+        let mode_off = overrides::Overrides {
+            loaded: true,
+            apps: vec![],
+            scenes: vec![overrides::SceneOverride {
+                pkg_spec: "com.example.pay".to_string(),
+                scene_id: "example.pay".to_string(),
+                enabled: Some(true),
+                modes_off: vec![RuleMode::Notice],
+            }],
+        };
+        let out = parse_notification_candidates_with_overrides(
+            "com.example.pay",
+            &texts,
+            1_760_000_000_000,
+            12,
+            &candidates,
+            &mode_off,
+        );
+        assert_eq!(out.blocked, Some(RuleBlock::ModeDisabled));
+        assert!(out.draft.is_none());
+
+        // 内置通知覆盖：微信支付成功默认场景关闭。
+        let builtin_texts = v(&["微信支付", "支付成功 ¥12.34"]);
+        let scene_off = overrides::Overrides {
+            loaded: true,
+            apps: vec![],
+            scenes: vec![overrides::SceneOverride {
+                pkg_spec: wechat::PKG_WECHAT.to_string(),
+                scene_id: SceneId::WechatPaySuccess.as_str().to_string(),
+                enabled: Some(false),
+                modes_off: vec![],
+            }],
+        };
+        let out = parse_notification_with_overrides(
+            wechat::PKG_WECHAT,
+            &builtin_texts,
+            1_760_000_000_000,
+            12,
+            &scene_off,
+        );
+        assert_eq!(out.blocked, Some(RuleBlock::SceneDisabled));
+        assert_eq!(out.scene_id, SceneId::WechatPaySuccess);
+        assert!(out.draft.is_none());
     }
 }

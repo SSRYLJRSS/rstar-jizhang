@@ -347,6 +347,41 @@ fn activity_kind(activity: &str, texts: &[String]) -> Option<PageKind> {
     None
 }
 
+/// 页面场景映射（ADR-0082）：与 `classify` 的分支一一对应，返回稳定 scene_id。
+pub fn scene_for(activity: &str, texts: &[String], page: PageKind) -> crate::catalog::SceneId {
+    use crate::catalog::SceneId;
+    if is_lqt_save_input(activity, texts) || is_lqt_save_finish(activity) || is_cash_out_page(texts)
+    {
+        return SceneId::WechatTransfer;
+    }
+    if is_receive_page(texts) {
+        return SceneId::WechatReceive;
+    }
+    if let Some(kind) = activity_kind(activity, texts) {
+        return match kind {
+            PageKind::ReceiveSuccess => SceneId::WechatReceive,
+            PageKind::TransferSuccess => SceneId::WechatTransfer,
+            _ => SceneId::WechatPaySuccess,
+        };
+    }
+    if is_bill_page(activity, texts) {
+        if texts.first().is_some_and(|t| t.ends_with("发起的群收款")) {
+            return SceneId::WechatReceive;
+        }
+        return SceneId::WechatPaySuccess;
+    }
+    if is_bill_detail(texts) {
+        return SceneId::WechatBillDetail;
+    }
+    match page {
+        PageKind::ReceiveSuccess => SceneId::WechatReceive,
+        PageKind::TransferSuccess => SceneId::WechatTransfer,
+        PageKind::BillDetail => SceneId::WechatBillDetail,
+        PageKind::PaySuccess => SceneId::WechatPaySuccess,
+        PageKind::Unknown => SceneId::Unknown,
+    }
+}
+
 /// 页面分类汇总。
 pub fn classify(activity: &str, texts: &[String]) -> (PageKind, bool) {
     // 无任何文本节点（无障碍 getSource() 为 null / 节点被回收）时无法判定页面：

@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
+use crate::overrides::Overrides;
+use crate::SceneId;
 
 const OFFSET_MS: i64 = 8 * 3_600_000;
 const WECHAT: &str = "com.tencent.mm";
@@ -2072,4 +2074,54 @@ fn list_page_english_anchor_rejected() {
         parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
         OcrParseError::ListPage
     );
+}
+
+#[test]
+fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
+    let lines = row_pair(&[
+        ("账单详情", ""),
+        ("付款金额", "-12.30"),
+        ("商户名称", "合成商户"),
+        ("交易时间", "2026-12-16 09:05"),
+        ("交易订单号", "202612161234567890"),
+    ]);
+    let input = input(ALIPAY, "", &lines);
+    let parsed = parse_ocr_candidates_with_overrides(
+        &input,
+        &OcrCandidates::builtin_only(),
+        &Overrides::empty(),
+    )
+    .expect("builtin parse");
+    assert_eq!(parsed.scene_id, SceneId::AlipayOcrDetail);
+    assert_eq!(parsed.outcome.scene_id, SceneId::AlipayOcrDetail);
+
+    let scene_off = Overrides {
+        loaded: true,
+        apps: vec![],
+        scenes: vec![crate::overrides::SceneOverride {
+            pkg_spec: ALIPAY.to_string(),
+            scene_id: SceneId::AlipayOcrDetail.as_str().to_string(),
+            enabled: Some(false),
+            modes_off: vec![],
+        }],
+    };
+    let err =
+        parse_ocr_candidates_with_overrides(&input, &OcrCandidates::builtin_only(), &scene_off)
+            .expect_err("blocked");
+    assert_eq!(err.name(), "scene_disabled");
+
+    let mode_off = Overrides {
+        loaded: true,
+        apps: vec![],
+        scenes: vec![crate::overrides::SceneOverride {
+            pkg_spec: ALIPAY.to_string(),
+            scene_id: SceneId::AlipayOcrDetail.as_str().to_string(),
+            enabled: Some(true),
+            modes_off: vec![crate::catalog::RuleMode::Ocr],
+        }],
+    };
+    let err =
+        parse_ocr_candidates_with_overrides(&input, &OcrCandidates::builtin_only(), &mode_off)
+            .expect_err("mode blocked");
+    assert_eq!(err.name(), "mode_disabled");
 }

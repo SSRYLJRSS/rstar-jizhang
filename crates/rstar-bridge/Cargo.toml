@@ -16,6 +16,8 @@ rusqlite = { workspace = true }
 thiserror = { workspace = true }
 # 日志：余额重算失败等「不影响结果」的异常走 log
 log = "0.4"
+# ADR-0082：订阅文件名/包装 sha256（workspace 既有依赖，storage 已使用）
+sha2 = { workspace = true }
 # FRB 运行时：版本与 codegen 严格锁定（ADR-0016「FRB 版本锁死，升级须过四门」）
 flutter_rust_bridge = "=2.13.0"
 

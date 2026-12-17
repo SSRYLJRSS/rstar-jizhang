@@ -445,6 +445,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RefundDto> dco_decode_list_refund_dto(dynamic raw);
 
   @protected
+  List<RuleAppDto> dco_decode_list_rule_app_dto(dynamic raw);
+
+  @protected
+  List<RuleModeDto> dco_decode_list_rule_mode_dto(dynamic raw);
+
+  @protected
+  List<RuleModeStateDto> dco_decode_list_rule_mode_state_dto(dynamic raw);
+
+  @protected
+  List<RuleSceneDto> dco_decode_list_rule_scene_dto(dynamic raw);
+
+  @protected
+  List<RuleSubscriptionDto> dco_decode_list_rule_subscription_dto(dynamic raw);
+
+  @protected
+  List<RuleVersionDto> dco_decode_list_rule_version_dto(dynamic raw);
+
+  @protected
   List<SharedLimitDto> dco_decode_list_shared_limit_dto(dynamic raw);
 
   @protected
@@ -502,6 +520,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  OverridesStatusDto dco_decode_overrides_status_dto(dynamic raw);
+
+  @protected
   PhotoRefDto dco_decode_photo_ref_dto(dynamic raw);
 
   @protected
@@ -535,6 +556,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw);
 
   @protected
+  RuleAppDto dco_decode_rule_app_dto(dynamic raw);
+
+  @protected
+  RuleCatalogDto dco_decode_rule_catalog_dto(dynamic raw);
+
+  @protected
+  RuleModeDto dco_decode_rule_mode_dto(dynamic raw);
+
+  @protected
+  RuleModeStateDto dco_decode_rule_mode_state_dto(dynamic raw);
+
+  @protected
+  RuleSceneDto dco_decode_rule_scene_dto(dynamic raw);
+
+  @protected
+  RuleSubscriptionDto dco_decode_rule_subscription_dto(dynamic raw);
+
+  @protected
+  RuleVersionDto dco_decode_rule_version_dto(dynamic raw);
+
+  @protected
   SearchFilterDto dco_decode_search_filter_dto(dynamic raw);
 
   @protected
@@ -550,6 +592,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SplitPartInput dco_decode_split_part_input(dynamic raw);
 
   @protected
+  SubscriptionsReloadDto dco_decode_subscriptions_reload_dto(dynamic raw);
+
+  @protected
   TemplateDto dco_decode_template_dto(dynamic raw);
 
   @protected
@@ -562,6 +607,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferComboGroupDto dco_decode_transfer_combo_group_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -1122,6 +1173,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RefundDto> sse_decode_list_refund_dto(SseDeserializer deserializer);
 
   @protected
+  List<RuleAppDto> sse_decode_list_rule_app_dto(SseDeserializer deserializer);
+
+  @protected
+  List<RuleModeDto> sse_decode_list_rule_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  List<RuleModeStateDto> sse_decode_list_rule_mode_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RuleSceneDto> sse_decode_list_rule_scene_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RuleSubscriptionDto> sse_decode_list_rule_subscription_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RuleVersionDto> sse_decode_list_rule_version_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SharedLimitDto> sse_decode_list_shared_limit_dto(
     SseDeserializer deserializer,
   );
@@ -1191,6 +1268,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  OverridesStatusDto sse_decode_overrides_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PhotoRefDto sse_decode_photo_ref_dto(SseDeserializer deserializer);
 
   @protected
@@ -1228,6 +1310,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RuleAppDto sse_decode_rule_app_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleCatalogDto sse_decode_rule_catalog_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleModeDto sse_decode_rule_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleModeStateDto sse_decode_rule_mode_state_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleSceneDto sse_decode_rule_scene_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleSubscriptionDto sse_decode_rule_subscription_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RuleVersionDto sse_decode_rule_version_dto(SseDeserializer deserializer);
+
+  @protected
   SearchFilterDto sse_decode_search_filter_dto(SseDeserializer deserializer);
 
   @protected
@@ -1241,6 +1346,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SplitPartInput sse_decode_split_part_input(SseDeserializer deserializer);
+
+  @protected
+  SubscriptionsReloadDto sse_decode_subscriptions_reload_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TemplateDto sse_decode_template_dto(SseDeserializer deserializer);
@@ -1259,6 +1369,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransferComboGroupDto sse_decode_transfer_combo_group_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -1996,6 +2112,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rule_app_dto(
+    List<RuleAppDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_mode_dto(
+    List<RuleModeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_mode_state_dto(
+    List<RuleModeStateDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_scene_dto(
+    List<RuleSceneDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_subscription_dto(
+    List<RuleSubscriptionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_version_dto(
+    List<RuleVersionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_shared_limit_dto(
     List<SharedLimitDto> self,
     SseSerializer serializer,
@@ -2089,6 +2241,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_overrides_status_dto(
+    OverridesStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_photo_ref_dto(PhotoRefDto self, SseSerializer serializer);
 
   @protected
@@ -2137,6 +2295,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_rule_app_dto(RuleAppDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rule_catalog_dto(
+    RuleCatalogDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_mode_dto(RuleModeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rule_mode_state_dto(
+    RuleModeStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_scene_dto(RuleSceneDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rule_subscription_dto(
+    RuleSubscriptionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_version_dto(
+    RuleVersionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_search_filter_dto(
     SearchFilterDto self,
     SseSerializer serializer,
@@ -2164,6 +2355,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_subscriptions_reload_dto(
+    SubscriptionsReloadDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_template_dto(TemplateDto self, SseSerializer serializer);
 
   @protected
@@ -2183,6 +2380,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     TransferComboGroupDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

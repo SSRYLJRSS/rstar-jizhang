@@ -22,61 +22,50 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::SystemTime;
 
 use jni::objects::{JClass, JIntArray, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use rstar_core::i18n::Lang;
 
-/// 规则文件缓存：路径 + mtime+len 不变就不重读（ADR-0058）。
-struct RulesCache {
-    path: PathBuf,
-    mtime: Option<SystemTime>,
-    len: u64,
-    rules: rstar_autoparse::Ruleset,
-}
+/// 用户覆盖阻断诊断节流：键 `(channel|pkg|scene|reason)` -> 上次写入毫秒。
+static BLOCK_DIAG_LAST: Mutex<Option<std::collections::HashMap<String, i64>>> = Mutex::new(None);
 
-static RULES: Mutex<Option<RulesCache>> = Mutex::new(None);
-
-/// 读取规则文件：优先外部私有目录（PC 可 adb push），否则内部 filesDir。
-/// 缺失/解析失败回退内置（空覆盖）。
-fn load_rules(
-    internal: &std::path::Path,
-    external: Option<&std::path::Path>,
-) -> rstar_autoparse::Ruleset {
-    let mut path = internal.join("rules").join("auto_rules.ini");
-    if let Some(ext) = external {
-        let candidate = ext.join("rules").join("auto_rules.ini");
-        if candidate.exists() {
-            path = candidate;
+/// 每 `(channel,pkg,scene,reason)` 60 秒最多一行脱敏阻断诊断。
+fn auto_block_diag(
+    env: &mut JNIEnv<'_>,
+    thiz: &JObject<'_>,
+    channel: &str,
+    pkg: &str,
+    scene: &str,
+    reason: &str,
+) {
+    let now = wall_clock_ms();
+    let key = format!("{channel}|{pkg}|{scene}|{reason}");
+    let should_write = {
+        let Ok(mut guard) = BLOCK_DIAG_LAST.lock() else {
+            return;
+        };
+        let map = guard.get_or_insert_with(std::collections::HashMap::new);
+        let last = map.get(&key).copied().unwrap_or(i64::MIN);
+        if now.saturating_sub(last) < 60_000 {
+            false
+        } else {
+            map.insert(key, now);
+            true
         }
-    }
-    let meta = std::fs::metadata(&path).ok();
-    let mtime = meta.as_ref().and_then(|m| m.modified().ok());
-    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-    let Ok(mut guard) = RULES.lock() else {
-        return rstar_autoparse::Ruleset::builtin();
     };
-    if let Some(c) = guard.as_ref() {
-        if c.path == path && c.mtime == mtime && c.len == len {
-            return c.rules.clone();
-        }
+    if should_write {
+        let line = format!(
+            "auto_block channel={} pkg={} scene={} reason={} result={}",
+            jni_diag_token(channel),
+            jni_diag_token(pkg),
+            jni_diag_token(scene),
+            jni_diag_token(reason),
+            crate::auto_result::RESULT_DISABLED
+        );
+        auto_write_diag(env, thiz, &line);
     }
-    let rules = match std::fs::read_to_string(&path) {
-        Ok(text) => crate::rules::parse_rules(&text).unwrap_or_else(|e| {
-            log::warn!("自动记账规则解析失败，回退内置: {e}");
-            rstar_autoparse::Ruleset::builtin()
-        }),
-        Err(_) => rstar_autoparse::Ruleset::builtin(),
-    };
-    *guard = Some(RulesCache {
-        path,
-        mtime,
-        len,
-        rules: rules.clone(),
-    });
-    rules
 }
 
 /// 读取 Java `int[]`（null 视为空数组；读取失败返回 None 由调用方按参数异常兜底）。
@@ -118,11 +107,63 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeIsW
     package: JString<'local>,
 ) -> jboolean {
     let pkg = jstring_to_string(&mut env, &package);
-    if crate::auto::app_key_for_pkg(&pkg).is_some() {
+    if crate::subscription::jni_is_watched_package(&pkg) {
         1
     } else {
         0
     }
+}
+
+/// JNI 导出：重扫订阅/覆盖、重算三类集合并原子写快照；非阻塞探测恢复门。
+/// 返回当前 version（u64 以 jlong 位模式返回；失效/拒绝时为高位置 1）。
+fn native_refresh_watched_impl(env: &mut JNIEnv<'_>, files_dir: JString<'_>) -> jlong {
+    let files_dir = jstring_to_string(env, &files_dir);
+    if files_dir.is_empty() {
+        return crate::subscription::native_watched_version() as jlong;
+    }
+    crate::subscription::native_refresh_watched(std::path::Path::new(&files_dir)) as jlong
+}
+
+/// JNI 导出（`RstarAccessibilityService` 形态）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeRefreshWatched<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    files_dir: JString<'local>,
+) -> jlong {
+    native_refresh_watched_impl(&mut env, files_dir)
+}
+
+/// JNI 导出（`WatchedPackages` 形态，供 M2 Java 类声明使用）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_WatchedPackages_nativeRefreshWatched<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    files_dir: JString<'local>,
+) -> jlong {
+    native_refresh_watched_impl(&mut env, files_dir)
+}
+
+/// JNI 导出：当前快照 version（未初始化 0；失效/恢复中/待救援为高位置 1）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeWatchedVersion<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jlong {
+    crate::subscription::native_watched_version() as jlong
+}
+
+/// JNI 导出（`WatchedPackages` 形态）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cxincx_rstar_WatchedPackages_nativeWatchedVersion<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jlong {
+    crate::subscription::native_watched_version() as jlong
 }
 
 /// JNI 导出：处理一次无障碍事件（文本列表）。
@@ -183,7 +224,10 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
     let ext = service_external_files_dir(&mut env, &thiz);
-    let rules = load_rules(&dir, ext.as_deref());
+    let rules = crate::rules::load_rules(&dir, ext.as_deref());
+    let rules_dir = dir.join("rules");
+    let overrides = crate::overrides::load_overrides(&rules_dir);
+    let packs = crate::subscription::active_packs(&rules_dir);
     // 详情页本地时间换算 UTC 需要当前时区偏移（不新增 JNI 签名，直接查 Java 默认时区）。
     let utc_offset_ms = local_utc_offset_ms(&mut env, now);
     // 规则引擎解析（引擎内部对 own UI / 忽略页再兜一次）
@@ -196,7 +240,22 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         hour,
         extra_ali_activities: &[],
     };
-    let outcome = rstar_autoparse::parse_with_rules(input, &rules);
+    let candidates = rstar_autoparse::RuleCandidates {
+        builtin: Some(&rules),
+        subscriptions: &packs,
+    };
+    let outcome = rstar_autoparse::parse_candidates_with_overrides(input, &candidates, &overrides);
+    if let Some(reason) = outcome.blocked {
+        auto_block_diag(
+            &mut env,
+            &thiz,
+            "a11y",
+            &pkg,
+            outcome.scene_id.as_str(),
+            reason.as_str(),
+        );
+        return crate::auto_result::RESULT_DISABLED;
+    }
     let Some(draft) = outcome.draft else {
         if rstar_autoparse::is_stale_detail(outcome.page, &list, now, utc_offset_ms) {
             // 旧账单详情页不产草稿：只记诊断计数身份，不落页面原文。
@@ -357,7 +416,29 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         utc_offset_ms,
         hour,
     };
-    let parsed = match rstar_autoparse::ocr::parse_ocr(&input) {
+    // ADR-0082：先取 filesDir，再加载覆盖，再解析；目录失败一律返回 8。
+    let Some(dir) = service_files_dir(&mut env, &svc) else {
+        let line = format!(
+            "auto_ocr stage=files_dir pkg={} lines={} result={} reason=StorageError",
+            jni_diag_token(&pkg),
+            lines.len(),
+            crate::ocr_result::OCR_STORAGE_ERROR
+        );
+        auto_write_diag(&mut env, &svc, &line);
+        return crate::ocr_result::OCR_STORAGE_ERROR;
+    };
+    let rules_dir = dir.join("rules");
+    let overrides = crate::overrides::load_overrides(&rules_dir);
+    let packs = crate::subscription::active_packs(&rules_dir);
+    let candidates = rstar_autoparse::ocr::OcrCandidates {
+        builtin: rstar_autoparse::ocr::OCR_RULES,
+        subscriptions: &packs,
+    };
+    let parsed = match rstar_autoparse::ocr::parse_ocr_candidates_with_overrides(
+        &input,
+        &candidates,
+        &overrides,
+    ) {
         Ok(parsed) => parsed,
         Err(error) => {
             let code = crate::ocr_result::parse_error_code(&error);
@@ -384,16 +465,6 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         );
         auto_write_diag(&mut env, &svc, &line);
         return crate::ocr_result::OCR_INTERNAL_ERROR;
-    };
-    let Some(dir) = service_files_dir(&mut env, &svc) else {
-        let line = format!(
-            "auto_ocr stage=files_dir pkg={} lines={} result={} reason=StorageError",
-            jni_diag_token(&pkg),
-            lines.len(),
-            crate::ocr_result::OCR_STORAGE_ERROR
-        );
-        auto_write_diag(&mut env, &svc, &line);
-        return crate::ocr_result::OCR_STORAGE_ERROR;
     };
     let db_path = dir.join("ledger.db");
     let signature = rstar_autoparse::ocr::ocr_page_signature(&lines);
@@ -474,11 +545,31 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeRul
     let info = match service_files_dir(&mut env, &thiz) {
         Some(dir) => {
             let ext = service_external_files_dir(&mut env, &thiz);
-            let r = load_rules(&dir, ext.as_deref());
+            let r = crate::rules::load_rules(&dir, ext.as_deref());
+            let rules_dir = dir.join("rules");
+            let (overrides, status) = crate::overrides::load_overrides_with_status(&rules_dir);
+            let override_state = if !status.loaded {
+                if crate::overrides::overrides_path(&rules_dir).exists() {
+                    "warn"
+                } else {
+                    "missing"
+                }
+            } else {
+                "ok"
+            };
+            let scenes_off = overrides
+                .scenes
+                .iter()
+                .filter(|s| s.enabled == Some(false))
+                .count();
+            let modes_off: usize = overrides.scenes.iter().map(|s| s.modes_off.len()).sum();
             format!(
-                "extra={} categories={}",
+                "extra={} categories={} overrides={} scenes_off={} modes_off={}",
                 r.extra_ali_activities.len(),
-                r.category_overrides.len()
+                r.category_overrides.len(),
+                override_state,
+                scenes_off,
+                modes_off
             )
         }
         None => "no-files-dir".to_string(),
@@ -521,21 +612,51 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
             texts.push(line.to_string());
         }
     }
-    if texts.iter().all(|t| t.is_empty()) {
-        return crate::auto_result::RESULT_NOT_RECOGNIZED;
-    }
     let now = now_ms;
     let hour = hour.clamp(0, 23) as u32;
     let lang = service_lang(&mut env, &thiz);
+    // ADR-0082：先取 filesDir，再加载覆盖，再解析；目录失败脱敏诊断并直接返回 0。
+    let Some(dir) = service_files_dir(&mut env, &thiz) else {
+        let line = format!(
+            "auto_notice stage=files_dir pkg={} result=0 reason=StorageError",
+            jni_diag_token(&pkg)
+        );
+        auto_write_diag(&mut env, &thiz, &line);
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
+    };
+    if texts.iter().all(|t| t.is_empty()) {
+        return crate::auto_result::RESULT_NOT_RECOGNIZED;
+    }
     if crate::auto::precheck(&texts, now, None) == crate::auto::Verdict::Skip {
         return crate::auto_result::RESULT_NOT_RECOGNIZED;
     }
-    let outcome = rstar_autoparse::parse_notification(&pkg, &texts, now, hour);
-    let Some(draft) = outcome.draft else {
-        return crate::auto_result::RESULT_NOT_RECOGNIZED;
+    let rules_dir = dir.join("rules");
+    let overrides = crate::overrides::load_overrides(&rules_dir);
+    let packs = crate::subscription::active_packs(&rules_dir);
+    let candidates = rstar_autoparse::RuleCandidates {
+        builtin: None,
+        subscriptions: &packs,
     };
-    let Some(dir) = service_files_dir(&mut env, &thiz) else {
-        log::error!("通知解析取 filesDir 失败，跳过 pkg={pkg}");
+    let outcome = rstar_autoparse::parse_notification_candidates_with_overrides(
+        &pkg,
+        &texts,
+        now,
+        hour,
+        &candidates,
+        &overrides,
+    );
+    if let Some(reason) = outcome.blocked {
+        auto_block_diag(
+            &mut env,
+            &thiz,
+            "notice",
+            &pkg,
+            outcome.scene_id.as_str(),
+            reason.as_str(),
+        );
+        return crate::auto_result::RESULT_DISABLED;
+    }
+    let Some(draft) = outcome.draft else {
         return crate::auto_result::RESULT_NOT_RECOGNIZED;
     };
     // 通知身份用 `sbn.getKey()`（同一条通知的多次更新稳定）+ 金额：

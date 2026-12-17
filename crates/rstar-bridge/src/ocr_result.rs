@@ -73,7 +73,9 @@ pub(crate) fn parse_error_code(error: &OcrParseError) -> i32 {
         | OcrParseError::MultipleAmounts
         | OcrParseError::FailedPage
         | OcrParseError::NoAmount
-        | OcrParseError::NoTime => OCR_NOT_RECOGNIZED,
+        | OcrParseError::NoTime
+        | OcrParseError::SceneDisabled
+        | OcrParseError::ModeDisabled => OCR_NOT_RECOGNIZED,
         OcrParseError::CurrencyAmbiguous => OCR_CURRENCY_AMBIGUOUS,
         OcrParseError::DirectionAmbiguous => OCR_DIRECTION_AMBIGUOUS,
         OcrParseError::NoText => OCR_NO_TEXT,
@@ -134,6 +136,8 @@ mod tests {
             (OcrParseError::FailedPage, 0),
             (OcrParseError::NoAmount, 0),
             (OcrParseError::NoTime, 0),
+            (OcrParseError::SceneDisabled, 0),
+            (OcrParseError::ModeDisabled, 0),
             (OcrParseError::CurrencyAmbiguous, 5),
             (OcrParseError::DirectionAmbiguous, 6),
             (OcrParseError::NoText, 7),

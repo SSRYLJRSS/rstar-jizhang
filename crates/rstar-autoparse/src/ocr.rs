@@ -69,6 +69,10 @@ pub enum OcrParseError {
     CurrencyAmbiguous,
     /// 无法确定唯一收支方向。
     DirectionAmbiguous,
+    /// 场景被用户覆盖关闭（ADR-0082）；稳定名为 snake_case。
+    SceneDisabled,
+    /// 方式被用户覆盖关闭（ADR-0082）；稳定名为 snake_case。
+    ModeDisabled,
 }
 
 impl OcrParseError {
@@ -86,6 +90,8 @@ impl OcrParseError {
             OcrParseError::NoTime => "NoTime",
             OcrParseError::CurrencyAmbiguous => "CurrencyAmbiguous",
             OcrParseError::DirectionAmbiguous => "DirectionAmbiguous",
+            OcrParseError::SceneDisabled => "scene_disabled",
+            OcrParseError::ModeDisabled => "mode_disabled",
         }
     }
 }
@@ -592,6 +598,26 @@ pub struct OcrParsed {
     pub rule_id: Option<&'static str>,
     /// 参与命中行的最低置信度（千分位）。
     pub min_conf_permille: i32,
+    /// 显式场景 id（ADR-0082）。
+    pub scene_id: crate::catalog::SceneId,
+}
+
+/// OCR 候选来源：内置规则表 + 启用订阅规则包（ADR-0082）。
+pub struct OcrCandidates<'a> {
+    /// 内置 OCR 规则表（通常为 [`OCR_RULES`]）。
+    pub builtin: &'static [OcrRule],
+    /// 启用订阅的已编译规则包。
+    pub subscriptions: &'a [crate::v1rules::V1RulePack],
+}
+
+impl OcrCandidates<'static> {
+    /// 仅内置候选（无订阅）。
+    pub fn builtin_only() -> OcrCandidates<'static> {
+        OcrCandidates {
+            builtin: OCR_RULES,
+            subscriptions: &[],
+        }
+    }
 }
 
 impl fmt::Debug for OcrParsed {
@@ -2472,8 +2498,8 @@ fn is_list_page(lines: &[OcrLine]) -> bool {
     list_anchor && amount_lines >= 2
 }
 
-struct RuleMatch {
-    rule: &'static OcrRule,
+struct RuleMatch<'a> {
+    rule: &'a OcrRule,
     version_unknown: bool,
     all_lines: Vec<usize>,
     status_lines: Vec<usize>,
@@ -2531,11 +2557,13 @@ fn wechat_merchant_transfer_detail_lines(ordered: &OrderedLines<'_>) -> Option<V
     (hits.len() >= 2 && has_core).then_some(hits)
 }
 
-fn match_rule(
+fn match_rule<'a>(
     input: &OcrInput<'_>,
     ordered: &OrderedLines<'_>,
-) -> Result<RuleMatch, OcrParseError> {
-    let candidates: Vec<&'static OcrRule> = OCR_RULES
+    rules: &'a [OcrRule],
+    ignore_version: bool,
+) -> Result<RuleMatch<'a>, OcrParseError> {
+    let candidates: Vec<&OcrRule> = rules
         .iter()
         .filter(|r| r.packages.contains(&input.package))
         .collect();
@@ -2608,6 +2636,14 @@ fn match_rule(
             continue;
         }
         if let Some(prefix) = rule.version_prefix {
+            if ignore_version {
+                return Ok(RuleMatch {
+                    rule,
+                    version_unknown: false,
+                    all_lines: matched_lines,
+                    status_lines,
+                });
+            }
             let version = input.version_name.trim();
             if version.is_empty() {
                 return Ok(RuleMatch {
@@ -3195,14 +3231,120 @@ fn merge_merchant_remark_note(merchant: Option<&str>, remark: Option<&str>) -> S
     }
 }
 
+fn scene_for_ocr_rule(rule_id: &str) -> crate::catalog::SceneId {
+    use crate::catalog::SceneId;
+    match rule_id {
+        "wechat.ocr.pay_detail" | "wechat.ocr.pay_detail_en" => SceneId::WechatPaySuccess,
+        "wechat.ocr.receive_detail_en" => SceneId::WechatReceive,
+        "wechat.ocr.bill_detail" => SceneId::WechatBillDetail,
+        "wechat.ocr.merchant_transfer" => SceneId::WechatMerchantTransfer,
+        "alipay.ocr.bill_detail" => SceneId::AlipayOcrDetail,
+        _ => SceneId::Unknown,
+    }
+}
+
+fn spec_matches_pkg(spec: &str, pkg: &str) -> bool {
+    if spec.ends_with('.') {
+        pkg.starts_with(spec)
+    } else {
+        pkg == spec
+    }
+}
+
 /// OCR 解析入口（纯函数）：返回草稿、规范币种与非终态 notes。
 pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
+    parse_ocr_candidates_with_overrides(
+        input,
+        &OcrCandidates::builtin_only(),
+        &crate::overrides::Overrides::empty(),
+    )
+}
+
+/// 带用户覆盖的 OCR 解析（无订阅薄封装，ADR-0082）。
+pub fn parse_ocr_with_overrides(
+    input: &OcrInput<'_>,
+    overrides: &crate::overrides::Overrides,
+) -> OcrOutcome {
+    parse_ocr_candidates_with_overrides(input, &OcrCandidates::builtin_only(), overrides)
+}
+
+/// OCR 候选解析：订阅优先、内置兜底，并应用场景/方式覆盖（ADR-0082）。
+pub fn parse_ocr_candidates_with_overrides(
+    input: &OcrInput<'_>,
+    candidates: &OcrCandidates<'_>,
+    overrides: &crate::overrides::Overrides,
+) -> OcrOutcome {
     if input.lines.iter().all(|l| l.text.trim().is_empty()) {
         return Err(OcrParseError::NoText);
     }
-    let has_package = OCR_RULES
+    let builtin_supports = candidates
+        .builtin
         .iter()
         .any(|r| r.packages.contains(&input.package));
+    let sub_supports = candidates.subscriptions.iter().any(|pack| {
+        pack.apps.iter().any(|app| {
+            app.package_names
+                .iter()
+                .any(|spec| spec_matches_pkg(spec, input.package))
+        })
+    });
+    if !builtin_supports && !sub_supports {
+        return Err(OcrParseError::UnsupportedPackage);
+    }
+    if is_list_page(input.lines) {
+        return Err(OcrParseError::ListPage);
+    }
+    for pack in candidates.subscriptions {
+        if let Some(result) = crate::v1rules::eval_ocr(pack, input, overrides) {
+            if !overrides.scene_enabled(input.package, result.scene_id.as_str()) {
+                return Err(OcrParseError::SceneDisabled);
+            }
+            if !overrides.mode_enabled(
+                input.package,
+                result.scene_id.as_str(),
+                crate::catalog::RuleMode::Ocr,
+            ) {
+                return Err(OcrParseError::ModeDisabled);
+            }
+            let scene_id = result.scene_id.clone();
+            let outcome = ParseOutcome {
+                page: result.page,
+                draft: Some(result.draft),
+                account_name: result.account_name,
+                target_account_name: result.target_account_name,
+                category_name: result.category_name,
+                merchant: result.merchant,
+                scene_id: scene_id.clone(),
+                blocked: None,
+            };
+            return Ok(OcrParsed {
+                outcome,
+                currency: result.currency.unwrap_or_else(|| "CNY".to_string()),
+                notes: OcrParseNotes {
+                    version_unknown: result.version_unknown,
+                    low_confidence: false,
+                },
+                rule_id: None,
+                min_conf_permille: 1000,
+                scene_id,
+            });
+        }
+    }
+    if builtin_supports {
+        return parse_ocr_builtin_with_rules(input, candidates.builtin, overrides);
+    }
+    Err(OcrParseError::NoRule)
+}
+
+fn parse_ocr_builtin_with_rules(
+    input: &OcrInput<'_>,
+    rules: &[OcrRule],
+    overrides: &crate::overrides::Overrides,
+) -> OcrOutcome {
+    if input.lines.iter().all(|l| l.text.trim().is_empty()) {
+        return Err(OcrParseError::NoText);
+    }
+    let has_package = rules.iter().any(|r| r.packages.contains(&input.package));
     if !has_package {
         return Err(OcrParseError::UnsupportedPackage);
     }
@@ -3210,8 +3352,20 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
         return Err(OcrParseError::ListPage);
     }
     let ordered = OrderedLines::new(input.lines);
-    let matched = match_rule(input, &ordered)?;
+    let ignore_version = overrides.ignore_version(input.package);
+    let matched = match_rule(input, &ordered, rules, ignore_version)?;
     let rule = matched.rule;
+    let scene_id = scene_for_ocr_rule(rule.id);
+    if !overrides.scene_enabled(input.package, scene_id.as_str()) {
+        return Err(OcrParseError::SceneDisabled);
+    }
+    if !overrides.mode_enabled(
+        input.package,
+        scene_id.as_str(),
+        crate::catalog::RuleMode::Ocr,
+    ) {
+        return Err(OcrParseError::ModeDisabled);
+    }
     let pairs = collect_rule_pairs(&ordered, rule);
 
     let mut amount_candidates: Vec<(i64, Option<AmountSign>)> = Vec::new();
@@ -3375,6 +3529,8 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
         target_account_name: None,
         category_name: None,
         merchant,
+        scene_id: scene_id.clone(),
+        blocked: None,
     };
     Ok(OcrParsed {
         outcome,
@@ -3382,6 +3538,7 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
         notes,
         rule_id: Some(rule.id),
         min_conf_permille: min_conf,
+        scene_id,
     })
 }
 

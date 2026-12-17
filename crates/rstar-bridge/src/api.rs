@@ -879,6 +879,8 @@ pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, 
 pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
     let dir_path = std::path::PathBuf::from(&dir);
+    // ADR-0082：启动时同步待救援标记（只置位；见标记则失效并移出旧快照，不扫描残 live）。
+    crate::subscription::sync_marker_on_open_db(&dir_path.join("rules"));
     let path = dir_path.join("ledger.db");
     let pending_now = PENDING_MIGRATION
         .lock()
@@ -13591,6 +13593,313 @@ pub fn commit_ledger_restore(
         at_ms,
         replaced: outcome.restore.replaced,
     })
+}
+
+// ===== ADR-0082：规则目录 / 覆盖 / 订阅（M1 冻结 DTO 与 API） =====
+
+/// 规则方式（a11y / notice / ocr）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleModeDto {
+    /// 无障碍页面事件。
+    A11y,
+    /// 通知监听。
+    Notice,
+    /// 截图 OCR。
+    Ocr,
+}
+
+/// 单条候选规则的版本约束摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleVersionDto {
+    /// 稳定规则 id。
+    pub rule_id: String,
+    /// 规则方式。
+    pub mode: RuleModeDto,
+    /// `"prefix"` | `"none"` | `"codes"` | `"names"`。
+    pub kind: String,
+    /// 版本前缀（仅 prefix）。
+    pub prefix: Option<String>,
+    /// l10n 模板键（不拼中文）。
+    pub summary_key: String,
+    /// 模板参数（如前缀原文）。
+    pub summary_arg: Option<String>,
+}
+
+/// 场景内某方式的生效状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleModeStateDto {
+    /// 方式。
+    pub mode: RuleModeDto,
+    /// 是否生效（声明且未被 modes_off 关闭）。
+    pub enabled: bool,
+}
+
+/// 场景生效视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSceneDto {
+    /// 稳定 scene_id。
+    pub id: String,
+    /// 内置场景 l10n 键；订阅场景为 None。
+    pub name_key: Option<String>,
+    /// 订阅 v1 场景中文/默认名。
+    pub name: Option<String>,
+    /// 订阅 v1 场景英文名。
+    pub name_en: Option<String>,
+    /// 订阅场景别名（搜索/技术详情）。
+    pub aliases: Vec<String>,
+    /// 场景生效值。
+    pub enabled: bool,
+    /// 仅声明的方式及生效状态。
+    pub modes: Vec<RuleModeStateDto>,
+    /// 所有候选规则逐条列出的版本约束。
+    pub versions: Vec<RuleVersionDto>,
+    /// `"builtin"` | `"subscription:<pack id>"`。
+    pub source: String,
+}
+
+/// 应用生效视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleAppDto {
+    /// canonical key 或 `sub:<pack_id>:<app_index>`。
+    pub key: String,
+    /// 运行匹配模式（前缀以 `.` 结尾），仅展示/诊断。
+    pub packages: Vec<String>,
+    /// 已装探测候选包。
+    pub probe_packages: Vec<String>,
+    /// 覆盖写入键（精确包名或前缀 spec）。
+    pub override_keys: Vec<String>,
+    /// 是否属于 a11y watch 集合（不是 UI 可见性）。
+    pub watched: bool,
+    /// 冻结的应用页签可见性。
+    pub visible_in_app_tab: bool,
+    /// 当前生效方式并集（信息字段，可为空）。
+    pub active_modes: Vec<RuleModeDto>,
+    /// 任一候选规则带版本约束。
+    pub has_version_constraints: bool,
+    /// 生效值：全部 override_keys 解析为 true 才为 true。
+    pub ignore_version: bool,
+    /// 是否内置应用。
+    pub builtin: bool,
+    /// 订阅 id（订阅应用）。
+    pub subscription_id: Option<String>,
+    /// 订阅显示名（内置应用 None，由 Dart l10n 提供）。
+    pub display_name: Option<String>,
+    /// 场景列表。
+    pub scenes: Vec<RuleSceneDto>,
+}
+
+/// 覆盖文件加载状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverridesStatusDto {
+    /// schema 合法且成功加载。
+    pub loaded: bool,
+    /// 仅行号+错误码（多项分号连接）。
+    pub warning: Option<String>,
+}
+
+/// 规则目录生效视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleCatalogDto {
+    /// DTO schema 版本（当前 1）。
+    pub schema_version: u32,
+    /// 应用视图列表。
+    pub apps: Vec<RuleAppDto>,
+    /// 覆盖文件状态。
+    pub overrides: OverridesStatusDto,
+}
+
+/// 订阅重载结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionsReloadDto {
+    /// 当前快照 version。
+    pub snapshot_version: u64,
+    /// 有效 wrapper 数（含停用）。
+    pub pack_count: u32,
+    /// a11y 监听集合。
+    pub watch: Vec<String>,
+    /// 通知放行集合。
+    pub notice: Vec<String>,
+    /// OCR 支持集合。
+    pub ocr: Vec<String>,
+    /// 仅稳定错误码+文件序号/行号，不含 URL/路径/正文。
+    pub warnings: Vec<String>,
+}
+
+/// 订阅列表条目（有效或损坏）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSubscriptionDto {
+    /// 有效订阅的 pack id；损坏文件为 None。
+    pub id: Option<String>,
+    /// 文件名 64 位小写 hex 键（删除用）。
+    pub file_key: String,
+    /// 显示名（displayName ?? pack.name）。
+    pub display_name: Option<String>,
+    /// 包内名称。
+    pub pack_name: String,
+    /// 包版本。
+    pub version: u32,
+    /// 是否启用。
+    pub enabled: bool,
+    /// 是否校验通过。
+    pub valid: bool,
+    /// 损坏/非法错误码。
+    pub error_code: Option<String>,
+    /// `link` | `file`。
+    pub source_kind: String,
+    /// 链接来源 URL（仅本机使用）。
+    pub source_url: Option<String>,
+    /// 文件来源 basename。
+    pub source_file_name: Option<String>,
+    /// 文件订阅更新锚点。
+    pub update_base_url: Option<String>,
+    /// 首次导入时间。
+    pub imported_at_ms: i64,
+    /// 最近更新时间。
+    pub updated_at_ms: i64,
+    /// 应用数。
+    pub app_count: u32,
+    /// 规则数。
+    pub rule_count: u32,
+}
+
+pub(crate) fn current_rules_dir() -> Option<std::path::PathBuf> {
+    let guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
+        eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
+        poisoned.into_inner()
+    });
+    guard
+        .as_ref()
+        .and_then(|p| p.parent().map(|parent| parent.join("rules")))
+}
+
+fn require_rules_dir() -> Result<std::path::PathBuf, String> {
+    current_rules_dir().ok_or_else(|| "rules_dir_unavailable".to_string())
+}
+
+/// 读取规则目录 + 覆盖 + 订阅生效视图（无订阅时仅内置）。
+pub fn rule_catalog() -> RuleCatalogDto {
+    let dir = current_rules_dir();
+    crate::subscription::rule_catalog_at(dir.as_deref())
+}
+
+/// 清除规则/覆盖/订阅派生缓存，并在同一函数内重算 watch/notice/ocr 集合与快照。
+pub fn invalidate_rule_caches() -> Result<RuleCatalogDto, String> {
+    let dir = require_rules_dir()?;
+    crate::rules::clear_rules_cache();
+    crate::overrides::clear_overrides_cache();
+    crate::subscription::clear_subscription_caches();
+    crate::subscription::refresh_watched(&dir, false)?;
+    Ok(crate::subscription::rule_catalog_at(Some(&dir)))
+}
+
+/// 重扫订阅 wrapper、重校验 v1、按启用状态重算三类集合并按内容变化升版写快照。
+pub fn reload_subscriptions() -> Result<SubscriptionsReloadDto, String> {
+    let dir = require_rules_dir()?;
+    crate::subscription::clear_subscription_caches();
+    crate::overrides::clear_overrides_cache();
+    let refresh = crate::subscription::refresh_watched(&dir, false)?;
+    Ok(SubscriptionsReloadDto {
+        snapshot_version: refresh.version,
+        pack_count: refresh.pack_count,
+        watch: refresh.watch,
+        notice: refresh.notice,
+        ocr: refresh.ocr,
+        warnings: refresh.warnings,
+    })
+}
+
+/// 列出全部订阅（有效 + 损坏）。
+pub fn rule_subscriptions() -> Result<Vec<RuleSubscriptionDto>, String> {
+    let dir = require_rules_dir()?;
+    Ok(crate::subscription::subscription_dtos(&dir))
+}
+
+/// 导入订阅包（同 id 需 `force_update` 且 version 严格前进）。
+pub fn import_rule_subscription(
+    pack_bytes: Vec<u8>,
+    display_name: Option<String>,
+    source_kind: String,
+    source_url: Option<String>,
+    source_file_name: Option<String>,
+    force_update: bool,
+) -> Result<RuleSubscriptionDto, String> {
+    let dir = require_rules_dir()?;
+    let now = wall_clock_ms();
+    let wrapper = crate::subscription::import_pack(
+        &dir,
+        &pack_bytes,
+        &source_kind,
+        source_url.as_deref(),
+        source_file_name.as_deref(),
+        display_name.as_deref(),
+        now,
+        force_update,
+    )?;
+    crate::rules::clear_rules_cache();
+    crate::overrides::clear_overrides_cache();
+    crate::subscription::refresh_watched(&dir, false)?;
+    crate::subscription::subscription_dtos(&dir)
+        .into_iter()
+        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
+        .ok_or_else(|| "storage_error".to_string())
+}
+
+/// 全量更新订阅包（version 必须严格前进）。
+pub fn update_rule_subscription(pack_bytes: Vec<u8>) -> Result<RuleSubscriptionDto, String> {
+    let dir = require_rules_dir()?;
+    let now = wall_clock_ms();
+    let wrapper = crate::subscription::update_pack(&dir, &pack_bytes, now)?;
+    crate::rules::clear_rules_cache();
+    crate::overrides::clear_overrides_cache();
+    crate::subscription::refresh_watched(&dir, false)?;
+    crate::subscription::subscription_dtos(&dir)
+        .into_iter()
+        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
+        .ok_or_else(|| "storage_error".to_string())
+}
+
+/// 重命名订阅（只写 displayName）。
+pub fn rename_rule_subscription(
+    id: String,
+    display_name: String,
+) -> Result<RuleSubscriptionDto, String> {
+    let dir = require_rules_dir()?;
+    let wrapper = crate::subscription::rename_subscription(&dir, &id, &display_name)?;
+    crate::subscription::refresh_watched(&dir, false)?;
+    crate::subscription::subscription_dtos(&dir)
+        .into_iter()
+        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
+        .ok_or_else(|| "storage_error".to_string())
+}
+
+/// 启用/停用订阅。
+pub fn set_rule_subscription_enabled(
+    id: String,
+    enabled: bool,
+) -> Result<RuleSubscriptionDto, String> {
+    let dir = require_rules_dir()?;
+    let wrapper = crate::subscription::set_subscription_enabled(&dir, &id, enabled)?;
+    crate::subscription::refresh_watched(&dir, false)?;
+    crate::subscription::subscription_dtos(&dir)
+        .into_iter()
+        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
+        .ok_or_else(|| "storage_error".to_string())
+}
+
+/// 删除订阅（只删 wrapper，不清覆盖文件）。
+pub fn delete_rule_subscription(id: String) -> Result<(), String> {
+    let dir = require_rules_dir()?;
+    crate::subscription::delete_subscription(&dir, &id)?;
+    crate::subscription::refresh_watched(&dir, false)?;
+    Ok(())
+}
+
+/// 删除损坏的订阅文件（按 `file_key` 64 位 hex）。
+pub fn delete_rule_subscription_file(file_key: String) -> Result<(), String> {
+    let dir = require_rules_dir()?;
+    crate::subscription::delete_subscription_file(&dir, &file_key)?;
+    crate::subscription::refresh_watched(&dir, false)?;
+    Ok(())
 }
 
 #[cfg(test)]

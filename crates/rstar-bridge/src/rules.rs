@@ -5,7 +5,65 @@
 //! - 中文逗号 `，` 不作分隔符（`付款方式，零钱` 必须原样保留）；
 //! - 未知 section/key 忽略（前向兼容）；页面谓词不在此文件里。
 
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
 use rstar_autoparse::Ruleset;
+
+/// 规则文件缓存：路径 + mtime+len 不变就不重读（ADR-0058）。
+struct RulesCache {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    len: u64,
+    rules: Ruleset,
+}
+
+static RULES: Mutex<Option<RulesCache>> = Mutex::new(None);
+
+/// 读取规则文件：内部 `filesDir/rules/auto_rules.ini` 优先，外部候选存在时覆盖。
+/// 缺失/解析失败回退内置（空覆盖）。
+pub fn load_rules(internal: &Path, external: Option<&Path>) -> Ruleset {
+    let mut path = internal.join("rules").join("auto_rules.ini");
+    if let Some(ext) = external {
+        let candidate = ext.join("rules").join("auto_rules.ini");
+        if candidate.exists() {
+            path = candidate;
+        }
+    }
+    let meta = std::fs::metadata(&path).ok();
+    let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let Ok(mut guard) = RULES.lock() else {
+        return Ruleset::builtin();
+    };
+    if let Some(c) = guard.as_ref() {
+        if c.path == path && c.mtime == mtime && c.len == len {
+            return c.rules.clone();
+        }
+    }
+    let rules = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_rules(&text).unwrap_or_else(|e| {
+            log::warn!("自动记账规则解析失败，回退内置: {e}");
+            Ruleset::builtin()
+        }),
+        Err(_) => Ruleset::builtin(),
+    };
+    *guard = Some(RulesCache {
+        path,
+        mtime,
+        len,
+        rules: rules.clone(),
+    });
+    rules
+}
+
+/// 清规则文件缓存（覆盖/订阅刷新后强制重读）。
+pub fn clear_rules_cache() {
+    if let Ok(mut guard) = RULES.lock() {
+        *guard = None;
+    }
+}
 
 /// 解析规则文件；语法错误返回带行号的错误，调用方回退内置规则。
 pub fn parse_rules(text: &str) -> Result<Ruleset, String> {

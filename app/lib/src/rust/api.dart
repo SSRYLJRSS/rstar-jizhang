@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_on`, `read_sidecar`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn`, `write_detail_snapshot`, `write_sidecar`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_on`, `read_sidecar`, `recalc_accounts_checked`, `recent_remarks_on`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `run_due_cycles_on`, `run_family_cycle_on`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn`, `write_detail_snapshot`, `write_sidecar`, `xxjz_dto`, `xxjz_nonce`, `xxjz_paths`, `xxjz_sheet_generation`, `xxjz_sheet_i64`, `xxjz_sheet_merge_summaries`, `xxjz_sheet_nonce`, `xxjz_sheet_photo_root`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`, `XxjzSheetTicketState`, `XxjzTicketState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// 查询迁移预览（仅 pending；v12/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
 Future<MigrationPreviewDto> getMigrationPreview({required String dir}) =>
@@ -1782,6 +1782,70 @@ Future<LedgerRestoreDto> commitLedgerRestore({
   allowMissing: allowMissing,
   confirmToken: confirmToken,
 );
+
+/// 读取规则目录 + 覆盖 + 订阅生效视图（无订阅时仅内置）。
+Future<RuleCatalogDto> ruleCatalog() =>
+    RustLib.instance.api.crateApiRuleCatalog();
+
+/// 清除规则/覆盖/订阅派生缓存，并在同一函数内重算 watch/notice/ocr 集合与快照。
+Future<RuleCatalogDto> invalidateRuleCaches() =>
+    RustLib.instance.api.crateApiInvalidateRuleCaches();
+
+/// 重扫订阅 wrapper、重校验 v1、按启用状态重算三类集合并按内容变化升版写快照。
+Future<SubscriptionsReloadDto> reloadSubscriptions() =>
+    RustLib.instance.api.crateApiReloadSubscriptions();
+
+/// 列出全部订阅（有效 + 损坏）。
+Future<List<RuleSubscriptionDto>> ruleSubscriptions() =>
+    RustLib.instance.api.crateApiRuleSubscriptions();
+
+/// 导入订阅包（同 id 需 `force_update` 且 version 严格前进）。
+Future<RuleSubscriptionDto> importRuleSubscription({
+  required List<int> packBytes,
+  String? displayName,
+  required String sourceKind,
+  String? sourceUrl,
+  String? sourceFileName,
+  required bool forceUpdate,
+}) => RustLib.instance.api.crateApiImportRuleSubscription(
+  packBytes: packBytes,
+  displayName: displayName,
+  sourceKind: sourceKind,
+  sourceUrl: sourceUrl,
+  sourceFileName: sourceFileName,
+  forceUpdate: forceUpdate,
+);
+
+/// 全量更新订阅包（version 必须严格前进）。
+Future<RuleSubscriptionDto> updateRuleSubscription({
+  required List<int> packBytes,
+}) => RustLib.instance.api.crateApiUpdateRuleSubscription(packBytes: packBytes);
+
+/// 重命名订阅（只写 displayName）。
+Future<RuleSubscriptionDto> renameRuleSubscription({
+  required String id,
+  required String displayName,
+}) => RustLib.instance.api.crateApiRenameRuleSubscription(
+  id: id,
+  displayName: displayName,
+);
+
+/// 启用/停用订阅。
+Future<RuleSubscriptionDto> setRuleSubscriptionEnabled({
+  required String id,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiSetRuleSubscriptionEnabled(
+  id: id,
+  enabled: enabled,
+);
+
+/// 删除订阅（只删 wrapper，不清覆盖文件）。
+Future<void> deleteRuleSubscription({required String id}) =>
+    RustLib.instance.api.crateApiDeleteRuleSubscription(id: id);
+
+/// 删除损坏的订阅文件（按 `file_key` 64 位 hex）。
+Future<void> deleteRuleSubscriptionFile({required String fileKey}) =>
+    RustLib.instance.api.crateApiDeleteRuleSubscriptionFile(fileKey: fileKey);
 
 /// 账户（记账页账户 chips；余额供后续页展示）。
 class AccountDto {
@@ -6732,6 +6796,28 @@ class MonthDetailDto {
           days == other.days;
 }
 
+/// 覆盖文件加载状态。
+class OverridesStatusDto {
+  /// schema 合法且成功加载。
+  final bool loaded;
+
+  /// 仅行号+错误码（多项分号连接）。
+  final String? warning;
+
+  const OverridesStatusDto({required this.loaded, this.warning});
+
+  @override
+  int get hashCode => loaded.hashCode ^ warning.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OverridesStatusDto &&
+          runtimeType == other.runtimeType &&
+          loaded == other.loaded &&
+          warning == other.warning;
+}
+
 /// 一张被账本引用的照片（只读快照扫描结果）。
 class PhotoRefDto {
   /// 规范化键 `book_<id>/<name>`（已剥 `rstar-photos/` 前缀）
@@ -7355,6 +7441,395 @@ class RstarRestorePreviewDto {
           targetDigest == other.targetDigest;
 }
 
+/// 应用生效视图。
+class RuleAppDto {
+  /// canonical key 或 `sub:<pack_id>:<app_index>`。
+  final String key;
+
+  /// 运行匹配模式（前缀以 `.` 结尾），仅展示/诊断。
+  final List<String> packages;
+
+  /// 已装探测候选包。
+  final List<String> probePackages;
+
+  /// 覆盖写入键（精确包名或前缀 spec）。
+  final List<String> overrideKeys;
+
+  /// 是否属于 a11y watch 集合（不是 UI 可见性）。
+  final bool watched;
+
+  /// 冻结的应用页签可见性。
+  final bool visibleInAppTab;
+
+  /// 当前生效方式并集（信息字段，可为空）。
+  final List<RuleModeDto> activeModes;
+
+  /// 任一候选规则带版本约束。
+  final bool hasVersionConstraints;
+
+  /// 生效值：全部 override_keys 解析为 true 才为 true。
+  final bool ignoreVersion;
+
+  /// 是否内置应用。
+  final bool builtin;
+
+  /// 订阅 id（订阅应用）。
+  final String? subscriptionId;
+
+  /// 订阅显示名（内置应用 None，由 Dart l10n 提供）。
+  final String? displayName;
+
+  /// 场景列表。
+  final List<RuleSceneDto> scenes;
+
+  const RuleAppDto({
+    required this.key,
+    required this.packages,
+    required this.probePackages,
+    required this.overrideKeys,
+    required this.watched,
+    required this.visibleInAppTab,
+    required this.activeModes,
+    required this.hasVersionConstraints,
+    required this.ignoreVersion,
+    required this.builtin,
+    this.subscriptionId,
+    this.displayName,
+    required this.scenes,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      packages.hashCode ^
+      probePackages.hashCode ^
+      overrideKeys.hashCode ^
+      watched.hashCode ^
+      visibleInAppTab.hashCode ^
+      activeModes.hashCode ^
+      hasVersionConstraints.hashCode ^
+      ignoreVersion.hashCode ^
+      builtin.hashCode ^
+      subscriptionId.hashCode ^
+      displayName.hashCode ^
+      scenes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleAppDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          packages == other.packages &&
+          probePackages == other.probePackages &&
+          overrideKeys == other.overrideKeys &&
+          watched == other.watched &&
+          visibleInAppTab == other.visibleInAppTab &&
+          activeModes == other.activeModes &&
+          hasVersionConstraints == other.hasVersionConstraints &&
+          ignoreVersion == other.ignoreVersion &&
+          builtin == other.builtin &&
+          subscriptionId == other.subscriptionId &&
+          displayName == other.displayName &&
+          scenes == other.scenes;
+}
+
+/// 规则目录生效视图。
+class RuleCatalogDto {
+  /// DTO schema 版本（当前 1）。
+  final int schemaVersion;
+
+  /// 应用视图列表。
+  final List<RuleAppDto> apps;
+
+  /// 覆盖文件状态。
+  final OverridesStatusDto overrides;
+
+  const RuleCatalogDto({
+    required this.schemaVersion,
+    required this.apps,
+    required this.overrides,
+  });
+
+  @override
+  int get hashCode =>
+      schemaVersion.hashCode ^ apps.hashCode ^ overrides.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleCatalogDto &&
+          runtimeType == other.runtimeType &&
+          schemaVersion == other.schemaVersion &&
+          apps == other.apps &&
+          overrides == other.overrides;
+}
+
+/// 规则方式（a11y / notice / ocr）。
+enum RuleModeDto {
+  /// 无障碍页面事件。
+  a11Y,
+
+  /// 通知监听。
+  notice,
+
+  /// 截图 OCR。
+  ocr,
+}
+
+/// 场景内某方式的生效状态。
+class RuleModeStateDto {
+  /// 方式。
+  final RuleModeDto mode;
+
+  /// 是否生效（声明且未被 modes_off 关闭）。
+  final bool enabled;
+
+  const RuleModeStateDto({required this.mode, required this.enabled});
+
+  @override
+  int get hashCode => mode.hashCode ^ enabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleModeStateDto &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          enabled == other.enabled;
+}
+
+/// 场景生效视图。
+class RuleSceneDto {
+  /// 稳定 scene_id。
+  final String id;
+
+  /// 内置场景 l10n 键；订阅场景为 None。
+  final String? nameKey;
+
+  /// 订阅 v1 场景中文/默认名。
+  final String? name;
+
+  /// 订阅 v1 场景英文名。
+  final String? nameEn;
+
+  /// 订阅场景别名（搜索/技术详情）。
+  final List<String> aliases;
+
+  /// 场景生效值。
+  final bool enabled;
+
+  /// 仅声明的方式及生效状态。
+  final List<RuleModeStateDto> modes;
+
+  /// 所有候选规则逐条列出的版本约束。
+  final List<RuleVersionDto> versions;
+
+  /// `"builtin"` | `"subscription:<pack id>"`。
+  final String source;
+
+  const RuleSceneDto({
+    required this.id,
+    this.nameKey,
+    this.name,
+    this.nameEn,
+    required this.aliases,
+    required this.enabled,
+    required this.modes,
+    required this.versions,
+    required this.source,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      nameKey.hashCode ^
+      name.hashCode ^
+      nameEn.hashCode ^
+      aliases.hashCode ^
+      enabled.hashCode ^
+      modes.hashCode ^
+      versions.hashCode ^
+      source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleSceneDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          nameKey == other.nameKey &&
+          name == other.name &&
+          nameEn == other.nameEn &&
+          aliases == other.aliases &&
+          enabled == other.enabled &&
+          modes == other.modes &&
+          versions == other.versions &&
+          source == other.source;
+}
+
+/// 订阅列表条目（有效或损坏）。
+class RuleSubscriptionDto {
+  /// 有效订阅的 pack id；损坏文件为 None。
+  final String? id;
+
+  /// 文件名 64 位小写 hex 键（删除用）。
+  final String fileKey;
+
+  /// 显示名（displayName ?? pack.name）。
+  final String? displayName;
+
+  /// 包内名称。
+  final String packName;
+
+  /// 包版本。
+  final int version;
+
+  /// 是否启用。
+  final bool enabled;
+
+  /// 是否校验通过。
+  final bool valid;
+
+  /// 损坏/非法错误码。
+  final String? errorCode;
+
+  /// `link` | `file`。
+  final String sourceKind;
+
+  /// 链接来源 URL（仅本机使用）。
+  final String? sourceUrl;
+
+  /// 文件来源 basename。
+  final String? sourceFileName;
+
+  /// 文件订阅更新锚点。
+  final String? updateBaseUrl;
+
+  /// 首次导入时间。
+  final PlatformInt64 importedAtMs;
+
+  /// 最近更新时间。
+  final PlatformInt64 updatedAtMs;
+
+  /// 应用数。
+  final int appCount;
+
+  /// 规则数。
+  final int ruleCount;
+
+  const RuleSubscriptionDto({
+    this.id,
+    required this.fileKey,
+    this.displayName,
+    required this.packName,
+    required this.version,
+    required this.enabled,
+    required this.valid,
+    this.errorCode,
+    required this.sourceKind,
+    this.sourceUrl,
+    this.sourceFileName,
+    this.updateBaseUrl,
+    required this.importedAtMs,
+    required this.updatedAtMs,
+    required this.appCount,
+    required this.ruleCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      fileKey.hashCode ^
+      displayName.hashCode ^
+      packName.hashCode ^
+      version.hashCode ^
+      enabled.hashCode ^
+      valid.hashCode ^
+      errorCode.hashCode ^
+      sourceKind.hashCode ^
+      sourceUrl.hashCode ^
+      sourceFileName.hashCode ^
+      updateBaseUrl.hashCode ^
+      importedAtMs.hashCode ^
+      updatedAtMs.hashCode ^
+      appCount.hashCode ^
+      ruleCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleSubscriptionDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          fileKey == other.fileKey &&
+          displayName == other.displayName &&
+          packName == other.packName &&
+          version == other.version &&
+          enabled == other.enabled &&
+          valid == other.valid &&
+          errorCode == other.errorCode &&
+          sourceKind == other.sourceKind &&
+          sourceUrl == other.sourceUrl &&
+          sourceFileName == other.sourceFileName &&
+          updateBaseUrl == other.updateBaseUrl &&
+          importedAtMs == other.importedAtMs &&
+          updatedAtMs == other.updatedAtMs &&
+          appCount == other.appCount &&
+          ruleCount == other.ruleCount;
+}
+
+/// 单条候选规则的版本约束摘要。
+class RuleVersionDto {
+  /// 稳定规则 id。
+  final String ruleId;
+
+  /// 规则方式。
+  final RuleModeDto mode;
+
+  /// `"prefix"` | `"none"` | `"codes"` | `"names"`。
+  final String kind;
+
+  /// 版本前缀（仅 prefix）。
+  final String? prefix;
+
+  /// l10n 模板键（不拼中文）。
+  final String summaryKey;
+
+  /// 模板参数（如前缀原文）。
+  final String? summaryArg;
+
+  const RuleVersionDto({
+    required this.ruleId,
+    required this.mode,
+    required this.kind,
+    this.prefix,
+    required this.summaryKey,
+    this.summaryArg,
+  });
+
+  @override
+  int get hashCode =>
+      ruleId.hashCode ^
+      mode.hashCode ^
+      kind.hashCode ^
+      prefix.hashCode ^
+      summaryKey.hashCode ^
+      summaryArg.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuleVersionDto &&
+          runtimeType == other.runtimeType &&
+          ruleId == other.ruleId &&
+          mode == other.mode &&
+          kind == other.kind &&
+          prefix == other.prefix &&
+          summaryKey == other.summaryKey &&
+          summaryArg == other.summaryArg;
+}
+
 /// 明细搜索过滤器（WP-22）。
 ///
 /// 空值约定：`group_id`/`category_id`/`account_id` 传 0 = 不限制；
@@ -7600,6 +8075,57 @@ class SplitPartInput {
           groupId == other.groupId &&
           categoryId == other.categoryId &&
           remark == other.remark;
+}
+
+/// 订阅重载结果。
+class SubscriptionsReloadDto {
+  /// 当前快照 version。
+  final BigInt snapshotVersion;
+
+  /// 有效 wrapper 数（含停用）。
+  final int packCount;
+
+  /// a11y 监听集合。
+  final List<String> watch;
+
+  /// 通知放行集合。
+  final List<String> notice;
+
+  /// OCR 支持集合。
+  final List<String> ocr;
+
+  /// 仅稳定错误码+文件序号/行号，不含 URL/路径/正文。
+  final List<String> warnings;
+
+  const SubscriptionsReloadDto({
+    required this.snapshotVersion,
+    required this.packCount,
+    required this.watch,
+    required this.notice,
+    required this.ocr,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      snapshotVersion.hashCode ^
+      packCount.hashCode ^
+      watch.hashCode ^
+      notice.hashCode ^
+      ocr.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SubscriptionsReloadDto &&
+          runtimeType == other.runtimeType &&
+          snapshotVersion == other.snapshotVersion &&
+          packCount == other.packCount &&
+          watch == other.watch &&
+          notice == other.notice &&
+          ocr == other.ocr &&
+          warnings == other.warnings;
 }
 
 /// 模板（记账表单可回填字段；不含退款/支付/报销/来源等已发生状态）。

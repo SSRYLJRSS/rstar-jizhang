@@ -120,29 +120,68 @@ pub fn fix_merchant(merchant: &str, remark: &str) -> String {
     }
 }
 
+/// 页面分类 + 显式场景（ADR-0082）。
+pub fn classify_scene(
+    package: &str,
+    activity: &str,
+    texts: &[String],
+    extra_ali_activities: &[String],
+) -> (PageKind, bool, crate::catalog::SceneId) {
+    use crate::catalog::SceneId;
+    let mybank = package == PKG_MYBANK;
+    if is_nfc_page(activity, texts) {
+        let scene = if mybank {
+            SceneId::MybankPaySuccess
+        } else {
+            SceneId::AlipayPaySuccess
+        };
+        return (PageKind::PaySuccess, true, scene);
+    }
+    if is_bill_page(activity, texts, extra_ali_activities) {
+        // 页面更细的类型按关键词推断
+        if has_all(texts, &["还款信用卡", "还款金额"]) {
+            let scene = if mybank {
+                SceneId::MybankTransfer
+            } else {
+                SceneId::AlipayTransfer
+            };
+            return (PageKind::TransferSuccess, true, scene);
+        }
+        if has_any(texts, &["提现成功", "转出中，提现申请已提交"]) {
+            let scene = if mybank {
+                SceneId::MybankTransfer
+            } else {
+                SceneId::AlipayTransfer
+            };
+            return (PageKind::TransferSuccess, true, scene);
+        }
+        let scene = if mybank {
+            SceneId::MybankPaySuccess
+        } else {
+            SceneId::AlipayPaySuccess
+        };
+        return (PageKind::PaySuccess, true, scene);
+    }
+    if is_detail_page(texts) {
+        let scene = if mybank {
+            SceneId::MybankBillDetail
+        } else {
+            SceneId::AlipayBillDetail
+        };
+        return (PageKind::BillDetail, true, scene);
+    }
+    (PageKind::Unknown, false, SceneId::Unknown)
+}
+
 /// 页面分类（入口判定汇总）。返回 (page, is_recordable)。
+#[allow(dead_code)] // 旧测试/兼容调用保留；解析入口已改用 classify_scene
 pub fn classify(
     activity: &str,
     texts: &[String],
     extra_ali_activities: &[String],
 ) -> (PageKind, bool) {
-    if is_nfc_page(activity, texts) {
-        return (PageKind::PaySuccess, true);
-    }
-    if is_bill_page(activity, texts, extra_ali_activities) {
-        // 页面更细的类型按关键词推断
-        if has_all(texts, &["还款信用卡", "还款金额"]) {
-            return (PageKind::TransferSuccess, true);
-        }
-        if has_any(texts, &["提现成功", "转出中，提现申请已提交"]) {
-            return (PageKind::TransferSuccess, true);
-        }
-        return (PageKind::PaySuccess, true);
-    }
-    if is_detail_page(texts) {
-        return (PageKind::BillDetail, true);
-    }
-    (PageKind::Unknown, false)
+    let (page, recordable, _) = classify_scene(PKG_ALIPAY, activity, texts, extra_ali_activities);
+    (page, recordable)
 }
 
 /// 饿了么特例（原 x()）：节点 i 的下一节点是"右箭头"。

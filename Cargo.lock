@@ -1181,6 +1181,7 @@ dependencies = [
  "rstar-core",
  "rstar-storage",
  "rusqlite",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

@@ -30,6 +30,10 @@ pub(crate) mod ocr_result;
 // ADR-0058：自动记账规则增量覆盖层（纯数据；解析器在有 IO 的 bridge 层）
 pub mod rules;
 
+// ADR-0082：用户覆盖文件、订阅存储与动态白名单快照
+pub mod overrides;
+pub mod subscription;
+
 // ADR-0078：面板照片 staging 校验、确定性落盘与孤儿回收（JNI 与宿主单测共用）。
 pub(crate) mod panel_photo;
 

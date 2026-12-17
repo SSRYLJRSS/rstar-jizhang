@@ -1,0 +1,2007 @@
+//! 订阅 wrapper 存储、有效规则聚合与动态白名单快照（ADR-0082 §5–§6）。
+//!
+//! 单一事实源：`filesDir/rules/subscriptions/<sha256(id)>.json`；无第二份 index。
+//! 三类集合只在 [`WatchedState`] 计算，Rust 是 `watched_snapshot.txt` 唯一写方。
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use rstar_autoparse::catalog::{
+    self, RuleMode, VersionSpec, ACTIVE_WATCHED_APPS, BUILTIN_OCR_PACKAGES, CANONICAL_APPS, SCENES,
+};
+use rstar_autoparse::overrides::Overrides;
+use rstar_autoparse::v1json::{self, FormatProbe, JsonValue};
+use rstar_autoparse::v1rules::{self, V1RulePack, V1VersionConstraint};
+use sha2::{Digest, Sha256};
+
+use crate::api::{
+    RuleAppDto, RuleCatalogDto, RuleModeDto, RuleModeStateDto, RuleSceneDto, RuleSubscriptionDto,
+    RuleVersionDto,
+};
+
+/// 单 wrapper 上限（2 MiB）。
+pub const MAX_SUB_BYTES: usize = 2 * 1024 * 1024;
+/// 导入的原始 v1 pack 上限（1 MiB）。
+pub const MAX_PACK_BYTES: usize = 1024 * 1024;
+/// 订阅总数上限（含停用）。
+pub const MAX_SUB_COUNT: usize = 64;
+/// 受管规则总字节上限（override + 全部 wrapper）。
+pub const MAX_RULES_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+/// 快照失效 version 最高位。
+pub const INVALID_HIGH_BIT: u64 = 0x8000_0000_0000_0000;
+/// 待救援标记文件名。
+pub const ROLLBACK_INCOMPLETE_MARKER: &str = ".rollback-incomplete";
+/// 快照文件名。
+pub const SNAPSHOT_FILE: &str = "watched_snapshot.txt";
+/// 订阅子目录名。
+pub const SUBSCRIPTIONS_DIR: &str = "subscriptions";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn is_lower_hex64(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// 订阅 wrapper（内存表示）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionWrapper {
+    /// 包装版本（== 1）。
+    pub storage_version: u32,
+    /// 是否启用。
+    pub enabled: bool,
+    /// 首次导入时间。
+    pub imported_at_ms: i64,
+    /// 最近更新时间。
+    pub updated_at_ms: i64,
+    /// `link` | `file`。
+    pub source_kind: String,
+    /// 链接来源 URL（仅 link）。
+    pub source_url: Option<String>,
+    /// 文件来源 basename（仅 file）。
+    pub source_file_name: Option<String>,
+    /// 文件订阅更新锚点。
+    pub update_base_url: Option<String>,
+    /// 用户改名/导入名。
+    pub display_name: Option<String>,
+    /// 校验通过的规则包。
+    pub pack: V1RulePack,
+    /// `pack` 的规范 JSON 文本。
+    pub pack_json: String,
+    /// `pack` 原文 SHA-256。
+    pub pack_sha256: String,
+}
+
+/// 目录扫描结果。
+#[derive(Debug, Clone, Default)]
+pub struct SubscriptionScan {
+    /// 有效 wrapper（按 importedAtMs 升序、id 字典序）。
+    pub wrappers: Vec<SubscriptionWrapper>,
+    /// 损坏/非法文件（文件名 hash + 稳定错误码）。
+    pub corrupt: Vec<CorruptSubscription>,
+    /// 仅稳定错误码 + 文件内序号，不含路径/正文。
+    pub warnings: Vec<String>,
+}
+
+/// 损坏的订阅文件条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorruptSubscription {
+    /// 文件名（不含 `.json`）。
+    pub file_key: String,
+    /// 稳定错误码。
+    pub error_code: String,
+}
+
+// ===== JSON 序列化（零依赖） =====
+
+fn push_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn push_opt_string(out: &mut String, value: Option<&str>) {
+    match value {
+        Some(v) => push_json_string(out, v),
+        None => out.push_str("null"),
+    }
+}
+
+fn canonical_json(value: &JsonValue, out: &mut String) {
+    match value {
+        JsonValue::Null => out.push_str("null"),
+        JsonValue::Bool(true) => out.push_str("true"),
+        JsonValue::Bool(false) => out.push_str("false"),
+        JsonValue::Number(n) => out.push_str(n),
+        JsonValue::String(s) => push_json_string(out, s),
+        JsonValue::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        JsonValue::Object(entries) => {
+            out.push('{');
+            for (i, (key, value)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                push_json_string(out, key);
+                out.push(':');
+                canonical_json(value, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn serialize_wrapper(wrapper: &SubscriptionWrapper) -> String {
+    let mut out = String::new();
+    out.push_str("{\"storageVersion\":1,\"enabled\":");
+    out.push_str(if wrapper.enabled { "true" } else { "false" });
+    out.push_str(&format!(
+        ",\"importedAtMs\":{},\"updatedAtMs\":{}",
+        wrapper.imported_at_ms, wrapper.updated_at_ms
+    ));
+    out.push_str(",\"sourceKind\":");
+    push_json_string(&mut out, &wrapper.source_kind);
+    out.push_str(",\"sourceUrl\":");
+    push_opt_string(&mut out, wrapper.source_url.as_deref());
+    out.push_str(",\"sourceFileName\":");
+    push_opt_string(&mut out, wrapper.source_file_name.as_deref());
+    out.push_str(",\"updateBaseUrl\":");
+    push_opt_string(&mut out, wrapper.update_base_url.as_deref());
+    out.push_str(",\"displayName\":");
+    push_opt_string(&mut out, wrapper.display_name.as_deref());
+    out.push_str(",\"pack\":");
+    out.push_str(&wrapper.pack_json);
+    out.push_str(",\"packSha256\":");
+    push_json_string(&mut out, &wrapper.pack_sha256);
+    out.push('}');
+    out
+}
+
+// ===== 校验与读写 =====
+
+fn is_https_url_basic(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed != value {
+        return false;
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return false;
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    host_end > 0
+}
+
+fn normalize_display_name(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let cleaned: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    if cleaned.chars().count() > 40 {
+        return Err("invalid_display_name".to_string());
+    }
+    Ok(Some(cleaned.to_string()))
+}
+
+fn validate_source_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 100
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.chars().any(|c| c.is_control())
+        && name != "."
+        && name != ".."
+}
+
+fn parse_opt_string(
+    root: &JsonValue,
+    key: &str,
+    allow_null: bool,
+) -> Result<Option<String>, String> {
+    match root.get(key) {
+        Some(JsonValue::Null) if allow_null => Ok(None),
+        Some(JsonValue::String(s)) => Ok(Some(s.clone())),
+        _ => Err("invalid_json".to_string()),
+    }
+}
+
+fn parse_pack_raw(raw: &[u8]) -> Result<(V1RulePack, String, String), String> {
+    if raw.len() > MAX_PACK_BYTES {
+        return Err("file_too_large".to_string());
+    }
+    match v1json::probe_format(raw) {
+        FormatProbe::StrictJson => {}
+        FormatProbe::GkdUnsupported => return Err("gkd_unsupported".to_string()),
+        FormatProbe::Json5Unsupported => return Err("json5_unsupported".to_string()),
+        FormatProbe::ZipUnsupported => return Err("zip_unsupported".to_string()),
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| "invalid_utf8".to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value = v1json::parse(text).map_err(|e| e.code.to_string())?;
+    let pack = v1rules::compile_pack(&value).map_err(|e| e.code.to_string())?;
+    let mut canonical = String::new();
+    canonical_json(&value, &mut canonical);
+    let pack_sha256 = sha256_hex(canonical.as_bytes());
+    Ok((pack, canonical, pack_sha256))
+}
+
+/// 解析并校验 wrapper 字节。
+pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> {
+    if bytes.len() > MAX_SUB_BYTES {
+        return Err("file_too_large".to_string());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "invalid_utf8".to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value = v1json::parse(text).map_err(|e| e.code.to_string())?;
+    if !matches!(value, JsonValue::Object(_)) {
+        return Err("invalid_json".to_string());
+    }
+    let storage_version = value
+        .get("storageVersion")
+        .and_then(JsonValue::as_i64)
+        .ok_or_else(|| "invalid_json".to_string())?;
+    if storage_version != 1 {
+        return Err("unsupported_schema".to_string());
+    }
+    let enabled = value
+        .get("enabled")
+        .and_then(JsonValue::as_bool)
+        .ok_or_else(|| "invalid_json".to_string())?;
+    let imported_at_ms = value
+        .get("importedAtMs")
+        .and_then(JsonValue::as_i64)
+        .filter(|v| *v >= 0)
+        .ok_or_else(|| "invalid_json".to_string())?;
+    let updated_at_ms = value
+        .get("updatedAtMs")
+        .and_then(JsonValue::as_i64)
+        .filter(|v| *v >= 0)
+        .ok_or_else(|| "invalid_json".to_string())?;
+    let source_kind = value
+        .get("sourceKind")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| "invalid_json".to_string())?
+        .to_string();
+    if source_kind != "link" && source_kind != "file" {
+        return Err("invalid_json".to_string());
+    }
+    let source_url = parse_opt_string(&value, "sourceUrl", true)?;
+    let source_file_name = parse_opt_string(&value, "sourceFileName", true)?;
+    if source_kind == "link" {
+        if source_file_name.is_some() || !source_url.as_deref().is_some_and(is_https_url_basic) {
+            return Err("invalid_json".to_string());
+        }
+    } else if source_url.is_some()
+        || !source_file_name
+            .as_deref()
+            .is_some_and(validate_source_file_name)
+    {
+        return Err("invalid_json".to_string());
+    }
+    let update_base_url = parse_opt_string(&value, "updateBaseUrl", true)?;
+    if let Some(url) = update_base_url.as_deref() {
+        if !is_https_url_basic(url) {
+            return Err("invalid_json".to_string());
+        }
+    }
+    let display_name =
+        normalize_display_name(parse_opt_string(&value, "displayName", true)?.as_deref())
+            .map_err(|_| "invalid_json".to_string())?;
+    let pack_value = value
+        .get("pack")
+        .ok_or_else(|| "invalid_json".to_string())?;
+    if !matches!(pack_value, JsonValue::Object(_)) {
+        return Err("invalid_json".to_string());
+    }
+    let pack = v1rules::compile_pack(pack_value).map_err(|e| e.code.to_string())?;
+    let mut pack_json = String::new();
+    canonical_json(pack_value, &mut pack_json);
+    let computed_sha = sha256_hex(pack_json.as_bytes());
+    let expected_sha = value
+        .get("packSha256")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| "invalid_json".to_string())?;
+    if !is_lower_hex64(expected_sha) || expected_sha != computed_sha {
+        return Err("storage_conflict".to_string());
+    }
+    Ok(SubscriptionWrapper {
+        storage_version: 1,
+        enabled,
+        imported_at_ms,
+        updated_at_ms,
+        source_kind,
+        source_url,
+        source_file_name,
+        update_base_url,
+        display_name,
+        pack,
+        pack_json,
+        pack_sha256: computed_sha,
+    })
+}
+
+fn subscriptions_dir(rules_dir: &Path) -> PathBuf {
+    rules_dir.join(SUBSCRIPTIONS_DIR)
+}
+
+fn wrapper_file_key(id: &str) -> String {
+    sha256_hex(id.as_bytes())
+}
+
+fn wrapper_path(rules_dir: &Path, id: &str) -> PathBuf {
+    subscriptions_dir(rules_dir).join(format!("{}.json", wrapper_file_key(id)))
+}
+
+fn replace_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "storage_error".to_string())?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "storage_error".to_string())?;
+    let tmp = path.with_file_name(format!(".{file_name}.tmp"));
+    let bak = path.with_file_name(format!(".{file_name}.bak"));
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp).map_err(|_| "storage_error".to_string())?;
+        file.write_all(bytes)
+            .map_err(|_| "storage_error".to_string())?;
+        file.sync_all().map_err(|_| "storage_error".to_string())?;
+    }
+    if path.exists() {
+        let _ = std::fs::remove_file(&bak);
+        std::fs::rename(path, &bak).map_err(|_| "storage_error".to_string())?;
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::rename(&bak, path);
+            let _ = std::fs::remove_file(&tmp);
+            return Err("storage_error".to_string());
+        }
+        let _ = std::fs::remove_file(&bak);
+    } else {
+        std::fs::rename(&tmp, path).map_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+            "storage_error".to_string()
+        })?;
+    }
+    sync_parent_dir(path);
+    Ok(())
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// 扫描订阅目录：损坏文件隔离，不删除。
+pub fn scan_subscriptions(rules_dir: &Path) -> SubscriptionScan {
+    let dir = subscriptions_dir(rules_dir);
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if !is_lower_hex64(stem) {
+                continue;
+            }
+            let meta = match std::fs::symlink_metadata(entry.path()) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            names.push(name);
+        }
+    }
+    names.sort();
+    let mut scan = SubscriptionScan::default();
+    for (idx, name) in names.iter().enumerate() {
+        let file_index = idx + 1;
+        let file_key = name.trim_end_matches(".json").to_string();
+        let path = dir.join(name);
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(_) => {
+                scan.warnings
+                    .push(format!("file {file_index}: storage_error"));
+                scan.corrupt.push(CorruptSubscription {
+                    file_key,
+                    error_code: "storage_error".to_string(),
+                });
+                continue;
+            }
+        };
+        if meta.len() > MAX_SUB_BYTES as u64 {
+            scan.warnings
+                .push(format!("file {file_index}: file_too_large"));
+            scan.corrupt.push(CorruptSubscription {
+                file_key,
+                error_code: "file_too_large".to_string(),
+            });
+            continue;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                scan.warnings
+                    .push(format!("file {file_index}: storage_error"));
+                scan.corrupt.push(CorruptSubscription {
+                    file_key,
+                    error_code: "storage_error".to_string(),
+                });
+                continue;
+            }
+        };
+        match parse_wrapper_bytes(&bytes) {
+            Ok(wrapper) => {
+                if wrapper_file_key(&wrapper.pack.id) != file_key {
+                    scan.warnings
+                        .push(format!("file {file_index}: storage_conflict"));
+                    scan.corrupt.push(CorruptSubscription {
+                        file_key,
+                        error_code: "storage_conflict".to_string(),
+                    });
+                    continue;
+                }
+                scan.wrappers.push(wrapper);
+            }
+            Err(code) => {
+                scan.warnings.push(format!("file {file_index}: {code}"));
+                scan.corrupt.push(CorruptSubscription {
+                    file_key,
+                    error_code: code,
+                });
+            }
+        }
+    }
+    scan.wrappers.sort_by(|a, b| {
+        a.imported_at_ms
+            .cmp(&b.imported_at_ms)
+            .then_with(|| a.pack.id.cmp(&b.pack.id))
+    });
+    scan
+}
+
+fn total_managed_bytes(rules_dir: &Path, exclude: Option<&Path>) -> u64 {
+    let mut total = 0u64;
+    let override_path = crate::overrides::overrides_path(rules_dir);
+    if std::fs::metadata(&override_path).is_ok() {
+        total = total.saturating_add(
+            std::fs::metadata(&override_path)
+                .map(|m| m.len())
+                .unwrap_or(0),
+        );
+    }
+    let dir = subscriptions_dir(rules_dir);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if !is_lower_hex64(stem) {
+                continue;
+            }
+            if let Some(exclude) = exclude {
+                if exclude.file_name() == Some(entry.file_name().as_os_str()) {
+                    continue;
+                }
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(entry.path()) {
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
+}
+
+fn validate_limits(rules_dir: &Path, target: &Path, bytes_len: usize) -> Result<(), String> {
+    if bytes_len > MAX_SUB_BYTES {
+        return Err("file_too_large".to_string());
+    }
+    let total = total_managed_bytes(rules_dir, Some(target)).saturating_add(bytes_len as u64);
+    if total > MAX_RULES_TOTAL_BYTES {
+        return Err("rules_storage_limit".to_string());
+    }
+    Ok(())
+}
+
+/// 导入/更新一个订阅包（同 id 需 `force_update` 且 version 严格前进）。
+#[allow(clippy::too_many_arguments)]
+pub fn import_pack(
+    rules_dir: &Path,
+    raw: &[u8],
+    source_kind: &str,
+    source_url: Option<&str>,
+    source_file_name: Option<&str>,
+    display_name: Option<&str>,
+    now_ms: i64,
+    force_update: bool,
+) -> Result<SubscriptionWrapper, String> {
+    if source_kind == "link" {
+        if !source_url.is_some_and(is_https_url_basic) || source_file_name.is_some() {
+            return Err("invalid_json".to_string());
+        }
+    } else if source_kind == "file" {
+        if source_url.is_some() || !source_file_name.is_some_and(validate_source_file_name) {
+            return Err("invalid_json".to_string());
+        }
+    } else {
+        return Err("invalid_json".to_string());
+    }
+    let display_name = normalize_display_name(display_name)?;
+    let (pack, pack_json, pack_sha256) = parse_pack_raw(raw)?;
+    let target = wrapper_path(rules_dir, &pack.id);
+    let existing = if target.exists() {
+        match parse_wrapper_bytes(
+            &std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?,
+        ) {
+            Ok(old) if old.pack.id == pack.id => Some(old),
+            _ => return Err("storage_conflict".to_string()),
+        }
+    } else {
+        None
+    };
+    let wrapper = match existing {
+        Some(old) => {
+            if !force_update {
+                return Err("duplicate_subscription_id".to_string());
+            }
+            if pack.version <= old.pack.version {
+                return Err("version_not_advanced".to_string());
+            }
+            SubscriptionWrapper {
+                storage_version: 1,
+                enabled: old.enabled,
+                imported_at_ms: old.imported_at_ms,
+                updated_at_ms: now_ms,
+                source_kind: old.source_kind,
+                source_url: old.source_url,
+                source_file_name: old.source_file_name,
+                update_base_url: old.update_base_url,
+                display_name: old.display_name,
+                pack,
+                pack_json,
+                pack_sha256,
+            }
+        }
+        None => {
+            let dir = subscriptions_dir(rules_dir);
+            let count = std::fs::read_dir(&dir)
+                .map(|it| {
+                    it.flatten()
+                        .filter(|e| {
+                            let name = e.file_name().to_string_lossy().into_owned();
+                            name.strip_suffix(".json").is_some_and(is_lower_hex64)
+                                && e.path().is_file()
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            if count >= MAX_SUB_COUNT {
+                return Err("too_many_subscriptions".to_string());
+            }
+            SubscriptionWrapper {
+                storage_version: 1,
+                enabled: true,
+                imported_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                source_kind: source_kind.to_string(),
+                source_url: source_url.map(str::to_string),
+                source_file_name: source_file_name.map(str::to_string),
+                update_base_url: None,
+                display_name,
+                pack,
+                pack_json,
+                pack_sha256,
+            }
+        }
+    };
+    let text = serialize_wrapper(&wrapper);
+    validate_limits(rules_dir, &target, text.len())?;
+    replace_file_atomic(&target, text.as_bytes())?;
+    let read_back =
+        parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "storage_error".to_string())?)
+            .map_err(|_| "storage_error".to_string())?;
+    if read_back != wrapper {
+        return Err("storage_error".to_string());
+    }
+    clear_subscription_caches();
+    Ok(wrapper)
+}
+
+/// 全量更新（同 id，version 必须严格前进；保留来源/启用/改名/导入时间）。
+pub fn update_pack(
+    rules_dir: &Path,
+    raw: &[u8],
+    now_ms: i64,
+) -> Result<SubscriptionWrapper, String> {
+    let (pack, pack_json, pack_sha256) = parse_pack_raw(raw)?;
+    let target = wrapper_path(rules_dir, &pack.id);
+    if !target.exists() {
+        return Err("not_found".to_string());
+    }
+    let old =
+        parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?)
+            .map_err(|_| "storage_conflict".to_string())?;
+    if old.pack.id != pack.id {
+        return Err("storage_conflict".to_string());
+    }
+    if pack.version <= old.pack.version {
+        return Err("version_not_advanced".to_string());
+    }
+    let wrapper = SubscriptionWrapper {
+        storage_version: 1,
+        enabled: old.enabled,
+        imported_at_ms: old.imported_at_ms,
+        updated_at_ms: now_ms,
+        source_kind: old.source_kind,
+        source_url: old.source_url,
+        source_file_name: old.source_file_name,
+        update_base_url: old.update_base_url,
+        display_name: old.display_name,
+        pack,
+        pack_json,
+        pack_sha256,
+    };
+    let text = serialize_wrapper(&wrapper);
+    validate_limits(rules_dir, &target, text.len())?;
+    replace_file_atomic(&target, text.as_bytes())?;
+    clear_subscription_caches();
+    Ok(wrapper)
+}
+
+/// 只改 wrapper `displayName`（不改 pack/version/其它元数据）。
+pub fn rename_subscription(
+    rules_dir: &Path,
+    id: &str,
+    display_name: &str,
+) -> Result<SubscriptionWrapper, String> {
+    let trimmed = display_name.trim();
+    if trimmed.is_empty() {
+        return Err("invalid_display_name".to_string());
+    }
+    let normalized =
+        normalize_display_name(Some(trimmed))?.ok_or_else(|| "invalid_display_name".to_string())?;
+    let target = wrapper_path(rules_dir, id);
+    let old = parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "not_found".to_string())?)
+        .map_err(|_| "storage_conflict".to_string())?;
+    if old.pack.id != id {
+        return Err("storage_conflict".to_string());
+    }
+    let wrapper = SubscriptionWrapper {
+        display_name: Some(normalized),
+        ..old
+    };
+    let text = serialize_wrapper(&wrapper);
+    validate_limits(rules_dir, &target, text.len())?;
+    replace_file_atomic(&target, text.as_bytes())?;
+    clear_subscription_caches();
+    Ok(wrapper)
+}
+
+/// 启用/停用订阅（只改 `enabled`）。
+pub fn set_subscription_enabled(
+    rules_dir: &Path,
+    id: &str,
+    enabled: bool,
+) -> Result<SubscriptionWrapper, String> {
+    let target = wrapper_path(rules_dir, id);
+    let old = parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "not_found".to_string())?)
+        .map_err(|_| "storage_conflict".to_string())?;
+    if old.pack.id != id {
+        return Err("storage_conflict".to_string());
+    }
+    let wrapper = SubscriptionWrapper { enabled, ..old };
+    let text = serialize_wrapper(&wrapper);
+    validate_limits(rules_dir, &target, text.len())?;
+    replace_file_atomic(&target, text.as_bytes())?;
+    clear_subscription_caches();
+    Ok(wrapper)
+}
+
+/// 删除有效订阅（按 pack id 计算文件 hash）；只删 wrapper，不清覆盖文件。
+pub fn delete_subscription(rules_dir: &Path, id: &str) -> Result<(), String> {
+    let target = wrapper_path(rules_dir, id);
+    match std::fs::remove_file(&target) {
+        Ok(()) => {
+            sync_parent_dir(&target);
+            clear_subscription_caches();
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            clear_subscription_caches();
+            Ok(())
+        }
+        Err(_) => Err("storage_error".to_string()),
+    }
+}
+
+/// 删除损坏订阅文件（按 64 位小写 hex 文件名键）。
+pub fn delete_subscription_file(rules_dir: &Path, file_key: &str) -> Result<(), String> {
+    if !is_lower_hex64(file_key) {
+        return Err("invalid_json".to_string());
+    }
+    let target = subscriptions_dir(rules_dir).join(format!("{file_key}.json"));
+    match std::fs::remove_file(&target) {
+        Ok(()) => {
+            sync_parent_dir(&target);
+            clear_subscription_caches();
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            clear_subscription_caches();
+            Ok(())
+        }
+        Err(_) => Err("storage_error".to_string()),
+    }
+}
+
+/// 列出订阅 DTO（有效 + 损坏；用于 M3 列表）。
+pub fn subscription_dtos(rules_dir: &Path) -> Vec<RuleSubscriptionDto> {
+    let scan = scan_subscriptions(rules_dir);
+    let mut out = Vec::new();
+    for wrapper in scan.wrappers {
+        let app_count = wrapper.pack.apps.len() as u32;
+        let rule_count: u32 = wrapper.pack.apps.iter().map(|a| a.rules.len() as u32).sum();
+        out.push(RuleSubscriptionDto {
+            id: Some(wrapper.pack.id.clone()),
+            file_key: wrapper_file_key(&wrapper.pack.id),
+            display_name: wrapper
+                .display_name
+                .clone()
+                .or_else(|| Some(wrapper.pack.name.clone())),
+            pack_name: wrapper.pack.name.clone(),
+            version: wrapper.pack.version,
+            enabled: wrapper.enabled,
+            valid: true,
+            error_code: None,
+            source_kind: wrapper.source_kind.clone(),
+            source_url: wrapper.source_url.clone(),
+            source_file_name: wrapper.source_file_name.clone(),
+            update_base_url: wrapper.update_base_url.clone(),
+            imported_at_ms: wrapper.imported_at_ms,
+            updated_at_ms: wrapper.updated_at_ms,
+            app_count,
+            rule_count,
+        });
+    }
+    for corrupt in scan.corrupt {
+        out.push(RuleSubscriptionDto {
+            id: None,
+            file_key: corrupt.file_key,
+            display_name: None,
+            pack_name: String::new(),
+            version: 0,
+            enabled: false,
+            valid: false,
+            error_code: Some(corrupt.error_code),
+            source_kind: String::new(),
+            source_url: None,
+            source_file_name: None,
+            update_base_url: None,
+            imported_at_ms: 0,
+            updated_at_ms: 0,
+            app_count: 0,
+            rule_count: 0,
+        });
+    }
+    out
+}
+
+// ===== 生效订阅缓存（JNI 候选用） =====
+
+struct ActivePacksCache {
+    dir: PathBuf,
+    signature: Vec<(String, Option<SystemTime>, u64)>,
+    packs: Vec<V1RulePack>,
+}
+
+static ACTIVE_PACKS: Mutex<Option<ActivePacksCache>> = Mutex::new(None);
+
+fn subs_dir_signature(rules_dir: &Path) -> Vec<(String, Option<SystemTime>, u64)> {
+    let dir = subscriptions_dir(rules_dir);
+    let mut sig = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if !is_lower_hex64(stem) {
+                continue;
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(entry.path()) {
+                if meta.is_file() {
+                    sig.push((name, meta.modified().ok(), meta.len()));
+                }
+            }
+        }
+    }
+    sig.sort_by(|a, b| a.0.cmp(&b.0));
+    sig
+}
+
+/// 当前启用的有效订阅（按 importedAtMs/id 排序），带目录指纹缓存。
+pub fn active_packs(rules_dir: &Path) -> Vec<V1RulePack> {
+    let signature = subs_dir_signature(rules_dir);
+    if let Ok(guard) = ACTIVE_PACKS.lock() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.dir == rules_dir && cache.signature == signature {
+                return cache.packs.clone();
+            }
+        }
+    }
+    let scan = scan_subscriptions(rules_dir);
+    let packs: Vec<V1RulePack> = scan
+        .wrappers
+        .into_iter()
+        .filter(|w| w.enabled)
+        .map(|w| w.pack)
+        .collect();
+    if let Ok(mut guard) = ACTIVE_PACKS.lock() {
+        *guard = Some(ActivePacksCache {
+            dir: rules_dir.to_path_buf(),
+            signature,
+            packs: packs.clone(),
+        });
+    }
+    packs
+}
+
+/// 清订阅派生缓存。
+pub fn clear_subscription_caches() {
+    if let Ok(mut guard) = ACTIVE_PACKS.lock() {
+        *guard = None;
+    }
+}
+
+// ===== 动态白名单与快照 =====
+
+struct WatchedState {
+    initialized: bool,
+    valid: bool,
+    version: u64,
+    last_valid_version: u64,
+    invalid_seq: u64,
+    rescue_blocked: bool,
+    watch: Vec<String>,
+    notice: Vec<String>,
+    ocr: Vec<String>,
+    rules_dir: Option<PathBuf>,
+}
+
+impl WatchedState {
+    const fn new() -> Self {
+        WatchedState {
+            initialized: false,
+            valid: false,
+            version: 0,
+            last_valid_version: 0,
+            invalid_seq: 0,
+            rescue_blocked: false,
+            watch: Vec::new(),
+            notice: Vec::new(),
+            ocr: Vec::new(),
+            rules_dir: None,
+        }
+    }
+}
+
+#[cfg(not(test))]
+static WATCHED: Mutex<WatchedState> = Mutex::new(WatchedState::new());
+
+#[cfg(test)]
+thread_local! {
+    static WATCHED: Mutex<WatchedState> = const { Mutex::new(WatchedState::new()) };
+}
+
+fn with_watched<R>(f: impl FnOnce(&mut WatchedState) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        match WATCHED.lock() {
+            Ok(mut guard) => f(&mut guard),
+            Err(poisoned) => f(&mut poisoned.into_inner()),
+        }
+    }
+    #[cfg(test)]
+    {
+        WATCHED.with(|cell| match cell.lock() {
+            Ok(mut guard) => f(&mut guard),
+            Err(poisoned) => f(&mut poisoned.into_inner()),
+        })
+    }
+}
+
+fn wall_clock_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn marker_exists(rules_dir: &Path) -> bool {
+    std::fs::symlink_metadata(rules_dir.join(ROLLBACK_INCOMPLETE_MARKER)).is_ok()
+}
+
+fn snapshot_path(rules_dir: &Path) -> PathBuf {
+    rules_dir.join(SNAPSHOT_FILE)
+}
+
+fn remove_or_stale_snapshot(rules_dir: &Path, opid: &str) {
+    let path = snapshot_path(rules_dir);
+    if std::fs::symlink_metadata(&path).is_err() {
+        return;
+    }
+    if std::fs::remove_file(&path).is_err() {
+        let safe: String = opid
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        let safe = if safe.is_empty() {
+            "recovery".to_string()
+        } else {
+            safe
+        };
+        let stale = rules_dir.join(format!(".watched_snapshot.stale-{safe}"));
+        let _ = std::fs::rename(&path, &stale);
+    }
+}
+
+fn invalid_version_of(state: &WatchedState) -> u64 {
+    let seq = state.invalid_seq.max(1) & !INVALID_HIGH_BIT;
+    INVALID_HIGH_BIT | seq
+}
+
+fn mark_invalid_locked(state: &mut WatchedState, rules_dir: Option<&Path>, opid: &str) {
+    if state.valid || state.invalid_seq == 0 {
+        state.invalid_seq = state.invalid_seq.wrapping_add(1).max(1);
+    }
+    state.valid = false;
+    state.watch.clear();
+    state.notice.clear();
+    state.ocr.clear();
+    state.initialized = true;
+    if let Some(dir) = rules_dir {
+        state.rules_dir = Some(dir.to_path_buf());
+        remove_or_stale_snapshot(dir, opid);
+    }
+}
+
+fn push_unique(target: &mut Vec<String>, value: &str) {
+    if !target.iter().any(|v| v == value) {
+        target.push(value.to_string());
+    }
+}
+
+fn compute_sets(
+    wrappers: &[SubscriptionWrapper],
+    overrides: &Overrides,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut watch: Vec<String> = catalog::active_watched_packages()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let mut notice: Vec<String> = catalog::builtin_notice_packages()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let mut ocr: Vec<String> = BUILTIN_OCR_PACKAGES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    for wrapper in wrappers.iter().filter(|w| w.enabled) {
+        for app in &wrapper.pack.apps {
+            for rule in &app.rules {
+                for pkg in &app.package_names {
+                    if !overrides.scene_enabled(pkg, &rule.scene) {
+                        continue;
+                    }
+                    if !overrides.mode_enabled(pkg, &rule.scene, rule.mode) {
+                        continue;
+                    }
+                    match rule.mode {
+                        RuleMode::A11y => push_unique(&mut watch, pkg),
+                        RuleMode::Notice => push_unique(&mut notice, pkg),
+                        RuleMode::Ocr => push_unique(&mut ocr, pkg),
+                    }
+                }
+            }
+        }
+    }
+    (watch, notice, ocr)
+}
+
+fn snapshot_text(version: u64, watch: &[String], notice: &[String], ocr: &[String]) -> String {
+    let mut out = String::new();
+    out.push_str("schema=1\n");
+    out.push_str(&format!("version={version}\n"));
+    for value in watch {
+        out.push_str(&format!("watch={value}\n"));
+    }
+    for value in notice {
+        out.push_str(&format!("notice={value}\n"));
+    }
+    for value in ocr {
+        out.push_str(&format!("ocr={value}\n"));
+    }
+    out
+}
+
+fn write_snapshot_atomic(
+    rules_dir: &Path,
+    version: u64,
+    watch: &[String],
+    notice: &[String],
+    ocr: &[String],
+) -> Result<(), String> {
+    std::fs::create_dir_all(rules_dir).map_err(|_| "storage_error".to_string())?;
+    let path = snapshot_path(rules_dir);
+    let text = snapshot_text(version, watch, notice, ocr);
+    replace_file_atomic(&path, text.as_bytes())
+}
+
+struct RefreshComputed {
+    scan: SubscriptionScan,
+    watch: Vec<String>,
+    notice: Vec<String>,
+    ocr: Vec<String>,
+    overrides_warning: Option<String>,
+}
+
+fn compute_from_disk(rules_dir: &Path) -> RefreshComputed {
+    let scan = scan_subscriptions(rules_dir);
+    let (overrides, status) = crate::overrides::load_overrides_with_status(rules_dir);
+    let (watch, notice, ocr) = compute_sets(&scan.wrappers, &overrides);
+    RefreshComputed {
+        scan,
+        watch,
+        notice,
+        ocr,
+        overrides_warning: status.warning,
+    }
+}
+
+fn same_sets(state: &WatchedState, watch: &[String], notice: &[String], ocr: &[String]) -> bool {
+    state.watch == watch && state.notice == notice && state.ocr == ocr
+}
+
+/// 刷新结果（FRB DTO 构建用）。
+#[derive(Debug, Clone)]
+pub struct WatchedRefresh {
+    /// 当前有效/失效 version。
+    pub version: u64,
+    /// 当前三类集合（失效时为空）。
+    pub watch: Vec<String>,
+    /// 通知集合。
+    pub notice: Vec<String>,
+    /// OCR 集合。
+    pub ocr: Vec<String>,
+    /// 订阅/覆盖加载 warnings。
+    pub warnings: Vec<String>,
+    /// 有效 wrapper 数（含停用）。
+    pub pack_count: u32,
+}
+
+fn refresh_locked_internal(
+    rules_dir: &Path,
+    force_rebuild: bool,
+) -> Result<WatchedRefresh, String> {
+    if marker_exists(rules_dir) || with_watched(|s| s.rescue_blocked) {
+        with_watched(|state| {
+            state.rescue_blocked = true;
+            mark_invalid_locked(state, Some(rules_dir), &format!("{}", wall_clock_ms()));
+        });
+        return Err("rollback_incomplete".to_string());
+    }
+    let computed = compute_from_disk(rules_dir);
+    let mut warnings = computed.scan.warnings.clone();
+    if let Some(w) = computed.overrides_warning.as_ref() {
+        warnings.push(w.clone());
+    }
+    with_watched(|state| {
+        state.rules_dir = Some(rules_dir.to_path_buf());
+        let invalid_before = !state.valid && (state.invalid_seq > 0 || state.initialized);
+        let force = force_rebuild || invalid_before;
+        let changed =
+            !state.valid || !same_sets(state, &computed.watch, &computed.notice, &computed.ocr);
+        let need_write = !state.valid || changed || force;
+        if !need_write {
+            state.initialized = true;
+            return Ok(WatchedRefresh {
+                version: state.version,
+                watch: state.watch.clone(),
+                notice: state.notice.clone(),
+                ocr: state.ocr.clone(),
+                warnings,
+                pack_count: computed.scan.wrappers.len() as u32,
+            });
+        }
+        let next_version = if force {
+            state.last_valid_version.saturating_add(1).max(1)
+        } else if state.valid {
+            state.version.saturating_add(1).max(1)
+        } else {
+            state.last_valid_version.saturating_add(1).max(1)
+        };
+        if write_snapshot_atomic(
+            rules_dir,
+            next_version,
+            &computed.watch,
+            &computed.notice,
+            &computed.ocr,
+        )
+        .is_err()
+        {
+            if state.valid && same_sets(state, &computed.watch, &computed.notice, &computed.ocr) {
+                return Ok(WatchedRefresh {
+                    version: state.version,
+                    watch: state.watch.clone(),
+                    notice: state.notice.clone(),
+                    ocr: state.ocr.clone(),
+                    warnings,
+                    pack_count: computed.scan.wrappers.len() as u32,
+                });
+            }
+            mark_invalid_locked(state, Some(rules_dir), &format!("{}", wall_clock_ms()));
+            return Err("storage_error".to_string());
+        }
+        state.initialized = true;
+        state.valid = true;
+        state.version = next_version;
+        state.last_valid_version = next_version;
+        state.watch = computed.watch;
+        state.notice = computed.notice;
+        state.ocr = computed.ocr;
+        Ok(WatchedRefresh {
+            version: next_version,
+            watch: state.watch.clone(),
+            notice: state.notice.clone(),
+            ocr: state.ocr.clone(),
+            warnings,
+            pack_count: computed.scan.wrappers.len() as u32,
+        })
+    })
+}
+
+/// 正常刷新入口（FRB `reload_subscriptions`/`invalidate_rule_caches`）：
+/// 恢复门活动时拒绝；见到待救援标记拒绝并保持失效。
+pub fn refresh_watched(rules_dir: &Path, force_rebuild: bool) -> Result<WatchedRefresh, String> {
+    if crate::recovery_gate::is_active() {
+        with_watched(|state| {
+            mark_invalid_locked(state, Some(rules_dir), "recovery");
+        });
+        return Err("recovery_active".to_string());
+    }
+    refresh_locked_internal(rules_dir, force_rebuild)
+}
+
+/// 恢复临界区内的内部无门重载（M4 `Committed`/`RolledBack` 重建使用）：
+/// 不取恢复门、不调公开入口；写盘成功后才置有效。
+pub fn reload_subscriptions_locked(rules_dir: &Path) -> Result<WatchedRefresh, String> {
+    refresh_locked_internal(rules_dir, true)
+}
+
+/// 将状态置失效并移出旧快照（恢复提交前调用）。
+pub fn invalidate_for_recovery(rules_dir: &Path, opid: &str) {
+    with_watched(|state| mark_invalid_locked(state, Some(rules_dir), opid));
+}
+
+/// 保存/恢复路径标记同步：`open_db` 启动时检查 `.rollback-incomplete`。
+/// 只置位不清除；见标记时令状态失效并移出旧快照，不扫描残 live。
+pub fn sync_marker_on_open_db(rules_dir: &Path) {
+    if !marker_exists(rules_dir) {
+        return;
+    }
+    with_watched(|state| {
+        state.rescue_blocked = true;
+        state.rules_dir = Some(rules_dir.to_path_buf());
+        if state.valid || state.invalid_seq == 0 {
+            mark_invalid_locked(state, Some(rules_dir), &format!("{}", wall_clock_ms()));
+        }
+    });
+}
+
+/// 清除待救援状态（仅成功 `Committed` 且磁盘标记删除后由恢复路径调用）。
+pub fn clear_rescue_blocked() {
+    with_watched(|state| state.rescue_blocked = false);
+}
+
+/// JNI `nativeRefreshWatched` 实现：非阻塞 `recovery_gate::try_read()` 探测，
+/// 失败/待救援/标记存在均返回高位置 1 的失效 version；成功则正常重算。
+pub fn native_refresh_watched(files_dir: &Path) -> u64 {
+    let rules_dir = files_dir.join("rules");
+    let _read_guard = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return with_watched(|state| {
+                state.rules_dir = Some(rules_dir);
+                invalid_version_of(state)
+            });
+        }
+    };
+    match refresh_locked_internal(&rules_dir, false) {
+        Ok(refresh) => refresh.version,
+        Err(_) => with_watched(|state| {
+            state.rules_dir = Some(rules_dir);
+            invalid_version_of(state)
+        }),
+    }
+}
+
+/// JNI `nativeWatchedVersion` 实现。
+pub fn native_watched_version() -> u64 {
+    if crate::recovery_gate::is_active() {
+        return with_watched(|state| invalid_version_of(state));
+    }
+    with_watched(|state| {
+        let dir = state.rules_dir.clone();
+        if dir.as_deref().is_some_and(marker_exists) {
+            if state.valid || state.invalid_seq == 0 {
+                mark_invalid_locked(state, dir.as_deref(), &format!("{}", wall_clock_ms()));
+            }
+            return invalid_version_of(state);
+        }
+        if state.rescue_blocked {
+            return invalid_version_of(state);
+        }
+        if !state.initialized {
+            return 0;
+        }
+        if state.valid {
+            state.version
+        } else {
+            invalid_version_of(state)
+        }
+    })
+}
+
+/// JNI `nativeIsWatchedPackage` 兼容回退：有效状态查 watch；否则回退内置活跃集合。
+pub fn jni_is_watched_package(pkg: &str) -> bool {
+    let fallback = || ActiveWatchFallback::contains(pkg);
+    let state_info = with_watched(|state| {
+        if !state.initialized || !state.valid || state.rescue_blocked {
+            return None;
+        }
+        if state.rules_dir.as_deref().is_some_and(marker_exists) {
+            return None;
+        }
+        Some(state.watch.clone())
+    });
+    match state_info {
+        Some(watch) => package_in_set(pkg, &watch),
+        None => fallback(),
+    }
+}
+
+struct ActiveWatchFallback;
+
+impl ActiveWatchFallback {
+    fn contains(pkg: &str) -> bool {
+        active_watched_packages_ref()
+            .iter()
+            .any(|pattern| pattern_matches(pattern, pkg))
+    }
+}
+
+fn active_watched_packages_ref() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (_, patterns) in ACTIVE_WATCHED_APPS {
+        for p in *patterns {
+            if !out.contains(p) {
+                out.push(*p);
+            }
+        }
+    }
+    out
+}
+
+fn pattern_matches(pattern: &str, pkg: &str) -> bool {
+    if pattern.ends_with('.') {
+        pkg.starts_with(pattern)
+    } else {
+        pkg == pattern
+    }
+}
+
+fn package_in_set(pkg: &str, set: &[String]) -> bool {
+    if set.iter().any(|p| p == pkg) {
+        return true;
+    }
+    let mut best: Option<(usize, &str)> = None;
+    for candidate in set {
+        if candidate.ends_with('.') && pkg.starts_with(candidate.as_str()) {
+            let len = candidate.len();
+            if best.is_none_or(|(best_len, _)| len > best_len) {
+                best = Some((len, candidate.as_str()));
+            }
+        }
+    }
+    best.is_some()
+}
+
+/// 清空/重置 watched 状态（仅测试使用）。
+#[cfg(test)]
+pub(crate) fn reset_watched_state_for_tests() {
+    clear_subscription_caches();
+    crate::overrides::clear_overrides_cache();
+    crate::rules::clear_rules_cache();
+    with_watched(|state| {
+        *state = WatchedState::new();
+    });
+}
+
+// ===== 目录/FRB 入口辅助 =====
+
+// ===== 目录 DTO 构建 =====
+
+fn mode_dto(mode: RuleMode) -> RuleModeDto {
+    match mode {
+        RuleMode::A11y => RuleModeDto::A11y,
+        RuleMode::Notice => RuleModeDto::Notice,
+        RuleMode::Ocr => RuleModeDto::Ocr,
+    }
+}
+
+fn version_dto_builtin(rule_id: &str, mode: RuleMode, version: VersionSpec) -> RuleVersionDto {
+    let (kind, prefix) = match version {
+        VersionSpec::Any => ("none", None),
+        VersionSpec::Prefix(p) => ("prefix", Some(p.to_string())),
+    };
+    let (summary_key, summary_arg) = match version {
+        VersionSpec::Any => ("ruleVersionNone", None),
+        VersionSpec::Prefix(p) => ("ruleVersionPrefix", Some(p.to_string())),
+    };
+    RuleVersionDto {
+        rule_id: rule_id.to_string(),
+        mode: mode_dto(mode),
+        kind: kind.to_string(),
+        prefix,
+        summary_key: summary_key.to_string(),
+        summary_arg,
+    }
+}
+
+fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint) -> RuleVersionDto {
+    let kind = version.kind();
+    let (summary_key, summary_arg) = match kind {
+        "none" => ("ruleVersionNone", None),
+        "prefix" => ("ruleVersionPrefix", version.prefix.clone()),
+        "names" => ("ruleVersionNames", Some(version.names_any.join(", "))),
+        _ => ("ruleVersionCodes", None),
+    };
+    RuleVersionDto {
+        rule_id: rule_id.to_string(),
+        mode: mode_dto(mode),
+        kind: kind.to_string(),
+        prefix: version.prefix.clone(),
+        summary_key: summary_key.to_string(),
+        summary_arg,
+    }
+}
+
+fn override_flag(values: &[bool], any_key: bool) -> (bool, bool) {
+    let all_true = !values.is_empty() && values.iter().all(|v| *v);
+    let any_true = values.iter().any(|v| *v);
+    (all_true, any_key && any_true && !all_true)
+}
+
+fn canonical_visible(key: &str) -> bool {
+    ACTIVE_WATCHED_APPS.iter().any(|(k, _)| *k == key)
+}
+
+/// 构建 `RuleCatalogDto`（无 IO 错误时也返回；覆盖 warnings 只含行号+错误码）。
+pub fn rule_catalog_at(rules_dir: Option<&Path>) -> RuleCatalogDto {
+    let (overrides, mut overrides_status) = match rules_dir {
+        Some(dir) => crate::overrides::load_overrides_with_status(dir),
+        None => (
+            Overrides::empty(),
+            crate::overrides::OverridesStatus {
+                loaded: false,
+                warning: None,
+            },
+        ),
+    };
+    let wrappers = match rules_dir {
+        Some(dir) => scan_subscriptions(dir).wrappers,
+        None => Vec::new(),
+    };
+    let mut mixed_any = false;
+    let mut apps: Vec<RuleAppDto> = Vec::new();
+
+    for app in CANONICAL_APPS {
+        let active = canonical_visible(app.key);
+        let watch_status = active;
+        let packages: Vec<String> = app
+            .packages
+            .iter()
+            .map(|p| p.pattern().to_string())
+            .collect();
+        let probe_packages: Vec<String> = app
+            .probe_packages
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let override_keys: Vec<String> =
+            app.override_keys.iter().map(|s| (*s).to_string()).collect();
+        let ignore_flags: Vec<bool> = override_keys
+            .iter()
+            .map(|k| overrides.ignore_version(k))
+            .collect();
+        let (ignore_version, mixed) = override_flag(&ignore_flags, override_keys.len() > 1);
+        mixed_any |= mixed;
+
+        let mut active_modes: Vec<RuleModeDto> = Vec::new();
+        let mut scenes: Vec<RuleSceneDto> = Vec::new();
+        let mut has_version_constraints = false;
+        for scene in catalog::scenes_for_app(app.key) {
+            let scene_enabled = override_keys
+                .iter()
+                .all(|k| overrides.scene_enabled(k, scene.id));
+            let mut modes: Vec<RuleModeStateDto> = Vec::new();
+            for mode in scene.modes {
+                let mode_enabled = override_keys
+                    .iter()
+                    .all(|k| overrides.mode_enabled(k, scene.id, *mode));
+                if active
+                    && scene_enabled
+                    && mode_enabled
+                    && !active_modes.contains(&mode_dto(*mode))
+                {
+                    active_modes.push(mode_dto(*mode));
+                }
+                modes.push(RuleModeStateDto {
+                    mode: mode_dto(*mode),
+                    enabled: mode_enabled,
+                });
+            }
+            let versions: Vec<RuleVersionDto> = scene
+                .rules
+                .iter()
+                .map(|meta| {
+                    let dto = version_dto_builtin(meta.rule_id, meta.mode, meta.version);
+                    if dto.kind != "none" {
+                        has_version_constraints = true;
+                    }
+                    dto
+                })
+                .collect();
+            scenes.push(RuleSceneDto {
+                id: scene.id.to_string(),
+                name_key: Some(scene.name_key.to_string()),
+                name: None,
+                name_en: None,
+                aliases: Vec::new(),
+                enabled: scene_enabled,
+                modes,
+                versions,
+                source: "builtin".to_string(),
+            });
+        }
+        apps.push(RuleAppDto {
+            key: app.key.to_string(),
+            packages,
+            probe_packages,
+            override_keys,
+            watched: watch_status,
+            visible_in_app_tab: active,
+            active_modes,
+            has_version_constraints,
+            ignore_version,
+            builtin: true,
+            subscription_id: None,
+            display_name: None,
+            scenes,
+        });
+    }
+
+    for wrapper in &wrappers {
+        for (app_index, app) in wrapper.pack.apps.iter().enumerate() {
+            let key = format!("sub:{}:{}", wrapper.pack.id, app_index);
+            let override_keys = app.package_names.clone();
+            let packages = app.package_names.clone();
+            let probe_packages: Vec<String> = app
+                .package_names
+                .iter()
+                .filter(|p| !p.ends_with('.'))
+                .cloned()
+                .collect();
+            let ignore_flags: Vec<bool> = override_keys
+                .iter()
+                .map(|k| overrides.ignore_version(k))
+                .collect();
+            let (ignore_version, mixed) = override_flag(&ignore_flags, override_keys.len() > 1);
+            mixed_any |= mixed;
+            let visible = wrapper.enabled && !app.rules.is_empty();
+            let watched = wrapper.enabled
+                && app.rules.iter().any(|rule| {
+                    rule.mode == RuleMode::A11y
+                        && override_keys.iter().any(|k| {
+                            overrides.scene_enabled(k, &rule.scene)
+                                && overrides.mode_enabled(k, &rule.scene, rule.mode)
+                        })
+                });
+            let mut active_modes: Vec<RuleModeDto> = Vec::new();
+            let mut scenes: Vec<RuleSceneDto> = Vec::new();
+            let mut has_version_constraints = false;
+            for scene in &app.scenes {
+                let scene_rules: Vec<_> =
+                    app.rules.iter().filter(|r| r.scene == scene.id).collect();
+                if scene_rules.is_empty() {
+                    continue;
+                }
+                let scene_enabled = override_keys
+                    .iter()
+                    .all(|k| overrides.scene_enabled(k, &scene.id));
+                let mut declared: Vec<RuleMode> = Vec::new();
+                for rule in &scene_rules {
+                    if !declared.contains(&rule.mode) {
+                        declared.push(rule.mode);
+                    }
+                }
+                let mut modes: Vec<RuleModeStateDto> = Vec::new();
+                for mode in declared {
+                    let mode_enabled = override_keys
+                        .iter()
+                        .all(|k| overrides.mode_enabled(k, &scene.id, mode));
+                    if visible
+                        && scene_enabled
+                        && mode_enabled
+                        && !active_modes.contains(&mode_dto(mode))
+                    {
+                        active_modes.push(mode_dto(mode));
+                    }
+                    modes.push(RuleModeStateDto {
+                        mode: mode_dto(mode),
+                        enabled: mode_enabled,
+                    });
+                }
+                let versions: Vec<RuleVersionDto> = scene_rules
+                    .iter()
+                    .map(|rule| {
+                        let dto = version_dto_sub(&rule.id, rule.mode, &rule.version);
+                        if dto.kind != "none" {
+                            has_version_constraints = true;
+                        }
+                        dto
+                    })
+                    .collect();
+                let builtin_scene = SCENES.iter().find(|s| s.id == scene.id);
+                scenes.push(RuleSceneDto {
+                    id: scene.id.clone(),
+                    name_key: builtin_scene.map(|s| s.name_key.to_string()),
+                    name: scene.name.clone(),
+                    name_en: scene.name_en.clone(),
+                    aliases: scene.aliases.clone(),
+                    enabled: scene_enabled,
+                    modes,
+                    versions,
+                    source: format!("subscription:{}", wrapper.pack.id),
+                });
+            }
+            apps.push(RuleAppDto {
+                key,
+                packages,
+                probe_packages,
+                override_keys,
+                watched,
+                visible_in_app_tab: visible,
+                active_modes,
+                has_version_constraints,
+                ignore_version,
+                builtin: false,
+                subscription_id: Some(wrapper.pack.id.clone()),
+                display_name: wrapper
+                    .display_name
+                    .clone()
+                    .or_else(|| Some(wrapper.pack.name.clone())),
+                scenes,
+            });
+        }
+    }
+
+    if mixed_any {
+        let warning = match overrides_status.warning.take() {
+            Some(existing) if !existing.is_empty() => format!("{existing}; mixed_app_override"),
+            _ => "mixed_app_override".to_string(),
+        };
+        overrides_status.warning = Some(warning);
+    }
+
+    RuleCatalogDto {
+        schema_version: 1,
+        apps,
+        overrides: crate::api::OverridesStatusDto {
+            loaded: overrides_status.loaded,
+            warning: overrides_status.warning,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-sub-test-{}-{}-{}",
+            std::process::id(),
+            label,
+            n
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_pack_json(id: &str, version: u64, pkg: &str, mode: &str, scene: &str) -> String {
+        format!(
+            r#"{{
+  "schema": 1,
+  "id": "{id}",
+  "name": "Sample rules",
+  "version": {version},
+  "minEngine": 1,
+  "updateUrl": "https://example.com/rules.json",
+  "apps": [
+    {{
+      "packageNames": ["{pkg}"],
+      "name": "Sample",
+      "scenes": [
+        {{"id": "{scene}", "name": "Pay", "nameEn": "Pay", "aliases": ["p"]}}
+      ],
+      "rules": [
+        {{
+          "id": "sample.rule",
+          "name": "Sample rule",
+          "mode": "{mode}",
+          "scene": "{scene}",
+          "when": {{"all": [{{"text": "PAY_OK"}}]}},
+          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
+          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
+        }}
+      ]
+    }}
+  ]
+}}"#
+        )
+    }
+
+    #[test]
+    fn import_scans_and_hash_filename() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("import");
+        let raw = sample_pack_json("example.pack", 1, "com.example.pay", "a11y", "example.pay");
+        let wrapper = import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            Some("My rules"),
+            1000,
+            false,
+        )
+        .unwrap();
+        assert_eq!(wrapper.pack.id, "example.pack");
+        let path = subscriptions_dir(&dir).join(format!("{}.json", sha256_hex(b"example.pack")));
+        assert!(path.exists());
+        let scan = scan_subscriptions(&dir);
+        assert_eq!(scan.wrappers.len(), 1);
+        assert!(scan.corrupt.is_empty());
+        assert_eq!(scan.wrappers[0].display_name.as_deref(), Some("My rules"));
+        // 同 id 未确认更新 → duplicate_subscription_id
+        assert_eq!(
+            import_pack(
+                &dir,
+                raw.as_bytes(),
+                "file",
+                None,
+                Some("rules.json"),
+                None,
+                2000,
+                false
+            )
+            .unwrap_err(),
+            "duplicate_subscription_id"
+        );
+        // 版本未前进 → version_not_advanced
+        assert_eq!(
+            import_pack(
+                &dir,
+                raw.as_bytes(),
+                "file",
+                None,
+                Some("rules.json"),
+                None,
+                2000,
+                true
+            )
+            .unwrap_err(),
+            "version_not_advanced"
+        );
+        let raw2 = sample_pack_json("example.pack", 2, "com.example.pay", "a11y", "example.pay");
+        let updated = import_pack(
+            &dir,
+            raw2.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            2000,
+            true,
+        )
+        .unwrap();
+        assert_eq!(updated.pack.version, 2);
+        assert!(updated.enabled);
+        assert_eq!(updated.display_name.as_deref(), Some("My rules"));
+        assert_eq!(updated.imported_at_ms, 1000);
+        assert_eq!(updated.updated_at_ms, 2000);
+    }
+
+    #[test]
+    fn corrupt_file_isolated_and_delete_keeps_override() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("corrupt");
+        let sub_dir = subscriptions_dir(&dir);
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let bad_key = sha256_hex(b"bad");
+        std::fs::write(sub_dir.join(format!("{bad_key}.json")), b"{bad").unwrap();
+        std::fs::write(sub_dir.join("unknown.tmp"), b"x").unwrap();
+        let scan = scan_subscriptions(&dir);
+        assert_eq!(scan.wrappers.len(), 0);
+        assert_eq!(scan.corrupt.len(), 1);
+        assert_eq!(scan.warnings, vec!["file 1: invalid_json".to_string()]);
+        let dtos = subscription_dtos(&dir);
+        assert_eq!(dtos.len(), 1);
+        assert!(!dtos[0].valid);
+        delete_subscription_file(&dir, &bad_key).unwrap();
+        assert!(!sub_dir.join(format!("{bad_key}.json")).exists());
+        assert!(sub_dir.join("unknown.tmp").exists());
+    }
+
+    #[test]
+    fn gkd_json5_zip_probe_errors() {
+        let dir = temp_dir("probe");
+        let gkd = br#"{
+  // gkd
+  globalGroups: [],
+  groups: [{matches: [], action: {}}]
+}"#;
+        assert_eq!(
+            import_pack(&dir, gkd, "file", None, Some("gkd.json5"), None, 1, false).unwrap_err(),
+            "gkd_unsupported"
+        );
+        let json5 = b"{'schema': 1}";
+        assert_eq!(
+            import_pack(&dir, json5, "file", None, Some("x.json"), None, 1, false).unwrap_err(),
+            "json5_unsupported"
+        );
+        let zip = [0x1f, 0x8b, 0x00, 0x01];
+        assert_eq!(
+            import_pack(&dir, &zip, "file", None, Some("x.gz"), None, 1, false).unwrap_err(),
+            "zip_unsupported"
+        );
+    }
+
+    #[test]
+    fn rename_enabled_and_delete_wrapper() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("crud");
+        let raw = sample_pack_json("crud.pack", 1, "com.example.pay", "notice", "example.pay");
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "link",
+            Some("https://example.com/rules.json"),
+            None,
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let r = rename_subscription(&dir, "crud.pack", "Renamed").unwrap();
+        assert_eq!(r.display_name.as_deref(), Some("Renamed"));
+        let r = set_subscription_enabled(&dir, "crud.pack", false).unwrap();
+        assert!(!r.enabled);
+        delete_subscription(&dir, "crud.pack").unwrap();
+        assert!(scan_subscriptions(&dir).wrappers.is_empty());
+    }
+
+    #[test]
+    fn watched_snapshot_versions_and_override_updates() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("watched");
+        let raw = sample_pack_json("watch.pack", 1, "com.example.pay", "a11y", "example.pay");
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let refresh = refresh_watched(&dir, false).unwrap();
+        assert_eq!(refresh.version, 1);
+        assert!(refresh.watch.contains(&"com.example.pay".to_string()));
+        assert!(!refresh.notice.contains(&"com.example.pay".to_string()));
+        assert!(!refresh.ocr.contains(&"com.example.pay".to_string()));
+        let snapshot = std::fs::read_to_string(snapshot_path(&dir)).unwrap();
+        assert!(snapshot.contains("schema=1\n"));
+        assert!(snapshot.contains("version=1\n"));
+        assert!(snapshot.contains("watch=com.example.pay\n"));
+        assert!(snapshot.contains("watch=com.tencent.mm\n"));
+        assert!(!snapshot.contains("notice=com.example.pay\n"));
+        // 内容不变不升版
+        let again = refresh_watched(&dir, false).unwrap();
+        assert_eq!(again.version, 1);
+        // 写覆盖关闭 scene → 集合变化升版
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            crate::overrides::overrides_path(&dir),
+            "[meta]\nschema = 1\n\n[scene:com.example.pay:example.pay]\nenabled = 0\n",
+        )
+        .unwrap();
+        crate::overrides::clear_overrides_cache();
+        let changed = refresh_watched(&dir, false).unwrap();
+        assert_eq!(changed.version, 2);
+        assert!(!changed.watch.contains(&"com.example.pay".to_string()));
+        // 待救援标记 → 拒绝重建、高位置 1
+        std::fs::write(dir.join(ROLLBACK_INCOMPLETE_MARKER), "schema=1\n").unwrap();
+        assert_eq!(
+            refresh_watched(&dir, false).unwrap_err(),
+            "rollback_incomplete"
+        );
+        let v = native_watched_version();
+        assert_ne!(v & INVALID_HIGH_BIT, 0);
+        assert!(!snapshot_path(&dir).exists());
+    }
+
+    #[test]
+    fn catalog_visibility_and_modes() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("catalog");
+        let off = rule_catalog_at(None);
+        let alipay = off.apps.iter().find(|a| a.key == "alipay").unwrap();
+        assert!(alipay.visible_in_app_tab);
+        assert!(alipay.watched);
+        assert_eq!(
+            alipay.active_modes,
+            vec![RuleModeDto::A11y, RuleModeDto::Notice, RuleModeDto::Ocr]
+        );
+        let douyin = off.apps.iter().find(|a| a.key == "douyin").unwrap();
+        assert!(!douyin.visible_in_app_tab);
+        assert!(!douyin.watched);
+        assert!(douyin.active_modes.is_empty());
+
+        let raw = sample_pack_json("sub.pack", 1, "com.example.pay", "notice", "example.pay");
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let cat = rule_catalog_at(Some(&dir));
+        let sub = cat.apps.iter().find(|a| a.key == "sub:sub.pack:0").unwrap();
+        assert!(sub.visible_in_app_tab);
+        assert!(!sub.builtin);
+        assert!(!sub.watched);
+        assert_eq!(sub.active_modes, vec![RuleModeDto::Notice]);
+        assert_eq!(sub.scenes.len(), 1);
+        assert_eq!(sub.scenes[0].id, "example.pay");
+        assert_eq!(sub.scenes[0].source, "subscription:sub.pack");
+        assert!(sub.scenes[0].name_key.is_none());
+
+        set_subscription_enabled(&dir, "sub.pack", false).unwrap();
+        let cat = rule_catalog_at(Some(&dir));
+        let sub = cat.apps.iter().find(|a| a.key == "sub:sub.pack:0").unwrap();
+        assert!(!sub.visible_in_app_tab);
+        assert!(!sub.watched);
+    }
+
+    #[test]
+    fn watched_state_isolation_and_limits() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("limits");
+        // 生成 65 个最小包
+        for i in 0..MAX_SUB_COUNT {
+            let raw = sample_pack_json(
+                &format!("p{i}"),
+                1,
+                "com.example.pay",
+                "a11y",
+                "example.pay",
+            );
+            import_pack(
+                &dir,
+                raw.as_bytes(),
+                "file",
+                None,
+                Some("rules.json"),
+                None,
+                i as i64,
+                false,
+            )
+            .unwrap();
+        }
+        let raw = sample_pack_json("p64", 1, "com.example.pay", "a11y", "example.pay");
+        assert_eq!(
+            import_pack(
+                &dir,
+                raw.as_bytes(),
+                "file",
+                None,
+                Some("rules.json"),
+                None,
+                100,
+                false
+            )
+            .unwrap_err(),
+            "too_many_subscriptions"
+        );
+    }
+}
