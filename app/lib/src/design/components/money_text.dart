@@ -83,6 +83,47 @@ String formatMoneySigned(
   return body;
 }
 
+/// 带符号的千分位数值文本（无单位、绝不自动补正号）。
+///
+/// 与 [formatMoney] 不同，本函数自行输出负号（负号最前）；0 恒不带号。
+/// [decimals] 为 0 时按 half-up 输出整数主单位（与 [formatCents] 同口径）。
+String formatMoneyNumber(int cents, {int decimals = 2}) {
+  if (cents == 0) return formatCents(0, decimals: decimals);
+  final body = formatMoney(cents.abs(), decimals: decimals);
+  return cents < 0 ? '-$body' : body;
+}
+
+/// 无单位数值文本：符号规则与 [moneyTextOf] 一致，可被 [explicitSign] 覆盖。
+///
+/// [explicitSign] 为 `'-'` / `'+'` / `''` 时分别强制负号 / 正号 / 无号（0 恒无号）；
+/// 为 null 时走旧规则（[cents] 为负或 `signed && expense` → `-`，`signed` 正数 → `+`）。
+/// 供只读金额展示（胶囊块/行内数字）与测试使用。
+String moneyNumberTextOf(
+  int cents, {
+  CurrencyInfo? currency,
+  MoneyKind kind = MoneyKind.neutral,
+  bool signed = false,
+  String? explicitSign,
+}) {
+  final decimals = currency?.decimals ?? 2;
+  if (cents == 0) return formatCents(0, decimals: decimals);
+  if (explicitSign != null) {
+    final body = formatMoney(cents.abs(), decimals: decimals);
+    return switch (explicitSign) {
+      '-' => '-$body',
+      '+' => '+$body',
+      _ => body,
+    };
+  }
+  final negative = cents < 0 || (signed && kind == MoneyKind.expense);
+  return formatMoneySigned(
+    cents,
+    negative: negative,
+    positive: signed,
+    decimals: decimals,
+  );
+}
+
 /// 纯文本入口：按可选 [currency] 输出带单位文本；[currency] 为 null 时保留旧格式
 /// （2 位小数、无单位），供无作用域的旧测试/旧调用兼容。
 String moneyTextOf(
@@ -92,22 +133,14 @@ String moneyTextOf(
   bool signed = false,
   bool showUnit = true,
 }) {
-  final negative = cents < 0 || (signed && kind == MoneyKind.expense);
-  if (currency == null) {
-    return formatMoneySigned(
-      cents,
-      negative: negative,
-      positive: signed,
-      decimals: 2,
-    );
-  }
-  return formatMoneySigned(
+  final body = moneyNumberTextOf(
     cents,
-    negative: negative,
-    positive: signed,
-    decimals: currency.decimals,
-    unit: showUnit ? currency.unit : null,
+    currency: currency,
+    kind: kind,
+    signed: signed,
   );
+  if (currency == null || !showUnit) return body;
+  return '$body ${currency.unit}';
 }
 
 /// 可编辑金额输入框的纯数值预填文本：无千分位、无单位。
@@ -127,7 +160,9 @@ String moneyInputTextOf(int cents, {CurrencyInfo? currency}) =>
 /// - [textAlign]：对齐方式（默认左对齐，父级可改）；
 /// - [currency]：显式币种（跨账本/对比场景传入目标账本的
 ///   `displayCurrencyForBook` 结果；null 时 [build] 读 [CurrencyScope]）；
-/// - [showUnit]：false 时只输出数值（不带 `符号 ISO`）。
+/// - [showUnit]：false 时只输出数值（不带 `符号 ISO`）；
+/// - [explicitSign]：`'-'` / `'+'` / `''` 强制符号（0 恒不带号）；null 时沿用
+///   [signed]/[kind] 旧规则（默认行为不变）。
 class MoneyText extends StatelessWidget {
   /// 创建金额文本。
   const MoneyText(
@@ -140,6 +175,7 @@ class MoneyText extends StatelessWidget {
     this.textAlign = TextAlign.start,
     this.currency,
     this.showUnit = true,
+    this.explicitSign,
   });
 
   /// 金额（分）。
@@ -165,6 +201,9 @@ class MoneyText extends StatelessWidget {
 
   /// 是否显示单位（`符号 ISO`）。
   final bool showUnit;
+
+  /// 显式符号覆盖（见 [moneyNumberTextOf]）；null 走旧规则。
+  final String? explicitSign;
 
   @override
   Widget build(BuildContext context) {
@@ -204,13 +243,26 @@ class MoneyText extends StatelessWidget {
   /// 无显式 [currency] 时保留旧格式（2 位小数、无单位）。
   String get text => _format(currency);
 
-  String _format(CurrencyInfo? effective) => moneyTextOf(
-    cents,
-    currency: effective,
-    kind: kind,
-    signed: signed,
-    showUnit: showUnit,
-  );
+  String _format(CurrencyInfo? effective) {
+    if (explicitSign == null) {
+      return moneyTextOf(
+        cents,
+        currency: effective,
+        kind: kind,
+        signed: signed,
+        showUnit: showUnit,
+      );
+    }
+    final body = moneyNumberTextOf(
+      cents,
+      currency: effective,
+      kind: kind,
+      signed: signed,
+      explicitSign: explicitSign,
+    );
+    if (!showUnit || effective == null) return body;
+    return '$body ${effective.unit}';
+  }
 
   AlignmentGeometry get _alignment => switch (textAlign) {
     TextAlign.end || TextAlign.right => Alignment.centerRight,

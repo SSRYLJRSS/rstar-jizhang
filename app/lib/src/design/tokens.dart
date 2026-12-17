@@ -414,6 +414,96 @@ abstract final class Tokens {
   /// 标记（报销/退款）胶囊高 18dp。
   static const double markHeight = 18;
 
+  // ==========================================================================
+  // 3A-1 币种胶囊（CurrencyPill）
+  // ==========================================================================
+  // 颜色是中性胶囊 token，与金额语义色（支出/收入）无关；浅/深两档由
+  // PillPalette 主题扩展选取，组件内不写色值字面量。
+
+  /// 胶囊主档前景 — 浅色。
+  static const Color pillForegroundLight = Color(0xFF5F5F64);
+
+  /// 胶囊主档底色 — 浅色。
+  static const Color pillBackgroundLight = Color(0xFFF2F2F5);
+
+  /// 胶囊弱档前景 — 浅色（折算行等处）。
+  static const Color pillMutedForegroundLight = Color(0xFF7C7C82);
+
+  /// 胶囊弱档底色 — 浅色（折算行等处）。
+  static const Color pillMutedBackgroundLight = Color(0xFFF5F5F7);
+
+  /// 胶囊主档前景 — 深色。
+  static const Color pillForegroundDark = Color(0xFFC7C7CC);
+
+  /// 胶囊主档底色 — 深色。
+  static const Color pillBackgroundDark = Color(0xFF2C2C2E);
+
+  /// 胶囊弱档前景 — 深色。
+  static const Color pillMutedForegroundDark = Color(0xFF98989D);
+
+  /// 胶囊弱档底色 — 深色。
+  static const Color pillMutedBackgroundDark = Color(0xFF262628);
+
+  /// 胶囊最小高度：余额档（只约束下限，文本随字号放大撑高）。
+  static const double pillMinHeightBalance = 23;
+
+  /// 胶囊最小高度：列表行档。
+  static const double pillMinHeightRow = 17;
+
+  /// 胶囊最小高度：小档。
+  static const double pillMinHeightSmall = 16;
+
+  /// 胶囊最小宽度：余额档。
+  static const double pillMinWidthBalance = 48;
+
+  /// 胶囊最小宽度：列表行档。
+  static const double pillMinWidthRow = 36;
+
+  /// 胶囊最小宽度：小档。
+  static const double pillMinWidthSmall = 34;
+
+  /// 胶囊字号：余额档。
+  static const double pillFontBalance = 12;
+
+  /// 胶囊字号：列表行档。
+  static const double pillFontRow = 10;
+
+  /// 胶囊字号：小档。
+  static const double pillFontSmall = 10;
+
+  /// 胶囊水平内边距：余额档。
+  static const double pillPaddingHBalance = 7;
+
+  /// 胶囊水平内边距：列表行档。
+  static const double pillPaddingHRow = 6;
+
+  /// 胶囊水平内边距：小档。
+  static const double pillPaddingHSmall = 5;
+
+  /// 胶囊垂直内边距：余额档。
+  static const double pillPaddingVBalance = 4;
+
+  /// 胶囊垂直内边距：列表行档。
+  static const double pillPaddingVRow = 3;
+
+  /// 胶囊垂直内边距：小档。
+  static const double pillPaddingVSmall = 3;
+
+  /// 胶囊代码字距（相对字号的 em 比例）。
+  static const double pillLetterSpacingEm = 0.04;
+
+  /// 待加载占位胶囊最小宽度。
+  static const double pillPendingMinWidth = 34;
+
+  /// 待加载占位胶囊最小高度。
+  static const double pillPendingMinHeight = 16;
+
+  /// 行尾金额块默认最大宽度上限。
+  static const double trailingAmountMaxWidth = 160;
+
+  /// 行尾金额块默认最大宽度占屏宽比例。
+  static const double trailingAmountWidthFactor = 0.40;
+
   /// 计算器键位图标 20dp（复用 [iconMd] 语义别名）。
   static const double keyIcon = iconMd;
 

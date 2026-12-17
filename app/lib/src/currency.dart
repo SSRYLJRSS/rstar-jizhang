@@ -11,9 +11,10 @@
 //   `displayCurrencyForBook` 的结果，绝不直接拼名义 `currencyCode`。
 library;
 
+import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
-import 'rust/api.dart' show AppInfo, BookDto, CurrencyDto;
+import 'rust/api.dart' show AppInfo, BookDto, CurrencyDto, listCurrencies;
 
 /// 最近使用币种在 configs 中的键（随备份）。
 const String kFxRecentCurrencyIdsKey = 'fx_recent_currency_ids';
@@ -104,6 +105,14 @@ class CurrencyInfo {
   String toString() => 'CurrencyInfo($id, $code, $symbol, $decimals)';
 }
 
+/// 把币种目录 DTO 映射为展示层 [CurrencyInfo]（保留停用币种，供历史行解析）。
+CurrencyInfo currencyInfoFromDto(CurrencyDto d) => CurrencyInfo(
+  id: d.id.toInt(),
+  code: d.code,
+  symbol: d.symbol,
+  decimals: d.decimals.toInt(),
+);
+
 /// 把账本 DTO 的有效显示字段映射为 [CurrencyInfo]。
 ///
 /// 入参固定为 DTO 的 `display_currency_*` 名义字段；这里只做字段映射，
@@ -156,9 +165,15 @@ bool legacyAuditReadOnlyForBookDto(BookDto book) => legacyAuditReadOnlyForBook(
 @immutable
 class CurrencySession {
   /// 创建快照。
+  ///
+  /// [currencies] 为全量币种目录（含停用币种）；[catalogReady]/[catalogFailed]
+  /// 描述目录加载状态；直接构造 [CurrencyScope] 的旧测试默认 ready。
   const CurrencySession({
     required this.currency,
     required this.legacyAuditReadOnly,
+    this.currencies = const <int, CurrencyInfo>{},
+    this.catalogReady = true,
+    this.catalogFailed = false,
   });
 
   /// 当前账本有效显示币种。
@@ -167,10 +182,22 @@ class CurrencySession {
   /// 当前账本是否旧非 RMB 待审计只读。
   final bool legacyAuditReadOnly;
 
-  /// 初始兜底（CNY 可写）。
+  /// 全量币种目录（id → 信息，含停用币种）。
+  final Map<int, CurrencyInfo> currencies;
+
+  /// 目录是否已成功加载。
+  final bool catalogReady;
+
+  /// 目录最近一次加载是否失败（可重试）。
+  final bool catalogFailed;
+
+  /// 初始兜底（CNY 可写，目录尚未加载）。
   static const CurrencySession defaults = CurrencySession(
     currency: CurrencyInfo.cny,
     legacyAuditReadOnly: false,
+    currencies: <int, CurrencyInfo>{},
+    catalogReady: false,
+    catalogFailed: false,
   );
 
   @override
@@ -179,31 +206,136 @@ class CurrencySession {
       other is CurrencySession &&
           runtimeType == other.runtimeType &&
           currency == other.currency &&
-          legacyAuditReadOnly == other.legacyAuditReadOnly;
+          legacyAuditReadOnly == other.legacyAuditReadOnly &&
+          mapEquals(currencies, other.currencies) &&
+          catalogReady == other.catalogReady &&
+          catalogFailed == other.catalogFailed;
 
   @override
-  int get hashCode => Object.hash(currency, legacyAuditReadOnly);
+  int get hashCode => Object.hash(
+    currency,
+    legacyAuditReadOnly,
+    Object.hashAllUnordered(
+      currencies.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    catalogReady,
+    catalogFailed,
+  );
 }
 
 /// 当前账本显示币种控制器：由 ensureDb / switchBook / restore 刷新。
 class CurrencySessionController extends ValueNotifier<CurrencySession> {
-  /// 创建控制器（初始 CNY 可写）。
-  CurrencySessionController() : super(CurrencySession.defaults);
+  /// 创建控制器（初始 CNY 可写、目录未加载）。
+  ///
+  /// [loadCurrencies] 默认 [listCurrencies]；构造时只保存引用，不调用 bridge。
+  CurrencySessionController({
+    Future<List<CurrencyDto>> Function()? loadCurrencies,
+  }) : _loader = loadCurrencies ?? listCurrencies,
+       super(CurrencySession.defaults);
 
-  /// 用最新 [AppInfo] 刷新根作用域；值不变时不通知。
+  final Future<List<CurrencyDto>> Function() _loader;
+
+  Future<void>? _inflight;
+  int _inflightGeneration = -1;
+  int _generation = 0;
+
+  /// 用最新 [AppInfo] 刷新根作用域；保留已加载目录与状态，值不变时不通知。
   void updateFromAppInfo(AppInfo info) {
+    final current = value;
     final next = CurrencySession(
       currency: displayCurrencyForAppInfo(info),
       legacyAuditReadOnly: legacyAuditReadOnlyForBook(
         currencyId: info.currencyId.toInt(),
         currencyAudit: info.currencyAudit.toInt(),
       ),
+      currencies: current.currencies,
+      catalogReady: current.catalogReady,
+      catalogFailed: current.catalogFailed,
     );
     if (next != value) value = next;
   }
 
+  /// 恢复/导入后切换币种会话：默认先清空目录并置未就绪，
+  /// 避免刷新完成前用旧库目录解释新库；调用方随后 `await ensureCatalogLoaded(force: true)`。
+  void applyRestored(AppInfo info, {bool invalidateCatalog = true}) {
+    if (invalidateCatalog) {
+      _generation++;
+      _inflight = null;
+      _inflightGeneration = -1;
+    }
+    final current = value;
+    final next = CurrencySession(
+      currency: displayCurrencyForAppInfo(info),
+      legacyAuditReadOnly: legacyAuditReadOnlyForBook(
+        currencyId: info.currencyId.toInt(),
+        currencyAudit: info.currencyAudit.toInt(),
+      ),
+      currencies: invalidateCatalog
+          ? const <int, CurrencyInfo>{}
+          : current.currencies,
+      catalogReady: invalidateCatalog ? false : current.catalogReady,
+      catalogFailed: invalidateCatalog ? false : current.catalogFailed,
+    );
+    if (next != value) value = next;
+  }
+
+  /// 确保币种目录已加载；并发调用合并为同一个加载过程，失败不向外抛。
+  ///
+  /// [force] 为 true 时即使已就绪也重新加载；目录全量保留停用币种。
+  Future<void> ensureCatalogLoaded({bool force = false}) {
+    final current = value;
+    if (current.catalogReady && !force && !current.catalogFailed) {
+      return Future<void>.value();
+    }
+    final running = _inflight;
+    if (running != null && _inflightGeneration == _generation) return running;
+    final generation = _generation;
+    late final Future<void> future;
+    future = _loadCatalog(generation).whenComplete(() {
+      if (identical(_inflight, future)) {
+        _inflight = null;
+        _inflightGeneration = -1;
+      }
+    });
+    _inflight = future;
+    _inflightGeneration = generation;
+    return future;
+  }
+
+  Future<void> _loadCatalog(int generation) async {
+    try {
+      final dtos = await _loader();
+      if (generation != _generation) return;
+      final next = <int, CurrencyInfo>{
+        for (final d in dtos) d.id.toInt(): currencyInfoFromDto(d),
+      };
+      final current = value;
+      value = CurrencySession(
+        currency: current.currency,
+        legacyAuditReadOnly: current.legacyAuditReadOnly,
+        currencies: Map<int, CurrencyInfo>.unmodifiable(next),
+        catalogReady: true,
+        catalogFailed: false,
+      );
+    } catch (e) {
+      if (generation != _generation) return;
+      debugPrint('currency catalog load failed: $e');
+      final current = value;
+      value = CurrencySession(
+        currency: current.currency,
+        legacyAuditReadOnly: current.legacyAuditReadOnly,
+        currencies: current.currencies,
+        catalogReady: false,
+        catalogFailed: true,
+      );
+    }
+  }
+
   /// 重置为默认 CNY（测试用）。
   void reset() {
+    _generation++;
+    _inflight = null;
+    _inflightGeneration = -1;
     if (value != CurrencySession.defaults) value = CurrencySession.defaults;
   }
 }
@@ -212,17 +344,26 @@ class CurrencySessionController extends ValueNotifier<CurrencySession> {
 final CurrencySessionController currencySessionController =
     CurrencySessionController();
 
-/// 把 [AppInfo] 同步进共享会话控制器（会话打开/切换/恢复后调用）。
+/// 把 [AppInfo] 同步进共享会话控制器（会话打开/切换后调用；保留目录）。
 void syncCurrencySession(AppInfo info) =>
     currencySessionController.updateFromAppInfo(info);
 
-/// 根作用域：向下提供当前账本有效显示币种与旧非 RMB 只读标记。
+/// 恢复/导入后的会话刷新：先失效旧目录，再强制重载新库目录。
+Future<void> restoreCurrencySession(AppInfo info) async {
+  currencySessionController.applyRestored(info);
+  await currencySessionController.ensureCatalogLoaded(force: true);
+}
+
+/// 根作用域：向下提供当前账本有效显示币种、旧非 RMB 只读标记与币种目录。
 class CurrencyScope extends InheritedWidget {
   /// 创建币种作用域。
   const CurrencyScope({
     super.key,
     required this.currency,
     required this.legacyAuditReadOnly,
+    this.currencies = const <int, CurrencyInfo>{},
+    this.catalogReady = true,
+    this.catalogFailed = false,
     required super.child,
   });
 
@@ -231,6 +372,15 @@ class CurrencyScope extends InheritedWidget {
 
   /// 旧非 RMB 待审计只读标记。
   final bool legacyAuditReadOnly;
+
+  /// 全量币种目录（id → 信息）。
+  final Map<int, CurrencyInfo> currencies;
+
+  /// 目录是否已成功加载。
+  final bool catalogReady;
+
+  /// 目录最近一次加载是否失败。
+  final bool catalogFailed;
 
   /// 读取最近一层作用域（无则 null）。
   static CurrencyScope? maybeOf(BuildContext context) =>
@@ -248,8 +398,23 @@ class CurrencyScope extends InheritedWidget {
   static bool legacyAuditReadOnlyOf(BuildContext context) =>
       maybeOf(context)?.legacyAuditReadOnly ?? false;
 
+  /// 读取当前作用域币种目录；无作用域时 null。
+  static Map<int, CurrencyInfo>? maybeCurrenciesOf(BuildContext context) =>
+      maybeOf(context)?.currencies;
+
+  /// 读取当前作用域目录是否已加载；无作用域时 null。
+  static bool? maybeCatalogReadyOf(BuildContext context) =>
+      maybeOf(context)?.catalogReady;
+
+  /// 读取当前作用域目录是否加载失败；无作用域时 null。
+  static bool? maybeCatalogFailedOf(BuildContext context) =>
+      maybeOf(context)?.catalogFailed;
+
   @override
   bool updateShouldNotify(CurrencyScope oldWidget) =>
       currency != oldWidget.currency ||
-      legacyAuditReadOnly != oldWidget.legacyAuditReadOnly;
+      legacyAuditReadOnly != oldWidget.legacyAuditReadOnly ||
+      !mapEquals(currencies, oldWidget.currencies) ||
+      catalogReady != oldWidget.catalogReady ||
+      catalogFailed != oldWidget.catalogFailed;
 }

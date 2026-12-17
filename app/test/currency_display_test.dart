@@ -160,6 +160,12 @@ void main() {
 
   test('CurrencySessionController 由 AppInfo 更新并去重通知', () {
     final controller = CurrencySessionController();
+    expect(controller.value, CurrencySession.defaults);
+    expect(controller.value.currency, CurrencyInfo.cny);
+    expect(controller.value.legacyAuditReadOnly, isFalse);
+    expect(controller.value.catalogReady, isFalse);
+    expect(controller.value.catalogFailed, isFalse);
+    expect(controller.value.currencies, isEmpty);
     var notified = 0;
     controller.addListener(() => notified++);
     controller.updateFromAppInfo(
@@ -203,6 +209,9 @@ void main() {
     controller.reset();
     expect(notified, 3);
     expect(controller.value, CurrencySession.defaults);
+    expect(controller.value.catalogReady, isFalse);
+    expect(controller.value.catalogFailed, isFalse);
+    expect(controller.value.currencies, isEmpty);
 
     controller.reset();
     expect(notified, 3);

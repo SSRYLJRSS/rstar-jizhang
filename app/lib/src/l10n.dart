@@ -1977,6 +1977,29 @@ abstract class RstarStrings {
   /// 条数与合计。
   String xxjzSheetCountAmount(int count, String amount);
 
+  /// 导入行条数文案（不含金额，与数字控件分列）。
+  String xxjzSheetCountText(int count);
+
+  /// 导入结果合计标签（数字单独渲染）。
+  String get xxjzSheetResultLabel;
+
+  // ---- 3A-1 只读币种展示 ----
+
+  /// 币种目录加载中占位文案。
+  String get currencyLoading;
+
+  /// 币种目录加载中占位语义文案。
+  String get currencyLoadingSemantics;
+
+  /// 币种目录加载失败提示。
+  String get currencyDisplayLoadFailed;
+
+  /// 重试按钮文案（币种目录）。
+  String get currencyRetry;
+
+  /// 外币折算行语义文案。
+  String currencyConvertedSemantics(String amount, String code);
+
   /// 图片字段名。
   String get xxjzSheetImages;
 
@@ -5472,6 +5495,21 @@ class RstarStringsZh extends RstarStrings {
   @override
   String xxjzSheetCountAmount(int count, String amount) => '$count 笔 · $amount';
   @override
+  String xxjzSheetCountText(int count) => '$count 笔';
+  @override
+  String get xxjzSheetResultLabel => '合计';
+  @override
+  String get currencyLoading => '加载币种…';
+  @override
+  String get currencyLoadingSemantics => '正在加载币种';
+  @override
+  String get currencyDisplayLoadFailed => '币种加载失败';
+  @override
+  String get currencyRetry => '重试';
+  @override
+  String currencyConvertedSemantics(String amount, String code) =>
+      '折合 $amount $code';
+  @override
   String get xxjzSheetImages => '图片';
   @override
   String xxjzSheetImageSummary(int refs, int missing) =>
@@ -8720,6 +8758,22 @@ class RstarStringsEn extends RstarStrings {
   @override
   String xxjzSheetCountAmount(int count, String amount) =>
       count == 1 ? '1 entry · $amount' : '$count entries · $amount';
+  @override
+  String xxjzSheetCountText(int count) =>
+      count == 1 ? '1 entry' : '$count entries';
+  @override
+  String get xxjzSheetResultLabel => 'Total';
+  @override
+  String get currencyLoading => 'Loading currency…';
+  @override
+  String get currencyLoadingSemantics => 'Loading currency';
+  @override
+  String get currencyDisplayLoadFailed => 'Failed to load currencies';
+  @override
+  String get currencyRetry => 'Retry';
+  @override
+  String currencyConvertedSemantics(String amount, String code) =>
+      'Equivalent to $amount $code';
   @override
   String get xxjzSheetImages => 'Images';
   @override
