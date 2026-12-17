@@ -764,8 +764,14 @@ abstract class RstarStrings {
   String get migrationDialogExit;
   String get migrationV12Title;
   String get migrationV12Intro;
-  String get migrationV12DeletedTitle;
+  String migrationV12IntroWithDelete(int count);
+  String get migrationV12NoDeleteHeadline;
+  String migrationV12DeletedTitle(int count);
   String get migrationV12DeletedHint;
+  String get migrationV12CleanupNoDeleteTitle;
+  String get migrationV12CleanupNoDeleteNote;
+  String get migrationV12CleanupKeepTitle;
+  String get migrationV12CleanupKeepNote;
   String get migrationV12ShareSummaryMembers;
   String get migrationV12ReasonLegacySplit;
   String get migrationV12ReasonCorruptShare;
@@ -781,7 +787,7 @@ abstract class RstarStrings {
   String get migrationV12CleanupSavedFilters;
   String get migrationV12CleanupTemplates;
   String get migrationV12CleanupAutoMaps;
-  String migrationV12CleanupCount(int count, String showName);
+  String migrationV12CleanupCount(String kind, int count, String showName);
   String get migrationV12Confirm;
   String get migrationV12Exit;
   String get migrationV12Retry;
@@ -4274,12 +4280,25 @@ class RstarStringsZh extends RstarStrings {
   String get migrationV12Title => '数据升级确认';
   @override
   String get migrationV12Intro =>
-      '本次升级不可逆，升级后旧版 App 无法打开。以下旧版数据将被删除或清理，请先截图留存；升级后请按合规方式只重记属于自己的部分。';
+      '本次升级不可逆，升级后旧版 App 无法打开。本次升级不会删除任何账单明细，只会清理旧功能的关联与设置，现有账单保持不变。';
   @override
-  String get migrationV12DeletedTitle => '将被删除的记录';
+  String migrationV12IntroWithDelete(int count) =>
+      '本次升级不可逆，升级后旧版 App 无法打开。本次升级将删除 $count 笔账单明细，删除后不可恢复；其余仅清理旧功能关联，不删除账单。';
+  @override
+  String get migrationV12NoDeleteHeadline => '不会删除任何账单明细';
+  @override
+  String migrationV12DeletedTitle(int count) => '将删除 $count 笔账单明细';
   @override
   String get migrationV12DeletedHint =>
-      '旧成员分摊记录不再支持，以下记录将被永久删除（照片文件不删除，建议自行留存）。';
+      '若需保留请先截图/导出；删除后不可恢复（旧成员分摊记录不再支持，照片文件不删除）。';
+  @override
+  String get migrationV12CleanupNoDeleteTitle => '会被清理的旧功能关联';
+  @override
+  String get migrationV12CleanupNoDeleteNote => '以下仅清理旧功能关联与设置，不会删除任何账单明细。';
+  @override
+  String get migrationV12CleanupKeepTitle => '其余关联清理（不删除账单）';
+  @override
+  String get migrationV12CleanupKeepNote => '这些关联清理不删除账单。';
   @override
   String get migrationV12ShareSummaryMembers => '成员分摊';
   @override
@@ -4293,17 +4312,19 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get migrationV12TagShopTitle => '标签与商家';
   @override
-  String get migrationV12TagShopBody => '标签、商家及其分组和明细关联将被清理；用户自建空分组也计入。';
+  String get migrationV12TagShopBody =>
+      '标签、商家及其分组和明细关联将被清理（关联清理，账单保留）；用户自建空分组也计入。';
   @override
   String get migrationV12BudgetTitle => '旧预算隐藏范围';
   @override
-  String get migrationV12BudgetBody => '预算项的旧版成员/标签/商家隐藏范围将被清理，只保留分类/账户维度。';
+  String get migrationV12BudgetBody =>
+      '预算项的旧版成员/标签/商家隐藏范围将被清理（项设置清理，账单保留），只保留分类/账户维度。';
   @override
-  String get migrationV12CleanupMemberSplit => '成员分摊关联';
+  String get migrationV12CleanupMemberSplit => '成员分摊关联（关联清理，账单保留）';
   @override
-  String get migrationV12CleanupLoanCounterparty => '借贷对方';
+  String get migrationV12CleanupLoanCounterparty => '借贷对方（关联清理，账单保留）';
   @override
-  String get migrationV12CleanupComboSplit => '组合记账组已拆分';
+  String get migrationV12CleanupComboSplit => '组合记账组已拆分（账单保留）';
   @override
   String get migrationV12CleanupSavedFilters => '保存的筛选';
   @override
@@ -4311,8 +4332,23 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get migrationV12CleanupAutoMaps => '自动映射';
   @override
-  String migrationV12CleanupCount(int count, String showName) =>
-      showName.isEmpty ? '共 $count 笔' : '共 $count 笔 · $showName';
+  String migrationV12CleanupCount(String kind, int count, String showName) {
+    final unit = _migrationV12CleanupUnit(kind);
+    return showName.isEmpty ? '共 $count $unit' : '共 $count $unit · $showName';
+  }
+
+  String _migrationV12CleanupUnit(String kind) {
+    switch (kind) {
+      case 'member_split_links_cleaned':
+      case 'loan_counterparties_cleared':
+      case 'detail_tag_links_removed':
+      case 'detail_shop_fields_cleared':
+        return '条关联';
+      default:
+        return '项设置';
+    }
+  }
+
   @override
   String get migrationV12Confirm => '我已了解，继续升级';
   @override
@@ -4353,13 +4389,13 @@ class RstarStringsZh extends RstarStrings {
       case 'tag_groups_removed':
         return '删除标签分组';
       case 'detail_tag_links_removed':
-        return '删除明细标签关联';
+        return '删除明细标签关联（关联清理，账单保留）';
       case 'shops_removed':
         return '删除商家';
       case 'shop_groups_removed':
         return '删除商家分组';
       case 'detail_shop_fields_cleared':
-        return '清除明细商家字段';
+        return '清除明细商家字段（关联清理，账单保留）';
       case 'budget_items_scope_cleaned':
         return '清理预算范围旧字段';
       case 'saved_filter_fields_cleaned':
@@ -7395,12 +7431,31 @@ class RstarStringsEn extends RstarStrings {
   String get migrationV12Title => 'Confirm data upgrade';
   @override
   String get migrationV12Intro =>
-      'This upgrade cannot be undone, and older app versions cannot open the data. The legacy data below will be deleted or cleaned up; take screenshots first and re-enter only your own part afterward.';
+      'This upgrade cannot be undone, and older app versions cannot open the data. No bill detail records will be deleted; only legacy feature links and settings are cleaned up, and existing entries stay unchanged.';
   @override
-  String get migrationV12DeletedTitle => 'Records to be deleted';
+  String migrationV12IntroWithDelete(int count) =>
+      'This upgrade cannot be undone, and older app versions cannot open the data. $count bill detail records will be deleted and cannot be recovered; other changes only clean legacy feature links without deleting entries.';
+  @override
+  String get migrationV12NoDeleteHeadline =>
+      'No bill detail records will be deleted';
+  @override
+  String migrationV12DeletedTitle(int count) =>
+      '$count bill detail records will be deleted';
   @override
   String get migrationV12DeletedHint =>
-      'Legacy member split records are no longer supported and will be permanently deleted (photo files are kept; save copies if needed).';
+      'Take screenshots or export first if you want to keep them; deletion cannot be undone (legacy member split records are no longer supported; photo files are kept).';
+  @override
+  String get migrationV12CleanupNoDeleteTitle =>
+      'Legacy feature links to be cleaned';
+  @override
+  String get migrationV12CleanupNoDeleteNote =>
+      'The following only cleans legacy feature links and settings; no bill detail records will be deleted.';
+  @override
+  String get migrationV12CleanupKeepTitle =>
+      'Other link cleanup (no bill details deleted)';
+  @override
+  String get migrationV12CleanupKeepNote =>
+      'These link cleanups do not delete any bill details.';
   @override
   String get migrationV12ShareSummaryMembers => 'Member split';
   @override
@@ -7415,18 +7470,21 @@ class RstarStringsEn extends RstarStrings {
   String get migrationV12TagShopTitle => 'Tags and merchants';
   @override
   String get migrationV12TagShopBody =>
-      'Tags, merchants, their groups and entry links will be cleaned up; user-created empty groups count too.';
+      'Tags, merchants, their groups and entry links will be cleaned up (links cleaned, entries kept); user-created empty groups count too.';
   @override
   String get migrationV12BudgetTitle => 'Legacy budget hidden scopes';
   @override
   String get migrationV12BudgetBody =>
-      'Legacy member/tag/merchant hidden scopes on budget items will be cleaned up, keeping category/account dimensions.';
+      'Legacy member/tag/merchant hidden scopes on budget items will be cleaned up (settings cleaned, entries kept), keeping category/account dimensions.';
   @override
-  String get migrationV12CleanupMemberSplit => 'Member split links';
+  String get migrationV12CleanupMemberSplit =>
+      'Member split links (links cleaned, entries kept)';
   @override
-  String get migrationV12CleanupLoanCounterparty => 'Loan counterparty';
+  String get migrationV12CleanupLoanCounterparty =>
+      'Loan counterparty (links cleaned, entries kept)';
   @override
-  String get migrationV12CleanupComboSplit => 'Combined entries split';
+  String get migrationV12CleanupComboSplit =>
+      'Combined entries split (entries kept)';
   @override
   String get migrationV12CleanupSavedFilters => 'Saved filters';
   @override
@@ -7434,8 +7492,23 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get migrationV12CleanupAutoMaps => 'Auto mappings';
   @override
-  String migrationV12CleanupCount(int count, String showName) =>
-      showName.isEmpty ? '$count items' : '$count items · $showName';
+  String migrationV12CleanupCount(String kind, int count, String showName) {
+    final unit = _migrationV12CleanupUnit(kind);
+    return showName.isEmpty ? '$count $unit' : '$count $unit · $showName';
+  }
+
+  String _migrationV12CleanupUnit(String kind) {
+    switch (kind) {
+      case 'member_split_links_cleaned':
+      case 'loan_counterparties_cleared':
+      case 'detail_tag_links_removed':
+      case 'detail_shop_fields_cleared':
+        return 'links';
+      default:
+        return 'settings';
+    }
+  }
+
   @override
   String get migrationV12Confirm => 'I understand, continue';
   @override
@@ -7476,13 +7549,13 @@ class RstarStringsEn extends RstarStrings {
       case 'tag_groups_removed':
         return 'Tag groups removed';
       case 'detail_tag_links_removed':
-        return 'Entry tag links removed';
+        return 'Entry tag links removed (links cleaned, entries kept)';
       case 'shops_removed':
         return 'Shops removed';
       case 'shop_groups_removed':
         return 'Shop groups removed';
       case 'detail_shop_fields_cleared':
-        return 'Entry shop fields cleared';
+        return 'Entry shop fields cleared (links cleaned, entries kept)';
       case 'budget_items_scope_cleaned':
         return 'Legacy budget scopes cleaned';
       case 'saved_filter_fields_cleaned':

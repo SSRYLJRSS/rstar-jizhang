@@ -163,21 +163,74 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('数据升级确认'), findsOneWidget);
+    expect(find.text('不会删除任何账单明细'), findsOneWidget);
+    expect(find.text('会被清理的旧功能关联'), findsOneWidget);
+    expect(find.textContaining('不会删除任何账单明细'), findsWidgets);
     expect(find.text('标签与商家'), findsOneWidget);
     expect(find.textContaining('用户自建空分组也计入'), findsOneWidget);
+    expect(find.textContaining('关联清理，账单保留'), findsWidgets);
     expect(find.textContaining('删除标签'), findsOneWidget);
-    expect(find.textContaining('1 笔 · 旧标签'), findsOneWidget);
+    expect(find.textContaining('共 1 项设置 · 旧标签'), findsOneWidget);
     expect(find.textContaining('删除明细标签关联'), findsOneWidget);
-    expect(find.textContaining('2 笔'), findsOneWidget);
+    expect(find.textContaining('共 2 条关联'), findsOneWidget);
+    expect(find.textContaining('笔'), findsNothing);
+    expect(find.textContaining('重记'), findsNothing);
     // 无删除记录/预算/组合拆单：对应分区不显示。
-    expect(find.text('将被删除的记录'), findsNothing);
+    expect(find.textContaining('将删除'), findsNothing);
+    expect(find.textContaining('不可恢复'), findsNothing);
     expect(find.text('旧预算隐藏范围'), findsNothing);
-    expect(find.text('组合记账组已拆分'), findsNothing);
+    expect(find.textContaining('组合记账组已拆分'), findsNothing);
     expect(find.text('暂不升级，退出'), findsOneWidget);
     expect(find.text('我已了解，继续升级'), findsOneWidget);
   });
 
-  testWidgets('只含旧 BORROW 组合组被拆单：显示组合拆分笔数/组合名与明细', (tester) async {
+  testWidgets('有删除：醒目分区写清将删除 N 笔账单明细并提示截图/不可恢复，其余关联清理单列', (tester) async {
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[_deleted()],
+      cleanup: const <MigrationCleanupItemDto>[
+        MigrationCleanupItemDto(
+          kind: 'non_borrow_split_records_deleted',
+          count: 1,
+          amountCents: 1500,
+          names: <String>[],
+        ),
+        MigrationCleanupItemDto(
+          kind: 'member_split_links_cleaned',
+          count: 2,
+          names: <String>[],
+        ),
+        MigrationCleanupItemDto(
+          kind: 'tags_removed',
+          count: 1,
+          names: <String>['旧标签'],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          preview: preview,
+          onConfirm: () async {},
+          onCancel: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('将删除 1 笔账单明细'), findsOneWidget);
+    expect(find.textContaining('若需保留请先截图/导出'), findsOneWidget);
+    expect(find.textContaining('删除后不可恢复'), findsWidgets);
+    expect(find.textContaining('12-01 12:30'), findsOneWidget);
+    expect(find.text('不会删除任何账单明细'), findsNothing);
+    expect(find.text('其余关联清理（不删除账单）'), findsOneWidget);
+    expect(find.text('这些关联清理不删除账单。'), findsOneWidget);
+    expect(find.textContaining('共 2 条关联'), findsOneWidget);
+    expect(find.textContaining('共 1 项设置 · 旧标签'), findsOneWidget);
+    // deleted_details 汇总项不再在关联清理里重复出现。
+    expect(find.textContaining('旧成员分摊记录 · 共'), findsNothing);
+  });
+
+  testWidgets('只含旧 BORROW 组合组被拆单：显示组合拆分项/组合名与明细', (tester) async {
     final preview = _preview(
       cleanup: const <MigrationCleanupItemDto>[
         MigrationCleanupItemDto(
@@ -193,13 +246,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('组合记账组已拆分'), findsOneWidget);
-    expect(find.textContaining('1 笔 · 聚餐'), findsOneWidget);
+    expect(find.textContaining('组合记账组已拆分'), findsOneWidget);
+    expect(find.textContaining('共 1 项设置 · 聚餐'), findsOneWidget);
+    expect(find.textContaining('笔'), findsNothing);
     expect(find.textContaining('借出'), findsOneWidget);
     expect(find.textContaining('旧友（已删除）'), findsOneWidget);
     expect(find.textContaining('旧组合借贷'), findsOneWidget);
     expect(find.text('标签与商家'), findsNothing);
-    expect(find.text('将被删除的记录'), findsNothing);
+    expect(find.textContaining('将删除'), findsNothing);
   });
 
   testWidgets('全清单：删除记录/成员分摊/预算/筛选模板/自动映射逐条显示', (tester) async {
@@ -249,13 +303,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('将被删除的记录'), findsOneWidget);
+    expect(find.text('将删除 1 笔账单明细'), findsOneWidget);
+    expect(find.textContaining('若需保留请先截图/导出'), findsOneWidget);
+    expect(find.textContaining('删除后不可恢复'), findsWidgets);
     expect(find.textContaining('12-01 12:30'), findsOneWidget);
     expect(find.textContaining('旧分摊记录'), findsOneWidget);
     expect(find.textContaining('甲: 10.00 / 乙: 5.00'), findsOneWidget);
     expect(find.textContaining('旧成员分摊记录'), findsWidgets);
-    expect(find.textContaining('成员分摊关联'), findsOneWidget);
-    expect(find.textContaining('借贷对方'), findsOneWidget);
+    expect(find.text('其余关联清理（不删除账单）'), findsOneWidget);
+    expect(find.text('这些关联清理不删除账单。'), findsOneWidget);
+    expect(find.textContaining('成员分摊关联（关联清理，账单保留）'), findsOneWidget);
+    expect(find.textContaining('共 3 条关联'), findsOneWidget);
+    expect(find.textContaining('借贷对方（关联清理，账单保留）'), findsOneWidget);
+    expect(find.textContaining('共 1 条关联'), findsOneWidget);
     expect(find.text('旧预算隐藏范围'), findsOneWidget);
     expect(find.textContaining('餐饮预算'), findsOneWidget);
     expect(find.textContaining('保存的筛选'), findsOneWidget);
@@ -263,10 +323,10 @@ void main() {
     expect(find.textContaining('模板'), findsWidgets);
     expect(find.textContaining('早餐模板'), findsOneWidget);
     expect(find.textContaining('自动映射'), findsOneWidget);
-    expect(find.textContaining('4 笔'), findsOneWidget);
+    expect(find.textContaining('共 4 项设置'), findsOneWidget);
     // 没有标签/商家/组合拆单项时不显示分区。
     expect(find.text('标签与商家'), findsNothing);
-    expect(find.text('组合记账组已拆分'), findsNothing);
+    expect(find.textContaining('组合记账组已拆分'), findsNothing);
   });
 
   testWidgets('确认失败显示本地化错误并可重试；成功后再次确认', (tester) async {
@@ -381,10 +441,52 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Confirm data upgrade'), findsOneWidget);
+    expect(find.text('No bill detail records will be deleted'), findsOneWidget);
+    expect(find.text('Legacy feature links to be cleaned'), findsOneWidget);
     expect(find.text('Tags and merchants'), findsOneWidget);
-    expect(find.textContaining('1 items · Old tag'), findsOneWidget);
+    expect(find.textContaining('1 settings · Old tag'), findsOneWidget);
+    expect(find.textContaining('entries kept'), findsWidgets);
     expect(find.text('I understand, continue'), findsOneWidget);
     expect(find.text('Not now, exit'), findsOneWidget);
+  });
+
+  testWidgets('英文有删除文案：将删除 N 笔与不可恢复提示', (tester) async {
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[_deleted()],
+      cleanup: const <MigrationCleanupItemDto>[
+        MigrationCleanupItemDto(
+          kind: 'member_split_links_cleaned',
+          count: 2,
+          names: <String>[],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          preview: preview,
+          onConfirm: () async {},
+          onCancel: () async {},
+        ),
+        locale: const Locale('en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 bill detail records will be deleted'), findsOneWidget);
+    expect(
+      find.textContaining('Take screenshots or export first'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('cannot be undone'), findsWidgets);
+    expect(
+      find.text('Other link cleanup (no bill details deleted)'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('These link cleanups do not delete any bill details.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('2 links'), findsOneWidget);
   });
 
   testWidgets('空清单（零变化）无空分区，不崩', (tester) async {
@@ -394,17 +496,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('数据升级确认'), findsOneWidget);
-    expect(find.text('将被删除的记录'), findsNothing);
+    expect(find.textContaining('将删除'), findsNothing);
+    expect(find.text('会被清理的旧功能关联'), findsNothing);
     expect(find.text('将被清理的数据'), findsNothing);
     expect(find.text('标签与商家'), findsNothing);
     expect(find.text('旧预算隐藏范围'), findsNothing);
-    expect(find.text('组合记账组已拆分'), findsNothing);
+    expect(find.textContaining('组合记账组已拆分'), findsNothing);
   });
 
   test('RstarStringsEn 标签文案与中文不同', () {
     const zh = RstarStringsZh();
     const en = RstarStringsEn();
-    expect(zh.migrationV12CleanupComboSplit, '组合记账组已拆分');
+    expect(zh.migrationV12CleanupComboSplit, '组合记账组已拆分（账单保留）');
     expect(
       en.migrationV12CleanupComboSplit,
       isNot(zh.migrationV12CleanupComboSplit),

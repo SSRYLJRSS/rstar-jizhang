@@ -76,7 +76,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     final names = item.names.where((n) => n.trim().isNotEmpty).toList();
     final joined = names.join('、');
     final buffer = StringBuffer(
-      '$label · ${s.migrationV12CleanupCount(count, joined)}',
+      '$label · ${s.migrationV12CleanupCount(item.kind, count, joined)}',
     );
     if (amount != null) buffer.write(' · ${moneyTextOf(amount.toInt())}');
     return buffer.toString();
@@ -173,9 +173,17 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
           (i) =>
               i.kind != 'combo_groups_split_cleared' &&
               !_tagShopKinds.contains(i.kind) &&
-              i.kind != 'budget_items_scope_cleaned',
+              i.kind != 'budget_items_scope_cleaned' &&
+              // 该项只是 deleted_details 的汇总，明细已在删除分区逐条列出。
+              i.kind != 'non_borrow_split_records_deleted',
         )
         .toList();
+    final hasCleanup =
+        otherItems.isNotEmpty ||
+        comboItems.isNotEmpty ||
+        combos.isNotEmpty ||
+        tagShopItems.isNotEmpty ||
+        budgetItems.isNotEmpty;
     Widget sectionTitle(String text) => Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Text(text, style: theme.textTheme.titleSmall),
@@ -208,7 +216,20 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
               children: <Widget>[
                 Text(s.migrationV12Title, style: theme.textTheme.titleLarge),
                 const SizedBox(height: 8),
-                Text(s.migrationV12Intro, style: theme.textTheme.bodySmall),
+                if (deleted.isEmpty) ...<Widget>[
+                  Text(
+                    s.migrationV12NoDeleteHeadline,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(s.migrationV12Intro, style: theme.textTheme.bodySmall),
+                ] else
+                  Text(
+                    s.migrationV12IntroWithDelete(deleted.length),
+                    style: theme.textTheme.bodySmall,
+                  ),
                 const SizedBox(height: 8),
                 Flexible(
                   child: SingleChildScrollView(
@@ -218,8 +239,10 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                       children: <Widget>[
                         if (deleted.isNotEmpty) ...<Widget>[
                           Text(
-                            s.migrationV12DeletedTitle,
-                            style: theme.textTheme.titleSmall,
+                            s.migrationV12DeletedTitle(deleted.length),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: theme.colorScheme.error,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -230,6 +253,22 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                           ),
                           for (final d in deleted) lineText(_deletedLine(s, d)),
                           const SizedBox(height: 12),
+                        ],
+                        if (hasCleanup && deleted.isEmpty) ...<Widget>[
+                          Text(
+                            s.migrationV12CleanupNoDeleteTitle,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          bodyText(s.migrationV12CleanupNoDeleteNote),
+                          const SizedBox(height: 8),
+                        ],
+                        if (hasCleanup && deleted.isNotEmpty) ...<Widget>[
+                          Text(
+                            s.migrationV12CleanupKeepTitle,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          bodyText(s.migrationV12CleanupKeepNote),
+                          const SizedBox(height: 8),
                         ],
                         if (otherItems.isNotEmpty) ...<Widget>[
                           Text(
@@ -246,6 +285,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                           for (final item in comboItems)
                             lineText(
                               s.migrationV12CleanupCount(
+                                item.kind,
                                 item.count.toInt(),
                                 item.names
                                     .where((n) => n.trim().isNotEmpty)

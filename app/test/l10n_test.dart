@@ -83,8 +83,15 @@ void main() {
       'migrationErrGeneric': (s) => s.migrationErrGeneric,
       'migrationV12Title': (s) => s.migrationV12Title,
       'migrationV12Intro': (s) => s.migrationV12Intro,
-      'migrationV12DeletedTitle': (s) => s.migrationV12DeletedTitle,
+      'migrationV12IntroWithDelete': (s) => s.migrationV12IntroWithDelete(2),
+      'migrationV12NoDeleteHeadline': (s) => s.migrationV12NoDeleteHeadline,
       'migrationV12DeletedHint': (s) => s.migrationV12DeletedHint,
+      'migrationV12CleanupNoDeleteTitle': (s) =>
+          s.migrationV12CleanupNoDeleteTitle,
+      'migrationV12CleanupNoDeleteNote': (s) =>
+          s.migrationV12CleanupNoDeleteNote,
+      'migrationV12CleanupKeepTitle': (s) => s.migrationV12CleanupKeepTitle,
+      'migrationV12CleanupKeepNote': (s) => s.migrationV12CleanupKeepNote,
       'migrationV12ShareSummaryMembers': (s) =>
           s.migrationV12ShareSummaryMembers,
       'migrationV12ReasonLegacySplit': (s) => s.migrationV12ReasonLegacySplit,
@@ -119,8 +126,25 @@ void main() {
       }
     }
     for (final s in <RstarStrings>[zh, en]) {
-      expect(s.migrationV12CleanupCount(3, '标签A').trim(), isNotEmpty);
-      expect(s.migrationV12CleanupCount(3, '').trim(), isNotEmpty);
+      expect(s.migrationV12DeletedTitle(2).trim(), isNotEmpty);
+      expect(
+        s
+            .migrationV12CleanupCount('member_split_links_cleaned', 3, '标签A')
+            .trim(),
+        isNotEmpty,
+      );
+      expect(
+        s.migrationV12CleanupCount('member_split_links_cleaned', 3, '').trim(),
+        isNotEmpty,
+      );
+      expect(
+        s.migrationV12CleanupCount('tags_removed', 3, '标签A').trim(),
+        isNotEmpty,
+      );
+      expect(
+        s.migrationV12CleanupCount('tags_removed', 3, '').trim(),
+        isNotEmpty,
+      );
       for (final reason in <String>[
         'legacy_split',
         'corrupt_share',
