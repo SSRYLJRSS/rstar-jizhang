@@ -13,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -1957,7 +1958,15 @@ void main() {
       find.text(const RstarStringsEn().currencyNonRmbReadOnly),
       findsOneWidget,
     );
-    expect(find.text('-123.45 ¥ CNY'), findsWidgets);
+    expect(find.text('-123.45'), findsWidgets);
+    expect(find.byType(CurrencyPill), findsWidgets);
+    expect(
+      tester
+          .widgetList<CurrencyPill>(find.byType(CurrencyPill))
+          .every((p) => p.code == 'CNY'),
+      isTrue,
+    );
+    expect(find.textContaining('¥'), findsNothing);
     expect(find.textContaining(r'$'), findsNothing);
     expect(find.textContaining('USD'), findsNothing);
   });

@@ -332,6 +332,8 @@ void main() {
     expect(find.text('Merchant'), findsNothing);
     expect(find.text('Member'), findsNothing);
 
+    await tester.ensureVisible(find.text('More filters'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('More filters'));
     await tester.pumpAndSettle();
 

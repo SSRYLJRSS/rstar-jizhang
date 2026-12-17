@@ -5,6 +5,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/currency_amount_block.dart';
+import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
@@ -166,7 +168,7 @@ void main() {
     expect(find.text(r'0.00 $ USD'), findsOneWidget);
   });
 
-  testWidgets('DetailRow 320dp 宽长标题不溢出且右列带单位', (tester) async {
+  testWidgets('DetailRow 320dp 宽长标题不溢出且右列为数值 + USD 胶囊', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -191,17 +193,31 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text(r'-123.45 $ USD'), findsOneWidget);
+    expect(find.text('-123.45'), findsOneWidget);
+    expect(find.byType(CurrencyAmountBlock), findsOneWidget);
+    expect(find.byType(CurrencyPill), findsOneWidget);
+    final pill = tester.widget<CurrencyPill>(find.byType(CurrencyPill));
+    expect(pill.code, 'USD');
+    expect(pill.tier, CurrencyPillTier.row);
     expect(
-      find.ancestor(
-        of: find.text(r'-123.45 $ USD'),
-        matching: find.byType(FittedBox),
-      ),
+      find.ancestor(of: find.text('-123.45'), matching: find.byType(FittedBox)),
       findsWidgets,
     );
+    expect(
+      find.ancestor(
+        of: find.byType(CurrencyPill),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+    final texts = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? t.textSpan?.toPlainText() ?? '')
+        .toList();
+    expect(texts.where((t) => t.contains('¥') || t.contains(r'$')), isEmpty);
   });
 
-  testWidgets('DetailRow 320dp 1.5x 字号不溢出且金额单位不被省略', (tester) async {
+  testWidgets('DetailRow 320dp 1.5x 字号不溢出且金额数值不省略、胶囊不缩放', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -226,7 +242,17 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text(r'+1,234,567.89 $ USD'), findsOneWidget);
+    expect(find.text('+1,234,567.89'), findsOneWidget);
+    expect(find.byType(CurrencyPill), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.byType(CurrencyPill),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+    final amountText = tester.widget<Text>(find.text('+1,234,567.89'));
+    expect(amountText.overflow, isNot(TextOverflow.ellipsis));
   });
 
   testWidgets('KeyPad allowDecimal=false 时小数点键不可点', (tester) async {
@@ -354,11 +380,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
-    // 12350 分按 0 位 half-up 显示为 124 JP¥ JPY。
-    expect(find.text('124 JP¥ JPY'), findsOneWidget);
+    // 12350 分按 0 位 half-up 显示为不含单位的 124，币种由范围卡头胶囊承载。
+    expect(find.text('124'), findsOneWidget);
+    expect(find.byType(CurrencyPill), findsOneWidget);
+    expect(tester.widget<CurrencyPill>(find.byType(CurrencyPill)).code, 'JPY');
+    expect(find.text('124 JP¥ JPY'), findsNothing);
 
-    await tester.tap(find.text('124 JP¥ JPY'));
+    await tester.tap(find.text('124'));
     await tester.pumpAndSettle();
+    // 输入后缀保留旧的「符号 + 代码」格式。
     expect(find.text('JP¥ JPY'), findsOneWidget);
     final sheetField = find.byType(TextField).first;
     await tester.enterText(sheetField, '200');
@@ -367,7 +397,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
-    expect(find.text('200 JP¥ JPY'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
     expect(lastMin, 20000);
 
     // 展开更多条件可见币种筛选保留原作者币种与金额区间说明。

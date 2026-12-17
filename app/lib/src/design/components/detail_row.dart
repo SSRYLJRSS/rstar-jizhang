@@ -10,8 +10,11 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../currency.dart';
+import '../../currency_display.dart';
 import '../../photo/photo_thumb_strip.dart';
+import '../../rust/api.dart' show DetailDto;
 import '../tokens.dart';
+import 'currency_amount_block.dart';
 import 'money_text.dart';
 
 /// 明细行：`DetailRow(avatar: ..., title: '早餐', subtitle: '今天 10:31 · 备注',
@@ -25,6 +28,8 @@ import 'money_text.dart';
 /// - [amountCents]：金额（分；null 不显示金额列）；
 /// - [amountKind]：金额语义色；
 /// - [signed]：金额是否强制带号（支出补 `-`、收入补 `+`）；
+/// - [detail]：明细 DTO；提供且存在币种作用域时按币种目录解析原币/折算并显示
+///   行尾胶囊，缺作用域时保留无单位数值的旧渲染；
 /// - [amountMeta]：金额下方右对齐的附加说明（v5.2 明细行用于账户名；长文本省略）；
 /// - [trailing]：行尾附加控件（周期 / 关联图标等）；
 /// - [enabled]：false 时整行 38% 透明度（不可编辑的系统行）；
@@ -46,6 +51,7 @@ class DetailRow extends StatelessWidget {
     this.amountCents,
     this.amountKind = MoneyKind.neutral,
     this.signed = true,
+    this.detail,
     this.amountMeta,
     this.trailing,
     this.enabled = true,
@@ -83,6 +89,9 @@ class DetailRow extends StatelessWidget {
   /// 金额是否带号。
   final bool signed;
 
+  /// 明细数据（提供时按币种目录解析原币/折算与符号）。
+  final DetailDto? detail;
+
   /// 金额下方右对齐的附加说明（账户名等；空 = 不显示）。
   final String? amountMeta;
 
@@ -113,7 +122,7 @@ class DetailRow extends StatelessWidget {
   /// 显式币种（跨账本钻取传入目标账本 `displayCurrencyForBook` 结果）。
   final CurrencyInfo? currency;
 
-  /// 是否显示单位；false 才只显示数值。
+  /// 旧参数兼容：有币种作用域时由金额块统一控制单位/胶囊，无作用域时只渲染数值。
   final bool showUnit;
 
   @override
@@ -122,6 +131,8 @@ class DetailRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final hasMeta = tags.isNotEmpty || marks.isNotEmpty;
     final amountCents = this.amountCents;
+    final detail = this.detail;
+    final scope = CurrencyScope.maybeOf(context);
 
     Widget content = Padding(
       padding: EdgeInsets.symmetric(
@@ -141,6 +152,55 @@ class DetailRow extends StatelessWidget {
                 // 右列（金额 + 附加说明）最多占 48%，左侧主副文本长名称省略，320dp 不横向溢出。
                 final rightMax = constraints.maxWidth * 0.48;
                 final meta = amountMeta;
+                Widget? amountWidget;
+                if (amountCents != null) {
+                  if (detail != null && scope != null) {
+                    final resolution = resolveDetailAmount(
+                      detail: detail,
+                      displayCurrency: currency ?? scope.currency,
+                      catalog: scope.currencies,
+                      catalogReady: scope.catalogReady,
+                      legacyAuditReadOnly: scope.legacyAuditReadOnly,
+                    );
+                    if (resolution.state == CurrencyResolutionState.pending) {
+                      amountWidget = CurrencyAmountBlock.pending(
+                        maxWidth: rightMax,
+                      );
+                    } else {
+                      amountWidget = CurrencyAmountBlock(
+                        cents: resolution.primaryCents,
+                        currency: resolution.primaryCurrency,
+                        kind: amountKind,
+                        signed: signed,
+                        explicitSign: resolution.explicitSign,
+                        size: MoneySize.body,
+                        maxWidth: rightMax,
+                        convertedCents: resolution.convertedCents,
+                        convertedCurrency: resolution.convertedCurrency,
+                      );
+                    }
+                  } else if (scope != null || currency != null) {
+                    amountWidget = CurrencyAmountBlock(
+                      cents: amountCents,
+                      currency: currency ?? scope!.currency,
+                      kind: amountKind,
+                      signed: signed,
+                      size: MoneySize.body,
+                      maxWidth: rightMax,
+                    );
+                  } else {
+                    // 无作用域的旧调用/单测保留纯数值渲染，不伪造胶囊。
+                    amountWidget = MoneyText(
+                      amountCents,
+                      kind: amountKind,
+                      size: MoneySize.body,
+                      signed: signed,
+                      textAlign: TextAlign.end,
+                      currency: currency,
+                      showUnit: false,
+                    );
+                  }
+                }
                 return Row(
                   children: <Widget>[
                     if (avatar != null) ...<Widget>[
@@ -201,15 +261,7 @@ class DetailRow extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            MoneyText(
-                              amountCents,
-                              kind: amountKind,
-                              size: MoneySize.body,
-                              signed: signed,
-                              textAlign: TextAlign.end,
-                              currency: currency,
-                              showUnit: showUnit,
-                            ),
+                            amountWidget!,
                             if (meta != null && meta.isNotEmpty) ...<Widget>[
                               const SizedBox(height: Tokens.s4),
                               Text(

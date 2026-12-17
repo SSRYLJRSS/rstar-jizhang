@@ -19,8 +19,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/card_input.dart';
+import '../design/components/currency_pill.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -681,6 +683,7 @@ class _SearchPageState extends State<SearchPage> {
   Widget _resultView(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.currencyOf(context);
     return CustomScrollView(
       controller: _scroll,
       slivers: <Widget>[
@@ -715,9 +718,16 @@ class _SearchPageState extends State<SearchPage> {
                   Flexible(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: MoneyText(_totalCents, size: MoneySize.label),
+                      child: MoneyText(
+                        _totalCents,
+                        size: MoneySize.label,
+                        currency: currency,
+                        showUnit: false,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: Tokens.s8),
+                  CurrencyPill(currency.code, tier: CurrencyPillTier.small),
                 ],
               ),
             ),
