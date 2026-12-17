@@ -198,6 +198,8 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
 2. **五条内置常量规则**（字段形状与 v1 JSON 对齐，便于 P1 导出）：
    - 中文 3 条：`wechat.ocr.pay_detail`（`version_prefix: Some("8.0.")`）、
      `wechat.ocr.bill_detail`、`alipay.ocr.bill_detail`；模板币种 `Some("CNY")`。
+     `alipay.ocr.bill_detail` 的商户/账户配对支持 `商户名称/收款方/商品说明` 与
+     `付款方式`；配对值去除尾部 UI 箭头（`>`/`›`/`→`），避免 `账户余额 >` 带噪声。
    - 英文 2 条（合成测试、U7 真机待验，不宣称真实英文页面已验收）：
      `wechat.ocr.pay_detail_en`（`Amount` + `statusAny={Payment Successful,
      Payment Completed}`，固定 `emit expense`）与
@@ -210,8 +212,10 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
      支出 `Payment Successful`/`Payment Completed`、收入 `Payment Received`/
      `Payment Received Successfully`，不使用裸 `Paid`/`Received`，也不用
      `Payee`/`Merchant`/`收款方` 等对手方标签。中文方向锚点：支出
-     `支付成功/付款成功/扣款成功/消费成功/已支付`，收入 `收款成功/收款到账/已到账/
-     已收款/已存入零钱`。
+     `支付成功/付款成功/扣款成功/消费成功/已支付/交易成功`，收入 `收款成功/收款到账/
+     已到账/已收款/已存入零钱`。`交易成功` 是通用结算成功词（微信/支付宝及收入页均
+     可能出现），无符号时让位于明确收入锚点；中文规则显式正负号直接定方向
+     （负号→Expense、正号→Income），英文模板仍保留符号与相反锚点冲突→`DirectionAmbiguous`。
    - **常量规则临时切片 vs v1 JSON**：P3 不引入 JSON 规则包/新依赖，常量表即规则；
      P1 立即做常量表→v1 JSON 导出/回放对照（导出映射：`version_prefix`→
      `version.names.prefix`；`status_any`/`direction`/`page_kind`/`currency.template`
@@ -252,6 +256,14 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    bridge `force_draft=true` 强制草稿（即使 `auto_mode=save`），返回码仍按
    `StoreResult::Drafted→1`，不是 0。规则声明 `version_prefix` 且 `version_name` 为空时
    跳过版本校验并记 `notes.version_unknown=true`；非空不匹配 → `VersionMismatch`。
+8. **无标签独立金额兜底**：当规则金额配对解析不到候选时，扫描未配对/未被非币种字段
+   占用的行，仅接受整行形如「可选正负号 + 可选 `¥/￥` 等货币符号 + 数字（合法千分位）
+   + 恰好两位小数 + 可选 `元`」的文本；符号/货币符可在数字前互换顺序。日期时间、纯数字
+   订单号、商品说明等含其他字符的行不会命中；`商品说明` 可作商户/备注候选且其值行不参与
+   金额扫描。唯一候选且页面存在详情上下文锚点（`账单详情/支付时间/交易时间/付款方式/
+   支付方式/商品说明/当前状态/商户名称/收款方/交易单号/交易订单号/订单编号`）才接受，
+   否则 `NoAmount`；多个独立候选直接 `MultipleAmounts`。方向按上面的显式符号/状态锚点
+   规则；独立金额行参与低置信度统计。诊断仍只输出枚举/计数，不打印 OCR 原文。
 
 ### 5. 入库、去重、跨通道与 C6 币种一致性（Phase 1 核心）
 
@@ -384,7 +396,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    空格/连字符/断行/短号拒绝、币种分类器全部正反例（含 `US$/HK$/JPY/¥` 模板背书、
    裸 `$`、中文外币词、冲突、非币种三字母、商户外币不劫持、备注 `元` 不背书、`¥1500`
    残余、`RM` 子串边界、ISO 三字母紧邻数字边界（`USD12.34`/`12USD`）、英文时间必须
-   日期+时:分（仅日期拒绝）、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）。
+   日期+时:分（仅日期拒绝）、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）；
+   以及账单详情独立 `-0.01`/符号/千分位/`商品说明`/日期时间/付款方式、`交易成功` 方向、
+   微信收入不反转、仅日期/订单号/商品说明/无上下文锚点/多候选反例与独立行低置信度。
    `rstar-bridge` 的 `auto` 测试覆盖：`OCR_PAGE_STATE` 同屏/跨分钟/取消后 TTL/A→B→A/
    长行签名/同商户同额不同交易时间、跨通道 `CrossChannelHit` 三通道与 legacy base、
    跨通道同额不同单号日志构造函数无金额、row_key/软删/跨账本/活动草稿、`force_draft`、

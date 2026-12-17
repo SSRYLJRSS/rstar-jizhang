@@ -287,7 +287,8 @@ pub struct PairSpec {
     pub optional: bool,
 }
 
-/// 方向判定规则：符号优先，无符号时必须恰有一类方向锚点命中。
+/// 方向判定规则：显式符号优先（中文规则符号直接定方向，英文模板保留与相反锚点的冲突歧义），
+/// 无符号时必须恰有一类方向锚点命中。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectionRule {
     /// 支出方向锚点。
@@ -366,8 +367,18 @@ impl fmt::Debug for OcrParsed {
 /// 解析结果别名（方案中 `OcrOutcome`/`OcrParseResult` 等价）。
 pub type OcrOutcome = Result<OcrParsed, OcrParseError>;
 
+/// 通用结算成功词：支出/收入页面都可能出现，无符号时让位给明确收入锚点。
+const GENERIC_EXPENSE_ANCHORS: &[&str] = &["交易成功"];
+
 const ZH_DIRECTION: DirectionRule = DirectionRule {
-    expense_anchors: &["支付成功", "付款成功", "扣款成功", "消费成功", "已支付"],
+    expense_anchors: &[
+        "支付成功",
+        "付款成功",
+        "扣款成功",
+        "消费成功",
+        "已支付",
+        "交易成功",
+    ],
     income_anchors: &["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"],
     english: false,
 };
@@ -501,6 +512,12 @@ const ALIPAY_BILL_DETAIL_PAIRS: &[PairSpec] = &[
     },
     PairSpec {
         label: "收款方",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品说明",
         mode: PairMode::SameLine,
         field: PairField::Merchant,
         optional: true,
@@ -733,6 +750,7 @@ const NON_CURRENCY_LABELS: &[&str] = &[
     "交易说明",
     "商品",
     "商品名称",
+    "商品说明",
     "收款方",
     "付款方",
     "收款人",
@@ -1115,18 +1133,26 @@ struct PairMatch {
     value_lines: Vec<usize>,
 }
 
+fn clean_pair_value(raw: &str) -> String {
+    raw.trim()
+        .trim_end_matches(['>', '›', '→'])
+        .trim_end()
+        .to_string()
+}
+
 fn collect_rule_pairs(ordered: &OrderedLines<'_>, rule: &OcrRule) -> Vec<PairMatch> {
     let ci = rule.locale == RuleLocale::En;
     let mut out = Vec::new();
     for spec in rule.pairs {
         for cand in extract_label_candidates(ordered, spec.label, ci) {
-            if cand.value_text.trim().is_empty() {
+            let value_text = clean_pair_value(&cand.value_text);
+            if value_text.is_empty() {
                 continue;
             }
             out.push(PairMatch {
                 field: spec.field,
                 label_line: cand.label_line,
-                value_text: cand.value_text,
+                value_text,
                 value_lines: cand.value_lines,
             });
         }
@@ -1388,6 +1414,87 @@ pub fn extract_signed_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
     Some((total, sign))
 }
 
+fn is_standalone_amount_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '¥' | '￥' | '$' | '€' | '£' | '₩' | '฿' | '₹' | '₽' | '₺'
+    )
+}
+
+/// 解析独立/无标签金额行：整行只能是可选符号/货币符号 + 数字 + 恰好两位小数 + 可选 `元`，
+/// 可带千分位；日期、订单号、商品说明等含其他字符的行一律拒绝。
+fn extract_standalone_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
+    let normalized = normalize_fullwidth_ascii(text);
+    let mut s = normalized.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut sign: Option<AmountSign> = None;
+    let mut saw_symbol = false;
+    loop {
+        s = s.trim_start();
+        if sign.is_none() {
+            if let Some(rest) = s.strip_prefix('-') {
+                sign = Some(AmountSign::Minus);
+                s = rest;
+                continue;
+            }
+            if let Some(rest) = s.strip_prefix('+') {
+                sign = Some(AmountSign::Plus);
+                s = rest;
+                continue;
+            }
+        }
+        if !saw_symbol {
+            if let Some(first) = s.chars().next() {
+                if is_standalone_amount_symbol(first) {
+                    saw_symbol = true;
+                    s = &s[first.len_utf8()..];
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    let mut body = s.trim_end();
+    if let Some(rest) = body.strip_suffix('元') {
+        body = rest.trim_end();
+    } else if !saw_symbol {
+        if let Some(last) = body.chars().last() {
+            if is_standalone_amount_symbol(last) {
+                body = &body[..body.len() - last.len_utf8()];
+                body = body.trim_end();
+            }
+        }
+    }
+    let body = body.trim();
+    if body.is_empty() {
+        return None;
+    }
+    let (int_part, frac_part) = body.split_once('.')?;
+    if int_part.is_empty()
+        || frac_part.chars().count() != 2
+        || !frac_part.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    if int_part.contains(',') {
+        let mut groups = int_part.split(',');
+        let first = groups.next()?;
+        if first.is_empty() || first.len() > 3 || !first.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        for group in groups {
+            if group.len() != 3 || !group.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+        }
+    } else if !int_part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    extract_signed_amount(&normalized)
+}
+
 fn resolve_direction_rule(
     ordered: &OrderedLines<'_>,
     rule: &DirectionRule,
@@ -1399,7 +1506,8 @@ fn resolve_direction_rule(
     } else {
         RuleLocale::Zh
     };
-    let mut expense = false;
+    let mut expense_strong = false;
+    let mut expense_generic = false;
     let mut income = false;
     let mut lines_hit = Vec::new();
     for &idx in &ordered.order {
@@ -1410,7 +1518,11 @@ fn resolve_direction_rule(
         let mut line_hit = false;
         for anchor in rule.expense_anchors {
             if line_matches_phrase(text, anchor, locale, true) {
-                expense = true;
+                if GENERIC_EXPENSE_ANCHORS.contains(anchor) {
+                    expense_generic = true;
+                } else {
+                    expense_strong = true;
+                }
                 line_hit = true;
             }
         }
@@ -1424,27 +1536,29 @@ fn resolve_direction_rule(
             lines_hit.push(idx);
         }
     }
-    if expense && income {
-        return Err(OcrParseError::DirectionAmbiguous);
-    }
     let kind = match explicit_sign {
         Some(AmountSign::Minus) => {
-            if income {
+            if rule.english && income {
                 return Err(OcrParseError::DirectionAmbiguous);
             }
             BillKind::Expense
         }
         Some(AmountSign::Plus) => {
-            if expense {
+            if rule.english && expense_strong {
                 return Err(OcrParseError::DirectionAmbiguous);
             }
             BillKind::Income
         }
         None => {
-            if expense {
+            if expense_strong && income {
+                return Err(OcrParseError::DirectionAmbiguous);
+            }
+            if expense_strong {
                 BillKind::Expense
             } else if income {
                 BillKind::Income
+            } else if expense_generic {
+                BillKind::Expense
             } else {
                 return Err(OcrParseError::DirectionAmbiguous);
             }
@@ -2163,6 +2277,29 @@ fn rule_source(id: &'static str) -> String {
     }
 }
 
+const STANDALONE_AMOUNT_CONTEXT_ANCHORS: &[&str] = &[
+    "账单详情",
+    "支付时间",
+    "交易时间",
+    "付款方式",
+    "支付方式",
+    "商品说明",
+    "当前状态",
+    "商户名称",
+    "收款方",
+    "交易单号",
+    "交易订单号",
+    "订单编号",
+];
+
+fn has_standalone_amount_context(ordered: &OrderedLines<'_>) -> bool {
+    ordered.lines.iter().any(|line| {
+        STANDALONE_AMOUNT_CONTEXT_ANCHORS
+            .iter()
+            .any(|anchor| line.text.contains(anchor))
+    })
+}
+
 fn first_field_value(pairs: &[PairMatch], field: PairField) -> Option<String> {
     pairs
         .iter()
@@ -2198,8 +2335,41 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
             amount_candidates.push(parsed);
         }
     }
+    let mut standalone_amount_line: Option<usize> = None;
     if amount_candidates.is_empty() {
-        return Err(OcrParseError::NoAmount);
+        // 无标签金额行兜底：先排除字段标签/值（商品说明、备注等）与通用非币种上下文，
+        // 只认整行严格金额；多个候选交给现有 MultipleAmounts，缺详情上下文则不猜。
+        let mut excluded_standalone = build_generic_excluded(&ordered);
+        for m in &pairs {
+            if m.label_line < excluded_standalone.len() {
+                excluded_standalone[m.label_line] = true;
+            }
+            for &vi in &m.value_lines {
+                if vi < excluded_standalone.len() {
+                    excluded_standalone[vi] = true;
+                }
+            }
+        }
+        let mut standalone_hits: Vec<(usize, (i64, Option<AmountSign>))> = Vec::new();
+        for &idx in &ordered.order {
+            if excluded_standalone.get(idx).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(parsed) = extract_standalone_amount(&ordered.lines[idx].text) {
+                standalone_hits.push((idx, parsed));
+            }
+        }
+        if standalone_hits.len() > 1 {
+            return Err(OcrParseError::MultipleAmounts);
+        }
+        let Some(&(idx, parsed)) = standalone_hits.first() else {
+            return Err(OcrParseError::NoAmount);
+        };
+        if !has_standalone_amount_context(&ordered) {
+            return Err(OcrParseError::NoAmount);
+        }
+        standalone_amount_line = Some(idx);
+        amount_candidates.push(parsed);
     }
     let mut unique_amounts: BTreeSet<i64> = BTreeSet::new();
     let mut saw_plus = false;
@@ -2272,6 +2442,9 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
     for m in &pairs {
         participating.push(m.label_line);
         participating.extend(&m.value_lines);
+    }
+    if let Some(idx) = standalone_amount_line {
+        participating.push(idx);
     }
     participating.extend(time_lines);
     participating.extend(direction_lines);

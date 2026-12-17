@@ -222,6 +222,232 @@ fn alipay_bill_detail_parses() {
     assert_eq!(ocr_order_id(&lines).as_deref(), Some("202612161234567890"));
 }
 
+/// 真实账单详情截图合成文本：金额是无标签独立行，状态为“交易成功”。
+fn alipay_screenshot_bill_lines(amount: &str) -> Vec<OcrLine> {
+    let items: Vec<(&str, i32)> = vec![
+        ("账单详情", 360),
+        ("亦**", 80),
+        (amount, 360),
+        ("交易成功", 360),
+        ("支付时间 2026-12-15 10:01:07", 80),
+        ("付款方式 账户余额 >", 80),
+        ("商品说明 【芭芭农场】腾讯10Q币10QB自动充值 快速到账", 80),
+        ("支付奖励 已领取2积分 >", 80),
+        ("更多", 80),
+        ("账单管理", 80),
+        ("已解锁‘休闲娱乐’贴纸，去兑换好礼", 80),
+        ("账单分类 文化休闲 >", 80),
+        ("标签 请选择 >", 80),
+        ("为您推荐 游戏充值 +", 80),
+        ("计入收支", 80),
+        ("备注 添加 >", 80),
+    ];
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, (text, left))| line(text, *left, 100 + i as i32 * 60))
+        .collect()
+}
+
+#[test]
+fn alipay_bill_detail_standalone_amount_from_screenshot_text() {
+    let lines = alipay_screenshot_bill_lines("-0.01");
+    let parsed = parsed_ok(ALIPAY, "", &lines);
+    assert_eq!(parsed.rule_id, Some("alipay.ocr.bill_detail"));
+    assert_eq!(parsed.currency, "CNY");
+    assert_eq!(parsed.outcome.page, PageKind::BillDetail);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1);
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 15, 10, 1, 7));
+    assert_eq!(parsed.outcome.account_name.as_deref(), Some("账户余额"));
+    assert_eq!(
+        parsed.outcome.merchant.as_deref(),
+        Some("【芭芭农场】腾讯10Q币10QB自动充值 快速到账")
+    );
+    assert_eq!(draft.note, "【芭芭农场】腾讯10Q币10QB自动充值 快速到账");
+    assert_eq!(draft.source, "auto:alipay:ocr_bill_detail");
+    assert!(!parsed.notes.low_confidence);
+}
+
+#[test]
+fn alipay_standalone_sign_and_status_direction() {
+    let plus = parsed_ok(ALIPAY, "", &alipay_screenshot_bill_lines("+0.01"));
+    let plus_draft = plus.outcome.draft.as_ref().unwrap();
+    assert_eq!(plus_draft.kind, BillKind::Income);
+    assert_eq!(plus_draft.amount, 1);
+
+    let unsigned = parsed_ok(ALIPAY, "", &alipay_screenshot_bill_lines("0.01"));
+    let unsigned_draft = unsigned.outcome.draft.as_ref().unwrap();
+    assert_eq!(unsigned_draft.kind, BillKind::Expense);
+    assert_eq!(unsigned_draft.amount, 1);
+
+    let mut income_lines = alipay_screenshot_bill_lines("0.01");
+    for item in &mut income_lines {
+        if item.text == "交易成功" {
+            item.text = "收款成功".to_string();
+        }
+    }
+    let income = parsed_ok(ALIPAY, "", &income_lines);
+    assert_eq!(
+        income.outcome.draft.as_ref().unwrap().kind,
+        BillKind::Income
+    );
+}
+
+#[test]
+fn wechat_trade_success_does_not_invert_income() {
+    let plus = row_pair(&[
+        ("账单详情", ""),
+        ("当前状态", "交易成功"),
+        ("付款金额", "+12.30"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &plus);
+    assert_eq!(
+        parsed.outcome.draft.as_ref().unwrap().kind,
+        BillKind::Income
+    );
+    assert_eq!(parsed.outcome.draft.as_ref().unwrap().amount, 1230);
+
+    let unsigned_income = row_pair(&[
+        ("账单详情", ""),
+        ("当前状态", "交易成功"),
+        ("收款成功", ""),
+        ("付款金额", "12.30"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &unsigned_income);
+    assert_eq!(
+        parsed.outcome.draft.as_ref().unwrap().kind,
+        BillKind::Income
+    );
+
+    let unsigned_expense = row_pair(&[
+        ("账单详情", ""),
+        ("当前状态", "交易成功"),
+        ("付款金额", "12.30"),
+        ("商户全称", "合成商户"),
+        ("支付时间", "2026-12-16 12:34:56"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &unsigned_expense);
+    assert_eq!(
+        parsed.outcome.draft.as_ref().unwrap().kind,
+        BillKind::Expense
+    );
+}
+
+#[test]
+fn alipay_standalone_rejects_date_order_product_and_no_anchor() {
+    let date_only = stack(&[
+        "账单详情",
+        "交易成功",
+        "支付时间 2026-12-15 10:01:07",
+        "2026-12-15 10:01:07",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(ALIPAY, "", &date_only)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    let order_only = stack(&[
+        "账单详情",
+        "交易成功",
+        "支付时间 2026-12-15 10:01:07",
+        "交易单号 202612151001070123456",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(ALIPAY, "", &order_only)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    let product_only = stack(&[
+        "账单详情",
+        "交易成功",
+        "支付时间 2026-12-15 10:01:07",
+        "商品说明 腾讯10Q币10QB充值 10.00元",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(ALIPAY, "", &product_only)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+
+    let no_anchor = stack(&["支付成功", "-0.01"]);
+    assert_eq!(
+        parse_ocr(&input(ALIPAY, "", &no_anchor)).unwrap_err(),
+        OcrParseError::NoAmount
+    );
+}
+
+#[test]
+fn alipay_standalone_multiple_candidates_multiple_amounts() {
+    let mut lines = alipay_screenshot_bill_lines("-0.01");
+    let top = 100 + (lines.len() as i32 + 1) * 60;
+    lines.push(line("-0.02", 360, top));
+    assert_eq!(
+        parse_ocr(&input(ALIPAY, "", &lines)).unwrap_err(),
+        OcrParseError::MultipleAmounts
+    );
+}
+
+#[test]
+fn standalone_amount_parser_requires_full_line_money_shape() {
+    assert_eq!(
+        extract_standalone_amount("-0.01"),
+        Some((1, Some(AmountSign::Minus)))
+    );
+    assert_eq!(
+        extract_standalone_amount("¥-0.01"),
+        Some((1, Some(AmountSign::Minus)))
+    );
+    assert_eq!(
+        extract_standalone_amount("-￥0.01"),
+        Some((1, Some(AmountSign::Minus)))
+    );
+    assert_eq!(
+        extract_standalone_amount("￥1,234.50"),
+        Some((123450, None))
+    );
+    assert_eq!(
+        extract_standalone_amount("+1,234.50"),
+        Some((123450, Some(AmountSign::Plus)))
+    );
+    assert_eq!(
+        extract_standalone_amount("＋１，２３４．５０"),
+        Some((123450, Some(AmountSign::Plus)))
+    );
+    assert_eq!(extract_standalone_amount("0.01元"), Some((1, None)));
+    for bad in [
+        "2026-12-15 10:01:07",
+        "20261215100107",
+        "腾讯10Q币10QB充值",
+        "10.00元红包",
+        "12.3",
+        "1,23.45",
+        "1.234,56",
+        "0.00",
+        "¥",
+    ] {
+        assert_eq!(extract_standalone_amount(bad), None, "bad {bad}");
+    }
+}
+
+#[test]
+fn standalone_amount_line_participates_in_confidence() {
+    let mut lines = alipay_screenshot_bill_lines("-0.01");
+    for item in &mut lines {
+        if item.text == "-0.01" {
+            item.conf_permille = 599;
+        }
+    }
+    let parsed = parsed_ok(ALIPAY, "", &lines);
+    assert_eq!(parsed.min_conf_permille, 599);
+    assert!(parsed.notes.low_confidence);
+}
+
 #[test]
 fn english_pay_detail_expense_ok() {
     let lines = english_lines_with_amount("Payment Successful", "US$12.34");
