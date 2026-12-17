@@ -211,6 +211,9 @@ class _RstarAppState extends State<RstarApp> {
                   CurrencyScope(
                     currency: session.currency,
                     legacyAuditReadOnly: session.legacyAuditReadOnly,
+                    currencies: session.currencies,
+                    catalogReady: session.catalogReady,
+                    catalogFailed: session.catalogFailed,
                     child: MediaQuery(
                       data: MediaQuery.of(context).copyWith(
                         textScaler: TextScaler.linear(settings.fontScale),

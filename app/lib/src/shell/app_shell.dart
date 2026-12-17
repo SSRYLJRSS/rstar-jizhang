@@ -277,6 +277,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 启动序列：账本上下文 → 升级提示 → 自动镜像同步 → 周期补跑 → 自动备份。
   Future<void> _startupTasks() async {
     await _loadShellState();
+    // 目录在库打开后加载；失败只记录可重试状态，不阻塞启动其余步骤。
+    await currencySessionController.ensureCatalogLoaded();
     // 原生面板保存照片时由 Rust 创建/切换照片代；启动后刷新缓存，首页/明细才能立即解析新代。
     await refreshPhotoPathCacheFromPlatform();
     // 一次性升级提示不阻塞周期补跑/自动备份。
@@ -314,6 +316,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       unawaited(_runDueCycles().then((_) => _autoBackupTick()));
       unawaited(refreshPhotoPathCacheFromPlatform());
       unawaited(PhotoSyncService.instance.onAppResume());
+      final currency = currencySessionController.value;
+      if (currency.catalogFailed && !currency.catalogReady) {
+        unawaited(currencySessionController.ensureCatalogLoaded());
+      }
       // 自定义每日提醒只在每次同步时排下一次；回前台重排，避免只响一天。
       if (mounted) unawaited(ReminderPlanner.sync(stringsOf(context)));
     }

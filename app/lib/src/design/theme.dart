@@ -10,6 +10,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'amount_palette.dart';
+import 'pill_palette.dart';
 import 'tokens.dart';
 
 /// 构建浅色主题。
@@ -67,6 +68,7 @@ ThemeData _build(
   final amountPalette = swapAmountColors
       ? AmountPalette(expense: income, income: expense)
       : AmountPalette(expense: expense, income: income);
+  final pillPalette = PillPalette.forBrightness(brightness);
   final base = ThemeData(colorScheme: scheme);
   final text = _textTheme(base.textTheme);
 
@@ -79,8 +81,8 @@ ThemeData _build(
   return base.copyWith(
     colorScheme: scheme,
     textTheme: text,
-    // 主题扩展：目前只有收支配色（AmountPalette）。
-    extensions: <ThemeExtension<dynamic>>[amountPalette],
+    // 主题扩展：收支配色（AmountPalette）与币种胶囊配色（PillPalette）。
+    extensions: <ThemeExtension<dynamic>>[amountPalette, pillPalette],
     primaryTextTheme: text,
     // v5.2：页面背景与卡片表面分离（#FBFBFD / #FFFFFF；深色 #101418 / #191C20）。
     scaffoldBackgroundColor: dark
