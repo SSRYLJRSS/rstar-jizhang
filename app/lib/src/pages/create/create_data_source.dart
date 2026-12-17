@@ -29,17 +29,8 @@ abstract class CreateDataSource {
   /// 币种列表。
   Future<List<CurrencyDto>> loadCurrencies();
 
-  /// 成员列表。
+  /// 成员列表（借贷对方选择器用，仅 live 同账本成员）。
   Future<List<MemberDto>> loadMembers(int bookId);
-
-  /// 明细的成员分摊（编辑回显；空 = 无分摊）。
-  Future<List<MemberShareDto>> loadDetailMembers(int detailId);
-
-  /// 标签列表。
-  Future<List<TagDto>> loadTags(int bookId);
-
-  /// 商家列表。
-  Future<List<ShopDto>> loadShops(int bookId);
 
   /// 最近常用备注。
   Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10});
@@ -143,16 +134,6 @@ class BridgeCreateDataSource implements CreateDataSource {
   @override
   Future<List<MemberDto>> loadMembers(int bookId) =>
       listMembers(bookId: bookId);
-
-  @override
-  Future<List<MemberShareDto>> loadDetailMembers(int detailId) =>
-      listDetailMembers(detailId: detailId);
-
-  @override
-  Future<List<TagDto>> loadTags(int bookId) => listTags(bookId: bookId);
-
-  @override
-  Future<List<ShopDto>> loadShops(int bookId) => listShops(bookId: bookId);
 
   @override
   Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) =>

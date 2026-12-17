@@ -7,8 +7,7 @@
 //   预记；前端不再自行推导，避免两套口径漂移）；
 // - 金额按「原额 - 退款」净贡献累计，与后端 `regular_stat_delta` 一致；
 // - 转账 / 借贷 / 系统类不进入收支；
-// - 标签与成员是多归属：一条记录有两个标签则两个标签各计整笔金额，不去重跨行；
-//   同一行重复 id 先按行去重；
+// - ADR-0081 后只有大类/小类/账户三维（标签/成员/商家已退场）；
 // - 金额全程 int 分，不使用 double 参与账务聚合。
 //
 // 本文件不依赖 Flutter UI，可被纯 Dart 单测直接覆盖。
@@ -17,7 +16,7 @@ library;
 import '../../calendar.dart';
 import '../../rust/api.dart';
 
-/// 支出/收入六维构成维度。
+/// 支出/收入三维构成维度（ADR-0081）。
 enum ReportDimension {
   /// 大类（一级分类组）。
   group,
@@ -25,27 +24,14 @@ enum ReportDimension {
   /// 小类（二级分类）。
   category,
 
-  /// 标签（多归属）。
-  tag,
-
-  /// 角色/成员（多归属）。
-  member,
-
   /// 账户。
-  account,
-
-  /// 商家。
-  shop;
+  account;
 
   /// 空值桶钻取参数（`/list` 的 `emptyDimension`）。
   String get emptyDimensionKey => name;
-
-  /// 是否多归属维度（占比分母为全部归属桶之和）。
-  bool get isMultiAttribution =>
-      this == ReportDimension.tag || this == ReportDimension.member;
 }
 
-/// 报表字典（分类组、标签、成员、账户、商家名称）。
+/// 报表字典（分类组、账户名称）。
 ///
 /// 同一账本会话缓存；账本切换或字典编辑返回后由页面负责失效。
 class ReportDictionaries {
@@ -53,9 +39,6 @@ class ReportDictionaries {
   const ReportDictionaries({
     this.groups = const <int, String>{},
     this.accounts = const <int, String>{},
-    this.tags = const <int, String>{},
-    this.members = const <int, String>{},
-    this.shops = const <int, String>{},
   });
 
   /// 一级分类组 id → 名称。
@@ -64,22 +47,10 @@ class ReportDictionaries {
   /// 账户 id → 名称。
   final Map<int, String> accounts;
 
-  /// 标签 id → 名称。
-  final Map<int, String> tags;
-
-  /// 成员 id → 名称。
-  final Map<int, String> members;
-
-  /// 商家 id → 名称。
-  final Map<int, String> shops;
-
   /// 维度对应的名称表（分类维度没有字典，名称来自明细行快照）。
   Map<int, String> namesOf(ReportDimension dimension) => switch (dimension) {
     ReportDimension.group => groups,
     ReportDimension.account => accounts,
-    ReportDimension.tag => tags,
-    ReportDimension.member => members,
-    ReportDimension.shop => shops,
     ReportDimension.category => const <int, String>{},
   };
 }
@@ -108,7 +79,7 @@ class ReportBucket {
   /// 名称快照（空串 = 字典缺失，UI 显示已删除/未知项）。
   final String name;
 
-  /// 是否空值桶（未设置分类 / 无标签 / 未设置成员 / 未设置账户 / 未填写商家）。
+  /// 是否空值桶（未设置分类 / 未设置账户）。
   final bool isEmpty;
 
   /// 是否由 Top5 之外的桶合并而来。
@@ -225,12 +196,11 @@ int sumAmounts(Iterable<int> amounts) {
   return total;
 }
 
-/// 六维构成聚合。
+/// 三维构成聚合（ADR-0081：大类/小类/账户）。
 ///
 /// - [rows] 必须是当前显式窗口的完整记录；
 /// - [detailType] 默认 0 支出（收入来源摘要传 1）；
-/// - 空值进入独立桶；字典缺失的 id 保留桶并用空名称交给 UI 显示未知项；
-/// - 标签/成员逐行按 id 去重，但跨行不做全局去重（一行计一次完整金额）。
+/// - 空值进入独立桶；字典缺失的 id 保留桶并用空名称交给 UI 显示未知项。
 List<ReportBucket> aggregateBreakdown({
   required Iterable<DetailDto> rows,
   required ReportDimension dimension,
@@ -258,30 +228,9 @@ List<ReportBucket> aggregateBreakdown({
       case ReportDimension.category:
         final id = row.categoryId;
         addAmount(id, amount, row.categoryName);
-      case ReportDimension.tag:
-        final ids = <int>{for (final id in row.tagIds) id.toInt()};
-        if (ids.isEmpty) {
-          addAmount(0, amount, '');
-        } else {
-          for (final id in ids) {
-            addAmount(id, amount, dictionaries.tags[id] ?? '');
-          }
-        }
-      case ReportDimension.member:
-        final ids = <int>{for (final id in row.memberIds) id.toInt()};
-        if (ids.isEmpty) {
-          addAmount(0, amount, '');
-        } else {
-          for (final id in ids) {
-            addAmount(id, amount, dictionaries.members[id] ?? '');
-          }
-        }
       case ReportDimension.account:
         final id = row.accountId;
         addAmount(id, amount, dictionaries.accounts[id] ?? row.accountName);
-      case ReportDimension.shop:
-        final id = row.shopId;
-        addAmount(id, amount, dictionaries.shops[id] ?? row.shopName);
     }
   }
 

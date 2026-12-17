@@ -25,7 +25,7 @@ abstract class ReportDataLoader {
     required int utcOffsetMs,
   });
 
-  /// 显式窗口的完整明细（六维构成与每日支出的输入）。
+  /// 显式窗口的完整明细（三维构成与每日支出的输入）。
   Future<MonthDetailDto> loadMonth({
     required int bookId,
     required int startMs,
@@ -50,7 +50,7 @@ abstract class ReportDataLoader {
   /// 账户与净资产（资产构成卡）。
   Future<AccountsPageDto> loadAccounts({required int bookId});
 
-  /// 分类组/标签/成员/商家/账户名称字典。
+  /// 分类组/账户名称字典（ADR-0081 后仅三维）。
   Future<ReportDictionaries> loadDictionaries({required int bookId});
 }
 
@@ -130,23 +130,14 @@ class BridgeReportDataLoader implements ReportDataLoader {
     // 支出与收入一级分类都读：支出构成和收入来源摘要共用同一份字典。
     final expenseGroupsFuture = listGroups(bookId: bookId, detailType: 0);
     final incomeGroupsFuture = listGroups(bookId: bookId, detailType: 1);
-    final tagsFuture = listTags(bookId: bookId);
-    final membersFuture = listMembers(bookId: bookId);
-    final shopsFuture = listShops(bookId: bookId);
     final accountsFuture = listAccounts(bookId: bookId);
     final groups = <CategoryGroupDto>[
       ...await expenseGroupsFuture,
       ...await incomeGroupsFuture,
     ];
-    final tags = await tagsFuture;
-    final members = await membersFuture;
-    final shops = await shopsFuture;
     final accounts = await accountsFuture;
     return ReportDictionaries(
       groups: <int, String>{for (final group in groups) group.id: group.name},
-      tags: <int, String>{for (final tag in tags) tag.id: tag.name},
-      members: <int, String>{for (final m in members) m.id: m.name},
-      shops: <int, String>{for (final shop in shops) shop.id: shop.name},
       accounts: <int, String>{for (final a in accounts) a.id: a.name},
     );
   }

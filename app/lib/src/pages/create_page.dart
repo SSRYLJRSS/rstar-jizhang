@@ -229,24 +229,14 @@ class _CreatePageState extends State<CreatePage> {
   int? _selectedAccount;
   int? _selectedTarget;
 
-  // ---- 成员 / 标签 / 商家（标签/商家/分摊入口停用） ----
+  // ---- 成员（仅服务借贷对方） ----
   List<MemberDto> _members = [];
 
-  /// 借贷「对方」选择（仅借贷档使用；支出/收入不再默认选成员）。
+  /// 借贷「对方」选择（仅借贷档使用；ADR-0081 成员只服务借贷对方）。
   int? _selectedMemberId;
 
-  /// 多成员分摊（历史数据只读兼容；支出/收入不再新写默认分摊）。
-  ///
-  /// 编辑态未改分摊时保存传 null，由 Rust 保留历史分摊；历史多人分摊改金额
-  /// 仍需在本地校验合计，避免提交合计不符的分摊。
-  List<MemberShareDto>? _memberShares;
-
-  /// 成员是否被用户改过（编辑支出/收入走隐藏分摊时保持 false，不回写）。
+  /// 借贷对方是否被用户改过（编辑未改时按补丁语义不回写）。
   bool _memberTouched = false;
-
-  /// 编辑旧记录时保留原有标签/商家引用，未触碰时不改写（新建恒为空）。
-  List<int> _selectedTagIds = [];
-  int? _selectedShopId;
 
   // ---- 币种 ----
   List<CurrencyDto> _currencies = [];
@@ -402,13 +392,6 @@ class _CreatePageState extends State<CreatePage> {
           return;
         }
         _applyDetail(d);
-        // 编辑回显成员分摊：多人分摊必须带金额，DetailDto 只有 memberIds。
-        final shares = await widget.dataSource.loadDetailMembers(editId);
-        if (!mounted) return;
-        if (shares.isNotEmpty) {
-          _memberShares = shares;
-          _selectedMemberId = shares.first.memberId;
-        }
         // 组合账户：回显各分片金额（F1-03）。
         if (d.comboGroupId > 0) {
           final parts = await widget.dataSource.loadComboParts(editId);
@@ -497,8 +480,6 @@ class _CreatePageState extends State<CreatePage> {
     _refundCents = d.refundCents;
     _preferentialCents = d.preferentialCents;
     _feeCents = d.feeCents;
-    _selectedShopId = d.shopId > 0 ? d.shopId : null;
-    _selectedTagIds = <int>[for (final id in d.tagIds) id.toInt()];
     final memberIds = <int>[for (final id in d.memberIds) id.toInt()];
     if (memberIds.isNotEmpty) _selectedMemberId = memberIds.first;
   }
@@ -519,10 +500,7 @@ class _CreatePageState extends State<CreatePage> {
       _selectedTarget = null;
       _comboParts = null;
       _comboGroupId = 0;
-      _selectedTagIds = <int>[];
-      _selectedShopId = null;
       _memberTouched = false;
-      _memberShares = null;
       await _loadDictionaries(next);
       await _reloadSelectors();
       await _refreshConvertedHint();
@@ -672,10 +650,9 @@ class _CreatePageState extends State<CreatePage> {
       if (kind == EntryKind.expense || kind == EntryKind.income) {
         _selectedTarget = null;
       }
-      // 借贷档不预选对方（原版「未选择」）；支出/收入不再默认选成员分摊。
+      // 借贷档不预选对方（原版「未选择」）。
       if (!_memberTouched) {
         _selectedMemberId = null;
-        _memberShares = null;
       }
     });
     final cat = restored?.$2 ?? 0;
@@ -884,10 +861,10 @@ class _CreatePageState extends State<CreatePage> {
         categoryId: t.categoryId,
         accountId: t.accountId,
         targetAccountId: t.targetAccountId,
-        shopId: t.shopId,
-        shopName: t.shopName,
+        shopId: 0,
+        shopName: '',
         remark: t.remark,
-        tagIds: t.tagIds,
+        tagIds: Int64List(0),
       );
 
   /// 应用模板：只回填表单，明细数与余额不变（保存前取消即无副作用）。
@@ -917,8 +894,6 @@ class _CreatePageState extends State<CreatePage> {
       _selectedTarget = t.targetAccountId > 0
           ? t.targetAccountId.toInt()
           : null;
-      _selectedShopId = null;
-      _selectedTagIds = <int>[];
       _remark = t.remark;
       _currencyId = _normalizeCurrencyId(t.currencyId.toInt(), info);
       _syncAmountDecimals();
@@ -929,9 +904,8 @@ class _CreatePageState extends State<CreatePage> {
             : t.currencyAmountCents.toInt(),
       );
       // 模板不携带成员归属与已发生状态，全部按新建默认处理；旧模板里的
-      // tagIds/shopId 等停用字段容错忽略（不写回新账）。
+      // 标签/商家旧键已退场，不写回新账。
       _memberTouched = false;
-      _memberShares = null;
       _selectedMemberId = null;
       _bxTouched = false;
       _bxState = 0;
@@ -1293,7 +1267,7 @@ class _CreatePageState extends State<CreatePage> {
         _kind == EntryKind.loan &&
             _members.isNotEmpty &&
             _selectedMemberId == null
-        ? s.msgSelectCounterparty
+        ? s.msgSelectCounterpartyMember
         : null;
     setState(() {
       _amountError = amountError;
@@ -1325,7 +1299,6 @@ class _CreatePageState extends State<CreatePage> {
     final remark = _remark.trim();
     final editId = _editId;
     try {
-      final writeTags = editId != null || _selectedTagIds.isNotEmpty;
       final writeBx = _bxTouched || (editId == null && _bxState != 0);
       if (isCombo) {
         // 组合账户：一支事务写 N 条普通明细（F1-03）；分摊不参与（ADR-0045 D3）。
@@ -1343,13 +1316,13 @@ class _CreatePageState extends State<CreatePage> {
             groupId: _selectedGroup ?? 0,
             categoryId: _selectedCategory ?? 0,
             targetAccountId: _selectedTarget ?? 0,
-            shopId: _selectedShopId,
+            shopId: null,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
             currencyId: _saveCurrencyId,
             localDate: _fullDate(_occurredMs),
-            tagIds: writeTags ? Int64List.fromList(_selectedTagIds) : null,
+            tagIds: null,
             memberShares: null,
             bxState: writeBx ? _bxState : null,
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
@@ -1384,54 +1357,22 @@ class _CreatePageState extends State<CreatePage> {
           ),
         );
       } else {
-        // 分摊需要「基准币金额」：金额换算口径只在 Rust（与保存命令内部一致）
-        final baseCents = await _baseCentsFor(cents, info);
-        final isSplitKind =
-            _kind == EntryKind.expense || _kind == EntryKind.income;
-        final memberId = _selectedMemberId;
-        // 分摊合计必须等于账单金额：多人分摊在金额改动后未重分时，整笔不提交。
-        // 单人分摊等价于「整笔记在该成员名下」，由下方一律按新金额落一条。
-        final shares = isSplitKind ? _memberShares : null;
-        if (shares != null && shares.length > 1) {
-          var sum = 0;
-          for (final share in shares) {
-            sum += share.amountCents;
-          }
-          if (sum != baseCents) {
-            if (!mounted) return;
-            setState(() {
-              _saving = false;
-              _memberError = s.msgSplitSumMismatch;
-            });
-            return;
-          }
-        }
-        // 支出/收入不再新建默认成员分摊（历史分摊只读兼容）；
-        // 借贷「对方」语义保留，仍落一条对方全额分摊。
-        final simpleShare = _kind == EntryKind.loan && memberId != null
-            ? <MemberShareDto>[
-                MemberShareDto(
-                  memberId: memberId,
-                  amountCents: baseCents,
-                  isCustom: false,
-                ),
-              ]
-            : null;
-        // 单人分摊 = 整笔记在该成员名下：金额变化时直接跟随，不要求用户重分。
-        List<MemberShareDto>? effectiveShares = shares ?? simpleShare;
-        if (effectiveShares != null && effectiveShares.length == 1) {
-          final only = effectiveShares.first;
-          effectiveShares = <MemberShareDto>[
+        // 借贷「对方」在旧 bridge 契约下仍以单条全额成员分摊落库（S59-2 切
+        // counterparty_member_id）；支出/收入不再写任何成员分摊。
+        List<MemberShareDto>? loanShares;
+        if (_kind == EntryKind.loan && _selectedMemberId != null) {
+          final baseCents = await _baseCentsFor(cents, info);
+          loanShares = <MemberShareDto>[
             MemberShareDto(
-              memberId: only.memberId,
+              memberId: _selectedMemberId!,
               amountCents: baseCents,
-              isCustom: only.isCustom,
+              isCustom: false,
             ),
           ];
         }
         final writeMembers =
-            effectiveShares != null && (_memberTouched || editId == null);
-        // RP-11：明细 + 标签 + 成员 + 报销 + 余额在同一 Rust 事务内提交；
+            loanShares != null && (_memberTouched || editId == null);
+        // RP-11：明细 + 成员 + 报销 + 余额在同一 Rust 事务内提交；
         // 任一步失败整体回滚，UI 不再连续发多个独立写请求。
         await widget.dataSource.saveDetail(
           DetailSaveInput(
@@ -1447,14 +1388,14 @@ class _CreatePageState extends State<CreatePage> {
                 (_kind == EntryKind.transfer || _kind == EntryKind.loan)
                 ? (_selectedTarget ?? 0)
                 : 0,
-            shopId: _selectedShopId,
+            shopId: null,
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
             currencyId: _saveCurrencyId,
             localDate: _fullDate(_occurredMs),
-            tagIds: writeTags ? Int64List.fromList(_selectedTagIds) : null,
-            memberShares: writeMembers ? effectiveShares : null,
+            tagIds: null,
+            memberShares: writeMembers ? loanShares : null,
             bxState: writeBx ? _bxState : null,
             // RP-31：选项按补丁语义写入；不适用类型传 null，避免误写。
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
@@ -1499,7 +1440,6 @@ class _CreatePageState extends State<CreatePage> {
           _converting = false;
           _convertSeq++;
           _memberTouched = false;
-          _memberShares = null;
           _comboParts = null;
           _comboGroupId = 0;
           _saving = false;
@@ -2669,12 +2609,14 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 借贷对方名称（未选时「未选择」）。
+  /// 借贷对方名称（未选时「未选择」；旧引用已软删成员回退已删除）。
   String _memberName(RstarStrings s) {
+    final selected = _selectedMemberId;
+    if (selected == null) return s.unselected;
     for (final m in _members) {
-      if (m.id == _selectedMemberId) return m.name;
+      if (m.id == selected) return m.name;
     }
-    return s.unselected;
+    return s.memberDeletedFallback;
   }
 
   AccountDto? _accountById(int? id) {

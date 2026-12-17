@@ -32,9 +32,9 @@ void main() {
     expect(find.text('Books'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Theme & display'), 120);
     expect(find.text('Theme & display'), findsOneWidget);
-    // item 54 方案 B：标签与商家、成员管理入口已隐藏（数据表与路由仍兼容）。
+    // ADR-0081：标签与商家已退场；成员管理入口恢复（仅服务借贷对方）。
     expect(find.text('Tags & merchants'), findsNothing);
-    expect(find.text('Manage members'), findsNothing);
+    expect(find.text('Manage members'), findsOneWidget);
     // 入口变多后通知与提醒可能不在首屏，滚动到可见再断言（每日提醒已合并进来）。
     await tester.scrollUntilVisible(find.text('Notifications'), 120);
     expect(find.text('Notifications'), findsOneWidget);

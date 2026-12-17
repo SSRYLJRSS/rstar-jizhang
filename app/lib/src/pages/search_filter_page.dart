@@ -5,7 +5,7 @@
 //   日期区间   起始日期 － 截止日期（Material 日历）
 //   快捷日期   全部 / 今天 / 本周 / 本月 / 上月 / 近三月 / 本年 / 近7天（胶囊）
 //   首屏择项   账本 / 分类 / 账户（PickerSheet）
-//   更多条件   属性 chips + 标签 / 商家 / 成员 / 币种 / 报销（默认折叠）
+//   更多条件   属性 chips + 币种 / 报销（默认折叠）
 //   底栏       重置 ｜ 查看 N 笔（N 来自同条件全量 totalCount）
 //
 // 口径：
@@ -38,17 +38,14 @@ import 'create/account_picker.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/category_picker.dart';
 
-/// 高级筛选页的字典数据（分类树 / 账户 / 标签 / 成员 / 商家 / 币种）。
+/// 高级筛选页的字典数据（分类树 / 账户 / 币种）。
 ///
-/// 测试可注入合成字典，避免依赖 bridge。
+/// ADR-0081 后标签/商家/成员分摊字段已退场；测试可注入合成字典，避免依赖 bridge。
 class SearchFilterData {
   /// 创建字典数据。
   const SearchFilterData({
     this.tree = const <CategoryGroupTreeDto>[],
     this.accounts = const <AccountDto>[],
-    this.tags = const <TagDto>[],
-    this.members = const <MemberDto>[],
-    this.shops = const <ShopDto>[],
     this.currencies = const <CurrencyDto>[],
     this.books = const <BookDto>[],
   });
@@ -58,15 +55,6 @@ class SearchFilterData {
 
   /// 账户。
   final List<AccountDto> accounts;
-
-  /// 标签。
-  final List<TagDto> tags;
-
-  /// 成员。
-  final List<MemberDto> members;
-
-  /// 商家。
-  final List<ShopDto> shops;
 
   /// 币种。
   final List<CurrencyDto> currencies;
@@ -121,9 +109,6 @@ bool isSearchFilterEmpty(SearchFilterDto f) =>
     f.groupId == 0 &&
     f.categoryId == 0 &&
     f.accountId == 0 &&
-    f.tagIds.isEmpty &&
-    f.memberIds.isEmpty &&
-    f.shopId == 0 &&
     f.currencyId == -1 &&
     f.bxState == -1 &&
     !f.hasPhoto &&
@@ -189,11 +174,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   int _groupId = 0;
   int _categoryId = 0;
   int _accountId = 0;
-  int _memberId = 0;
-  int _shopId = 0;
   int _currencyId = -1;
   int _bxState = -1;
-  final Set<int> _tagIds = <int>{};
 
   /// 账本（筛选库）。
   int _bookId = 0;
@@ -213,7 +195,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   bool _loading = true;
   String? _error;
 
-  /// 「更多条件」是否展开（标签 / 商家 / 成员 / 属性 / 币种 / 报销）。
+  /// 「更多条件」是否展开（属性 / 币种 / 报销）。
   bool _moreOpen = false;
 
   /// 同条件全量笔数（null = 尚未取到，按钮回退为「确定」）。
@@ -256,14 +238,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     _groupId = f.groupId;
     _categoryId = f.categoryId;
     _accountId = f.accountId;
-    _memberId = f.memberIds.isEmpty ? 0 : f.memberIds.first.toInt();
-    _shopId = f.shopId;
     _currencyId = f.currencyId;
     _bxState = f.bxState;
-    _tagIds.clear();
-    for (final id in f.tagIds) {
-      _tagIds.add(id.toInt());
-    }
   }
 
   /// 反查日期区间是否命中某个快捷档（命中则回显胶囊）。
@@ -411,10 +387,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _groupId = 0;
       _categoryId = 0;
       _accountId = 0;
-      _memberId = 0;
-      _shopId = 0;
       _currencyId = -1;
-      _tagIds.clear();
       _categoryName = '';
       _accountName = '';
       _currencyCode = '';
@@ -687,11 +660,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _groupId = 0;
       _categoryId = 0;
       _accountId = 0;
-      _memberId = 0;
-      _shopId = 0;
       _currencyId = -1;
       _bxState = -1;
-      _tagIds.clear();
       _categoryName = '';
       _accountName = '';
       _currencyCode = '';
@@ -707,11 +677,10 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     groupId: _groupId,
     categoryId: _categoryId,
     accountId: _accountId,
-    tagIds: Int64List.fromList(_tagIds.toList()),
-    memberIds: Int64List.fromList(
-      _memberId == 0 ? const <int>[] : <int>[_memberId],
-    ),
-    shopId: _shopId,
+    // 旧 bridge DTO 仍要求三字段（S59-2 删除）；ADR-0081 后不再有这些条件。
+    tagIds: Int64List(0),
+    memberIds: Int64List(0),
+    shopId: 0,
     currencyId: _currencyId,
     bxState: _bxState,
     hasPhoto: _hasPhoto,
@@ -1008,8 +977,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
 
   /// 「更多条件」：属性 chips + 币种 / 报销（默认折叠）。
   ///
-  /// 标签 / 商家 / 成员筛选入口已隐藏；旧过滤器字段仍按原值
-  /// 读取与回传（容错，不报错）。
+  /// ADR-0081 后标签/商家/成员分摊筛选已退场。
   Widget _moreCard(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1146,9 +1114,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   /// 更多条件里已启用的项数（用于折叠态提示，不暴露技术细节）。
   int get _moreActiveCount {
     var count = 0;
-    if (_tagIds.isNotEmpty) count++;
-    if (_shopId > 0) count++;
-    if (_memberId > 0) count++;
     if (_currencyId != -1) count++;
     if (_bxState != -1) count++;
     if (_hasPhoto) count++;

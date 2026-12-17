@@ -293,9 +293,6 @@ class _FakeCreateDataSource implements CreateDataSource {
   })?
   onConvert;
 
-  /// 编辑态成员分摊（bridge `listDetailMembers`）；默认无历史分摊。
-  List<MemberShareDto> detailShares = const <MemberShareDto>[];
-
   DetailSaveInput? lastSave;
   Object? saveError;
   int saveCount = 0;
@@ -328,16 +325,6 @@ class _FakeCreateDataSource implements CreateDataSource {
 
   @override
   Future<List<MemberDto>> loadMembers(int bookId) async => _members;
-
-  @override
-  Future<List<MemberShareDto>> loadDetailMembers(int detailId) async =>
-      detailShares;
-
-  @override
-  Future<List<TagDto>> loadTags(int bookId) async => const <TagDto>[];
-
-  @override
-  Future<List<ShopDto>> loadShops(int bookId) async => const <ShopDto>[];
 
   @override
   Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) async =>
@@ -981,77 +968,14 @@ void main() {
     expect(input.memberShares, isNull);
   });
 
-  testWidgets('编辑旧单人默认分摊且未改动：memberShares 仍为 null（只读兼容）', (
+  testWidgets('编辑旧分摊支出改金额：不再做分摊合计校验，且不写 memberShares', (
     WidgetTester tester,
   ) async {
-    final source =
-        _FakeCreateDataSource(
-            editDetail: DetailDto(
-              comboGroupId: 0,
-              id: 5,
-              detailType: 0,
-              timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
-              amountCents: 1234,
-              sign: '-',
-              categoryName: '早餐',
-              accountName: '现金',
-              remark: '旧单人分摊',
-              groupId: 10,
-              categoryId: 100,
-              accountId: 1,
-              targetAccountId: 0,
-              targetAccountName: '',
-              currencyAmountCents: 0,
-              currencyId: 1,
-              currencyRateX1000: 1000,
-              currencyNote: '',
-              fromSrc: 0,
-              bxState: 0,
-              tagIds: Int64List.fromList(const <int>[]),
-              memberIds: Int64List.fromList(const <int>[1]),
-              hasMemberSplit: false,
-              shopId: 0,
-              shopName: '',
-              preferentialCents: 0,
-              refundCents: 0,
-              feeCents: 0,
-              includeInBudget: true,
-              countsInRegularStats: true,
-              paid: true,
-              dueDateMs: 0,
-              photoCount: 0,
-              address: '',
-              linkId: 0,
-              checked: false,
-              imgJson: '',
-              comboName: '',
-              splitParentId: 0,
-              mergedIntoId: 0,
-              importBatchId: 0,
-            ),
-          )
-          ..detailShares = const <MemberShareDto>[
-            MemberShareDto(memberId: 1, amountCents: 1234, isCustom: false),
-          ];
-    await _pumpPage(tester, source, editId: 5);
-    await _tapVisible(tester, find.text('确认'));
-
-    final input = source.lastSave;
-    expect(input, isNotNull);
-    expect(input!.editId, 5);
-    expect(input.memberShares, isNull);
-  });
-
-  testWidgets('多人历史分摊改金额但未重分：整笔不提交并保留输入', (WidgetTester tester) async {
-    final source =
-        _FakeCreateDataSource(editDetail: _editDetail(amountCents: 1001))
-          ..detailShares = const <MemberShareDto>[
-            MemberShareDto(memberId: 1, amountCents: 600, isCustom: true),
-            MemberShareDto(memberId: 2, amountCents: 401, isCustom: true),
-          ];
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(amountCents: 1001),
+    );
     await _pumpPage(tester, source, editId: 5);
 
-    // 清空 10.01 后改成 10（元）：分摊仍是 600+401，合计不等于 1000。
     for (var i = 0; i < 5; i++) {
       await tester.tap(find.byIcon(Icons.backspace_outlined));
       await tester.pump();
@@ -1059,15 +983,11 @@ void main() {
     await _enterAmount(tester, '10');
     await _tapVisible(tester, find.text('确认'));
 
-    // 前置校验拦下：不调用保存命令、显示合计不符、输入与账户都保留。
-    expect(source.saveCount, 0);
-    expect(find.text('分摊合计需等于账单金额'), findsOneWidget);
-    expect(find.text('现金'), findsOneWidget);
-    final amountTexts = tester.widgetList<Text>(find.text('10'));
-    expect(
-      amountTexts.any((Text t) => t.style?.fontSize == Tokens.fontAmount),
-      isTrue,
-    );
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.amountCents, 1000);
+    expect(input.memberShares, isNull, reason: 'ADR-0081 后支出不再写成员分摊');
   });
 
   testWidgets('新建支出/收入停用成员/标签/商家入口：不写分摊与隐藏字段', (WidgetTester tester) async {

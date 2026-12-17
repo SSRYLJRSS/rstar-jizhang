@@ -168,9 +168,7 @@ Widget _listHost({
   Locale locale = const Locale('en'),
   TextScaler textScaler = TextScaler.noScaling,
   required MonthDetailLoader loadMonth,
-  TagListLoader? loadTags,
   DetailDeleteLoader? deleteDetails,
-  BatchTagLoader? addTags,
   BatchRemarkLoader? setRemark,
   BatchGroupLoader? loadGroups,
   BatchCategoryLoader? loadCategories,
@@ -196,9 +194,7 @@ Widget _listHost({
       settings: RouteSettings(name: '/list', arguments: arguments),
       builder: (context) => ListPage(
         loadMonth: loadMonth,
-        loadTags: loadTags ?? ((bookId) async => const <TagDto>[]),
         deleteDetails: deleteDetails,
-        addTags: addTags,
         setRemark: setRemark,
         loadGroups: loadGroups,
         loadCategories: loadCategories,
@@ -312,51 +308,21 @@ void main() {
       expect(plain.days.single.expenseCents, 700);
     });
 
-    test('标签任一命中；空值桶按 tagIds.isEmpty 判断', () {
+    test('账户空值桶按 accountId==0 判断（ADR-0081 仅三维）', () {
       final month = _month(<DayGroupDto>[
         _day(<DetailDto>[
-          _detail(id: 1, amountCents: 100, tagIds: <int>[1, 2]),
-          _detail(id: 2, amountCents: 200, tagIds: <int>[2]),
-          _detail(id: 3, amountCents: 300),
-          _detail(id: 4, amountCents: 400, tagIds: <int>[3]),
+          _detail(id: 1, amountCents: 100, accountId: 5),
+          _detail(id: 2, amountCents: 200),
+          _detail(id: 3, amountCents: 300, accountId: 6),
         ]),
       ]);
 
-      final hit = filterMonthDetails(
-        month,
-        const ListDrillFilter(detailType: 0, tagIds: <int>[2]),
-      );
-      expect(hit.days.single.rows.map((row) => row.id), <int>[1, 2]);
-      expect(hit.expenseCents, 300);
-
       final empty = filterMonthDetails(
         month,
-        const ListDrillFilter(detailType: 0, emptyDimension: 'tag'),
+        const ListDrillFilter(detailType: 0, emptyDimension: 'account'),
       );
-      expect(empty.days.single.rows.map((row) => row.id), <int>[3]);
-      expect(empty.expenseCents, 300);
-    });
-
-    test('成员任一命中与空值桶', () {
-      final month = _month(<DayGroupDto>[
-        _day(<DetailDto>[
-          _detail(id: 1, amountCents: 100, memberIds: <int>[5, 6]),
-          _detail(id: 2, amountCents: 200, memberIds: <int>[6]),
-          _detail(id: 3, amountCents: 300),
-        ]),
-      ]);
-
-      final hit = filterMonthDetails(
-        month,
-        const ListDrillFilter(detailType: 0, memberIds: <int>[6]),
-      );
-      expect(hit.days.single.rows.map((row) => row.id), <int>[1, 2]);
-
-      final empty = filterMonthDetails(
-        month,
-        const ListDrillFilter(detailType: 0, emptyDimension: 'member'),
-      );
-      expect(empty.days.single.rows.map((row) => row.id), <int>[3]);
+      expect(empty.days.single.rows.map((row) => row.id), <int>[2]);
+      expect(empty.expenseCents, 200);
     });
 
     test('普通维度按 id 过滤，日小计同步重算', () {
@@ -382,33 +348,28 @@ void main() {
   });
 
   group('ListDrillFilter.fromArguments（路由参数健壮解析）', () {
-    test('0 只表示未指定，不当空值桶', () {
-      final zero = ListDrillFilter.fromArguments(<String, Object>{
+    test('旧标签/成员/商家参数忽略；空值维度只认三维白名单', () {
+      final ignored = ListDrillFilter.fromArguments(<String, Object>{
         'tagIds': 0,
         'memberIds': <int>[0],
+        'shopId': 0,
       });
-      expect(zero.tagIds, isEmpty);
-      expect(zero.memberIds, isEmpty);
-      expect(zero.isActive, isFalse);
-      expect(zero.emptyDimension, '');
-    });
+      expect(ignored.isActive, isFalse);
+      expect(ignored.emptyDimension, '');
 
-    test('多值兼容列表与逗号串，空值维度只认白名单', () {
       final csv = ListDrillFilter.fromArguments(<String, Object>{
-        'tagIds': '4, 5',
-        'memberIds': <int>[6],
         'emptyDimension': 'category',
       });
-      expect(csv.tagIds, <int>[4, 5]);
-      expect(csv.memberIds, <int>[6]);
       expect(csv.emptyDimension, 'category');
 
-      final bogus = ListDrillFilter.fromArguments(<String, Object>{
-        'emptyDimension': 'bogus',
-        'detailType': 3,
-      });
-      expect(bogus.emptyDimension, '');
-      expect(bogus.detailType, isNull);
+      for (final old in const <String>['tag', 'member', 'shop', 'bogus']) {
+        final bogus = ListDrillFilter.fromArguments(<String, Object>{
+          'emptyDimension': old,
+          'detailType': 3,
+        });
+        expect(bogus.emptyDimension, '', reason: old);
+        expect(bogus.detailType, isNull);
+      }
     });
 
     test('显式窗口、账本与标题', () {
@@ -667,19 +628,13 @@ void main() {
     expect(find.textContaining('1 selected'), findsOneWidget);
   });
 
-  testWidgets('批量追加标签入口已停用：不加载标签字典，更多弹层无 addTags', (tester) async {
-    var tagLoads = 0;
+  testWidgets('批量更多弹层不再提供追加标签动作（ADR-0081 标签退场）', (tester) async {
     await tester.pumpWidget(
       _listHost(
         loadMonth: _monthLoader(<DetailDto>[
           _detail(id: 1, amountCents: 100),
           _detail(id: 2, amountCents: 200),
         ]),
-        loadTags: (bookId) async {
-          tagLoads++;
-          return const <TagDto>[];
-        },
-        addTags: (ids, tagIds) async {},
       ),
     );
     await tester.pumpAndSettle();
@@ -692,7 +647,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('batchAction_addTags')), findsNothing);
     expect(find.byKey(const Key('batchAction_setRemark')), findsOneWidget);
-    expect(tagLoads, 0);
   });
 
   testWidgets('退款子单与含退款父单可选中，但删除被本地拦下并给具体原因', (tester) async {
@@ -1401,7 +1355,7 @@ void main() {
             memberIds: <int>[3, 4],
             hasMemberSplit: true,
           ),
-          'Entries with member splits cannot be transferred',
+          'Entries with a loan counterparty cannot be transferred',
         ),
       ];
       for (final (label, row, expected) in cases) {
@@ -1459,7 +1413,7 @@ void main() {
       await enterBatchAndTap(tester, 'moveBook');
       expect(loadBooksCalls, 2);
       expect(
-        find.text('Entries with member splits cannot be transferred'),
+        find.text('Entries with a loan counterparty cannot be transferred'),
         findsNothing,
       );
       expect(find.byKey(const Key('targetBook_7')), findsOneWidget);

@@ -9,8 +9,8 @@
 //   空态        EmptyState「本月还没有记录」/ 钻取态「当前条件下没有记录」
 //
 // 钻取（03-data-contracts §5）：路由参数 bookId/startMs/endMs/title/detailType/
-// groupId/categoryId/accountId/shopId/tagIds/memberIds/emptyDimension 为纯 Dart
-// 参数；显式 startMs/endMs 必须原样进 `dayGroupsWindow`，不按账单月反推。
+// groupId/categoryId/accountId/emptyDimension 为纯 Dart 参数；显式
+// startMs/endMs 必须原样进 `dayGroupsWindow`，不按账单月反推（ADR-0081 后仅三维）。
 //
 // 纪律：
 // - 窗口由 Dart `calendar.dart` 按本地时区算好，bridge 只按显式区间分组/合计；
@@ -65,14 +65,8 @@ typedef MonthDetailLoader = Future<MonthDetailDto> Function({
   required int utcOffsetMs,
 });
 
-/// 标签字典查询（生产走 bridge `listTags`；测试注入合成数据）。
-typedef TagListLoader = Future<List<TagDto>> Function(int bookId);
-
 /// 批量软删（生产走 bridge `softDeleteDetails` 单事务；测试注入故障）。
 typedef DetailDeleteLoader = Future<void> Function(List<int> ids);
-
-/// 批量追加标签（生产走 bridge `addDetailTagsBatch`；测试注入）。
-typedef BatchTagLoader = Future<void> Function(List<int> ids, List<int> tagIds);
 
 /// 批量设置备注（生产走 bridge `setDetailsRemarkBatch`；测试注入）。
 typedef BatchRemarkLoader = Future<void> Function(List<int> ids, String remark);
@@ -113,8 +107,8 @@ typedef TransferComboExpandLoader = Future<TransferComboExpansionDto> Function(
 /// - [startMs]/[endMs] 同时 >0 时为显式窗口，必须原样交给 `dayGroupsWindow`，
 ///   不得从起点反推账单月（年/日钻取会因此丢窗口）；
 /// - [bookId] 缺省（<=0）才回退当前 `ensureDb().bookId`；
-/// - 单值维度用 0 表示「不指定」，多值维度用空列表表示「不指定」；
-/// - 空值桶（未设置分类/无标签/未设置成员…）只能用 [emptyDimension] 表达，
+/// - 单值维度用 0 表示「不指定」；
+/// - 空值桶（未设置分类/未设置账户）只能用 [emptyDimension] 表达，
 ///   0 不能冒充「只看空值」。
 class ListDrillFilter {
   /// 创建钻取参数（默认全不限制）。
@@ -127,9 +121,6 @@ class ListDrillFilter {
     this.groupId = 0,
     this.categoryId = 0,
     this.accountId = 0,
-    this.shopId = 0,
-    this.tagIds = const <int>[],
-    this.memberIds = const <int>[],
     this.emptyDimension = '',
   });
 
@@ -146,9 +137,6 @@ class ListDrillFilter {
       groupId: _parseId(arguments['groupId']),
       categoryId: _parseId(arguments['categoryId']),
       accountId: _parseId(arguments['accountId']),
-      shopId: _parseId(arguments['shopId']),
-      tagIds: _parseIds(arguments['tagIds']),
-      memberIds: _parseIds(arguments['memberIds']),
       emptyDimension: _parseDimension(arguments['emptyDimension']),
     );
   }
@@ -177,29 +165,14 @@ class ListDrillFilter {
   /// 账户 id（0 = 不指定）。
   final int accountId;
 
-  /// 商家 id（0 = 不指定）。
-  final int shopId;
-
-  /// 标签 id（空 = 不指定；任一命中）。
-  final List<int> tagIds;
-
-  /// 成员 id（空 = 不指定；任一命中）。
-  final List<int> memberIds;
-
-  /// 空值桶维度：`group/category/tag/member/account/shop`，空串 = 不筛空值。
+  /// 空值桶维度：`group/category/account`，空串 = 不筛空值。
   final String emptyDimension;
 
   /// 是否有显式窗口（两端都有效）。
   bool get hasWindow => startMs > 0 && endMs > 0;
 
-  /// 是否带单值/多值维度条件。
-  bool get hasDimension =>
-      groupId > 0 ||
-      categoryId > 0 ||
-      accountId > 0 ||
-      shopId > 0 ||
-      tagIds.isNotEmpty ||
-      memberIds.isNotEmpty;
+  /// 是否带单值维度条件。
+  bool get hasDimension => groupId > 0 || categoryId > 0 || accountId > 0;
 
   /// 是否带空值桶条件。
   bool get hasEmptyDimension => emptyDimension.isNotEmpty;
@@ -216,14 +189,8 @@ class ListDrillFilter {
         return row.groupId == 0;
       case 'category':
         return row.categoryId == 0;
-      case 'tag':
-        return row.tagIds.isEmpty;
-      case 'member':
-        return row.memberIds.isEmpty;
       case 'account':
         return row.accountId == 0;
-      case 'shop':
-        return row.shopId == 0;
     }
     // 分类钻取以二级 id 为准，只有未指定二级时才用一级 id（保持旧行为）。
     if (categoryId > 0) {
@@ -232,15 +199,6 @@ class ListDrillFilter {
       return false;
     }
     if (accountId > 0 && row.accountId != accountId) return false;
-    if (shopId > 0 && row.shopId != shopId) return false;
-    if (tagIds.isNotEmpty &&
-        !row.tagIds.any((id) => tagIds.contains(id.toInt()))) {
-      return false;
-    }
-    if (memberIds.isNotEmpty &&
-        !row.memberIds.any((id) => memberIds.contains(id.toInt()))) {
-      return false;
-    }
     return true;
   }
 }
@@ -261,29 +219,6 @@ int _parseId(Object? value) {
   return int.tryParse('$value'.trim()) ?? 0;
 }
 
-/// 多值 id：兼容 List / Int64List / 逗号串 / 单个数值；0 一律丢弃。
-List<int> _parseIds(Object? value) {
-  final ids = <int>{};
-  void add(int id) {
-    if (id != 0) ids.add(id);
-  }
-
-  if (value == null) return const <int>[];
-  if (value is String) {
-    for (final part in value.split(RegExp(r'[,，\s]+'))) {
-      final id = int.tryParse(part.trim());
-      if (id != null) add(id);
-    }
-  } else if (value is Iterable) {
-    for (final item in value) {
-      add(_parseId(item));
-    }
-  } else {
-    add(_parseId(value));
-  }
-  return List<int>.unmodifiable(ids);
-}
-
 /// 收支类型：缺省 / 空串 → null（不限制）；0 支出 / 1 收入；其它值不限制。
 int? _parseDetailType(Object? value) {
   if (value == null) return null;
@@ -295,14 +230,7 @@ int? _parseDetailType(Object? value) {
 /// 空值桶维度白名单，其它值视为不筛空值。
 String _parseDimension(Object? value) {
   final dimension = value is String ? value.trim() : '';
-  return const <String>{
-        'group',
-        'category',
-        'tag',
-        'member',
-        'account',
-        'shop',
-      }.contains(dimension)
+  return const <String>{'group', 'category', 'account'}.contains(dimension)
       ? dimension
       : '';
 }
@@ -375,10 +303,8 @@ class ListPage extends StatefulWidget {
   const ListPage({
     super.key,
     this.loadMonth,
-    this.loadTags,
     this.loadStyles,
     this.deleteDetails,
-    this.addTags,
     this.setRemark,
     this.loadGroups,
     this.loadCategories,
@@ -393,17 +319,11 @@ class ListPage extends StatefulWidget {
   /// 窗口明细查询（null = 调用 bridge `dayGroupsWindow`）。
   final MonthDetailLoader? loadMonth;
 
-  /// 标签字典查询（已停用：列表不再展示标签；保留字段兼容旧调用）。
-  final TagListLoader? loadTags;
-
   /// 分类样式查询（null = 调用 bridge `listCategoryStyles`）。
   final CategoryStyleLoader? loadStyles;
 
   /// 批量软删（null = 调用 bridge `softDeleteDetails` 单事务）。
   final DetailDeleteLoader? deleteDetails;
-
-  /// 批量追加标签（已停用：列表批量动作不再提供打标签；保留字段兼容旧调用）。
-  final BatchTagLoader? addTags;
 
   /// 批量设置备注（null = 调用 bridge `setDetailsRemarkBatch`）。
   final BatchRemarkLoader? setRemark;
@@ -2567,7 +2487,6 @@ class DetailListRow extends StatelessWidget {
   const DetailListRow({
     super.key,
     required this.detail,
-    this.tagNames = const <String>[],
     this.styles = const <int, CategoryStyle>{},
     this.selectable = false,
     this.selected = false,
@@ -2585,9 +2504,6 @@ class DetailListRow extends StatelessWidget {
 
   /// 分类样式（F3-04；空 = 按分类名/id 兜底）。
   final Map<int, CategoryStyle> styles;
-
-  /// 标签名（已停用：行内不再渲染 `#标签`；保留参数兼容旧调用）。
-  final List<String> tagNames;
 
   /// 是否显示勾选框（批量态）。
   final bool selectable;

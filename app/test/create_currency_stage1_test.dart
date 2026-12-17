@@ -309,16 +309,6 @@ class _FakeSource implements CreateDataSource {
   ];
 
   @override
-  Future<List<MemberShareDto>> loadDetailMembers(int detailId) async =>
-      const <MemberShareDto>[];
-
-  @override
-  Future<List<TagDto>> loadTags(int bookId) async => const <TagDto>[];
-
-  @override
-  Future<List<ShopDto>> loadShops(int bookId) async => const <ShopDto>[];
-
-  @override
   Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) async =>
       const <String>[];
 

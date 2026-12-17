@@ -96,7 +96,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(14));
+    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(13));
     for (final label in <String>[
       '类型 *',
       '日期 *',

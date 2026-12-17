@@ -109,9 +109,6 @@ class SavedFilterStore {
         'groupId': f.groupId.toInt(),
         'categoryId': f.categoryId.toInt(),
         'accountId': f.accountId.toInt(),
-        'tagIds': f.tagIds.map((id) => id.toInt()).toList(),
-        'memberIds': f.memberIds.map((id) => id.toInt()).toList(),
-        'shopId': f.shopId.toInt(),
         'currencyId': f.currencyId.toInt(),
         'bxState': f.bxState.toInt(),
         'hasPhoto': f.hasPhoto,
@@ -127,17 +124,9 @@ class SavedFilterStore {
       return v is num ? v.toInt() : fallback;
     }
 
-    List<int> asIds(String key) {
-      final v = m[key];
-      if (v is! List) return const <int>[];
-      return <int>[
-        for (final id in v)
-          if (id is num) id.toInt(),
-      ];
-    }
-
     bool asBool(String key) => m[key] == true;
 
+    // 旧 JSON 中的 tagIds/memberIds/shopId 静默忽略（ADR-0081 退场）。
     return SearchFilterDto(
       minCents: asInt('minCents'),
       maxCents: asInt('maxCents'),
@@ -146,9 +135,10 @@ class SavedFilterStore {
       groupId: asInt('groupId'),
       categoryId: asInt('categoryId'),
       accountId: asInt('accountId'),
-      tagIds: Int64List.fromList(asIds('tagIds')),
-      memberIds: Int64List.fromList(asIds('memberIds')),
-      shopId: asInt('shopId'),
+      // 旧 bridge DTO 仍要求三字段（S59-2 删除）。
+      tagIds: Int64List(0),
+      memberIds: Int64List(0),
+      shopId: 0,
       currencyId: asInt('currencyId', -1),
       bxState: asInt('bxState', -1),
       hasPhoto: asBool('hasPhoto'),

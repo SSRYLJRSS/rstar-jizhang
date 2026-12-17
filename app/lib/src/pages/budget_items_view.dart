@@ -729,8 +729,7 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
             count: _scope.accounts.length,
             onTap: _pickAccounts,
           ),
-          // 成员 / 商家 / 标签范围入口已隐藏；旧 scope_json
-          // 中的 members/shops/tags 仍被 BudgetScopeDto 容错解析并原样保留。
+          // ADR-0081：预算范围仅保留分类/账户三维，旧隐藏范围已退场。
           const SizedBox(height: Tokens.s12),
           AppCard(
             padding: EdgeInsets.zero,
@@ -875,54 +874,35 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
   }
 }
 
-/// 预算范围编辑态（避免 UI 依赖 JSON 解析库）。
+/// 预算范围编辑态（避免 UI 依赖 JSON 解析库；ADR-0081 后仅三维）。
 class BudgetScopeDto {
   /// 创建空范围。
   const BudgetScopeDto({
     this.groups = const <int>[],
     this.categories = const <int>[],
     this.accounts = const <int>[],
-    this.members = const <int>[],
-    this.shops = const <int>[],
-    this.tags = const <int>[],
   });
 
   final List<int> groups;
   final List<int> categories;
   final List<int> accounts;
-  final List<int> members;
-  final List<int> shops;
-  final List<int> tags;
 
-  bool get isEmpty =>
-      groups.isEmpty &&
-      categories.isEmpty &&
-      accounts.isEmpty &&
-      members.isEmpty &&
-      shops.isEmpty &&
-      tags.isEmpty;
+  bool get isEmpty => groups.isEmpty && categories.isEmpty && accounts.isEmpty;
 
   BudgetScopeDto copyWith({
     List<int>? groups,
     List<int>? categories,
     List<int>? accounts,
-    List<int>? members,
-    List<int>? shops,
-    List<int>? tags,
   }) => BudgetScopeDto(
     groups: groups ?? this.groups,
     categories: categories ?? this.categories,
     accounts: accounts ?? this.accounts,
-    members: members ?? this.members,
-    shops: shops ?? this.shops,
-    tags: tags ?? this.tags,
   );
 
   String encode() {
     String arr(List<int> ids) => '[${ids.join(',')}]';
     return '{"groups":${arr(groups)},"categories":${arr(categories)},'
-        '"accounts":${arr(accounts)},"members":${arr(members)},'
-        '"shops":${arr(shops)},"tags":${arr(tags)}}';
+        '"accounts":${arr(accounts)}}';
   }
 
   static BudgetScopeDto parse(String text) {
@@ -938,13 +918,11 @@ class BudgetScopeDto {
           .toList();
     }
 
+    // 旧 members/shops/tags 键静默忽略（ADR-0081 退场）。
     return BudgetScopeDto(
       groups: read('groups'),
       categories: read('categories'),
       accounts: read('accounts'),
-      members: read('members'),
-      shops: read('shops'),
-      tags: read('tags'),
     );
   }
 }

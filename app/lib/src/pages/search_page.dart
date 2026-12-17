@@ -94,7 +94,6 @@ class _SearchPageState extends State<SearchPage> {
   AppInfo? _info;
 
   /// 标签 id → 名称（`DetailDto` 只带 tag_ids）。
-  Map<int, String> _tagNames = const <int, String>{};
 
   /// 最近备注（空输入态的 chips）。
   List<String> _recent = const <String>[];
@@ -144,14 +143,11 @@ class _SearchPageState extends State<SearchPage> {
   // 数据
   // ==========================================================================
 
-  /// 打开库 → 取账本 / 标签字典 / 最近备注 → 组装默认（全不限制）过滤条件。
+  /// 打开库 → 取账本 / 最近备注 → 组装默认（全不限制）过滤条件。
   Future<void> _bootstrap() async {
     try {
       final injected = widget.initialInfo;
       final info = injected ?? await ensureDb();
-      final tags = injected == null
-          ? await listTags(bookId: info.bookId)
-          : const <TagDto>[];
       final recent = injected == null
           ? await recentRemarks(bookId: info.bookId, limit: 12)
           : const <String>[];
@@ -165,7 +161,6 @@ class _SearchPageState extends State<SearchPage> {
       if (!mounted) return;
       setState(() {
         _info = info;
-        _tagNames = <int, String>{for (final t in tags) t.id: t.name};
         _recent = recent;
         _history = history;
         _savedFilters = savedFilters;
@@ -419,7 +414,7 @@ class _SearchPageState extends State<SearchPage> {
     _submit();
   }
 
-  /// 打开高级筛选，回传后按新条件重搜（换账本时同时刷新标签字典）。
+  /// 打开高级筛选，回传后按新条件重搜。
   Future<void> _openFilter() async {
     final query = _query;
     if (query == null) return;
@@ -434,11 +429,6 @@ class _SearchPageState extends State<SearchPage> {
     if (!mounted) return;
     await _reloadSavedFilters();
     if (result == null || !mounted) return;
-    if (result.bookId != query.bookId) {
-      final tags = await listTags(bookId: result.bookId);
-      if (!mounted) return;
-      _tagNames = <int, String>{for (final t in tags) t.id: t.name};
-    }
     setState(() => _query = result);
     await _search();
   }
@@ -523,12 +513,6 @@ class _SearchPageState extends State<SearchPage> {
     // 查看器可增删排序，返回后重搜以刷新缩略图与张数。
     if (mounted) await _search();
   }
-
-  /// 明细的标签名（未知 id 丢弃；`tagIds` 元素是 BigInt，转 int 后查表）。
-  List<String> _tagNamesOf(DetailDto detail) => <String>[
-    for (final id in detail.tagIds)
-      if (_tagNames[id.toInt()] != null) _tagNames[id.toInt()]!,
-  ];
 
   // ==========================================================================
   // 构建
@@ -788,7 +772,6 @@ class _SearchPageState extends State<SearchPage> {
     final photos = parsePhotoPaths(detail.imgJson);
     Widget content = DetailListRow(
       detail: detail,
-      tagNames: _tagNamesOf(detail),
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null

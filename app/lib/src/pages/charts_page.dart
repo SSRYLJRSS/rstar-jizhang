@@ -1,11 +1,11 @@
 // 报表 Tab（UI-08）：月/年摘要、预算、构成（大类/小类/账户）、趋势、收支对比、
-// 每日支出、收入构成与资产构成。标签/成员/商家三维入口已隐藏。
+// 每日支出、收入构成与资产构成（ADR-0081 后仅三维）。
 //
 // 数据口径（`docs/ui-migration-v5/03-data-contracts.md`）：
 // - 月模式用 `CalendarWindows.billingMonthAt` / `shiftBillingMonth`，年模式用
 //   `CalendarWindows.civilYear` / `civilYearMonths`；
-// - 六维构成输入是当前显式窗口 `dayGroupsWindow` 的完整记录，不用分页前 N 条；
-// - 标签/角色是多归属完整金额，空值进入独立桶；
+// - 三维构成输入是当前显式窗口 `dayGroupsWindow` 的完整记录，不用分页前 N 条；
+// - 空值进入独立桶；
 // - 趋势支出可用 `expenseTrendWindows`，收入/结余对每个显式窗口调用 `chartSummary`；
 //   请求有界并发并由 generation 丢弃过期响应；
 // - 金额全程 int 分，double 只用于图表坐标与百分比展示。
@@ -36,10 +36,7 @@ import 'charts/report_models.dart';
 import 'charts/report_period_bar.dart';
 import 'charts/report_preferences.dart';
 
-/// 支出构成展示顺序（与 PillTabs 下标一致）。
-///
-/// 标签 / 成员 / 商家三个维度入口已隐藏；聚合模型仍保留
-/// 旧维度能力供历史数据兼容与纯 Dart 测试。
+/// 支出构成展示顺序（与 PillTabs 下标一致；ADR-0081 后仅三维）。
 const List<ReportDimension> _dimensionOrder = <ReportDimension>[
   ReportDimension.group,
   ReportDimension.category,
@@ -783,14 +780,8 @@ class ChartsPageState extends State<ChartsPage> {
           arguments['groupId'] = bucket.id;
         case ReportDimension.category:
           arguments['categoryId'] = bucket.id;
-        case ReportDimension.tag:
-          arguments['tagIds'] = <int>[bucket.id];
-        case ReportDimension.member:
-          arguments['memberIds'] = <int>[bucket.id];
         case ReportDimension.account:
           arguments['accountId'] = bucket.id;
-        case ReportDimension.shop:
-          arguments['shopId'] = bucket.id;
       }
     }
     _openDetails(arguments);
@@ -1419,7 +1410,7 @@ class ChartsPageState extends State<ChartsPage> {
   }
 
   // ==========================================================================
-  // 支出构成（六维）
+  // 支出构成（三维）
   // ==========================================================================
 
   Widget _breakdownCard(RstarStrings s) {
@@ -1513,22 +1504,6 @@ class ChartsPageState extends State<ChartsPage> {
                   ),
                 ),
               ),
-            if (_dimensionOrder[_dimensionIndex].isMultiAttribution)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s16,
-                  Tokens.s4,
-                  Tokens.s16,
-                  Tokens.s4,
-                ),
-                child: Text(
-                  s.reportMultiAttribution,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
           ],
         ],
       ),
@@ -1608,10 +1583,7 @@ class ChartsPageState extends State<ChartsPage> {
       return switch (bucket.dimension) {
         ReportDimension.group ||
         ReportDimension.category => s.reportEmptyCategory,
-        ReportDimension.tag => s.reportNoTag,
-        ReportDimension.member => s.reportEmptyMember,
         ReportDimension.account => s.reportEmptyAccount,
-        ReportDimension.shop => s.reportEmptyShop,
       };
     }
     if (bucket.name.isNotEmpty) return bucket.name;

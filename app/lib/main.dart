@@ -23,7 +23,6 @@ import 'src/pages/books_page.dart';
 import 'src/pages/budgets_page.dart';
 import 'src/pages/calendar_page.dart';
 import 'src/pages/categories_page.dart';
-import 'src/pages/tags_shops_page.dart';
 import 'src/pages/members_page.dart';
 import 'src/pages/links_page.dart';
 import 'src/pages/help_page.dart';
@@ -169,7 +168,6 @@ class _RstarAppState extends State<RstarApp> {
             '/categories': (ctx) => CategoriesPage(
               initialDetailType: ModalRoute.of(ctx)?.settings.arguments as int?,
             ),
-            '/tags-shops': (ctx) => const TagsShopsPage(),
             '/members': (ctx) => const MembersPage(),
             '/links': (ctx) => const LinksPage(),
             '/reminder': (ctx) => const ReminderPage(),

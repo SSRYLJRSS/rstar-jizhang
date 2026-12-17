@@ -1187,7 +1187,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
   );
 }
 
-/// 自定义列映射 Sheet：按源表头为每个标准字段选一列（保持 v1/v2 字段）。
+/// 自定义列映射 Sheet：按源表头为每个标准字段选一列（商家列已退场）。
 class CsvMappingSheet extends StatefulWidget {
   /// 创建映射 Sheet。
   const CsvMappingSheet({
@@ -1224,7 +1224,6 @@ class _CsvMappingSheetState extends State<CsvMappingSheet> {
       'reimburse': _auto(<String>['报销', 'reimburse']),
       'remark': _auto(<String>['备注', 'note', 'remark']),
       'currency': _auto(<String>['币种', 'currency']),
-      'shop': _auto(<String>['商家', 'merchant', 'shop']),
       'base': _auto(<String>['基准金额', 'base']),
       'original': _auto(<String>['原币金额', 'original']),
       'rate': _auto(<String>['汇率x1000', '汇率', 'rate']),
@@ -1283,7 +1282,8 @@ class _CsvMappingSheetState extends State<CsvMappingSheet> {
         reimburse: _map['reimburse'] ?? '',
         remark: _map['remark'] ?? '',
         currency: _map['currency'] ?? '',
-        shop: _map['shop'] ?? '',
+        // 旧 bridge DTO 仍要求 shop 字段（S59-2 删除）；商家列已退场。
+        shop: '',
         baseAmount: _map['base'] ?? '',
         originalAmount: _map['original'] ?? '',
         rate: _map['rate'] ?? '',
@@ -1331,7 +1331,6 @@ class _CsvMappingSheetState extends State<CsvMappingSheet> {
                   _dropdown('reimburse', s.csvColReimburse),
                   _dropdown('remark', s.csvColRemark),
                   _dropdown('currency', s.csvColCurrency),
-                  _dropdown('shop', s.csvColShop),
                   _dropdown('base', s.csvColBaseAmount),
                   _dropdown('original', s.csvColOriginalAmount),
                   _dropdown('rate', s.csvColRate),

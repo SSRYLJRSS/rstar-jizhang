@@ -1,4 +1,4 @@
-// 成员（角色）管理：名称、默认成员、头像。软删后历史分摊仍保留原成员行。
+// 成员（借贷对方）管理：名称、默认成员（可编辑）、头像；任意成员可软删。
 //
 // 头像只存相对路径（与账单照片同一根目录），显示时再转绝对路径；缺图回退占位。
 library;
@@ -64,7 +64,7 @@ class _MembersPageState extends State<MembersPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: Text(member == null ? s.addMember : s.memberPickerTitle),
+          title: Text(member == null ? s.addMember : s.editMember),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -191,39 +191,65 @@ class _MembersPageState extends State<MembersPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.manageMembers)),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(child: Text(_error!))
-          : _members.isEmpty
-          ? Center(child: Text(s.membersEmpty))
-          : ListView.builder(
-              itemCount: _members.length,
-              itemBuilder: (context, index) {
-                final member = _members[index];
-                return ListTile(
-                  leading: _avatar(member),
-                  title: Text(member.name),
-                  subtitle: member.isDefault ? Text(s.defaultMember) : null,
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      IconButton(
-                        icon: const Icon(Icons.edit_outlined),
-                        tooltip: s.edit,
-                        onPressed: () => _edit(member),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: s.delete,
-                        onPressed: () => _delete(member),
-                      ),
-                    ],
-                  ),
-                  onTap: () => _edit(member),
-                );
-              },
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s8,
+              Tokens.s16,
+              Tokens.s4,
             ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.membersPageHint,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                ? Center(child: Text(_error!))
+                : _members.isEmpty
+                ? Center(child: Text(s.membersEmpty))
+                : ListView.builder(
+                    itemCount: _members.length,
+                    itemBuilder: (context, index) {
+                      final member = _members[index];
+                      return ListTile(
+                        leading: _avatar(member),
+                        title: Text(member.name),
+                        subtitle: member.isDefault
+                            ? Text(s.defaultMember)
+                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              tooltip: s.edit,
+                              onPressed: () => _edit(member),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              tooltip: s.delete,
+                              onPressed: () => _delete(member),
+                            ),
+                          ],
+                        ),
+                        onTap: () => _edit(member),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _edit,
         tooltip: s.addMember,

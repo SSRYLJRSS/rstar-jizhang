@@ -1,4 +1,4 @@
-// UI-08 纯 Dart 报表测试：窗口、六维、空值桶、多归属、百分比、趋势与代际。
+// UI-08 纯 Dart 报表测试：窗口、三维、空值桶、百分比、趋势与代际。
 //
 // 全部使用合成数据，不打开数据库、不调用 bridge。
 
@@ -141,9 +141,6 @@ List<DetailDto> sampleRows() => <DetailDto>[
 const ReportDictionaries sampleDictionaries = ReportDictionaries(
   groups: <int, String>{1: '餐饮'},
   accounts: <int, String>{1: '现金', 2: '旧账户'},
-  tags: <int, String>{1: '出差', 2: '报销'},
-  members: <int, String>{1: '自己', 2: '同事'},
-  shops: <int, String>{1: '小店', 2: '旧商家'},
 );
 
 Map<int, int> amountById(List<ReportBucket> buckets) => <int, int>{
@@ -355,8 +352,8 @@ void main() {
     });
   });
 
-  group('六维构成', () {
-    test('大类/小类/账户/商家：含空值桶与未知 id', () {
+  group('三维构成', () {
+    test('大类/小类/账户：含空值桶与未知 id', () {
       final rows = sampleRows();
       final group = aggregateBreakdown(
         rows: rows,
@@ -381,39 +378,6 @@ void main() {
         dictionaries: sampleDictionaries,
       );
       expect(amountById(account), <int, int>{1: 110, 0: 50, 2: 20});
-
-      final shop = aggregateBreakdown(
-        rows: rows,
-        dimension: ReportDimension.shop,
-        dictionaries: sampleDictionaries,
-      );
-      expect(amountById(shop), <int, int>{1: 110, 0: 50, 2: 20});
-    });
-
-    test('标签/成员：多归属完整金额，空值独立桶，行内重复 id 去重', () {
-      final rows = sampleRows();
-      final tag = aggregateBreakdown(
-        rows: rows,
-        dimension: ReportDimension.tag,
-        dictionaries: sampleDictionaries,
-      );
-      // tag1 = 100(r1) + 20(r7) + 10(r8) = 130；tag2 = 100(r1)；空 = 50(r2)
-      expect(amountById(tag), <int, int>{1: 130, 2: 100, 0: 50});
-      expect(
-        sumAmounts(tag.map((b) => b.amountCents)),
-        280,
-        reason: '多归属桶合计可以大于支出总额',
-      );
-
-      final member = aggregateBreakdown(
-        rows: rows,
-        dimension: ReportDimension.member,
-        dictionaries: sampleDictionaries,
-      );
-      // member1 = 100 + 10 = 110；member2 = 100；空 = 50(r2) + 20(r7)
-      expect(amountById(member), <int, int>{1: 110, 2: 100, 0: 70});
-      expect(sumAmounts(member.map((b) => b.amountCents)), 280);
-      expect(tag.first.isMultiAttributionForTest, isTrue);
     });
 
     test('排除规则：收入/转账/借贷/不计入收支都不进支出构成', () {
@@ -619,9 +583,4 @@ void main() {
       expect(peak, lessThanOrEqualTo(3));
     });
   });
-}
-
-extension on ReportBucket {
-  /// 只用于断言维度语义的测试别名（不改变生产模型）。
-  bool get isMultiAttributionForTest => dimension.isMultiAttribution;
 }

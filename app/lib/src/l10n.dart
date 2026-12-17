@@ -703,7 +703,6 @@ abstract class RstarStrings {
   String get recentRemarkTitle; // 常用备注
   String get noRecentRemark; // 暂无常用备注
   String get templates; // 模板（顶栏 ♡）
-  String get tagPickerTitle; // 标签（选择器标题）
   String get manageTagsShops; // 标签与商家
   String get tagColor; // 标签颜色
   String get shopAddress; // 商家地址
@@ -713,22 +712,22 @@ abstract class RstarStrings {
   String get addGroup; // 新建分组
   String get groupName; // 分组名
   String get ungrouped; // 未分组
-  String get memberPickerTitle; // 成员（成员选择器标题）
+  String get memberPickerTitle; // 借贷对方选择器标题
   String get manageMembers; // 成员管理
   String get addMember; // 新建成员
+  String get editMember; // 编辑成员
+  String get membersPageHint; // 成员仅用于借贷对方
+  String get memberPickerEmpty; // 选择器空态
+  String get memberDeletedFallback; // 已删除成员名回退
+  String memberDeletedLabel(String name); // 已删除成员展示（参数化）
   String get defaultMember; // 默认成员（自己）
   String get changeAvatar; // 更换头像
   String get removeAvatar; // 移除头像
-  String get memberSplitTitle; // 成员分摊（多成员金额分配）
   String get splitEvenly; // 平均分摊
-  String get splitShareTotal; // 分摊合计
-  String get msgSplitSumMismatch; // 分摊合计需等于账单金额
-  String get msgSelectMemberShare; // 至少选择一名分摊成员
   String get comboAccountTitle; // 组合账户（分账户金额）
   String get comboDeleteHint; // 整组删除确认
   String get msgComboAtLeastTwo; // 组合账户至少选择两个账户
   String get msgComboSumMismatch; // 各账户金额合计需等于账单金额
-  String get msgComboNoMemberSplit; // 组合账户不支持成员分摊
   String get saveAsTemplate; // 存为模板
   String get templateName; // 模板名称
   String get msgTemplateSaved; // 模板已保存
@@ -748,9 +747,15 @@ abstract class RstarStrings {
   String get refundDifferenceHint; // 换货补差等，可留空
   String get refundDifferenceInvalid; // 退款差额格式不正确
   String get refundAccount; // 退款账户
-  String get shopPickerTitle; // 商家（选择器标题）
   String get myBooks; // 账本（选择器标题）
-  String get msgSelectCounterparty; // 请选择对方账户
+  String get msgSelectCounterpartyMember; // 请选择借贷对方成员
+  String get counterpartyRequired; // 借贷必须选择对方
+  String get counterpartyDeleted; // 对方已删除
+  String get counterpartyInvalid; // 对方无效
+  String get counterpartyNotAllowed; // 非借贷不能设置对方
+  String get counterpartyPresent; // 借贷带对方需先清除
+  String get comboLoanNotAllowed; // 组合账户禁止借贷
+  String get transferCounterpartyRequired; // 转移借贷需先选择对方
   String get msgNoAccount; // 还没有账户
   String get msgLocationDisabled; // 请开启定位服务
   String get msgLocationDenied; // 未获得定位权限
@@ -1099,9 +1104,6 @@ abstract class RstarStrings {
   String get budgetScopeGroup;
   String get budgetScopeCategory;
   String get budgetScopeAccount;
-  String get budgetScopeMember;
-  String get budgetScopeShop;
-  String get budgetScopeTag;
   String get budgetPeriodMonth;
   String get budgetPeriodYear;
   String get budgetPeriodWeek;
@@ -1194,7 +1196,6 @@ abstract class RstarStrings {
   String get reminderExactBody; // 系统未允许精确闹钟
   String get reminderExactAction; // 去允许
   String get settingsNotifySubtitle; // 记账提醒、还款提醒
-  String get settingsTagsShopsSubtitle; // 标签与商家说明
   String get settingsMembersSubtitle; // 成员管理说明
   String get settingsLinksSubtitle; // 关联说明
   String get settingsLockTitle; // 应用锁（卡片 6）
@@ -1864,7 +1865,6 @@ abstract class RstarStrings {
   String get csvColReimburse;
   String get csvColRemark;
   String get csvColCurrency;
-  String get csvColShop;
   String get csvColBaseAmount;
   String get csvColOriginalAmount;
   String get csvColRate;
@@ -2402,22 +2402,18 @@ abstract class RstarStrings {
   String get reportEmptyCategory;
 
   /// 空值桶：无标签。
-  String get reportNoTag;
 
   /// 空值桶：未设置成员。
-  String get reportEmptyMember;
 
   /// 空值桶：未设置账户。
   String get reportEmptyAccount;
 
   /// 空值桶：未填写商家。
-  String get reportEmptyShop;
 
   /// 字典缺失的历史 id 桶（不暴露 id）。
   String get reportUnknownItem;
 
   /// 标签/成员多归属口径说明。
-  String get reportMultiAttribution;
 
   /// Top5 之外的合并桶。
   String get reportOther;
@@ -3891,7 +3887,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get transferSplitMerge => '拆分或合并相关的明细不能转移';
   @override
-  String get transferMember => '成员分摊的明细不能转移';
+  String get transferMember => '带借贷对方的明细不能转移';
   @override
   String get transferPre => '预记明细不能转移';
   @override
@@ -4142,8 +4138,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get templates => '模板';
   @override
-  String get tagPickerTitle => '标签';
-  @override
   String get manageTagsShops => '标签与商家';
   @override
   String get tagColor => '标签颜色';
@@ -4162,11 +4156,25 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get ungrouped => '未分组';
   @override
-  String get memberPickerTitle => '成员';
+  String get memberPickerTitle => '选择借贷对方';
   @override
   String get manageMembers => '成员管理';
   @override
   String get addMember => '新建成员';
+  @override
+  String get editMember => '编辑成员';
+  @override
+  String get membersPageHint => '成员仅用于借贷对方';
+  @override
+  String get memberPickerEmpty => '暂无可用成员';
+  @override
+  String get memberDeletedFallback => '已删除成员';
+  @override
+  String memberDeletedLabel(String name) {
+    final trimmed = name.trim();
+    return trimmed.isEmpty ? memberDeletedFallback : '$trimmed（已删除）';
+  }
+
   @override
   String get defaultMember => '默认成员（自己）';
   @override
@@ -4174,15 +4182,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get removeAvatar => '移除头像';
   @override
-  String get memberSplitTitle => '成员分摊';
-  @override
   String get splitEvenly => '平均分摊';
-  @override
-  String get splitShareTotal => '分摊合计';
-  @override
-  String get msgSplitSumMismatch => '分摊合计需等于账单金额';
-  @override
-  String get msgSelectMemberShare => '至少选择一名分摊成员';
   @override
   String get comboAccountTitle => '组合账户';
   @override
@@ -4191,8 +4191,6 @@ class RstarStringsZh extends RstarStrings {
   String get msgComboAtLeastTwo => '组合账户至少选择两个账户';
   @override
   String get msgComboSumMismatch => '各账户金额合计需等于账单金额';
-  @override
-  String get msgComboNoMemberSplit => '组合账户不支持成员分摊';
   @override
   String get saveAsTemplate => '存为模板';
   @override
@@ -4210,7 +4208,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get groupsEmpty => '还没有分组；新建后会显示在这里';
   @override
-  String get membersEmpty => '暂无成员；新建后可在记一笔中用于分摊或借贷';
+  String get membersEmpty => '暂无成员；新建后可在借贷时选择为对方';
   @override
   String get refundTitle => '退款';
   @override
@@ -4232,11 +4230,23 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get refundAccount => '退款账户';
   @override
-  String get shopPickerTitle => '商家';
-  @override
   String get myBooks => '账本';
   @override
-  String get msgSelectCounterparty => '请选择对方账户';
+  String get msgSelectCounterpartyMember => '请选择借贷对方';
+  @override
+  String get counterpartyRequired => '借贷必须选择对方成员';
+  @override
+  String get counterpartyDeleted => '所选对方成员已删除';
+  @override
+  String get counterpartyInvalid => '所选对方成员无效';
+  @override
+  String get counterpartyNotAllowed => '只有借贷可以设置对方成员';
+  @override
+  String get counterpartyPresent => '请先清除借贷对方再切换类型';
+  @override
+  String get comboLoanNotAllowed => '组合账户不支持借贷';
+  @override
+  String get transferCounterpartyRequired => '目标账本有成员时，借贷需先选择对方';
   @override
   String get msgNoAccount => '还没有账户';
   @override
@@ -4538,12 +4548,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get budgetScopeAccount => '账户';
   @override
-  String get budgetScopeMember => '成员';
-  @override
-  String get budgetScopeShop => '商家';
-  @override
-  String get budgetScopeTag => '标签';
-  @override
   String get budgetPeriodMonth => '月';
   @override
   String get budgetPeriodYear => '年';
@@ -4672,9 +4676,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get settingsNotifySubtitle => '记账提醒、还款提醒';
   @override
-  String get settingsTagsShopsSubtitle => '记一笔时可选的标签与商家；新建后才会出现在选择器里';
-  @override
-  String get settingsMembersSubtitle => '记账时用于分摊或借贷对象；没有成员时不会显示分摊入口';
+  String get settingsMembersSubtitle => '管理借贷往来对象（对方）';
   @override
   String get settingsLinksSubtitle => '把多笔明细关联成一组，便于合并查看与批量操作';
   @override
@@ -5258,8 +5260,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get csvColCurrency => '币种';
   @override
-  String get csvColShop => '商家';
-  @override
   String get csvColBaseAmount => '基准金额';
   @override
   String get csvColOriginalAmount => '原币金额';
@@ -5653,17 +5653,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get reportEmptyCategory => '未设置分类';
   @override
-  String get reportNoTag => '无标签';
-  @override
-  String get reportEmptyMember => '未设置成员';
-  @override
   String get reportEmptyAccount => '未设置账户';
   @override
-  String get reportEmptyShop => '未填写商家';
-  @override
   String get reportUnknownItem => '已删除或未知项';
-  @override
-  String get reportMultiAttribution => '标签与成员按多归属统计，单笔可计入多个桶';
   @override
   String get reportOther => '其他';
   @override
@@ -6893,7 +6885,7 @@ class RstarStringsEn extends RstarStrings {
       'Split or merged entries cannot be transferred';
   @override
   String get transferMember =>
-      'Entries with member splits cannot be transferred';
+      'Entries with a loan counterparty cannot be transferred';
   @override
   String get transferPre => 'Pre-recorded entries cannot be transferred';
   @override
@@ -7154,8 +7146,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get templates => 'Templates';
   @override
-  String get tagPickerTitle => 'Tags';
-  @override
   String get manageTagsShops => 'Tags & merchants';
   @override
   String get tagColor => 'Tag color';
@@ -7174,11 +7164,25 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get ungrouped => 'Ungrouped';
   @override
-  String get memberPickerTitle => 'Members';
+  String get memberPickerTitle => 'Select counterparty';
   @override
   String get manageMembers => 'Manage members';
   @override
   String get addMember => 'New member';
+  @override
+  String get editMember => 'Edit member';
+  @override
+  String get membersPageHint => 'Members are used only as loan counterparties';
+  @override
+  String get memberPickerEmpty => 'No available members';
+  @override
+  String get memberDeletedFallback => 'Deleted member';
+  @override
+  String memberDeletedLabel(String name) {
+    final trimmed = name.trim();
+    return trimmed.isEmpty ? memberDeletedFallback : '$trimmed (deleted)';
+  }
+
   @override
   String get defaultMember => 'Default member (me)';
   @override
@@ -7186,15 +7190,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get removeAvatar => 'Remove avatar';
   @override
-  String get memberSplitTitle => 'Split between members';
-  @override
   String get splitEvenly => 'Split evenly';
-  @override
-  String get splitShareTotal => 'Shared total';
-  @override
-  String get msgSplitSumMismatch => 'Shares must add up to the bill amount';
-  @override
-  String get msgSelectMemberShare => 'Select at least one member';
   @override
   String get comboAccountTitle => 'Combined accounts';
   @override
@@ -7205,9 +7201,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get msgComboSumMismatch =>
       'Account amounts must add up to the bill amount';
-  @override
-  String get msgComboNoMemberSplit =>
-      'Combined accounts do not support member splitting';
   @override
   String get saveAsTemplate => 'Save as template';
   @override
@@ -7228,7 +7221,7 @@ class RstarStringsEn extends RstarStrings {
   String get groupsEmpty => 'No groups yet; new groups will show up here';
   @override
   String get membersEmpty =>
-      'No members yet; new members can be used for splits or loans when recording';
+      'No members yet; add one to use as a loan counterparty';
   @override
   String get refundTitle => 'Refund';
   @override
@@ -7250,11 +7243,26 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get refundAccount => 'Refund account';
   @override
-  String get shopPickerTitle => 'Merchants';
-  @override
   String get myBooks => 'Books';
   @override
-  String get msgSelectCounterparty => 'Select the counterparty account';
+  String get msgSelectCounterpartyMember => 'Select a loan counterparty';
+  @override
+  String get counterpartyRequired => 'Select a counterparty member for loans';
+  @override
+  String get counterpartyDeleted => 'The selected counterparty was deleted';
+  @override
+  String get counterpartyInvalid => 'The selected counterparty is invalid';
+  @override
+  String get counterpartyNotAllowed =>
+      'Only loans can have a counterparty member';
+  @override
+  String get counterpartyPresent =>
+      'Clear the loan counterparty before changing the type';
+  @override
+  String get comboLoanNotAllowed => 'Combined accounts do not support loans';
+  @override
+  String get transferCounterpartyRequired =>
+      'Select a counterparty for loans before transferring to a book with members';
   @override
   String get msgNoAccount => 'No accounts yet';
   @override
@@ -7576,12 +7584,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get budgetScopeAccount => 'Account';
   @override
-  String get budgetScopeMember => 'Member';
-  @override
-  String get budgetScopeShop => 'Merchant';
-  @override
-  String get budgetScopeTag => 'Tag';
-  @override
   String get budgetPeriodMonth => 'Month';
   @override
   String get budgetPeriodYear => 'Year';
@@ -7714,11 +7716,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get settingsNotifySubtitle => 'Entry and repayment reminders';
   @override
-  String get settingsTagsShopsSubtitle =>
-      'Tags and merchants available when recording; they appear in pickers after you create them';
-  @override
-  String get settingsMembersSubtitle =>
-      'Used for splits or loan counterparties; split options stay hidden when there are no members';
+  String get settingsMembersSubtitle => 'Manage loan counterparties';
   @override
   String get settingsLinksSubtitle =>
       'Group related entries together for combined viewing and batch actions';
@@ -8358,8 +8356,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get csvColCurrency => 'Currency';
   @override
-  String get csvColShop => 'Merchant';
-  @override
   String get csvColBaseAmount => 'Base amount';
   @override
   String get csvColOriginalAmount => 'Original amount';
@@ -8790,18 +8786,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get reportEmptyCategory => 'No category';
   @override
-  String get reportNoTag => 'No tag';
-  @override
-  String get reportEmptyMember => 'No member';
-  @override
   String get reportEmptyAccount => 'No account';
   @override
-  String get reportEmptyShop => 'No merchant';
-  @override
   String get reportUnknownItem => 'Deleted or unknown';
-  @override
-  String get reportMultiAttribution =>
-      'Tags and members count per attribution; one entry can appear in several buckets';
   @override
   String get reportOther => 'Other';
   @override

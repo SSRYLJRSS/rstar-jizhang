@@ -98,7 +98,7 @@ void main() {
   final marchStartMs = marchStart.millisecondsSinceEpoch;
   final aprilStartMs = aprilStart.millisecondsSinceEpoch;
 
-  test('预算范围旧 scope_json 的成员/商家/标签字段容错保留', () {
+  test('预算范围仅三维：旧 scope_json 的成员/商家/标签字段忽略且不再写出', () {
     final scope = BudgetScopeDto.parse(
       '{"groups":[1],"categories":[2],"accounts":[3],'
       '"members":[4],"shops":[5],"tags":[6]}',
@@ -106,12 +106,13 @@ void main() {
     expect(scope.groups, <int>[1]);
     expect(scope.categories, <int>[2]);
     expect(scope.accounts, <int>[3]);
-    expect(scope.members, <int>[4]);
-    expect(scope.shops, <int>[5]);
-    expect(scope.tags, <int>[6]);
-    expect(scope.encode(), contains('"members":[4]'));
-    expect(scope.encode(), contains('"shops":[5]'));
-    expect(scope.encode(), contains('"tags":[6]'));
+    final encoded = scope.encode();
+    expect(encoded, contains('"groups":[1]'));
+    expect(encoded, contains('"categories":[2]'));
+    expect(encoded, contains('"accounts":[3]'));
+    expect(encoded, isNot(contains('members')));
+    expect(encoded, isNot(contains('shops')));
+    expect(encoded, isNot(contains('tags')));
   });
 
   group('预算 · Hero 与三列', () {

@@ -95,83 +95,42 @@ List<String> _fieldTexts(WidgetTester tester) => <String>[
 ];
 
 void main() {
-  testWidgets('成员分摊：≥1000 CNY 预填无千分位且可直接保存', (tester) async {
+  testWidgets('成员选择器（借贷对方）：只列传入成员、回传选择并带标题', (tester) async {
     await _largeSurface(tester);
-    List<MemberShareDto>? result;
+    MemberDto? result;
     await tester.pumpWidget(
       _host(_cny, (BuildContext context) async {
-        result = await MemberSplitSheet.show(
+        result = await MemberPickerSheet.show(
           context: context,
           members: _members.sublist(0, 2),
-          totalCents: 200000,
-          initial: const <MemberShareDto>[
-            MemberShareDto(memberId: 1, amountCents: 100000, isCustom: true),
-            MemberShareDto(memberId: 2, amountCents: 100000, isCustom: true),
-          ],
+          selectedId: 0,
         );
       }),
     );
     await _openSheet(tester);
-    expect(_fieldTexts(tester), <String>['1000.00', '1000.00']);
+    expect(find.text('选择借贷对方'), findsOneWidget);
+    expect(find.text('甲'), findsOneWidget);
+    expect(find.text('乙'), findsOneWidget);
+    expect(find.text('丙'), findsNothing);
 
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.text('乙'));
     await tester.pumpAndSettle();
-    expect(result, isNotNull);
-    expect(result!.map((MemberShareDto x) => x.amountCents), <int>[
-      100000,
-      100000,
-    ]);
+    expect(result?.id, 2);
   });
 
-  testWidgets('成员分摊 JPY 0 位均分：按主单位整数分配后可直接保存', (tester) async {
+  testWidgets('成员选择器空态使用独立文案', (tester) async {
     await _largeSurface(tester);
-    List<MemberShareDto>? result;
-    await tester.pumpWidget(
-      _host(_jpy, (BuildContext context) async {
-        result = await MemberSplitSheet.show(
-          context: context,
-          members: _members.sublist(0, 2),
-          totalCents: 300,
-          initial: const <MemberShareDto>[],
-        );
-      }),
-    );
-    await _openSheet(tester);
-    await tester.tap(find.text('平均分摊'));
-    await tester.pumpAndSettle();
-    expect(_fieldTexts(tester), <String>['2', '1']);
-
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
-    await tester.pumpAndSettle();
-    expect(result, isNotNull);
-    expect(result!.map((MemberShareDto x) => x.amountCents), <int>[200, 100]);
-  });
-
-  testWidgets('成员分摊拒绝负号输入（非负域）', (tester) async {
-    await _largeSurface(tester);
-    List<MemberShareDto>? result;
     await tester.pumpWidget(
       _host(_cny, (BuildContext context) async {
-        result = await MemberSplitSheet.show(
+        await MemberPickerSheet.show(
           context: context,
-          members: _members.sublist(0, 2),
-          totalCents: 100,
-          initial: const <MemberShareDto>[
-            MemberShareDto(memberId: 1, amountCents: 50, isCustom: true),
-            MemberShareDto(memberId: 2, amountCents: 50, isCustom: true),
-          ],
+          members: const <MemberDto>[],
+          selectedId: 0,
         );
       }),
     );
     await _openSheet(tester);
-    await tester.enterText(find.byType(TextField).at(0), '-0.5');
-    await tester.enterText(find.byType(TextField).at(1), '1.5');
-    await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
-    await tester.pumpAndSettle();
-
-    expect(result, isNull);
-    expect(find.text('分摊合计需等于账单金额'), findsOneWidget);
+    expect(find.text('暂无可用成员'), findsOneWidget);
   });
 
   testWidgets('组合分账：≥1000 CNY 预填无千分位且可直接保存', (tester) async {
