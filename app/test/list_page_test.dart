@@ -174,6 +174,7 @@ Widget _listHost({
   BookTransferLoader? transferToBook,
   TransferComboExpandLoader? expandTransferCombos,
   BookMemberLoader? loadMembers,
+  BatchLinkLoader? loadLinks,
   AppInfo? info,
   CurrencyInfo? currency,
 }) {
@@ -201,6 +202,7 @@ Widget _listHost({
         transferToBook: transferToBook,
         expandTransferCombos: expandTransferCombos,
         loadMembers: loadMembers,
+        loadLinks: loadLinks,
         initialInfo: info ?? _info,
       ),
     ),
@@ -944,6 +946,33 @@ void main() {
   });
 
   group('批量态底栏与更多弹层（UI-05）', () {
+    testWidgets('批量加入关联弹窗展示说明与选中笔数', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(id: 1, remark: 'Food'),
+            _detail(id: 2, remark: 'Taxi'),
+          ]),
+          loadLinks: (bookId) async => <DetailLinkDto>[],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Food').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('batchMore')));
+      await tester.pumpAndSettle();
+      await _tapBatchAction(tester, 'addToLink');
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const Key('batchLinkHint')), findsOneWidget);
+      expect(
+        find.text(
+          'Pick an existing group or enter a new name; 1 selected entry will be added to it.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     List<DetailDto> summaryRows() => <DetailDto>[
       // 支出 1.50 退 0.50 → 净支出 1.00。
       _detail(id: 1, amountCents: 150, refundCents: 50),

@@ -107,6 +107,9 @@ typedef TransferComboExpandLoader = Future<TransferComboExpansionDto> Function(
 /// 账本成员列表（转移借贷无对方时检查目标账本是否有 live 成员；测试注入）。
 typedef BookMemberLoader = Future<List<MemberDto>> Function(int bookId);
 
+/// 批量加入关联时读取已有分组（生产走 bridge `listDetailLinks`；测试注入）。
+typedef BatchLinkLoader = Future<List<DetailLinkDto>> Function(int bookId);
+
 /// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
 ///
 /// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
@@ -320,6 +323,7 @@ class ListPage extends StatefulWidget {
     this.transferToBook,
     this.expandTransferCombos,
     this.loadMembers,
+    this.loadLinks,
     this.initialInfo,
   });
 
@@ -358,6 +362,9 @@ class ListPage extends StatefulWidget {
 
   /// 目标账本成员查询（null = 调用 bridge `listMembers`）。
   final BookMemberLoader? loadMembers;
+
+  /// 批量加入关联的分组查询（null = 调用 bridge `listDetailLinks`）。
+  final BatchLinkLoader? loadLinks;
 
   /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
   final AppInfo? initialInfo;
@@ -1433,7 +1440,9 @@ class _ListPageState extends State<ListPage> {
     if (ids.isEmpty || _busy) return;
     List<DetailLinkDto> links;
     try {
-      links = await listDetailLinks(bookId: _bookId);
+      links = widget.loadLinks != null
+          ? await widget.loadLinks!(_bookId)
+          : await listDetailLinks(bookId: _bookId);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -1456,6 +1465,20 @@ class _ListPageState extends State<ListPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    s.batchLinkHint(ids.length),
+                    key: const Key('batchLinkHint'),
+                    style: Theme.of(dialogContext).textTheme.bodySmall
+                        ?.copyWith(
+                          color: Theme.of(dialogContext)
+                              .colorScheme
+                              .onSurfaceVariant,
+                        ),
+                  ),
+                ),
+                const SizedBox(height: Tokens.s12),
                 if (links.isEmpty)
                   Align(alignment: Alignment.centerLeft, child: Text(s.noLinks))
                 else
