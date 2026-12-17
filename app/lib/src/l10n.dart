@@ -12,6 +12,26 @@ import 'package:material_ui/material_ui.dart' show BuildContext, Localizations;
 RstarStrings stringsOf(BuildContext context) =>
     RstarStrings.fromTag(Localizations.localeOf(context).languageCode);
 
+/// `.rstar` 规则备份/恢复稳定错误码 → 本地化文案；未识别码回退原文。
+String backupRulesErrorText(String message, RstarStrings s) {
+  if (message.contains('rules_backup_too_large')) {
+    return s.backupRulesErrorTooLarge;
+  }
+  if (message.contains('rules_backup_too_many')) {
+    return s.backupRulesErrorTooMany;
+  }
+  if (message.contains('rules_backup_entry_invalid')) {
+    return s.backupRulesErrorEntryInvalid;
+  }
+  if (message.contains('rules_backup_corrupt')) {
+    return s.backupRulesErrorCorrupt;
+  }
+  if (message.contains('rules_target_changed')) {
+    return s.backupRulesErrorTargetChanged;
+  }
+  return message;
+}
+
 /// 全部用户可见文案（抽象基类；中英子类编译期保证字段齐全）。
 abstract class RstarStrings {
   const RstarStrings();
@@ -1535,6 +1555,48 @@ abstract class RstarStrings {
 
   /// 预检字段：提示。
   String get rstarPreviewWarnings;
+
+  /// 预检：规则与订阅标签。
+  String get rstarPreviewRules;
+
+  /// 预检：备份含规则覆盖项。
+  String get rstarPreviewOverridePresent;
+
+  /// 预检：备份无规则覆盖项。
+  String get rstarPreviewOverrideAbsent;
+
+  /// 预检：订阅数标签。
+  String get rstarPreviewSubscriptionCount;
+
+  /// 预检：整体替换本机规则提示。
+  String get rstarPreviewReplaceNote;
+
+  /// 预检：旧版备份不含规则提示。
+  String get rstarPreviewRulesLegacy;
+
+  /// 整库与规则替换确认（v3/v4）。
+  String get rstarRestoreConfirmWithRules;
+
+  /// 整库替换确认（旧版 v1/v2，保留本机规则）。
+  String get rstarRestoreConfirmLegacy;
+
+  /// 自动备份无已存口令时跳过并提示。
+  String get backupAutoNeedsPasswordForRules;
+
+  /// 规则备份超限。
+  String get backupRulesErrorTooLarge;
+
+  /// 规则订阅数量超限。
+  String get backupRulesErrorTooMany;
+
+  /// 规则条目不合法。
+  String get backupRulesErrorEntryInvalid;
+
+  /// 规则或订阅数据损坏。
+  String get backupRulesErrorCorrupt;
+
+  /// 预检后本机规则已变化。
+  String get backupRulesErrorTargetChanged;
 
   // ---- 备份密码 / 统一记录（ADR-0070） ----
   /// 备份密码行标题。
@@ -4369,7 +4431,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get helpBackupTitle => '备份与恢复';
   @override
-  String get helpBackupBody => '在「备份」页生成 .rstar 包（可选密码）；恢复会整库替换当前数据，并先做安全副本。';
+  String get helpBackupBody =>
+      '在「备份」页生成 .rstar 包：有口令为 v3 加密包，无口令（需确认）为 v4 明文包；v3/v4 会同时备份并恢复规则覆盖与订阅，旧版备份恢复时保留本机规则，高级 auto_rules.ini 与系统备份不包含规则。自动备份需要先设置备份口令（否则跳过）。恢复会整体替换账本、照片与规则（.db 快照只替换账本），并先创建安全副本。';
   @override
   String get helpImportTitle => '导入与导出';
   @override
@@ -5405,7 +5468,7 @@ class RstarStringsZh extends RstarStrings {
   String get upgradeNoticeAction => '知道了';
   @override
   String get backupUpgradeNotice =>
-      '升级提示：升级前请先备份；升级后旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入。';
+      '升级提示：升级前请先备份；新版 .rstar 备份为 v3（加密）/v4（明文）并包含规则与订阅，旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入；自动备份需先设置备份口令。';
   @override
   String get backupLocalTitle => '本地备份';
   @override
@@ -5423,7 +5486,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupRestore => '恢复';
   @override
-  String get backupRestoreConfirm => '恢复将用所选备份覆盖当前数据（会先生成一份恢复前副本）。确定继续？';
+  String get backupRestoreConfirm =>
+      '恢复将用所选备份覆盖当前账本与照片（会先生成一份恢复前副本）；.db 快照不包含规则，本机规则设置保持不变。确定继续？';
   @override
   String get backupSaveAs => '另存为';
   @override
@@ -5444,7 +5508,7 @@ class RstarStringsZh extends RstarStrings {
   String get backupPlain => '不加密';
   @override
   String get backupPlainWarning =>
-      '不加密的 .rstar 可被任何拿到文件的人直接打开，包内的账单与照片都会暴露。仍要继续？';
+      '未加密包会包含规则覆盖与订阅（订阅来源 URL/更新地址等为明文），任何拿到文件的人可读取；自动备份无口令时不会生成该包';
   @override
   String get backupEncryptedBadge => '已加密';
   @override
@@ -5474,15 +5538,15 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rstarCreateFailed => '创建加密备份失败';
   @override
-  String get rstarRestoreTitle => '加密备份恢复';
+  String get rstarRestoreTitle => '备份恢复';
   @override
   String get rstarPreviewTitle => '恢复预检';
   @override
   String get rstarRestoreConfirm => '整库替换：当前账本与照片代都会被包内内容替换，先创建安全副本。确定继续？';
   @override
-  String get rstarRestoreDone => '已恢复加密备份，数据已刷新';
+  String get rstarRestoreDone => '已恢复备份，数据已刷新';
   @override
-  String get rstarRestoreFailed => '加密备份恢复失败';
+  String get rstarRestoreFailed => '备份恢复失败';
   @override
   String get rstarPreviewDetails => '明细';
   @override
@@ -5492,9 +5556,39 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rstarPreviewWarnings => '提示';
   @override
+  String get rstarPreviewRules => '规则与订阅';
+  @override
+  String get rstarPreviewOverridePresent => '覆盖项：有';
+  @override
+  String get rstarPreviewOverrideAbsent => '覆盖项：无';
+  @override
+  String get rstarPreviewSubscriptionCount => '订阅数';
+  @override
+  String get rstarPreviewReplaceNote => '（将整体替换本机规则设置）';
+  @override
+  String get rstarPreviewRulesLegacy => '规则与订阅：此旧版备份不含规则与订阅（恢复时保留本机规则设置）';
+  @override
+  String get rstarRestoreConfirmWithRules =>
+      '整库与规则替换：规则与订阅也会一起恢复——当前账本、照片、规则覆盖与订阅设置都会被此备份整体替换（不会合并）。本机有而备份没有的订阅会被移除；备份中停用的订阅恢复后仍停用；高级 auto_rules.ini 不受影响。恢复前会创建安全副本。确定继续？';
+  @override
+  String get rstarRestoreConfirmLegacy =>
+      '整库替换：当前账本与照片会被此备份替换；此旧版备份不含规则与订阅，本机规则设置保持不变。恢复前会创建安全副本。确定继续？';
+  @override
+  String get backupAutoNeedsPasswordForRules => '自动备份需要设置备份口令（否则规则与订阅不会随备份保存）';
+  @override
+  String get backupRulesErrorTooLarge => '备份中的规则或订阅超过大小上限';
+  @override
+  String get backupRulesErrorTooMany => '备份中的订阅数量超过上限';
+  @override
+  String get backupRulesErrorEntryInvalid => '备份中的规则条目不合法';
+  @override
+  String get backupRulesErrorCorrupt => '备份中的规则或订阅数据已损坏';
+  @override
+  String get backupRulesErrorTargetChanged => '预检后本机规则已变化，请重新预检';
+  @override
   String get backupPasswordTitle => '备份密码';
   @override
-  String get backupPasswordNotSet => '未设置：自动备份为未加密包';
+  String get backupPasswordNotSet => '未设置：自动备份会跳过（需先设置口令）';
   @override
   String get backupPasswordSetOnDevice => '已设置（本机保存，可查看）';
   @override
@@ -5504,7 +5598,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupPasswordClearAction => '清除';
   @override
-  String get backupPasswordClearConfirm => '清除后，自动备份回到未加密包；已生成的加密备份仍需要原密码才能打开。';
+  String get backupPasswordClearConfirm =>
+      '清除后，自动备份会跳过，不再生成新包；已生成的加密备份仍需要原密码才能打开。';
   @override
   String get backupPasswordHardHint =>
       '清除应用数据或卸载前，请先抄下备份密码；忘记密码无法找回，云端加密备份将无法打开。旧的无密码备份仍可恢复。';
@@ -5527,7 +5622,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupPasswordCleared => '已清除备份密码';
   @override
-  String get backupAutoEncryptedHint => '设置密码后自动备份为加密包；未设置密码时为未加密包（后台无法输入密码）。';
+  String get backupAutoEncryptedHint =>
+      '设置密码后自动备份为 v3 加密包；未设置密码时自动备份跳过，不会生成明文包（手动「立即备份」仍可选择不加密）。';
   @override
   String get cloudLatestTitle => '云端最新备份';
   @override
@@ -7808,7 +7904,7 @@ class RstarStringsEn extends RstarStrings {
   String get helpBackupTitle => 'Backup and restore';
   @override
   String get helpBackupBody =>
-      'Create an optional password-protected .rstar package in Backup. Restore replaces the whole database and keeps a safety copy first.';
+      'Create .rstar packages in Backup: with a password they are v3 encrypted, without one (after confirmation) they are v4 plain. v3/v4 back up and restore rule overrides and subscriptions together; older backups keep local rules on restore; the advanced auto_rules.ini and system backups do not include rules. Automatic backup requires a backup password (otherwise it is skipped). Restore replaces books, photos and rules as a whole (.db snapshots only replace books) and creates a safety copy first.';
   @override
   String get helpImportTitle => 'Import and export';
   @override
@@ -8903,7 +8999,7 @@ class RstarStringsEn extends RstarStrings {
   String get upgradeNoticeAction => 'Got it';
   @override
   String get backupUpgradeNotice =>
-      'Upgrade notice: back up before upgrading; older versions cannot open new backups; rolling back loses writes made after the upgrade.';
+      'Upgrade notice: back up before upgrading; new .rstar backups are v3 (encrypted)/v4 (plain) and include rules and subscriptions, and older versions cannot open them; rolling back loses writes made after the upgrade; automatic backup requires setting a backup password first.';
   @override
   String get backupLocalTitle => 'Local backup';
   @override
@@ -8923,8 +9019,9 @@ class RstarStringsEn extends RstarStrings {
   String get backupRestore => 'Restore';
   @override
   String get backupRestoreConfirm =>
-      'Restoring replaces current data with the selected backup (a pre-restore copy is '
-      'created first). Continue?';
+      'Restoring replaces current books and photos with the selected backup (a '
+      'pre-restore copy is created first); .db snapshots do not include rules, so '
+      'local rule settings stay unchanged. Continue?';
   @override
   String get backupSaveAs => 'Save as';
   @override
@@ -8946,7 +9043,7 @@ class RstarStringsEn extends RstarStrings {
   String get backupPlain => 'No password';
   @override
   String get backupPlainWarning =>
-      'An unencrypted .rstar can be opened by anyone who gets the file, exposing bills and photos. Continue?';
+      'An unencrypted package includes rule overrides and subscriptions (subscription source URLs and update addresses are stored in plain text), readable by anyone who gets the file; automatic backup does not create this package when no password is set.';
   @override
   String get backupEncryptedBadge => 'Encrypted';
   @override
@@ -8979,7 +9076,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rstarCreateFailed => 'Failed to create encrypted backup';
   @override
-  String get rstarRestoreTitle => 'Restore encrypted backup';
+  String get rstarRestoreTitle => 'Restore backup';
   @override
   String get rstarPreviewTitle => 'Restore preview';
   @override
@@ -8987,9 +9084,9 @@ class RstarStringsEn extends RstarStrings {
       'Whole-ledger replace: current books and photo generation will be replaced by '
       'the bundle contents; a safety copy is created first. Continue?';
   @override
-  String get rstarRestoreDone => 'Encrypted backup restored. Data reloaded';
+  String get rstarRestoreDone => 'Backup restored. Data reloaded';
   @override
-  String get rstarRestoreFailed => 'Failed to restore encrypted backup';
+  String get rstarRestoreFailed => 'Failed to restore backup';
   @override
   String get rstarPreviewDetails => 'Entries';
   @override
@@ -8999,10 +9096,47 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rstarPreviewWarnings => 'Notes';
   @override
+  String get rstarPreviewRules => 'Rules and subscriptions';
+  @override
+  String get rstarPreviewOverridePresent => 'Override: included';
+  @override
+  String get rstarPreviewOverrideAbsent => 'Override: none';
+  @override
+  String get rstarPreviewSubscriptionCount => 'Subscriptions';
+  @override
+  String get rstarPreviewReplaceNote => ' (replaces local rule settings)';
+  @override
+  String get rstarPreviewRulesLegacy =>
+      'Rules and subscriptions: this older backup does not include them (local rule settings stay unchanged)';
+  @override
+  String get rstarRestoreConfirmWithRules =>
+      'Full restore: rules and subscriptions are also restored. Current books, photos, rule overrides, and subscriptions will all be replaced by this backup (no merge). Subscriptions missing from the backup are removed; subscriptions disabled in the backup stay disabled. The advanced auto_rules.ini is left untouched. A safety copy is created first. Continue?';
+  @override
+  String get rstarRestoreConfirmLegacy =>
+      'Full restore: current books and photos will be replaced by this backup. This older backup does not include rules or subscriptions; your local rule settings stay unchanged. A safety copy is created first. Continue?';
+  @override
+  String get backupAutoNeedsPasswordForRules =>
+      'Automatic backup needs a backup password (otherwise rules and subscriptions will not be saved in the backup).';
+  @override
+  String get backupRulesErrorTooLarge =>
+      'Rules or subscriptions in this backup exceed the size limit';
+  @override
+  String get backupRulesErrorTooMany =>
+      'This backup contains too many subscriptions';
+  @override
+  String get backupRulesErrorEntryInvalid =>
+      'This backup contains an invalid rule entry';
+  @override
+  String get backupRulesErrorCorrupt =>
+      'Rules or subscriptions in this backup are corrupted';
+  @override
+  String get backupRulesErrorTargetChanged =>
+      'Local rules changed after preview. Please preview again.';
+  @override
   String get backupPasswordTitle => 'Backup password';
   @override
   String get backupPasswordNotSet =>
-      'Not set: automatic backups are unencrypted';
+      'Not set: automatic backups are skipped (set a password first)';
   @override
   String get backupPasswordSetOnDevice =>
       'Set (stored on this device, viewable)';
@@ -9014,8 +9148,8 @@ class RstarStringsEn extends RstarStrings {
   String get backupPasswordClearAction => 'Clear';
   @override
   String get backupPasswordClearConfirm =>
-      'After clearing, automatic backups return to unencrypted packages; '
-      'existing encrypted backups still need the old password.';
+      'After clearing, automatic backups are skipped and no new package is '
+      'created; existing encrypted backups still need the old password.';
   @override
   String get backupPasswordHardHint =>
       'Write the backup password down before clearing app data or uninstalling. '
@@ -9044,8 +9178,9 @@ class RstarStringsEn extends RstarStrings {
   String get backupPasswordCleared => 'Backup password cleared';
   @override
   String get backupAutoEncryptedHint =>
-      'With a password set, automatic backups are encrypted; without one they '
-      'are unencrypted (the background cannot prompt for a password).';
+      'With a password set, automatic backups create v3 encrypted packages; '
+      'without one they are skipped and no plaintext package is created '
+      '(manual "Back up now" can still choose unencrypted).';
   @override
   String get cloudLatestTitle => 'Latest cloud backup';
   @override

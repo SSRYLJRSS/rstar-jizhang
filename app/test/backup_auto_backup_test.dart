@@ -1,0 +1,298 @@
+// 自动备份口令门（M5 / ADR-0082 Q4-B）：无已存口令跳过本轮、不写/不覆盖 `.rstar`、
+// 不推进成功时间、写提示键；有口令自动生成 v3 加密包。
+import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/backup_service.dart';
+import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
+import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
+import 'package:rstar_flutter/src/db.dart';
+import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/backup_page.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/rust/frb_generated.dart';
+
+const MethodChannel _pathProviderChannel = MethodChannel(
+  'plugins.flutter.io/path_provider',
+);
+
+const AppInfo _appInfo = AppInfo(
+  bookId: 1,
+  bookName: 'Test',
+  currencyId: 0,
+  monthStart: 1,
+  displayCurrencyCode: 'CNY',
+  displayCurrencySymbol: '¥',
+  displayCurrencyDecimals: 2,
+  currencyAudit: 0,
+  legacyAuditReadOnly: false,
+  pendingMigration: false,
+);
+
+class _FakePasswordStore implements BackupPasswordStore {
+  _FakePasswordStore({required this.statusValue, this.password});
+
+  BackupPasswordStatus statusValue;
+  String? password;
+
+  @override
+  Future<BackupPasswordStatus> status() async => statusValue;
+
+  @override
+  Future<String?> getPassword() async => password;
+
+  @override
+  Future<bool> setPassword(String value) async {
+    password = value;
+    statusValue = const BackupPasswordStatus(has: true);
+    return true;
+  }
+
+  @override
+  Future<bool> clearPassword() async {
+    password = null;
+    statusValue = const BackupPasswordStatus(has: false);
+    return true;
+  }
+}
+
+class _FakeAutoApi implements RustLibApi {
+  final Map<String, String> configs = <String, String>{};
+  final List<({String? password, String dir})> createRstarCalls =
+      <({String? password, String dir})>[];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final name = invocation.memberName;
+    if (name == #crateApiGetConfig) {
+      final key = invocation.namedArguments[#key] as String;
+      return Future<String>.value(configs[key] ?? '');
+    }
+    if (name == #crateApiSetConfig) {
+      final key = invocation.namedArguments[#key] as String;
+      configs[key] = invocation.namedArguments[#value] as String;
+      return Future<void>.value();
+    }
+    if (name == #crateApiCreateRstarBackup) {
+      final dir = invocation.namedArguments[#dir] as String;
+      final password = invocation.namedArguments[#password] as String?;
+      createRstarCalls.add((password: password, dir: dir));
+      return Future<RstarBackupDto>.value(
+        RstarBackupDto(
+          path: '$dir/rstar-test.rstar',
+          name: 'rstar-test.rstar',
+          sizeBytes: 128,
+          createdMs: 0,
+          photoCount: 0,
+          encrypted: password != null,
+          formatVersion: password != null ? 3 : 4,
+          ruleOverrideIncluded: true,
+          ruleSubscriptionCount: 1,
+        ),
+      );
+    }
+    if (name == #crateApiRstarPackageEncrypted) {
+      return Future<bool>.value(false);
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory root;
+  late Directory backupDir;
+  late Map<String, String> configs;
+  late _FakeAutoApi api;
+  late Future<AppInfo> Function(String) previousOpener;
+  late Future<String> Function() previousDirProvider;
+  late BackupPasswordStore previousStore;
+
+  setUpAll(() async {
+    root = await Directory.systemTemp.createTemp('rstar-auto-backup-');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_pathProviderChannel, (call) async {
+          switch (call.method) {
+            case 'getTemporaryDirectory':
+            case 'getExternalStorageDirectory':
+            case 'getApplicationSupportDirectory':
+              return root.path;
+          }
+          return null;
+        });
+  });
+
+  tearDownAll(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_pathProviderChannel, null);
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  setUp(() async {
+    backupDir = Directory('${root.path}/$kBackupDirName');
+    if (await backupDir.exists()) await backupDir.delete(recursive: true);
+    await backupDir.create(recursive: true);
+    configs = <String, String>{
+      kAutoBackupKey: '1',
+      kAutoBackupIntervalKey: '24',
+      kAutoBackupKeepKey: '5',
+      kBackupLastMsKey: '1000',
+      kBackupLastErrorKey: '',
+    };
+    api = _FakeAutoApi()..configs.addAll(configs);
+    configs = api.configs;
+    RustLib.initMock(api: api);
+    RecoveryCoordinator.instance.resetForTest();
+    previousOpener = replaceOpenerForTest((_) async => _appInfo);
+    previousDirProvider = replaceDirectoryProviderForTest(
+      () async => root.path,
+    );
+    resetInflightForTest();
+    previousStore = BackupPasswords.replaceForTest(
+      _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
+    );
+  });
+
+  tearDown(() {
+    BackupPasswords.replaceForTest(previousStore);
+    replaceOpenerForTest(previousOpener);
+    replaceDirectoryProviderForTest(previousDirProvider);
+    resetInflightForTest();
+    RustLib.dispose();
+  });
+
+  String expectedAutoNeedsPassword() =>
+      RstarStrings.fromTag(PlatformDispatcher.instance.locale.languageCode)
+          .backupAutoNeedsPasswordForRules;
+
+  test('无已存口令：跳过本轮、不写/不覆盖 .rstar、不推进时间、写提示键', () async {
+    final existing = File('${backupDir.path}/rstar-old.rstar')
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    final before = backupDir.listSync().map((e) => e.path).toList()..sort();
+
+    final ok = await BackupService.maybeAutoBackup();
+
+    expect(ok, isFalse);
+    expect(api.createRstarCalls, isEmpty);
+    expect(api.configs[kBackupLastMsKey], '1000');
+    expect(api.configs[kBackupLastErrorKey], expectedAutoNeedsPassword());
+    expect(existing.readAsBytesSync(), <int>[1, 2, 3]);
+    final after = backupDir.listSync().map((e) => e.path).toList()..sort();
+    expect(after, before);
+    expect(
+      after
+          .where((p) => p.toLowerCase().endsWith('.rstar'))
+          .map((p) => p.split(Platform.pathSeparator).last)
+          .toList(),
+      <String>[existing.uri.pathSegments.last],
+    );
+  });
+
+  test('密码存储不可用（has=false + error）：同样跳过并写需设置口令提示', () async {
+    BackupPasswords.replaceForTest(
+      _FakePasswordStore(
+        statusValue: const BackupPasswordStatus(
+          has: false,
+          error: kBackupPasswordUnavailable,
+        ),
+      ),
+    );
+
+    final ok = await BackupService.maybeAutoBackup();
+
+    expect(ok, isFalse);
+    expect(api.createRstarCalls, isEmpty);
+    expect(api.configs[kBackupLastMsKey], '1000');
+    expect(api.configs[kBackupLastErrorKey], expectedAutoNeedsPassword());
+    expect(backupDir.listSync().whereType<File>(), isEmpty);
+  });
+
+  test('有已存口令：自动备份生成 v3 并清错误、推进成功时间', () async {
+    BackupPasswords.replaceForTest(
+      _FakePasswordStore(
+        statusValue: const BackupPasswordStatus(has: true),
+        password: 'password123',
+      ),
+    );
+    // 预设一个旧错误，验证成功后清空。
+    api.configs[kBackupLastErrorKey] = 'old error';
+
+    final ok = await BackupService.maybeAutoBackup();
+
+    expect(ok, isTrue);
+    expect(api.createRstarCalls, hasLength(1));
+    expect(api.createRstarCalls.single.password, 'password123');
+    expect(api.createRstarCalls.single.dir, backupDir.path);
+    expect(api.configs[kBackupLastErrorKey], '');
+    final lastMs = int.parse(api.configs[kBackupLastMsKey]!);
+    expect(lastMs, greaterThan(1000));
+  });
+
+  test('密码不可解密：不降级明文，写口令不可用错误且不推进时间', () async {
+    BackupPasswords.replaceForTest(
+      _FakePasswordStore(
+        statusValue: const BackupPasswordStatus(has: true),
+        password: null,
+      ),
+    );
+
+    final ok = await BackupService.maybeAutoBackup();
+
+    expect(ok, isFalse);
+    expect(api.createRstarCalls, isEmpty);
+    expect(api.configs[kBackupLastMsKey], '1000');
+    final s = RstarStrings.fromTag(
+      PlatformDispatcher.instance.locale.languageCode,
+    );
+    expect(api.configs[kBackupLastErrorKey], s.backupPasswordUnavailable);
+    expect(backupDir.listSync().whereType<File>(), isEmpty);
+  });
+
+  test('createRstarNow 透传口令（null=v4 / 非空=v3）', () async {
+    await BackupService.createRstarNow();
+    await BackupService.createRstarNow(password: 'password123');
+    expect(api.createRstarCalls.map((c) => c.password).toList(), <String?>[
+      null,
+      'password123',
+    ]);
+    expect(api.configs[kBackupLastErrorKey], '');
+  });
+
+  testWidgets('备份页展示自动备份无口令提示', (tester) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final message = expectedAutoNeedsPassword();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        locale: const Locale('zh'),
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+        home: BackupPage(
+          loadSnapshot: () async => BackupSnapshot(
+            dir: backupDir.path,
+            legacyDir: '',
+            files: const <BackupFileDto>[],
+            auto: true,
+            intervalHours: 24,
+            keep: 5,
+            lastMs: 1000,
+            lastError: message,
+          ),
+          loadCloud: () async => const CloudSummary(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.textContaining(message), findsOneWidget);
+  });
+}

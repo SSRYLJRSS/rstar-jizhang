@@ -5,6 +5,9 @@
 //
 // 云上传只走一条统一管线：临时 `.db` 快照 +（可选）最新加密 `.rstar`，
 // 产物写在缓存目录、`finally` 删除，不落备份记录。
+//
+// `.rstar` v3（有口令，含规则/订阅加密）与 v4（无口令手动确认，明文含规则/订阅）；
+// 自动备份无已存口令时不生成明文 v4，只跳过并写提示。
 library;
 
 import 'dart:async';
@@ -163,7 +166,9 @@ class BackupService {
     return out;
   }
 
-  /// 立即备份为 `.rstar`；`password == null` 生成 v2 未加密包。
+  /// 立即备份为 `.rstar`（含规则覆盖与受管订阅）。
+  ///
+  /// `password == null` 生成 v4 明文包；`password != null` 生成 v3 AES-256 包。
   static Future<RstarBackupDto> createRstarNow({String? password}) async {
     final dir = await backupDir();
     final dto = await createRstarBackup(
@@ -282,7 +287,7 @@ class BackupService {
         '.db',
       );
       String? bundleName;
-      // 「包含加密备份包」只传加密包；无密码用户没有加密包可传。
+      // 「包含加密备份包」只传加密包（新版即 v3）；不自动上传明文 v4。
       if (await getConfig(key: kCloudIncludeBundleKey) == '1') {
         final latest = (await listRstarFiles(await backupDir()))
             .where((f) => f.encrypted == true)
@@ -414,8 +419,9 @@ class BackupService {
 
   /// 自动备份检查（App 启动 / 回前台时调用）。
   ///
-  /// 有密码 → 用保存的密码生成 v1 AES-256 加密包；无密码 → v2 明文包；
-  /// 密码不可用（Keystore 失效/密文缺失）→ 暂停本轮，**不降级明文**。
+  /// 有已存口令 → 生成 v3 AES-256 加密包（含规则与订阅）；
+  /// 无已存口令（或口令不可用）→ 跳过本轮，不生成明文 v4、不写/覆盖 `.rstar`、
+  /// 不推进成功时间，只写提示状态；密码子系统异常同样不降级明文。
   static Future<bool> maybeAutoBackup() async {
     // 恢复期间不写备份（库/照片代正在整组替换）。
     if (RecoveryCoordinator.instance.inProgress) return false;
@@ -450,16 +456,17 @@ class BackupService {
       String? password;
       try {
         final status = await BackupPasswords.store.status();
-        if (status.has) {
-          password = await BackupPasswords.store.getPassword();
-          if (password == null) {
-            await setConfig(
-              key: kBackupLastErrorKey,
-              value: _strings().backupPasswordUnavailable,
-            );
-            return false;
-          }
-        } else if (!status.usable) {
+        if (!status.has) {
+          // 自动备份含规则与订阅：无已存口令（或密码不可用）时绝不生成明文 v4，
+          // 跳过本轮并持久化提示，不推进成功时间、不写/覆盖 .rstar。
+          await setConfig(
+            key: kBackupLastErrorKey,
+            value: _strings().backupAutoNeedsPasswordForRules,
+          );
+          return false;
+        }
+        password = await BackupPasswords.store.getPassword();
+        if (password == null) {
           await setConfig(
             key: kBackupLastErrorKey,
             value: _strings().backupPasswordUnavailable,
@@ -479,7 +486,10 @@ class BackupService {
       return dto.sizeBytes > 0;
     } catch (e) {
       try {
-        await setConfig(key: kBackupLastErrorKey, value: errorText(e));
+        await setConfig(
+          key: kBackupLastErrorKey,
+          value: backupRulesErrorText(errorText(e), _strings()),
+        );
       } catch (_) {
         // 忽略
       }

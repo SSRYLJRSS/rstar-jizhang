@@ -41,7 +41,27 @@ String _restoreErrorText(Object e, RstarStrings s) {
   if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
   if (raw.contains('CSV_ERR:')) return csvErrorText(e, s);
   if (raw.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
-  return raw;
+  return backupRulesErrorText(raw, s);
+}
+
+/// 拼接 v3/v4 规则预检摘要行：l10n 静态标签 + 参数，不在文案值里放占位符。
+String rstarPreviewRulesLine(
+  RstarStrings s, {
+  required bool overridePresent,
+  required int subscriptionCount,
+  required bool chinese,
+}) {
+  final override = overridePresent
+      ? s.rstarPreviewOverridePresent
+      : s.rstarPreviewOverrideAbsent;
+  if (chinese) {
+    return '${s.rstarPreviewRules}：$override · '
+        '${s.rstarPreviewSubscriptionCount} $subscriptionCount'
+        '${s.rstarPreviewReplaceNote}';
+  }
+  return '${s.rstarPreviewRules}: $override · '
+      '${s.rstarPreviewSubscriptionCount}: $subscriptionCount'
+      '${s.rstarPreviewReplaceNote}';
 }
 
 /// 备份页本地快照（生产由本地目录 + 配置组装；测试注入合成数据）。
@@ -195,6 +215,7 @@ class BackupPage extends StatefulWidget {
     this.createBackup,
     this.passwordStore,
     this.pickFile,
+    this.downloadCloud,
   });
 
   /// 本地快照读取（null = 生产实现）。
@@ -211,6 +232,14 @@ class BackupPage extends StatefulWidget {
 
   /// 文件选择（null = `PlatformChannel.pickFile`；测试注入）。
   final Future<PickedFile> Function()? pickFile;
+
+  /// 云端文件下载（null = `AlipanClient.download`；测试注入）。
+  final Future<void> Function(
+    String fileId,
+    String destPath, {
+    int? expectedSize,
+  })?
+  downloadCloud;
 
   @override
   State<BackupPage> createState() => _BackupPageState();
@@ -572,7 +601,7 @@ class _BackupPageState extends State<BackupPage> {
       await _refreshAll();
       _toast(s.backupDone);
     } catch (e) {
-      _toast('${s.backupFailed}：${errorText(e)}');
+      _toast('${s.backupFailed}：${backupRulesErrorText(errorText(e), s)}');
       await _refreshAll();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -691,15 +720,29 @@ class _BackupPageState extends State<BackupPage> {
                   '${s.rstarPreviewTarget}: '
                   '${preview.targetBookCount} / ${preview.targetDetailCount}',
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  preview.rulesInBackup
+                      ? rstarPreviewRulesLine(
+                          s,
+                          overridePresent: preview.ruleOverridePresent,
+                          subscriptionCount: preview.ruleSubscriptionCount
+                              .toInt(),
+                          chinese: s is RstarStringsZh,
+                        )
+                      : s.rstarPreviewRulesLegacy,
+                ),
                 if (preview.warnings.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 8),
                   Text(s.rstarPreviewWarnings),
                   for (final w in preview.warnings) Text('· $w'),
                 ],
-                if (preview.targetExists) ...<Widget>[
-                  const SizedBox(height: 8),
-                  Text(s.rstarRestoreConfirm),
-                ],
+                const SizedBox(height: 8),
+                Text(
+                  preview.rulesRestoreMode == RstarRulesRestoreMode.replace
+                      ? s.rstarRestoreConfirmWithRules
+                      : s.rstarRestoreConfirmLegacy,
+                ),
               ],
             ),
           ),
@@ -732,6 +775,12 @@ class _BackupPageState extends State<BackupPage> {
         // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
         // 这里再显式刷新一次，保证缓存指向新代。
         await refreshPhotoPathCacheFromPlatform();
+        try {
+          // bridge 已在提交内重载并重建快照；这里幂等刷新订阅/规则缓存。
+          await reloadSubscriptions();
+        } catch (e) {
+          debugPrint('[backup] reload subscriptions after restore failed: $e');
+        }
       });
       return true;
     } catch (e) {
@@ -914,38 +963,44 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   /// 云端记录：下载到恢复临时根 → 预检/确认 → 提交换库；副本 `finally` 删除。
+  ///
+  /// `.rstar` 不弹通用预确认：下载后统一走 `_commitRstarFromPath` 的规则感知确认；
+  /// `.db` 仍保留通用确认。
   Future<bool> _restoreCloud(BackupRecord record) async {
     final s = stringsOf(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(s.backupCloudRestore),
-        content: Text(
-          record.isRstar
-              ? '${record.name}\n\n${s.backupRestoreConfirm}'
-              : '${record.name}\n\n${s.backupRestoreConfirm}'
-                    '\n\n${s.cloudDbHomeRestoreHint}',
+    if (!record.isRstar) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.backupCloudRestore),
+          content: Text(
+            '${record.name}\n\n${s.backupRestoreConfirm}'
+            '\n\n${s.cloudDbHomeRestoreHint}',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop<bool>(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop<bool>(true),
+              child: Text(s.backupRestore),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop<bool>(false),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop<bool>(true),
-            child: Text(s.backupRestore),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return false;
-    final backupDir = await BackupService.backupDir();
+      );
+      if (ok != true || !mounted) return false;
+    }
     final temp = await CloudRestoreTemp.directory();
     final dest = await CloudRestoreTemp.allocate(
       record.isRstar ? 'rstar' : 'db',
     );
+    final download =
+        widget.downloadCloud ??
+        (String fileId, String destPath, {int? expectedSize}) =>
+            AlipanClient.download(fileId, destPath, expectedSize: expectedSize);
     try {
-      await AlipanClient.download(
+      await download(
         record.fileId,
         dest,
         expectedSize: record.sizeBytes > 0 ? record.sizeBytes : null,
@@ -958,6 +1013,7 @@ class _BackupPageState extends State<BackupPage> {
           cloudPasswordHint: true,
         );
       }
+      final backupDir = await BackupService.backupDir();
       return await _commitDbFromPath(
         path: dest,
         name: record.name,
@@ -965,11 +1021,16 @@ class _BackupPageState extends State<BackupPage> {
         dirs: <String>[backupDir, temp.path],
       );
     } catch (e) {
-      if (mounted) _toast('${s.backupRestoreFailed}：${errorText(e)}');
+      if (mounted) {
+        _toast(
+          '${s.backupRestoreFailed}：${backupRulesErrorText(errorText(e), s)}',
+        );
+      }
       return false;
     } finally {
       try {
-        await File(dest).delete();
+        final file = File(dest);
+        if (await file.exists()) await file.delete();
       } on FileSystemException catch (e) {
         debugPrint('[backup] cleanup failed: $e');
       }

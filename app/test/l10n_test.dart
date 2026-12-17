@@ -332,6 +332,108 @@ void main() {
     expect(zh.autoSubDeleteConfirm, '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。');
   });
 
+  test('ADR-0082 M5 备份规则文案键中英齐全、静态无占位', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'rstarPreviewRules': (s) => s.rstarPreviewRules,
+      'rstarPreviewOverridePresent': (s) => s.rstarPreviewOverridePresent,
+      'rstarPreviewOverrideAbsent': (s) => s.rstarPreviewOverrideAbsent,
+      'rstarPreviewSubscriptionCount': (s) => s.rstarPreviewSubscriptionCount,
+      'rstarPreviewReplaceNote': (s) => s.rstarPreviewReplaceNote,
+      'rstarPreviewRulesLegacy': (s) => s.rstarPreviewRulesLegacy,
+      'rstarRestoreConfirmWithRules': (s) => s.rstarRestoreConfirmWithRules,
+      'rstarRestoreConfirmLegacy': (s) => s.rstarRestoreConfirmLegacy,
+      'backupAutoNeedsPasswordForRules': (s) =>
+          s.backupAutoNeedsPasswordForRules,
+      'backupRulesErrorTooLarge': (s) => s.backupRulesErrorTooLarge,
+      'backupRulesErrorTooMany': (s) => s.backupRulesErrorTooMany,
+      'backupRulesErrorEntryInvalid': (s) => s.backupRulesErrorEntryInvalid,
+      'backupRulesErrorCorrupt': (s) => s.backupRulesErrorCorrupt,
+      'backupRulesErrorTargetChanged': (s) => s.backupRulesErrorTargetChanged,
+      'backupPlainWarning': (s) => s.backupPlainWarning,
+      'backupUpgradeNotice': (s) => s.backupUpgradeNotice,
+      'backupRestoreConfirm': (s) => s.backupRestoreConfirm,
+    };
+    for (final entry in getters.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        final value = entry.value(s).trim();
+        expect(value, isNotEmpty, reason: '${entry.key} / ${s.runtimeType}');
+        expect(
+          value.contains('{') || value.contains('}') || value.contains('%'),
+          isFalse,
+          reason: '${entry.key} 不应含占位符',
+        );
+        expect(
+          value.contains(r'$'),
+          isFalse,
+          reason: '${entry.key} 不应含 \$ 占位符',
+        );
+      }
+    }
+    expect(zh.rstarPreviewRules, '规则与订阅');
+    expect(en.rstarPreviewRules, 'Rules and subscriptions');
+    expect(zh.rstarPreviewOverridePresent, '覆盖项：有');
+    expect(en.rstarPreviewOverridePresent, 'Override: included');
+    expect(zh.rstarPreviewOverrideAbsent, '覆盖项：无');
+    expect(en.rstarPreviewOverrideAbsent, 'Override: none');
+    expect(zh.rstarPreviewSubscriptionCount, '订阅数');
+    expect(en.rstarPreviewSubscriptionCount, 'Subscriptions');
+    expect(zh.rstarPreviewReplaceNote, '（将整体替换本机规则设置）');
+    expect(en.rstarPreviewReplaceNote, ' (replaces local rule settings)');
+    expect(zh.rstarPreviewRulesLegacy, contains('此旧版备份不含规则与订阅'));
+    expect(
+      en.rstarPreviewRulesLegacy,
+      contains('older backup does not include'),
+    );
+    expect(zh.rstarRestoreConfirmWithRules, contains('规则与订阅也会一起恢复'));
+    expect(zh.rstarRestoreConfirmWithRules, contains('整体替换'));
+    expect(zh.rstarRestoreConfirmWithRules, contains('不会合并'));
+    expect(zh.rstarRestoreConfirmWithRules, contains('auto_rules.ini'));
+    expect(
+      en.rstarRestoreConfirmWithRules,
+      contains('rules and subscriptions'),
+    );
+    expect(zh.rstarRestoreConfirmLegacy, contains('本机规则设置保持不变'));
+    expect(
+      en.rstarRestoreConfirmLegacy,
+      contains('local rule settings stay unchanged'),
+    );
+    expect(zh.backupPlainWarning, contains('规则覆盖与订阅'));
+    expect(zh.backupPlainWarning, contains('URL'));
+    expect(zh.backupPlainWarning, contains('自动备份'));
+    expect(en.backupPlainWarning, contains('rule overrides and subscriptions'));
+  });
+
+  test('backupRulesErrorText 稳定错误码映射与未知码回退原文', () {
+    final expected = <String, String Function(RstarStrings)>{
+      'rules_backup_too_large': (s) => s.backupRulesErrorTooLarge,
+      'rules_backup_too_many': (s) => s.backupRulesErrorTooMany,
+      'rules_backup_entry_invalid': (s) => s.backupRulesErrorEntryInvalid,
+      'rules_backup_corrupt': (s) => s.backupRulesErrorCorrupt,
+      'rules_target_changed': (s) => s.backupRulesErrorTargetChanged,
+    };
+    for (final entry in expected.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          entry.key,
+          '非法数据: ${entry.key}',
+          '${entry.key}: detail',
+        ]) {
+          expect(
+            backupRulesErrorText(message, s),
+            entry.value(s),
+            reason: '$message / ${s.runtimeType}',
+          );
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        backupRulesErrorText('some_unknown_error: x', s),
+        'some_unknown_error: x',
+      );
+    }
+  });
+
   test('已退场文案 key 不再存在', () {
     final source = _l10nSource();
     for (final key in <String>[

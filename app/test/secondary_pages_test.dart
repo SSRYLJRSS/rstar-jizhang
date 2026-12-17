@@ -20,6 +20,7 @@ import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/about_page.dart';
 import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
@@ -344,8 +345,8 @@ void main() {
       await tester.tap(emptyAction);
       await tester.pumpAndSettle();
 
-      // 无密码时不再有「如何保存」选择，直接确认不加密。
-      expect(find.textContaining('unencrypted .rstar'), findsOneWidget);
+      // 无密码时不再有「如何保存」选择，直接确认不加密（含规则/订阅明文警示）。
+      expect(find.text(RstarStringsEn().backupPlainWarning), findsOneWidget);
       await tester.tap(
         find.descendant(
           of: find.byType(AlertDialog),
@@ -440,7 +441,7 @@ void main() {
       await tester.tap(action);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('automatic backups are encrypted'),
+        find.textContaining(RstarStringsEn().backupAutoEncryptedHint),
         findsWidgets,
       );
       await tester.tap(find.text('Encrypted backup'));

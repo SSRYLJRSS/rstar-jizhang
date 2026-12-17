@@ -109,6 +109,7 @@ class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
   final Map<String, String> values;
+  bool Function(String path)? encryptedFor;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -142,8 +143,8 @@ class _FakeConfigApi implements RustLibApi {
           );
     }
     if (name == #crateApiRstarPackageEncrypted) {
-      // 测试根里的 `.rstar` 由用例明确当作加密包。
-      return Future<bool>.value(true);
+      final path = invocation.namedArguments[#path] as String;
+      return Future<bool>.value(encryptedFor?.call(path) ?? true);
     }
     return super.noSuchMethod(invocation);
   }
@@ -200,6 +201,7 @@ void main() {
   late Directory root;
   late Directory backupDir;
   late Map<String, String> configs;
+  late _FakeConfigApi api;
   late _FakeTransport transport;
 
   setUpAll(() async {
@@ -232,7 +234,8 @@ void main() {
       kAlipanFolderId: 'folder',
       kAlipanKeep: '5',
     };
-    RustLib.initMock(api: _FakeConfigApi(configs));
+    api = _FakeConfigApi(configs);
+    RustLib.initMock(api: api);
     AlipanClient.debugConfigs = <String, String>{
       kAlipanAccessToken: 'token',
       kAlipanExpiresMs: '${DateTime.now().millisecondsSinceEpoch + 3600000}',
@@ -280,6 +283,36 @@ void main() {
     expect(outcome.bundleName, isNull);
     expect(transport.created, <String>[_snapshotName]);
     expect(transport.created.where((name) => name.endsWith('.rstar')), isEmpty);
+  });
+
+  test('开关为 1：只自动上传加密 v3，不上传明文 v4', () async {
+    final encName = 'rstar-enc-20260101-000000.rstar';
+    final plainName = 'rstar-plain-20260102-000000.rstar';
+    await File('${backupDir.path}/$encName').writeAsBytes(<int>[9]);
+    await File('${backupDir.path}/$plainName').writeAsBytes(<int>[8]);
+    configs[kCloudIncludeBundleKey] = '1';
+    // 用路径区分加密态：plain 文件模拟 v4 明文。
+    api.encryptedFor = (path) => !path.contains('plain');
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.snapshotName, _snapshotName);
+    expect(outcome.bundleName, encName);
+    expect(transport.created, <String>[_snapshotName, encName]);
+    expect(transport.created, isNot(contains(plainName)));
+  });
+
+  test('开关为 1 但只有明文 v4：不上传任何 .rstar', () async {
+    final plainName = 'rstar-plain-20260102-000000.rstar';
+    await File('${backupDir.path}/$plainName').writeAsBytes(<int>[8]);
+    configs[kCloudIncludeBundleKey] = '1';
+    api.encryptedFor = (_) => false;
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.snapshotName, _snapshotName);
+    expect(outcome.bundleName, isNull);
+    expect(transport.created, <String>[_snapshotName]);
   });
 
   testWidgets('云盘页切换开关：写入配置 1，再切回 0', (tester) async {
