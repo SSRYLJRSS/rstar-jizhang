@@ -6,9 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.TextUtils
@@ -20,6 +22,10 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.Collator
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * 平台通道（WP-23a/23b/23c，ADR-0019 D3/D7）：
@@ -39,6 +45,16 @@ class MainActivity : FlutterActivity() {
 
     /** 日期/时间/时区变化广播（F2-03：同一补跑处理器接日期改变）。 */
     private var dateReceiver: BroadcastReceiver? = null
+
+    /** ADR-0082：已装应用探测在单线程后台执行，结果经主线程回传。 */
+    private val installedAppsExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "rstar-installed-apps").apply { isDaemon = true }
+        }
+    private val installedAppsCache = HashMap<String, InstalledAppsCacheEntry>()
+    private val installedAppsInFlight = HashMap<String, MutableList<MethodChannel.Result>>()
+    @Volatile
+    private var destroyed = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -226,6 +242,8 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "pickFile" -> pickFile(result)
+                    // ADR-0082：已装应用匹配（仅可见包，后台查询，主线程回传）。
+                    "matchInstalledApps" -> matchInstalledApps(call.arguments, result)
                     // v7：分享照片/导出文件（FileProvider；不引分享插件）。
                     "shareFile" -> {
                         val path = call.argument<String>("path")
@@ -783,7 +801,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 重新进入页面时丢弃旧探测缓存；Dart 侧同时以 forceRefresh=true 调用。
+        installedAppsCache.clear()
+    }
+
     override fun onDestroy() {
+        destroyed = true
+        installedAppsCache.clear()
+        installedAppsInFlight.clear()
+        installedAppsExecutor.shutdownNow()
         dateReceiver?.let {
             try {
                 unregisterReceiver(it)
@@ -793,6 +821,293 @@ class MainActivity : FlutterActivity() {
         dateReceiver = null
         super.onDestroy()
     }
+
+    /**
+     * ADR-0082 已装应用匹配：
+     * 入参 `{apps: [{key, name, probePackages}], forceRefresh}`，按 key 去重后
+     * 最多取字典序前 50 个（超出返回 warning=installed_apps_truncated）。
+     * 返回 `{order:[key...], apps:[{key, installed, versionName?, versionCode?}], warning?}`
+     * 或 `{error:"installed_apps_failed"}`；排序用每次新建的 Collator + key tie-break。
+     */
+    private fun matchInstalledApps(arguments: Any?, result: MethodChannel.Result) {
+        val allCandidates: List<InstalledAppCandidate>
+        val forceRefresh: Boolean
+        try {
+            val map = arguments as? Map<*, *>
+            val rawApps: Any? =
+                if (map != null) {
+                    map["apps"]
+                } else {
+                    (arguments as? List<*>)?.getOrNull(0)
+                }
+            val rawForce: Any? =
+                if (map != null) {
+                    map["forceRefresh"]
+                } else {
+                    (arguments as? List<*>)?.getOrNull(1)
+                }
+            val rawList: List<*> =
+                when (rawApps) {
+                    null -> emptyList<Any?>()
+                    is List<*> -> rawApps
+                    else -> throw IllegalArgumentException("apps")
+                }
+            allCandidates = normalizeInstalledApps(rawList)
+            forceRefresh = rawForce == true
+        } catch (_: Throwable) {
+            result.success(installedAppsError())
+            return
+        }
+
+        val truncated = allCandidates.size > MAX_INSTALLED_APPS
+        if (truncated) {
+            // 超出上限按 key 字典序取前 50，并显式返回 warning，不静默截断。
+            val effective =
+                allCandidates.sortedBy { it.key }.take(MAX_INSTALLED_APPS)
+            dispatchInstalledApps(
+                effective,
+                allCandidates,
+                truncated,
+                forceRefresh,
+                result
+            )
+        } else {
+            dispatchInstalledApps(
+                allCandidates,
+                allCandidates,
+                false,
+                forceRefresh,
+                result
+            )
+        }
+    }
+
+    private fun dispatchInstalledApps(
+        effectiveCandidates: List<InstalledAppCandidate>,
+        allCandidates: List<InstalledAppCandidate>,
+        truncated: Boolean,
+        forceRefresh: Boolean,
+        result: MethodChannel.Result
+    ) {
+        val signature =
+            installedAppsSignature(allCandidates) + (if (truncated) "|T" else "|N")
+        val now = SystemClock.elapsedRealtime()
+        if (!forceRefresh) {
+            val cached = installedAppsCache[signature]
+            if (cached != null) {
+                val age = now - cached.atMs
+                if (age >= 0L && age < INSTALLED_APPS_TTL_MS) {
+                    result.success(cached.result)
+                    return
+                }
+                installedAppsCache.remove(signature)
+            }
+        } else {
+            installedAppsCache.remove(signature)
+        }
+
+        val inFlightKey = signature + (if (forceRefresh) "|F" else "|N")
+        val existing = installedAppsInFlight[inFlightKey]
+        if (existing != null) {
+            // 同帧重复调用合并到同一个后台探测任务。
+            existing.add(result)
+            return
+        }
+        val waiters = ArrayList<MethodChannel.Result>()
+        waiters.add(result)
+        installedAppsInFlight[inFlightKey] = waiters
+
+        val appContext = applicationContext
+        try {
+            installedAppsExecutor.execute {
+                val output: Map<String, Any?> =
+                    try {
+                        computeInstalledApps(
+                            appContext.packageManager,
+                            effectiveCandidates,
+                            truncated
+                        )
+                    } catch (_: Throwable) {
+                        installedAppsError()
+                    }
+                runOnUiThread {
+                    val callbacks = installedAppsInFlight.remove(inFlightKey)
+                    if (destroyed) {
+                        return@runOnUiThread
+                    }
+                    if (output["error"] == null) {
+                        installedAppsCache[signature] =
+                            InstalledAppsCacheEntry(
+                                SystemClock.elapsedRealtime(),
+                                output
+                            )
+                    }
+                    val targets = callbacks ?: waiters
+                    for (callback in targets) {
+                        callback.success(output)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            installedAppsInFlight.remove(inFlightKey)
+            val error = installedAppsError()
+            for (callback in waiters) {
+                callback.success(error)
+            }
+        }
+    }
+
+    private fun normalizeInstalledApps(
+        rawList: List<*>
+    ): List<InstalledAppCandidate> {
+        val byKey = LinkedHashMap<String, InstalledAppCandidate>()
+        for (item in rawList) {
+            val map = item as? Map<*, *> ?: throw IllegalArgumentException("app")
+            val key = map["key"] as? String ?: throw IllegalArgumentException("key")
+            val name = map["name"] as? String ?: ""
+            val rawProbes: Any? = map["probePackages"]
+            val probeList: List<*> =
+                when (rawProbes) {
+                    null -> emptyList<Any?>()
+                    is List<*> -> rawProbes
+                    else -> throw IllegalArgumentException("probePackages")
+                }
+            val probes = ArrayList<String>()
+            for (rawProbe in probeList) {
+                val probe =
+                    rawProbe as? String
+                        ?: throw IllegalArgumentException("probePackage")
+                if (probe.isNotEmpty() && !probes.contains(probe)) {
+                    probes.add(probe)
+                }
+            }
+            if (!byKey.containsKey(key)) {
+                byKey[key] = InstalledAppCandidate(key, name, probes)
+            }
+        }
+        return byKey.values.toList()
+    }
+
+    private fun installedAppsSignature(
+        candidates: List<InstalledAppCandidate>
+    ): String {
+        val sorted = candidates.sortedBy { it.key }
+        val sb = StringBuilder()
+        sb.append(sorted.size).append('#')
+        for (candidate in sorted) {
+            appendSignaturePart(sb, candidate.key)
+            appendSignaturePart(sb, candidate.name)
+            sb.append(candidate.probePackages.size).append('|')
+            for (probe in candidate.probePackages) {
+                appendSignaturePart(sb, probe)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun appendSignaturePart(sb: StringBuilder, value: String) {
+        sb.append(value.length).append(':').append(value).append(';')
+    }
+
+    private fun computeInstalledApps(
+        pm: PackageManager,
+        candidates: List<InstalledAppCandidate>,
+        truncated: Boolean
+    ): Map<String, Any?> {
+        // 每次调用新建 Collator，随系统 locale 变化即时生效。
+        val collator = Collator.getInstance(Locale.getDefault())
+        val matches = ArrayList<InstalledAppMatch>(candidates.size)
+        for (candidate in candidates) {
+            matches.add(matchInstalledApp(pm, candidate))
+        }
+        val comparator =
+            Comparator<InstalledAppMatch> { a, b ->
+                val cmp = collator.compare(a.name, b.name)
+                if (cmp != 0) cmp else a.key.compareTo(b.key)
+            }
+        val installed = matches.filter { it.installed }.sortedWith(comparator)
+        val undetected = matches.filter { !it.installed }.sortedWith(comparator)
+        val ordered = installed + undetected
+
+        val apps = ArrayList<Map<String, Any?>>(ordered.size)
+        for (match in ordered) {
+            val item = LinkedHashMap<String, Any?>()
+            item["key"] = match.key
+            item["installed"] = match.installed
+            if (match.installed) {
+                if (match.versionName != null) {
+                    item["versionName"] = match.versionName
+                }
+                item["versionCode"] = match.versionCode ?: 0L
+            }
+            apps.add(item)
+        }
+        val output = LinkedHashMap<String, Any?>()
+        output["order"] = ordered.map { it.key }
+        output["apps"] = apps
+        if (truncated) {
+            output["warning"] = "installed_apps_truncated"
+        }
+        return output
+    }
+
+    @Suppress("DEPRECATION")
+    private fun matchInstalledApp(
+        pm: PackageManager,
+        candidate: InstalledAppCandidate
+    ): InstalledAppMatch {
+        var info: PackageInfo? = null
+        for (pkg in candidate.probePackages) {
+            try {
+                // 仅查询系统允许可见的包；不可见/未安装抛 NameNotFoundException，视为未检测。
+                val found = pm.getPackageInfo(pkg, 0)
+                if (found != null) {
+                    info = found
+                    break
+                }
+            } catch (_: PackageManager.NameNotFoundException) {
+                // 继续下一个探测包
+            }
+        }
+        if (info == null) {
+            return InstalledAppMatch(candidate.key, candidate.name, false, null, null)
+        }
+        val versionCode =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        return InstalledAppMatch(
+            candidate.key,
+            candidate.name,
+            true,
+            info.versionName,
+            versionCode
+        )
+    }
+
+    private fun installedAppsError(): Map<String, Any?> =
+        linkedMapOf("error" to "installed_apps_failed")
+
+    private data class InstalledAppsCacheEntry(
+        val atMs: Long,
+        val result: Map<String, Any?>
+    )
+
+    private data class InstalledAppCandidate(
+        val key: String,
+        val name: String,
+        val probePackages: List<String>
+    )
+
+    private data class InstalledAppMatch(
+        val key: String,
+        val name: String,
+        val installed: Boolean,
+        val versionName: String?,
+        val versionCode: Long?
+    )
 
     /** 指定包名是否已安装（阿里云盘 App 一键授权判断）。 */
     private fun isInstalled(pkg: String): Boolean = try {
@@ -825,6 +1140,10 @@ class MainActivity : FlutterActivity() {
 
         /** 单次选文件复制上限：超过即判失败，避免把缓存写满。 */
         private const val MAX_PICK_BYTES = 512L * 1024 * 1024
+
+        /** ADR-0082：已装应用探测结果缓存 30 秒、候选上限 50。 */
+        private const val INSTALLED_APPS_TTL_MS = 30_000L
+        private const val MAX_INSTALLED_APPS = 50
 
         @Volatile
         private var sChannel: MethodChannel? = null

@@ -160,6 +160,7 @@ final class AutoOcr {
         }
         Context rawApp = ctx.getApplicationContext();
         final Context app = rawApp == null ? ctx : rawApp;
+        WatchedPackages.ensureLoaded(app);
         // 新请求开始先清掉旧结果横幅与旧草稿面板，避免被下一次截屏带进画面。
         OcrFeedback.clear();
         dismissExistingPanel();

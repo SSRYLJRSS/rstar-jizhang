@@ -20,7 +20,7 @@ final class AutoResult {
     /** 判重（含同通道与跨通道）。 */
     static final int DUPLICATE = 3;
 
-    /** 自动记账总开关关闭或该应用被禁用。 */
+    /** 自动记账总开关关闭、该应用被禁用，或场景/方式被用户关闭。 */
     static final int DISABLED = 4;
 
     /** 识别为转账但目标账户缺失，故意不记。 */
