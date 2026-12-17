@@ -1,0 +1,1323 @@
+// 规则管理页两页签、详情页与订阅页签 widget 测试（ADR-0082 §2/§5）。
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rule_detail_page.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_page.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/auto_rules_fakes.dart';
+
+const zh = RstarStringsZh();
+const en = RstarStringsEn();
+
+Widget _app(
+  Widget home, {
+  Locale locale = const Locale('zh'),
+  double textScale = 1.0,
+}) => MaterialApp(
+  locale: locale,
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  builder: (BuildContext context, Widget? child) => MediaQuery(
+    data: MediaQuery.of(context)
+        .copyWith(textScaler: TextScaler.linear(textScale)),
+    child: child!,
+  ),
+  home: home,
+);
+
+void _tallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void _smallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(320, 640);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+/// 驱动页面内的真实文件 IO（fake async 区不会自动完成）。
+Future<void> _pumpFileIo(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+  }
+}
+
+RuleAppDto _wechatApp({
+  bool hasVersionConstraints = true,
+  bool ignoreVersion = false,
+  bool visible = true,
+}) => ruleAppDto(
+  key: 'wechat',
+  packages: const <String>['com.tencent.mm'],
+  probePackages: const <String>['com.tencent.mm'],
+  overrideKeys: const <String>['com.tencent.mm'],
+  visible: visible,
+  hasVersionConstraints: hasVersionConstraints,
+  ignoreVersion: ignoreVersion,
+  scenes: <RuleSceneDto>[
+    sceneDto(
+      id: 'wechat.pay_success',
+      nameKey: 'autoSceneWechatPaySuccess',
+      enabled: true,
+      modes: const <RuleModeStateDto>[
+        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+        RuleModeStateDto(mode: RuleModeDto.notice, enabled: true),
+      ],
+      versions: <RuleVersionDto>[
+        versionDto(
+          ruleId: 'wechat.ocr.pay_detail',
+          mode: RuleModeDto.ocr,
+          kind: 'prefix',
+          prefix: '8.0.',
+          summaryKey: 'ruleVersionPrefix',
+          summaryArg: '8.0.',
+        ),
+      ],
+    ),
+    sceneDto(
+      id: 'wechat.bill_detail',
+      nameKey: 'autoSceneWechatBillDetail',
+      aliases: const <String>['账单', '明细'],
+      enabled: true,
+      modes: const <RuleModeStateDto>[
+        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+      ],
+      versions: <RuleVersionDto>[
+        versionDto(
+          ruleId: 'wechat.ocr.bill',
+          mode: RuleModeDto.ocr,
+          kind: 'prefix',
+          prefix: '8.1.',
+          summaryKey: 'ruleVersionPrefix',
+          summaryArg: '8.1.',
+        ),
+      ],
+    ),
+  ],
+);
+
+RuleAppDto _alipayApp() => ruleAppDto(
+  key: 'alipay',
+  packages: const <String>['com.eg.android.AlipayGphone'],
+  probePackages: const <String>['com.eg.android.AlipayGphone'],
+  overrideKeys: const <String>['com.eg.android.AlipayGphone'],
+  hasVersionConstraints: false,
+  scenes: <RuleSceneDto>[
+    sceneDto(
+      id: 'alipay.pay_success',
+      nameKey: 'autoSceneAlipayPaySuccess',
+      enabled: true,
+      modes: const <RuleModeStateDto>[
+        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+      ],
+    ),
+  ],
+);
+
+void main() {
+  testWidgets('默认应用页签、底部两页签可切换、订阅空态', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp(), _alipayApp()]),
+      match: const InstalledMatchResult(
+        order: <String>['wechat', 'alipay'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
+        },
+      ),
+    );
+    final subs = FakeAutoSubscriptionGateway();
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoRulesTitle), findsOneWidget);
+    final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(nav.selectedIndex, 0);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_tab_apps')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+      findsOneWidget,
+    );
+    expect(rules.forceRefreshCalls, <bool>[true]);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(find.text(zh.autoSubEmpty), findsOneWidget);
+    expect(find.text(zh.autoSubEmptyHint), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('应用页签：可见性/已装未检测分组/原生排序/标签/告警横幅/自动记账关闭后缀', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[
+        ruleAppDto(key: 'taobao', displayName: '淘宝订阅'),
+        ruleAppDto(key: 'alipay'),
+        _wechatApp(),
+        ruleAppDto(key: 'hidden', visible: false),
+        ruleAppDto(key: 'meituan'),
+      ], warning: '2:bad_line'),
+      match: const InstalledMatchResult(
+        order: <String>['meituan', 'wechat', 'alipay', 'taobao'],
+        apps: <String, InstalledAppStatus>{
+          'meituan': InstalledAppStatus(key: 'meituan', installed: true),
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
+          'taobao': InstalledAppStatus(key: 'taobao', installed: false),
+        },
+        truncated: true,
+      ),
+      autoApps: const <AutoAppDto>[
+        AutoAppDto(
+          key: 'wechat',
+          pkgs: <String>['com.tencent.mm'],
+          enabled: false,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoRulesInstalledSection), findsOneWidget);
+    expect(find.text(zh.autoRulesNotInstalledSection), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_hint')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesNotInstalledHint), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_hidden')),
+      findsNothing,
+    );
+    expect(
+      find.text(zh.autoRulesOverridesWarning('2:bad_line')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesAppsTruncated), findsOneWidget);
+    expect(find.text(zh.autoRulesFooter), findsOneWidget);
+    expect(find.text(zh.autoRulesNotInstalledTag), findsNWidgets(2));
+    // 自动记账页被关闭的内置应用副标题追加提示。
+    expect(find.textContaining(zh.autoRulesAppDisabledSuffix), findsOneWidget);
+    // 已装在前、未检测在后；组内按原生 order。
+    final y = <String, double>{
+      for (final key in <String>['meituan', 'wechat', 'alipay', 'taobao'])
+        key: tester
+            .getTopLeft(find.byKey(ValueKey<String>('auto_rule_app_$key')))
+            .dy,
+    };
+    expect(y['meituan']! < y['wechat']!, isTrue);
+    expect(y['wechat']! < y['alipay']!, isTrue);
+    expect(y['alipay']! < y['taobao']!, isTrue);
+
+    // 已装标题用主文字色，未检测用次要色。
+    final scheme = Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+    final installedTitle = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+        matching: find.text(zh.autoAppWechat),
+      ),
+    );
+    final notInstalledTitle = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('auto_rule_app_alipay')),
+        matching: find.text(zh.autoAppAlipay),
+      ),
+    );
+    expect(installedTitle.style?.color, scheme.onSurface);
+    expect(notInstalledTitle.style?.color, scheme.onSurfaceVariant);
+  });
+
+  testWidgets('应用页签：加载失败可重试；检测失败全部归未检测并显示横幅；空目录空态', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(error: 'installed_apps_failed'),
+    )..loadError = StateError('load failed');
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_retry')),
+      findsOneWidget,
+    );
+
+    rules.loadError = null;
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_retry')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_installed_error')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesInstalledCheckFailed), findsOneWidget);
+    expect(find.text(zh.autoRulesInstalledSection), findsNothing);
+    expect(find.text(zh.autoRulesNotInstalledSection), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+      findsOneWidget,
+    );
+
+    rules.catalog = catalogDto(const <RuleAppDto>[]);
+    final loadsBefore = rules.loadCalls;
+    final refreshState = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator).first,
+    );
+    // ignore: unawaited_futures
+    refreshState.show();
+    await tester.pumpAndSettle();
+    expect(rules.loadCalls, loadsBefore + 1);
+    expect(find.text(zh.autoRulesEmpty), findsOneWidget);
+    expect(rules.forceRefreshCalls.length, greaterThanOrEqualTo(2));
+    expect(rules.forceRefreshCalls.last, isTrue);
+  });
+
+  testWidgets('详情页：场景本地化/方式/版本/忽略版本写回/至少保留一种/不出现禁控项', (tester) async {
+    _tallSurface(tester);
+    final app = _wechatApp();
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[app]),
+      match: const InstalledMatchResult(
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+          ),
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSceneWechatPaySuccess), findsOneWidget);
+    expect(find.text(zh.autoSceneWechatBillDetail), findsOneWidget);
+    expect(find.text(zh.autoRulesAliases('账单, 明细')), findsOneWidget);
+    expect(
+      find.text(zh.autoRulesVersionLine('wechat.ocr.pay_detail', '8.0.*')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesModesNote), findsOneWidget);
+    expect(find.text(zh.autoRulesInvariantsNote), findsOneWidget);
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHint('8.0.*, 8.1.*', '8.0.50')),
+      findsOneWidget,
+    );
+    // 禁止的控件/文案不存在。
+    expect(find.textContaining('优先级'), findsNothing);
+    expect(find.textContaining('上移'), findsNothing);
+    expect(find.textContaining('下移'), findsNothing);
+    expect(find.textContaining('兜底'), findsNothing);
+    expect(find.byIcon(Icons.arrow_upward), findsNothing);
+    expect(find.byIcon(Icons.arrow_downward), findsNothing);
+
+    // 打开忽略版本：写回 ignoreVersion=true，版本行追加已忽略标记。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_ignore_version_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    expect(
+      find.textContaining('· ${zh.autoRulesVersionIgnored}'),
+      findsNWidgets(2),
+    );
+
+    // 取消一种方式：写回 modesOff 包含 notice，并出现至少保留一种提示。
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_scene_mode_wechat.pay_success_notice'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(2));
+    expect(
+      rules.writes.last.scenes['wechat.pay_success']!.modesOff,
+      contains(RuleModeDto.notice),
+    );
+    expect(find.text(zh.autoRulesAtLeastOneMode), findsNWidgets(2));
+    // 最后一种方式不可取消：再点不产生写回。
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_scene_mode_wechat.pay_success_a11y'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(2));
+
+    // 关闭场景：写回 enabled=false；该场景方式控件禁用。
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_scene_switch_wechat.bill_detail'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(3));
+    expect(rules.writes.last.scenes['wechat.bill_detail']!.enabled, isFalse);
+    final disabledMode = tester.widget<Checkbox>(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey<String>('auto_scene_mode_wechat.bill_detail_a11y'),
+        ),
+        matching: find.byType(Checkbox),
+      ),
+    );
+    expect(disabledMode.onChanged, isNull);
+
+    // 写回失败提示且状态保持。
+    rules.writeError = StateError('boom');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesOverridesWriteFailed), findsOneWidget);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_ignore_version_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    rules.writeError = const AutoOverridesException('overrides_too_large');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesOverridesTooLarge), findsOneWidget);
+  });
+
+  testWidgets('详情页：无版本约束不显示忽略版本；未知版本副标题；未检测提示；自动记账关闭去开启', (tester) async {
+    _tallSurface(tester);
+    final app = _alipayApp();
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[app]),
+      autoApps: const <AutoAppDto>[
+        AutoAppDto(
+          key: 'alipay',
+          pkgs: <String>['com.eg.android.AlipayGphone'],
+          enabled: false,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: app,
+          installed: null,
+          initialAutoDisabled: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+      findsNothing,
+    );
+    expect(find.text(zh.autoRulesIgnoreVersion), findsNothing);
+    expect(find.text(zh.autoRulesNotInstalledHint), findsOneWidget);
+    expect(find.text(zh.autoRulesAppDisabledHint), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_enable_app_button')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.appEnabledCalls, <({String key, bool enabled})>[
+      (key: 'alipay', enabled: true),
+    ]);
+    expect(find.text(zh.autoRulesAppDisabledHint), findsNothing);
+
+    // 已知版本但版本名缺失时使用未知版本副标题。
+    final constrained = _wechatApp();
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          key: UniqueKey(),
+          gateway: FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[constrained]),
+          ),
+          app: constrained,
+          installed: const InstalledAppStatus(key: 'wechat', installed: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHintUnknown('8.0.*, 8.1.*')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('详情页：去开启失败提示且保持提示', (tester) async {
+    _tallSurface(tester);
+    final app = _alipayApp();
+    final rules = FakeAutoRulesGateway(catalog: catalogDto(<RuleAppDto>[app]))
+      ..setAppEnabledError = StateError('failed');
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: app,
+          installed: const InstalledAppStatus(key: 'alipay', installed: true),
+          initialAutoDisabled: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_enable_app_button')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoActionFailed), findsOneWidget);
+    expect(find.text(zh.autoRulesAppDisabledHint), findsOneWidget);
+  });
+
+  testWidgets('订阅页签：列表/损坏项/脱敏 URL 展开复制/菜单按地址显隐/支持链接', (tester) async {
+    _tallSurface(tester);
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'kLink',
+          id: 'example.pack',
+          displayName: '链接规则',
+          sourceKind: 'link',
+          sourceUrl: 'https://example.com/rules.json?token=SECRET123',
+          meta: const SubscriptionPackMeta(
+            author: 'Alice',
+            supportUri: 'https://example.com/support',
+          ),
+        ),
+        subscriptionEntry(
+          fileKey: 'kFile',
+          id: 'file.pack',
+          displayName: '文件规则',
+          sourceKind: 'file',
+          sourceUrl: null,
+          sourceFileName: 'my-rules.json',
+          meta: const SubscriptionPackMeta(
+            updateUrl: 'https://example.com/u.json',
+          ),
+        ),
+        subscriptionEntry(
+          fileKey: 'kNoUrl',
+          id: 'nourl.pack',
+          displayName: '无地址规则',
+          sourceKind: 'file',
+          sourceUrl: null,
+          sourceFileName: 'plain.json',
+        ),
+        subscriptionEntry(
+          fileKey: 'kBad',
+          id: null,
+          displayName: '',
+          valid: false,
+          enabled: false,
+          errorCode: 'invalid_json',
+          sourceKind: '',
+          sourceUrl: null,
+        ),
+      ];
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubIntro), findsOneWidget);
+    expect(find.text(zh.autoSubSectionImported), findsOneWidget);
+    expect(find.text('链接规则'), findsOneWidget);
+    expect(find.text('文件规则'), findsOneWidget);
+    expect(find.text('无地址规则'), findsOneWidget);
+    expect(find.text(zh.autoSubSourceFile('my-rules.json')), findsOneWidget);
+    expect(find.textContaining(zh.autoSubAuthor('Alice')), findsOneWidget);
+    expect(
+      find.text(zh.autoSubSupport('https://example.com/support')),
+      findsOneWidget,
+    );
+    // 完整 URL/token 不出现；脱敏值默认折叠。
+    expect(find.textContaining('SECRET123'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_redacted_kLink')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_source_kLink')),
+    );
+    await tester.pumpAndSettle();
+    final redacted = tester.widget<Text>(
+      find.byKey(const ValueKey<String>('auto_sub_redacted_kLink')),
+    );
+    expect(redacted.data, contains('example.com'));
+    expect(redacted.data, isNot(contains('SECRET123')));
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_copy_kLink')));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubCopied), findsOneWidget);
+
+    // 损坏项：标题/错误码/提示，无开关，菜单仅删除。
+    expect(find.text(zh.autoSubCorrupt), findsOneWidget);
+    expect(
+      find.text(subscriptionErrorText('invalid_json', zh)),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoSubCorruptHint), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_switch_kBad')),
+      findsNothing,
+    );
+
+    // 无更新地址：菜单无「检查更新」。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_menu_kNoUrl')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubMenuCheckUpdate), findsNothing);
+    expect(find.text(zh.autoSubMenuRename), findsOneWidget);
+    expect(find.text(zh.autoSubMenuDelete), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    // 有更新地址：菜单有「检查更新」。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubMenuCheckUpdate), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    // 损坏项菜单无检查更新/重命名，只有删除。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kBad')));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubMenuCheckUpdate), findsNothing);
+    expect(find.text(zh.autoSubMenuRename), findsNothing);
+    expect(find.text(zh.autoSubMenuDelete), findsOneWidget);
+  });
+
+  testWidgets('订阅页签：启停/重命名校验/删除确认文案/损坏删除', (tester) async {
+    _tallSurface(tester);
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'kLink',
+          id: 'example.pack',
+          displayName: '链接规则',
+        ),
+        subscriptionEntry(
+          fileKey: 'kBad',
+          id: null,
+          displayName: '',
+          valid: false,
+          enabled: false,
+          errorCode: 'invalid_json',
+          sourceKind: '',
+          sourceUrl: null,
+        ),
+      ];
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_switch_kLink')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.toggles, <({String id, bool enabled})>[
+      (id: 'example.pack', enabled: false),
+    ]);
+    expect(subs.listCalls, 2);
+
+    // 重命名：空名报错，合法名 trim 后保存。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuRename));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_rename_field')),
+      '   ',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_rename_save')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubInvalidName), findsOneWidget);
+    expect(subs.renames, isEmpty);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_rename_field')),
+      '  新名字  ',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_rename_save')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.renames, <({String id, String displayName})>[
+      (id: 'example.pack', displayName: '新名字'),
+    ]);
+    expect(find.text('新名字'), findsOneWidget);
+
+    // 删除：取消不删；确认按精确文案删除。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuDelete));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubDeleteTitle), findsOneWidget);
+    expect(
+      find.text('删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+    expect(subs.deletes, isEmpty);
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuDelete));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_delete_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.deletes, <String>['example.pack']);
+    expect(find.text('新名字'), findsNothing);
+
+    // 损坏订阅删除走 deleteCorruptSubscription。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kBad')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuDelete));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubCorruptDeleteConfirm), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_delete_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.corruptDeletes, <String>['kBad']);
+    expect(find.text(zh.autoSubCorrupt), findsNothing);
+  });
+
+  testWidgets('订阅页签：检查更新已最新/失败行内错误/成功刷新/锚点确认弹窗', (tester) async {
+    _tallSurface(tester);
+    final entry = subscriptionEntry(
+      fileKey: 'kLink',
+      id: 'example.pack',
+      displayName: '链接规则',
+    );
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[entry]
+      ..updateResult = const SubscriptionUpdateResult.upToDate();
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> openCheckUpdate() async {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('auto_sub_menu_kLink')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
+      await tester.pumpAndSettle();
+    }
+
+    await openCheckUpdate();
+    expect(find.text(zh.autoSubCheckUpdateUpToDate), findsOneWidget);
+    expect(subs.updates, hasLength(1));
+
+    subs.updateResult = const SubscriptionUpdateResult.failed('network_error');
+    await openCheckUpdate();
+    expect(find.text(zh.autoSubUpdateFailed), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_last_error_kLink')),
+      findsOneWidget,
+    );
+
+    subs.updateResult = SubscriptionUpdateResult.updated(
+      const SubscriptionMutationResult(
+        warnings: <String>['file 1: invalid_json'],
+        snapshotVersion: 5,
+      ),
+    );
+    final beforeLoads = subs.listCalls;
+    await openCheckUpdate();
+    expect(find.text(zh.autoSubUpdated), findsOneWidget);
+    expect(
+      find.text(zh.autoSubWarnings('file 1: invalid_json')),
+      findsOneWidget,
+    );
+    expect(subs.listCalls, beforeLoads + 1);
+  });
+
+  testWidgets('订阅页签：文件订阅首次更新确认弹窗取消/确认', (tester) async {
+    _tallSurface(tester);
+    final fileEntry = subscriptionEntry(
+      fileKey: 'kFile',
+      id: 'file.pack',
+      displayName: '文件规则',
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      meta: const SubscriptionPackMeta(
+        updateUrl: 'https://example.com/rules.json',
+      ),
+    );
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[fileEntry];
+    var confirmAnswer = false;
+    var promptCalls = 0;
+    subs.onUpdate = (SubscriptionEntry e, AnchorConfirm confirm) async {
+      final ok = await confirm(
+        const UpdateAnchorPrompt(
+          initial: true,
+          oldHost: '',
+          newHost: 'example.com',
+        ),
+      );
+      promptCalls++;
+      confirmAnswer = ok;
+      return ok
+          ? const SubscriptionUpdateResult.upToDate()
+          : const SubscriptionUpdateResult.cancelled();
+    };
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubFileUpdateConfirmTitle), findsOneWidget);
+    expect(
+      find.text(zh.autoSubFileUpdateConfirmBody('example.com')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_anchor_cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(promptCalls, 1);
+    expect(confirmAnswer, isFalse);
+    expect(find.text(zh.autoSubCheckUpdateUpToDate), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_anchor_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(promptCalls, 2);
+    expect(confirmAnswer, isTrue);
+    expect(find.text(zh.autoSubCheckUpdateUpToDate), findsOneWidget);
+  });
+
+  testWidgets('文件导入：确认 sheet 摘要/改名/清理缓存/成功后切回应用页签并刷新', (tester) async {
+    _tallSurface(tester);
+    final dir = Directory.systemTemp.createTempSync('rstar-sub-ui-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final cacheFile = File('${dir.path}${Platform.pathSeparator}cache.json');
+    cacheFile.writeAsBytesSync(syntheticPackBytes(name: '规则包', version: 3));
+    final subs = FakeAutoSubscriptionGateway()
+      ..picked = PickedFile(
+        path: cacheFile.path,
+        name: 'my_rules.json',
+        cacheCopy: true,
+      );
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+    final loadsBefore = rules.loadCalls;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+
+    expect(find.text(zh.autoSubSummaryLine('3', 1, 1)), findsOneWidget);
+    expect(find.text(zh.autoSubSourceFile('my_rules.json')), findsOneWidget);
+    expect(find.text(zh.autoSubOriginFile), findsOneWidget);
+    final nameField = tester.widget<TextField>(
+      find.byKey(const ValueKey<String>('auto_sub_file_name_field')),
+    );
+    expect(nameField.controller!.text, '规则包');
+    // 读取后 cache 副本已清理。
+    expect(cacheFile.existsSync(), isFalse);
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_file_name_field')),
+      '自定义名',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.kind, 'file');
+    expect(subs.imports.single.url, isNull);
+    expect(subs.imports.single.fileName, 'my_rules.json');
+    expect(subs.imports.single.name, '自定义名');
+    expect(subs.imports.single.force, isFalse);
+    expect(find.text(zh.autoSubImported), findsOneWidget);
+    // 导入成功后切回应用页签并刷新（forceRefresh=true）。
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    expect(rules.loadCalls, loadsBefore + 1);
+    expect(rules.forceRefreshCalls.last, isTrue);
+  });
+
+  testWidgets('文件导入：取消不导入；非法包/超大/重复 id 版本前进校验', (tester) async {
+    _tallSurface(tester);
+    final dir = Directory.systemTemp.createTempSync('rstar-sub-ui2-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    File write(String name, List<int> bytes) {
+      final f = File('${dir.path}${Platform.pathSeparator}$name');
+      f.writeAsBytesSync(bytes);
+      return f;
+    }
+
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'existing',
+          id: 'example.pack',
+          version: 3,
+          displayName: '已有规则',
+        ),
+      ];
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+
+    // 取消 sheet。
+    final cancelFile = write('cancel.json', syntheticPackBytes());
+    subs.picked = PickedFile(
+      path: cancelFile.path,
+      name: 'cancel.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+    expect(subs.imports, isEmpty);
+    expect(cancelFile.existsSync(), isFalse);
+
+    // 非法 JSON。
+    final badFile = write('bad.json', '{'.codeUnits);
+    subs.picked = PickedFile(
+      path: badFile.path,
+      name: 'bad.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    expect(find.text(zh.autoSubErrorInvalidJson), findsOneWidget);
+    expect(subs.imports, isEmpty);
+    expect(badFile.existsSync(), isFalse);
+
+    // 平台错误码 too_large 与超 1MiB 文件。
+    subs.picked = const PickedFile(errorCode: 'too_large');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubErrorFileTooLarge), findsOneWidget);
+    final hugeFile = write(
+      'huge.json',
+      List<int>.filled(kMaxPackBytes + 1, 0x20),
+    );
+    subs.picked = PickedFile(
+      path: hugeFile.path,
+      name: 'huge.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    expect(find.text(zh.autoSubErrorFileTooLarge), findsOneWidget);
+    expect(hugeFile.existsSync(), isFalse);
+
+    // 重复 id 且版本未前进：确认后报 version_not_advanced，不导入。
+    final sameVersion = write('same.json', syntheticPackBytes(version: 3));
+    subs.picked = PickedFile(
+      path: sameVersion.path,
+      name: 'same.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    // sheet 提交中会显示进度圈（无限动画），等待弹窗动画完成而非 pumpAndSettle。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(zh.autoSubDuplicateTitle), findsOneWidget);
+    expect(find.text(zh.autoSubDuplicateConfirm(3)), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_duplicate_cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.imports, isEmpty);
+    // sheet 仍在。
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_duplicate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubErrorVersionNotAdvanced), findsOneWidget);
+    expect(subs.imports, isEmpty);
+
+    // 版本前进：确认后 forceUpdate=true 导入成功。
+    final nextVersion = write('next.json', syntheticPackBytes(version: 4));
+    subs.picked = PickedFile(
+      path: nextVersion.path,
+      name: 'next.json',
+      cacheCopy: true,
+    );
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_duplicate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.force, isTrue);
+  });
+
+  testWidgets('链接导入：仅 https 校验、可选名称、抓取错误、成功切回应用页签', (tester) async {
+    _tallSurface(tester);
+    const url = 'https://example.com/new.json';
+    final subs = FakeAutoSubscriptionGateway()
+      ..linkPacks[url] = syntheticPackBytes(name: '链接包', version: 3);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      'http://example.com/new.json',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubInvalidUrl), findsOneWidget);
+    expect(subs.fetchCalls, 0);
+    expect(subs.imports, isEmpty);
+
+    subs.fetchError = const AutoSubException('gkd_unsupported');
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      url,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.fetchCalls, 1);
+    expect(find.text(zh.autoSubErrorGkd), findsOneWidget);
+    expect(subs.imports, isEmpty);
+
+    subs.fetchError = null;
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_name_field')),
+      '链接自定义',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.fetchCalls, 2);
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.kind, 'link');
+    expect(subs.imports.single.url, url);
+    expect(subs.imports.single.fileName, isNull);
+    expect(subs.imports.single.name, '链接自定义');
+    expect(subs.imports.single.force, isFalse);
+    expect(find.text(zh.autoSubImported), findsOneWidget);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+  });
+
+  testWidgets('320dp + 1.5x 文本：规则页/订阅页/详情页 smoke 不溢出', (tester) async {
+    _smallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp(), _alipayApp()]),
+      match: const InstalledMatchResult(
+        order: <String>['wechat', 'alipay'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+          ),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
+        },
+      ),
+    );
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'kLink',
+          displayName: '一个很长很长很长很长很长很长很长的订阅名称',
+          meta: const SubscriptionPackMeta(
+            author: 'Author With A Long Name',
+            supportUri: 'https://example.com/support/path/that/is/long',
+          ),
+        ),
+        subscriptionEntry(
+          fileKey: 'kBad',
+          id: null,
+          displayName: '',
+          valid: false,
+          enabled: false,
+          errorCode: 'invalid_json',
+          sourceKind: '',
+          sourceUrl: null,
+        ),
+      ];
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs),
+        textScale: 1.5,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: _wechatApp(),
+          installed: const InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+          ),
+          initialAutoDisabled: true,
+        ),
+        textScale: 1.5,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('英文文案 smoke：场景名/标题/订阅空态', (tester) async {
+    _tallSurface(tester);
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+            match: const InstalledMatchResult(),
+          ),
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+        locale: const Locale('en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(en.autoRulesTitle), findsOneWidget);
+    expect(find.text(en.autoAppWechat), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(en.autoSubEmpty), findsOneWidget);
+  });
+}

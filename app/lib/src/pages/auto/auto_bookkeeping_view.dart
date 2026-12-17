@@ -62,6 +62,7 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onConfirmDraft,
     required this.onDiscardDraft,
     required this.onOpenSaved,
+    this.onOpenRules,
   });
 
   /// 通知栏总开关（入口）的测试/无障碍定位 key。
@@ -178,6 +179,9 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 打开已保存明细。
   final ValueChanged<DetailDto> onOpenSaved;
 
+  /// 打开自动记账规则管理页。
+  final VoidCallback? onOpenRules;
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -210,12 +214,10 @@ class AutoBookkeepingView extends StatelessWidget {
         ],
         const SizedBox(height: Tokens.s12),
         _autoStatusCard(context, s),
-        SectionHeader(s.autoServiceStateTitle),
-        _accessibilityCard(context, s),
-        SectionHeader(s.autoNotifListenerTitle),
-        _notificationListenerCard(context, s),
+        SectionHeader(s.autoSystemStatusTitle),
+        _systemStatusCard(context, s),
         const SizedBox(height: Tokens.s12),
-        _diagnosticsCard(context, s),
+        _rulesEntryCard(context, s),
         SectionHeader(s.autoStatsTitle),
         _statsCard(context, s),
         SectionHeader(s.autoTargetTitle),
@@ -403,40 +405,90 @@ class AutoBookkeepingView extends StatelessWidget {
     );
   }
 
-  /// 系统无障碍授权分组（只读事实；只能跳系统设置）。
-  Widget _accessibilityCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  /// 系统授权与诊断卡：无障碍、通知监听兜底、诊断入口三行同一卡片。
+  ///
+  /// 320dp + 1.5x 字体下标题在上、状态与动作换行显示，不截断「通知监听兜底」。
+  Widget _systemStatusCard(BuildContext context, RstarStrings s) {
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s12,
-              Tokens.s8,
-              Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  Icons.accessibility_new,
-                  size: Tokens.iconLg,
-                  color: accessibilityEnabled
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: Tokens.s12),
-                Expanded(
-                  child: Text(
-                    accessibilityEnabled ? s.autoServiceOn : s.autoServiceOff,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: accessibilityEnabled
-                          ? scheme.primary
-                          : scheme.error,
-                    ),
+          _accessibilityRow(context, s),
+          Divider(
+            height: Tokens.borderWidth,
+            thickness: Tokens.borderWidth,
+            color: Tokens.hairlineOf(context),
+          ),
+          _notificationListenerRow(context, s),
+          Divider(
+            height: Tokens.borderWidth,
+            thickness: Tokens.borderWidth,
+            color: Tokens.hairlineOf(context),
+          ),
+          GroupedListTile(
+            icon: Icons.monitor_heart_outlined,
+            title: s.autoDiagEntry,
+            subtitle: s.autoDiagEntryHint,
+            showChevron: true,
+            onTap: busy ? null : onOpenDiagnostics,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accessibilityRow(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.accessibility_new,
+                size: Tokens.iconLg,
+                color: accessibilityEnabled
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Text(
+                  s.autoServiceStateTitle,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            accessibilityEnabled ? s.autoServiceOn : s.autoServiceOff,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: accessibilityEnabled ? scheme.primary : scheme.error,
+            ),
+          ),
+          if (!accessibilityEnabled) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(s.autoServiceHint, style: theme.textTheme.bodySmall),
+            const SizedBox(height: Tokens.s8),
+            Wrap(
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                FilledButton.tonal(
+                  onPressed: busy ? null : onOpenAccessibility,
+                  child: Text(s.autoGoEnable),
                 ),
                 IconButton(
                   onPressed: busy ? null : onRefresh,
@@ -445,41 +497,14 @@ class AutoBookkeepingView extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-          if (!accessibilityEnabled)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                0,
-                Tokens.s8,
-                Tokens.s8,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(s.autoServiceHint, style: theme.textTheme.bodySmall),
-                  const SizedBox(height: Tokens.s8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.tonal(
-                      onPressed: busy ? null : onOpenAccessibility,
-                      child: Text(s.autoGoEnable),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (accessibilityEnabled)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                0,
-                Tokens.s8,
-                Tokens.s8,
-              ),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
+          ] else ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Wrap(
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                TextButton.icon(
                   onPressed: busy ? null : onPreview,
                   icon: const Icon(
                     Icons.visibility_outlined,
@@ -487,85 +512,113 @@ class AutoBookkeepingView extends StatelessWidget {
                   ),
                   label: Text(s.autoPreviewPanel),
                 ),
+                IconButton(
+                  onPressed: busy ? null : onRefresh,
+                  tooltip: s.refresh,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _notificationListenerRow(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusText = notificationListenerConnected
+        ? s.autoNotifListenerOn
+        : notificationListenerEnabled
+        ? s.autoNotifListenerPending
+        : s.autoNotifListenerOff;
+    final statusColor = notificationListenerConnected
+        ? scheme.primary
+        : notificationListenerEnabled
+        ? scheme.onSurfaceVariant
+        : scheme.error;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.notifications_active_outlined,
+                size: Tokens.iconLg,
+                color: notificationListenerConnected
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Text(
+                  s.autoNotifListenerTitle,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            statusText,
+            style: theme.textTheme.bodyMedium?.copyWith(color: statusColor),
+          ),
+          const SizedBox(height: Tokens.s8),
+          if (!notificationListenerEnabled)
+            Wrap(
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              children: <Widget>[
+                TextButton(
+                  onPressed: busy ? null : onOpenNotificationListener,
+                  child: Text(s.autoNotifGoEnable),
+                ),
+              ],
+            )
+          else if (!notificationListenerConnected)
+            Wrap(
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              children: <Widget>[
+                IconButton(
+                  onPressed: busy ? null : onRefresh,
+                  tooltip: s.refresh,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            )
+          else
+            Icon(
+              Icons.check_circle,
+              size: Tokens.iconMd,
+              color: scheme.primary,
             ),
         ],
       ),
     );
   }
 
-  /// 通知监听兜底分组（系统授权只读事实）。
-  Widget _notificationListenerCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return AppCard(
-      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s12,
-          Tokens.s8,
-          Tokens.s12,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              Icons.notifications_active_outlined,
-              size: Tokens.iconLg,
-              color: notificationListenerConnected
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: Tokens.s12),
-            Expanded(
-              child: Text(
-                notificationListenerConnected
-                    ? s.autoNotifListenerOn
-                    : notificationListenerEnabled
-                    ? s.autoNotifListenerPending
-                    : s.autoNotifListenerOff,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: notificationListenerConnected
-                      ? scheme.primary
-                      : notificationListenerEnabled
-                      ? scheme.onSurfaceVariant
-                      : scheme.error,
-                ),
-              ),
-            ),
-            if (!notificationListenerEnabled)
-              TextButton(
-                onPressed: busy ? null : onOpenNotificationListener,
-                child: Text(s.autoNotifGoEnable),
-              )
-            else if (!notificationListenerConnected)
-              IconButton(
-                onPressed: busy ? null : onRefresh,
-                tooltip: s.refresh,
-                icon: const Icon(Icons.refresh),
-              )
-            else
-              Icon(
-                Icons.check_circle,
-                size: Tokens.iconMd,
-                color: scheme.primary,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 诊断入口：系统授权与通知监听分组之后，点开后看系统状态与按应用结果。
-  Widget _diagnosticsCard(BuildContext context, RstarStrings s) {
+  /// 规则管理入口：直接打开真实的 AutoRulesPage（不是占位页）。
+  Widget _rulesEntryCard(BuildContext context, RstarStrings s) {
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: GroupedListTile(
-        icon: Icons.monitor_heart_outlined,
-        title: s.autoDiagEntry,
-        subtitle: s.autoDiagEntryHint,
+        key: const ValueKey<String>('auto_rules_entry'),
+        icon: Icons.rule,
+        title: s.autoRulesEntry,
+        subtitle: s.autoRulesEntryHint,
         showChevron: true,
-        onTap: busy ? null : onOpenDiagnostics,
+        onTap: busy || onOpenRules == null ? null : onOpenRules,
       ),
     );
   }

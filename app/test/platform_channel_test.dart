@@ -3,7 +3,8 @@
 
 import 'dart:async';
 
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
@@ -95,6 +96,120 @@ void main() {
     );
     expect(logged, 'migration_confirm stage=confirm err=x');
     expect(await PlatformChannel.writeDiagLog('   '), isFalse);
+  });
+
+  test('matchInstalledApps 透传参数并解析 order/apps/warning', () async {
+    final binaryMessenger = messenger();
+    Map<Object?, Object?>? args;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'matchInstalledApps') return null;
+      args = call.arguments as Map<Object?, Object?>;
+      return <String, Object?>{
+        'order': <Object?>['wechat', 'alipay', 3],
+        'apps': <Object?>[
+          <String, Object?>{
+            'key': 'wechat',
+            'installed': true,
+            'versionName': '8.0.50',
+            'versionCode': 2800,
+          },
+          <String, Object?>{
+            'key': 'alipay',
+            'installed': false,
+            'versionName': null,
+            'versionCode': '2701',
+          },
+          <String, Object?>{'key': '', 'installed': true},
+          <String, Object?>{'installed': true},
+          'not-a-map',
+          // 未知 key 原样透传。
+          <String, Object?>{'key': 'future', 'installed': true},
+        ],
+        'warning': 'native_warning',
+      };
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final result = await PlatformChannel.matchInstalledApps(
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'key': 'wechat',
+          'name': '微信',
+          'probePackages': <String>['com.tencent.mm'],
+        },
+      ],
+      forceRefresh: true,
+    );
+    expect(args, isNotNull);
+    expect(args!['forceRefresh'], isTrue);
+    expect(args!['apps'], hasLength(1));
+    expect(result.failed, isFalse);
+    expect(result.error, isEmpty);
+    expect(result.warning, 'native_warning');
+    expect(result.order, <String>['wechat', 'alipay', '3']);
+    expect(result.apps.map((e) => e.key).toList(), <String>[
+      'wechat',
+      'alipay',
+      'future',
+    ]);
+    expect(result.byKey['wechat']!.installed, isTrue);
+    expect(result.byKey['wechat']!.versionName, '8.0.50');
+    expect(result.byKey['wechat']!.versionCode, 2800);
+    expect(result.byKey['alipay']!.installed, isFalse);
+    expect(result.byKey['alipay']!.versionCode, 2701);
+    expect(result.byKey['future']!.installed, isTrue);
+  });
+
+  test('matchInstalledApps 错误返回、平台异常与非 Map 均收敛为失败', () async {
+    final binaryMessenger = messenger();
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    binaryMessenger.setMockMethodCallHandler(
+      channel,
+      (MethodCall call) async => <String, Object?>{
+        'error': 'installed_apps_failed',
+      },
+    );
+    final error = await PlatformChannel.matchInstalledApps(
+      const <Map<String, Object?>>[],
+    );
+    expect(error.failed, isTrue);
+    expect(error.error, 'installed_apps_failed');
+    expect(error.apps, isEmpty);
+
+    binaryMessenger.setMockMethodCallHandler(
+      channel,
+      (MethodCall call) async => 'unexpected',
+    );
+    final nonMap = await PlatformChannel.matchInstalledApps(
+      const <Map<String, Object?>>[],
+    );
+    expect(nonMap.failed, isTrue);
+    expect(nonMap.error, 'installed_apps_failed');
+
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      throw PlatformException(code: 'installed_apps_failed');
+    });
+    final platform = await PlatformChannel.matchInstalledApps(
+      const <Map<String, Object?>>[],
+    );
+    expect(platform.failed, isTrue);
+    expect(platform.error, 'installed_apps_failed');
+
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      throw PlatformException(code: '');
+    });
+    final emptyCode = await PlatformChannel.matchInstalledApps(
+      const <Map<String, Object?>>[],
+    );
+    expect(emptyCode.error, 'installed_apps_failed');
+
+    binaryMessenger.setMockMethodCallHandler(channel, null);
+    final missing = await PlatformChannel.matchInstalledApps(
+      const <Map<String, Object?>>[],
+    );
+    expect(missing.failed, isTrue);
+    expect(missing.error, 'installed_apps_failed');
   });
 
   test('diagErrorSummary 压成单行并截断长数据', () {

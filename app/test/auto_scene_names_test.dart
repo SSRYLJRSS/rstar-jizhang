@@ -1,0 +1,196 @@
+// 场景显示名/方式/版本摘要单测（ADR-0082 §3.8/§5.5）。
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_scene_names.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+const zh = RstarStringsZh();
+const en = RstarStringsEn();
+
+RuleSceneDto _scene({
+  String id = 'sub.scene',
+  String? nameKey,
+  String? name,
+  String? nameEn,
+  List<String> aliases = const <String>[],
+  List<RuleVersionDto> versions = const <RuleVersionDto>[],
+}) => RuleSceneDto(
+  id: id,
+  nameKey: nameKey,
+  name: name,
+  nameEn: nameEn,
+  aliases: aliases,
+  enabled: true,
+  modes: const <RuleModeStateDto>[
+    RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+  ],
+  versions: versions,
+  source: 'builtin',
+);
+
+RuleVersionDto _version({
+  String ruleId = 'r1',
+  RuleModeDto mode = RuleModeDto.ocr,
+  String kind = 'none',
+  String? prefix,
+  String summaryKey = 'ruleVersionNone',
+  String? summaryArg,
+}) => RuleVersionDto(
+  ruleId: ruleId,
+  mode: mode,
+  kind: kind,
+  prefix: prefix,
+  summaryKey: summaryKey,
+  summaryArg: summaryArg,
+);
+
+void main() {
+  test('内置 name_key 在 zh/en 都有文案且内置名优先于订阅名', () {
+    expect(builtinSceneNameForKey('autoSceneWechatPaySuccess', zh), '支付成功');
+    expect(
+      builtinSceneNameForKey('autoSceneWechatPaySuccess', en),
+      'Payment success',
+    );
+    expect(
+      builtinSceneNameForKey('autoSceneAlipayOcrDetail', zh),
+      '账单详情 / 支付成功（截图）',
+    );
+    expect(builtinSceneNameForKey('unknownKey', zh), isNull);
+    final scene = _scene(
+      id: 'wechat.pay_success',
+      nameKey: 'autoSceneWechatPaySuccess',
+      name: '订阅覆盖名',
+      nameEn: 'Sub name',
+    );
+    expect(sceneDisplayName(scene, zh, 'zh-CN'), '支付成功');
+    expect(sceneDisplayName(scene, en, 'en-US'), 'Payment success');
+  });
+
+  test('订阅场景回退链按 locale：zh name→nameEn→id；en nameEn→name→id', () {
+    final both = _scene(name: '支付成功页', nameEn: 'Payment page');
+    expect(sceneDisplayName(both, zh, 'zh'), '支付成功页');
+    expect(sceneDisplayName(both, en, 'en'), 'Payment page');
+
+    final onlyEn = _scene(name: '  \u0001 ', nameEn: 'English only');
+    expect(sceneDisplayName(onlyEn, zh, 'zh-CN'), 'English only');
+    expect(sceneDisplayName(onlyEn, en, 'en-US'), 'English only');
+
+    final onlyZh = _scene(name: '仅中文');
+    expect(sceneDisplayName(onlyZh, zh, 'zh'), '仅中文');
+    expect(sceneDisplayName(onlyZh, en, 'en'), '仅中文');
+
+    final none = _scene(id: 'sub.empty', name: '   ', nameEn: '\u0007');
+    expect(sceneDisplayName(none, zh, 'zh'), 'sub.empty');
+    expect(sceneDisplayName(none, en, 'en'), 'sub.empty');
+  });
+
+  test('方式名与 token 固定顺序', () {
+    expect(ruleModeToken(RuleModeDto.a11Y), 'a11y');
+    expect(ruleModeToken(RuleModeDto.notice), 'notice');
+    expect(ruleModeToken(RuleModeDto.ocr), 'ocr');
+    expect(ruleModeLabel(RuleModeDto.a11Y, zh), '无障碍');
+    expect(ruleModeLabel(RuleModeDto.notice, en), 'Notification');
+    expect(ruleModeLabel(RuleModeDto.ocr, zh), '截图 OCR');
+    expect(kRuleModeOrder, <RuleModeDto>[
+      RuleModeDto.a11Y,
+      RuleModeDto.notice,
+      RuleModeDto.ocr,
+    ]);
+  });
+
+  test('版本约束摘要：prefix 末尾映射 .*、none/names/codes', () {
+    expect(
+      versionConstraintText(
+        _version(
+          kind: 'prefix',
+          prefix: '8.0.',
+          summaryKey: 'ruleVersionPrefix',
+          summaryArg: '8.0.',
+        ),
+        zh,
+      ),
+      '8.0.*',
+    );
+    expect(
+      versionConstraintText(_version(summaryKey: 'ruleVersionNone'), zh),
+      '无版本限制',
+    );
+    expect(
+      versionConstraintText(
+        _version(
+          kind: 'names',
+          summaryKey: 'ruleVersionNames',
+          summaryArg: 'A, B',
+        ),
+        zh,
+      ),
+      'A, B',
+    );
+    expect(
+      versionConstraintText(
+        _version(kind: 'codes', summaryKey: 'ruleVersionCodes'),
+        zh,
+      ),
+      '按版本码匹配',
+    );
+    // summary_key 未知时按 kind 回退。
+    expect(
+      versionConstraintText(
+        _version(kind: 'prefix', prefix: '9.1.', summaryKey: 'futureKey'),
+        zh,
+      ),
+      '9.1.*',
+    );
+  });
+
+  test('忽略版本约束摘要去重并按场景顺序', () {
+    final app = RuleAppDto(
+      key: 'wechat',
+      packages: const <String>['com.tencent.mm'],
+      probePackages: const <String>['com.tencent.mm'],
+      overrideKeys: const <String>['com.tencent.mm'],
+      watched: true,
+      visibleInAppTab: true,
+      activeModes: const <RuleModeDto>[RuleModeDto.a11Y],
+      hasVersionConstraints: true,
+      ignoreVersion: false,
+      builtin: true,
+      scenes: <RuleSceneDto>[
+        _scene(
+          id: 'wechat.pay_success',
+          nameKey: 'autoSceneWechatPaySuccess',
+          versions: <RuleVersionDto>[
+            _version(
+              ruleId: 'wechat.ocr.pay_detail',
+              kind: 'prefix',
+              prefix: '8.0.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.0.',
+            ),
+            _version(
+              ruleId: 'wechat.ocr.pay_detail_en',
+              kind: 'prefix',
+              prefix: '8.0.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.0.',
+            ),
+          ],
+        ),
+        _scene(
+          id: 'wechat.bill_detail',
+          nameKey: 'autoSceneWechatBillDetail',
+          versions: <RuleVersionDto>[
+            _version(
+              ruleId: 'wechat.ocr.bill_detail',
+              kind: 'prefix',
+              prefix: '8.1.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.1.',
+            ),
+          ],
+        ),
+      ],
+    );
+    expect(ignoreVersionConstraintText(app, zh), '8.0.*, 8.1.*');
+  });
+}
