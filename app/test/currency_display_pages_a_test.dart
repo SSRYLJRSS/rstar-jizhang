@@ -4,6 +4,7 @@
 // 行级 row pill 与外币两行折算、批量摘要单枚胶囊、窄屏/大字号不溢出、语义。
 // 全部使用合成数据，不触碰真实账单、数据库或原生库。
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -15,6 +16,7 @@ import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/components/section_header.dart';
 import 'package:rstar_flutter/src/design/components/stat_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
@@ -416,6 +418,112 @@ void main() {
     });
   });
 
+  group('今日卡布局回归', () {
+    Finder todayDateFinder(Finder today) => find.descendant(
+      of: today,
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is Text &&
+            w.data != null &&
+            RegExp(r'^\d{2}-\d{2} ').hasMatch(w.data!),
+      ),
+    );
+
+    testWidgets('393dp 短金额：胶囊贴卡内右缘，日期不截断', (tester) async {
+      _setView(tester, const Size(393, 900));
+      final snapshot = _homeSnapshot();
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: HomePage(
+              key: UniqueKey(),
+              bookId: 1,
+              loadSnapshot: () async => snapshot,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final today = find.ancestor(
+        of: find.byIcon(Icons.calendar_month_outlined),
+        matching: find.byType(AppCard),
+      );
+      expect(today, findsOneWidget);
+      final cardRect = tester.getRect(today);
+      final pillRect = tester.getRect(
+        find.descendant(of: today, matching: find.byType(CurrencyPill)),
+      );
+      expect(
+        (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
+      final dateFinder = todayDateFinder(today);
+      expect(dateFinder, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(dateFinder).didExceedMaxLines,
+        isFalse,
+      );
+    });
+
+    testWidgets('320dp 常规/1.5x 短金额：胶囊贴卡内右缘，日期不截断', (tester) async {
+      _setView(tester, const Size(320, 900));
+      final snapshot = _homeSnapshot(
+        hasTotal: true,
+        total: 0,
+        spent: 0,
+        days: <DayGroupDto>[
+          DayGroupDto(
+            year: 2001,
+            month: 1,
+            day: 1,
+            weekdayIndex: 0,
+            expenseCents: 0,
+            incomeCents: 0,
+            rows: <DetailDto>[_detail(id: 1, amountCents: 0)],
+          ),
+        ],
+      );
+      for (final scale in <double>[1.0, 1.5]) {
+        await tester.pumpWidget(
+          _app(
+            Scaffold(
+              body: HomePage(
+                key: UniqueKey(),
+                bookId: 1,
+                loadSnapshot: () async => snapshot,
+              ),
+            ),
+            textScaler: TextScaler.linear(scale),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'scale=$scale');
+        final today = find.ancestor(
+          of: find.byIcon(Icons.calendar_month_outlined),
+          matching: find.byType(AppCard),
+        );
+        expect(today, findsOneWidget, reason: 'scale=$scale');
+        final cardRect = tester.getRect(today);
+        final pillRect = tester.getRect(
+          find.descendant(of: today, matching: find.byType(CurrencyPill)),
+        );
+        expect(
+          (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
+          lessThanOrEqualTo(1.0),
+          reason: 'scale=$scale',
+        );
+        final dateFinder = todayDateFinder(today);
+        expect(dateFinder, findsOneWidget, reason: 'scale=$scale');
+        expect(
+          tester.renderObject<RenderParagraph>(dateFinder).didExceedMaxLines,
+          isFalse,
+          reason: 'scale=$scale',
+        );
+      }
+    });
+  });
+
   group('明细列表', () {
     testWidgets('Header 卡/日组头各一枚小胶囊、行级 row pill 与外币两行折算', (tester) async {
       _setView(tester, const Size(393, 1400));
@@ -537,6 +645,47 @@ void main() {
       expect(text, isNot(contains(r'$')));
       _expectNoUnitSymbols(tester);
     });
+
+    testWidgets('320dp + 1.5x：Header/日组头不溢出，日组胶囊仍贴内右缘', (tester) async {
+      _setView(tester, const Size(320, 1800));
+      await tester.pumpWidget(
+        _app(
+          ListPage(
+            initialInfo: _info,
+            loadMonth: ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => _listMonth(),
+            loadStyles: (int bookId) async => const <CategoryStyleDto>[],
+          ),
+          currencies: const <int, CurrencyInfo>{3: _jpy},
+          textScaler: const TextScaler.linear(1.5),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      _expectNoUnitSymbols(tester);
+      final dayCard = find.byType(DayGroupCard);
+      expect(dayCard, findsOneWidget);
+      final dayCardRect = tester.getRect(dayCard);
+      final headerPill = find.descendant(
+        of: dayCard,
+        matching: find.byWidgetPredicate(
+          (Widget w) =>
+              w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
+        ),
+      );
+      expect(headerPill, findsOneWidget);
+      final pillRect = tester.getRect(headerPill);
+      expect(
+        (pillRect.right - (dayCardRect.right - Tokens.s16)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
+    });
   });
 
   group('搜索与高级筛选', () {
@@ -578,6 +727,17 @@ void main() {
           .toList();
       expect(totalPills, hasLength(1));
       expect(totalPills.single.code, 'CNY');
+      final totalPillRect = tester.getRect(
+        find.byWidgetPredicate(
+          (Widget w) =>
+              w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
+        ),
+      );
+      // 结果页 SliverPadding 8 + 内层 Padding 4；短金额时胶囊贴内容右缘。
+      expect(
+        (totalPillRect.right - (393 - Tokens.s8 - Tokens.s4)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
       final rowPills = pills
           .where((p) => p.tier == CurrencyPillTier.row)
           .toList();
@@ -669,6 +829,95 @@ void main() {
       expect(find.text('200'), findsOneWidget);
       expect(lastMin, 20000);
     });
+
+    testWidgets('320dp + 1.5x 长金额：搜索结果总计栏不溢出、胶囊贴右', (tester) async {
+      _setView(tester, const Size(320, 1200));
+      await tester.pumpWidget(
+        _app(
+          SearchPage(
+            initialInfo: _info,
+            loadPage: (book, keyword, filter, limit, offset) async =>
+                SearchPageDto(
+                  rows: <DetailDto>[
+                    _detail(
+                      id: 1,
+                      amountCents: 999,
+                      timeMs: 1001,
+                      categoryName: 'milk',
+                    ),
+                  ],
+                  hasMore: false,
+                  totalCount: 37,
+                  totalAmountCents: 123456789012,
+                ),
+          ),
+          textScaler: const TextScaler.linear(1.5),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      _expectNoUnitSymbols(tester);
+      final totalPill = find.byWidgetPredicate(
+        (Widget w) =>
+            w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
+      );
+      expect(totalPill, findsOneWidget);
+      final pillRect = tester.getRect(totalPill);
+      expect(
+        (pillRect.right - (320 - Tokens.s8 - Tokens.s4)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
+    });
+
+    testWidgets('320dp + 1.5x：筛选范围卡不溢出，卡头仍一枚 small 胶囊', (tester) async {
+      _setView(tester, const Size(320, 2400));
+      await tester.pumpWidget(
+        _app(
+          SearchFilterPage(
+            initial: SearchFilterResult(
+              filter: SearchFilterDto(
+                minCents: 12350,
+                maxCents: 0,
+                startMs: 0,
+                endMs: 0,
+                groupId: 0,
+                categoryId: 0,
+                accountId: 0,
+                currencyId: -1,
+                bxState: -1,
+                hasPhoto: false,
+                hasRefund: false,
+                hasPreferential: false,
+                notIncludeOnly: false,
+                sortByAmount: 0,
+              ),
+              bookId: 1,
+              bookName: 'Synthetic',
+            ),
+            loadData: (bookId, bookName) async =>
+                const SearchFilterData(books: <BookDto>[]),
+            loadCount: (bookId, filter) async => 1,
+          ),
+          textScaler: const TextScaler.linear(1.5),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      _expectNoUnitSymbols(tester);
+      final rangeCard = find.ancestor(
+        of: find.text('Amount range'),
+        matching: find.byType(AppCard),
+      );
+      expect(rangeCard, findsOneWidget);
+      final cardPills = _descendantPills(tester, rangeCard);
+      expect(cardPills, hasLength(1));
+      expect(cardPills.single.tier, CurrencyPillTier.small);
+    });
   });
 
   group('日历', () {
@@ -752,6 +1001,81 @@ void main() {
         findsOneWidget,
       );
       handle.dispose();
+    });
+
+    testWidgets('320dp + 1.5x 长金额：选中日 SectionHeader 不溢出，胶囊仍贴右', (tester) async {
+      _setView(tester, const Size(320, 2400));
+      final bigDetail = _detail(
+        id: 1,
+        amountCents: 123456789012,
+        timeMs: DateTime(2026, 3, 15, 12).millisecondsSinceEpoch,
+        categoryName: 'Lunch',
+      );
+      final calendarMonth = MonthDetailDto(
+        year: 2026,
+        month: 3,
+        monthStartMs: DateTime(2026, 3, 1).millisecondsSinceEpoch,
+        monthEndMs: DateTime(2026, 4, 1).millisecondsSinceEpoch,
+        expenseCents: 123456789012,
+        incomeCents: 0,
+        transferCents: 0,
+        days: <DayGroupDto>[
+          DayGroupDto(
+            year: 2026,
+            month: 3,
+            day: 15,
+            weekdayIndex: 6,
+            expenseCents: 123456789012,
+            incomeCents: 0,
+            rows: <DetailDto>[bigDetail],
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        _app(
+          CalendarPage(
+            initialInfo: _info,
+            now: DateTime(2026, 3, 15, 10),
+            loadMonth: ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => calendarMonth,
+            loadStyles: (int bookId) async => const <CategoryStyleDto>[],
+          ),
+          textScaler: const TextScaler.linear(1.5),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      _expectNoUnitSymbols(tester);
+      expect(find.text('1,234,567,890.12'), findsWidgets);
+      final section = find.byType(SectionHeader);
+      expect(section, findsOneWidget);
+      final sectionPills = _descendantPills(tester, section);
+      expect(sectionPills, hasLength(1));
+      expect(sectionPills.single.tier, CurrencyPillTier.small);
+      final pillRect = tester.getRect(
+        find.descendant(of: section, matching: find.byType(CurrencyPill)),
+      );
+      expect(
+        (pillRect.right - (320 - Tokens.s16 - Tokens.s4)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
+      expect(
+        find.ancestor(
+          of: find.descendant(of: section, matching: find.byType(CurrencyPill)),
+          matching: find.byType(FittedBox),
+        ),
+        findsNothing,
+      );
+      final titleParagraph = tester.renderObject<RenderParagraph>(
+        find.text('03-15'),
+      );
+      expect(titleParagraph.didExceedMaxLines, isFalse);
     });
   });
 }

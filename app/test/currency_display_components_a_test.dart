@@ -3,6 +3,7 @@
 //
 // 全部使用合成币种与合成 DTO，不触碰真实账单、数据库或原生库。
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -407,9 +408,18 @@ void main() {
       final moneyTexts = tester.widgetList<MoneyText>(find.byType(MoneyText));
       expect(moneyTexts, isNotEmpty);
       expect(moneyTexts.every((m) => !m.showUnit), isTrue);
+      final cardRect = tester.getRect(find.byType(DayGroupCard));
       final pillRect = tester.getRect(find.byType(CurrencyPill));
       final trailingRect = tester.getRect(find.byIcon(Icons.more_horiz));
       expect(pillRect.right, lessThanOrEqualTo(trailingRect.left));
+      expect(
+        (trailingRect.right - (cardRect.right - Tokens.s16)).abs(),
+        lessThanOrEqualTo(1.0),
+      );
+      final dateParagraph = tester.renderObject<RenderParagraph>(
+        find.text('03-15 Sun'),
+      );
+      expect(dateParagraph.didExceedMaxLines, isFalse);
 
       final merged = find.bySemanticsLabel(
         'Inc 12,345,678.90 Exp 9,876,543.21 USD',
@@ -418,6 +428,160 @@ void main() {
       handle.dispose();
     },
   );
+
+  testWidgets('DayGroupCard 393dp 短金额：无 trailing 胶囊贴内右缘，有 trailing 贴右', (
+    tester,
+  ) async {
+    await _setSurface(tester, const Size(393, 800));
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 393,
+          child: DayGroupCard(
+            dateLabel: '03-15 Sun',
+            incomeCents: 0,
+            expenseCents: 0,
+            children: const <Widget>[
+              SizedBox(height: 48, child: Center(child: Text('row'))),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    var cardRect = tester.getRect(find.byType(DayGroupCard));
+    var pillRect = tester.getRect(find.byType(CurrencyPill));
+    expect(
+      (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
+      lessThanOrEqualTo(1.0),
+    );
+    expect(
+      tester
+          .renderObject<RenderParagraph>(find.text('03-15 Sun'))
+          .didExceedMaxLines,
+      isFalse,
+    );
+
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 393,
+          child: DayGroupCard(
+            dateLabel: '03-15 Sun',
+            incomeCents: 0,
+            expenseCents: 0,
+            trailing: const Icon(Icons.more_horiz, size: 16),
+            children: const <Widget>[
+              SizedBox(height: 48, child: Center(child: Text('row'))),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    cardRect = tester.getRect(find.byType(DayGroupCard));
+    pillRect = tester.getRect(find.byType(CurrencyPill));
+    final trailingRect = tester.getRect(find.byIcon(Icons.more_horiz));
+    expect(
+      (trailingRect.right - (cardRect.right - Tokens.s16)).abs(),
+      lessThanOrEqualTo(1.0),
+    );
+    expect(pillRect.right, lessThanOrEqualTo(trailingRect.left));
+    expect(
+      (trailingRect.left - pillRect.right - Tokens.s8).abs(),
+      lessThanOrEqualTo(1.0),
+    );
+    expect(
+      tester
+          .renderObject<RenderParagraph>(find.text('03-15 Sun'))
+          .didExceedMaxLines,
+      isFalse,
+    );
+  });
+
+  testWidgets('DayGroupCard 320dp 常规/1.5x 短金额：胶囊贴右、日期不截断', (tester) async {
+    await _setSurface(tester, const Size(320, 800));
+    for (final scale in <double>[1.0, 1.5]) {
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 320,
+            child: DayGroupCard(
+              dateLabel: '03-15 Sun',
+              incomeCents: 0,
+              expenseCents: 0,
+              children: const <Widget>[
+                SizedBox(height: 48, child: Center(child: Text('row'))),
+              ],
+            ),
+          ),
+          textScaler: TextScaler.linear(scale),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'scale=$scale');
+      final cardRect = tester.getRect(find.byType(DayGroupCard));
+      final pillRect = tester.getRect(find.byType(CurrencyPill));
+      expect(
+        (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
+        lessThanOrEqualTo(1.0),
+        reason: 'scale=$scale',
+      );
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text('03-15 Sun'))
+            .didExceedMaxLines,
+        isFalse,
+        reason: 'scale=$scale',
+      );
+    }
+  });
+
+  testWidgets('CurrencyInlineAmount 有界窄宽 + 1.5x 长金额：数字缩放、胶囊不缩放', (
+    tester,
+  ) async {
+    await _setSurface(tester, const Size(320, 800));
+    await tester.pumpWidget(
+      _host(
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 160,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: const CurrencyInlineAmount(
+                123456789012,
+                currency: _usd,
+                kind: MoneyKind.expense,
+                explicitSign: '-',
+              ),
+            ),
+          ),
+        ),
+        textScaler: const TextScaler.linear(1.5),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('-1,234,567,890.12'), findsOneWidget);
+    final pillRect = tester.getRect(find.byType(CurrencyPill));
+    expect(pillRect.right, lessThanOrEqualTo(160.0));
+    expect(
+      find.ancestor(
+        of: find.byType(CurrencyPill),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester
+          .renderObject<RenderParagraph>(find.text('-1,234,567,890.12'))
+          .didExceedMaxLines,
+      isFalse,
+    );
+  });
 
   testWidgets('StatTile 不画胶囊且金额无单位；CoverCard 卡头一枚 balance 胶囊', (tester) async {
     await _setSurface(tester, const Size(360, 800));

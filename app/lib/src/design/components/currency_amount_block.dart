@@ -353,32 +353,41 @@ class CurrencyInlineAmount extends StatelessWidget {
       explicitSign: explicitSign,
     );
     final code = _codeLabel(currency.code);
+    final money = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: MoneyText(
+        cents,
+        kind: kind,
+        size: size,
+        signed: signed,
+        explicitSign: explicitSign,
+        currency: currency,
+        showUnit: false,
+        textAlign: TextAlign.end,
+      ),
+    );
+    final pill = CurrencyPill(currency.code, tier: CurrencyPillTier.small);
     return Semantics(
       container: true,
       label: '$number $code',
       excludeSemantics: true,
       child: ExcludeSemantics(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: MoneyText(
-                cents,
-                kind: kind,
-                size: size,
-                signed: signed,
-                explicitSign: explicitSign,
-                currency: currency,
-                showUnit: false,
-                textAlign: TextAlign.end,
-              ),
-            ),
-            const SizedBox(width: Tokens.s8),
-            CurrencyPill(currency.code, tier: CurrencyPillTier.small),
-          ],
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // 有界父级下让数字让出胶囊宽度并可缩放；无界父级（Row 非弹性子项）
+            // 不能放 Flexible，否则 RenderFlex 会报无界 flex 布局错误。
+            final bounded = constraints.maxWidth.isFinite;
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                if (bounded) Flexible(child: money) else money,
+                const SizedBox(width: Tokens.s8),
+                pill,
+              ],
+            );
+          },
         ),
       ),
     );

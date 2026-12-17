@@ -121,13 +121,15 @@ class CoverCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      CardCurrencyHeader(
-                        label: balanceLabel ?? '',
-                        code: currencyCode,
-                        tier: CurrencyPillTier.balance,
-                        labelStyle: labelStyle,
-                      ),
-                      const SizedBox(height: Tokens.s4),
+                      if (balanceLabel != null) ...<Widget>[
+                        CardCurrencyHeader(
+                          label: balanceLabel,
+                          code: currencyCode,
+                          tier: CurrencyPillTier.balance,
+                          labelStyle: labelStyle,
+                        ),
+                        const SizedBox(height: Tokens.s4),
+                      ],
                       MoneyText(
                         balanceCents,
                         size: MoneySize.display,

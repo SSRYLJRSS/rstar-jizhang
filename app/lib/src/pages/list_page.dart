@@ -1713,23 +1713,28 @@ class _ListPageState extends State<ListPage> {
           tooltip: s.prevPeriod,
           onPressed: () => _shiftMonth(-1),
         ),
-        InkWell(
-          onTap: _pickMonth,
-          borderRadius: Tokens.br8,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s8,
-              vertical: Tokens.s4,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  monthTitle(month.year, month.month),
-                  style: theme.textTheme.titleLarge,
+        Flexible(
+          child: InkWell(
+            onTap: _pickMonth,
+            borderRadius: Tokens.br8,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s8,
+                vertical: Tokens.s4,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      monthTitle(month.year, month.month),
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+                  ],
                 ),
-                const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-              ],
+              ),
             ),
           ),
         ),

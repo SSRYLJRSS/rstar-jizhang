@@ -414,9 +414,11 @@ class _CalendarPageState extends State<CalendarPage> {
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: Tokens.s4),
-                  Text(
-                    s.calendarHeatmapHint,
-                    style: Theme.of(context).textTheme.labelSmall,
+                  Expanded(
+                    child: Text(
+                      s.calendarHeatmapHint,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
                 ],
               ),
@@ -424,29 +426,42 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         ),
         const SizedBox(height: Tokens.s12),
-        SectionHeader(
-          selected == null ? '' : dayHeaderText(selected.month, selected.day),
-          trailing: selectedGroup == null
-              ? null
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      '${s.expenseShort} ',
-                      style: Theme.of(context).textTheme.labelMedium,
+        LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // trailing 有界，长金额时只缩放数字（胶囊不缩放），标题仍有剩余宽度。
+            final maxTrailing = constraints.maxWidth * 0.6;
+            return SectionHeader(
+              selected == null
+                  ? ''
+                  : dayHeaderText(selected.month, selected.day),
+              trailing: selectedGroup == null
+                  ? null
+                  : ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxTrailing),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            '${s.expenseShort} ',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          Flexible(
+                            child: CurrencyInlineAmount(
+                              selectedGroup.expenseCents.toInt(),
+                              currency: currency,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    CurrencyInlineAmount(
-                      selectedGroup.expenseCents.toInt(),
-                      currency: currency,
-                    ),
-                  ],
-                ),
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s4,
-            Tokens.s8,
-            Tokens.s4,
-            Tokens.s8,
-          ),
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s4,
+                Tokens.s8,
+                Tokens.s4,
+                Tokens.s8,
+              ),
+            );
+          },
         ),
         if (selectedGroup == null || selectedGroup.rows.isEmpty)
           AppCard(
@@ -619,47 +634,50 @@ class _DayCell extends StatelessWidget {
             ),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Text(
-                '${day.day}',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: inMonth ? textColor : scheme.onSurfaceVariant,
-                  fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  holidayOverride == null
-                      ? lunarLabelOf(day)
-                      : '${lunarLabelOf(day)}${holidayOverride! ? ' 休' : ' 班'}',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 8,
-                    color: holidayOverride == true
-                        ? scheme.error
-                        : holidayOverride == false
-                        ? scheme.primary
-                        : inMonth
-                        ? textColor.withValues(alpha: 0.8)
-                        : scheme.onSurfaceVariant,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '${day.day}',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: inMonth ? textColor : scheme.onSurfaceVariant,
+                    fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
-              ),
-              if (expense > 0) ...<Widget>[
-                const SizedBox(height: 2),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    moneyTextOf(expense, currency: currency, showUnit: false),
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: textColor, fontSize: 9),
+                    holidayOverride == null
+                        ? lunarLabelOf(day)
+                        : '${lunarLabelOf(day)}${holidayOverride! ? ' 休' : ' 班'}',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 8,
+                      color: holidayOverride == true
+                          ? scheme.error
+                          : holidayOverride == false
+                          ? scheme.primary
+                          : inMonth
+                          ? textColor.withValues(alpha: 0.8)
+                          : scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
+                if (expense > 0) ...<Widget>[
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      moneyTextOf(expense, currency: currency, showUnit: false),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: textColor, fontSize: 9),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

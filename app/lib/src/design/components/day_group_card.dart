@@ -78,79 +78,99 @@ class DayGroupCard extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: Tokens.touchMin),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              Icons.calendar_today_outlined,
-              size: Tokens.iconSm,
-              color: scheme.primary,
-            ),
-            const SizedBox(width: Tokens.s8),
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Tokens.s8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(Tokens.r8),
-                  ),
-                  child: Text(
-                    dateLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: scheme.onSurfaceVariant,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // 右侧组非弹性且封顶，日期是唯一 Expanded；短金额时右组收缩贴右，
+            // 长金额时只缩放收支数字，胶囊不参与缩放。
+            final maxRight = constraints.maxWidth * 0.6;
+            return Row(
+              children: <Widget>[
+                Icon(
+                  Icons.calendar_today_outlined,
+                  size: Tokens.iconSm,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(Tokens.r8),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          dateLabel,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-            // 紧凑样式不显示当日收/支合计（WP-21c）。
-            if (!compact)
-              Flexible(
-                flex: 2,
-                child: Semantics(
-                  container: true,
-                  excludeSemantics: true,
-                  label: _totalsSemantics(s, currency),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Flexible(
-                        child: _Total(
-                          label: s.incomeShort,
-                          cents: incomeCents,
-                          kind: MoneyKind.income,
-                        ),
+                // 紧凑样式不显示当日收/支合计（WP-21c）。
+                if (!compact) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxRight),
+                    child: Semantics(
+                      container: true,
+                      excludeSemantics: true,
+                      label: _totalsSemantics(s, currency),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  _Total(
+                                    label: s.incomeShort,
+                                    cents: incomeCents,
+                                    kind: MoneyKind.income,
+                                  ),
+                                  const SizedBox(width: Tokens.s8),
+                                  _Total(
+                                    label: s.expenseShort,
+                                    cents: expenseCents,
+                                    kind: MoneyKind.expense,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (currencyCode != null) ...<Widget>[
+                            const SizedBox(width: Tokens.s8),
+                            CurrencyPill(
+                              currencyCode,
+                              tier: CurrencyPillTier.small,
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(width: Tokens.s8),
-                      Flexible(
-                        child: _Total(
-                          label: s.expenseShort,
-                          cents: expenseCents,
-                          kind: MoneyKind.expense,
-                        ),
-                      ),
-                      if (currencyCode != null) ...<Widget>[
-                        const SizedBox(width: Tokens.s8),
-                        CurrencyPill(
-                          currencyCode,
-                          tier: CurrencyPillTier.small,
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: Tokens.s8),
-              trailing!,
-            ],
-          ],
+                ],
+                if (trailing != null) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  trailing!,
+                ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -215,25 +235,21 @@ class _Total extends StatelessWidget {
     final color = kind == MoneyKind.income
         ? Tokens.incomeOf(context)
         : Tokens.expenseOf(context);
-    // 窄屏或放大字号下整组（含标签）按比例缩小，避免把日期头撑溢出。
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: Tokens.fontCaption,
-              color: color,
-              fontWeight: FontWeight.w500,
-            ),
+    // 缩放由外层收支组统一负责（FittedBox 只包数字，胶囊不参与缩放）。
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: color,
+            fontWeight: FontWeight.w500,
           ),
-          const SizedBox(width: Tokens.s4),
-          MoneyText(cents, kind: kind, size: MoneySize.label, showUnit: false),
-        ],
-      ),
+        ),
+        const SizedBox(width: Tokens.s4),
+        MoneyText(cents, kind: kind, size: MoneySize.label, showUnit: false),
+      ],
     );
   }
 }
