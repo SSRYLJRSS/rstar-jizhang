@@ -252,9 +252,11 @@ String detailTypeName(int detailType, RstarStrings s) => switch (detailType) {
   _ => s.kindExpense, // 系统行正常不会出现在记账流；兜底无碍
 };
 
-/// 明细行是否可进编辑流（仅支出/收入/转账；借贷/系统行只读，
-/// 口径同旧 UI `list::editable_type`——避免被记账页改坏语义）。
-bool detailEditable(int detailType) => detailType >= 0 && detailType <= 2;
+/// 明细行是否可进编辑流（支出/收入/转账/借贷可编辑；系统行 4 只读）。
+///
+/// 借贷编辑开放后由页面按类型回显对方/还款日等字段，保存统一走
+/// `saveDetailFull`（ADR-0081）；系统行仍保持只读。
+bool detailEditable(int detailType) => detailType >= 0 && detailType <= 3;
 
 /// 明细行账户列文本：转账行拼 `转出 →转入`（口径同旧 UI reload_list）。
 String accountText(DetailDto d) {

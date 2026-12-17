@@ -142,6 +142,15 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     return parts.join(' · ');
   }
 
+  static const Set<String> _tagShopKinds = <String>{
+    'tags_removed',
+    'tag_groups_removed',
+    'detail_tag_links_removed',
+    'shops_removed',
+    'shop_groups_removed',
+    'detail_shop_fields_cleared',
+  };
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -150,6 +159,40 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     final items = p.cleanupItems;
     final deleted = p.deletedDetails;
     final combos = p.comboSplitDetails;
+    final comboItems = items
+        .where((i) => i.kind == 'combo_groups_split_cleared')
+        .toList();
+    final tagShopItems = items
+        .where((i) => _tagShopKinds.contains(i.kind))
+        .toList();
+    final budgetItems = items
+        .where((i) => i.kind == 'budget_items_scope_cleaned')
+        .toList();
+    final otherItems = items
+        .where(
+          (i) =>
+              i.kind != 'combo_groups_split_cleared' &&
+              !_tagShopKinds.contains(i.kind) &&
+              i.kind != 'budget_items_scope_cleaned',
+        )
+        .toList();
+    Widget sectionTitle(String text) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(text, style: theme.textTheme.titleSmall),
+    );
+    Widget bodyText(String text) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    Widget lineText(String text) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(text, style: theme.textTheme.bodySmall),
+    );
     return PopScope(
       canPop: false,
       child: Dialog(
@@ -185,50 +228,46 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          for (final d in deleted)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _deletedLine(s, d),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ),
+                          for (final d in deleted) lineText(_deletedLine(s, d)),
                           const SizedBox(height: 12),
                         ],
-                        if (items
-                            .where(
-                              (i) => i.kind != 'combo_groups_split_cleared',
-                            )
-                            .isNotEmpty) ...<Widget>[
+                        if (otherItems.isNotEmpty) ...<Widget>[
                           Text(
                             s.migrationDialogCleanupTitle,
                             style: theme.textTheme.titleSmall,
                           ),
-                          for (final item in items.where(
-                            (i) => i.kind != 'combo_groups_split_cleared',
-                          ))
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _cleanupLine(s, item),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ),
+                          for (final item in otherItems)
+                            lineText(_cleanupLine(s, item)),
                           const SizedBox(height: 12),
                         ],
-                        if (combos.isNotEmpty) ...<Widget>[
-                          Text(
-                            s.migrationV12CleanupComboSplit,
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          for (final c in combos)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _comboSplitLine(s, c),
-                                style: theme.textTheme.bodySmall,
+                        if (comboItems.isNotEmpty ||
+                            combos.isNotEmpty) ...<Widget>[
+                          sectionTitle(s.migrationV12CleanupComboSplit),
+                          for (final item in comboItems)
+                            lineText(
+                              s.migrationV12CleanupCount(
+                                item.count.toInt(),
+                                item.names
+                                    .where((n) => n.trim().isNotEmpty)
+                                    .join('、'),
                               ),
                             ),
+                          for (final c in combos)
+                            lineText(_comboSplitLine(s, c)),
+                          const SizedBox(height: 12),
+                        ],
+                        if (tagShopItems.isNotEmpty) ...<Widget>[
+                          sectionTitle(s.migrationV12TagShopTitle),
+                          bodyText(s.migrationV12TagShopBody),
+                          for (final item in tagShopItems)
+                            lineText(_cleanupLine(s, item)),
+                          const SizedBox(height: 12),
+                        ],
+                        if (budgetItems.isNotEmpty) ...<Widget>[
+                          sectionTitle(s.migrationV12BudgetTitle),
+                          bodyText(s.migrationV12BudgetBody),
+                          for (final item in budgetItems)
+                            lineText(_cleanupLine(s, item)),
                           const SizedBox(height: 12),
                         ],
                       ],
@@ -246,8 +285,10 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: <Widget>[
                     if (widget.onCancel != null)
                       TextButton(
@@ -255,7 +296,6 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                         onPressed: _busy ? null : _cancel,
                         child: Text(widget.cancelLabel ?? s.migrationV12Exit),
                       ),
-                    const SizedBox(width: 8),
                     FilledButton(
                       key: const Key('migration-preview-confirm'),
                       onPressed: _busy ? null : _confirm,

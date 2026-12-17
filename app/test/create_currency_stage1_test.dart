@@ -326,35 +326,66 @@ class _FakeSource implements CreateDataSource {
   ];
 
   @override
-  Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async =>
-      detailType == 0
-      ? const <CategoryGroupDto>[
-          CategoryGroupDto(id: 10, name: '餐饮', detailType: 0),
-        ]
-      : const <CategoryGroupDto>[];
+  Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async {
+    if (detailType == 0) {
+      return const <CategoryGroupDto>[
+        CategoryGroupDto(id: 10, name: '餐饮', detailType: 0),
+      ];
+    }
+    if (detailType == 3) {
+      return const <CategoryGroupDto>[
+        CategoryGroupDto(id: 30, name: '借贷', detailType: 3),
+      ];
+    }
+    return const <CategoryGroupDto>[];
+  }
 
   @override
   Future<List<CategoryGroupTreeDto>> loadCategoryTree(
     int bookId,
     int storageType,
-  ) async => storageType == 0
-      ? const <CategoryGroupTreeDto>[
-          CategoryGroupTreeDto(
-            id: 10,
-            name: '餐饮',
-            detailType: 0,
-            categories: <CategoryDto>[
-              CategoryDto(id: 100, groupId: 10, name: '早餐'),
-            ],
-          ),
-        ]
-      : const <CategoryGroupTreeDto>[];
+  ) async {
+    if (storageType == 0) {
+      return const <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 10,
+          name: '餐饮',
+          detailType: 0,
+          categories: <CategoryDto>[
+            CategoryDto(id: 100, groupId: 10, name: '早餐'),
+          ],
+        ),
+      ];
+    }
+    if (storageType == 3) {
+      return const <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 30,
+          name: '借贷',
+          detailType: 3,
+          categories: <CategoryDto>[
+            CategoryDto(id: 400, groupId: 30, name: '借出'),
+            CategoryDto(id: 401, groupId: 30, name: '借入'),
+          ],
+        ),
+      ];
+    }
+    return const <CategoryGroupTreeDto>[];
+  }
 
   @override
-  Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) async =>
-      groupId == 10
-      ? const <CategoryDto>[CategoryDto(id: 100, groupId: 10, name: '早餐')]
-      : const <CategoryDto>[];
+  Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) async {
+    if (groupId == 10) {
+      return const <CategoryDto>[CategoryDto(id: 100, groupId: 10, name: '早餐')];
+    }
+    if (groupId == 30) {
+      return const <CategoryDto>[
+        CategoryDto(id: 400, groupId: 30, name: '借出'),
+        CategoryDto(id: 401, groupId: 30, name: '借入'),
+      ];
+    }
+    return const <CategoryDto>[];
+  }
 
   @override
   Future<int> insertGroup(int bookId, int detailType, String name) async => 99;
@@ -493,6 +524,54 @@ DetailDto _detail({
   imgJson: '',
   counterpartyMemberId: 0,
   counterpartyMemberName: '',
+  counterpartyMemberDeleted: false,
+);
+
+DetailDto _foreignLoanDetail({
+  int currencyId = 2,
+  int amountCents = 71234,
+  int currencyAmountCents = 10000,
+  int counterpartyMemberId = 1,
+  String counterpartyMemberName = '自己',
+}) => DetailDto(
+  id: 5,
+  detailType: 3,
+  timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+  amountCents: amountCents,
+  sign: '+',
+  categoryName: '借出',
+  accountName: '现金',
+  remark: '外币借款',
+  groupId: 30,
+  categoryId: 400,
+  accountId: 1,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: currencyAmountCents,
+  currencyId: currencyId,
+  currencyRateX1000: 9999,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  preferentialCents: 0,
+  refundCents: 0,
+  comboGroupId: 0,
+  comboName: '',
+  splitParentId: 0,
+  mergedIntoId: 0,
+  importBatchId: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  countsInRegularStats: false,
+  paid: false,
+  dueDateMs: 0,
+  photoCount: 0,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+  counterpartyMemberId: counterpartyMemberId,
+  counterpartyMemberName: counterpartyMemberName,
   counterpartyMemberDeleted: false,
 );
 
@@ -1491,6 +1570,138 @@ void main() {
     await tester.tap(find.text('.'), warnIfMissed: false);
     await tester.pump();
     expect(find.text('12'), findsOneWidget);
+  });
+
+  testWidgets('stage1_loan_foreign_edit_echo_save', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource(editDetail: _foreignLoanDetail());
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 71234,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+        );
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.text(r'US$ USD'), findsWidgets);
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('借出'), findsWidgets);
+    expect(find.text('自己'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    final previewCall = source.convertCalls.last;
+    expect(previewCall.selectedCurrencyId, 2);
+    expect(previewCall.inputCents, 10000);
+    expect(previewCall.existingCurrencyId, 2);
+
+    await tester.tap(find.text('确认'));
+    await tester.pumpAndSettle();
+    expect(source.saveCount, 1);
+    final saved = source.lastSave!;
+    expect(saved.editId, 5);
+    expect(saved.detailType, 3);
+    expect(saved.currencyId, 2);
+    expect(saved.amountCents, 10000);
+    expect(saved.counterpartyMemberId, isNull);
+  });
+
+  testWidgets('stage1_loan_foreign_edit_missing_rate_blocks_save', (
+    WidgetTester tester,
+  ) async {
+    final blocked = _FakeSource(editDetail: _foreignLoanDetail());
+    blocked.onConvert = ({
+      required bookId,
+      required selectedCurrencyId,
+      required inputCents,
+      required localDate,
+      required existingCurrencyId,
+    }) => throw const BridgeError(message: 'FX_ERR:rate_missing: no rate');
+    await _pumpPage(tester, blocked, editId: 5);
+    expect(find.textContaining('缺少可用汇率'), findsOneWidget);
+    await tester.tap(find.text('确认'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(blocked.saveCount, 0);
+    expect(find.text('100'), findsOneWidget);
+  });
+
+  testWidgets('stage1_loan_foreign_create_wheel_preview_and_save', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource();
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 71234,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+        );
+    await _pumpPage(tester, source);
+
+    await tester.tap(find.text('借贷'));
+    await tester.pumpAndSettle();
+    await _openWheel(tester);
+    await _chooseAllGroup(tester);
+    await _dragWheelSteps(tester, 1);
+    await _confirmWheel(tester);
+    await _enterAmount(tester, '100');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+
+    await tester.tap(find.text('对方'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自己').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认'));
+    await tester.pumpAndSettle();
+
+    expect(source.saveCount, 1);
+    final saved = source.lastSave!;
+    expect(saved.editId, 0);
+    expect(saved.detailType, 3);
+    expect(saved.currencyId, 2);
+    expect(saved.amountCents, 10000);
+    expect(saved.counterpartyMemberId, 1);
+  });
+
+  testWidgets('stage1_loan_foreign_edit_320_1_5x_screenshot', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeSource(editDetail: _foreignLoanDetail());
+    source.onConvert =
+        ({
+          required bookId,
+          required selectedCurrencyId,
+          required inputCents,
+          required localDate,
+          required existingCurrencyId,
+        }) => _dto(
+          amountCents: 71234,
+          selectedCurrencyId: selectedCurrencyId,
+          inputCents: inputCents,
+        );
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final shotKey = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shotKey,
+        child: _host(CreatePage(dataSource: source, editId: 5), textScale: 1.5),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await _saveShot(tester, shotKey, 'SCOPE59_loan_foreign_edit_320_1_5x.png');
   });
 
   testWidgets('stage1_synthetic_screenshots', (WidgetTester tester) async {

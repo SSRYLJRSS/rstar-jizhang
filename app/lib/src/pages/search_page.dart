@@ -91,8 +91,6 @@ class _SearchPageState extends State<SearchPage> {
 
   AppInfo? _info;
 
-  /// 标签 id → 名称（`DetailDto` 只带 tag_ids）。
-
   /// 最近备注（空输入态的 chips）。
   List<String> _recent = const <String>[];
 

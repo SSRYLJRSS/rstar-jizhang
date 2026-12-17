@@ -52,7 +52,7 @@ class AttrChip extends StatelessWidget {
             const SizedBox(width: Tokens.s4),
           ],
           ConstrainedBox(
-            // 长文案（商家名 / 常用备注）在 chip 内截断，避免撑破横滚行
+            // 长文案（常用备注等）在 chip 内截断，避免撑破横滚行
             constraints: const BoxConstraints(maxWidth: Tokens.s32 * 7),
             child: Text(
               label,

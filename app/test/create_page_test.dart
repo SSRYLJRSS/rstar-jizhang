@@ -9,7 +9,7 @@
 // - 选择分类后金额 / 备注 / 账户仍保留；
 // - 保存失败保留全部输入；
 // - 再记只清金额与备注；
-// - 编辑时未显式改成员，memberShares 为 null（ADR-0035 补丁语义）。
+// - 编辑时未显式改对方，`counterpartyMemberId` 按补丁语义提交（ADR-0081）。
 //
 // 页面数据访问通过 CreateDataSource 注入合成数据，不触碰真实账单与 Rust。
 
@@ -132,6 +132,10 @@ final List<CategoryDto> _incomeCats = <CategoryDto>[
   _cat(307, 20, '兼职'),
   _cat(308, 20, '其它收入'),
 ];
+final List<CategoryDto> _loanCats = <CategoryDto>[
+  _cat(400, 30, '借入'),
+  _cat(401, 30, '借出'),
+];
 
 final Map<int, List<CategoryGroupDto>> _groupsByType =
     <int, List<CategoryGroupDto>>{
@@ -171,17 +175,24 @@ final Map<int, List<CategoryGroupTreeDto>> _treeByType =
           categories: _incomeCats,
         ),
       ],
-      3: const <CategoryGroupTreeDto>[],
+      3: <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 30,
+          name: '借贷',
+          detailType: 3,
+          categories: _loanCats,
+        ),
+      ],
     };
 
 final Map<int, List<CategoryDto>> _catsByGroup = <int, List<CategoryDto>>{
   10: _foodCats,
   11: _trafficCats,
   20: _incomeCats,
-  30: const <CategoryDto>[],
+  30: _loanCats,
 };
 
-/// 编辑态合成明细：两名成员的历史分摊（UI 只回显，不改金额时不动分摊）。
+/// 编辑态合成支出明细（旧分摊字段已退场，只保留当前 DTO 字段）。
 DetailDto _editDetail({
   int amountCents = 1234,
   int refundCents = 0,
@@ -234,6 +245,59 @@ DetailDto _editDetail({
   counterpartyMemberDeleted: false,
 );
 
+/// 编辑态合成借贷明细：借出 12.34 / 借出分类 / 现金 / 对方「家人」/ 带还款日。
+DetailDto _loanDetail({
+  int counterpartyMemberId = 2,
+  String counterpartyMemberName = '家人',
+  bool counterpartyMemberDeleted = false,
+  int amountCents = 1234,
+  int categoryId = 401,
+  String categoryName = '借出',
+  int currencyId = 1,
+  int currencyAmountCents = 0,
+  int dueDateMs = 0,
+}) => DetailDto(
+  comboGroupId: 0,
+  id: 5,
+  detailType: 3,
+  timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+  amountCents: amountCents,
+  sign: '+',
+  categoryName: categoryName,
+  accountName: '现金',
+  remark: '旧借款',
+  groupId: 30,
+  categoryId: categoryId,
+  accountId: 1,
+  targetAccountId: 0,
+  targetAccountName: '',
+  currencyAmountCents: currencyAmountCents,
+  currencyId: currencyId,
+  currencyRateX1000: 1000,
+  currencyNote: '',
+  fromSrc: 0,
+  bxState: 0,
+  preferentialCents: 0,
+  refundCents: 0,
+  comboName: '',
+  splitParentId: 0,
+  mergedIntoId: 0,
+  importBatchId: 0,
+  feeCents: 0,
+  includeInBudget: true,
+  countsInRegularStats: false,
+  paid: false,
+  dueDateMs: dueDateMs,
+  photoCount: 0,
+  address: '',
+  linkId: 0,
+  checked: false,
+  imgJson: '',
+  counterpartyMemberId: counterpartyMemberId,
+  counterpartyMemberName: counterpartyMemberName,
+  counterpartyMemberDeleted: counterpartyMemberDeleted,
+);
+
 /// 合成模板：支出 9 元 / 早餐 / 现金，带备注。
 TemplateDto _template({int amountCents = 900}) => TemplateDto(
   id: 1,
@@ -261,14 +325,17 @@ class _FakeCreateDataSource implements CreateDataSource {
     AppInfo? appInfo,
     List<CurrencyDto>? currencies,
     List<BookDto>? books,
+    List<MemberDto>? members,
   }) : appInfo = appInfo ?? _appInfo,
        currencies = currencies ?? _currencies,
-       books = books ?? _books;
+       books = books ?? _books,
+       members = members ?? _members;
 
   final DetailDto? editDetail;
   final AppInfo appInfo;
   final List<CurrencyDto> currencies;
   final List<BookDto> books;
+  final List<MemberDto> members;
 
   final Map<String, String> configs = <String, String>{};
   int convertCount = 0;
@@ -332,7 +399,7 @@ class _FakeCreateDataSource implements CreateDataSource {
   Future<List<CurrencyDto>> loadCurrencies() async => currencies;
 
   @override
-  Future<List<MemberDto>> loadMembers(int bookId) async => _members;
+  Future<List<MemberDto>> loadMembers(int bookId) async => members;
 
   @override
   Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) async =>
@@ -961,9 +1028,7 @@ void main() {
     );
   });
 
-  testWidgets('编辑时未显式改成员，memberShares 为 null（不覆盖历史分摊）', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('编辑支出未改成员：不写旧分摊/标签/商家字段，显式清除对方为 0', (WidgetTester tester) async {
     final source = _FakeCreateDataSource(editDetail: _editDetail());
     await _pumpPage(tester, source, editId: 5);
 
@@ -976,9 +1041,7 @@ void main() {
     expect(input.counterpartyMemberId, 0);
   });
 
-  testWidgets('编辑旧分摊支出改金额：不再做分摊合计校验，且不写 memberShares', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('编辑旧分摊支出改金额：不做分摊合计校验，只提交对方补丁 0', (WidgetTester tester) async {
     final source = _FakeCreateDataSource(
       editDetail: _editDetail(amountCents: 1001),
     );
@@ -1442,5 +1505,217 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('12'), findsOneWidget);
+  });
+
+  testWidgets('借贷编辑入口回显金额/分类/对方/还款日/收付状态并走 saveDetailFull', (tester) async {
+    final due = DateTime(2026, 12, 20).millisecondsSinceEpoch;
+    final source = _FakeCreateDataSource(
+      editDetail: _loanDetail(
+        counterpartyMemberId: 2,
+        counterpartyMemberName: '家人',
+        amountCents: 1234,
+        dueDateMs: due,
+      ),
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.text('编辑明细'), findsOneWidget);
+    expect(find.text('12.34'), findsOneWidget);
+    expect(find.text('借出'), findsWidgets);
+    expect(find.text('家人'), findsOneWidget);
+    expect(find.text('2026-12-20'), findsOneWidget);
+    expect(find.text('未付款'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.detailType, 3);
+    expect(input.categoryId, 401);
+    expect(input.counterpartyMemberId, isNull, reason: '未改对方按补丁语义保持');
+    expect(input.paid, isFalse);
+    expect(input.dueDateMs, due);
+  });
+
+  testWidgets('借贷编辑改分类与金额保留对方，保存走 saveDetailFull', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _loanDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('借出').first);
+    await tester.tap(find.text('借入').last);
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byIcon(Icons.backspace_outlined));
+      await tester.pump();
+    }
+    await _enterAmount(tester, '20');
+    await _tapVisible(tester, find.text('确认'));
+
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.detailType, 3);
+    expect(input.categoryId, 400);
+    expect(input.amountCents, 2000);
+    expect(input.counterpartyMemberId, isNull);
+  });
+
+  testWidgets('借贷已删对方回显已删除，未改可直接保存', (tester) async {
+    final source = _FakeCreateDataSource(
+      editDetail: _loanDetail(
+        counterpartyMemberId: 2,
+        counterpartyMemberName: '旧友',
+        counterpartyMemberDeleted: true,
+      ),
+      members: const <MemberDto>[
+        MemberDto(
+          id: 1,
+          bookId: 1,
+          name: '自己',
+          isDefault: true,
+          avatarPath: '',
+          deleted: false,
+        ),
+      ],
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.text('旧友（已删除）'), findsOneWidget);
+    await _tapVisible(tester, find.text('确认'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.detailType, 3);
+    expect(input.counterpartyMemberId, isNull);
+  });
+
+  testWidgets('有 live 成员时新建借贷必选对方，选定后提交 member id', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('借贷'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('确认'));
+
+    expect(find.text('请选择借贷对方'), findsOneWidget);
+    expect(source.saveCount, 0);
+
+    await _tapVisible(tester, find.text('对方'));
+    await tester.tap(find.text('家人'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('确认'));
+
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.detailType, 3);
+    expect(input.counterpartyMemberId, 2);
+    expect(source.saveCount, 1);
+  });
+
+  testWidgets('无 live 成员时新建借贷允许不选对方并保存', (tester) async {
+    final source = _FakeCreateDataSource(members: const <MemberDto>[]);
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('借贷'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('确认'));
+
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.detailType, 3);
+    expect(input.counterpartyMemberId, 0);
+    expect(source.saveCount, 1);
+  });
+
+  testWidgets('借贷保存 MEMBER_ERR 本地化且保留输入', (tester) async {
+    final source = _FakeCreateDataSource()
+      ..saveError = const BridgeError(
+        message: '非法数据: MEMBER_ERR:counterparty_deleted: secret detail',
+      );
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('借贷'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('对方'));
+    await tester.tap(find.text('家人'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('确认'));
+
+    expect(find.text('所选对方成员已删除'), findsOneWidget);
+    expect(find.textContaining('secret detail'), findsNothing);
+    expect(find.textContaining('MEMBER_ERR'), findsNothing);
+    expect(find.text('12'), findsOneWidget);
+    expect(source.saveCount, 1);
+  });
+
+  testWidgets('借贷账户选择器禁用组合并显示组合不支持借贷提示', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _tapVisible(tester, find.text('借贷'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('现金'));
+
+    expect(find.text('组合账户不支持借贷'), findsOneWidget);
+    final segment = tester.widget<SegmentedButton<bool>>(
+      find.byType(SegmentedButton<bool>),
+    );
+    expect(
+      segment.segments.where((s) => s.value).single.enabled,
+      isFalse,
+      reason: '借贷档组合选项必须禁用',
+    );
+    await tester.tap(find.text('现金').last);
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('对方'));
+    await tester.tap(find.text('家人'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('确认'));
+
+    expect(source.comboSaveCount, 0);
+    expect(source.lastSave?.detailType, 3);
+  });
+
+  testWidgets('借贷带对方切非借贷需确认：取消保留，确认清除并传 0', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _loanDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('支出'));
+    expect(find.text('请先清除借贷对方再切换类型'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('对方'), findsOneWidget);
+    expect(find.text('家人'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('支出'));
+    await tester.tap(find.text('确认').last);
+    await tester.pumpAndSettle();
+    expect(find.text('对方'), findsNothing);
+    expect(find.text('付款账户'), findsOneWidget);
+    await _enterAmount(tester, '12');
+
+    await _tapVisible(tester, find.text('确认').last);
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.detailType, 0);
+    expect(input.counterpartyMemberId, 0);
+  });
+
+  testWidgets('借贷编辑改选 live 对方提交新 member id', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _loanDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('家人'));
+    await tester.tap(find.text('自己'));
+    await tester.pumpAndSettle();
+    expect(find.text('自己'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    final input = source.lastSave;
+    expect(input, isNotNull);
+    expect(input!.editId, 5);
+    expect(input.counterpartyMemberId, 1);
   });
 }

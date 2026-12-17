@@ -236,6 +236,11 @@ class _CreatePageState extends State<CreatePage> {
   /// 借贷对方是否被用户改过（编辑未改时按补丁语义不回写）。
   bool _memberTouched = false;
 
+  /// 已保存借贷对方的名字/软删标记：成员列表只含 live 成员，
+  /// 编辑旧借贷时靠它回显已删除对方（ADR-0081）。
+  String _counterpartyName = '';
+  bool _counterpartyDeleted = false;
+
   // ---- 币种 ----
   List<CurrencyDto> _currencies = [];
   int _currencyId = 0;
@@ -384,7 +389,7 @@ class _CreatePageState extends State<CreatePage> {
       if (editId != null) {
         final d = await widget.dataSource.loadDetail(editId);
         if (!mounted) return;
-        // 编辑白名单（借贷 / 系统行只读，口径同旧 UI load_edit_target）
+        // 编辑白名单（系统行只读；支出/收入/转账/借贷可编辑，ADR-0081）
         if (!detailEditable(d.detailType)) {
           _fail(stringsOf(context).msgSaveFailed);
           return;
@@ -443,8 +448,10 @@ class _CreatePageState extends State<CreatePage> {
     _currencyId = info.legacyAuditReadOnly ? 0 : info.currencyId.toInt();
     _existingCurrencyId = 0;
     _syncAmountDecimals();
-    // 支出/收入不再默认写成员分摊；借贷档原版默认「未选择」，需显式选对方。
+    // 成员只服务借贷对方选择；新建不预选，借贷有 live 成员时保存前必选。
     _selectedMemberId = null;
+    _counterpartyName = '';
+    _counterpartyDeleted = false;
   }
 
   /// 编辑态：把明细字段回填到表单（金额 / 分类 / 账户 / 时间 / 备注 / 属性）。
@@ -479,7 +486,9 @@ class _CreatePageState extends State<CreatePage> {
     _preferentialCents = d.preferentialCents;
     _feeCents = d.feeCents;
     final cp = d.counterpartyMemberId.toInt();
-    if (cp > 0) _selectedMemberId = cp;
+    _selectedMemberId = cp > 0 ? cp : null;
+    _counterpartyName = d.counterpartyMemberName;
+    _counterpartyDeleted = d.counterpartyMemberDeleted;
   }
 
   /// 切换账本：重新加载账本维度字典并清空已选（顶栏「账本名 ▾」）。
@@ -633,8 +642,35 @@ class _CreatePageState extends State<CreatePage> {
   // ==========================================================================
 
   /// 切档位：保留金额与账户，分类按新档位重载并默认第一个（§3.1）。
+  ///
+  /// 借贷带对方切到非借贷前先确认：取消保持原档；确认后显式清除对方，
+  /// 保存时按 `Some(0)` 提交（ADR-0081）。
   Future<void> _switchKind(EntryKind kind) async {
     if (kind == _kind) return;
+    final leavingLoanWithCounterparty =
+        _kind == EntryKind.loan &&
+        kind != EntryKind.loan &&
+        _selectedMemberId != null;
+    if (leavingLoanWithCounterparty) {
+      final s = stringsOf(context);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          content: Text(s.counterpartyPresent),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.confirm),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     // 原版四档各自持有页面状态：切走时记住当前档的分类，切回时还原。
     _kindPicked[_kind] = (_selectedGroup, _selectedCategory);
     final restored = _kindPicked[kind];
@@ -648,8 +684,14 @@ class _CreatePageState extends State<CreatePage> {
       if (kind == EntryKind.expense || kind == EntryKind.income) {
         _selectedTarget = null;
       }
-      // 借贷档不预选对方（原版「未选择」）。
-      if (!_memberTouched) {
+      if (leavingLoanWithCounterparty) {
+        _selectedMemberId = null;
+        _counterpartyName = '';
+        _counterpartyDeleted = false;
+        _memberTouched = true;
+        _memberError = null;
+      } else if (!_memberTouched) {
+        // 借贷档不预选对方（原版「未选择」）。
         _selectedMemberId = null;
       }
     });
@@ -736,6 +778,7 @@ class _CreatePageState extends State<CreatePage> {
   Future<AccountPick?> _pickAccount(
     String title, {
     bool allowCombo = false,
+    String? comboDisabledHint,
   }) async {
     final picked = await _withSheet(
       () => AccountPickerSheet.show(
@@ -744,6 +787,7 @@ class _CreatePageState extends State<CreatePage> {
         selectedId: _selectedAccount ?? 0,
         title: title,
         allowCombo: allowCombo,
+        comboDisabledHint: comboDisabledHint,
       ),
     );
     if (!mounted || picked == null) return null;
@@ -781,6 +825,7 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 借贷「对方」成员选择器（只读现有成员列表；支出/收入分摊入口已停用）。
   Future<void> _pickMember() async {
+    // 仅当账本有 live 成员时才有可选项；空列表由选择器显示空态。
     final m = await _withSheet(
       () => MemberPickerSheet.show(
         context: context,
@@ -791,6 +836,8 @@ class _CreatePageState extends State<CreatePage> {
     if (m == null || !mounted) return;
     setState(() {
       _selectedMemberId = m.id;
+      _counterpartyName = m.name;
+      _counterpartyDeleted = false;
       _memberTouched = true;
       _memberError = null;
     });
@@ -902,6 +949,8 @@ class _CreatePageState extends State<CreatePage> {
       // 标签/商家旧键已退场，不写回新账。
       _memberTouched = false;
       _selectedMemberId = null;
+      _counterpartyName = '';
+      _counterpartyDeleted = false;
       _bxTouched = false;
       _bxState = 0;
       _paid = true;
@@ -1217,7 +1266,7 @@ class _CreatePageState extends State<CreatePage> {
   // 保存
   // ==========================================================================
 
-  /// 保存（新建 / 编辑）：校验 → create_* / update_detail → 标签 / 分摊 / 报销态落库。
+  /// 保存（新建 / 编辑）：校验 → saveDetailFull（含借贷对方/选项补丁）/ saveCombo。
   ///
   /// [again] 为 true 表示「再记」：成功后停留本页，清空金额与备注，其余保留（§3.3）。
   Future<void> _save({required bool again}) async {
@@ -1234,7 +1283,10 @@ class _CreatePageState extends State<CreatePage> {
     final isCombo = comboParts != null && comboParts.length >= 2;
     final amountError = cents <= 0 ? s.msgEnterAmount : null;
     String? accountError = account == null ? s.msgSelectAccount : null;
-    if (isCombo) {
+    if (isCombo && _kind == EntryKind.loan) {
+      accountError ??= s.comboLoanNotAllowed;
+    }
+    if (isCombo && _kind != EntryKind.loan) {
       var comboSum = 0;
       for (final p in comboParts) {
         comboSum += p.amountCents.toInt();
@@ -1374,7 +1426,7 @@ class _CreatePageState extends State<CreatePage> {
                 ? ((_memberTouched || editId == null)
                       ? (_selectedMemberId ?? 0)
                       : null)
-                : 0,
+                : 0, // 非借贷显式清除（Some(0)），借贷带对方切类型由此同步清空
             bxState: writeBx ? _bxState : null,
             // RP-31：选项按补丁语义写入；不适用类型传 null，避免误写。
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
@@ -1438,10 +1490,12 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 保存错误文案：FX 稳定错误码走 `fxErrorText`，其余保留既有通用映射。
+  /// 保存错误文案：稳定错误码走对应解析器，其余保留既有通用映射。
   String _saveErrorText(Object e, RstarStrings s) {
     final raw = e is BridgeError ? e.message : '$e';
+    if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
     if (raw.contains('FX_ERR:')) return fxErrorText(e, s);
+    if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
     return userError(e, s, fallback: s.msgSaveFailed);
   }
 
@@ -1672,22 +1726,6 @@ class _CreatePageState extends State<CreatePage> {
         _attrChipRow1(s),
         const SizedBox(height: Tokens.s8),
         _attrChipRow2(s),
-        if (!isLoan && _memberError != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s8,
-              Tokens.s16,
-              0,
-            ),
-            child: Text(
-              _memberError!,
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: scheme.error,
-              ),
-            ),
-          ),
         if (_convertedHint.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -2439,7 +2477,10 @@ class _CreatePageState extends State<CreatePage> {
                 await _editCombo();
                 return;
               }
-              final a = await _pickAccount(s.accountLabel, allowCombo: true);
+              final a = await _pickAccount(
+                s.accountLabel,
+                comboDisabledHint: s.comboLoanNotAllowed,
+              );
               final picked = a?.account;
               if (picked != null && mounted) {
                 setState(() {
@@ -2469,7 +2510,7 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 借贷「对方」表单行（成员选择器为单选；不改造成多人分摊编辑器）。
+  /// 借贷「对方」表单行（成员选择器为单选，仅绑定对方成员引用）。
   Widget _memberRow(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     final hasMember = _selectedMemberId != null;
@@ -2577,14 +2618,17 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 借贷对方名称（未选时「未选择」；旧引用已软删成员回退已删除）。
+  /// 借贷对方名称（未选时「未选择」；旧引用已软删成员显示已删除）。
   String _memberName(RstarStrings s) {
     final selected = _selectedMemberId;
     if (selected == null) return s.unselected;
     for (final m in _members) {
       if (m.id == selected) return m.name;
     }
-    return s.memberDeletedFallback;
+    final name = _counterpartyDeleted || _counterpartyName.isNotEmpty
+        ? _counterpartyName
+        : '';
+    return s.memberDeletedLabel(name);
   }
 
   AccountDto? _accountById(int? id) {
@@ -2660,7 +2704,7 @@ class _CreatePageState extends State<CreatePage> {
                     const SizedBox(width: Tokens.s8),
                     Expanded(
                       child: Text(
-                        hasAddress ? _address : s.shopAddress,
+                        hasAddress ? _address : s.detailAddress,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -2930,12 +2974,12 @@ class _CreatePageState extends State<CreatePage> {
     final text = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(s.shopAddress),
+        title: Text(s.detailAddress),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLength: 200,
-          decoration: InputDecoration(labelText: s.shopAddress),
+          decoration: InputDecoration(labelText: s.detailAddress),
         ),
         actions: <Widget>[
           TextButton(

@@ -172,6 +172,7 @@ Widget _listHost({
   BookListLoader? loadBooks,
   BookTransferLoader? transferToBook,
   TransferComboExpandLoader? expandTransferCombos,
+  BookMemberLoader? loadMembers,
   AppInfo? info,
   CurrencyInfo? currency,
 }) {
@@ -198,6 +199,7 @@ Widget _listHost({
         loadBooks: loadBooks,
         transferToBook: transferToBook,
         expandTransferCombos: expandTransferCombos,
+        loadMembers: loadMembers,
         initialInfo: info ?? _info,
       ),
     ),
@@ -1400,6 +1402,83 @@ void main() {
         findsNothing,
       );
       expect(find.byKey(const Key('targetBook_7')), findsOneWidget);
+    });
+
+    testWidgets('借贷无对方迁往有 live 成员的账本：目标选定后拦截并提示', (tester) async {
+      final queried = <int>[];
+      final transfers = <(BookTransferInput, bool)>[];
+      await tester.pumpWidget(
+        _listHost(
+          arguments: const <String, Object>{'bookId': 8},
+          loadMonth: _monthLoader(<DetailDto>[_detail(id: 1, detailType: 3)]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Drilled'),
+          ],
+          loadMembers: (int bookId) async {
+            queried.add(bookId);
+            return const <MemberDto>[
+              MemberDto(
+                id: 1,
+                bookId: 7,
+                name: 'Self',
+                isDefault: true,
+                avatarPath: '',
+                deleted: false,
+              ),
+            ];
+          },
+          transferToBook: (input, move) async => transfers.add((input, move)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      await tester.tap(find.byKey(const Key('targetBook_7')));
+      await tester.pumpAndSettle();
+
+      expect(queried, <int>[7]);
+      expect(
+        find.text(
+          'Select a counterparty for loans before transferring to a book with members',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(transfers, isEmpty);
+    });
+
+    testWidgets('借贷无对方迁往无 live 成员的账本：放行到确认弹窗', (tester) async {
+      await tester.pumpWidget(
+        _listHost(
+          arguments: const <String, Object>{'bookId': 8},
+          loadMonth: _monthLoader(<DetailDto>[_detail(id: 1, detailType: 3)]),
+          loadBooks: () async => <BookDto>[
+            _book(7, 'Home', isCurrent: true),
+            _book(8, 'Drilled'),
+          ],
+          loadMembers: (int bookId) async => const <MemberDto>[
+            MemberDto(
+              id: 1,
+              bookId: 7,
+              name: 'Old',
+              isDefault: true,
+              avatarPath: '',
+              deleted: true,
+            ),
+          ],
+          transferToBook: (input, move) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterBatchAndTap(tester, 'moveBook');
+      await tester.tap(find.byKey(const Key('targetBook_7')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.textContaining('This will include 1 entries.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('目标账本选择器：排除钻取的源账本，非人民币目标置灰并显示原因', (tester) async {

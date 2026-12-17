@@ -44,8 +44,6 @@ abstract class RstarStrings {
   String get quickCycle; // 周期（快捷入口）
   String get quickReimburse; // 报销（快捷入口）
   String get quickReceivable; // 应收（快捷入口）
-  String get quickTagsShops; // 标签（快捷入口）
-  String get quickMembers; // 成员（快捷入口）
   String get quickLinks; // 关联（快捷入口）
   String get quickBackup; // 备份（快捷入口）
   String get quickImportExport; // 导入导出（快捷入口）
@@ -428,7 +426,7 @@ abstract class RstarStrings {
   /// 源明细不存在或已删除。
   String get transferSourceMissing;
 
-  /// 源账户/分类/标签/关联缺失。
+  /// 源账户或分类缺失。
   String get transferSourceAssetMissing;
 
   /// 源数据无效。
@@ -440,7 +438,7 @@ abstract class RstarStrings {
   /// 选中的明细已删除。
   String get transferDeleted;
 
-  /// 目标账本存在同名账户/分类/标签/关联组。
+  /// 目标账本存在同名账户/分类/关联组。
   String get transferDuplicate;
 
   /// 组合账户含退款，整组不能转移。
@@ -452,7 +450,7 @@ abstract class RstarStrings {
   /// 拆分或合并相关的明细不能转移。
   String get transferSplitMerge;
 
-  /// 成员分摊的明细不能转移。
+  /// 带借贷对方的明细不能转移。
   String get transferMember;
 
   /// 预记明细不能转移。
@@ -654,9 +652,6 @@ abstract class RstarStrings {
   String get payAccount; // 付款账户
   String get receiveAccount; // 收款账户
   String get unselected; // 未选择（借贷对方）
-  String get noMember; // 无成员（成员 chip）
-  String get noTag; // 无标签
-  String get noShop; // 无商家
   String get noDiscount; // 无优惠
   String get discountLabel; // 优惠
   String get noRefund; // 无退款
@@ -703,15 +698,7 @@ abstract class RstarStrings {
   String get recentRemarkTitle; // 常用备注
   String get noRecentRemark; // 暂无常用备注
   String get templates; // 模板（顶栏 ♡）
-  String get manageTagsShops; // 标签与商家
-  String get tagColor; // 标签颜色
-  String get shopAddress; // 商家地址
-  String get addTag; // 新建标签
-  String get addShop; // 新建商家
-  String get manageGroups; // 分组管理（标签/商家）
-  String get addGroup; // 新建分组
-  String get groupName; // 分组名
-  String get ungrouped; // 未分组
+  String get detailAddress; // 明细地址（占位/编辑标题与标签）
   String get memberPickerTitle; // 借贷对方选择器标题
   String get manageMembers; // 成员管理
   String get addMember; // 新建成员
@@ -733,9 +720,6 @@ abstract class RstarStrings {
   String get msgTemplateSaved; // 模板已保存
   String get msgTemplateNameRequired; // 请输入模板名称
   String get msgNoTemplates; // 暂无模板
-  String get tagsEmpty; // 暂无标签
-  String get shopsEmpty; // 暂无商家
-  String get groupsEmpty; // 暂无分组（标签 / 商家分组列表空态）
   String get membersEmpty; // 暂无成员
   String get refundTitle; // 退款
   String get addRefund; // 新增退款
@@ -822,7 +806,7 @@ abstract class RstarStrings {
   String get emptyMonthDetails; // 本月还没有记录
   String get monthPickerTitle; // 选择月份（明细页 🗓）
   String get searchHint; // 请输入关键字（搜索框占位）
-  String get searchTip; // 可输入金额、分类、标签、商家和备注
+  String get searchTip; // 可输入金额、分类和备注
   String get searchTipFilter; // 点击右上角漏斗可进行高级筛选
   String get searchFilterTitle; // 高级筛选
   String get searchNoResult; // 没有找到相关记录
@@ -848,9 +832,6 @@ abstract class RstarStrings {
   String get filterBook; // 账本（筛选项）
   String get filterCategory; // 分类（筛选项）
   String get filterAccount; // 账户（筛选项）
-  String get filterTag; // 标签（筛选项）
-  String get filterMember; // 成员（筛选项）
-  String get filterShop; // 商家（筛选项）
   String get filterCurrency; // 币种（筛选项）
   String get filterAmountRangeNote; // 金额区间币种说明
   String get filterBx; // 报销（筛选项）
@@ -2340,8 +2321,7 @@ abstract class RstarStrings {
   /// 「更多 → 批量管理」。
   String get batchManage;
 
-  /// 批量工具栏：添加标签 / 修改备注。
-  String get batchAddTags;
+  /// 批量工具栏：修改备注。
   String get batchSetRemark;
   String get batchLink; // 加入关联（批量）
   String get batchCheck; // 标记已核对（批量）
@@ -2434,34 +2414,17 @@ abstract class RstarStrings {
   /// 收入构成卡标题。
   String get reportIncomeBreakdown;
 
-  /// 维度：标签。
-  String get dimTag;
-
-  /// 维度：成员。
-  String get dimMember;
-
   /// 维度：账户。
   String get dimAccount;
-
-  /// 维度：商家。
-  String get dimShop;
 
   /// 空值桶：未设置分类。
   String get reportEmptyCategory;
 
-  /// 空值桶：无标签。
-
-  /// 空值桶：未设置成员。
-
   /// 空值桶：未设置账户。
   String get reportEmptyAccount;
 
-  /// 空值桶：未填写商家。
-
   /// 字典缺失的历史 id 桶（不暴露 id）。
   String get reportUnknownItem;
-
-  /// 标签/成员多归属口径说明。
 
   /// Top5 之外的合并桶。
   String get reportOther;
@@ -3387,10 +3350,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get quickReceivable => '应收';
   @override
-  String get quickTagsShops => '标签';
-  @override
-  String get quickMembers => '成员';
-  @override
   String get quickLinks => '关联';
   @override
   String get quickBackup => '备份';
@@ -3885,10 +3844,10 @@ class RstarStringsZh extends RstarStrings {
   String get moveToBook => '迁移到其他账本';
   @override
   String moveToBookHint(String name) =>
-      '迁移会把这些明细从当前账本移到「$name」，原账本不再保留。目标账本缺少的账户、分类、标签、关联组会自动创建；商家只保留名字快照；组合账户整组一起处理；拆分、合并、退款、成员分摊、预记和系统记录不能转移。';
+      '迁移会把这些明细从当前账本移到「$name」，原账本不再保留。目标账本缺少的账户、分类会自动创建；组合账户整组一起处理；拆分、合并、退款、预记和系统记录不能转移；带借贷对方的明细不能转移，无对方的借贷在目标账本有成员时需先选择对方。';
   @override
   String copyToBookHint(String name) =>
-      '复制会把这些明细复制到「$name」，原账本保持不变。目标账本缺少的账户、分类、标签、关联组会自动创建；商家只保留名字快照；组合账户整组一起处理；拆分、合并、退款、成员分摊、预记和系统记录不能转移。';
+      '复制会把这些明细复制到「$name」，原账本保持不变。目标账本缺少的账户、分类会自动创建；组合账户整组一起处理；拆分、合并、退款、预记和系统记录不能转移；带借贷对方的明细不能转移，无对方的借贷在目标账本有成员时需先选择对方。';
   @override
   String get noOtherBook => '没有其他账本可接收';
   @override
@@ -3919,7 +3878,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get transferSourceMissing => '源明细不存在或已删除';
   @override
-  String get transferSourceAssetMissing => '源账户、分类、标签或关联缺失';
+  String get transferSourceAssetMissing => '源账户或分类缺失';
   @override
   String get transferSourceInvalid => '源数据无效，无法转移';
   @override
@@ -4088,12 +4047,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get unselected => '未选择';
   @override
-  String get noMember => '无成员';
-  @override
-  String get noTag => '无标签';
-  @override
-  String get noShop => '无商家';
-  @override
   String get noDiscount => '无优惠';
   @override
   String get discountLabel => '优惠';
@@ -4186,23 +4139,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get templates => '模板';
   @override
-  String get manageTagsShops => '标签与商家';
-  @override
-  String get tagColor => '标签颜色';
-  @override
-  String get shopAddress => '商家地址';
-  @override
-  String get addTag => '新建标签';
-  @override
-  String get addShop => '新建商家';
-  @override
-  String get manageGroups => '分组管理';
-  @override
-  String get addGroup => '新建分组';
-  @override
-  String get groupName => '分组名';
-  @override
-  String get ungrouped => '未分组';
+  String get detailAddress => '地址';
   @override
   String get memberPickerTitle => '选择借贷对方';
   @override
@@ -4249,12 +4186,6 @@ class RstarStringsZh extends RstarStrings {
   String get msgTemplateNameRequired => '请输入模板名称';
   @override
   String get msgNoTemplates => '暂无模板';
-  @override
-  String get tagsEmpty => '暂无标签；新建后会出现在记一笔的标签选择器';
-  @override
-  String get shopsEmpty => '暂无商家；新建后可在记一笔中选择';
-  @override
-  String get groupsEmpty => '还没有分组；新建后会显示在这里';
   @override
   String get membersEmpty => '暂无成员；新建后可在借贷时选择为对方';
   @override
@@ -4432,9 +4363,9 @@ class RstarStringsZh extends RstarStrings {
       case 'budget_items_scope_cleaned':
         return '清理预算范围旧字段';
       case 'saved_filter_fields_cleaned':
-        return '清理保存筛选旧字段';
+        return migrationV12CleanupSavedFilters;
       case 'template_fields_cleaned':
-        return '清理模板旧字段';
+        return migrationV12CleanupTemplates;
       case 'auto_maps_removed':
         return migrationV12CleanupAutoMaps;
       default:
@@ -4580,12 +4511,6 @@ class RstarStringsZh extends RstarStrings {
   String get filterCategory => '分类';
   @override
   String get filterAccount => '账户';
-  @override
-  String get filterTag => '标签';
-  @override
-  String get filterMember => '成员';
-  @override
-  String get filterShop => '商家';
   @override
   String get filterCurrency => '币种';
   @override
@@ -5104,7 +5029,7 @@ class RstarStringsZh extends RstarStrings {
   String get backupPlain => '不加密';
   @override
   String get backupPlainWarning =>
-      '不加密的 .rstar 可被任何拿到文件的人直接打开，包内的账单、商家与照片都会暴露。仍要继续？';
+      '不加密的 .rstar 可被任何拿到文件的人直接打开，包内的账单与照片都会暴露。仍要继续？';
   @override
   String get backupEncryptedBadge => '已加密';
   @override
@@ -5752,8 +5677,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get batchManage => '批量管理';
   @override
-  String get batchAddTags => '添加标签';
-  @override
   String get batchSetRemark => '修改备注';
   @override
   String get batchLink => '加入关联';
@@ -5838,13 +5761,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get reportIncomeBreakdown => '收入构成';
   @override
-  String get dimTag => '标签';
-  @override
-  String get dimMember => '成员';
-  @override
   String get dimAccount => '账户';
-  @override
-  String get dimShop => '商家';
   @override
   String get reportEmptyCategory => '未设置分类';
   @override
@@ -6125,7 +6042,7 @@ class RstarStringsZh extends RstarStrings {
   String get csvFieldMappingTitle => '字段对应（14 列）';
   @override
   String get csvFieldMappingBody =>
-      '类型、日期、大类、小类、金额、账户、账户2、报销、备注、图片、角色、标签、币种、商家';
+      '类型、日期、大类、小类、金额、账户、账户2、报销、备注、图片、币种、基准金额、原币金额、汇率x1000';
   @override
   String get importResultTitle => '上次导入结果';
   @override
@@ -6506,10 +6423,6 @@ class RstarStringsEn extends RstarStrings {
   String get quickReimburse => 'Reimburse';
   @override
   String get quickReceivable => 'Receivables';
-  @override
-  String get quickTagsShops => 'Tags';
-  @override
-  String get quickMembers => 'Members';
   @override
   String get quickLinks => 'Links';
   @override
@@ -7021,10 +6934,10 @@ class RstarStringsEn extends RstarStrings {
   String get moveToBook => 'Move to another book';
   @override
   String moveToBookHint(String name) =>
-      'Moves these entries to "$name" and removes them from the current book. Missing accounts, categories, tags and link groups in the target book are created automatically; shops keep only the name snapshot; combo accounts move as a whole group; split, merged, refunded, member-split, pre-recorded and system entries cannot be transferred.';
+      'Moves these entries to "$name" and removes them from the current book. Missing accounts and categories in the target book are created automatically; combo accounts move as a whole group; split, merged, refunded, pre-recorded and system entries cannot be transferred; entries with a loan counterparty cannot be transferred, and loans without a counterparty need one selected when the target book has members.';
   @override
   String copyToBookHint(String name) =>
-      'Copies these entries to "$name" and leaves the current book unchanged. Missing accounts, categories, tags and link groups in the target book are created automatically; shops keep only the name snapshot; combo accounts are copied as a whole group; split, merged, refunded, member-split, pre-recorded and system entries cannot be copied.';
+      'Copies these entries to "$name" and leaves the current book unchanged. Missing accounts and categories in the target book are created automatically; combo accounts are copied as a whole group; split, merged, refunded, pre-recorded and system entries cannot be copied; entries with a loan counterparty cannot be copied, and loans without a counterparty need one selected when the target book has members.';
   @override
   String get noOtherBook => 'No other book available';
   @override
@@ -7060,7 +6973,7 @@ class RstarStringsEn extends RstarStrings {
       'Source entry does not exist or was deleted';
   @override
   String get transferSourceAssetMissing =>
-      'A source account, category, tag or link is missing';
+      'A source account or category is missing';
   @override
   String get transferSourceInvalid => 'Source data is invalid';
   @override
@@ -7243,12 +7156,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get unselected => 'Not selected';
   @override
-  String get noMember => 'No member';
-  @override
-  String get noTag => 'No tag';
-  @override
-  String get noShop => 'No merchant';
-  @override
   String get noDiscount => 'No discount';
   @override
   String get discountLabel => 'Discount';
@@ -7341,23 +7248,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get templates => 'Templates';
   @override
-  String get manageTagsShops => 'Tags & merchants';
-  @override
-  String get tagColor => 'Tag color';
-  @override
-  String get shopAddress => 'Merchant address';
-  @override
-  String get addTag => 'New tag';
-  @override
-  String get addShop => 'New merchant';
-  @override
-  String get manageGroups => 'Manage groups';
-  @override
-  String get addGroup => 'New group';
-  @override
-  String get groupName => 'Group name';
-  @override
-  String get ungrouped => 'Ungrouped';
+  String get detailAddress => 'Address';
   @override
   String get memberPickerTitle => 'Select counterparty';
   @override
@@ -7406,14 +7297,6 @@ class RstarStringsEn extends RstarStrings {
   String get msgTemplateNameRequired => 'Enter a template name';
   @override
   String get msgNoTemplates => 'No templates yet';
-  @override
-  String get tagsEmpty =>
-      'No tags yet; new tags will appear in the entry tag picker';
-  @override
-  String get shopsEmpty =>
-      'No merchants yet; new merchants can be picked when recording';
-  @override
-  String get groupsEmpty => 'No groups yet; new groups will show up here';
   @override
   String get membersEmpty =>
       'No members yet; add one to use as a loan counterparty';
@@ -7603,9 +7486,9 @@ class RstarStringsEn extends RstarStrings {
       case 'budget_items_scope_cleaned':
         return 'Legacy budget scopes cleaned';
       case 'saved_filter_fields_cleaned':
-        return 'Legacy saved filter fields cleaned';
+        return migrationV12CleanupSavedFilters;
       case 'template_fields_cleaned':
-        return 'Legacy template fields cleaned';
+        return migrationV12CleanupTemplates;
       case 'auto_maps_removed':
         return migrationV12CleanupAutoMaps;
       default:
@@ -7755,12 +7638,6 @@ class RstarStringsEn extends RstarStrings {
   String get filterCategory => 'Category';
   @override
   String get filterAccount => 'Account';
-  @override
-  String get filterTag => 'Tag';
-  @override
-  String get filterMember => 'Member';
-  @override
-  String get filterShop => 'Merchant';
   @override
   String get filterCurrency => 'Currency';
   @override
@@ -8316,7 +8193,7 @@ class RstarStringsEn extends RstarStrings {
   String get backupPlain => 'No password';
   @override
   String get backupPlainWarning =>
-      'An unencrypted .rstar can be opened by anyone who gets the file, exposing bills, merchants and photos. Continue?';
+      'An unencrypted .rstar can be opened by anyone who gets the file, exposing bills and photos. Continue?';
   @override
   String get backupEncryptedBadge => 'Encrypted';
   @override
@@ -9039,8 +8916,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get batchManage => 'Select entries';
   @override
-  String get batchAddTags => 'Add tags';
-  @override
   String get batchSetRemark => 'Edit note';
   @override
   String get batchLink => 'Add to group';
@@ -9126,13 +9001,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get reportIncomeBreakdown => 'Income breakdown';
   @override
-  String get dimTag => 'Tag';
-  @override
-  String get dimMember => 'Member';
-  @override
   String get dimAccount => 'Account';
-  @override
-  String get dimShop => 'Merchant';
   @override
   String get reportEmptyCategory => 'No category';
   @override
@@ -9430,7 +9299,7 @@ class RstarStringsEn extends RstarStrings {
   String get csvFieldMappingTitle => 'Field mapping (14 columns)';
   @override
   String get csvFieldMappingBody =>
-      'Type, date, group, category, amount, account, account 2, reimbursement, note, image, role, tags, currency, merchant';
+      'Type, date, group, category, amount, account, account 2, reimbursement, note, image, currency, base amount, original amount, rate x1000';
   @override
   String get importResultTitle => 'Last import result';
   @override

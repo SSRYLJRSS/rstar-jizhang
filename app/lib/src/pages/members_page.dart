@@ -14,10 +14,52 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 
+/// 新建/编辑成员回调（生产走 bridge；测试注入合成数据）。
+typedef MemberSaveCallback = Future<void> Function({
+  required int id,
+  required String name,
+  required bool isDefault,
+});
+
 /// 成员管理页。
 class MembersPage extends StatefulWidget {
   /// 创建页面。
-  const MembersPage({super.key});
+  const MembersPage({
+    super.key,
+    this.bookId,
+    this.loadMembers,
+    this.insertMember,
+    this.updateMember,
+    this.deleteMember,
+    this.setAvatar,
+    this.pickAvatar,
+  });
+
+  /// 预置账本 id（测试注入；null = 启动时 `ensureDb()`）。
+  final int? bookId;
+
+  /// 成员列表加载（null = 调用 bridge `listMembers`）。
+  final Future<List<MemberDto>> Function(int bookId)? loadMembers;
+
+  /// 新建成员（null = 调用 bridge `insertMember`）。
+  final Future<int> Function({
+    required int bookId,
+    required String name,
+    required bool isDefault,
+  })?
+  insertMember;
+
+  /// 编辑成员（null = 调用 bridge `updateMember`）。
+  final MemberSaveCallback? updateMember;
+
+  /// 软删成员（null = 调用 bridge `softDeleteMember`）。
+  final Future<void> Function(int id)? deleteMember;
+
+  /// 设置头像（null = 调用 bridge `setMemberAvatar`）。
+  final Future<void> Function(int id, String avatarPath)? setAvatar;
+
+  /// 选取并保存头像（null = `pickAndStorePhoto(camera: false)`）。
+  final Future<String?> Function(int bookId)? pickAvatar;
 
   @override
   State<MembersPage> createState() => _MembersPageState();
@@ -37,11 +79,14 @@ class _MembersPageState extends State<MembersPage> {
 
   Future<void> _load() async {
     try {
-      final info = await ensureDb();
-      final members = await listMembers(bookId: info.bookId);
+      final bookId = widget.bookId ?? (await ensureDb()).bookId;
+      final loader = widget.loadMembers;
+      final members = loader != null
+          ? await loader(bookId)
+          : await listMembers(bookId: bookId);
       if (!mounted) return;
       setState(() {
-        _bookId = info.bookId;
+        _bookId = bookId;
         _members = members;
         _loading = false;
         _error = null;
@@ -57,53 +102,40 @@ class _MembersPageState extends State<MembersPage> {
   }
 
   Future<void> _edit([MemberDto? member]) async {
-    final s = stringsOf(context);
-    final name = TextEditingController(text: member?.name ?? '');
-    var isDefault = member?.isDefault ?? false;
-    final saved = await showDialog<bool>(
+    final result = await showDialog<({String name, bool isDefault})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(member == null ? s.addMember : s.editMember),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TextField(
-                controller: name,
-                autofocus: true,
-                decoration: InputDecoration(labelText: s.name),
-              ),
-              const SizedBox(height: Tokens.s8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: isDefault,
-                title: Text(s.defaultMember),
-                onChanged: (bool? v) =>
-                    setDialogState(() => isDefault = v ?? false),
-              ),
-            ],
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(s.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(s.save),
-            ),
-          ],
-        ),
-      ),
+      builder: (dialogContext) => _MemberEditDialog(member: member),
     );
-    final text = name.text.trim();
-    name.dispose();
-    if (saved != true || !mounted || text.isEmpty) return;
+    if (result == null || !mounted) return;
+    final text = result.name.trim();
+    if (text.isEmpty) return;
     try {
       if (member == null) {
-        await insertMember(bookId: _bookId, name: text, isDefault: isDefault);
+        final insert = widget.insertMember;
+        if (insert != null) {
+          await insert(
+            bookId: _bookId,
+            name: text,
+            isDefault: result.isDefault,
+          );
+        } else {
+          await insertMember(
+            bookId: _bookId,
+            name: text,
+            isDefault: result.isDefault,
+          );
+        }
       } else {
-        await updateMember(id: member.id, name: text, isDefault: isDefault);
+        final update = widget.updateMember;
+        if (update != null) {
+          await update(id: member.id, name: text, isDefault: result.isDefault);
+        } else {
+          await updateMember(
+            id: member.id,
+            name: text,
+            isDefault: result.isDefault,
+          );
+        }
       }
       await _load();
     } catch (e) {
@@ -140,12 +172,24 @@ class _MembersPageState extends State<MembersPage> {
     );
     if (action == null || !mounted) return;
     try {
+      final setAvatar = widget.setAvatar;
       if (action == 'pick') {
-        final path = await pickAndStorePhoto(bookId: _bookId, camera: false);
+        final picker = widget.pickAvatar;
+        final path = picker != null
+            ? await picker(_bookId)
+            : await pickAndStorePhoto(bookId: _bookId, camera: false);
         if (path == null) return;
-        await setMemberAvatar(id: member.id, avatarPath: path);
+        if (setAvatar != null) {
+          await setAvatar(member.id, path);
+        } else {
+          await setMemberAvatar(id: member.id, avatarPath: path);
+        }
       } else {
-        await setMemberAvatar(id: member.id, avatarPath: '');
+        if (setAvatar != null) {
+          await setAvatar(member.id, '');
+        } else {
+          await setMemberAvatar(id: member.id, avatarPath: '');
+        }
       }
       await _load();
     } catch (e) {
@@ -173,7 +217,12 @@ class _MembersPageState extends State<MembersPage> {
     );
     if (ok != true || !mounted) return;
     try {
-      await softDeleteMember(id: member.id);
+      final delete = widget.deleteMember;
+      if (delete != null) {
+        await delete(member.id);
+      } else {
+        await softDeleteMember(id: member.id);
+      }
       await _load();
     } catch (e) {
       if (mounted) _snack(userError(e, s, fallback: s.msgDeleteFailed));
@@ -281,6 +330,68 @@ class _MembersPageState extends State<MembersPage> {
           );
         },
       ),
+    );
+  }
+}
+
+/// 新建/编辑成员对话框：自持输入控制器，避免退出动画期间使用已释放控制器。
+class _MemberEditDialog extends StatefulWidget {
+  const _MemberEditDialog({this.member});
+
+  final MemberDto? member;
+
+  @override
+  State<_MemberEditDialog> createState() => _MemberEditDialogState();
+}
+
+class _MemberEditDialogState extends State<_MemberEditDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.member?.name ?? '',
+  );
+  late bool _isDefault = widget.member?.isDefault ?? false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(widget.member == null ? s.addMember : s.editMember),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: _name,
+              autofocus: true,
+              decoration: InputDecoration(labelText: s.name),
+            ),
+            const SizedBox(height: Tokens.s8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _isDefault,
+              title: Text(s.defaultMember),
+              onChanged: (bool? v) => setState(() => _isDefault = v ?? false),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context)
+                  .pop((name: _name.text, isDefault: _isDefault)),
+          child: Text(s.save),
+        ),
+      ],
     );
   }
 }

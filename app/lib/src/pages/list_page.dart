@@ -101,6 +101,9 @@ typedef TransferComboExpandLoader = Future<TransferComboExpansionDto> Function(
   List<int> ids,
 );
 
+/// 账本成员列表（转移借贷无对方时检查目标账本是否有 live 成员；测试注入）。
+typedef BookMemberLoader = Future<List<MemberDto>> Function(int bookId);
+
 /// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
 ///
 /// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
@@ -313,6 +316,7 @@ class ListPage extends StatefulWidget {
     this.loadBooks,
     this.transferToBook,
     this.expandTransferCombos,
+    this.loadMembers,
     this.initialInfo,
   });
 
@@ -348,6 +352,9 @@ class ListPage extends StatefulWidget {
 
   /// 组合展开预览（null = 调用 bridge `expandTransferCombos`）。
   final TransferComboExpandLoader? expandTransferCombos;
+
+  /// 目标账本成员查询（null = 调用 bridge `listMembers`）。
+  final BookMemberLoader? loadMembers;
 
   /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
   final AppInfo? initialInfo;
@@ -968,6 +975,12 @@ class _ListPageState extends State<ListPage> {
     return expandTransferCombos(ids: Int64List.fromList(ids));
   }
 
+  Future<List<MemberDto>> _queryMembers(int bookId) {
+    final loader = widget.loadMembers;
+    if (loader != null) return loader(bookId);
+    return listMembers(bookId: bookId);
+  }
+
   Future<void> _submitBookTransfer(BookTransferInput input, bool move) async {
     final loader = widget.transferToBook;
     if (loader != null) {
@@ -983,9 +996,9 @@ class _ListPageState extends State<ListPage> {
 
   /// 跨账本转移的本地结构预检（基于已加载的 DTO，先挡下必然被拒的行）。
   ///
-  /// bridge 仍按 ADR-0075 §6 做权威校验；[DetailDto.hasMemberSplit] 已由
-  /// Rust 按「真实分摊」口径计算（单个默认成员全额视同无分摊，见 ADR-0076），
-  /// `is_pre`、合并结果来源等未在 DTO 暴露的继续由 bridge 返回错误码后映射文案。
+  /// bridge 仍按 ADR-0075 §6 做权威校验；ADR-0081 后借贷对方按
+  /// `counterpartyMemberId` 判断（带对方含已删旧引用即拒），
+  /// 无对方且目标账本有 live 成员的情况在选定目标后另行拦截。
   String? _transferPrecheckError(List<DetailDto> rows, RstarStrings s) {
     for (final row in rows) {
       if (row.fromSrc == 5) return s.transferRefund;
@@ -1073,6 +1086,26 @@ class _ListPageState extends State<ListPage> {
     );
     if (target == null || !mounted) return;
     final selectedRows = _selectedRows();
+    // 无对方的借贷迁到有 live 成员的账本会被 Rust 拒（ADR-0081）：先提示。
+    final needsCounterparty = selectedRows.any(
+      (row) => row.detailType == 3 && row.counterpartyMemberId == 0,
+    );
+    if (needsCounterparty) {
+      List<MemberDto> targetMembers;
+      try {
+        targetMembers = await _queryMembers(target.id.toInt());
+      } catch (e) {
+        debugPrint('[list] load target members failed: ${errorText(e)}');
+        if (!mounted) return;
+        _snack(s.transferFailed);
+        return;
+      }
+      if (!mounted) return;
+      if (targetMembers.any((m) => !m.deleted)) {
+        _snack(s.transferCounterpartyRequired);
+        return;
+      }
+    }
     final hasCombo = selectedRows.any((row) => row.comboGroupId > 0);
     TransferComboExpansionDto? expansion;
     if (hasCombo) {
@@ -2188,9 +2221,9 @@ class _ListPageState extends State<ListPage> {
 ///
 /// 对齐规格 §1.1（v5.2 三段式：圆标 / 主副文本 / 金额与账户）：
 /// - 第一行：分类名；
-/// - 第二行：`HH:mm · 商家（无商家退备注）`；
+/// - 第二行：`HH:mm · 备注`（无备注只留时间）；
 /// - 右列：金额（支出红 `-x.xx` / 收入绿 `+x.xx`，等宽数字由 [MoneyText] 保证）+ 账户名；
-/// - 第三行：`#标签`（primary）+ 标记（待报销/已报销/退款/不计入收支）；
+/// - 第三行：状态标记（待报销/已报销/退款/组合/不计入收支）；
 /// - 行尾：周期生成图标、图片张数角标；
 /// - [selectable] 为 true 时行首出现 Checkbox（批量态）；
 /// - [compact] 为 true 时行高降一档（明细页「紧凑」样式；搜索页默认卡片样式不变）。
@@ -2544,7 +2577,7 @@ class DetailListRow extends StatelessWidget {
       _ => MoneyKind.neutral,
     };
 
-    // 第二行：时间 · 备注（商家入口已停用，不再显示商家名）；账户排在金额下方。
+    // 第二行：时间 · 备注；账户排在金额下方。
     final meta = <String>[localHhmm(detail.timeMs)];
     if (detail.remark.isNotEmpty) {
       meta.add(detail.remark);

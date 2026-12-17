@@ -1,11 +1,27 @@
 // 文案表单测（WP-12）：中英两套字段齐全 + 语言分派对齐 Rust Lang::from_tag。
+// 另覆盖 ADR-0081 的成员/迁移/CSV 稳定错误码映射与 l10n key 收口。
+
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
 
 /// 抽象类声明的全部 getter 名（反射式遍历用 const 构造逐项断言）。
 const zh = RstarStringsZh();
 const en = RstarStringsEn();
+
+String _l10nSource() {
+  for (final path in <String>[
+    'lib/src/l10n.dart',
+    '../app/lib/src/l10n.dart',
+  ]) {
+    final file = File(path);
+    if (file.existsSync()) return file.readAsStringSync();
+  }
+  throw StateError('l10n.dart not found from ${Directory.current.path}');
+}
 
 void main() {
   test('中英两套均非空且互不相同', () {
@@ -29,5 +45,285 @@ void main() {
     expect(RstarStrings.fromTag('ZH'), isA<RstarStringsZh>());
     expect(RstarStrings.fromTag('en'), isA<RstarStringsEn>());
     expect(RstarStrings.fromTag(''), isA<RstarStringsZh>()); // 空 → 默认中文
+  });
+
+  test('ADR-0081 新增文案 key 中英非空', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'detailAddress': (s) => s.detailAddress,
+      'settingsMembersSubtitle': (s) => s.settingsMembersSubtitle,
+      'membersEmpty': (s) => s.membersEmpty,
+      'memberPickerTitle': (s) => s.memberPickerTitle,
+      'membersPageHint': (s) => s.membersPageHint,
+      'editMember': (s) => s.editMember,
+      'memberPickerEmpty': (s) => s.memberPickerEmpty,
+      'memberDeletedFallback': (s) => s.memberDeletedFallback,
+      'defaultMember': (s) => s.defaultMember,
+      'msgSelectCounterpartyMember': (s) => s.msgSelectCounterpartyMember,
+      'counterpartyRequired': (s) => s.counterpartyRequired,
+      'counterpartyDeleted': (s) => s.counterpartyDeleted,
+      'counterpartyInvalid': (s) => s.counterpartyInvalid,
+      'counterpartyNotAllowed': (s) => s.counterpartyNotAllowed,
+      'counterpartyPresent': (s) => s.counterpartyPresent,
+      'comboLoanNotAllowed': (s) => s.comboLoanNotAllowed,
+      'transferCounterpartyRequired': (s) => s.transferCounterpartyRequired,
+      'transferMember': (s) => s.transferMember,
+      'memberErrGeneric': (s) => s.memberErrGeneric,
+      'csvErrGeneric': (s) => s.csvErrGeneric,
+      'csvLegacyRemovedColumns': (s) => s.csvLegacyRemovedColumns,
+      'csvV3Unsupported': (s) => s.csvV3Unsupported,
+      'importSkippedMemberSplit': (s) => s.importSkippedMemberSplit,
+      'importDroppedTagsShops': (s) => s.importDroppedTagsShops,
+      'migrationErrPending': (s) => s.migrationErrPending,
+      'migrationErrConfirmationRequired': (s) =>
+          s.migrationErrConfirmationRequired,
+      'migrationErrPreviewChanged': (s) => s.migrationErrPreviewChanged,
+      'migrationErrNotPending': (s) => s.migrationErrNotPending,
+      'migrationErrFutureVersion': (s) => s.migrationErrFutureVersion,
+      'migrationErrInvalidTarget': (s) => s.migrationErrInvalidTarget,
+      'migrationErrGeneric': (s) => s.migrationErrGeneric,
+      'migrationV12Title': (s) => s.migrationV12Title,
+      'migrationV12Intro': (s) => s.migrationV12Intro,
+      'migrationV12DeletedTitle': (s) => s.migrationV12DeletedTitle,
+      'migrationV12DeletedHint': (s) => s.migrationV12DeletedHint,
+      'migrationV12ShareSummaryMembers': (s) =>
+          s.migrationV12ShareSummaryMembers,
+      'migrationV12ReasonLegacySplit': (s) => s.migrationV12ReasonLegacySplit,
+      'migrationV12ReasonCorruptShare': (s) => s.migrationV12ReasonCorruptShare,
+      'migrationV12ReasonComboCascade': (s) => s.migrationV12ReasonComboCascade,
+      'migrationV12ReasonRefundCascade': (s) =>
+          s.migrationV12ReasonRefundCascade,
+      'migrationV12TagShopTitle': (s) => s.migrationV12TagShopTitle,
+      'migrationV12TagShopBody': (s) => s.migrationV12TagShopBody,
+      'migrationV12BudgetTitle': (s) => s.migrationV12BudgetTitle,
+      'migrationV12BudgetBody': (s) => s.migrationV12BudgetBody,
+      'migrationV12CleanupMemberSplit': (s) => s.migrationV12CleanupMemberSplit,
+      'migrationV12CleanupLoanCounterparty': (s) =>
+          s.migrationV12CleanupLoanCounterparty,
+      'migrationV12CleanupComboSplit': (s) => s.migrationV12CleanupComboSplit,
+      'migrationV12CleanupSavedFilters': (s) =>
+          s.migrationV12CleanupSavedFilters,
+      'migrationV12CleanupTemplates': (s) => s.migrationV12CleanupTemplates,
+      'migrationV12CleanupAutoMaps': (s) => s.migrationV12CleanupAutoMaps,
+      'migrationV12Confirm': (s) => s.migrationV12Confirm,
+      'migrationV12Exit': (s) => s.migrationV12Exit,
+      'migrationV12Retry': (s) => s.migrationV12Retry,
+      'migrationV12Failed': (s) => s.migrationV12Failed,
+    };
+    for (final entry in getters.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        expect(
+          entry.value(s).trim(),
+          isNotEmpty,
+          reason: '${entry.key} / ${s.runtimeType}',
+        );
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(s.migrationV12CleanupCount(3, '标签A').trim(), isNotEmpty);
+      expect(s.migrationV12CleanupCount(3, '').trim(), isNotEmpty);
+      for (final reason in <String>[
+        'legacy_split',
+        'corrupt_share',
+        'combo_cascade',
+        'refund_cascade',
+      ]) {
+        expect(s.migrationDeletedReasonText(reason).trim(), isNotEmpty);
+      }
+      for (final kind in <String>[
+        'non_borrow_split_records_deleted',
+        'member_split_links_cleaned',
+        'loan_counterparties_cleared',
+        'tags_removed',
+        'tag_groups_removed',
+        'detail_tag_links_removed',
+        'shops_removed',
+        'shop_groups_removed',
+        'detail_shop_fields_cleared',
+        'budget_items_scope_cleaned',
+        'saved_filter_fields_cleaned',
+        'template_fields_cleaned',
+        'auto_maps_removed',
+        'combo_groups_split_cleared',
+      ]) {
+        expect(s.migrationCleanupKindText(kind).trim(), isNotEmpty);
+      }
+    }
+  });
+
+  test('已退场文案 key 不再存在', () {
+    final source = _l10nSource();
+    for (final key in <String>[
+      'msgSelectCounterparty',
+      'memberSplitTitle',
+      'splitShareTotal',
+      'msgSplitSumMismatch',
+      'msgSelectMemberShare',
+      'msgComboNoMemberSplit',
+      'tagPickerTitle',
+      'shopPickerTitle',
+      'budgetScopeMember',
+      'budgetScopeShop',
+      'budgetScopeTag',
+      'reportNoTag',
+      'reportEmptyMember',
+      'reportEmptyShop',
+      'settingsTagsShopsSubtitle',
+      'csvColShop',
+      'manageTagsShops',
+      'tagColor',
+      'addTag',
+      'addShop',
+      'manageGroups',
+      'addGroup',
+      'groupName',
+      'ungrouped',
+      'tagsEmpty',
+      'shopsEmpty',
+      'groupsEmpty',
+      'quickTagsShops',
+      'quickMembers',
+      'noMember',
+      'noTag',
+      'noShop',
+      'filterTag',
+      'filterMember',
+      'filterShop',
+      'batchAddTags',
+      'dimTag',
+      'dimMember',
+      'dimShop',
+    ]) {
+      expect(
+        source.contains('String get $key;'),
+        isFalse,
+        reason: 'l10n 声明仍含已退场 key: $key',
+      );
+    }
+  });
+
+  test('memberDeletedLabel 参数化：中英已删除文案，空名回退', () {
+    expect(zh.memberDeletedLabel('张三'), '张三（已删除）');
+    expect(en.memberDeletedLabel('张三'), '张三 (deleted)');
+    expect(zh.memberDeletedLabel(''), zh.memberDeletedFallback);
+    expect(zh.memberDeletedLabel('   '), zh.memberDeletedFallback);
+    expect(en.memberDeletedLabel(''), en.memberDeletedFallback);
+    expect(zh.memberDeletedLabel('Old').trim(), isNotEmpty);
+    expect(en.memberDeletedLabel('Old').trim(), isNotEmpty);
+  });
+
+  test('detailEditable：0..3 可编辑，系统行 4 不可', () {
+    for (final t in <int>[0, 1, 2, 3]) {
+      expect(detailEditable(t), isTrue, reason: 'detailType=$t');
+    }
+    expect(detailEditable(4), isFalse);
+    expect(detailEditable(-1), isFalse);
+  });
+
+  test('memberErrorText 全码映射（含「非法数据: 」前缀）与未知码回退', () {
+    final expected = <String, String Function(RstarStrings)>{
+      'counterparty_required': (s) => s.counterpartyRequired,
+      'counterparty_deleted': (s) => s.counterpartyDeleted,
+      'counterparty_invalid': (s) => s.counterpartyInvalid,
+      'counterparty_not_allowed': (s) => s.counterpartyNotAllowed,
+      'counterparty_present': (s) => s.counterpartyPresent,
+      'combo_loan_not_allowed': (s) => s.comboLoanNotAllowed,
+    };
+    for (final entry in expected.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'MEMBER_ERR:${entry.key}: secret detail 1',
+          '非法数据: MEMBER_ERR:${entry.key}: secret detail 1',
+        ]) {
+          final text = memberErrorText(BridgeError(message: message), s);
+          expect(text, entry.value(s), reason: '$message / ${s.runtimeType}');
+          expect(text, isNot(contains('secret detail')));
+          expect(text, isNot(contains('MEMBER_ERR')));
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        memberErrorText(
+          const BridgeError(message: '非法数据: MEMBER_ERR:unsupported_member: x'),
+          s,
+        ),
+        s.memberErrGeneric,
+        reason: 'unsupported_member 只由 TRANSFER_ERR 承载',
+      );
+      expect(
+        memberErrorText(
+          const BridgeError(message: 'MEMBER_ERR:future_code: x'),
+          s,
+        ),
+        s.memberErrGeneric,
+      );
+      expect(
+        memberErrorText(BridgeError(message: '数据库错误: disk I/O'), s),
+        s.memberErrGeneric,
+      );
+    }
+  });
+
+  test('migrationErrorText 全码映射（含「非法数据: 」前缀）与未知码回退', () {
+    final expected = <String, String Function(RstarStrings)>{
+      'pending': (s) => s.migrationErrPending,
+      'confirmation_required': (s) => s.migrationErrConfirmationRequired,
+      'preview_changed': (s) => s.migrationErrPreviewChanged,
+      'not_pending': (s) => s.migrationErrNotPending,
+      'future_version': (s) => s.migrationErrFutureVersion,
+      'invalid_target': (s) => s.migrationErrInvalidTarget,
+    };
+    for (final entry in expected.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'MIGRATION_ERR:${entry.key}: secret detail 2',
+          '非法数据: MIGRATION_ERR:${entry.key}: secret detail 2',
+        ]) {
+          final text = migrationErrorText(BridgeError(message: message), s);
+          expect(text, entry.value(s), reason: '$message / ${s.runtimeType}');
+          expect(text, isNot(contains('secret detail')));
+          expect(text, isNot(contains('MIGRATION_ERR')));
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        migrationErrorText(
+          const BridgeError(message: 'MIGRATION_ERR:future_code: x'),
+          s,
+        ),
+        s.migrationErrGeneric,
+      );
+      expect(
+        migrationErrorText(const BridgeError(message: 'MIGRATION_ERR:'), s),
+        s.migrationErrGeneric,
+      );
+    }
+  });
+
+  test('csvErrorText 全码映射（含「非法数据: 」前缀）与未知码回退', () {
+    final expected = <String, String Function(RstarStrings)>{
+      'legacy_removed_columns': (s) => s.csvLegacyRemovedColumns,
+      'v3_unsupported': (s) => s.csvV3Unsupported,
+    };
+    for (final entry in expected.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'CSV_ERR:${entry.key}: secret detail 3',
+          '非法数据: CSV_ERR:${entry.key}: secret detail 3',
+        ]) {
+          final text = csvErrorText(BridgeError(message: message), s);
+          expect(text, entry.value(s), reason: '$message / ${s.runtimeType}');
+          expect(text, isNot(contains('secret detail')));
+          expect(text, isNot(contains('CSV_ERR')));
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        csvErrorText(const BridgeError(message: 'CSV_ERR:unknown: x'), s),
+        s.csvErrGeneric,
+      );
+    }
   });
 }

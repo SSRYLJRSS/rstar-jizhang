@@ -2,8 +2,8 @@
 //
 // 形态（§A3「流水行」/ §05 §1.1）：
 // - 左侧分类圆标（调用方传 CategoryAvatar），右侧金额（支出红 `-x.xx` / 收入绿 `+x.xx`）；
-// - 第二行：时间 · 商家（正文 13sp 次要色）；第三行可选 `#标签`（primary 蓝）与状态标记
-//   （报销 / 退款 / 不计入）；
+// - 第二行：时间 · 备注（正文 13sp 次要色）；第三行可选状态标记（报销 / 退款 / 不计入）
+//   与通用标签；
 // - 行高 ≥ 56dp，金额入参为 int 分（ADR-0017 D3）。
 library;
 
@@ -14,13 +14,13 @@ import '../../photo/photo_thumb_strip.dart';
 import '../tokens.dart';
 import 'money_text.dart';
 
-/// 明细行：`DetailRow(avatar: ..., title: '早餐', subtitle: '今天 10:31 · 包子铺',
-/// tags: ['工作日'], amountCents: 667, amountKind: MoneyKind.expense)`。
+/// 明细行：`DetailRow(avatar: ..., title: '早餐', subtitle: '今天 10:31 · 备注',
+/// amountCents: 667, amountKind: MoneyKind.expense)`。
 ///
 /// - [avatar]：左侧圆标（通常 [CategoryAvatar]）；
 /// - [title]：分类名 / 标题；
-/// - [subtitle]：第二行（时间 · 商家 · 账户）；
-/// - [tags]：标签列表（渲染为 `#tag`，primary 蓝）；
+/// - [subtitle]：第二行（时间 · 备注）；
+/// - [tags]：通用标签列表（渲染为 `#tag`，primary 蓝；当前列表/搜索不传）；
 /// - [marks]：状态标记（报销 / 退款 / 不计入，渲染为小胶囊）；
 /// - [amountCents]：金额（分；null 不显示金额列）；
 /// - [amountKind]：金额语义色；

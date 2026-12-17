@@ -48,12 +48,14 @@ abstract final class AccountPickerSheet {
   ///
   /// [allowCombo] = true 时「组合」段控可用：点选后立即返回
   /// [AccountPick.combo]，由调用方打开分账户金额编辑器（本 Sheet 不持有总额）。
+  /// [comboDisabledHint] 非空且组合不可用时在段控下方说明原因（如借贷禁止组合）。
   static Future<AccountPick?> show({
     required BuildContext context,
     required List<AccountDto> accounts,
     required int selectedId,
     required String title,
     bool allowCombo = false,
+    String? comboDisabledHint,
   }) {
     return PickerSheet.show<AccountPick>(
       context: context,
@@ -62,6 +64,7 @@ abstract final class AccountPickerSheet {
         accounts: accounts,
         selectedId: selectedId,
         allowCombo: allowCombo,
+        comboDisabledHint: comboDisabledHint,
       ),
     );
   }
@@ -73,11 +76,13 @@ class _AccountPickerBody extends StatefulWidget {
     required this.accounts,
     required this.selectedId,
     required this.allowCombo,
+    this.comboDisabledHint,
   });
 
   final List<AccountDto> accounts;
   final int selectedId;
   final bool allowCombo;
+  final String? comboDisabledHint;
 
   @override
   State<_AccountPickerBody> createState() => _AccountPickerBodyState();
@@ -128,6 +133,26 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
             ),
           ),
         ),
+        if (!widget.allowCombo &&
+            widget.comboDisabledHint != null &&
+            widget.comboDisabledHint!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              0,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: Text(
+              widget.comboDisabledHint!,
+              key: const Key('accountPicker.comboDisabledHint'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (widget.accounts.isEmpty)
           Padding(
             padding: const EdgeInsets.all(Tokens.s24),

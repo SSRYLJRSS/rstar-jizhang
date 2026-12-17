@@ -32,6 +32,7 @@ void main() {
     'unsupported_refund': (s) => s.transferRefund,
     'unsupported_split_merge': (s) => s.transferSplitMerge,
     'unsupported_member': (s) => s.transferMember,
+    'counterparty_required': (s) => s.transferCounterpartyRequired,
     'unsupported_pre': (s) => s.transferPre,
     'unsupported_system': (s) => s.transferSystem,
     'photo_generation_missing': (s) => s.transferPhotoMissing,
