@@ -59,12 +59,6 @@ final class AutoOcr {
     private static final long FOREGROUND_POLL_MS = 80L;
     /** 透明触发页 finish 后等待系统把焦点/窗口状态还给底层应用，再开始前台确认。 */
     private static final long TRIGGER_SETTLE_MS = 350L;
-    /**
-     * 窗口列表里长时间没有任何活动窗口时，按面板仍未收起处理。
-     * 个别 ROM 不在无障碍窗口列表标记通知栏/控制中心为活动，但点击磁贴时面板必然展开；
-     * 连续多个采样无活动窗口可排除收起过渡的短窗口，避免过早在过渡期发返回键。
-     */
-    private static final int NO_ACTIVE_WINDOW_STREAK_SAMPLES = 6;
     private static final int MAX_DIAG_WINDOWS = 8;
 
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
@@ -349,8 +343,6 @@ final class AutoOcr {
         final OcrShadeGate gate = new OcrShadeGate();
         final AtomicInteger dismissTry = new AtomicInteger(0);
         final AtomicInteger dismissOk = new AtomicInteger(0);
-        final AtomicInteger backTry = new AtomicInteger(0);
-        final AtomicInteger backOk = new AtomicInteger(0);
         WindowScan lastScan = new WindowScan();
         lastScan.windowCount = -1;
         RootProbe lastRoot = new RootProbe();
@@ -365,7 +357,7 @@ final class AutoOcr {
                         R.string.ocr_foreground_unknown,
                         "Aborted",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, lastScan, lastRoot, keyguardLocked,
+                                lastScan, lastRoot, keyguardLocked,
                                 systemOverlaySeen, noActiveWindowStreak));
             }
             if (keyguardLocked) {
@@ -373,7 +365,7 @@ final class AutoOcr {
                         R.string.ocr_keyguard_locked,
                         "KeyguardLocked",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, lastScan, lastRoot, true,
+                                lastScan, lastRoot, true,
                                 systemOverlaySeen, noActiveWindowStreak));
             }
             WindowScan scan = scanWindows(svc);
@@ -405,8 +397,6 @@ final class AutoOcr {
                                 svc,
                                 dismissTry,
                                 dismissOk,
-                                backTry,
-                                backOk,
                                 scan,
                                 root,
                                 keyguardLocked,
@@ -418,35 +408,16 @@ final class AutoOcr {
                         R.string.ocr_foreground_unknown,
                         "ForegroundUnknown",
                         foregroundDiag(now, elapsed, "none", svc, dismissTry, dismissOk,
-                                backTry, backOk, scan, root, keyguardLocked,
+                                scan, root, keyguardLocked,
                                 systemOverlaySeen, noActiveWindowStreak));
             }
-            boolean overlayEvidence = scan.systemOverlayActive
-                    || noActiveWindowStreak >= NO_ACTIVE_WINDOW_STREAK_SAMPLES;
-            boolean rootAppForeground = root.present
-                    && !root.pkg.isEmpty()
-                    && !OcrForegroundResolver.isSystemDecorationPackage(root.pkg);
-            // 无活动窗口兜底可能误判“已收起但系统窗口均 inactive”：活动根给出非系统包名、
-            // 已有活动应用窗口，或收起全局动作已被系统确认返回 true 时抑制返回键，
-            // 避免把前台页面后退；面板收起请求本身继续保留。
-            boolean appForegroundSignal = scan.hadActiveAppWindow
-                    || rootAppForeground
-                    || dismissOk.get() > 0;
-            int actions = gate.onSample(
-                    elapsed, appForegroundSignal, overlayEvidence);
+            int actions = gate.onSample(elapsed);
             if ((actions & OcrShadeGate.ACTION_DISMISS_SHADE) != 0) {
                 postGlobalAction(
                         svc,
                         AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE,
                         dismissTry,
                         dismissOk);
-            }
-            if ((actions & OcrShadeGate.ACTION_BACK) != 0) {
-                postGlobalAction(
-                        svc,
-                        AccessibilityService.GLOBAL_ACTION_BACK,
-                        backTry,
-                        backOk);
             }
             long remaining = OcrShadeGate.TIMEOUT_MS - (SystemClock.elapsedRealtime() - start);
             if (remaining > 0L) {
@@ -556,7 +527,7 @@ final class AutoOcr {
                             oks.incrementAndGet();
                         }
                     } catch (Throwable ignored) {
-                        // 服务已断开/系统不支持该动作：继续轮询，由其他动作或超时收敛。
+                        // 服务已断开/系统不支持该动作：继续轮询，由后续重试或超时收敛。
                     }
                 });
     }
@@ -568,8 +539,6 @@ final class AutoOcr {
             RstarAccessibilityService svc,
             AtomicInteger dismissTry,
             AtomicInteger dismissOk,
-            AtomicInteger backTry,
-            AtomicInteger backOk,
             WindowScan scan,
             RootProbe root,
             boolean keyguardLocked,
@@ -587,8 +556,6 @@ final class AutoOcr {
                 + " keyguard=" + (keyguardLocked ? 1 : 0)
                 + " dismiss_try=" + dismissTry.get()
                 + " dismiss_ok=" + dismissOk.get()
-                + " back_try=" + backTry.get()
-                + " back_ok=" + backOk.get()
                 + " sys_active=" + (scan.systemOverlayActive ? 1 : 0)
                 + " sys_seen=" + (systemOverlaySeen ? 1 : 0)
                 + " win_count=" + scan.windowCount

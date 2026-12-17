@@ -43,6 +43,13 @@ fn row_pair(pairs: &[(&str, &str)]) -> Vec<OcrLine> {
     out
 }
 
+fn shift_lines(lines: &mut [OcrLine], dy: i32) {
+    for l in lines {
+        l.top += dy;
+        l.bottom += dy;
+    }
+}
+
 fn input<'a>(package: &'a str, version: &'a str, lines: &'a [OcrLine]) -> OcrInput<'a> {
     OcrInput {
         package,
@@ -376,6 +383,340 @@ fn wechat_missing_title_fallback_fail_closed_cases() {
 }
 
 #[test]
+fn wechat_pay_detail_expanded_merchant_remark_account_time_order() {
+    // 主商户标签优先于商品说明；商户与备注合并进 note，箭头/空白被清理。
+    let lines = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("商品说明", "合成商品 >"),
+        ("商户名称", "合成商户 > "),
+        ("付款备注", "合成备注 >> "),
+        ("付款方式", "零钱"),
+        ("付款时间", "2026-12-16 12:34:56"),
+        ("商户单号", "202612161234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &lines);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.pay_detail"));
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成商户"));
+    assert_eq!(draft.note, "合成商户 · 合成备注");
+    assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+    assert_eq!(ocr_order_id(&lines).as_deref(), Some("202612161234567890"));
+
+    // 只有商品说明/备注等次选标签：商品说明进 merchant，备注合并进 note。
+    let secondary = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("商品说明", "合成商品 >"),
+        ("付款备注", "合成备注 →"),
+        ("支付方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("订单编号", "202612161234567891"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &secondary);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成商品"));
+    assert_eq!(draft.note, "合成商品 · 合成备注");
+    assert_eq!(
+        ocr_order_id(&secondary).as_deref(),
+        Some("202612161234567891")
+    );
+
+    // 只有备注：merchant/note 都取备注且 note 不重复。
+    let remark_only = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("备注", "合成备注"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &remark_only);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成备注"));
+    assert_eq!(draft.note, "合成备注");
+
+    // 商户与备注相同：note 不重复同一值。
+    let same = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("商户全称", "同一名称"),
+        ("备注", "同一名称"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &same);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("同一名称"));
+    assert_eq!(draft.note, "同一名称");
+}
+
+#[test]
+fn wechat_pay_detail_next_line_and_inline_arrows_and_no_label() {
+    // 标签与值分行（下一行）且带尾随箭头。
+    let next_line = stack(&[
+        "支付成功",
+        "支付金额",
+        "-35.20",
+        "商户全称",
+        "合成商户 >",
+        "备注",
+        "合成备注 →",
+        "交易时间",
+        "2026-12-16 12:34:56",
+        "交易订单号",
+        "4200001234567890",
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &next_line);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成商户"));
+    assert_eq!(draft.note, "合成商户 · 合成备注");
+    assert_eq!(draft.occurred_at, expected_ms(2026, 12, 16, 12, 34, 56));
+
+    // 标签与值同行内联（冒号分隔）且带箭头。
+    let inline = stack(&[
+        "支付成功",
+        "支付金额：-35.20",
+        "商户名称：合成商户 >",
+        "备注：合成备注 →",
+        "创建时间：2026-12-16 12:34:56",
+        "交易单号：4200001234567890",
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &inline);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成商户"));
+    assert_eq!(draft.note, "合成商户 · 合成备注");
+
+    // 无商户/备注标签时行为不变：非商户字段不会误入 merchant/note。
+    let no_labels = row_pair(&[
+        ("支付成功", ""),
+        ("支付金额", "-35.20"),
+        ("付款方式", "零钱"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "4200001234567890"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &no_labels);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant, None);
+    assert_eq!(draft.note, "");
+    assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
+
+    // 商户标签的下一行若是金额行，不当作商户名。
+    let amount_as_value = stack(&[
+        "支付成功",
+        "支付金额",
+        "-35.20",
+        "商户名称",
+        "-0.01",
+        "支付时间",
+        "2026-12-16 12:34:56",
+        "交易单号",
+        "4200001234567890",
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &amount_as_value);
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(parsed.outcome.merchant, None);
+    assert_eq!(draft.note, "");
+    assert_eq!(draft.amount, 3520);
+}
+
+#[test]
+fn wechat_merchant_transfer_positive_variants() {
+    fn transfer_lines(amount: &str) -> Vec<OcrLine> {
+        let mut lines = vec![
+            line("商家转账-来自合成商户", 80, 100),
+            line(amount, 80, 160),
+        ];
+        let mut rows = row_pair(&[
+            ("付款商家", "合成公司 >"),
+            ("收款方式", "零钱"),
+            ("转账时间", "2026年11月22日 13:22:28"),
+            ("付款备注", "合成转账备注 →"),
+        ]);
+        shift_lines(&mut rows, 180);
+        lines.extend(rows);
+        lines.push(line("付款单号", 80, 520));
+        lines.push(line("2026112213222800", VAL_X, 520));
+        lines.push(line("00123456", VAL_X, 580));
+        lines.push(line("本服务由财付通提供", 80, 640));
+        lines
+    }
+
+    for amount in ["+0.66", "0.66"] {
+        let lines = transfer_lines(amount);
+        let parsed = parsed_ok(WECHAT, VER, &lines);
+        assert_eq!(
+            parsed.rule_id,
+            Some("wechat.ocr.merchant_transfer"),
+            "amount {amount}"
+        );
+        assert_eq!(parsed.currency, "CNY");
+        assert_eq!(parsed.outcome.page, PageKind::TransferSuccess);
+        let draft = parsed.outcome.draft.as_ref().unwrap();
+        assert_eq!(draft.kind, BillKind::Income);
+        assert_eq!(draft.amount, 66);
+        assert_eq!(draft.source, "auto:wechat:ocr_merchant_transfer");
+        assert_eq!(draft.occurred_at, expected_ms(2026, 11, 22, 13, 22, 28));
+        assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成公司"));
+        assert_eq!(draft.note, "合成公司 · 合成转账备注");
+        assert_eq!(parsed.outcome.account_name.as_deref(), Some("零钱"));
+        assert_eq!(
+            ocr_order_id(&lines).as_deref(),
+            Some("202611221322280000123456")
+        );
+        assert!(!parsed.notes.low_confidence);
+    }
+}
+
+#[test]
+fn wechat_merchant_transfer_fail_closed_cases() {
+    fn transfer_rows() -> Vec<OcrLine> {
+        row_pair(&[
+            ("商家转账-来自合成商户", ""),
+            ("+0.66", ""),
+            ("付款商家", "合成公司"),
+            ("收款方式", "零钱"),
+            ("转账时间", "2026年11月22日 13:22:28"),
+            ("付款单号", "20261122132228001234"),
+            ("付款备注", "合成转账备注"),
+        ])
+    }
+
+    // 只有标题没有详情锚点：NoRule，不按无锚点放宽。
+    let title_only = stack(&["商家转账-来自合成商户", "+0.66"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &title_only)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 仅 1 个详情锚点（付款商家）：仍 NoRule。
+    let one_detail = stack(&["商家转账-来自合成商户", "+0.66", "付款商家", "合成公司"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &one_detail)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 失败页。
+    let mut failed = transfer_rows();
+    let top = 100 + (failed.len() as i32 + 2) * 60;
+    failed.push(line("转账失败", 80, top));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &failed)).unwrap_err(),
+        OcrParseError::FailedPage
+    );
+
+    // 列表页（列表锚点 + 多笔金额）。
+    let mut list = transfer_rows();
+    list.push(line("全部账单", 80, top));
+    list.push(line("-0.02", 80, top + 60));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &list)).unwrap_err(),
+        OcrParseError::ListPage
+    );
+
+    // 缺转账时间：规则命中后仍按 NoTime 拒绝。
+    let mut no_time = transfer_rows();
+    no_time.retain(|l| l.text != "转账时间" && l.text != "2026年11月22日 13:22:28");
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_time)).unwrap_err(),
+        OcrParseError::NoTime
+    );
+
+    // 负号与收入固定 emit 冲突。
+    let mut minus = transfer_rows();
+    minus[1].text = "-0.66".to_string();
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &minus)).unwrap_err(),
+        OcrParseError::DirectionAmbiguous
+    );
+
+    // 多个独立金额候选。
+    let mut multiple = transfer_rows();
+    multiple.push(line("+0.02", 80, top));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &multiple)).unwrap_err(),
+        OcrParseError::MultipleAmounts
+    );
+
+    // 版本前缀不匹配仍拒绝。
+    let bad_version = transfer_rows();
+    assert_eq!(
+        parse_ocr(&input(WECHAT, "7.9.0", &bad_version)).unwrap_err(),
+        OcrParseError::VersionMismatch
+    );
+}
+
+#[test]
+fn wechat_missing_title_weak_fallback_positive_and_fail_closed() {
+    // 弱兜底正例：成功方向锚点 + 商户标签 + 时间/单号锚点 + 独立金额。
+    let weak = stack(&[
+        "已支付",
+        "商户名称",
+        "合成商户",
+        "支付时间",
+        "2026-12-16 12:34:56",
+        "-12.30",
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &weak);
+    assert_eq!(parsed.rule_id, Some("wechat.ocr.bill_detail"));
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.kind, BillKind::Expense);
+    assert_eq!(draft.amount, 1230);
+    assert_eq!(parsed.outcome.merchant.as_deref(), Some("合成商户"));
+    assert_eq!(draft.note, "合成商户");
+
+    // 只有商户标签 + 独立金额且无成功/时间/单号锚点：不盲目放宽。
+    let merchant_amount_only = stack(&["商户名称", "合成商户", "-12.30"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &merchant_amount_only)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 有成功与商户锚点但缺时间/单号：NoRule。
+    let no_transaction = stack(&["已支付", "商户名称", "合成商户", "-12.30"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_transaction)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 有成功与时间锚点但缺商户/商品：NoRule。
+    let no_party = stack(&["已支付", "支付时间", "2026-12-16 12:34:56", "-12.30"]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &no_party)).unwrap_err(),
+        OcrParseError::NoRule
+    );
+
+    // 成功+商户+单号但无时间：规则不再报 NoRule，而是保留字段后报 NoTime。
+    let order_no_time = stack(&[
+        "已支付",
+        "商户名称",
+        "合成商户",
+        "交易单号",
+        "4200001234567890",
+        "-12.30",
+    ]);
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &order_no_time)).unwrap_err(),
+        OcrParseError::NoTime
+    );
+
+    // 弱兜底仍受失败页词约束。
+    let mut failed = stack(&[
+        "已支付",
+        "商户名称",
+        "合成商户",
+        "支付时间",
+        "2026-12-16 12:34:56",
+        "-12.30",
+    ]);
+    failed.push(line("支付失败", 80, 700));
+    assert_eq!(
+        parse_ocr(&input(WECHAT, VER, &failed)).unwrap_err(),
+        OcrParseError::FailedPage
+    );
+}
+
+#[test]
 fn ocr_line_diag_reports_anchors_without_raw_text() {
     let lines = row_pair(&[
         ("支付成功", ""),
@@ -386,30 +727,80 @@ fn ocr_line_diag_reports_anchors_without_raw_text() {
     ]);
     let diag = ocr_line_diag(&lines);
     assert!(diag.has_pay_success);
+    assert!(diag.has_any_success);
     assert!(!diag.has_bill_detail);
     assert!(diag.has_amount_label);
     assert!(diag.has_order_label);
     assert!(diag.has_time);
     assert!(!diag.has_status);
     assert!(diag.has_merchant);
+    assert!(diag.has_payee_label);
+    assert!(!diag.has_remark_label);
     assert!(!diag.has_pay_method);
+    assert!(!diag.has_transfer_title);
+    assert!(diag.has_date_line);
     assert!(!diag.has_failure);
     assert!(!diag.has_list);
     assert_eq!(diag.amount_lines, 1);
     let summary = diag.summary();
     assert!(summary.contains("has_pay_success=1"));
+    assert!(summary.contains("has_any_success=1"));
     assert!(summary.contains("has_bill_detail=0"));
+    assert!(summary.contains("has_payee_label=1"));
+    assert!(summary.contains("has_remark_label=0"));
+    assert!(summary.contains("has_transfer_title=0"));
+    assert!(summary.contains("has_date_line=1"));
     assert!(summary.contains("amount_lines=1"));
     assert!(!summary.contains("35.20"));
     assert!(!summary.contains("合成商户"));
     assert!(!summary.contains("4200001234567890"));
+    assert!(!summary.contains("2026-12-16"));
 
     let bad = ocr_line_diag(&stack(&["支付失败", "全部账单", "账单详情"]));
     assert!(bad.has_failure);
     assert!(bad.has_list);
     assert!(bad.has_bill_detail);
     assert!(!bad.has_pay_success);
+    assert!(!bad.has_any_success);
+    assert!(!bad.has_date_line);
     assert_eq!(bad.amount_lines, 0);
+
+    let transfer = ocr_line_diag(&stack(&[
+        "商家转账-来自合成商户",
+        "+0.66",
+        "付款商家",
+        "合成商户",
+        "收款方式",
+        "零钱",
+        "转账时间",
+        "2026年11月22日 13:22:28",
+        "付款单号",
+        "20261122132228001234",
+        "付款备注",
+        "合成备注",
+    ]));
+    assert!(transfer.has_transfer_title);
+    assert!(transfer.has_payee_label);
+    assert!(transfer.has_remark_label);
+    assert!(transfer.has_date_line);
+    assert!(transfer.has_time);
+    assert!(transfer.has_order_label);
+    assert!(transfer.has_pay_method);
+    assert!(!transfer.has_pay_success);
+    let transfer_summary = transfer.summary();
+    assert!(transfer_summary.contains("has_transfer_title=1"));
+    assert!(transfer_summary.contains("has_date_line=1"));
+    assert!(!transfer_summary.contains("合成商户"));
+    assert!(!transfer_summary.contains("20261122132228001234"));
+    assert!(!transfer_summary.contains("0.66"));
+    assert!(!transfer_summary.contains("合成备注"));
+
+    for word in ["付款完成", "收款到账", "已到账", "交易成功", "已支付"] {
+        assert!(
+            ocr_line_diag(&stack(&[word])).has_any_success,
+            "word {word}"
+        );
+    }
 }
 
 #[test]
@@ -898,13 +1289,33 @@ fn page_time_ms_unsupported_label_rejected_no_time() {
         "支付成功",
         "支付金额",
         "-35.20",
-        "下单时间",
+        "成交时间",
         "2026-12-16 12:34:56",
     ]);
     assert_eq!(
         parse_ocr(&input(WECHAT, VER, &lines)).unwrap_err(),
         OcrParseError::NoTime
     );
+}
+
+#[test]
+fn chinese_time_labels_new_variants_supported() {
+    for label in ["付款时间", "下单时间", "创建时间"] {
+        let lines = row_pair(&[
+            ("支付成功", ""),
+            ("支付金额", "-35.20"),
+            ("商户全称", "合成商户"),
+            (label, "2026-12-16 12:34:56"),
+            ("交易单号", "4200001234567890"),
+        ]);
+        let parsed = parsed_ok(WECHAT, VER, &lines);
+        let draft = parsed.outcome.draft.as_ref().unwrap();
+        assert_eq!(
+            draft.occurred_at,
+            expected_ms(2026, 12, 16, 12, 34, 56),
+            "label {label}"
+        );
+    }
 }
 
 #[test]
@@ -1055,6 +1466,13 @@ fn each_failed_page_word_matches_none() {
                         ("账单详情", ""),
                         ("付款金额", "-35.20"),
                         ("支付时间", "2026-12-16 12:34:56"),
+                    ])
+                } else if rule.id == "wechat.ocr.merchant_transfer" {
+                    row_pair(&[
+                        ("商家转账-来自合成商户", ""),
+                        ("付款商家", "合成商户"),
+                        ("转账时间", "2026-12-16 12:34:56"),
+                        ("付款备注", "合成备注"),
                     ])
                 } else {
                     row_pair(&[
@@ -1464,7 +1882,7 @@ fn iso_whitelist_pkr_once_and_no_hrk() {
 
 #[test]
 fn ocr_rule_table_self_check() {
-    assert_eq!(OCR_RULES.len(), 5);
+    assert_eq!(OCR_RULES.len(), 6);
     for rule in OCR_RULES {
         assert_eq!(rule.mode, "ocr");
         assert!(!rule.pairs.is_empty(), "rule {}", rule.id);
@@ -1485,6 +1903,13 @@ fn ocr_rule_table_self_check() {
                 ("付款金额", "-12.30"),
                 ("商户全称", "合成商户"),
                 ("支付时间", "2026-12-16 12:34:56"),
+            ]),
+            "wechat.ocr.merchant_transfer" => row_pair(&[
+                ("商家转账-来自合成商户", ""),
+                ("付款金额", "+0.66"),
+                ("付款商家", "合成商户"),
+                ("转账时间", "2026-12-16 12:34:56"),
+                ("付款单号", "202612161234567890"),
             ]),
             "alipay.ocr.bill_detail" => row_pair(&[
                 ("账单详情", ""),

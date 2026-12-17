@@ -99,13 +99,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    前台白名单包（`com.tencent.mm`、`com.eg.android.AlipayGphone`）；无法确认不盲截。
    磁贴入口本身在快捷设置/控制中心内，点击时面板必然展开：`AutoOcr` 通过纯逻辑
    `OcrShadeGate` 按单调时间在主线程多次请求
-   `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`，等待至多 3s；多次收起后仍无活动
-   `TYPE_APPLICATION` 窗口，且观察到活动 `TYPE_SYSTEM` 浮层或窗口列表可读但连续多个
-   采样无任何活动窗口时，仅在没有任何活动应用窗口时补发一次 `GLOBAL_ACTION_BACK`
-   兜底（避免面板已收起时误退前台页面）；若活动根 `getRootInActiveWindow()` 已给出
-   非系统装饰包名、已有活动应用窗口，或收起全局动作已返回 true（系统确认），抑制该
-   兜底返回键避免把前台页面后退，同时保留收起请求；检测到非白名单应用窗口立即返回
-   不支持。前台确认由纯逻辑
+   `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`，等待至多 3s；状态机只发出收起请求，
+   绝不发送系统返回动作，避免把已收起的前台支付/账单页面误退；检测到非白名单应用窗口
+   立即返回不支持。前台确认由纯逻辑
    `OcrForegroundResolver` 按多源优先级判定：活动 `TYPE_APPLICATION` 窗口根包名 →
    无活动 `TYPE_SYSTEM` 浮层并等待收起稳定后的 `getRootInActiveWindow()` 包名 →
    受支持应用 `TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED` 事件包名或服务连接
@@ -202,8 +198,9 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    只记长度），均为整数/枚举/包名，不含正文；OCR 诊断补
    `bmp_w/bmp_h/rotation/dark_permille/bbox_min*/max*` 数值字段，非 0 结果
    `reason` 使用 `OcrResultCode` 枚举名；`auto_ocr stage=parse` 失败行追加
-   `OcrLineDiag` 脱敏字段（`has_pay_success/has_bill_detail/has_amount_label/
-   has_order_label/has_time/has_status/has_merchant/has_pay_method/has_failure/
+   `OcrLineDiag` 脱敏字段（`has_pay_success/has_any_success/has_bill_detail/
+   has_amount_label/has_order_label/has_time/has_status/has_merchant/has_payee_label/
+   has_remark_label/has_pay_method/has_transfer_title/has_date_line/has_failure/
    has_list/amount_lines`），只输出布尔与计数，不打印 OCR 原文。
 
 ### 4. 解析管线、规则与币种（Phase 1 核心）
@@ -215,17 +212,35 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    `sort_lines_reading_order` 按视觉行聚类（垂直重叠容差）、行内按 x 排序；配对仅
    `SameLine|NextLine`（无 `any`），`none_text` 为逐词数组（无 `|` 合并串/无 regex）；
    行聚类同时用于同屏签名。
-2. **五条内置常量规则**（字段形状与 v1 JSON 对齐，便于 P1 导出）：
-   - 中文 3 条：`wechat.ocr.pay_detail`（`version_prefix: Some("8.0.")`）、
-     `wechat.ocr.bill_detail`、`alipay.ocr.bill_detail`；模板币种 `Some("CNY")`。
+2. **六条内置常量规则**（字段形状与 v1 JSON 对齐，便于 P1 导出）：
+   - 中文 4 条：`wechat.ocr.pay_detail`（`version_prefix: Some("8.0.")`）、
+     `wechat.ocr.merchant_transfer`、`wechat.ocr.bill_detail`、
+     `alipay.ocr.bill_detail`；模板币种 `Some("CNY")`。
      `wechat.ocr.pay_detail` 命中只要求 `支付成功`（真实支付成功页不一定有
      `支付金额` 标签）：旧页有 `支付金额` 配对仍走配对；新页无标签时由下面的无标签
      独立金额兜底 + 详情上下文确认，仍拒绝列表/失败页、多个候选金额、无详情上下文；
+     商户字段按优先级支持 `商户全称/商户名称/商户/付款商家/收款方` 与次选
+     `商品说明/商品名称/商品`，备注支持 `付款备注/备注/交易说明/说明`，账户支持
+     `支付方式/付款方式`，时间支持 `支付时间/交易时间/付款时间/创建时间/下单时间`，
+     单号支持 `交易单号/交易订单号/商户单号/订单编号`；金额型文本不当作商户/备注值。
+     `DraftBill.note` 合并 merchant 与 remark（两者不同时用 ` · ` 连接，相同值不重复；
+     仅有备注时 merchant 回退取备注，去向与 outcome.merchant 语义保持）。
+     `wechat.ocr.merchant_transfer` 针对微信「商家转账」入账页：顶部标题
+     `商家转账` + 详情锚点（`付款商家/转账时间/付款单号/收款方式/付款备注` 至少 2 个
+     且含核心锚点）fail-closed 命中，配对 `付款商家→Merchant`、`收款方式→Account`、
+     `转账时间→Time`、`付款单号→OrderId`（长单号跨行拼接/规范化）、
+     `付款备注→Remark`，页型 `TransferSuccess`、固定 `emit income`；显式 `+` 或无符号
+     页面按收入入账（`商家转账` 作为该规则收入方向锚点，无符号→Income；显式负号与固定
+     emit 冲突→`DirectionAmbiguous`），普通支付页方向规则不受影响；列表/失败词
+     （含 `转账失败/已退回`）与版本前缀仍约束。
      `wechat.ocr.bill_detail` 仍优先由 `账单详情` 命中；标题缺失时可用缺标题兜底：
-     详情锚点 `当前状态/商户全称/支付方式/支付时间/交易单号` 至少命中 3 个且必须包含
-     `支付时间` 或 `交易单号`，同时仍受 `none_text` 列表/失败词、`is_list_page`、
-     金额唯一性、时间/方向锚点与版本前缀约束，无锚点/锚点不足不猜（规则顺序保持
-     pay_detail 优先，缺标题但带 `支付成功` 状态仍归 pay_detail）。
+     详情锚点（含 `当前状态/商户全称/商户名称/付款商家/支付方式/付款方式/收款方式/
+     支付时间/交易时间/付款时间/转账时间/交易单号/交易订单号/商户单号/付款单号/订单编号`）
+     至少命中 3 个且必须包含时间或单号锚点；另允许 fail-closed 弱兜底「成功方向锚点 +
+     商户/商品/备注锚点 + 时间/单号锚点」，金额仍由唯一候选与详情上下文约束，同时仍受
+     `none_text` 列表/失败词、`is_list_page`、金额唯一性、时间/方向锚点与版本前缀约束，
+     无锚点/锚点不足不猜（规则顺序保持 pay_detail、merchant_transfer 优先，缺标题但带
+     `支付成功` 状态仍归 pay_detail）。
      `alipay.ocr.bill_detail` 的商户/账户配对支持 `商户名称/收款方/商品说明` 与
      `付款方式`；配对值去除尾部 UI 箭头（`>`/`›`/`→`），避免 `账户余额 >` 带噪声。
    - 英文 2 条（合成测试、U7 真机待验，不宣称真实英文页面已验收）：
@@ -240,20 +255,21 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
      支出 `Payment Successful`/`Payment Completed`、收入 `Payment Received`/
      `Payment Received Successfully`，不使用裸 `Paid`/`Received`，也不用
      `Payee`/`Merchant`/`收款方` 等对手方标签。中文方向锚点：支出
-     `支付成功/付款成功/扣款成功/消费成功/已支付/交易成功`，收入 `收款成功/收款到账/
-     已到账/已收款/已存入零钱`。`交易成功` 是通用结算成功词（微信/支付宝及收入页均
-     可能出现），无符号时让位于明确收入锚点；中文规则显式正负号直接定方向
+     `支付成功/付款成功/扣款成功/消费成功/已支付/交易成功/付款完成`，收入 `收款成功/
+     收款到账/已到账/已收款/已存入零钱`。`交易成功` 是通用结算成功词（微信/支付宝及
+     收入页均可能出现），无符号时让位于明确收入锚点；中文规则显式正负号直接定方向
      （负号→Expense、正号→Income），英文模板仍保留符号与相反锚点冲突→`DirectionAmbiguous`。
    - **常量规则临时切片 vs v1 JSON**：P3 不引入 JSON 规则包/新依赖，常量表即规则；
      P1 立即做常量表→v1 JSON 导出/回放对照（导出映射：`version_prefix`→
      `version.names.prefix`；`status_any`/`direction`/`page_kind`/`currency.template`
      作为 v1 扩展字段或由导出器生成组合 `when`/emit/currency 约束，在 P1 schema 定稿
      时锁定）。
-3. **页面时间**：中文模板复用 `common::page_time_ms`（仅标签
-   `支付时间/交易时间/创建时间` + 完整年份格式）；英文模板解析
+3. **页面时间**：中文模板复用 `common::page_time_ms`（标签
+   `支付时间/交易时间/付款时间/创建时间/下单时间/转账时间` + 完整年份格式，兼容
+   `YYYY年M月D日 HH:MM:SS`）；英文模板解析
    `Payment Time/Transaction Time/Created Time` + 完整年份数字格式（含全角数字归一），
    并要求同时含日期与 `时:分`（秒可选）；仅日期/缺分钟不按 `00:00` 兜底而是 `NoTime`。
-   其他标签（`付款时间/下单时间/成交时间`）、相对时间或未知格式 → `NoTime` 不产草稿。
+   其他标签（如 `成交时间`）、相对时间或未知格式 → `NoTime` 不产草稿。
 4. **币种无关分类器 `classify_currency(lines, rule.currency)`**：输出规范化大写
    ISO-4217 代码。中文外币词/`元` 仅在金额行同视觉行/相邻行或币种标签上下文匹配
    （排除商户/备注/广告/普通 pair 值行，先于 `元` 识别，含「元」的外币词不被吞）；
@@ -275,7 +291,7 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    商户名单行成行时，可能落入上下文字段触发保守码 5/10 或未进入上下文而漏识别，
    列入 U7 真机样本残余。
 6. **强单号**：`ocr_order_id` 只取强标签（中文
-   `交易单号/交易订单号/交易号/商户单号/订单编号`；英文
+   `交易单号/交易订单号/交易号/商户单号/订单编号/付款单号`；英文
    `Transaction No./Transaction No/Transaction ID/Order Number`）的配对值；去空白/
    全角空格/连字符/断行拼接后要求纯 ASCII 数字且长度 ≥8；不回退全页任意 6+ 位数字；
    写入 `details.import_row_key = "{app_key}:{order}"`，与 CSV 行键同格式。
@@ -288,10 +304,12 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    占用的行，仅接受整行形如「可选正负号 + 可选 `¥/￥` 等货币符号 + 数字（合法千分位）
    + 恰好两位小数 + 可选 `元`」的文本；符号/货币符可在数字前互换顺序。日期时间、纯数字
    订单号、商品说明等含其他字符的行不会命中；`商品说明` 可作商户/备注候选且其值行不参与
-   金额扫描。唯一候选且页面存在详情上下文锚点（`账单详情/支付时间/交易时间/付款方式/
-   支付方式/商品说明/当前状态/商户名称/商户全称/收款方/交易单号/交易订单号/订单编号`）才接受，
-   否则 `NoAmount`；多个独立候选直接 `MultipleAmounts`。方向按上面的显式符号/状态锚点
-   规则；独立金额行参与低置信度统计。诊断仍只输出枚举/计数，不打印 OCR 原文。
+   金额扫描。唯一候选且页面存在详情上下文锚点（`账单详情/商家转账/支付时间/交易时间/
+   付款时间/下单时间/转账时间/付款方式/支付方式/收款方式/商品说明/当前状态/商户名称/
+   商户全称/付款商家/收款方/转账金额/交易单号/交易订单号/商户单号/付款单号/订单编号/
+   付款备注`）才接受，否则 `NoAmount`；多个独立候选直接 `MultipleAmounts`。方向按上面的
+   显式符号/状态锚点规则；独立金额行参与低置信度统计。诊断仍只输出枚举/计数，不打印
+   OCR 原文。
 
 ### 5. 入库、去重、跨通道与 C6 币种一致性（Phase 1 核心）
 
@@ -346,7 +364,7 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    无金额/商户/单号/原文。OCR 相关诊断/logcat 字段限白名单：`stage/pkg/version/lines/
    conf_min_permille/rule/result/reason/ms/bbox_clamped/init_ms/capture_ms/ocr_ms/
    total_ms/points_bounds/bmp_w/bmp_h/rotation/dark_permille/bbox_minx/bbox_miny/
-   bbox_maxx/bbox_maxy/waited_ms/dismiss_try/dismiss_ok/back_try/back_ok/sys_active/
+   bbox_maxx/bbox_maxy/waited_ms/dismiss_try/dismiss_ok/sys_active/
    win_count/sys_seen/no_active_streak/fg_src/keyguard/app_win/any_active/root_ok/root_fg/
    root_pkg/ev_pkg/ev_age_ms/last_ev_pkg/last_ev_age_ms/sup_first_pkg/sup_first_age_ms/
    sup_last_pkg/sup_last_age_ms/boot_pkg/boot_age_ms/win_detail`（后几项为 U3/黑图与前台
@@ -420,19 +438,25 @@ P3 增加第三条通道：用户通过快捷设置磁贴触发无障碍服务�
    FRB/DTO 签名。Phase 2 负责 `android:canTakeScreenshot`、JitPack/AAR/模型 assets、
    `AutoOcr`/`AutoOcrTileService`/`OcrResultCode`/`ConfirmDraftCode`、`AutoPanel`
    int 判定与本 ADR 中列出的 Android 侧接线。
-3. 测试（合成数据）：`rstar-autoparse` 的 `ocr` 测试覆盖五条规则正反例、几何乱序/
+3. 测试（合成数据）：`rstar-autoparse` 的 `ocr` 测试覆盖六条规则正反例、几何乱序/
    `SameLine|NextLine`、列表页/多可计账金额/优惠原价干扰、逐词 `none`、无标签裸数字、
-   缺时间/不支持标签/相对时间/英文时间、版本匹配/未知/不匹配、低置信度、强单号
-   空格/连字符/断行/短号拒绝、币种分类器全部正反例（含 `US$/HK$/JPY/¥` 模板背书、
-   裸 `$`、中文外币词、冲突、非币种三字母、商户外币不劫持、备注 `元` 不背书、`¥1500`
-   残余、`RM` 子串边界、ISO 三字母紧邻数字边界（`USD12.34`/`12USD`）、英文时间必须
-   日期+时:分（仅日期拒绝）、THB 符号、英文双模板/`statusAny`/整词否定方向锚点）；
-   以及账单详情独立 `-0.01`/符号/千分位/`商品说明`/日期时间/付款方式、`交易成功` 方向、
-   微信收入不反转、仅日期/订单号/商品说明/无上下文锚点/多候选反例与独立行低置信度、
-   微信支付成功旧/新页（无 `支付金额` 标签独立金额正例、无金额/无上下文/多候选/失败页/
-   列表页/英文不走此规则反例）、微信缺标题详情页正反例（详情锚点+独立金额正例、
-   锚点不足 3 个/缺时间单号锚点/无金额/多候选/失败页/列表页/无方向/版本不匹配反例）、
-   `OcrLineDiag` 脱敏布尔/计数不含原文。Android JVM 测试覆盖 `OcrForegroundResolver`
+   缺时间/不支持标签/相对时间/英文时间、新中文时间标签（付款/下单/创建）、版本匹配/
+   未知/不匹配、低置信度、强单号空格/连字符/断行/短号拒绝与付款单号跨行拼接、币种
+   分类器全部正反例（含 `US$/HK$/JPY/¥` 模板背书、裸 `$`、中文外币词、冲突、非币种
+   三字母、商户外币不劫持、备注 `元` 不背书、`¥1500` 残余、`RM` 子串边界、ISO 三字母
+   紧邻数字边界（`USD12.34`/`12USD`）、英文时间必须日期+时:分（仅日期拒绝）、THB
+   符号、英文双模板/`statusAny`/整词否定方向锚点）；以及账单详情独立 `-0.01`/符号/
+   千分位/`商品说明`/日期时间/付款方式、`交易成功` 方向、微信收入不反转、仅日期/订单号/
+   商品说明/无上下文锚点/多候选反例与独立行低置信度、微信支付成功旧/新页（无
+   `支付金额` 标签独立金额正例、无金额/无上下文/多候选/失败页/列表页/英文不走此规则
+   反例）、微信商户/备注同/下一行/内联/箭头/仅次选标签/同值合并/金额不当商户/无标签
+   不影响、微信「商家转账」页正例（±符号方向、年份中文时间、备注合并、跨行付款单号、
+   箭头）与缺详情/失败页/列表页/缺时间/负号/多金额/版本反例、微信缺标题详情页强/弱
+   兜底正反例（详情锚点+独立金额、成功+商户+时间/单号弱兜底；仅商户+金额/锚点不足/
+   缺交易锚点/无金额/多候选/失败页/列表页/无方向/版本不匹配反例）、`OcrLineDiag`
+   脱敏布尔/计数（含 any_success/payee/remark/transfer/date_line）不含原文。
+   Android JVM 测试覆盖 `OcrShadeGate` 只请求收起且任何时刻都不产生返回键动作、
+   `OcrForegroundResolver`
    的 31s/5min 长期事件与 bootstrap 确认、10 分钟边界、服务重连保留可信证据且不刷新
    TTL、透明触发页自身事件不覆盖、切其它 app 清除、systemui/输入法/自身不清除、
    锁屏与系统浮层 pending。

@@ -116,20 +116,30 @@ pub struct OcrParseNotes {
 pub struct OcrLineDiag {
     /// 是否出现“支付成功”或英文支付成功状态。
     pub has_pay_success: bool,
+    /// 是否出现任意成功/入账方向词（支付成功/付款完成/收款到账等）。
+    pub has_any_success: bool,
     /// 是否出现“账单详情”标题。
     pub has_bill_detail: bool,
     /// 是否出现金额标签（支付金额/付款金额/订单金额/Amount）。
     pub has_amount_label: bool,
-    /// 是否出现订单号标签。
+    /// 是否出现订单号标签（含付款单号/商户单号）。
     pub has_order_label: bool,
-    /// 是否出现时间标签。
+    /// 是否出现时间标签（含付款时间/下单时间/转账时间）。
     pub has_time: bool,
     /// 是否出现当前状态标签。
     pub has_status: bool,
     /// 是否出现商户/商品标签。
     pub has_merchant: bool,
-    /// 是否出现支付/付款方式标签。
+    /// 是否出现商户/收款方标签。
+    pub has_payee_label: bool,
+    /// 是否出现备注/商品说明标签。
+    pub has_remark_label: bool,
+    /// 是否出现支付/付款/收款方式标签。
     pub has_pay_method: bool,
+    /// 是否出现“商家转账”页面锚点。
+    pub has_transfer_title: bool,
+    /// 是否出现未带标签的日期/时间形态行。
+    pub has_date_line: bool,
     /// 是否出现失败/待处理/退款排除词。
     pub has_failure: bool,
     /// 是否出现列表页锚点。
@@ -142,22 +152,64 @@ impl OcrLineDiag {
     /// 一行脱敏诊断字段，键名稳定、全为布尔/计数。
     pub fn summary(&self) -> String {
         format!(
-            "has_pay_success={} has_bill_detail={} has_amount_label={} has_order_label={} \
-             has_time={} has_status={} has_merchant={} has_pay_method={} has_failure={} \
-             has_list={} amount_lines={}",
+            "has_pay_success={} has_any_success={} has_bill_detail={} has_amount_label={} \
+             has_order_label={} has_time={} has_status={} has_merchant={} has_payee_label={} \
+             has_remark_label={} has_pay_method={} has_transfer_title={} has_date_line={} \
+             has_failure={} has_list={} amount_lines={}",
             u8::from(self.has_pay_success),
+            u8::from(self.has_any_success),
             u8::from(self.has_bill_detail),
             u8::from(self.has_amount_label),
             u8::from(self.has_order_label),
             u8::from(self.has_time),
             u8::from(self.has_status),
             u8::from(self.has_merchant),
+            u8::from(self.has_payee_label),
+            u8::from(self.has_remark_label),
             u8::from(self.has_pay_method),
+            u8::from(self.has_transfer_title),
+            u8::from(self.has_date_line),
             u8::from(self.has_failure),
             u8::from(self.has_list),
             self.amount_lines
         )
     }
+}
+
+fn line_has_date_or_time_shape(text: &str) -> bool {
+    let chars: Vec<char> = normalize_fullwidth_ascii(text).chars().collect();
+    for i in 0..chars.len() {
+        if i + 5 <= chars.len() && chars[i..i + 4].iter().all(|c| c.is_ascii_digit()) {
+            let mut year = 0i64;
+            for c in &chars[i..i + 4] {
+                year = year * 10 + i64::from(*c as u32 - u32::from('0'));
+            }
+            let sep = chars[i + 4];
+            if (1900..=2100).contains(&year)
+                && matches!(sep, '-' | '/' | '年')
+                && chars.get(i + 5).is_some_and(|c| c.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+        if chars[i].is_ascii_digit() {
+            let mut end = i;
+            while end < chars.len() && chars[end].is_ascii_digit() {
+                end += 1;
+            }
+            let digits = end - i;
+            if (1..=2).contains(&digits) && chars.get(end) == Some(&':') {
+                let minute_start = end + 1;
+                if minute_start + 1 < chars.len()
+                    && chars[minute_start].is_ascii_digit()
+                    && chars[minute_start + 1].is_ascii_digit()
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// 统计页面锚点与金额行数量用于失败定位；不返回任何行文本。
@@ -168,24 +220,37 @@ pub fn ocr_line_diag(lines: &[OcrLine]) -> OcrLineDiag {
         if text.contains("支付成功") || text.contains("Payment Successful") {
             diag.has_pay_success = true;
         }
+        if ZH_ANY_SUCCESS_ANCHORS
+            .iter()
+            .any(|anchor| text.contains(anchor))
+            || [
+                "Payment Successful",
+                "Payment Completed",
+                "Payment Received",
+            ]
+            .iter()
+            .any(|anchor| text.contains(anchor))
+        {
+            diag.has_any_success = true;
+        }
         if text.contains("账单详情") {
             diag.has_bill_detail = true;
         }
         if text.contains("支付金额")
             || text.contains("付款金额")
             || text.contains("订单金额")
+            || text.contains("转账金额")
             || text.contains("Amount")
         {
             diag.has_amount_label = true;
         }
-        if text.contains("交易单号")
-            || text.contains("交易订单号")
-            || text.contains("订单编号")
-            || text.contains("Transaction No")
+        if ZH_ORDER_LABELS.iter().any(|label| text.contains(label))
+            || EN_ORDER_LABELS.iter().any(|label| text.contains(label))
         {
             diag.has_order_label = true;
         }
-        if text.contains("支付时间") || text.contains("交易时间") || text.contains("Payment Time")
+        if ZH_TIME_LABELS.iter().any(|label| text.contains(label))
+            || EN_TIME_LABELS.iter().any(|label| text.contains(label))
         {
             diag.has_time = true;
         }
@@ -194,15 +259,58 @@ pub fn ocr_line_diag(lines: &[OcrLine]) -> OcrLineDiag {
         }
         if text.contains("商户全称")
             || text.contains("商户名称")
+            || text.contains("商户")
+            || text.contains("付款商家")
             || text.contains("收款方")
             || text.contains("商品说明")
+            || text.contains("商品名称")
+            || text.contains("商品")
             || text.contains("Merchant")
         {
             diag.has_merchant = true;
         }
-        if text.contains("支付方式") || text.contains("付款方式") || text.contains("Payment Method")
+        if [
+            "商户全称",
+            "商户名称",
+            "商户",
+            "付款商家",
+            "收款方",
+            "Merchant",
+            "Payee",
+        ]
+        .iter()
+        .any(|anchor| text.contains(anchor))
+        {
+            diag.has_payee_label = true;
+        }
+        if [
+            "付款备注",
+            "备注",
+            "交易说明",
+            "说明",
+            "商品说明",
+            "Remark",
+            "Note",
+            "Memo",
+            "Description",
+        ]
+        .iter()
+        .any(|anchor| text.contains(anchor))
+        {
+            diag.has_remark_label = true;
+        }
+        if text.contains("支付方式")
+            || text.contains("付款方式")
+            || text.contains("收款方式")
+            || text.contains("Payment Method")
         {
             diag.has_pay_method = true;
+        }
+        if text.contains("商家转账") {
+            diag.has_transfer_title = true;
+        }
+        if line_has_date_or_time_shape(&text) {
+            diag.has_date_line = true;
         }
         if [
             "待支付",
@@ -210,6 +318,8 @@ pub fn ocr_line_diag(lines: &[OcrLine]) -> OcrLineDiag {
             "已退款",
             "交易关闭",
             "处理中",
+            "转账失败",
+            "已退回",
             "Payment Failed",
             "Refunded",
             "Pending",
@@ -395,6 +505,8 @@ pub enum PairField {
     Amount,
     /// 商户。
     Merchant,
+    /// 备注/说明。
+    Remark,
     /// 支付方式/账户提示。
     Account,
     /// 交易时间。
@@ -499,16 +611,50 @@ pub type OcrOutcome = Result<OcrParsed, OcrParseError>;
 /// 通用结算成功词：支出/收入页面都可能出现，无符号时让位给明确收入锚点。
 const GENERIC_EXPENSE_ANCHORS: &[&str] = &["交易成功"];
 
+const ZH_ANY_SUCCESS_ANCHORS: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "扣款成功",
+    "消费成功",
+    "已支付",
+    "交易成功",
+    "付款完成",
+    "收款成功",
+    "收款到账",
+    "已到账",
+    "已收款",
+    "已存入零钱",
+];
+
+const ZH_EXPENSE_ANCHORS: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "扣款成功",
+    "消费成功",
+    "已支付",
+    "交易成功",
+    "付款完成",
+];
+
+const ZH_INCOME_ANCHORS: &[&str] = &["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"];
+
 const ZH_DIRECTION: DirectionRule = DirectionRule {
-    expense_anchors: &[
-        "支付成功",
-        "付款成功",
-        "扣款成功",
-        "消费成功",
-        "已支付",
-        "交易成功",
+    expense_anchors: ZH_EXPENSE_ANCHORS,
+    income_anchors: ZH_INCOME_ANCHORS,
+    english: false,
+};
+
+/// 商家转账入账页：页面无符号时由“商家转账”本身确认收入，普通支付页不受影响。
+const MERCHANT_TRANSFER_DIRECTION: DirectionRule = DirectionRule {
+    expense_anchors: ZH_EXPENSE_ANCHORS,
+    income_anchors: &[
+        "商家转账",
+        "收款成功",
+        "收款到账",
+        "已到账",
+        "已收款",
+        "已存入零钱",
     ],
-    income_anchors: &["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"],
     english: false,
 };
 
@@ -538,7 +684,79 @@ const WECHAT_PAY_DETAIL_PAIRS: &[PairSpec] = &[
         optional: true,
     },
     PairSpec {
+        label: "商户名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款商家",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "收款方",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品说明",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易说明",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "说明",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
         label: "支付方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款方式",
         mode: PairMode::SameLine,
         field: PairField::Account,
         optional: true,
@@ -550,7 +768,49 @@ const WECHAT_PAY_DETAIL_PAIRS: &[PairSpec] = &[
         optional: true,
     },
     PairSpec {
+        label: "交易时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "创建时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "下单时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
         label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易订单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "订单编号",
         mode: PairMode::SameLine,
         field: PairField::OrderId,
         optional: true,
@@ -589,7 +849,79 @@ const WECHAT_BILL_DETAIL_PAIRS: &[PairSpec] = &[
         optional: true,
     },
     PairSpec {
+        label: "商户名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款商家",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "收款方",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品说明",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易说明",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "说明",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
         label: "支付方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款方式",
         mode: PairMode::SameLine,
         field: PairField::Account,
         optional: true,
@@ -601,7 +933,208 @@ const WECHAT_BILL_DETAIL_PAIRS: &[PairSpec] = &[
         optional: true,
     },
     PairSpec {
+        label: "交易时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "创建时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "下单时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
         label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易订单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "订单编号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+];
+
+const WECHAT_MERCHANT_TRANSFER_PAIRS: &[PairSpec] = &[
+    PairSpec {
+        label: "付款金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: true,
+    },
+    PairSpec {
+        label: "转账金额",
+        mode: PairMode::SameLine,
+        field: PairField::Amount,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款商家",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户全称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "收款方",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品说明",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品名称",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "商品",
+        mode: PairMode::SameLine,
+        field: PairField::Merchant,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "备注",
+        mode: PairMode::SameLine,
+        field: PairField::Remark,
+        optional: true,
+    },
+    PairSpec {
+        label: "收款方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付方式",
+        mode: PairMode::SameLine,
+        field: PairField::Account,
+        optional: true,
+    },
+    PairSpec {
+        label: "转账时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "支付时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "创建时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "下单时间",
+        mode: PairMode::SameLine,
+        field: PairField::Time,
+        optional: true,
+    },
+    PairSpec {
+        label: "付款单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "交易订单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "商户单号",
+        mode: PairMode::SameLine,
+        field: PairField::OrderId,
+        optional: true,
+    },
+    PairSpec {
+        label: "订单编号",
         mode: PairMode::SameLine,
         field: PairField::OrderId,
         optional: true,
@@ -691,9 +1224,56 @@ const ALIPAY_BILL_DETAIL_PAIRS: &[PairSpec] = &[
 
 /// 微信支付/账单详情页缺标题时的详情锚点集合；至少命中 3 个且包含时间或单号锚点，
 /// 才允许 `wechat.ocr.bill_detail` 走缺标题兜底，避免无锚点放宽。
-const WECHAT_DETAIL_FALLBACK_ANCHORS: &[&str] =
-    &["当前状态", "商户全称", "支付方式", "支付时间", "交易单号"];
-const WECHAT_TRANSACTION_ANCHORS: &[&str] = &["支付时间", "交易单号"];
+const WECHAT_DETAIL_FALLBACK_ANCHORS: &[&str] = &[
+    "当前状态",
+    "商户全称",
+    "商户名称",
+    "付款商家",
+    "支付方式",
+    "付款方式",
+    "收款方式",
+    "支付时间",
+    "交易时间",
+    "付款时间",
+    "转账时间",
+    "交易单号",
+    "交易订单号",
+    "商户单号",
+    "付款单号",
+    "订单编号",
+];
+const WECHAT_TRANSACTION_ANCHORS: &[&str] = &[
+    "支付时间",
+    "交易时间",
+    "付款时间",
+    "转账时间",
+    "交易单号",
+    "交易订单号",
+    "商户单号",
+    "付款单号",
+    "订单编号",
+];
+const WECHAT_WEAK_SUCCESS_ANCHORS: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "付款完成",
+    "已支付",
+    "交易成功",
+    "扣款成功",
+];
+const WECHAT_WEAK_PARTY_ANCHORS: &[&str] = &[
+    "商户全称",
+    "商户名称",
+    "付款商家",
+    "收款方",
+    "商品说明",
+    "商品名称",
+    "付款备注",
+    "备注",
+];
+const WECHAT_MERCHANT_TRANSFER_DETAIL_ANCHORS: &[&str] =
+    &["付款商家", "转账时间", "付款单号", "收款方式", "付款备注"];
+const WECHAT_MERCHANT_TRANSFER_CORE_ANCHORS: &[&str] = &["付款商家", "转账时间", "付款单号"];
 
 const WECHAT_EN_PAIRS: &[PairSpec] = &[
     PairSpec {
@@ -757,6 +1337,34 @@ pub static OCR_RULES: &[OcrRule] = &[
         locale: RuleLocale::Zh,
     },
     OcrRule {
+        id: "wechat.ocr.merchant_transfer",
+        packages: &["com.tencent.mm"],
+        mode: "ocr",
+        version_prefix: Some("8.0."),
+        // 商家转账页以顶部标题“商家转账”命中；match_rule 另要求详情锚点组合，保持 fail-closed。
+        all_text: &["商家转账"],
+        status_any: &[],
+        none_text: &[
+            "待支付",
+            "支付失败",
+            "已退款",
+            "交易关闭",
+            "账单列表",
+            "全部账单",
+            "筛选",
+            "处理中",
+            "转账失败",
+            "已退回",
+        ],
+        pairs: WECHAT_MERCHANT_TRANSFER_PAIRS,
+        direction: MERCHANT_TRANSFER_DIRECTION,
+        currency: Some("CNY"),
+        require_confidence_permille: 600,
+        page_kind: PageKind::TransferSuccess,
+        emit_kind: Some(BillKind::Income),
+        locale: RuleLocale::Zh,
+    },
+    OcrRule {
         id: "wechat.ocr.bill_detail",
         packages: &["com.tencent.mm"],
         mode: "ocr",
@@ -772,6 +1380,8 @@ pub static OCR_RULES: &[OcrRule] = &[
             "全部账单",
             "筛选",
             "处理中",
+            "转账失败",
+            "已退回",
         ],
         pairs: WECHAT_BILL_DETAIL_PAIRS,
         direction: ZH_DIRECTION,
@@ -882,6 +1492,8 @@ const NON_CURRENCY_LABELS: &[&str] = &[
     "商户全称",
     "商户名称",
     "商户",
+    "付款商家",
+    "付款备注",
     "备注",
     "说明",
     "交易说明",
@@ -900,7 +1512,15 @@ const NON_CURRENCY_LABELS: &[&str] = &[
     "账户",
     "交易时间",
     "支付时间",
+    "付款时间",
     "创建时间",
+    "下单时间",
+    "转账时间",
+    "交易单号",
+    "交易订单号",
+    "商户单号",
+    "付款单号",
+    "订单编号",
     "Merchant",
     "Remark",
     "Note",
@@ -963,10 +1583,24 @@ const LATIN_CURRENCY_WORDS: &[(&[&str], &str)] = &[
     (&["renminbi"], "CNY"),
 ];
 
-const ZH_TIME_LABELS: &[&str] = &["支付时间", "交易时间", "创建时间"];
+const ZH_TIME_LABELS: &[&str] = &[
+    "支付时间",
+    "交易时间",
+    "付款时间",
+    "创建时间",
+    "下单时间",
+    "转账时间",
+];
 const EN_TIME_LABELS: &[&str] = &["Payment Time", "Transaction Time", "Created Time"];
 
-const ZH_ORDER_LABELS: &[&str] = &["交易单号", "交易订单号", "交易号", "商户单号", "订单编号"];
+const ZH_ORDER_LABELS: &[&str] = &[
+    "交易单号",
+    "交易订单号",
+    "交易号",
+    "商户单号",
+    "订单编号",
+    "付款单号",
+];
 const EN_ORDER_LABELS: &[&str] = &[
     "Transaction No.",
     "Transaction No",
@@ -1271,19 +1905,32 @@ struct PairMatch {
 }
 
 fn clean_pair_value(raw: &str) -> String {
-    raw.trim()
-        .trim_end_matches(['>', '›', '→'])
-        .trim_end()
-        .to_string()
+    let mut value = raw.trim();
+    loop {
+        let trimmed = value.trim_end_matches(['>', '›', '→']).trim_end();
+        if trimmed.len() == value.len() {
+            break;
+        }
+        value = trimmed;
+    }
+    value.to_string()
 }
 
 fn collect_rule_pairs(ordered: &OrderedLines<'_>, rule: &OcrRule) -> Vec<PairMatch> {
     let ci = rule.locale == RuleLocale::En;
     let mut out = Vec::new();
     for spec in rule.pairs {
-        for cand in extract_label_candidates(ordered, spec.label, ci) {
+        for mut cand in extract_label_candidates(ordered, spec.label, ci) {
+            if spec.field == PairField::OrderId {
+                extend_order_continuation(ordered, &mut cand);
+            }
             let value_text = clean_pair_value(&cand.value_text);
             if value_text.is_empty() {
+                continue;
+            }
+            if matches!(spec.field, PairField::Merchant | PairField::Remark)
+                && extract_standalone_amount(&value_text).is_some()
+            {
                 continue;
             }
             out.push(PairMatch {
@@ -1428,7 +2075,11 @@ fn extend_order_continuation(ordered: &OrderedLines<'_>, cand: &mut LabelValue) 
         }
         let next = &ordered.lines[next_idx];
         let trimmed = normalize_fullwidth_ascii(next.text.trim());
-        if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
+        if trimmed.is_empty()
+            || !trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || c == '-')
+        {
             break;
         }
         if next.top < last_line.bottom - lh
@@ -1833,13 +2484,51 @@ fn wechat_bill_detail_missing_title_lines(ordered: &OrderedLines<'_>) -> Option<
     let mut has_transaction_anchor = false;
     for anchor in WECHAT_DETAIL_FALLBACK_ANCHORS {
         if let Some(idx) = find_first_line(ordered, anchor, RuleLocale::Zh, false) {
-            hits.push(idx);
+            if !hits.contains(&idx) {
+                hits.push(idx);
+            }
             if WECHAT_TRANSACTION_ANCHORS.contains(anchor) {
                 has_transaction_anchor = true;
             }
         }
     }
-    (hits.len() >= 3 && has_transaction_anchor).then_some(hits)
+    if hits.len() >= 3 && has_transaction_anchor {
+        return Some(hits);
+    }
+    // fail-closed 弱兜底：成功方向锚点 + 商户/商品锚点 + 时间/单号锚点；
+    // 金额仍由 parse_ocr 的唯一候选与独立金额上下文约束。
+    let success = WECHAT_WEAK_SUCCESS_ANCHORS
+        .iter()
+        .find_map(|anchor| find_first_line(ordered, anchor, RuleLocale::Zh, false))?;
+    let party = WECHAT_WEAK_PARTY_ANCHORS
+        .iter()
+        .find_map(|anchor| find_first_line(ordered, anchor, RuleLocale::Zh, false))?;
+    let transaction = WECHAT_TRANSACTION_ANCHORS
+        .iter()
+        .find_map(|anchor| find_first_line(ordered, anchor, RuleLocale::Zh, false))?;
+    let mut weak = vec![success];
+    for idx in [party, transaction] {
+        if !weak.contains(&idx) {
+            weak.push(idx);
+        }
+    }
+    Some(weak)
+}
+
+fn wechat_merchant_transfer_detail_lines(ordered: &OrderedLines<'_>) -> Option<Vec<usize>> {
+    let mut hits = Vec::new();
+    let mut has_core = false;
+    for anchor in WECHAT_MERCHANT_TRANSFER_DETAIL_ANCHORS {
+        if let Some(idx) = find_first_line(ordered, anchor, RuleLocale::Zh, false) {
+            if !hits.contains(&idx) {
+                hits.push(idx);
+            }
+            if WECHAT_MERCHANT_TRANSFER_CORE_ANCHORS.contains(anchor) {
+                has_core = true;
+            }
+        }
+    }
+    (hits.len() >= 2 && has_core).then_some(hits)
 }
 
 fn match_rule(
@@ -1887,6 +2576,26 @@ fn match_rule(
             }
             match wechat_bill_detail_missing_title_lines(ordered) {
                 Some(lines) => matched_lines = lines,
+                None => continue,
+            }
+        }
+        if rule.id == "wechat.ocr.merchant_transfer" {
+            if rule
+                .none_text
+                .iter()
+                .any(|phrase| find_first_line(ordered, phrase, rule.locale, false).is_some())
+            {
+                saw_failed = true;
+                continue;
+            }
+            match wechat_merchant_transfer_detail_lines(ordered) {
+                Some(lines) => {
+                    for idx in lines {
+                        if !matched_lines.contains(&idx) {
+                            matched_lines.push(idx);
+                        }
+                    }
+                }
                 None => continue,
             }
         }
@@ -2436,18 +3145,28 @@ fn rule_source(id: &'static str) -> String {
 
 const STANDALONE_AMOUNT_CONTEXT_ANCHORS: &[&str] = &[
     "账单详情",
+    "商家转账",
     "支付时间",
     "交易时间",
+    "付款时间",
+    "下单时间",
+    "转账时间",
     "付款方式",
     "支付方式",
+    "收款方式",
     "商品说明",
     "当前状态",
     "商户名称",
     "商户全称",
+    "付款商家",
     "收款方",
+    "转账金额",
     "交易单号",
     "交易订单号",
+    "商户单号",
+    "付款单号",
     "订单编号",
+    "付款备注",
 ];
 
 fn has_standalone_amount_context(ordered: &OrderedLines<'_>) -> bool {
@@ -2463,6 +3182,17 @@ fn first_field_value(pairs: &[PairMatch], field: PairField) -> Option<String> {
         .iter()
         .find(|m| m.field == field && !m.value_text.trim().is_empty())
         .map(|m| m.value_text.trim().to_string())
+}
+
+fn merge_merchant_remark_note(merchant: Option<&str>, remark: Option<&str>) -> String {
+    let merchant = merchant.map(str::trim).filter(|s| !s.is_empty());
+    let remark = remark.map(str::trim).filter(|s| !s.is_empty());
+    match (merchant, remark) {
+        (Some(m), Some(r)) if m != r => format!("{m} · {r}"),
+        (Some(m), _) => m.to_string(),
+        (None, Some(r)) => r.to_string(),
+        (None, None) => String::new(),
+    }
 }
 
 /// OCR 解析入口（纯函数）：返回草稿、规范币种与非终态 notes。
@@ -2565,7 +3295,11 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
     for m in &pairs {
         if matches!(
             m.field,
-            PairField::Merchant | PairField::Account | PairField::OrderId | PairField::Time
+            PairField::Merchant
+                | PairField::Remark
+                | PairField::Account
+                | PairField::OrderId
+                | PairField::Time
         ) {
             if m.label_line < excluded_direction.len() {
                 excluded_direction[m.label_line] = true;
@@ -2591,7 +3325,10 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
 
     let currency = classify_currency_internal(&ordered, Some(&pairs), rule.currency)?;
 
-    let merchant = first_field_value(&pairs, PairField::Merchant).filter(|s| !s.is_empty());
+    let merchant_field = first_field_value(&pairs, PairField::Merchant).filter(|s| !s.is_empty());
+    let remark = first_field_value(&pairs, PairField::Remark).filter(|s| !s.is_empty());
+    let merchant = merchant_field.or_else(|| remark.clone());
+    let note = merge_merchant_remark_note(merchant.as_deref(), remark.as_deref());
     let account_name = first_field_value(&pairs, PairField::Account).filter(|s| !s.is_empty());
     let (_, order_lines) = extract_order_id_with_lines(&ordered);
     let mut participating: Vec<usize> = Vec::new();
@@ -2624,7 +3361,7 @@ pub fn parse_ocr(input: &OcrInput<'_>) -> OcrOutcome {
         account_id: None,
         target_account_id: None,
         occurred_at: time_ms,
-        note: merchant.clone().unwrap_or_default(),
+        note,
         source: rule_source(rule.id),
     };
     let draft = match draft.validated() {

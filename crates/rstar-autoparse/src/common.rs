@@ -515,7 +515,14 @@ fn leading_amount_in(rest: &str) -> Option<String> {
 }
 
 /// 详情页交易时间标签。
-const DETAIL_TIME_LABELS: &[&str] = &["支付时间", "交易时间", "创建时间"];
+const DETAIL_TIME_LABELS: &[&str] = &[
+    "支付时间",
+    "交易时间",
+    "付款时间",
+    "创建时间",
+    "下单时间",
+    "转账时间",
+];
 
 /// 解析账单详情页的页面交易时间（UTC 毫秒）。
 ///
@@ -837,6 +844,9 @@ mod tests {
             vec!["支付时间 2025-01-02 10:00:00"],
             vec!["交易时间", "2025/01/02 10:00"],
             vec!["创建时间", "2025年1月2日 10:00:00"],
+            vec!["付款时间", "2025-01-02 10:00:00"],
+            vec!["下单时间", "2025-01-02 10:00:00"],
+            vec!["转账时间", "2025年1月2日 10:00:00"],
         ] {
             let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
             assert_eq!(page_time_ms(&texts, offset), Some(expected), "{texts:?}");
