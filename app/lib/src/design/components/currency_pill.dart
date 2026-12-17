@@ -1,6 +1,7 @@
-// 币种胶囊（3A-1）：只显示 ISO 代码的中性小胶囊，按旁边数字大小分三档。
+// 币种胶囊（3A-1，ADR-0083 收敛）：只显示 ISO 代码的中性小胶囊，按旁边数字大小分三档。
 //
-// 为什么不显示符号/单位：3A-1 把「数字对数字、代码对胶囊」收口到统一规则；
+// 仅首页「本月结余」Hero 的卡头使用（`CardCurrencyHeader`）；其余页面禁止显示
+// 币种胶囊或币种文字（只读金额纯数字）。debug 设计陈列页仅作示例，release 不注册。
 // 胶囊只承载币种代码，尺寸与颜色取 Tokens/PillPalette，未知代码原样大写显示。
 library;
 
@@ -9,15 +10,15 @@ import 'package:material_ui/material_ui.dart';
 import '../pill_palette.dart';
 import '../tokens.dart';
 
-/// 胶囊档位：余额卡头 / 明细行 / 小字汇总与折算行。
+/// 胶囊档位：余额卡头 / 明细行 / 小字汇总（收敛后仅 Hero 使用 balance 档）。
 enum CurrencyPillTier {
   /// 余额卡头等大数字旁。
   balance,
 
-  /// 明细行、分类预算行等主金额旁。
+  /// 保留档位（旧明细行样式元数据）。
   row,
 
-  /// 今日卡、日组头、折算行等小数字旁。
+  /// 保留档位（旧小字样式元数据）。
   small,
 }
 
@@ -25,7 +26,7 @@ enum CurrencyPillTier {
 ///
 /// - [code]：ISO 代码（规范化大写；空串显示 `?`，绝不回退 CNY）；
 /// - [tier]：尺寸档位；
-/// - [muted]：弱档配色（折算行用）。
+/// - [muted]：弱档配色。
 ///
 /// 只约束最小宽高，不写死高度：字号放大时胶囊随文本撑高变宽，不裁剪文字。
 class CurrencyPill extends StatelessWidget {
@@ -127,6 +128,69 @@ class CurrencyPill extends StatelessWidget {
       paddingV: Tokens.pillPaddingVSmall,
     ),
   };
+}
+
+/// 卡片头部：`[标签, pill, 可选动作]`，标签占剩余宽度并省略。
+///
+/// 仅首页「本月结余」Hero 使用（显示当前有效账本币种代码）。
+class CardCurrencyHeader extends StatelessWidget {
+  /// 创建卡片头。
+  const CardCurrencyHeader({
+    super.key,
+    required this.label,
+    required this.code,
+    this.tier = CurrencyPillTier.balance,
+    this.muted = false,
+    this.action,
+    this.labelStyle,
+  });
+
+  /// 卡片标签文案。
+  final String label;
+
+  /// 币种代码。
+  final String code;
+
+  /// 胶囊档位。
+  final CurrencyPillTier tier;
+
+  /// 是否弱档配色。
+  final bool muted;
+
+  /// 右侧附加动作（如隐藏金额开关），位于胶囊右侧。
+  final Widget? action;
+
+  /// 覆盖标签样式。
+  final TextStyle? labelStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final style =
+        labelStyle ??
+        TextStyle(
+          fontSize: Tokens.fontCaption,
+          fontWeight: FontWeight.w500,
+          color: Tokens.textSecondaryOf(context),
+        );
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+        ),
+        const SizedBox(width: Tokens.s8),
+        CurrencyPill(code, tier: tier, muted: muted),
+        if (action != null) ...<Widget>[
+          const SizedBox(width: Tokens.s8),
+          action!,
+        ],
+      ],
+    );
+  }
 }
 
 class _PillTierStyle {

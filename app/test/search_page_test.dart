@@ -6,6 +6,8 @@
 // - 无结果提供「清除筛选」；
 // - 筛选页最低金额高于最高金额时行内报错并禁用应用，主按钮显示真实「查看 N 笔」。
 
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
@@ -303,7 +305,7 @@ void main() {
     expect(find.text('View 3 entries'), findsOneWidget);
   });
 
-  testWidgets('筛选：首屏保留时间/金额/分类/账户，更多条件仅币种/报销，标签商家成员已隐藏', (tester) async {
+  testWidgets('筛选：首屏保留时间/金额/分类/账户，更多条件仅报销，币种与标签商家成员已隐藏', (tester) async {
     await tester.pumpWidget(
       _app(
         SearchFilterPage(
@@ -337,7 +339,7 @@ void main() {
     await tester.tap(find.text('More filters'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Currency'), findsOneWidget);
+    expect(find.text('Currency'), findsNothing);
     expect(find.text('Reimbursement'), findsOneWidget);
     expect(find.text('Tag'), findsNothing);
     expect(find.text('Merchant'), findsNothing);
@@ -712,5 +714,206 @@ void main() {
 
     expect(find.byType(PhotoViewerPage), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
+  });
+
+  testWidgets('旧保存筛选：currencyId=1 套用后防御性归一 -1，并能显示新 identity 明细', (
+    tester,
+  ) async {
+    final saved = _FakeSavedFilters();
+    saved.items.add(
+      SavedFilter(
+        id: '1',
+        name: 'Legacy',
+        filter: SearchFilterDto(
+          minCents: 1000,
+          maxCents: 0,
+          startMs: 0,
+          endMs: 0,
+          groupId: 0,
+          categoryId: 0,
+          accountId: 0,
+          currencyId: 1,
+          bxState: -1,
+          hasPhoto: false,
+          hasRefund: false,
+          hasPreferential: false,
+          notIncludeOnly: false,
+          sortByAmount: 0,
+        ),
+      ),
+    );
+    final filters = <SearchFilterDto>[];
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          savedFilterStore: saved,
+          historyStore: _FakeHistory(),
+          loadPage: (book, keyword, filter, limit, offset) async {
+            filters.add(filter);
+            return SearchPageDto(
+              rows: <DetailDto>[_detail(1, amountCents: 1234, name: 'row')],
+              hasMore: false,
+              totalCount: 1,
+              totalAmountCents: 1234,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Legacy'));
+    await tester.pumpAndSettle();
+
+    expect(filters, isNotEmpty);
+    expect(filters.last.currencyId, -1);
+    expect(find.text('-12.34'), findsOneWidget);
+    expect(find.text('12.34'), findsOneWidget);
+  });
+
+  testWidgets('旧保存筛选 JSON 载入/保存均归一 currencyId=-1', (tester) async {
+    String? stored;
+    final store = SavedFilterStore(
+      readConfig: (String key) async {
+        if (key != 'saved_filters_9') return '';
+        return stored ??
+            jsonEncode(<Map<String, Object?>>[
+              <String, Object?>{
+                'id': 'old-1',
+                'name': 'Old',
+                'filter': <String, Object?>{
+                  'minCents': 100,
+                  'maxCents': 500,
+                  'currencyId': 1,
+                  'bxState': -1,
+                },
+              },
+            ]);
+      },
+      writeConfig: (String key, String value) async => stored = value,
+    );
+
+    final loaded = await store.load(9);
+    expect(loaded, hasLength(1));
+    expect(loaded.single.name, 'Old');
+    expect(loaded.single.filter.currencyId, -1);
+    expect(loaded.single.filter.minCents.toInt(), 100);
+    expect(loaded.single.filter.maxCents.toInt(), 500);
+
+    final toSave = SearchFilterDto(
+      minCents: 100,
+      maxCents: 500,
+      startMs: 0,
+      endMs: 0,
+      groupId: 0,
+      categoryId: 0,
+      accountId: 0,
+      currencyId: 7,
+      bxState: -1,
+      hasPhoto: false,
+      hasRefund: false,
+      hasPreferential: false,
+      notIncludeOnly: false,
+      sortByAmount: 0,
+    );
+    final normalized = SavedFilterStore.normalizeFilter(toSave);
+    expect(normalized.currencyId, -1);
+    expect(normalized.minCents.toInt(), 100);
+    expect(normalized.maxCents.toInt(), 500);
+
+    await store.save(9, 'Saved', toSave);
+    final decoded = jsonDecode(stored!) as List<dynamic>;
+    final savedJson = decoded.cast<Map<String, dynamic>>().firstWhere(
+      (m) => m['name'] == 'Saved',
+    );
+    final filterJson = savedJson['filter'] as Map<String, dynamic>;
+    expect(filterJson['currencyId'], -1);
+    final reloaded = await store.load(9);
+    final savedItem = reloaded.firstWhere((item) => item.name == 'Saved');
+    expect(savedItem.filter.currencyId, -1);
+  });
+
+  testWidgets('筛选切到跨账本 JPY 0 位：结果汇总与行按目标小数位显示纯数字', (tester) async {
+    const cnyBook = BookDto(
+      id: 1,
+      name: '人民币账本',
+      currencyId: 0,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: true,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+    );
+    const jpyBook = BookDto(
+      id: 3,
+      name: '日元账本',
+      currencyId: 3,
+      currencyCode: 'JPY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+      displayCurrencyCode: 'JPY',
+      displayCurrencySymbol: 'JP¥',
+      displayCurrencyDecimals: 0,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+    );
+    const books = <BookDto>[cnyBook, jpyBook];
+    final loadedBooks = <int>[];
+    final searchBookIds = <int>[];
+    await tester.pumpWidget(
+      _app(
+        SearchPage(
+          initialInfo: _info,
+          historyStore: _FakeHistory(),
+          savedFilterStore: _FakeSavedFilters(),
+          filterDataLoader: (int bookId, String bookName) async {
+            loadedBooks.add(bookId);
+            return const SearchFilterData(books: books);
+          },
+          filterCountLoader: (int bookId, SearchFilterDto filter) async => 1,
+          loadPage: (book, keyword, filter, limit, offset) async {
+            searchBookIds.add(book);
+            return SearchPageDto(
+              rows: <DetailDto>[_detail(1, amountCents: 12350, name: 'row')],
+              hasMore: false,
+              totalCount: 1,
+              totalAmountCents: 12350,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await _searchFor(tester, 'x');
+    expect(searchBookIds, <int>[1]);
+    expect(find.text('12,350.00'), findsNothing);
+    expect(find.text('123.50'), findsOneWidget);
+
+    // 打开高级筛选，切换到 JPY 0 位目标账本。
+    await tester.tap(find.byIcon(Icons.filter_alt_outlined));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Book'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日元账本').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(loadedBooks, contains(3));
+    await tester.tap(find.widgetWithText(FilledButton, 'View 1 entry'));
+    await tester.pumpAndSettle();
+
+    expect(searchBookIds.last, 3);
+    // 12350 分按 0 位 half-up：汇总 124，行 -124；无单位/代码/符号。
+    expect(find.text('124'), findsOneWidget);
+    expect(find.text('-124'), findsOneWidget);
+    expect(find.text('123.50'), findsNothing);
+    expect(find.textContaining('¥'), findsNothing);
+    expect(find.textContaining('JPY'), findsNothing);
+    expect(find.textContaining('CNY'), findsNothing);
   });
 }

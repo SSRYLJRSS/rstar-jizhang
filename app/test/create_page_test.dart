@@ -1245,7 +1245,7 @@ void main() {
     await _pumpPage(tester, source, editId: 5);
 
     // 退款行显示已退累计。
-    expect(find.text('5.00 ¥ CNY'), findsOneWidget);
+    expect(find.text('5.00'), findsOneWidget);
     await _tapVisible(tester, find.text('退款'));
     expect(find.text('新增退款'), findsOneWidget);
 
@@ -1284,7 +1284,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '1');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    expect(find.text('优惠 1.00 ¥ CNY'), findsOneWidget);
+    expect(find.text('优惠 1.00'), findsOneWidget);
 
     // 带单位的优惠标签变宽后，横向 chip 行需左滑才能露出「手续费」。
     await tester.drag(find.byType(AttrChipRow).last, const Offset(-240, 0));
@@ -1293,7 +1293,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '0.5');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    expect(find.text('手续费 0.50 ¥ CNY'), findsOneWidget);
+    expect(find.text('手续费 0.50'), findsOneWidget);
     await _tapVisible(tester, find.text('确认'));
     final input = source.lastSave;
     expect(input, isNotNull);
@@ -1404,12 +1404,12 @@ void main() {
     );
     await _pumpPage(tester, source, editId: 5);
 
-    await _tapVisible(tester, find.text('优惠 1,234.56 ¥ CNY'));
+    await _tapVisible(tester, find.text('优惠 1,234.56'));
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.controller?.text, '1234.56');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    expect(find.text('优惠 1,234.56 ¥ CNY'), findsOneWidget);
+    expect(find.text('优惠 1,234.56'), findsOneWidget);
 
     await _tapVisible(tester, find.text('确认'));
     expect(source.lastSave?.preferentialCents, 123456);

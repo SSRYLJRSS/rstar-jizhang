@@ -36,6 +36,8 @@ Color _bucketColor(ReportBucket bucket, ColorScheme scheme) {
   return Tokens.categoryColor(bucket.isEmpty ? 0 : bucket.id);
 }
 
+/// 坐标轴刻度数值：cents 为账本主币 1/100 主单位，`万` 只是数值缩量而非币种单位；
+/// 0/2 位小数账本的刻度数值一致（tooltip/文本按作用域币种 decimals 格式化）。
 String _axisAmount(double cents) {
   final yuan = (cents / 100).round();
   final abs = yuan.abs();
@@ -237,6 +239,21 @@ class ReportTrendChart extends StatelessWidget {
                   if (index < 0 || index >= points.length) return;
                   onPointTap(index);
                 },
+                touchTooltipData: LineTouchTooltipData(
+                  getTooltipItems: (spots) => <LineTooltipItem>[
+                    for (final spot in spots)
+                      LineTooltipItem(
+                        moneyTextOf(
+                          spot.y.round(),
+                          currency: CurrencyScope.maybeCurrencyOf(context),
+                        ),
+                        TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: scheme.onInverseSurface,
+                        ),
+                      ),
+                  ],
+                ),
               ),
               lineBarsData: <LineChartBarData>[
                 LineChartBarData(

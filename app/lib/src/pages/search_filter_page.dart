@@ -5,7 +5,7 @@
 //   日期区间   起始日期 － 截止日期（Material 日历）
 //   快捷日期   全部 / 今天 / 本周 / 本月 / 上月 / 近三月 / 本年 / 近7天（胶囊）
 //   首屏择项   账本 / 分类 / 账户（PickerSheet）
-//   更多条件   属性 chips + 币种 / 报销（默认折叠）
+//   更多条件   属性 chips + 报销（默认折叠）
 //   底栏       重置 ｜ 查看 N 笔（N 来自同条件全量 totalCount）
 //
 // 口径：
@@ -24,8 +24,6 @@ import '../currency.dart';
 import '../design/components/money_text.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
-import '../design/components/currency_amount_block.dart';
-import '../design/components/currency_pill.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
@@ -38,7 +36,7 @@ import 'create/account_picker.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/category_picker.dart';
 
-/// 高级筛选页的字典数据（分类树 / 账户 / 币种）。
+/// 高级筛选页的字典数据（分类树 / 账户 / 账本；币种字段保留兼容测试夹具，页面不使用）。
 ///
 /// ADR-0081 后标签/商家/成员分摊字段已退场；测试可注入合成字典，避免依赖 bridge。
 class SearchFilterData {
@@ -56,7 +54,7 @@ class SearchFilterData {
   /// 账户。
   final List<AccountDto> accounts;
 
-  /// 币种。
+  /// 币种（兼容测试夹具；筛选页不再展示币种筛选）。
   final List<CurrencyDto> currencies;
 
   /// 账本列表（用于按目标账本有效显示币种解析金额区间单位/小数位）。
@@ -85,6 +83,7 @@ class SearchFilterResult {
     required this.filter,
     required this.bookId,
     required this.bookName,
+    this.currency,
   });
 
   /// 过滤条件（Rust 侧解析）。
@@ -95,6 +94,9 @@ class SearchFilterResult {
 
   /// 目标账本名（择项行右侧回显）。
   final String bookName;
+
+  /// 目标账本有效显示币种（只用于小数位；旧构造未传时搜索页回退当前作用域）。
+  final CurrencyInfo? currency;
 }
 
 /// 过滤器是否「全不限制」（用于判断搜索页是否进入提示态）。
@@ -174,7 +176,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   int _groupId = 0;
   int _categoryId = 0;
   int _accountId = 0;
-  int _currencyId = -1;
   int _bxState = -1;
 
   /// 账本（筛选库）。
@@ -184,18 +185,16 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   // ---- 回显名（字典加载后解析） ----
   String _categoryName = '';
   String _accountName = '';
-  String _currencyCode = '';
 
   // ---- 字典 ----
   List<CategoryGroupTreeDto> _tree = const <CategoryGroupTreeDto>[];
   List<AccountDto> _accounts = const <AccountDto>[];
-  List<CurrencyDto> _currencies = const <CurrencyDto>[];
   List<BookDto> _books = const <BookDto>[];
 
   bool _loading = true;
   String? _error;
 
-  /// 「更多条件」是否展开（属性 / 币种 / 报销）。
+  /// 「更多条件」是否展开（属性 / 报销）。
   bool _moreOpen = false;
 
   /// 同条件全量笔数（null = 尚未取到，按钮回退为「确定」）。
@@ -238,7 +237,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     _groupId = f.groupId;
     _categoryId = f.categoryId;
     _accountId = f.accountId;
-    _currencyId = f.currencyId;
     _bxState = f.bxState;
   }
 
@@ -283,7 +281,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         data = SearchFilterData(
           tree: <CategoryGroupTreeDto>[...expenseTree, ...incomeTree],
           accounts: await listAccounts(bookId: bookId),
-          currencies: await listCurrencies(),
           books: books,
         );
         _bookId = bookId;
@@ -293,7 +290,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       setState(() {
         _tree = data.tree;
         _accounts = data.accounts;
-        _currencies = data.currencies;
         if (data.books.isNotEmpty) _books = data.books;
         _loading = false;
         _error = null;
@@ -373,9 +369,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     for (final account in _accounts) {
       if (account.id == _accountId) _accountName = account.name;
     }
-    for (final currency in _currencies) {
-      if (currency.id == _currencyId) _currencyCode = currency.code;
-    }
   }
 
   /// 换账本：清空依赖旧库的选择并重载字典。
@@ -387,10 +380,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _groupId = 0;
       _categoryId = 0;
       _accountId = 0;
-      _currencyId = -1;
       _categoryName = '';
       _accountName = '';
-      _currencyCode = '';
       _loading = true;
     });
     await _load();
@@ -566,46 +557,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     });
   }
 
-  /// 币种选择（含「全部」）。
-  Future<void> _pickCurrency() async {
-    final s = stringsOf(context);
-    final picked = await PickerSheet.show<int>(
-      context: context,
-      title: s.filterCurrency,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          GroupedListTile(
-            icon: Icons.all_inclusive,
-            title: s.all,
-            trailing: _currencyId == -1
-                ? Icon(Icons.check, size: Tokens.iconMd)
-                : null,
-            onTap: () => Navigator.of(context).pop(-1),
-          ),
-          for (final currency in _currencies)
-            GroupedListTile(
-              icon: Icons.currency_exchange,
-              title: currency.code,
-              subtitle: currency.name,
-              trailing: _currencyId == currency.id
-                  ? Icon(Icons.check, size: Tokens.iconMd)
-                  : null,
-              onTap: () => Navigator.of(context).pop(currency.id),
-            ),
-        ],
-      ),
-    );
-    if (picked == null || !mounted) return;
-    _changed(() {
-      _currencyId = picked;
-      _currencyCode = '';
-      for (final currency in _currencies) {
-        if (currency.id == picked) _currencyCode = currency.code;
-      }
-    });
-  }
-
   /// 报销态选择（全部 / 待报销 / 已报销）。
   Future<void> _pickBxState() async {
     final s = stringsOf(context);
@@ -660,11 +611,9 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _groupId = 0;
       _categoryId = 0;
       _accountId = 0;
-      _currencyId = -1;
       _bxState = -1;
       _categoryName = '';
       _accountName = '';
-      _currencyCode = '';
     });
   }
 
@@ -677,7 +626,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     groupId: _groupId,
     categoryId: _categoryId,
     accountId: _accountId,
-    currencyId: _currencyId,
+    currencyId: -1,
     bxState: _bxState,
     hasPhoto: _hasPhoto,
     hasRefund: _hasRefund,
@@ -686,13 +635,14 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     sortByAmount: 0,
   );
 
-  /// 确定：回传过滤器 + 账本。
+  /// 确定：回传过滤器 + 账本（含目标账本有效显示币种，供搜索页按目标小数位格式化）。
   void _confirm() {
     Navigator.of(context).pop(
       SearchFilterResult(
         filter: _buildFilter(),
         bookId: _bookId,
         bookName: _bookName,
+        currency: _currencyOfBook(),
       ),
     );
   }
@@ -827,7 +777,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   Widget _rangeCard(RstarStrings s) {
     final theme = Theme.of(context);
     final currency = _currencyOfBook();
-    final code = (currency ?? CurrencyScope.currencyOf(context)).code;
     Widget label(String text) => SizedBox(
       width: 96,
       child: Text(
@@ -861,24 +810,24 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     return AppCard(
       child: Column(
         children: <Widget>[
-          CardCurrencyHeader(
-            label: s.amountRange,
-            code: code,
-            tier: CurrencyPillTier.small,
-            labelStyle: theme.textTheme.titleMedium,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  s.amountRange,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: Tokens.s8),
           Row(
             children: <Widget>[
               field(
                 s.minAmount,
-                _minCents > 0
-                    ? moneyTextOf(
-                        _minCents,
-                        currency: currency,
-                        showUnit: false,
-                      )
-                    : '',
+                _minCents > 0 ? moneyTextOf(_minCents, currency: currency) : '',
                 () => _editAmount(isMin: true),
               ),
               const Padding(
@@ -887,13 +836,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
               ),
               field(
                 s.maxAmount,
-                _maxCents > 0
-                    ? moneyTextOf(
-                        _maxCents,
-                        currency: currency,
-                        showUnit: false,
-                      )
-                    : '',
+                _maxCents > 0 ? moneyTextOf(_maxCents, currency: currency) : '',
                 () => _editAmount(isMin: false),
               ),
             ],
@@ -990,7 +933,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     ]);
   }
 
-  /// 「更多条件」：属性 chips + 币种 / 报销（默认折叠）。
+  /// 「更多条件」：属性 chips + 报销（默认折叠；ADR-0083 币种筛选已移除）。
   ///
   /// ADR-0081 后标签/商家/成员分摊筛选已退场。
   Widget _moreCard(RstarStrings s) {
@@ -998,18 +941,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     final scheme = theme.colorScheme;
     final rows = <Widget>[
       if (_moreOpen) _attrChips(s),
-      if (_moreOpen)
-        GroupedListTile(
-          icon: Icons.currency_exchange,
-          title: s.filterCurrency,
-          subtitle: s.filterAmountRangeNote,
-          trailing: _valueText(
-            _currencyCode.isEmpty ? s.all : _currencyCode,
-            _currencyCode.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
-          ),
-          showChevron: true,
-          onTap: _pickCurrency,
-        ),
       if (_moreOpen)
         GroupedListTile(
           icon: Icons.receipt_long_outlined,
@@ -1129,7 +1060,6 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   /// 更多条件里已启用的项数（用于折叠态提示，不暴露技术细节）。
   int get _moreActiveCount {
     var count = 0;
-    if (_currencyId != -1) count++;
     if (_bxState != -1) count++;
     if (_hasPhoto) count++;
     if (_hasRefund) count++;
@@ -1288,7 +1218,6 @@ class _AmountSheetState extends State<_AmountSheet> {
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
               hintText: _decimals == 0 ? '0' : '0.00',
-              suffixText: widget.currency?.unit ?? '',
               border: const OutlineInputBorder(),
             ),
           ),

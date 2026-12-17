@@ -23,6 +23,7 @@ DetailDto _detail({
   String category = 'Lunch',
   int amount = 2350,
   String account = 'Cash wallet',
+  String currencyNote = '',
 }) => DetailDto(
   comboGroupId: 0,
   id: id,
@@ -41,7 +42,7 @@ DetailDto _detail({
   currencyAmountCents: 0,
   currencyId: 0,
   currencyRateX1000: 1000,
-  currencyNote: '',
+  currencyNote: currencyNote,
   fromSrc: 0,
   bxState: bxState,
   preferentialCents: 0,
@@ -257,5 +258,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('报销行不展示旧外币备注 currencyNote，金额仍为纯数字', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        ReimbursePage(
+          initialBookId: 1,
+          loadPending: (book, limit, offset) async => _pendingPage(
+            <DetailDto>[
+              _detail(
+                id: 1,
+                bxState: 1,
+                category: 'Lunch',
+                amount: 2350,
+                currencyNote: 'USD 100 @ 7.1 legacy',
+              ),
+            ],
+            totalCents: 2350,
+            totalCount: 1,
+          ),
+          loadDone: (book, filter, limit, offset) async =>
+              _donePage(const <DetailDto>[]),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('USD 100'), findsNothing);
+    expect(find.textContaining('7.1'), findsNothing);
+    expect(find.text('23.50'), findsWidgets);
+    expect(find.textContaining('¥'), findsNothing);
   });
 }

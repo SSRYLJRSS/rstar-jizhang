@@ -13,7 +13,6 @@ import 'components/app_card.dart';
 import 'components/budget_progress.dart';
 import 'components/category_avatar.dart';
 import 'components/cover_card.dart';
-import 'components/currency_amount_block.dart';
 import 'components/currency_pill.dart';
 import 'components/day_group_card.dart';
 import 'components/detail_row.dart';
@@ -30,26 +29,6 @@ import 'tokens.dart';
 
 /// 设计系统陈列页。
 class DesignGalleryPage extends StatefulWidget {
-  // 币种陈列样张（合成币种，不来自真实账本）。
-  static const CurrencyInfo _galleryUsd = CurrencyInfo(
-    id: 1,
-    code: 'USD',
-    symbol: r'$',
-    decimals: 2,
-  );
-  static const CurrencyInfo _galleryJpy = CurrencyInfo(
-    id: 3,
-    code: 'JPY',
-    symbol: '',
-    decimals: 0,
-  );
-  static const CurrencyInfo _galleryUnknown = CurrencyInfo(
-    id: 99,
-    code: 'ZZZ',
-    symbol: '',
-    decimals: 2,
-  );
-
   /// 创建设计系统陈列页。
   const DesignGalleryPage({super.key, this.initialDark = false});
 
@@ -165,144 +144,26 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                     ),
                   ),
                 ]),
-                _section('CurrencyPill 币种胶囊', <Widget>[
+                _section('Hero 币种胶囊（仅首页 Hero）', <Widget>[
                   _themePair(
-                    (context) => Wrap(
-                      spacing: Tokens.s8,
-                      runSpacing: Tokens.s8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: const <Widget>[
-                        CurrencyPill('CNY', tier: CurrencyPillTier.balance),
-                        CurrencyPill('USD', tier: CurrencyPillTier.row),
-                        CurrencyPill('JPY', tier: CurrencyPillTier.small),
-                        CurrencyPill(
-                          'CNY',
-                          tier: CurrencyPillTier.small,
-                          muted: true,
-                        ),
-                        CurrencyPill('ZZZ'),
-                        CurrencyPill('', tier: CurrencyPillTier.small),
-                      ],
-                    ),
-                  ),
-                ]),
-                _section('CurrencyAmountBlock 金额块', <Widget>[
-                  _themePair(
-                    (context) => Column(
+                    (context) => const Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        AppCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Tokens.s12,
-                            vertical: Tokens.s8,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Row(
-                                children: const <Widget>[
-                                  Expanded(child: Text('行尾胶囊（主币）')),
-                                  CurrencyAmountBlock(
-                                    cents: 854,
-                                    currency: CurrencyInfo.cny,
-                                    kind: MoneyKind.expense,
-                                    explicitSign: '-',
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: Tokens.s8),
-                              Row(
-                                children: const <Widget>[
-                                  Expanded(child: Text('两行折算（外币）')),
-                                  CurrencyAmountBlock(
-                                    cents: 1200,
-                                    currency: DesignGalleryPage._galleryUsd,
-                                    kind: MoneyKind.expense,
-                                    explicitSign: '-',
-                                    convertedCents: 8640,
-                                    convertedCurrency: CurrencyInfo.cny,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: Tokens.s8),
-                              Row(
-                                children: const <Widget>[
-                                  Expanded(child: Text('0 位（JPY）')),
-                                  CurrencyAmountBlock(
-                                    cents: 12400,
-                                    currency: DesignGalleryPage._galleryJpy,
-                                    kind: MoneyKind.expense,
-                                    explicitSign: '-',
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: Tokens.s8),
-                              Row(
-                                children: const <Widget>[
-                                  Expanded(child: Text('未知代码')),
-                                  CurrencyAmountBlock(
-                                    cents: 500,
-                                    currency: DesignGalleryPage._galleryUnknown,
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: Tokens.s8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: const <Widget>[
-                            Text('无 trailing'),
-                            CurrencyAmountBlock(
-                              cents: 123456,
-                              currency: CurrencyInfo.cny,
-                              maxWidth: 160,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: Tokens.s8),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: CurrencyAmountBlock(
-                            cents: 8800,
-                            currency: CurrencyInfo.cny,
-                            kind: MoneyKind.income,
-                            explicitSign: '+',
-                            maxWidth: 160,
-                          ),
-                        ),
-                        const SizedBox(height: Tokens.s8),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: CurrencyAmountBlock.pending(maxWidth: 160),
-                        ),
-                        const SizedBox(height: Tokens.s8),
-                        const CardCurrencyHeader(
-                          label: '本月结余（卡头）',
+                        CardCurrencyHeader(
+                          label: '本月结余',
                           code: 'CNY',
                           tier: CurrencyPillTier.balance,
                         ),
-                        const SizedBox(height: Tokens.s8),
-                        Row(
-                          children: const <Widget>[
-                            Expanded(child: Text('记账旧格式对照')),
-                            MoneyText(
-                              12345,
-                              currency: DesignGalleryPage._galleryUsd,
-                            ),
-                          ],
+                        SizedBox(height: Tokens.s8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: CurrencyPill(
+                            'CNY',
+                            tier: CurrencyPillTier.balance,
+                          ),
                         ),
-                        const SizedBox(height: Tokens.s8),
-                        Row(
-                          children: const <Widget>[
-                            Expanded(child: Text('3A-1 金额块')),
-                            CurrencyAmountBlock(
-                              cents: 12345,
-                              currency: DesignGalleryPage._galleryUsd,
-                            ),
-                          ],
-                        ),
+                        SizedBox(height: Tokens.s4),
+                        Text('其余页面金额一律纯数字，不显示胶囊/代码/单位'),
                       ],
                     ),
                   ),

@@ -171,7 +171,7 @@ pub fn migrate_candidate_with_expected(conn: &Connection, expected: &MigrationEx
 
 ### 10. 借贷编辑开放、`loan_role`、类型切换、禁止组合借贷
 
-1. `detailEditable` 放行 3（0..3 可编辑；系统 4 不可）；首页/列表/搜索进 `CreatePage(editId)` 回显金额/原币/币种/日期/账户/分类/备注/还款日/paid/对方；保存统一 `save_detail_full`（编辑对方只走该 API）。
+1. `detailEditable` 放行 3（0..3 可编辑；系统 4 不可）；首页/列表/搜索进 `CreatePage(editId)` 回显金额/原币/币种/日期/账户/分类/备注/还款日/paid/对方；保存统一 `save_detail_full`（编辑对方只走该 API）。**2026-12-17 注记（ADR-0083）**：只读页与编辑回填按 ADR-0083 单币种 UI 口径改为纯数字主币金额（旧外币明细单行主币数字、编辑按主币回填并保存归 identity），DTO/原币快照字段仍按本节保留。
 2. `loan_role` 重算：`update_detail_on`/`save_detail_full_on` 在旧或新 `detail_type == 3` 且 `detail_type`/`category_id` 变化时先 `loan_role=None`（离开 BORROW 同时 `due_date_ms=None`）再按新分类重算；旧/新账户均重算余额。
 3. 类型切换：BORROW→支出/收入/转账，原对方存在时 `save_detail_full` 仅 `Some(0)` 同步清除并切换允许；`None` 拒 `counterparty_present:`；`Some(id>0)` 拒 `counterparty_not_allowed:`；成功清 `loan_role/due_date_ms`；`update_detail_on` 原对方存在即 `counterparty_present:`。Flutter 切前确认。非 BORROW→BORROW 按必选规则。
 4. 禁止组合借贷：`save_detail_combo_on` 对 `detail_type == 3` 一律 `MEMBER_ERR:combo_loan_not_allowed:` 零写入；Dart 借贷档 `allowCombo:false` 并提示 `comboLoanNotAllowed`；旧 BORROW 组合迁移拆单保留后按单条编辑/删除。
@@ -183,14 +183,14 @@ pub fn migrate_candidate_with_expected(conn: &Connection, expected: &MigrationEx
 2. `auto_maps`：删/停用 `SHOP/TAG/MEMBER` 常量，运行时只保留 ACCOUNT/currency 等有效 kind；`importer::import_auto_maps` 跳过三类并计数；迁移删旧行。
 3. `DetailRepo::purge`/`BookRepo::purge_in_tx` 去旧五表 SQL；`DetailDto` 增 `counterparty_member_id/name/deleted`，删 `tag_ids/member_ids/has_member_split/shop_id/shop_name`。
 4. 预算 `BudgetScope/BudgetScopeDto` 三维（groups/categories/accounts），解析忽略旧键，保存只写三维规范 JSON，stats 删旧条件。
-5. `SearchFilter/SearchFilterDto` 删三字段与相关 SQL/JOIN/子查询；Dart `SearchFilterData` 三字段/loader 清理；`saved_filters_*` 读写按 `filter` 子对象清理/忽略三键，旧 JSON 容错。
+5. `SearchFilter/SearchFilterDto` 删三字段与相关 SQL/JOIN/子查询；Dart `SearchFilterData` 三字段/loader 清理；`saved_filters_*` 读写按 `filter` 子对象清理/忽略三键，旧 JSON 容错。**2026-12-17 注记（ADR-0083）**：`SearchFilterDto` 保留不改；Dart 旧保存筛选读写与搜索前把 `currencyId` 归一 `-1`，筛选页移除币种筛选 UI。
 6. `TemplateFields/TemplateDto/TemplateSaveInput` 删 `shop_id/shop_name/tag_ids`；旧 JSON 迁清、读取忽略旧键。
 7. 报表三维（group/category/account）；删三字典请求与旧维度分支/l10n；所有报表/搜索/预算实时 SQL 无需另清缓存。
 8. Dart 删除 `tags_shops_page.dart` 与 `/tags-shops` 路由、TagPicker/ShopPicker/MemberSplit 引用，清理列表/搜索/筛选/创建页/导入页/预算/报表/模板中的旧字段与旧 loader。
 
 ### 12. CSV v4 14 列、XLSX 10 列与导入
 
-1. **CSV v4**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000`；新常量 `HEADER_V4`；`export_book_to_string`/`export_book_range_to_path` 写 v4；查询与 `build_row` 删角色/标签/商家，保留币种名/原币/汇率。
+1. **CSV v4**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000`；新常量 `HEADER_V4`；`export_book_to_string`/`export_book_range_to_path` 写 v4；查询与 `build_row` 删角色/标签/商家，保留币种名/原币/汇率。**2026-12-17 注记（ADR-0083）**：CSV v4 列与导入行为保留不变；旧外币行在 UI 只读页按主币单行数字展示、编辑保存归一为 identity。
 2. 导入版本识别：
    - v4 原生 14 列；`汇率x1000` 按既有 v2 口径换算内部 e8。
    - v2 旧 17 列：全文件扫描三旧列（正确处理引号/空白/首尾空白），任一非空 → 整文件拒 `CSV_ERR:legacy_removed_columns:`；全空按 v2 原列位/口径导入（x1000 换算）。

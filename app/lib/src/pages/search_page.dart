@@ -22,7 +22,6 @@ import 'package:material_ui/material_ui.dart';
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/card_input.dart';
-import '../design/components/currency_pill.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -62,6 +61,8 @@ class SearchPage extends StatefulWidget {
     this.pageSize = _searchPageSize,
     this.historyStore,
     this.savedFilterStore,
+    this.filterDataLoader,
+    this.filterCountLoader,
   });
 
   /// 分页取数（null = 调用 bridge `searchDetailsPage`）。
@@ -78,6 +79,12 @@ class SearchPage extends StatefulWidget {
 
   /// 常用筛选存储（测试可注入；null = config 键）。
   final SavedFilterStore? savedFilterStore;
+
+  /// 筛选页字典加载（测试可注入；null = 筛选页调用 bridge）。
+  final SearchFilterDataLoader? filterDataLoader;
+
+  /// 筛选页同条件笔数（测试可注入；null = 筛选页调用 bridge）。
+  final SearchFilterCountLoader? filterCountLoader;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -166,6 +173,7 @@ class _SearchPageState extends State<SearchPage> {
           filter: _defaultFilter(),
           bookId: info.bookId,
           bookName: info.bookName,
+          currency: displayCurrencyForAppInfo(info),
         );
         _error = null;
       });
@@ -387,6 +395,7 @@ class _SearchPageState extends State<SearchPage> {
           filter: _defaultFilter(),
           bookId: query.bookId,
           bookName: query.bookName,
+          currency: query.currency,
         );
       }
       _results = const <DetailDto>[];
@@ -417,6 +426,8 @@ class _SearchPageState extends State<SearchPage> {
       MaterialPageRoute<SearchFilterResult>(
         builder: (_) => SearchFilterPage(
           initial: query,
+          loadData: widget.filterDataLoader,
+          loadCount: widget.filterCountLoader,
           savedFilterStore: widget.savedFilterStore,
         ),
       ),
@@ -445,9 +456,10 @@ class _SearchPageState extends State<SearchPage> {
     if (query == null) return;
     setState(() {
       _query = SearchFilterResult(
-        filter: saved.filter,
+        filter: SavedFilterStore.normalizeFilter(saved.filter),
         bookId: query.bookId,
         bookName: query.bookName,
+        currency: query.currency,
       );
     });
     await _search();
@@ -676,6 +688,14 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  /// 当前搜索目标账本的有效显示币种（旧构造未带 currency 时回退当前作用域）。
+  CurrencyInfo _targetCurrencyOf(BuildContext context) {
+    final query = _query;
+    return query == null
+        ? CurrencyScope.currencyOf(context)
+        : (query.currency ?? CurrencyScope.currencyOf(context));
+  }
+
   /// 结果态：「共 N 笔 · 合计 x.xx」+ 结果行（与明细列表同样的行样式）。
   ///
   /// 结果行按视口懒构建：`SliverList.builder` 只为可见区 + cacheExtent 内的行
@@ -683,7 +703,7 @@ class _SearchPageState extends State<SearchPage> {
   Widget _resultView(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final currency = CurrencyScope.currencyOf(context);
+    final currency = _targetCurrencyOf(context);
     return CustomScrollView(
       controller: _scroll,
       slivers: <Widget>[
@@ -702,7 +722,7 @@ class _SearchPageState extends State<SearchPage> {
               ),
               child: LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
-                  // 右侧组非弹性且封顶，摘要占剩余宽度；短金额时数字 + 胶囊贴右。
+                  // 右侧组非弹性且封顶，摘要占剩余宽度；金额纯数字贴右。
                   final maxRight = constraints.maxWidth * 0.6;
                   return Row(
                     children: <Widget>[
@@ -721,27 +741,14 @@ class _SearchPageState extends State<SearchPage> {
                       const SizedBox(width: Tokens.s8),
                       ConstrainedBox(
                         constraints: BoxConstraints(maxWidth: maxRight),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: MoneyText(
-                                  _totalCents,
-                                  size: MoneySize.label,
-                                  currency: currency,
-                                  showUnit: false,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: Tokens.s8),
-                            CurrencyPill(
-                              currency.code,
-                              tier: CurrencyPillTier.small,
-                            ),
-                          ],
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: MoneyText(
+                            _totalCents,
+                            size: MoneySize.label,
+                            currency: currency,
+                          ),
                         ),
                       ),
                     ],
@@ -791,15 +798,24 @@ class _SearchPageState extends State<SearchPage> {
     );
 
     final photos = parsePhotoPaths(detail.imgJson);
-    Widget content = DetailListRow(
-      detail: detail,
-      photos: photos,
-      onPhotoTap: photos.isEmpty
-          ? null
-          : (index) => _openPhotoViewer(detail, photos, index),
-      onTap: detailEditable(detail.detailType)
-          ? () => _openDetail(detail.id)
-          : null,
+    final scope = CurrencyScope.maybeOf(context);
+    // 目标账本可能与当前账本币种位数不同：局部作用域按目标 decimals 格式化行内金额。
+    Widget content = CurrencyScope(
+      currency: _targetCurrencyOf(context),
+      legacyAuditReadOnly: scope?.legacyAuditReadOnly ?? false,
+      currencies: scope?.currencies ?? const <int, CurrencyInfo>{},
+      catalogReady: scope?.catalogReady ?? true,
+      catalogFailed: scope?.catalogFailed ?? false,
+      child: DetailListRow(
+        detail: detail,
+        photos: photos,
+        onPhotoTap: photos.isEmpty
+            ? null
+            : (index) => _openPhotoViewer(detail, photos, index),
+        onTap: detailEditable(detail.detailType)
+            ? () => _openDetail(detail.id)
+            : null,
+      ),
     );
     if (!isLast) {
       content = Column(

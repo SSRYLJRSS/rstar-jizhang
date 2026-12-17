@@ -406,10 +406,7 @@ class AccountsPageState extends State<AccountsPage> {
           controller: controller,
           autofocus: true,
           keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
-          decoration: InputDecoration(
-            labelText: s.reconcileActualBalance,
-            suffixText: currency?.unit ?? '',
-          ),
+          decoration: InputDecoration(labelText: s.reconcileActualBalance),
         ),
         actions: <Widget>[
           TextButton(
@@ -1928,8 +1925,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     ),
                     decoration: cardTrailingInputDecoration(
                       hint: _decimals == 0 ? '0' : '0.00',
-                      suffix:
-                          CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                     ),
                   ),
                 ),
@@ -2084,14 +2079,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     fontFeatures: const <FontFeature>[
                       FontFeature.tabularFigures(),
                     ],
-                  ),
-                ),
-                const SizedBox(width: Tokens.s4),
-                Text(
-                  CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -2307,8 +2294,6 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
                       labelText: _type == 0
                           ? s.annualFeeAmount
                           : s.annualFeeTypeAmount,
-                      suffixText:
-                          CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                     ),
                   )
                 else

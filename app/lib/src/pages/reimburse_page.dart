@@ -536,7 +536,6 @@ class _ReimbursePageState extends State<ReimbursePage>
       localMmddHhmm(d.timeMs),
       if (d.accountName.isNotEmpty) d.accountName,
       if (d.remark.isNotEmpty) d.remark,
-      if (d.currencyNote.isNotEmpty) d.currencyNote,
     ];
     return AppCard(
       key: bxRowKey(d.id.toInt()),

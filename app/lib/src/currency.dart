@@ -1,14 +1,16 @@
-// 币种显示信息与当前账本会话作用域（多国货币 Stage 1 / C5）。
+// 币种显示信息与当前账本会话作用域（多币种 Stage 1 / 单币种方向 ADR-0083）。
 //
-// 口径（ADR-0077 §7）：
+// 口径：
 // - 币种代码/符号/小数位只从 bridge DTO（`currencies` / `BookDto` / `AppInfo`）下发，
 //   Dart 不维护第二张币种或小数位映射表；
 // - 有效显示币种的判定唯一在 Rust `display_currency_for_book`；本文件
 //   `displayCurrencyForBook` 只把 DTO 的 `display_currency_*` 字段映射为
 //   [CurrencyInfo]，不二次判断币种，因此重复调用幂等；
 // - `CurrencyScope` 挂在根 `MaterialApp.builder`，由 [CurrencySessionController]
-//   在 ensureDb / switchBook / restore 后刷新；跨账本钻取/对比显式传目标账本
-//   `displayCurrencyForBook` 的结果，绝不直接拼名义 `currencyCode`。
+//   在 ensureDb / switchBook / restore 后刷新；scope 向页面提供：只读金额的
+//   `decimals`（全部金额纯数字）、首页 Hero 胶囊的有效币种代码、旧非 RMB 只读标记，
+//   以及新建账本选择器/币种管理/迁移预览所需的币种目录元数据；跨账本钻取/对比
+//   显式传目标账本 `displayCurrencyForBook` 的结果，绝不直接拼名义 `currencyCode`。
 library;
 
 import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
@@ -78,6 +80,9 @@ class CurrencyInfo {
   final int decimals;
 
   /// 统一展示单位：`符号 + 空格 + ISO 代码`；符号为空时只用代码。
+  ///
+  /// 历史字段：ADR-0083 后只读金额不拼接单位（仅元数据/迁移预览等例外使用），
+  /// 计划随记账写入口收敛一并移除。
   String get unit => symbol.isEmpty ? code : '$symbol $code';
 
   /// 人民币兜底（无作用域/旧测试兼容时使用）。
@@ -130,6 +135,12 @@ CurrencyInfo displayCurrencyForBook({
   symbol: displayCurrencySymbol,
   decimals: displayCurrencyDecimals,
 );
+
+/// 有效显示币种身份键：`code/decimals`。
+///
+/// 跨账本混合判定不能用 `CurrencyInfo.id`：旧 `currency_audit=1` 非 RMB 账本
+/// 显示 CNY/2 位但名义 `id` 仍是原外币 id；有效显示币种身份以代码+小数位为准。
+String effectiveCurrencyKey(CurrencyInfo c) => '${c.code}/${c.decimals}';
 
 /// 旧非 RMB 待审计账本只读判定：`currency_id != 0 && currency_audit == 1`。
 bool legacyAuditReadOnlyForBook({

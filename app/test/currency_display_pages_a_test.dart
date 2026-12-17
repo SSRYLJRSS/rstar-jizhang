@@ -1,7 +1,8 @@
-// 3A-1 批 2a 页面级回归：首页 / 明细列表 / 搜索 / 高级筛选 / 日历的只读金额展示。
+// 3A-1 批 2a 页面级回归（ADR-0083 纯数字收敛）：首页 / 明细列表 / 搜索 / 高级筛选 /
+// 日历的只读金额展示。
 //
-// 覆盖：页面文本树不出现符号单位且含 CurrencyPill、一卡/一汇总区最多一枚主币胶囊、
-// 行级 row pill 与外币两行折算、批量摘要单枚胶囊、窄屏/大字号不溢出、语义。
+// 覆盖：除首页 Hero 外页面无 CurrencyPill/币种代码/单位符号；明细行旧外币只显示主币
+// 单行数字；批量摘要纯数字；窄屏/大字号不溢出；日历语义无币种代码。
 // 全部使用合成数据，不触碰真实账单、数据库或原生库。
 
 import 'package:flutter/rendering.dart';
@@ -9,14 +10,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/app_card.dart';
-import 'package:rstar_flutter/src/design/components/currency_amount_block.dart';
 import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/day_group_card.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/components/section_header.dart';
 import 'package:rstar_flutter/src/design/components/stat_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
-import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
@@ -142,8 +141,16 @@ void _expectNoUnitSymbols(WidgetTester tester) {
   expect(bad, isEmpty, reason: 'unexpected symbol/unit text: $bad');
 }
 
-Iterable<CurrencyPill> _pills(WidgetTester tester) =>
-    tester.widgetList<CurrencyPill>(find.byType(CurrencyPill));
+void _expectNoCurrencyCodes(WidgetTester tester) {
+  final bad = _texts(tester)
+      .where(
+        (String t) =>
+            RegExp(r'(?<![A-Za-z])(CNY|USD|JPY|EUR|HKD)(?![A-Za-z])')
+                .hasMatch(t),
+      )
+      .toList();
+  expect(bad, isEmpty, reason: 'unexpected currency code text: $bad');
+}
 
 List<CurrencyPill> _descendantPills(WidgetTester tester, Finder scope) => tester
     .widgetList<CurrencyPill>(
@@ -284,7 +291,7 @@ MonthDetailDto _calendarMonth() => MonthDetailDto(
 
 void main() {
   group('首页', () {
-    testWidgets('hero/今日/预算卡各一枚胶囊，金额文本无符号单位', (tester) async {
+    testWidgets('仅 Hero 一枚胶囊，今日/预算卡无胶囊，金额文本无符号单位', (tester) async {
       _setView(tester, const Size(393, 900));
       final snapshot = _homeSnapshot(
         todayIncome: 8800,
@@ -309,7 +316,7 @@ void main() {
       await tester.pumpAndSettle();
 
       _expectNoUnitSymbols(tester);
-      expect(find.byType(CurrencyPill), findsNWidgets(3));
+      expect(find.byType(CurrencyPill), findsOneWidget);
 
       final hero = find.byKey(homeHeroKey);
       final heroPills = _descendantPills(tester, hero);
@@ -320,22 +327,13 @@ void main() {
         find.descendant(of: hero, matching: find.text('-750.00')),
         findsOneWidget,
       );
-      final heroMoney = tester
-          .widgetList<MoneyText>(
-            find.descendant(of: hero, matching: find.byType(MoneyText)),
-          )
-          .toList();
-      expect(heroMoney, isNotEmpty);
-      expect(heroMoney.every((m) => !m.showUnit), isTrue);
 
       final today = find.ancestor(
         of: find.text('Inc'),
         matching: find.byType(AppCard),
       );
       expect(today, findsOneWidget);
-      final todayPills = _descendantPills(tester, today);
-      expect(todayPills, hasLength(1));
-      expect(todayPills.single.tier, CurrencyPillTier.small);
+      expect(_descendantPills(tester, today), isEmpty);
       expect(
         find.descendant(of: today, matching: find.text('88.00')),
         findsOneWidget,
@@ -350,23 +348,18 @@ void main() {
         matching: find.byType(AppCard),
       );
       expect(budget, findsOneWidget);
-      final budgetPills = _descendantPills(tester, budget);
-      expect(budgetPills, hasLength(1));
-      expect(budgetPills.single.tier, CurrencyPillTier.small);
-      final budgetMoney = tester
-          .widgetList<MoneyText>(
-            find.descendant(of: budget, matching: find.byType(MoneyText)),
-          )
-          .toList();
-      expect(budgetMoney, isNotEmpty);
-      expect(budgetMoney.every((m) => !m.showUnit), isTrue);
+      expect(_descendantPills(tester, budget), isEmpty);
       expect(
         find.descendant(of: budget, matching: find.text('3,800.00')),
         findsWidgets,
       );
+      // 首页唯一允许的币种文字是 Hero 胶囊内的 CNY。
+      expect(find.text('CNY'), findsOneWidget);
+      expect(find.text('USD'), findsNothing);
+      expect(find.text('JPY'), findsNothing);
     });
 
-    testWidgets('320dp + 1.5x 大字号长金额：今日卡与预算卡不溢出，胶囊仍一枚', (tester) async {
+    testWidgets('320dp + 1.5x 大字号长金额：今日/预算卡不溢出且无胶囊', (tester) async {
       _setView(tester, const Size(320, 900));
       final snapshot = _homeSnapshot(
         todayIncome: 123456789012,
@@ -405,16 +398,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       _expectNoUnitSymbols(tester);
+      expect(find.byType(CurrencyPill), findsOneWidget);
       final today = find.ancestor(
         of: find.text('Inc').first,
         matching: find.byType(AppCard),
       );
-      expect(_descendantPills(tester, today), hasLength(1));
+      expect(_descendantPills(tester, today), isEmpty);
       final budget = find.ancestor(
         of: find.text('Budget this month'),
         matching: find.byType(AppCard),
       );
-      expect(_descendantPills(tester, budget), hasLength(1));
+      expect(_descendantPills(tester, budget), isEmpty);
     });
   });
 
@@ -429,7 +423,7 @@ void main() {
       ),
     );
 
-    testWidgets('393dp 短金额：胶囊贴卡内右缘，日期不截断', (tester) async {
+    testWidgets('393dp 短金额：今日卡无胶囊，日期不截断', (tester) async {
       _setView(tester, const Size(393, 900));
       final snapshot = _homeSnapshot();
       await tester.pumpWidget(
@@ -450,14 +444,7 @@ void main() {
         matching: find.byType(AppCard),
       );
       expect(today, findsOneWidget);
-      final cardRect = tester.getRect(today);
-      final pillRect = tester.getRect(
-        find.descendant(of: today, matching: find.byType(CurrencyPill)),
-      );
-      expect(
-        (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
-        lessThanOrEqualTo(1.0),
-      );
+      expect(_descendantPills(tester, today), isEmpty);
       final dateFinder = todayDateFinder(today);
       expect(dateFinder, findsOneWidget);
       expect(
@@ -466,7 +453,7 @@ void main() {
       );
     });
 
-    testWidgets('320dp 常规/1.5x 短金额：胶囊贴卡内右缘，日期不截断', (tester) async {
+    testWidgets('320dp 常规/1.5x 短金额：今日卡无胶囊，日期不截断', (tester) async {
       _setView(tester, const Size(320, 900));
       final snapshot = _homeSnapshot(
         hasTotal: true,
@@ -504,13 +491,9 @@ void main() {
           matching: find.byType(AppCard),
         );
         expect(today, findsOneWidget, reason: 'scale=$scale');
-        final cardRect = tester.getRect(today);
-        final pillRect = tester.getRect(
-          find.descendant(of: today, matching: find.byType(CurrencyPill)),
-        );
         expect(
-          (pillRect.right - (cardRect.right - Tokens.s16)).abs(),
-          lessThanOrEqualTo(1.0),
+          _descendantPills(tester, today),
+          isEmpty,
           reason: 'scale=$scale',
         );
         final dateFinder = todayDateFinder(today);
@@ -525,7 +508,7 @@ void main() {
   });
 
   group('明细列表', () {
-    testWidgets('Header 卡/日组头各一枚小胶囊、行级 row pill 与外币两行折算', (tester) async {
+    testWidgets('Header/日组卡/明细行均无胶囊，旧外币行显示主币单行纯数字', (tester) async {
       _setView(tester, const Size(393, 1400));
       await tester.pumpWidget(
         _app(
@@ -547,19 +530,20 @@ void main() {
       await tester.pumpAndSettle();
 
       _expectNoUnitSymbols(tester);
+      _expectNoCurrencyCodes(tester);
+      expect(find.byType(CurrencyPill), findsNothing);
       expect(find.text('-123.45'), findsOneWidget);
       expect(find.text('+88.00'), findsOneWidget);
-      expect(find.text('124'), findsOneWidget);
-      expect(find.text('≈ 86.40'), findsOneWidget);
+      // 旧外币明细（currencyId=3, currencyAmountCents=12400）按主币 amountCents 单行显示 86.40。
+      expect(find.text('86.40'), findsOneWidget);
+      expect(find.text('124'), findsNothing);
+      expect(find.textContaining('≈'), findsNothing);
 
       final headerCard = find.ancestor(
         of: find.byType(StatTile).first,
         matching: find.byType(AppCard),
       );
-      final headerPills = _descendantPills(tester, headerCard);
-      expect(headerPills, hasLength(1));
-      expect(headerPills.single.tier, CurrencyPillTier.small);
-      expect(headerPills.single.code, 'CNY');
+      expect(_descendantPills(tester, headerCard), isEmpty);
       for (final tile in find.byType(StatTile).evaluate()) {
         expect(
           find.descendant(
@@ -572,38 +556,14 @@ void main() {
 
       final dayCard = find.byType(DayGroupCard);
       expect(dayCard, findsOneWidget);
-      final dayHeaderPills = _descendantPills(
-        tester,
-        dayCard,
-      ).where((p) => p.tier == CurrencyPillTier.small && !p.muted).toList();
-      expect(dayHeaderPills, hasLength(1));
-      expect(dayHeaderPills.single.code, 'CNY');
-      final rowPills = _descendantPills(
-        tester,
-        dayCard,
-      ).where((p) => p.tier == CurrencyPillTier.row).toList();
-      expect(rowPills, hasLength(3));
+      expect(_descendantPills(tester, dayCard), isEmpty);
       expect(
-        rowPills.map((p) => p.code).toList(),
-        unorderedEquals(<String>['CNY', 'CNY', 'JPY']),
-      );
-      final convertedPills = _descendantPills(
-        tester,
-        dayCard,
-      ).where((p) => p.muted).toList();
-      expect(convertedPills, hasLength(1));
-      expect(convertedPills.single.code, 'CNY');
-      expect(convertedPills.single.tier, CurrencyPillTier.small);
-      expect(
-        find.descendant(
-          of: dayCard,
-          matching: find.byType(CurrencyAmountBlock),
-        ),
-        findsNWidgets(3),
+        find.descendant(of: dayCard, matching: find.byType(MoneyText)),
+        findsNWidgets(5),
       );
     });
 
-    testWidgets('批量摘要数字无单位且摘要条一枚 small 胶囊', (tester) async {
+    testWidgets('批量摘要数字无单位且摘要条无胶囊', (tester) async {
       _setView(tester, const Size(393, 1400));
       await tester.pumpWidget(
         _app(
@@ -630,10 +590,7 @@ void main() {
 
       final bar = find.byKey(const Key('batchBar'));
       expect(bar, findsOneWidget);
-      final barPills = _descendantPills(tester, bar);
-      expect(barPills, hasLength(1));
-      expect(barPills.single.code, 'CNY');
-      expect(barPills.single.tier, CurrencyPillTier.small);
+      expect(_descendantPills(tester, bar), isEmpty);
       final summary = tester.widget<Text>(
         find.byKey(const Key('batchSummary')),
       );
@@ -646,7 +603,7 @@ void main() {
       _expectNoUnitSymbols(tester);
     });
 
-    testWidgets('320dp + 1.5x：Header/日组头不溢出，日组胶囊仍贴内右缘', (tester) async {
+    testWidgets('320dp + 1.5x：Header/日组卡不溢出且无胶囊', (tester) async {
       _setView(tester, const Size(320, 1800));
       await tester.pumpWidget(
         _app(
@@ -669,27 +626,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       _expectNoUnitSymbols(tester);
+      expect(find.byType(CurrencyPill), findsNothing);
       final dayCard = find.byType(DayGroupCard);
       expect(dayCard, findsOneWidget);
-      final dayCardRect = tester.getRect(dayCard);
-      final headerPill = find.descendant(
-        of: dayCard,
-        matching: find.byWidgetPredicate(
-          (Widget w) =>
-              w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
-        ),
-      );
-      expect(headerPill, findsOneWidget);
-      final pillRect = tester.getRect(headerPill);
-      expect(
-        (pillRect.right - (dayCardRect.right - Tokens.s16)).abs(),
-        lessThanOrEqualTo(1.0),
-      );
+      expect(_descendantPills(tester, dayCard), isEmpty);
     });
   });
 
   group('搜索与高级筛选', () {
-    testWidgets('搜索结果总计栏：无单位数字 + 一枚 small 胶囊，结果行带 row pill', (tester) async {
+    testWidgets('搜索结果总计栏纯数字无胶囊，结果行无胶囊', (tester) async {
       _setView(tester, const Size(393, 900));
       await tester.pumpWidget(
         _app(
@@ -718,34 +663,14 @@ void main() {
       await tester.pumpAndSettle();
 
       _expectNoUnitSymbols(tester);
+      _expectNoCurrencyCodes(tester);
+      expect(find.byType(CurrencyPill), findsNothing);
       expect(find.textContaining('37 entries'), findsOneWidget);
       expect(find.text('1,234.56'), findsOneWidget);
       expect(find.text('-9.99'), findsOneWidget);
-      final pills = _pills(tester).toList();
-      final totalPills = pills
-          .where((p) => p.tier == CurrencyPillTier.small && !p.muted)
-          .toList();
-      expect(totalPills, hasLength(1));
-      expect(totalPills.single.code, 'CNY');
-      final totalPillRect = tester.getRect(
-        find.byWidgetPredicate(
-          (Widget w) =>
-              w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
-        ),
-      );
-      // 结果页 SliverPadding 8 + 内层 Padding 4；短金额时胶囊贴内容右缘。
-      expect(
-        (totalPillRect.right - (393 - Tokens.s8 - Tokens.s4)).abs(),
-        lessThanOrEqualTo(1.0),
-      );
-      final rowPills = pills
-          .where((p) => p.tier == CurrencyPillTier.row)
-          .toList();
-      expect(rowPills, hasLength(1));
-      expect(rowPills.single.code, 'CNY');
     });
 
-    testWidgets('筛选范围卡卡头一枚 small 胶囊，按钮内数字无单位，输入后缀保留旧', (tester) async {
+    testWidgets('筛选范围卡无胶囊，按钮内数字无单位，输入无后缀单位', (tester) async {
       _setView(tester, const Size(800, 2000));
       const jpyBook = BookDto(
         id: 1,
@@ -762,6 +687,7 @@ void main() {
         legacyAuditReadOnly: false,
       );
       int? lastMin;
+      int? lastCurrencyId;
       await tester.pumpWidget(
         _app(
           SearchFilterPage(
@@ -789,6 +715,7 @@ void main() {
                 const SearchFilterData(books: <BookDto>[jpyBook]),
             loadCount: (bookId, filter) async {
               lastMin = filter.minCents;
+              lastCurrencyId = filter.currencyId;
               return 1;
             },
           ),
@@ -806,10 +733,7 @@ void main() {
         matching: find.byType(AppCard),
       );
       expect(rangeCard, findsOneWidget);
-      final cardPills = _descendantPills(tester, rangeCard);
-      expect(cardPills, hasLength(1));
-      expect(cardPills.single.code, 'JPY');
-      expect(cardPills.single.tier, CurrencyPillTier.small);
+      expect(_descendantPills(tester, rangeCard), isEmpty);
       expect(
         find.descendant(
           of: find.byType(OutlinedButton),
@@ -820,7 +744,14 @@ void main() {
 
       await tester.tap(find.text('124'));
       await tester.pumpAndSettle();
-      expect(find.text('JP¥ JPY'), findsOneWidget);
+      expect(find.text('JP¥ JPY'), findsNothing);
+      expect(
+        tester
+            .widget<TextField>(find.byType(TextField).first)
+            .decoration
+            ?.suffixText,
+        isNull,
+      );
       await tester.enterText(find.byType(TextField).first, '200');
       await tester.tap(find.widgetWithText(FilledButton, 'OK'));
       await tester.pumpAndSettle();
@@ -828,9 +759,10 @@ void main() {
       await tester.pump();
       expect(find.text('200'), findsOneWidget);
       expect(lastMin, 20000);
+      expect(lastCurrencyId, -1);
     });
 
-    testWidgets('320dp + 1.5x 长金额：搜索结果总计栏不溢出、胶囊贴右', (tester) async {
+    testWidgets('320dp + 1.5x 长金额：搜索结果与筛选范围卡不溢出、无胶囊', (tester) async {
       _setView(tester, const Size(320, 1200));
       await tester.pumpWidget(
         _app(
@@ -860,20 +792,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       _expectNoUnitSymbols(tester);
-      final totalPill = find.byWidgetPredicate(
-        (Widget w) =>
-            w is CurrencyPill && w.tier == CurrencyPillTier.small && !w.muted,
-      );
-      expect(totalPill, findsOneWidget);
-      final pillRect = tester.getRect(totalPill);
-      expect(
-        (pillRect.right - (320 - Tokens.s8 - Tokens.s4)).abs(),
-        lessThanOrEqualTo(1.0),
-      );
-    });
+      expect(find.byType(CurrencyPill), findsNothing);
+      expect(find.text('1,234,567,890.12'), findsOneWidget);
 
-    testWidgets('320dp + 1.5x：筛选范围卡不溢出，卡头仍一枚 small 胶囊', (tester) async {
-      _setView(tester, const Size(320, 2400));
       await tester.pumpWidget(
         _app(
           SearchFilterPage(
@@ -909,19 +830,18 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       _expectNoUnitSymbols(tester);
+      expect(find.byType(CurrencyPill), findsNothing);
       final rangeCard = find.ancestor(
         of: find.text('Amount range'),
         matching: find.byType(AppCard),
       );
       expect(rangeCard, findsOneWidget);
-      final cardPills = _descendantPills(tester, rangeCard);
-      expect(cardPills, hasLength(1));
-      expect(cardPills.single.tier, CurrencyPillTier.small);
+      expect(_descendantPills(tester, rangeCard), isEmpty);
     });
   });
 
   group('日历', () {
-    testWidgets('月汇总/热力图/选中日各一枚胶囊，日格无 pill 无单位，语义含数值与币种', (tester) async {
+    testWidgets('月汇总/热力图/选中日无胶囊，日格无 pill 无单位，语义无币种代码', (tester) async {
       final handle = tester.ensureSemantics();
       _setView(tester, const Size(1080, 2400));
       await tester.pumpWidget(
@@ -944,6 +864,8 @@ void main() {
       await tester.pumpAndSettle();
 
       _expectNoUnitSymbols(tester);
+      _expectNoCurrencyCodes(tester);
+      expect(find.byType(CurrencyPill), findsNothing);
       expect(find.text('17.34'), findsOneWidget);
       expect(find.text('12.34'), findsNWidgets(2));
       expect(find.text('-12.34'), findsOneWidget);
@@ -954,26 +876,18 @@ void main() {
         matching: find.byType(AppCard),
       );
       expect(monthCard, findsOneWidget);
-      final monthPills = _descendantPills(tester, monthCard);
-      expect(monthPills, hasLength(1));
-      expect(monthPills.single.tier, CurrencyPillTier.small);
-      expect(monthPills.single.code, 'CNY');
-      final monthMoney = tester
-          .widgetList<MoneyText>(
-            find.descendant(of: monthCard, matching: find.byType(MoneyText)),
-          )
-          .toList();
+      expect(_descendantPills(tester, monthCard), isEmpty);
+      final monthMoney = tester.widgetList<MoneyText>(
+        find.descendant(of: monthCard, matching: find.byType(MoneyText)),
+      );
       expect(monthMoney, hasLength(3));
-      expect(monthMoney.every((m) => !m.showUnit), isTrue);
 
       final heatCard = find.ancestor(
         of: find.text('M'),
         matching: find.byType(AppCard),
       );
       expect(heatCard, findsOneWidget);
-      final heatPills = _descendantPills(tester, heatCard);
-      expect(heatPills, hasLength(1));
-      expect(heatPills.single.tier, CurrencyPillTier.small);
+      expect(_descendantPills(tester, heatCard), isEmpty);
       expect(
         find.descendant(of: heatCard, matching: find.text('Exp')),
         findsOneWidget,
@@ -981,29 +895,21 @@ void main() {
 
       final section = find.byType(SectionHeader);
       expect(section, findsOneWidget);
-      expect(_descendantPills(tester, section), hasLength(1));
-      expect(
-        _descendantPills(tester, section).single.tier,
-        CurrencyPillTier.small,
-      );
-      expect(
-        find.descendant(
-          of: section,
-          matching: find.byType(CurrencyInlineAmount),
-        ),
-        findsOneWidget,
-      );
+      expect(_descendantPills(tester, section), isEmpty);
 
-      // 月汇总 1 + 热力图卡头 1 + 选中日行内 1 + 明细行 1；日格内不挂胶囊。
-      expect(find.byType(CurrencyPill), findsNWidgets(4));
       expect(
         find.bySemanticsLabel(RegExp(r'2026-3-15.*Exp.*12\.34.*CNY')),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'2026-3-15.*Exp.*12\.34')),
         findsOneWidget,
       );
+      expect(find.bySemanticsLabel(RegExp(r'CNY|USD|JPY|¥|\$')), findsNothing);
       handle.dispose();
     });
 
-    testWidgets('320dp + 1.5x 长金额：选中日 SectionHeader 不溢出，胶囊仍贴右', (tester) async {
+    testWidgets('320dp + 1.5x 长金额：选中日 SectionHeader 不溢出且无胶囊', (tester) async {
       _setView(tester, const Size(320, 2400));
       final bigDetail = _detail(
         id: 1,
@@ -1053,25 +959,10 @@ void main() {
       expect(tester.takeException(), isNull);
       _expectNoUnitSymbols(tester);
       expect(find.text('1,234,567,890.12'), findsWidgets);
+      expect(find.byType(CurrencyPill), findsNothing);
       final section = find.byType(SectionHeader);
       expect(section, findsOneWidget);
-      final sectionPills = _descendantPills(tester, section);
-      expect(sectionPills, hasLength(1));
-      expect(sectionPills.single.tier, CurrencyPillTier.small);
-      final pillRect = tester.getRect(
-        find.descendant(of: section, matching: find.byType(CurrencyPill)),
-      );
-      expect(
-        (pillRect.right - (320 - Tokens.s16 - Tokens.s4)).abs(),
-        lessThanOrEqualTo(1.0),
-      );
-      expect(
-        find.ancestor(
-          of: find.descendant(of: section, matching: find.byType(CurrencyPill)),
-          matching: find.byType(FittedBox),
-        ),
-        findsNothing,
-      );
+      expect(_descendantPills(tester, section), isEmpty);
       final titleParagraph = tester.renderObject<RenderParagraph>(
         find.text('03-15'),
       );

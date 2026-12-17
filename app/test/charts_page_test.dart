@@ -2,10 +2,14 @@
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/charts/report_charts.dart';
 import 'package:rstar_flutter/src/pages/charts/report_data.dart';
 import 'package:rstar_flutter/src/pages/charts/report_models.dart';
 import 'package:rstar_flutter/src/pages/charts/report_period_bar.dart';
@@ -456,49 +460,299 @@ void main() {
     expect(loader.chartCalls.length, before + 1);
   });
 
-  testWidgets('多账本对比旧非 RMB 目标按有效显示币种显示 ¥ CNY 且不出现美元符号与 USD', (tester) async {
+  BookDto book(
+    int id,
+    String name, {
+    required int currencyId,
+    required String currencyCode,
+    required String displayCode,
+    required String displaySymbol,
+    required int displayDecimals,
+    int currencyAudit = 0,
+    bool legacyAuditReadOnly = false,
+  }) => BookDto(
+    id: id,
+    name: name,
+    currencyId: currencyId,
+    currencyCode: currencyCode,
+    monthStart: 1,
+    icon: '',
+    isCurrent: false,
+    displayCurrencyCode: displayCode,
+    displayCurrencySymbol: displaySymbol,
+    displayCurrencyDecimals: displayDecimals,
+    currencyAudit: currencyAudit,
+    legacyAuditReadOnly: legacyAuditReadOnly,
+  );
+
+  Future<void> selectCompareBooks(
+    WidgetTester tester,
+    List<BookDto> books,
+    List<String> names,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(800, 4000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    const legacyBook = BookDto(
-      id: 2,
-      name: '旧账本',
-      currencyId: 1,
-      currencyCode: 'USD',
-      monthStart: 1,
-      icon: '',
-      isCurrent: false,
-      displayCurrencyCode: 'CNY',
-      displayCurrencySymbol: '¥',
-      displayCurrencyDecimals: 2,
-      currencyAudit: 1,
-      legacyAuditReadOnly: true,
-    );
     await tester.pumpWidget(
       _host(
         ChartsPage(
           embedded: true,
           loader: _FakeLoader(),
           prefsSource: _FakePrefs(const ReportPreferences()),
-          booksLoader: () async => <BookDto>[legacyBook],
+          booksLoader: () async => books,
         ),
       ),
     );
     await tester.pumpAndSettle();
-
     await tester.tap(find.text('选择账本'));
     await tester.pumpAndSettle();
-    expect(find.text('¥ CNY'), findsOneWidget);
-    expect(find.textContaining('USD'), findsNothing);
-
-    await tester.tap(find.text('旧账本'));
-    await tester.pumpAndSettle();
+    // 选择器不再显示币种单位/代码。
+    expect(find.textContaining('¥ CNY'), findsNothing);
+    expect(find.textContaining('JP¥ JPY'), findsNothing);
+    for (final name in names) {
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
+  }
 
-    expect(find.textContaining('旧账本 · CNY'), findsOneWidget);
-    expect(find.text('1.80 ¥ CNY'), findsOneWidget);
-    expect(find.text('9.99 ¥ CNY'), findsOneWidget);
-    expect(find.textContaining(r'$'), findsNothing);
+  testWidgets('多账本对比同币种：仅账本名+纯数字，无混合提示、无 · code/单位', (tester) async {
+    final books = <BookDto>[
+      book(
+        2,
+        '第二本',
+        currencyId: 0,
+        currencyCode: 'CNY',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+      ),
+      book(
+        3,
+        '第三本',
+        currencyId: 0,
+        currencyCode: 'CNY',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+      ),
+    ];
+    await selectCompareBooks(tester, books, <String>['第二本', '第三本']);
+    expect(find.text('第二本'), findsOneWidget);
+    expect(find.text('第三本'), findsOneWidget);
+    expect(find.textContaining(' · '), findsNothing);
+    expect(find.textContaining('¥ CNY'), findsNothing);
+    expect(find.textContaining('CNY'), findsNothing);
+    expect(find.text('1.80'), findsWidgets);
+    expect(find.text('9.99'), findsWidgets);
+    expect(
+      find.text(const RstarStringsZh().reportCompareMixedCurrencyNotice),
+      findsNothing,
+    );
+  });
+
+  testWidgets('多账本对比 CNY↔JPY：有效显示币种不同显示混合提示，0 位无小数', (tester) async {
+    final books = <BookDto>[
+      book(
+        2,
+        '人民币账本',
+        currencyId: 0,
+        currencyCode: 'CNY',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+      ),
+      book(
+        3,
+        '日元账本',
+        currencyId: 3,
+        currencyCode: 'JPY',
+        displayCode: 'JPY',
+        displaySymbol: 'JP¥',
+        displayDecimals: 0,
+      ),
+    ];
+    await selectCompareBooks(tester, books, <String>['人民币账本', '日元账本']);
+    expect(
+      find.text(const RstarStringsZh().reportCompareMixedCurrencyNotice),
+      findsOneWidget,
+    );
+    expect(find.textContaining('JPY'), findsNothing);
+    expect(find.textContaining('CNY'), findsNothing);
+    expect(find.textContaining('JP¥'), findsNothing);
+    // 180 分：CNY 1.80 / JPY 124? 实际 180 分按 0 位 half-up 为 2；999 分 -> 10。
+    expect(find.text('1.80'), findsWidgets);
+    expect(find.text('2'), findsWidgets);
+    expect(find.text('9.99'), findsWidgets);
+    expect(find.text('10'), findsWidgets);
+  });
+
+  testWidgets('多账本对比旧 audit=1 USD（有效 CNY）+ 普通 CNY：同 key 不显示混合提示', (
+    tester,
+  ) async {
+    final books = <BookDto>[
+      book(
+        2,
+        '旧账本',
+        currencyId: 1,
+        currencyCode: 'USD',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+        currencyAudit: 1,
+        legacyAuditReadOnly: true,
+      ),
+      book(
+        3,
+        '人民币账本',
+        currencyId: 0,
+        currencyCode: 'CNY',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+      ),
+    ];
+    await selectCompareBooks(tester, books, <String>['旧账本', '人民币账本']);
+    expect(
+      find.text(const RstarStringsZh().reportCompareMixedCurrencyNotice),
+      findsNothing,
+    );
     expect(find.textContaining('USD'), findsNothing);
+    expect(find.textContaining(r'$'), findsNothing);
+    expect(find.textContaining('¥ CNY'), findsNothing);
+    expect(find.text('1.80'), findsWidgets);
+    expect(find.text('9.99'), findsWidgets);
+  });
+
+  testWidgets('多账本对比旧 audit=1 USD（有效 CNY）+ 普通 USD：key 不同显示混合提示', (
+    tester,
+  ) async {
+    final books = <BookDto>[
+      book(
+        2,
+        '旧账本',
+        currencyId: 1,
+        currencyCode: 'USD',
+        displayCode: 'CNY',
+        displaySymbol: '¥',
+        displayDecimals: 2,
+        currencyAudit: 1,
+        legacyAuditReadOnly: true,
+      ),
+      book(
+        3,
+        '美元账本',
+        currencyId: 1,
+        currencyCode: 'USD',
+        displayCode: 'USD',
+        displaySymbol: r'$',
+        displayDecimals: 2,
+      ),
+    ];
+    await selectCompareBooks(tester, books, <String>['旧账本', '美元账本']);
+    expect(
+      find.text(const RstarStringsZh().reportCompareMixedCurrencyNotice),
+      findsOneWidget,
+    );
+    expect(find.textContaining('USD'), findsNothing);
+    expect(find.textContaining(r'$'), findsNothing);
+    // 每行只显示账本名 + 纯数字。
+    expect(find.text('旧账本'), findsOneWidget);
+    expect(find.text('美元账本'), findsOneWidget);
+    expect(find.text('1.80'), findsWidgets);
+    expect(find.text('9.99'), findsWidgets);
+  });
+
+  testWidgets('0 位趋势图：轴刻度为整数纯数字，柱/线 tooltip 按 scope decimals 输出', (
+    tester,
+  ) async {
+    const jpy = CurrencyInfo(id: 3, code: 'JPY', symbol: 'JP¥', decimals: 0);
+    final points = <TrendPoint>[
+      const TrendPoint(
+        window: TimeWindow(1000, 2000),
+        expenseCents: 12350,
+        incomeCents: 0,
+      ),
+      const TrendPoint(
+        window: TimeWindow(2000, 3000),
+        expenseCents: 2000000,
+        incomeCents: 0,
+      ),
+    ];
+    Future<void> pumpChart(TrendChart chart) async {
+      await tester.pumpWidget(
+        CurrencyScope(
+          currency: jpy,
+          legacyAuditReadOnly: false,
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+            theme: buildLightTheme(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 400,
+                height: 240,
+                child: ReportTrendChart(
+                  points: points,
+                  metric: TrendMetric.expense,
+                  chart: chart,
+                  labelOf: (int index) => 'M${index + 1}',
+                  onPointTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // 柱图：tooltip 走 scope currency，12350 分按 0 位 half-up 显示 124。
+    await pumpChart(TrendChart.bar);
+    final bar = tester.widget<BarChart>(find.byType(BarChart));
+    final barTip = bar.data.barTouchData.touchTooltipData.getTooltipItem(
+      bar.data.barGroups.first,
+      0,
+      bar.data.barGroups.first.barRods.first,
+      0,
+    );
+    expect(barTip!.text, '124');
+    expect(barTip.text, isNot(contains('.00')));
+    final barAxis = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .toList();
+    expect(barAxis.where((t) => t.contains('¥') || t.contains('JPY')), isEmpty);
+
+    // 折线图：tooltip 同样按 scope currency 输出纯数字。
+    await pumpChart(TrendChart.line);
+    final line = tester.widget<LineChart>(find.byType(LineChart));
+    final bars = line.data.lineBarsData.first;
+    final spots = <LineBarSpot>[LineBarSpot(bars, 0, const FlSpot(0, 12350))];
+    final lineTip = line.data.lineTouchData.touchTooltipData
+        .getTooltipItems(spots)
+        .single;
+    expect(lineTip!.text, '124');
+    expect(lineTip.text, isNot(contains('.00')));
+    // 轴刻度为纯数值（含「万」数值缩量），不带币种符号/代码。
+    await pumpChart(TrendChart.bar);
+    final axisBar = tester.widget<BarChart>(find.byType(BarChart));
+    final side = axisBar.data.titlesData.leftTitles.sideTitles;
+    final meta = TitleMeta(
+      min: 0,
+      max: 100,
+      parentAxisSize: 100,
+      axisPosition: 0,
+      appliedInterval: 1,
+      sideTitles: side,
+      formattedValue: '',
+      axisSide: AxisSide.left,
+      rotationQuarterTurns: 0,
+    );
+    final small = side.getTitlesWidget(12350, meta) as Padding;
+    expect((small.child! as Text).data, '124');
+    final big = side.getTitlesWidget(2000000, meta) as Padding;
+    expect((big.child! as Text).data, '2.0万');
   });
 }

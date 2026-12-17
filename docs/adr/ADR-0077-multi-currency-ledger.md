@@ -92,6 +92,8 @@
 
 ### 7. 显示、输入与 Stage 1 外币记账入口
 
+> **2026-12-17 修订（ADR-0083）**：本节第 1、3、6、9、10 条关于展示口径（符号+ISO 右侧贴边、`showUnit`、折算行、行尾胶囊）与记账页外币轮盘/换算预览入口的口径已被 [ADR-0083](ADR-0083-single-currency-ledger-display.md) 取代：只读金额恒为纯数字（仅首页本月结余 Hero 保留账本币种胶囊），UI 写入固定主币 identity，旧外币明细单行主币数字、旧外币模板 legacy 提示重存。本节其余条文（含 `currency_audit=1` 只读按 CNY 显示、`CurrencyScope`/单一 display helper、数据来源单一、旧原币提示串保留、Stage 1 已知限制）继续有效；Stage 3/FX/币种目录/审计门与 §13 panel JSON 不变。
+
 1. **Stage 1 用户可见范围（Q1 B）**：Stage 1 即开放外币记账。预置 15 币种以 `use=1` 写入（管理页可停用）；所有选择器过滤 `enabled && decimals∈{0,2} && decimals_unknown=0`。记账页金额区右侧单位显示当前所选币种（默认账本主币），点击打开自绘**币种轮盘**；符号/单位右侧贴边、负数负号最前、数字等宽。换算预览调用 `convert_currency_amount`（含目标单位与汇率日期/来源/`≈`）；缺率/3 位/未知小数位在界面明确报错并**阻止保存**，提供手动汇率入口；不静默 1:1、不回落旧 `convertAmount`。
 2. **所有写入口统一新路径**：新建/编辑明细、模板应用/编辑、退款/组合/拆分写入、周期/自动确认等，只要涉及选择币种，都经 `convert_currency_amount`/同一内部解析器按交易本地日期换算并写快照；输入中的客户端汇率不再可信（从输入 DTO 移除 `currency_rate_x1000`，由 Rust 解析）。旧 `convert_currency`、`currency_amount_fields`、`to_base_cents_inner` 退出写/预览主路径并在 Stage 1 删除或改私有测试专用；Dart `CreateDataSource.convertAmount` 改调 `convert_currency_amount({bookId, selectedCurrencyId, inputCents, localDate})`。
 3. **模板/编辑/旧外币明细**：模板保留所选原币与原币金额（不保留旧汇率为权威）；应用模板时按当前交易日期新换算预览，保存由 Rust 重算；旧外币明细编辑按原币与原币金额回填，用新路径重算，缺率阻止保存；引用 `decimals_unknown=1`/`currency_rate_source='legacy_invalid'` 的旧行编辑保存返回稳定错误（可改选合法币种或删除）。不得静默把原币金额当主币，也不得静默改币种。
@@ -127,6 +129,8 @@
 8. **预置目录**：15 币种见 PLAN §4.1，Stage 1 全部 `use=1`（enabled）、`decimals_unknown=0`、非 CNY 可在线同步/选择；`ensure_preset_currencies` 在 bridge `open_db` **每次打开（含同路径快路径）**幂等调用，并在 `restore_backup`/`commit_rstar_restore` 成功后显式调用；按 `UPPER(code)` 查重含 `deleted=1`，删除不复活；不放进 `rstar_storage::open`/`seed_default_data`。
 
 ### 9. 账本切换币种与一键换算（Stage 3 语义）
+
+> **2026-12-17 注记（ADR-0083）**：本节 Stage 3 能力与公式保留为未来方向；本阶段（单币种 UI 方向）不提供切换账本币种入口、不做存量换算，已有账本保持当前 `books.currency_id`。
 
 1. 入口为账本编辑表单币种区（使用同一轮盘）；**owner 已拍板 Stage 3 新增独立 `convert_book_currency`，不扩展 `update_book`**。切换 = 单事务全量换算存量并更新 `books.currency_id`。
 2. 存量列清单：`details.amount_cents/currency_amount_cents/currency_rate_*/refund_amount_cents/preferential_cents/fee_cents/target_amount_cents`、`details.member_amount_json`、`detail_members.amount_cents`（含软删/退款/组合/拆分/合并来源行）、`accounts.opening_balance_cents/balance_cents/limit_cents/max_limit_cents`、`budgets.limit_cents`、`budget_items.amount_cents/carry_over_cents/transfer_amount_cents`、`cycles.amount_cents/not_include_sum_cents/handle_fee_cents`、`cycles.data_json` 金额项、`templates.detail_json` 金额/币种字段、`credit_fees.value_cents`。
@@ -182,6 +186,8 @@
 5. **备份**：v11 快照带新表/列/审计标记；`.rstar` manifest 不变；旧 App 拒收 v11；`REQUIRED_TABLES` 版本感知；v10 含外币明细的 CNY 账本恢复后 `currency_audit=1`（仍可写），CNY 无外币明细为 0。
 
 ### 13. JNI / panel JSON 币种字段契约（Stage 2/独立卡，先定义）
+
+> **2026-12-17 注记（ADR-0083）**：本节 panel JSON/JNI/`notice_text` 契约本阶段不变（AutoPanel 与 `auto.rs notice_text` 不改），仅将 0 位账本下原生面板预填/提示显示 `.00` 与通知固定两位列为已知限制；展示层纯数字收敛不改变本节字段契约。
 
 1. 悬浮面板 JSON 增量：顶层必有 `"currencyId":0,"currencyCode":"CNY","currencySymbol":"¥","currencyDecimals":2`（当前账本有效显示币种；旧非 RMB 只读账本按 §7.4 显示 `¥ CNY` + `"currencyAuditReadOnly":true`）；Stage 2 选币追加 `"currencies":[...]` 与 `"selectedCurrencyId":0`；Kotlin 不本地换算，不下发 `rateE8`。
 2. JNI 保存签名 Stage 2 扩展追加 `long currencyId, String localDate`；旧符号名不变，Java/Rust 同批更新；缺率返回 `ERR_CURRENCY = 8`。

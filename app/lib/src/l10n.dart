@@ -740,6 +740,8 @@ abstract class RstarStrings {
   String get msgTemplateSaved; // 模板已保存
   String get msgTemplateNameRequired; // 请输入模板名称
   String get msgNoTemplates; // 暂无模板
+  String get legacyForeignTemplateHint; // 旧外币模板提示（需重新保存）
+  String get legacyForeignTemplateApplied; // 应用旧外币模板时提示金额未沿用
   String get membersEmpty; // 暂无成员
   String get refundTitle; // 退款
   String get addRefund; // 新增退款
@@ -858,8 +860,9 @@ abstract class RstarStrings {
   String get filterBook; // 账本（筛选项）
   String get filterCategory; // 分类（筛选项）
   String get filterAccount; // 账户（筛选项）
-  String get filterCurrency; // 币种（筛选项）
-  String get filterAmountRangeNote; // 金额区间币种说明
+  // 历史键：ADR-0083 后筛选页不再调用，保留兼容旧测试/文案。
+  String get filterCurrency; // 币种（筛选项，历史）
+  String get filterAmountRangeNote; // 金额区间币种说明（历史）
   String get filterBx; // 报销（筛选项）
   String get reset; // 重置（高级筛选底部）
   String get ok; // 确定（高级筛选底部）
@@ -1429,6 +1432,16 @@ abstract class RstarStrings {
 
   /// 备份页常驻升级说明。
   String get backupUpgradeNotice;
+
+  // ---- 单币种一次性提示（ADR-0083，app 层配置键） ----
+  /// 单币种提示标题。
+  String get singleCurrencyNoticeTitle;
+
+  /// 单币种提示正文（owner 原句）。
+  String get singleCurrencyNoticeBody;
+
+  /// 单币种提示确认按钮。
+  String get singleCurrencyNoticeAction;
 
   /// 本地备份标题。
   String get backupLocalTitle;
@@ -2045,7 +2058,7 @@ abstract class RstarStrings {
   /// 导入结果合计标签（数字单独渲染）。
   String get xxjzSheetResultLabel;
 
-  // ---- 3A-1 只读币种展示 ----
+  // ---- 3A-1 只读币种展示（历史键；旧组件已按 ADR-0083 删除，保留避免破坏兼容） ----
 
   /// 币种目录加载中占位文案。
   String get currencyLoading;
@@ -2559,8 +2572,11 @@ abstract class RstarStrings {
   /// 多账本对比卡标题。
   String get reportCompareBooks;
 
-  /// 多账本对比说明 / 选择入口。
+  /// 多账本对比说明 / 选择入口（不含「币种」字样）。
   String get reportCompareBooksHint;
+
+  /// 多账本对比有效口径不同提示（不含币种代码/符号与「币种」字样）。
+  String get reportCompareMixedCurrencyNotice;
 
   /// 多账本对比空态。
   String get reportCompareBooksEmpty;
@@ -4656,6 +4672,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgNoTemplates => '暂无模板';
   @override
+  String get legacyForeignTemplateHint => '旧外币模板，需重新保存';
+  @override
+  String get legacyForeignTemplateApplied => '旧外币模板的金额不再沿用，请按当前账本金额重新填写';
+  @override
   String get membersEmpty => '暂无成员；新建后可在借贷时选择为对方';
   @override
   String get refundTitle => '退款';
@@ -5487,6 +5507,12 @@ class RstarStringsZh extends RstarStrings {
       '本次更新已完成多币种账本数据升级。升级后旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入。建议先在备份页创建一份备份。';
   @override
   String get upgradeNoticeAction => '知道了';
+  @override
+  String get singleCurrencyNoticeTitle => '提示';
+  @override
+  String get singleCurrencyNoticeBody => '虽然现在支持多个货币，但一个账本只能用一个货币';
+  @override
+  String get singleCurrencyNoticeAction => '知道了';
   @override
   String get backupUpgradeNotice =>
       '升级提示：升级前请先备份；新版 .rstar 备份为 v3（加密）/v4（明文）并包含规则与订阅，旧版本无法打开新备份；回滚到旧版本会丢失升级后的新写入；自动备份需先设置备份口令。';
@@ -6347,7 +6373,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get reportCompareBooks => '多账本对比';
   @override
-  String get reportCompareBooksHint => '选择同币种账本，按当前期间分别展示（不跨币种相加）';
+  String get reportCompareBooksHint => '选择账本后按各自口径分别展示（不跨账本相加）';
+  @override
+  String get reportCompareMixedCurrencyNotice => '所选账本口径不同，数字不可直接比较';
   @override
   String get reportCompareBooksEmpty => '没有可对比的其他账本';
   @override
@@ -8150,6 +8178,12 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get msgNoTemplates => 'No templates yet';
   @override
+  String get legacyForeignTemplateHint =>
+      'Legacy foreign-currency template; save it again';
+  @override
+  String get legacyForeignTemplateApplied =>
+      'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.';
+  @override
   String get membersEmpty =>
       'No members yet; add one to use as a loan counterparty';
   @override
@@ -9037,6 +9071,13 @@ class RstarStringsEn extends RstarStrings {
       'This update migrated your ledger data for multi-currency support. Older app versions cannot open backups created after the upgrade, and rolling back to an older version loses writes made after the upgrade. Create a backup on the Backup page before upgrading.';
   @override
   String get upgradeNoticeAction => 'Got it';
+  @override
+  String get singleCurrencyNoticeTitle => 'Notice';
+  @override
+  String get singleCurrencyNoticeBody =>
+      'Although multiple currencies are supported, each ledger can use only one currency.';
+  @override
+  String get singleCurrencyNoticeAction => 'Got it';
   @override
   String get backupUpgradeNotice =>
       'Upgrade notice: back up before upgrading; new .rstar backups are v3 (encrypted)/v4 (plain) and include rules and subscriptions, and older versions cannot open them; rolling back loses writes made after the upgrade; automatic backup requires setting a backup password first.';
@@ -9988,7 +10029,10 @@ class RstarStringsEn extends RstarStrings {
   String get reportCompareBooks => 'Compare books';
   @override
   String get reportCompareBooksHint =>
-      'Pick books with the same currency; totals are shown separately, never summed across currencies';
+      'Choose books to display each on its own basis (not added across books).';
+  @override
+  String get reportCompareMixedCurrencyNotice =>
+      'Selected books use different accounting bases; amounts are not directly comparable.';
   @override
   String get reportCompareBooksEmpty => 'No other books to compare';
   @override

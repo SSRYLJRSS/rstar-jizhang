@@ -4,16 +4,13 @@
 // - 整宽 133dp 高、16dp 连续圆角、左右边距由外层控制；
 // - 背景 = 蓝调渐变（可选图片叠加一层暗色渐变保证白字可读）；
 // - 左上下标签 + 44sp 结余大字，左下「本月收入 / 本月支出」；
-// - 卡头右侧挂 balance 币种胶囊，内部金额只显示数值；
+// - 封面金额纯数字，无币种胶囊与单位（不参与首页 Hero 例外，ADR-0083）；
 // - **封面文字恒为白色**（深浅色一致，ADR-0017 D2）。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../currency.dart';
 import '../tokens.dart';
-import 'currency_amount_block.dart';
-import 'currency_pill.dart';
 import 'money_text.dart';
 
 /// 封面卡：`CoverCard(balanceCents: 123456, incomeCents: 500000,
@@ -75,7 +72,6 @@ class CoverCard extends StatelessWidget {
     final balanceLabel = this.balanceLabel;
     final incomeLabel = this.incomeLabel;
     final expenseLabel = this.expenseLabel;
-    final currencyCode = CurrencyScope.currencyOf(context).code;
 
     return SizedBox(
       height: Tokens.coverHeight,
@@ -122,11 +118,11 @@ class CoverCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       if (balanceLabel != null) ...<Widget>[
-                        CardCurrencyHeader(
-                          label: balanceLabel,
-                          code: currencyCode,
-                          tier: CurrencyPillTier.balance,
-                          labelStyle: labelStyle,
+                        Text(
+                          balanceLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: labelStyle,
                         ),
                         const SizedBox(height: Tokens.s4),
                       ],
@@ -134,7 +130,6 @@ class CoverCard extends StatelessWidget {
                         balanceCents,
                         size: MoneySize.display,
                         color: Tokens.onCover,
-                        showUnit: false,
                       ),
                       const Spacer(),
                       FittedBox(
@@ -191,12 +186,7 @@ class _SmallTotal extends StatelessWidget {
       children: <Widget>[
         Text(label, style: labelStyle),
         const SizedBox(width: Tokens.s4),
-        MoneyText(
-          cents,
-          size: MoneySize.label,
-          color: Tokens.onCover,
-          showUnit: false,
-        ),
+        MoneyText(cents, size: MoneySize.label, color: Tokens.onCover),
       ],
     );
   }

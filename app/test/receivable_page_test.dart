@@ -159,6 +159,9 @@ void main() {
     await tester.tap(find.text('工资').first);
     await tester.pumpAndSettle();
     expect(find.text('确认应收应付'), findsOneWidget);
+    final confirmField = tester.widget<TextField>(find.byType(TextField));
+    expect(confirmField.decoration?.suffixText, isNull);
+    expect(confirmField.decoration?.suffix, isNull);
     await tester.enterText(find.byType(TextField), '40.00');
     await tester.tap(find.text('确认入账'));
     await tester.pumpAndSettle();

@@ -7,7 +7,6 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
-import 'package:rstar_flutter/src/currency_display.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -205,30 +204,13 @@ void main() {
       );
     });
 
-    test('MoneyText.text 默认单位不变，explicitSign 组合 unit', () {
-      expect(MoneyText(12345, currency: _usd).text, r'123.45 $ USD');
-      expect(
-        MoneyText(1234, currency: _usd, explicitSign: '').text,
-        r'12.34 $ USD',
-      );
-      expect(
-        MoneyText(1234, currency: _usd, explicitSign: '-').text,
-        r'-12.34 $ USD',
-      );
-      expect(
-        MoneyText(
-          1234,
-          currency: _usd,
-          explicitSign: '-',
-          showUnit: false,
-        ).text,
-        '-12.34',
-      );
+    test('MoneyText.text 恒输出纯数字（decimals 取 currency）', () {
+      expect(MoneyText(12345, currency: _usd).text, '123.45');
+      expect(MoneyText(1234, currency: _usd, explicitSign: '').text, '12.34');
+      expect(MoneyText(1234, currency: _usd, explicitSign: '-').text, '-12.34');
+      expect(MoneyText(1234, currency: _usd, explicitSign: '-').text, '-12.34');
       expect(MoneyText(1234, explicitSign: '-').text, '-12.34');
-      expect(
-        MoneyText(0, currency: _usd, explicitSign: '-').text,
-        r'0.00 $ USD',
-      );
+      expect(MoneyText(0, currency: _usd, explicitSign: '-').text, '0.00');
       expect(
         MoneyText(
           1234,
@@ -236,313 +218,56 @@ void main() {
           signed: true,
           currency: _usd,
         ).text,
-        r'-12.34 $ USD',
+        '-12.34',
       );
+      expect(
+        MoneyText(
+          1234,
+          kind: MoneyKind.income,
+          signed: true,
+          currency: _usd,
+        ).text,
+        '+12.34',
+      );
+      expect(MoneyText(12350, currency: _jpy).text, '124');
     });
   });
 
-  group('resolveDetailAmount 真值表', () {
-    test('legacyAuditReadOnly 优先：单行主币、保留只读', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 1,
-          currencyAmountCents: 5000,
-          amountCents: 3700,
-          detailType: 0,
-          sign: '-',
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{1: _usd},
-        catalogReady: false,
-        legacyAuditReadOnly: true,
-      );
-      expect(resolved.state, CurrencyResolutionState.ready);
-      expect(resolved.primaryCents, 3700);
-      expect(resolved.primaryCurrency, _cny);
-      expect(resolved.hasConversion, isFalse);
-      expect(resolved.explicitSign, '-');
-      expect(resolved.kind, MoneyKind.expense);
+  group('detail 语义推导 helper', () {
+    test('moneyKindForDetailType：0 支出 / 1 收入 / 其余中性', () {
+      expect(moneyKindForDetailType(0), MoneyKind.expense);
+      expect(moneyKindForDetailType(1), MoneyKind.income);
+      expect(moneyKindForDetailType(2), MoneyKind.neutral);
+      expect(moneyKindForDetailType(3), MoneyKind.neutral);
+      expect(moneyKindForDetailType(4), MoneyKind.neutral);
     });
 
-    test('currencyId==0 主币直记单行，不依赖目录', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 0,
-          amountCents: 1234,
-          sign: '+',
-          detailType: 1,
-        ),
-        displayCurrency: _usd,
-        catalog: const <int, CurrencyInfo>{},
-        catalogReady: false,
-        legacyAuditReadOnly: false,
-      );
-      expect(resolved.state, CurrencyResolutionState.ready);
-      expect(resolved.primaryCents, 1234);
-      expect(resolved.primaryCurrency, _usd);
-      expect(resolved.hasConversion, isFalse);
-      expect(resolved.kind, MoneyKind.income);
-      expect(resolved.explicitSign, '+');
+    test('explicitSignForDetailType：- / + 映射，其余空串', () {
+      expect(explicitSignForDetailType('-'), '-');
+      expect(explicitSignForDetailType('+'), '+');
+      expect(explicitSignForDetailType('⇄'), '');
+      expect(explicitSignForDetailType('←'), '');
+      expect(explicitSignForDetailType(''), '');
     });
 
-    test(
-      'currencyId!=0 且 currencyAmountCents==0 立刻 fallbackMain（未就绪也不 pending）',
-      () {
-        for (final ready in <bool>[false, true]) {
-          final resolved = resolveDetailAmount(
-            detail: _detail(
-              currencyId: 6,
-              currencyAmountCents: 0,
-              amountCents: 8800,
-              sign: '-',
-              detailType: 0,
-            ),
-            displayCurrency: _cny,
-            catalog: const <int, CurrencyInfo>{1: _usd},
-            catalogReady: ready,
-            legacyAuditReadOnly: false,
-          );
-          expect(resolved.state, CurrencyResolutionState.fallbackMain);
-          expect(resolved.primaryCents, 8800);
-          expect(resolved.primaryCurrency, _cny);
-          expect(resolved.convertedCents, isNull);
-          expect(resolved.kind, MoneyKind.expense);
-        }
-      },
-    );
-
-    test('外币候选目录未就绪 → pending，不猜不回落', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 1,
-          currencyAmountCents: 5000,
-          amountCents: 3700,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{1: _usd},
-        catalogReady: false,
-        legacyAuditReadOnly: false,
+    test('旧外币明细只按主币 amountCents 单行纯数字展示（不读原币快照）', () {
+      final detail = _detail(
+        currencyId: 1,
+        currencyAmountCents: 5000,
+        amountCents: 3700,
+        sign: '-',
+        detailType: 0,
       );
-      expect(resolved.state, CurrencyResolutionState.pending);
-      expect(resolved.hasConversion, isFalse);
-    });
-
-    test('目录就绪：原币主行 + 折算行（无号、绝对值）', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 1,
-          currencyAmountCents: 1200,
-          amountCents: 8640,
-          sign: '-',
-          detailType: 0,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{1: _usd},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
+      final text = moneyNumberTextOf(
+        detail.amountCents.toInt(),
+        currency: _cny,
+        kind: moneyKindForDetailType(detail.detailType.toInt()),
+        explicitSign: explicitSignForDetailType(detail.sign),
       );
-      expect(resolved.state, CurrencyResolutionState.ready);
-      expect(resolved.primaryCents, 1200);
-      expect(resolved.primaryCurrency, _usd);
-      expect(resolved.convertedCents, 8640);
-      expect(resolved.convertedCurrency, _cny);
-      expect(resolved.explicitSign, '-');
-      expect(resolved.kind, MoneyKind.expense);
-    });
-
-    test('折算恒取绝对值，与主行/负数原值无关', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 1,
-          currencyAmountCents: 5000,
-          amountCents: -3700,
-          sign: '+',
-          detailType: 1,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{1: _usd},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-      expect(resolved.primaryCents, 5000);
-      expect(resolved.convertedCents, 3700);
-      expect(resolved.kind, MoneyKind.income);
-      expect(resolved.explicitSign, '+');
-    });
-
-    test('同 code 不同 id → 单行主币（比较 code 不比较 id）', () {
-      const sameCodeCny = CurrencyInfo(
-        id: 7,
-        code: 'CNY',
-        symbol: '¥',
-        decimals: 2,
-      );
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 7,
-          currencyAmountCents: 5000,
-          amountCents: 5000,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{7: sameCodeCny},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-      expect(resolved.state, CurrencyResolutionState.ready);
-      expect(resolved.primaryCents, 5000);
-      expect(resolved.primaryCurrency, _cny);
-      expect(resolved.hasConversion, isFalse);
-    });
-
-    test('目录缺该币种 → fallbackMain 单行主币', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 42,
-          currencyAmountCents: 5000,
-          amountCents: 3700,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{1: _usd},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-      expect(resolved.state, CurrencyResolutionState.fallbackMain);
-      expect(resolved.primaryCents, 3700);
-      expect(resolved.primaryCurrency, _cny);
-      expect(resolved.hasConversion, isFalse);
-    });
-
-    test('0 位币种与停用/decimalsUnknown 目录项仍解析', () {
-      final resolved = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 3,
-          currencyAmountCents: 12400,
-          amountCents: 5830,
-          sign: '-',
-          detailType: 0,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{3: _jpy},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-      expect(resolved.state, CurrencyResolutionState.ready);
-      expect(resolved.primaryCurrency.decimals, 0);
-      expect(resolved.primaryCents, 12400);
-      expect(resolved.convertedCents, 5830);
-      expect(formatMoneyNumber(resolved.primaryCents, decimals: 0), '124');
-      expect(formatMoneyNumber(resolved.convertedCents!), '58.30');
-
-      final unknownDto = _dto(
-        id: 8,
-        code: 'XAU',
-        decimals: 2,
-        enabled: false,
-        decimalsUnknown: true,
-      );
-      final info = currencyInfoFromDto(unknownDto);
-      expect(info.code, 'XAU');
-      expect(info.decimals, 2);
-      final fromCatalog = resolveDetailAmount(
-        detail: _detail(
-          currencyId: 8,
-          currencyAmountCents: 100,
-          amountCents: 720,
-        ),
-        displayCurrency: _cny,
-        catalog: <int, CurrencyInfo>{8: info},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-      expect(fromCatalog.primaryCurrency.code, 'XAU');
-      expect(fromCatalog.convertedCents, 720);
-    });
-
-    test('符号/语义色映射：- / + / ⇄ / 借贷箭头 / 空 / 0 值', () {
-      CurrencyResolution run(
-        String sign, {
-        int detailType = 0,
-        int currencyAmountCents = 0,
-        int amountCents = 1234,
-      }) => resolveDetailAmount(
-        detail: _detail(
-          detailType: detailType,
-          sign: sign,
-          currencyId: 0,
-          amountCents: amountCents,
-          currencyAmountCents: currencyAmountCents,
-        ),
-        displayCurrency: _cny,
-        catalog: const <int, CurrencyInfo>{},
-        catalogReady: true,
-        legacyAuditReadOnly: false,
-      );
-
-      final expense = run('-', detailType: 0);
-      expect(expense.kind, MoneyKind.expense);
-      expect(expense.explicitSign, '-');
-      expect(
-        moneyNumberTextOf(
-          expense.primaryCents,
-          currency: expense.primaryCurrency,
-          explicitSign: expense.explicitSign,
-        ),
-        '-12.34',
-      );
-
-      final income = run('+', detailType: 1);
-      expect(income.kind, MoneyKind.income);
-      expect(income.explicitSign, '+');
-      expect(
-        moneyNumberTextOf(
-          income.primaryCents,
-          currency: income.primaryCurrency,
-          explicitSign: income.explicitSign,
-        ),
-        '+12.34',
-      );
-
-      final transfer = run('⇄', detailType: 2);
-      expect(transfer.kind, MoneyKind.neutral);
-      expect(transfer.explicitSign, '');
-      expect(
-        moneyNumberTextOf(
-          transfer.primaryCents,
-          currency: transfer.primaryCurrency,
-          explicitSign: transfer.explicitSign,
-        ),
-        '12.34',
-      );
-
-      final loan = run('←', detailType: 3);
-      expect(loan.kind, MoneyKind.neutral);
-      expect(loan.explicitSign, '');
-
-      final system = run('', detailType: 4);
-      expect(system.kind, MoneyKind.neutral);
-      expect(system.explicitSign, '');
-
-      final zero = run('-', detailType: 0, amountCents: 0);
-      expect(
-        moneyNumberTextOf(
-          zero.primaryCents,
-          currency: zero.primaryCurrency,
-          explicitSign: zero.explicitSign,
-        ),
-        '0.00',
-      );
-
-      final neutralNegative = run('-', detailType: 2);
-      expect(neutralNegative.kind, MoneyKind.neutral);
-      expect(
-        moneyNumberTextOf(
-          neutralNegative.primaryCents,
-          currency: neutralNegative.primaryCurrency,
-          explicitSign: neutralNegative.explicitSign,
-          kind: neutralNegative.kind,
-        ),
-        '-12.34',
-      );
+      expect(text, '-37.00');
+      expect(text, isNot(contains('50.00')));
+      expect(text, isNot(contains('USD')));
+      expect(text, isNot(contains(r'$')));
     });
   });
 
@@ -793,6 +518,38 @@ void main() {
       // 旧 key 原样保留。
       expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
       expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
+      // ADR-0083 新 key（中英成对）。
+      expect(zh.singleCurrencyNoticeTitle, '提示');
+      expect(en.singleCurrencyNoticeTitle, 'Notice');
+      expect(zh.singleCurrencyNoticeBody, '虽然现在支持多个货币，但一个账本只能用一个货币');
+      expect(
+        en.singleCurrencyNoticeBody,
+        'Although multiple currencies are supported, each ledger can use only one currency.',
+      );
+      expect(zh.singleCurrencyNoticeAction, '知道了');
+      expect(en.singleCurrencyNoticeAction, 'Got it');
+      expect(zh.legacyForeignTemplateHint, '旧外币模板，需重新保存');
+      expect(
+        en.legacyForeignTemplateHint,
+        'Legacy foreign-currency template; save it again',
+      );
+      expect(zh.legacyForeignTemplateApplied, '旧外币模板的金额不再沿用，请按当前账本金额重新填写');
+      expect(
+        en.legacyForeignTemplateApplied,
+        'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.',
+      );
+      expect(zh.reportCompareMixedCurrencyNotice, '所选账本口径不同，数字不可直接比较');
+      expect(zh.reportCompareMixedCurrencyNotice, isNot(contains('币种')));
+      expect(
+        en.reportCompareMixedCurrencyNotice,
+        'Selected books use different accounting bases; amounts are not directly comparable.',
+      );
+      expect(zh.reportCompareBooksHint, '选择账本后按各自口径分别展示（不跨账本相加）');
+      expect(zh.reportCompareBooksHint, isNot(contains('币种')));
+      expect(
+        en.reportCompareBooksHint,
+        'Choose books to display each on its own basis (not added across books).',
+      );
     });
   });
 

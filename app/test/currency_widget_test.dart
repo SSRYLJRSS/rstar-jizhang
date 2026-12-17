@@ -5,8 +5,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
-import 'package:rstar_flutter/src/design/components/currency_amount_block.dart';
-import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
@@ -88,18 +86,23 @@ class _ScopeProbe extends StatelessWidget {
 }
 
 void main() {
-  testWidgets('MoneyText 读取 CNY 作用域：数值 + 单位 + FittedBox', (tester) async {
+  testWidgets('MoneyText 读取 CNY 作用域：纯数字 + FittedBox', (tester) async {
     await tester.pumpWidget(
       _host(const SizedBox(width: 220, child: MoneyText(123456))),
     );
-    expect(find.text('1,234.56 ¥ CNY'), findsOneWidget);
+    expect(find.text('1,234.56'), findsOneWidget);
     expect(
       find.ancestor(
-        of: find.text('1,234.56 ¥ CNY'),
+        of: find.text('1,234.56'),
         matching: find.byType(FittedBox),
       ),
       findsOneWidget,
     );
+    final texts = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .toList();
+    expect(texts.where((t) => t.contains('¥') || t.contains('CNY')), isEmpty);
   });
 
   testWidgets('MoneyText 作用域 USD 与显式 0 位币种覆盖', (tester) async {
@@ -114,34 +117,41 @@ void main() {
         currency: _usd,
       ),
     );
-    expect(find.text(r'1,234.56 $ USD'), findsOneWidget);
-    expect(find.text('1,235 JP¥ JPY'), findsOneWidget);
+    expect(find.text('1,234.56'), findsOneWidget);
+    expect(find.text('1,235'), findsOneWidget);
+    final texts = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .toList();
+    expect(
+      texts.where(
+        (t) => t.contains(r'$') || t.contains('USD') || t.contains('JPY'),
+      ),
+      isEmpty,
+    );
   });
 
-  testWidgets('MoneyText showUnit=false 与零值按 decimals 输出', (tester) async {
+  testWidgets('MoneyText 零值与 0 位按 decimals 输出纯数字', (tester) async {
     await tester.pumpWidget(
       _host(
         const Column(
           children: <Widget>[
-            SizedBox(width: 220, child: MoneyText(12345, showUnit: false)),
+            SizedBox(width: 220, child: MoneyText(12345)),
             SizedBox(width: 220, child: MoneyText(0)),
+            SizedBox(width: 220, child: MoneyText(12350, currency: _jpy)),
             SizedBox(width: 220, child: MoneyText(0, currency: _jpy)),
-            SizedBox(
-              width: 220,
-              child: MoneyText(0, currency: _jpy, showUnit: false),
-            ),
           ],
         ),
         currency: _usd,
       ),
     );
     expect(find.text('123.45'), findsOneWidget);
-    expect(find.text(r'0.00 $ USD'), findsOneWidget);
-    expect(find.text('0 JP¥ JPY'), findsOneWidget);
+    expect(find.text('0.00'), findsOneWidget);
+    expect(find.text('124'), findsOneWidget);
     expect(find.text('0'), findsOneWidget);
   });
 
-  testWidgets('MoneyText signed 负号在前、单位在后且 0 不带号', (tester) async {
+  testWidgets('MoneyText signed 负号在前且 0 不带号（纯数字）', (tester) async {
     await tester.pumpWidget(
       _host(
         const Column(
@@ -163,12 +173,12 @@ void main() {
         currency: _usd,
       ),
     );
-    expect(find.text(r'-12.34 $ USD'), findsOneWidget);
-    expect(find.text(r'+12.34 $ USD'), findsOneWidget);
-    expect(find.text(r'0.00 $ USD'), findsOneWidget);
+    expect(find.text('-12.34'), findsOneWidget);
+    expect(find.text('+12.34'), findsOneWidget);
+    expect(find.text('0.00'), findsOneWidget);
   });
 
-  testWidgets('DetailRow 320dp 宽长标题不溢出且右列为数值 + USD 胶囊', (tester) async {
+  testWidgets('DetailRow 320dp 宽长标题不溢出且右列为纯数字（无胶囊）', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -194,21 +204,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('-123.45'), findsOneWidget);
-    expect(find.byType(CurrencyAmountBlock), findsOneWidget);
-    expect(find.byType(CurrencyPill), findsOneWidget);
-    final pill = tester.widget<CurrencyPill>(find.byType(CurrencyPill));
-    expect(pill.code, 'USD');
-    expect(pill.tier, CurrencyPillTier.row);
     expect(
       find.ancestor(of: find.text('-123.45'), matching: find.byType(FittedBox)),
       findsWidgets,
-    );
-    expect(
-      find.ancestor(
-        of: find.byType(CurrencyPill),
-        matching: find.byType(FittedBox),
-      ),
-      findsNothing,
     );
     final texts = tester
         .widgetList<Text>(find.byType(Text))
@@ -217,7 +215,7 @@ void main() {
     expect(texts.where((t) => t.contains('¥') || t.contains(r'$')), isEmpty);
   });
 
-  testWidgets('DetailRow 320dp 1.5x 字号不溢出且金额数值不省略、胶囊不缩放', (tester) async {
+  testWidgets('DetailRow 320dp 1.5x 字号不溢出且金额数值不省略', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -243,14 +241,6 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('+1,234,567.89'), findsOneWidget);
-    expect(find.byType(CurrencyPill), findsOneWidget);
-    expect(
-      find.ancestor(
-        of: find.byType(CurrencyPill),
-        matching: find.byType(FittedBox),
-      ),
-      findsNothing,
-    );
     final amountText = tester.widget<Text>(find.text('+1,234,567.89'));
     expect(amountText.overflow, isNot(TextOverflow.ellipsis));
   });
@@ -308,7 +298,7 @@ void main() {
     expect(find.text('JPY|true|false'), findsOneWidget);
   });
 
-  testWidgets('回收站行金额追加当前有效单位并缩放不省略', (tester) async {
+  testWidgets('回收站行金额直接显示纯数字并缩放不省略', (tester) async {
     const dto = RecycleDto(
       details: <RecycleRowDto>[
         RecycleRowDto(
@@ -338,7 +328,8 @@ void main() {
       _host(RecyclePage(loader: () async => dto), currency: _usd),
     );
     await tester.pumpAndSettle();
-    expect(find.text(r'-12.34 $ USD'), findsOneWidget);
+    expect(find.text('-12.34'), findsOneWidget);
+    expect(find.text(r'-12.34 $ USD'), findsNothing);
   });
 
   testWidgets('搜索筛选金额区间按目标账本有效币种（JPY 0 位）驱动', (tester) async {
@@ -380,17 +371,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
-    // 12350 分按 0 位 half-up 显示为不含单位的 124，币种由范围卡头胶囊承载。
+    // 12350 分按目标账本 0 位 half-up 显示为纯数字 124，页面无币种胶囊/代码/单位。
     expect(find.text('124'), findsOneWidget);
-    expect(find.byType(CurrencyPill), findsOneWidget);
-    expect(tester.widget<CurrencyPill>(find.byType(CurrencyPill)).code, 'JPY');
     expect(find.text('124 JP¥ JPY'), findsNothing);
+    expect(find.text('JPY'), findsNothing);
 
     await tester.tap(find.text('124'));
     await tester.pumpAndSettle();
-    // 输入后缀保留旧的「符号 + 代码」格式。
-    expect(find.text('JP¥ JPY'), findsOneWidget);
+    // 金额输入不再带币种后缀单位。
+    expect(find.text('JP¥ JPY'), findsNothing);
     final sheetField = find.byType(TextField).first;
+    expect(tester.widget<TextField>(sheetField).decoration?.suffixText, isNull);
     await tester.enterText(sheetField, '200');
     await tester.tap(find.widgetWithText(FilledButton, 'OK'));
     await tester.pumpAndSettle();
@@ -400,14 +391,14 @@ void main() {
     expect(find.text('200'), findsOneWidget);
     expect(lastMin, 20000);
 
-    // 展开更多条件可见币种筛选保留原作者币种与金额区间说明。
+    // 展开更多条件：币种筛选 UI 已移除（ADR-0083），无币种相关行列。
     await tester.tap(find.text('More filters'));
     await tester.pumpAndSettle();
+    expect(find.text(const RstarStringsEn().filterCurrency), findsNothing);
     expect(
       find.text(const RstarStringsEn().filterAmountRangeNote),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.text('Currency'), findsOneWidget);
   });
 
   testWidgets('搜索筛选金额区间拒绝负数输入（非负域）', (tester) async {

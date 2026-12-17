@@ -638,7 +638,6 @@ class ChartsPageState extends State<ChartsPage> {
                             }),
                           ),
                           title: Text(book.name),
-                          subtitle: Text(displayCurrencyForBookDto(book).unit),
                           onTap: () => setSheetState(() {
                             final id = book.id.toInt();
                             if (!local.remove(id)) local.add(id);
@@ -1783,11 +1782,22 @@ class ChartsPageState extends State<ChartsPage> {
     );
   }
 
-  /// 多账本对比：每本账本独立一行（不同币种只并列展示，绝不求和）。
+  /// 多账本对比：每本账本独立一行，只显示账本名与纯数字（不拼代码、绝不求和）。
+  ///
+  /// 混合判定用有效显示币种身份 `code/decimals`（不能用名义 id：旧
+  /// `currency_audit=1` 非 RMB 账本显示 CNY 但名义 id 仍是原外币）；
+  /// 仅当所选账本有效显示币种身份 >1 种时显示无币种文字提示。
   Widget _compareBooksCard(RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final rows = <Widget>[];
+    final effectiveKeys = <String>{
+      for (final id in _compareSelected)
+        for (final b in _compareBooks)
+          if (b.id.toInt() == id)
+            effectiveCurrencyKey(displayCurrencyForBookDto(b)),
+    };
+    final mixedCurrency = effectiveKeys.length > 1;
     for (final id in _compareSelected) {
       BookDto? book;
       for (final b in _compareBooks) {
@@ -1802,9 +1812,7 @@ class ChartsPageState extends State<ChartsPage> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  book == null || effective == null
-                      ? '$id'
-                      : '${book.name} · ${effective.code}',
+                  book == null ? '$id' : book.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1857,6 +1865,15 @@ class ChartsPageState extends State<ChartsPage> {
               color: scheme.onSurfaceVariant,
             ),
           ),
+          if (mixedCurrency) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.reportCompareMixedCurrencyNotice,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           if (_compareLoading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: Tokens.s12),

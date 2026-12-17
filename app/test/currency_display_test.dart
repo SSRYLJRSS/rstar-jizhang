@@ -345,41 +345,29 @@ void main() {
     expect(splitEvenlyCents(100, 0), isEmpty);
   });
 
-  test('formatMoney 支持 decimals 与末尾单位，默认输出不变', () {
+  test('formatMoney 支持 decimals 且恒输出纯数字（无单位）', () {
     expect(formatMoney(123456), '1,234.56');
     expect(formatMoney(-123456), '1,234.56');
     expect(formatMoney(0), '0.00');
-    expect(formatMoney(123456, unit: r'$ USD'), r'1,234.56 $ USD');
-    expect(formatMoney(12350, decimals: 0, unit: 'JPY'), '124 JPY');
-    expect(formatMoney(0, decimals: 0, unit: 'JPY'), '0 JPY');
-    expect(formatMoney(123456, unit: ''), '1,234.56');
+    expect(formatMoney(123456), isNot(contains(r'$')));
+    expect(formatMoney(12350, decimals: 0), '124');
+    expect(formatMoney(0, decimals: 0), '0');
+    expect(formatMoney(12350, decimals: 0), isNot(contains('JPY')));
   });
 
-  test('formatMoneySigned 负号最前、单位最后、0 不带号', () {
-    expect(
-      formatMoneySigned(1234, negative: true, unit: r'$ USD'),
-      r'-12.34 $ USD',
-    );
-    expect(
-      formatMoneySigned(1234, negative: false, positive: true, unit: r'$ USD'),
-      r'+12.34 $ USD',
-    );
-    expect(
-      formatMoneySigned(0, negative: true, positive: true, unit: r'$ USD'),
-      r'0.00 $ USD',
-    );
-    expect(
-      formatMoneySigned(12350, negative: false, decimals: 0, unit: 'JPY'),
-      '124 JPY',
-    );
+  test('formatMoneySigned 负号最前、0 不带号、无单位', () {
+    expect(formatMoneySigned(1234, negative: true), '-12.34');
+    expect(formatMoneySigned(1234, negative: false, positive: true), '+12.34');
+    expect(formatMoneySigned(0, negative: true, positive: true), '0.00');
+    expect(formatMoneySigned(12350, negative: false, decimals: 0), '124');
     expect(formatMoneySigned(-1234, negative: true, positive: false), '-12.34');
   });
 
-  test('MoneyText.text 只基于显式 currency，无显式时旧格式', () {
-    expect(MoneyText(12345, currency: _usd).text, r'123.45 $ USD');
-    expect(MoneyText(12345, currency: _usd, showUnit: false).text, '123.45');
-    expect(MoneyText(12350, currency: _jpy).text, '124 ¥ JPY');
-    expect(MoneyText(0, currency: _jpy).text, '0 ¥ JPY');
+  test('MoneyText.text 只基于显式 currency 的 decimals，恒输出纯数字', () {
+    expect(MoneyText(12345, currency: _usd).text, '123.45');
+    expect(MoneyText(12345, currency: _usd).text, isNot(contains('USD')));
+    expect(MoneyText(12350, currency: _jpy).text, '124');
+    expect(MoneyText(0, currency: _jpy).text, '0');
     expect(MoneyText(12345).text, '123.45');
     expect(
       MoneyText(
@@ -388,7 +376,7 @@ void main() {
         signed: true,
         currency: _usd,
       ).text,
-      r'-12.34 $ USD',
+      '-12.34',
     );
     expect(
       MoneyText(
@@ -397,25 +385,26 @@ void main() {
         signed: true,
         currency: _usd,
       ).text,
-      r'+12.34 $ USD',
+      '+12.34',
     );
   });
 
-  test('moneyTextOf 按币种输出符号、signed 与 showUnit 组合', () {
-    expect(moneyTextOf(12345, currency: _usd), r'123.45 $ USD');
-    expect(moneyTextOf(12345, currency: _usd, showUnit: false), '123.45');
-    expect(moneyTextOf(12350, currency: _jpy), '124 ¥ JPY');
+  test('moneyTextOf 按币种 decimals 输出纯数字与 signed 组合', () {
+    expect(moneyTextOf(12345, currency: _usd), '123.45');
+    expect(moneyTextOf(12345, currency: _usd), isNot(contains(r'$')));
+    expect(moneyTextOf(12350, currency: _jpy), '124');
+    expect(moneyTextOf(12350, currency: _jpy), isNot(contains('JPY')));
     expect(
       moneyTextOf(500, currency: _usd, kind: MoneyKind.expense, signed: true),
-      r'-5.00 $ USD',
+      '-5.00',
     );
     expect(
       moneyTextOf(500, currency: _usd, kind: MoneyKind.income, signed: true),
-      r'+5.00 $ USD',
+      '+5.00',
     );
     expect(
       moneyTextOf(0, currency: _usd, kind: MoneyKind.expense, signed: true),
-      r'0.00 $ USD',
+      '0.00',
     );
     expect(moneyTextOf(12345), '123.45');
     expect(

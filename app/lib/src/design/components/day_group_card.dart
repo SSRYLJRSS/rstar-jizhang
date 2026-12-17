@@ -12,7 +12,6 @@ import '../../currency.dart';
 import '../../l10n.dart';
 import '../tokens.dart';
 import 'app_card.dart';
-import 'currency_pill.dart';
 import 'money_text.dart';
 
 /// 日分组卡：`DayGroupCard(dateLabel: '11-29 周日', incomeCents: 0, expenseCents: 667,
@@ -27,8 +26,7 @@ import 'money_text.dart';
 /// - [onHeaderTap]：点日期头的回调（进入「按日」明细）；
 /// - [trailing]：日期头右侧附加控件。
 ///
-/// 存在币种作用域时日期头右侧挂一枚 small 币种胶囊（收/支共用），内部金额不带单位；
-/// 无作用域时保留纯数值渲染。
+/// 日期头右侧只显示收支纯数字（decimals 取作用域），不挂币种胶囊或代码。
 class DayGroupCard extends StatelessWidget {
   /// 创建日分组卡。
   const DayGroupCard({
@@ -69,7 +67,6 @@ class DayGroupCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final currency = CurrencyScope.maybeCurrencyOf(context);
-    final currencyCode = currency?.code;
 
     Widget header = Padding(
       padding: EdgeInsets.symmetric(
@@ -81,7 +78,7 @@ class DayGroupCard extends StatelessWidget {
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             // 右侧组非弹性且封顶，日期是唯一 Expanded；短金额时右组收缩贴右，
-            // 长金额时只缩放收支数字，胶囊不参与缩放。
+            // 长金额时收支数字缩放不省略。
             final maxRight = constraints.maxWidth * 0.6;
             return Row(
               children: <Widget>[
@@ -152,13 +149,6 @@ class DayGroupCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (currencyCode != null) ...<Widget>[
-                            const SizedBox(width: Tokens.s8),
-                            CurrencyPill(
-                              currencyCode,
-                              tier: CurrencyPillTier.small,
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -217,8 +207,7 @@ class DayGroupCard extends StatelessWidget {
       currency: currency,
       kind: MoneyKind.expense,
     );
-    final code = currency?.code ?? '';
-    return '${s.incomeShort} $income ${s.expenseShort} $expense $code'.trim();
+    return '${s.incomeShort} $income ${s.expenseShort} $expense';
   }
 }
 
@@ -235,7 +224,7 @@ class _Total extends StatelessWidget {
     final color = kind == MoneyKind.income
         ? Tokens.incomeOf(context)
         : Tokens.expenseOf(context);
-    // 缩放由外层收支组统一负责（FittedBox 只包数字，胶囊不参与缩放）。
+    // 缩放由外层收支组统一负责（FittedBox 只包数字）。
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -248,7 +237,7 @@ class _Total extends StatelessWidget {
           ),
         ),
         const SizedBox(width: Tokens.s4),
-        MoneyText(cents, kind: kind, size: MoneySize.label, showUnit: false),
+        MoneyText(cents, kind: kind, size: MoneySize.label),
       ],
     );
   }
