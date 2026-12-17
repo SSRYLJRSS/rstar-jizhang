@@ -78,6 +78,7 @@
 | [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施） |
 | [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘） |
 | [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（SCOPE59，ADR-0080 留 Stage 3） |
+| [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 提议（D0 草案，待 owner 确认公共边界） |
 
 ## 新增 ADR 的最小格式
 

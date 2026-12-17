@@ -4,6 +4,7 @@
   `zip` `aes-crypto` + 流式 `sha2` 依赖）
   - 2026-12-04：明文 `.rstar` 的禁令由 [ADR-0050](ADR-0050-rstar-optional-encryption.md)
     部分取代；v1 加密包格式与校验规则继续有效。
+- 修订/扩展：规则与覆盖入包（`.rstar` v3 加密/v4 明文、manifest 新键、规则恢复与回滚）由 [ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md) 扩展；v1/v2 既有决策继续有效。
 - 相关：`02-backup-restore.md` B0/B1、B11；ADR-0019、ADR-0030、ADR-0039
 - 实施：`crates/rstar-storage/src/backup_package.rs`；B1 只做写/读/验证，
   **不接恢复按钮、不替换主库**（B2 再接）
