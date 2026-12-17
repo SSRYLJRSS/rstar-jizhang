@@ -10,6 +10,8 @@
 // - 旧 egui 代码零触碰；bridge 一律薄封装复用 storage。
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
@@ -125,10 +127,18 @@ class _RstarAppState extends State<RstarApp> {
     try {
       preview = await getMigrationPreview(dir: dir);
     } catch (e) {
+      unawaited(
+        PlatformChannel.writeDiagLog(
+          'migration_confirm stage=preview err=${diagErrorSummary(e)}',
+        ),
+      );
       throw Exception(migrationErrorText(e, s));
     }
     final token = preview.confirmToken;
     if (token.isEmpty) {
+      unawaited(
+        PlatformChannel.writeDiagLog('migration_confirm stage=token err=empty'),
+      );
       throw Exception(s.migrationErrConfirmationRequired);
     }
     try {
@@ -137,6 +147,11 @@ class _RstarAppState extends State<RstarApp> {
       await ensureDb();
       await refreshPhotoPathCacheFromPlatform();
     } catch (e) {
+      unawaited(
+        PlatformChannel.writeDiagLog(
+          'migration_confirm stage=confirm err=${diagErrorSummary(e)}',
+        ),
+      );
       throw Exception(migrationErrorText(e, s));
     }
     if (!mounted) return;

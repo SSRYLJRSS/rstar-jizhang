@@ -4,11 +4,14 @@
 // 拆单清单；文案全部来自 l10n，不展示 Rust 诊断原文。
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'design/components/money_text.dart' show moneyTextOf;
 import 'format.dart';
 import 'l10n.dart';
+import 'platform/channel.dart';
 import 'rust/api.dart';
 
 /// v12 迁移预览阻塞对话框。
@@ -55,6 +58,11 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     try {
       await widget.onConfirm();
     } catch (e) {
+      unawaited(
+        PlatformChannel.writeDiagLog(
+          'migration_confirm stage=dialog err=${diagErrorSummary(e)}',
+        ),
+      );
       if (!mounted) return;
       setState(() {
         _busy = false;

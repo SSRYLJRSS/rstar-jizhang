@@ -377,6 +377,24 @@ class PlatformChannel {
     }
   }
 
+  /// 追加一行诊断日志到原生 `rstar_diag.log`（仅 Android；失败静默）。
+  static Future<bool> writeDiagLog(String message) async {
+    if (!_nativeAvailable) return false;
+    final text = message.trim();
+    if (text.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'writeDiagLog',
+            <String, Object?>{'message': text},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 把诊断日志复制到应用 cache；成功返回路径，失败返回错误码。
   ///
   /// 原生侧不会抛异常，这里也把平台异常收敛成 `unavailable`。
