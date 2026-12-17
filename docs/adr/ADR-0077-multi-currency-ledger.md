@@ -92,7 +92,7 @@
 
 ### 7. 显示、输入与 Stage 1 外币记账入口
 
-> **2026-12-17 修订（ADR-0083）**：本节第 1、3、6、9、10 条关于展示口径（符号+ISO 右侧贴边、`showUnit`、折算行、行尾胶囊）与记账页外币轮盘/换算预览入口的口径已被 [ADR-0083](ADR-0083-single-currency-ledger-display.md) 取代：只读金额恒为纯数字（仅首页本月结余 Hero 保留账本币种胶囊），UI 写入固定主币 identity，旧外币明细单行主币数字、旧外币模板 legacy 提示重存。本节其余条文（含 `currency_audit=1` 只读按 CNY 显示、`CurrencyScope`/单一 display helper、数据来源单一、旧原币提示串保留、Stage 1 已知限制）继续有效；Stage 3/FX/币种目录/审计门与 §13 panel JSON 不变。
+> **2026-12-17 修订（ADR-0083）**：本节第 1、2、3、6、9、10、11、12 条中关于展示口径（符号+ISO 右侧贴边、`showUnit`、折算行、行尾胶囊）、记账页外币入口/轮盘/换算预览入口、写入口径与旧原币提示展示的口径已被 [ADR-0083](ADR-0083-single-currency-ledger-display.md) 取代：只读金额恒为纯数字（仅首页本月结余 Hero 保留账本币种胶囊），UI 写入固定主币 identity（`convert_currency_amount` 仅作为 Rust/外部兼容 API 保留），旧外币明细单行主币数字、旧外币模板 legacy 提示重存，`DetailDto.currency_note` 字段保留但只读页不再展示。本节第 4、5、7、8 条（`currency_audit=1` 只读按 CNY 显示/`CurrencyScope`/单一 display helper/数据来源单一）继续有效；Stage 3/FX/币种目录/审计门与 §13 panel JSON 不变。
 
 1. **Stage 1 用户可见范围（Q1 B）**：Stage 1 即开放外币记账。预置 15 币种以 `use=1` 写入（管理页可停用）；所有选择器过滤 `enabled && decimals∈{0,2} && decimals_unknown=0`。记账页金额区右侧单位显示当前所选币种（默认账本主币），点击打开自绘**币种轮盘**；符号/单位右侧贴边、负数负号最前、数字等宽。换算预览调用 `convert_currency_amount`（含目标单位与汇率日期/来源/`≈`）；缺率/3 位/未知小数位在界面明确报错并**阻止保存**，提供手动汇率入口；不静默 1:1、不回落旧 `convertAmount`。
 2. **所有写入口统一新路径**：新建/编辑明细、模板应用/编辑、退款/组合/拆分写入、周期/自动确认等，只要涉及选择币种，都经 `convert_currency_amount`/同一内部解析器按交易本地日期换算并写快照；输入中的客户端汇率不再可信（从输入 DTO 移除 `currency_rate_x1000`，由 Rust 解析）。旧 `convert_currency`、`currency_amount_fields`、`to_base_cents_inner` 退出写/预览主路径并在 Stage 1 删除或改私有测试专用；Dart `CreateDataSource.convertAmount` 改调 `convert_currency_amount({bookId, selectedCurrencyId, inputCents, localDate})`。

@@ -208,7 +208,6 @@ void main() {
       expect(MoneyText(12345, currency: _usd).text, '123.45');
       expect(MoneyText(1234, currency: _usd, explicitSign: '').text, '12.34');
       expect(MoneyText(1234, currency: _usd, explicitSign: '-').text, '-12.34');
-      expect(MoneyText(1234, currency: _usd, explicitSign: '-').text, '-12.34');
       expect(MoneyText(1234, explicitSign: '-').text, '-12.34');
       expect(MoneyText(0, currency: _usd, explicitSign: '-').text, '0.00');
       expect(

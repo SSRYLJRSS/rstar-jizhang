@@ -24,11 +24,11 @@
 
 ### 2. 显示层：纯数字为固有行为，仅首页 Hero 保留胶囊
 
-1. 所有只读金额**只显示数字**：保留小数位（0/2）、千分位、负号/显式符号、既有数字样式/对齐/颜色/布局，不重做视觉；不显示币种符号、ISO 代码、单位后缀、胶囊。
+1. 所有只读金额**只显示数字**：保留小数位（0/2）、千分位、负号/显式符号、既有数字样式/对齐/颜色/布局，不重做视觉；不显示币种符号、ISO 代码、单位后缀、胶囊。旧 `DetailDto.currency_note` 字段与 DTO 保留不变，只读页不再展示该旧原币提示串。
 2. **唯一展示币种文字处**是首页「本月结余」Hero 右上角的账本币种胶囊（`CurrencyPill` / `CardCurrencyHeader`，显示当前有效账本币种代码，含 `CurrencyPillTier.balance`）。其余页面/组件（列表、日历、日卡、搜索、筛选、预算、账户、图表、封面卡等）不得出现币种胶囊，也不得拼接 `code`/`symbol`/`unit`。
 3. 实现采用「数字为固有行为」：`MoneyText` 与 `moneyTextOf` 恒输出纯数值，删除 `showUnit` 参数/字段与 `currency.unit` 拼接；`formatMoney`/`formatMoneySigned` 删除 `unit` 参数；`currency` 参数仅用于取 `decimals ?? 2`。`moneyNumberTextOf`/`moneyInputTextOf`/`formatMoneyNumber`/`formatCents` 保留。
 4. 删除旧折算展示组件与解析：`currency_display.dart`、`currency_amount_block.dart`（`CurrencyAmountBlock`、`_ConvertedLine`、`CurrencyInlineAmount`、`resolveDetailAmount`/`CurrencyResolution`）与对应测试。`moneyKindForDetailType`/`explicitSignForDetailType` 与 `kTrailingAmountMaxWidth` 迁入 `money_text.dart`（或统一由该文件导出）；`CardCurrencyHeader` 迁入 `currency_pill.dart`。`CurrencyPill` 仅首页 Hero（及 debug 陈列页示例）使用。
-5. `DetailRow` 不读 `currencyAmountCents`/`currencyId`/汇率快照：有 `detail` 时以 `moneyKindForDetailType(detail.detailType)` 与 `explicitSignForDetailType(detail.sign)` 推导语义色/显式符号，金额恒为主币 `amountCents` 单行数字；无 `detail` 时沿用外部 `amountKind`/`signed`；`currency`/作用域只决定小数位；不再有 pending 占位或「加载失败」分支。
+5. `DetailRow` 不读 `currencyAmountCents`/`currencyId`/汇率快照：有 `detail` 时仅 `detailType 0/1` 由 `detailType` 定色（支出/收入），借贷（3）/系统（4）等其余类型保留调用方 `amountKind`（按 `detail.sign` 保留既有收支配色），显式符号取 `explicitSignForDetailType(detail.sign)`，金额恒为主币 `amountCents` 单行数字；无 `detail` 时沿用外部 `amountKind`/`signed`；`currency`/作用域只决定小数位；不再有 pending 占位或「加载失败」分支。
 6. 跨账本对比：每个账本只显示 `book.name` + 数字，去掉 ` · code` 与单位；混合判定按**有效显示币种身份**（`effectiveCurrencyKey(CurrencyInfo) => '${code}/${decimals}'`，不能比较名义 `id`，因旧 `currency_audit=1` 非 RMB 账本显示 CNY/2 位但 `id` 仍为名义原币）去重后是否 >1；>1 才显示一条无币种代码/符号的提示（`reportCompareMixedCurrencyNotice`，文案不含「币种」字样）；同币种/单账本不显示。`reportCompareBooksHint` 同步改为不含「币种」字样。
 7. 跨账本搜索：目标账本由 `SearchFilterResult.currency`（Dart 侧可选字段，不改 Rust DTO）携带目标账本有效显示币种；`SearchPage` 汇总与结果行用局部 `CurrencyScope`/显式 `currency` 按目标账本 `decimals` 格式化，无任何单位/代码；未指定时回退当前作用域。
 8. 旧保存筛选归一：`SavedFilterStore` 读旧 JSON 时把 `currencyId` 一律归一为 `-1`，写回始终 `-1`；`SearchPage._applySavedFilter` 在搜索前防御性复制并把 `currencyId` 设为 `-1`，避免旧 `currencyId: 1` 在 SQL 过滤掉新 identity（`currency_id=0`）明细；`SearchFilterDto.currency_id` 与 SQL 字段保留不改，筛选页删除币种筛选 UI/状态/未用字段，`_buildFilter` 固定 `-1`。

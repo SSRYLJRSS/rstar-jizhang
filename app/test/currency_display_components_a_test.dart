@@ -259,6 +259,55 @@ void main() {
     ]);
   });
 
+  testWidgets('DetailRow 借贷/系统行保留调用方 amountKind（按 sign 保持收支配色）', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        Column(
+          children: <Widget>[
+            DetailRow(
+              title: 'Loan in',
+              amountCents: 8800,
+              amountKind: MoneyKind.income,
+              detail: _detail(detailType: 3, sign: '+', amountCents: 8800),
+            ),
+            DetailRow(
+              title: 'Loan out',
+              amountCents: 7700,
+              amountKind: MoneyKind.expense,
+              detail: _detail(detailType: 3, sign: '-', amountCents: 7700),
+            ),
+            DetailRow(
+              title: 'System in',
+              amountCents: 6600,
+              amountKind: MoneyKind.income,
+              detail: _detail(detailType: 4, sign: '+', amountCents: 6600),
+            ),
+            DetailRow(
+              title: 'System out',
+              amountCents: 5500,
+              amountKind: MoneyKind.expense,
+              detail: _detail(detailType: 4, sign: '-', amountCents: 5500),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    final moneyWidgets = tester.widgetList<MoneyText>(find.byType(MoneyText));
+    expect(moneyWidgets.map((m) => m.kind).toList(), <MoneyKind>[
+      MoneyKind.income,
+      MoneyKind.expense,
+      MoneyKind.income,
+      MoneyKind.expense,
+    ]);
+    expect(find.text('+88.00'), findsOneWidget);
+    expect(find.text('-77.00'), findsOneWidget);
+    expect(find.text('+66.00'), findsOneWidget);
+    expect(find.text('-55.00'), findsOneWidget);
+  });
+
   testWidgets('DetailRow 颜色两态：swapAmountColors true/false 跟随 Tokens', (
     tester,
   ) async {
@@ -521,6 +570,44 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  testWidgets('CardCurrencyHeader 320dp 长标签省略、顺序 [标签, pill, action] 且可点击', (
+    tester,
+  ) async {
+    await _setSurface(tester, const Size(320, 800));
+    var tapped = 0;
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 320,
+          child: CardCurrencyHeader(
+            label:
+                'a very long synthetic card header label that must ellipsize',
+            code: 'CNY',
+            action: IconButton(
+              onPressed: () => tapped++,
+              icon: const Icon(Icons.visibility_outlined),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final labelRect = tester.getRect(find.textContaining('a very long'));
+    final pillRect = tester.getRect(find.byType(CurrencyPill));
+    final actionRect = tester.getRect(find.byType(IconButton));
+    expect(labelRect.left, lessThan(pillRect.left));
+    expect(pillRect.right, lessThanOrEqualTo(actionRect.left + 0.01));
+    expect(
+      tester.widget<Text>(find.textContaining('a very long')).overflow,
+      TextOverflow.ellipsis,
+    );
+    final pill = tester.widget<CurrencyPill>(find.byType(CurrencyPill));
+    expect(pill.tier, CurrencyPillTier.balance);
+    await tester.tap(find.byType(IconButton));
+    expect(tapped, 1);
   });
 
   testWidgets('Hero 唯一胶囊：CardCurrencyHeader + CurrencyPill balance 档', (

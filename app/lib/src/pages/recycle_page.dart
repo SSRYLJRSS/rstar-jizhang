@@ -11,8 +11,8 @@
 // - 「恢复」直接执行（`restore_recycle`），「彻底删除」先弹确认，明确对象与不可恢复后果
 //   再执行（`purge_recycle`）；不展示任何保留期限承诺；
 // - 恢复明细后余额重算、周期 purge 置空 cycle_id 等语义全在 bridge 侧；
-// - 金额 `amountText` 由 Rust 按账本有效显示币种 decimals 预格式化纯数字（ADR-0083），
-//   页面只原样展示，不拼单位/胶囊。
+// - 金额 `amountText` 由 Rust 预格式化纯数字，页面只原样展示，不拼单位/胶囊；
+//   按账本有效显示币种 decimals 预格式化（含 0 位）在 B3 补齐（ADR-0083）。
 library;
 
 import 'package:material_ui/material_ui.dart';

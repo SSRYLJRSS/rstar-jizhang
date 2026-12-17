@@ -147,9 +147,15 @@ class DetailRow extends StatelessWidget {
                 final meta = amountMeta;
                 Widget? amountWidget;
                 if (amountCents != null) {
+                  // 仅支出/收入按 detailType 定色；借贷(3)/系统(4)等沿用调用方
+                  // 按 sign 推导的 amountKind，保留既有收支配色。
                   final effectiveKind = detail == null
                       ? amountKind
-                      : moneyKindForDetailType(detail.detailType.toInt());
+                      : switch (detail.detailType.toInt()) {
+                          0 => MoneyKind.expense,
+                          1 => MoneyKind.income,
+                          _ => amountKind,
+                        };
                   final effectiveSign = detail == null
                       ? null
                       : explicitSignForDetailType(detail.sign);

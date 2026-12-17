@@ -57,7 +57,7 @@ class SearchFilterData {
   /// 币种（兼容测试夹具；筛选页不再展示币种筛选）。
   final List<CurrencyDto> currencies;
 
-  /// 账本列表（用于按目标账本有效显示币种解析金额区间单位/小数位）。
+  /// 账本列表（用于按目标账本有效显示币种解析金额区间小数位）。
   final List<BookDto> books;
 }
 

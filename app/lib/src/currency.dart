@@ -397,7 +397,7 @@ class CurrencyScope extends InheritedWidget {
   static CurrencyScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<CurrencyScope>();
 
-  /// 读取当前作用域币种；无作用域时返回 null（旧测试兼容走旧格式）。
+  /// 读取当前作用域币种；无作用域时返回 null（调用方小数位默认 2，纯数字无单位）。
   static CurrencyInfo? maybeCurrencyOf(BuildContext context) =>
       maybeOf(context)?.currency;
 
