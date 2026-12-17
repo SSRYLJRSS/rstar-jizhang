@@ -1,0 +1,665 @@
+// 订阅页签的数据、存储、网络与更新边界（ADR-0082 §5）。
+//
+// 真实实现：wrapper 读写/原子替换走 `filesDir/rules/subscriptions`，包校验与
+// 持久化经 M1 bridge API（import/update/rename/enable/delete），每次变更后调
+// `reload_subscriptions()` 刷新快照并带回 version/warnings；更新流程按来源固定
+// 基准（链接 sourceUrl / 文件锚点 updateBaseUrl），失败保留旧包与旧锚点。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+import '../../platform/channel.dart';
+import '../../rust/api.dart';
+import 'auto_rules_fetch.dart';
+import 'auto_subscription_models.dart';
+import 'auto_subscription_parser.dart';
+
+/// 订阅页签网关接口。
+abstract class AutoSubscriptionGateway {
+  /// 列出订阅（有效 + 损坏），按 `importedAtMs` + id 排序。
+  Future<List<SubscriptionEntry>> listSubscriptions();
+
+  /// 选文件（SAF，原生复制到 cache；用完由调用方清理）。
+  Future<PickedFile> pickFile();
+
+  /// 链接导入：抓取并严格校验，返回包摘要。
+  Future<ParsedPack> fetchLinkPack(String url);
+
+  /// 导入订阅包（`forceUpdate` 同 id 更新；version 严格前进由 Rust 校验）。
+  Future<SubscriptionMutationResult> importPack({
+    required List<int> packBytes,
+    String? displayName,
+    required String sourceKind,
+    String? sourceUrl,
+    String? sourceFileName,
+    required bool forceUpdate,
+  });
+
+  /// 重命名（只写 displayName）。
+  Future<SubscriptionMutationResult> renameSubscription({
+    required String id,
+    required String displayName,
+  });
+
+  /// 启用/停用。
+  Future<SubscriptionMutationResult> setSubscriptionEnabled({
+    required String id,
+    required bool enabled,
+  });
+
+  /// 删除有效订阅（不清覆盖文件）。
+  Future<SubscriptionMutationResult> deleteSubscription({required String id});
+
+  /// 删除损坏订阅文件（按 fileKey）。
+  Future<SubscriptionMutationResult> deleteCorruptSubscription({
+    required String fileKey,
+  });
+
+  /// 检查/执行更新（确认回调由 UI 弹窗实现）。
+  Future<SubscriptionUpdateResult> updateSubscription(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+  });
+}
+
+/// 在 wrapper JSON 顶层替换 `updateBaseUrl` 值（其余字节原样保留，避免重编码
+/// `pack` 破坏 `packSha256`）；字段缺失时返回原字节。
+List<int> setWrapperUpdateBaseUrl(List<int> wrapperBytes, String? newUrl) {
+  final text = utf8.decode(wrapperBytes, allowMalformed: false);
+  final span = _findTopLevelValueSpan(text, 'updateBaseUrl');
+  if (span == null) return wrapperBytes;
+  final replacement = jsonEncode(newUrl);
+  final next = text.replaceRange(span.start, span.end, replacement);
+  return utf8.encode(next);
+}
+
+({int start, int end})? _findTopLevelValueSpan(String text, String key) {
+  var i = 0;
+  final len = text.length;
+  void skipWs() {
+    while (i < len) {
+      final c = text.codeUnitAt(i);
+      if (c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d) {
+        i++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  skipWs();
+  if (i >= len || text.codeUnitAt(i) != 0x7b) return null;
+  i++;
+  while (i < len) {
+    skipWs();
+    if (i >= len) return null;
+    final c = text.codeUnitAt(i);
+    if (c == 0x7d) return null;
+    if (c == 0x2c) {
+      i++;
+      continue;
+    }
+    if (c != 0x22) return null;
+    // 读 key 字符串（含转义）。
+    final keyStart = i;
+    i++;
+    while (i < len) {
+      final ch = text.codeUnitAt(i);
+      if (ch == 0x5c) {
+        i += 2;
+        continue;
+      }
+      if (ch == 0x22) {
+        i++;
+        break;
+      }
+      i++;
+    }
+    String decodedKey;
+    try {
+      decodedKey = jsonDecode(text.substring(keyStart, i)) as String;
+    } catch (_) {
+      return null;
+    }
+    skipWs();
+    if (i >= len || text.codeUnitAt(i) != 0x3a) return null;
+    i++;
+    skipWs();
+    final valueStart = i;
+    var depth = 0;
+    var inString = false;
+    while (i < len) {
+      final ch = text.codeUnitAt(i);
+      if (inString) {
+        if (ch == 0x5c) {
+          i += 2;
+          continue;
+        }
+        if (ch == 0x22) inString = false;
+        i++;
+        continue;
+      }
+      if (ch == 0x22) {
+        inString = true;
+        i++;
+        continue;
+      }
+      if (ch == 0x7b || ch == 0x5b) {
+        depth++;
+        i++;
+        continue;
+      }
+      if (ch == 0x7d || ch == 0x5d) {
+        if (depth == 0) break;
+        depth--;
+        i++;
+        continue;
+      }
+      if (ch == 0x2c && depth == 0) break;
+      i++;
+    }
+    var valueEnd = i;
+    while (valueEnd > valueStart) {
+      final ch = text.codeUnitAt(valueEnd - 1);
+      if (ch == 0x20 || ch == 0x09 || ch == 0x0a || ch == 0x0d) {
+        valueEnd--;
+      } else {
+        break;
+      }
+    }
+    if (decodedKey == key) return (start: valueStart, end: valueEnd);
+    if (i < len && text.codeUnitAt(i) == 0x2c) {
+      i++;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+/// 更新状态机（与 UI 解耦，便于用内存 wrapper 与假抓取器测试）。
+class AutoSubscriptionUpdater {
+  /// 创建更新器。
+  const AutoSubscriptionUpdater({
+    required this.readWrapperBytes,
+    required this.writeWrapperBytes,
+    required this.replacePack,
+    required this.reload,
+    required this.fetcher,
+  });
+
+  /// 读取 wrapper 原始字节。
+  final Future<List<int>?> Function(String fileKey) readWrapperBytes;
+
+  /// 原子写回 wrapper 原始字节。
+  final Future<void> Function(String fileKey, List<int> bytes)
+  writeWrapperBytes;
+
+  /// 调 Rust 全量更新（校验 version 前进并保留元数据）。
+  final Future<void> Function(List<int> packBytes) replacePack;
+
+  /// 调 `reload_subscriptions()` 刷新并返回 warnings/version。
+  final Future<SubscriptionMutationResult> Function() reload;
+
+  /// 订阅抓取器。
+  final SubscriptionFetcher fetcher;
+
+  /// 执行检查/全量更新；任何失败保留旧包与旧锚点。
+  Future<SubscriptionUpdateResult> update(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+  }) async {
+    if (!entry.valid || entry.id == null) {
+      return const SubscriptionUpdateResult.failed('not_found');
+    }
+    final id = entry.id!;
+    final meta = entry.meta;
+    List<int>? wrapperBytes;
+    try {
+      wrapperBytes = await readWrapperBytes(entry.fileKey);
+    } catch (_) {
+      return const SubscriptionUpdateResult.failed('storage_error');
+    }
+    List<int>? preRequestWrapper;
+    var currentAnchor = entry.updateBaseUrl;
+
+    Future<void> restorePreRequest() async {
+      final previous = preRequestWrapper;
+      if (previous == null) return;
+      try {
+        await writeWrapperBytes(entry.fileKey, previous);
+      } catch (_) {
+        // 回滚失败保留原错误；下次读 wrapper 仍以磁盘为准。
+      }
+    }
+
+    Uri base;
+    if (entry.sourceKind == 'link') {
+      final raw = entry.sourceUrl;
+      if (raw == null || !isValidHttpsUrl(raw)) {
+        return const SubscriptionUpdateResult.failed('invalid_update_url');
+      }
+      base = Uri.parse(raw.trim());
+    } else if (entry.sourceKind == 'file') {
+      if (currentAnchor != null && isValidHttpsUrl(currentAnchor)) {
+        base = Uri.parse(currentAnchor.trim());
+      } else if (currentAnchor == null) {
+        final packUrl = meta.updateUrl;
+        if (packUrl == null || !isValidHttpsUrl(packUrl)) {
+          return const SubscriptionUpdateResult.failed('invalid_update_url');
+        }
+        final targetHost = hostOfUrl(packUrl) ?? '';
+        final ok = await confirmAnchor(
+          UpdateAnchorPrompt(initial: true, oldHost: '', newHost: targetHost),
+        );
+        if (!ok) return const SubscriptionUpdateResult.cancelled();
+        if (wrapperBytes == null) {
+          return const SubscriptionUpdateResult.failed('storage_error');
+        }
+        final trimmedUrl = packUrl.trim();
+        final updated = setWrapperUpdateBaseUrl(wrapperBytes, trimmedUrl);
+        try {
+          await writeWrapperBytes(entry.fileKey, updated);
+        } catch (_) {
+          return const SubscriptionUpdateResult.failed('storage_error');
+        }
+        preRequestWrapper = wrapperBytes;
+        wrapperBytes = updated;
+        currentAnchor = trimmedUrl;
+        base = Uri.parse(trimmedUrl);
+      } else {
+        return const SubscriptionUpdateResult.failed('invalid_update_url');
+      }
+    } else {
+      return const SubscriptionUpdateResult.failed('invalid_update_url');
+    }
+
+    // 1) 检查更新（地址无效/失败/格式不符/id 不一致 → 跳过检查回退全量）。
+    final checkUri = resolveSameHostCheckUrl(meta.checkUpdateUrl, base);
+    if (checkUri != null) {
+      FetchedBytes? check;
+      try {
+        check = await fetcher.fetch(checkUri.toString());
+      } catch (_) {
+        check = null;
+      }
+      if (check != null && check.isOk) {
+        final parsedCheck = parseCheckUpdatePayload(check.bytes);
+        if (parsedCheck != null &&
+            parsedCheck.id == id &&
+            parsedCheck.version != null &&
+            parsedCheck.version! <= entry.version) {
+          return const SubscriptionUpdateResult.upToDate();
+        }
+      }
+    }
+
+    // 2) 全量拉取。
+    FetchedBytes full;
+    try {
+      full = await fetcher.fetch(base.toString());
+    } catch (_) {
+      await restorePreRequest();
+      return const SubscriptionUpdateResult.failed('network_error');
+    }
+    final fetchErr = fetchErrorCode(full);
+    if (fetchErr != null) {
+      await restorePreRequest();
+      return SubscriptionUpdateResult.failed(fetchErr);
+    }
+    ParsedPack parsed;
+    try {
+      parsed = parseSubscriptionPack(full.bytes);
+    } on AutoSubException catch (e) {
+      await restorePreRequest();
+      return SubscriptionUpdateResult.failed(e.code);
+    }
+    if (parsed.id != id) {
+      await restorePreRequest();
+      return const SubscriptionUpdateResult.failed('id_mismatch');
+    }
+    if (parsed.version <= entry.version) {
+      await restorePreRequest();
+      return const SubscriptionUpdateResult.failed('version_not_advanced');
+    }
+
+    // 3) 文件订阅：新包 updateUrl 合法性/host 变化确认。
+    // 链接订阅的包内 updateUrl 仅信息字段：异 host 忽略并记信息级警告。
+    final infoWarnings = <String>[];
+    if (entry.sourceKind == 'link' && parsed.updateUrl != null) {
+      final packHost = hostOfUrl(parsed.updateUrl);
+      if (packHost != null &&
+          packHost.toLowerCase() != base.host.toLowerCase()) {
+        infoWarnings.add('updateUrl_host_ignored');
+      }
+    }
+    String? nextAnchor;
+    if (entry.sourceKind == 'file') {
+      final newUrl = parsed.updateUrl;
+      if (newUrl != null) {
+        if (!isValidHttpsUrl(newUrl)) {
+          await restorePreRequest();
+          return const SubscriptionUpdateResult.failed('invalid_update_url');
+        }
+        final trimmedNew = newUrl.trim();
+        final anchorNow = currentAnchor!;
+        final oldHost = normalizeHostPort(Uri.parse(anchorNow));
+        final newHost = normalizeHostPort(Uri.parse(trimmedNew));
+        if (newHost != oldHost) {
+          final ok = await confirmAnchor(
+            UpdateAnchorPrompt(
+              initial: false,
+              oldHost: hostOfUrl(anchorNow) ?? '',
+              newHost: hostOfUrl(trimmedNew) ?? '',
+            ),
+          );
+          if (!ok) {
+            await restorePreRequest();
+            return const SubscriptionUpdateResult.cancelled();
+          }
+        }
+        nextAnchor = trimmedNew;
+      }
+    }
+
+    // 4) 写盘：锚点变化与 pack 更新作为一个事务，失败恢复原 wrapper。
+    List<int>? rollbackWrapper;
+    if (entry.sourceKind == 'file' &&
+        nextAnchor != null &&
+        nextAnchor != currentAnchor) {
+      if (wrapperBytes == null) {
+        await restorePreRequest();
+        return const SubscriptionUpdateResult.failed('storage_error');
+      }
+      final before = wrapperBytes;
+      final after = setWrapperUpdateBaseUrl(before, nextAnchor);
+      try {
+        await writeWrapperBytes(entry.fileKey, after);
+      } catch (_) {
+        await restorePreRequest();
+        return const SubscriptionUpdateResult.failed('storage_error');
+      }
+      wrapperBytes = after;
+      rollbackWrapper = preRequestWrapper ?? before;
+    }
+    try {
+      await replacePack(full.bytes);
+    } catch (e) {
+      if (rollbackWrapper != null) {
+        try {
+          await writeWrapperBytes(entry.fileKey, rollbackWrapper);
+        } catch (_) {
+          // 保留原失败错误。
+        }
+      }
+      return SubscriptionUpdateResult.failed(errorCodeOf(e));
+    }
+    try {
+      final mutation = await reload();
+      return SubscriptionUpdateResult.updated(
+        mutation,
+        infoWarnings: infoWarnings,
+      );
+    } catch (e) {
+      return SubscriptionUpdateResult.failed(errorCodeOf(e));
+    }
+  }
+}
+
+/// 真实订阅网关（bridge + filesDir + HttpClient）。
+class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
+  /// 创建网关；依赖可注入（测试用临时目录与假 bridge/抓取器）。
+  BridgeAutoSubscriptionGateway({
+    Future<String> Function()? rulesDirProvider,
+    Future<List<RuleSubscriptionDto>> Function()? listDtos,
+    Future<RuleSubscriptionDto> Function({
+      required List<int> packBytes,
+      String? displayName,
+      required String sourceKind,
+      String? sourceUrl,
+      String? sourceFileName,
+      required bool forceUpdate,
+    })?
+    importer,
+    Future<RuleSubscriptionDto> Function({required List<int> packBytes})?
+    updater,
+    Future<RuleSubscriptionDto> Function({
+      required String id,
+      required String displayName,
+    })?
+    renamer,
+    Future<RuleSubscriptionDto> Function({
+      required String id,
+      required bool enabled,
+    })?
+    enabler,
+    Future<void> Function({required String id})? deleter,
+    Future<void> Function({required String fileKey})? corruptDeleter,
+    Future<SubscriptionsReloadDto> Function()? reloader,
+    SubscriptionFetcher? fetcher,
+  }) : _rulesDirProvider = rulesDirProvider ?? _defaultRulesDir,
+       _listDtos = listDtos ?? ruleSubscriptions,
+       _importer = importer ?? importRuleSubscription,
+       _updater = updater ?? updateRuleSubscription,
+       _renamer = renamer ?? renameRuleSubscription,
+       _enabler = enabler ?? setRuleSubscriptionEnabled,
+       _deleter = deleter ?? deleteRuleSubscription,
+       _corruptDeleter = corruptDeleter ?? deleteRuleSubscriptionFile,
+       _reloader = reloader ?? reloadSubscriptions,
+       _fetcher = fetcher ?? HttpSubscriptionFetcher();
+
+  final Future<String> Function() _rulesDirProvider;
+  final Future<List<RuleSubscriptionDto>> Function() _listDtos;
+  final Future<RuleSubscriptionDto> Function({
+    required List<int> packBytes,
+    String? displayName,
+    required String sourceKind,
+    String? sourceUrl,
+    String? sourceFileName,
+    required bool forceUpdate,
+  })
+  _importer;
+  final Future<RuleSubscriptionDto> Function({required List<int> packBytes})
+  _updater;
+  final Future<RuleSubscriptionDto> Function({
+    required String id,
+    required String displayName,
+  })
+  _renamer;
+  final Future<RuleSubscriptionDto> Function({
+    required String id,
+    required bool enabled,
+  })
+  _enabler;
+  final Future<void> Function({required String id}) _deleter;
+  final Future<void> Function({required String fileKey}) _corruptDeleter;
+  final Future<SubscriptionsReloadDto> Function() _reloader;
+  final SubscriptionFetcher _fetcher;
+
+  static Future<String> _defaultRulesDir() async {
+    final dir = await getApplicationSupportDirectory();
+    return '${dir.path}${Platform.pathSeparator}rules';
+  }
+
+  String _wrapperPath(String rulesDir, String fileKey) =>
+      '$rulesDir${Platform.pathSeparator}subscriptions${Platform.pathSeparator}$fileKey.json';
+
+  @override
+  Future<List<SubscriptionEntry>> listSubscriptions() async {
+    List<RuleSubscriptionDto> dtos;
+    try {
+      dtos = await _listDtos();
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+    String rulesDir;
+    try {
+      rulesDir = await _rulesDirProvider();
+    } catch (_) {
+      rulesDir = '';
+    }
+    final entries = <SubscriptionEntry>[];
+    for (final dto in dtos) {
+      var meta = SubscriptionPackMeta.empty;
+      if (dto.valid && rulesDir.isNotEmpty) {
+        try {
+          final file = File(_wrapperPath(rulesDir, dto.fileKey));
+          if (await file.exists()) {
+            meta = packMetaFromWrapperBytes(await file.readAsBytes());
+          }
+        } catch (_) {
+          meta = SubscriptionPackMeta.empty;
+        }
+      }
+      entries.add(SubscriptionEntry.fromDto(dto, meta));
+    }
+    return sortSubscriptionEntries(entries);
+  }
+
+  @override
+  Future<PickedFile> pickFile() => PlatformChannel.pickFile();
+
+  @override
+  Future<ParsedPack> fetchLinkPack(String url) async {
+    final trimmed = url.trim();
+    if (!isValidHttpsUrl(trimmed)) {
+      throw const AutoSubException('invalid_url');
+    }
+    final fetched = await _fetcher.fetch(trimmed);
+    final error = fetchErrorCode(fetched);
+    if (error != null) throw AutoSubException(error);
+    return parseSubscriptionPack(fetched.bytes);
+  }
+
+  Future<SubscriptionMutationResult> _reload() async {
+    try {
+      final reloaded = await _reloader();
+      return SubscriptionMutationResult(
+        warnings: reloaded.warnings,
+        snapshotVersion: reloaded.snapshotVersion.toInt(),
+      );
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+  }
+
+  Future<SubscriptionMutationResult> _runMutation(
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+    return _reload();
+  }
+
+  @override
+  Future<SubscriptionMutationResult> importPack({
+    required List<int> packBytes,
+    String? displayName,
+    required String sourceKind,
+    String? sourceUrl,
+    String? sourceFileName,
+    required bool forceUpdate,
+  }) => _runMutation(
+    () => _importer(
+      packBytes: packBytes,
+      displayName: displayName,
+      sourceKind: sourceKind,
+      sourceUrl: sourceUrl,
+      sourceFileName: sourceFileName,
+      forceUpdate: forceUpdate,
+    ),
+  );
+
+  @override
+  Future<SubscriptionMutationResult> renameSubscription({
+    required String id,
+    required String displayName,
+  }) => _runMutation(() => _renamer(id: id, displayName: displayName));
+
+  @override
+  Future<SubscriptionMutationResult> setSubscriptionEnabled({
+    required String id,
+    required bool enabled,
+  }) => _runMutation(() => _enabler(id: id, enabled: enabled));
+
+  @override
+  Future<SubscriptionMutationResult> deleteSubscription({required String id}) =>
+      _runMutation(() => _deleter(id: id));
+
+  @override
+  Future<SubscriptionMutationResult> deleteCorruptSubscription({
+    required String fileKey,
+  }) => _runMutation(() => _corruptDeleter(fileKey: fileKey));
+
+  @override
+  Future<SubscriptionUpdateResult> updateSubscription(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+  }) async {
+    String rulesDir;
+    try {
+      rulesDir = await _rulesDirProvider();
+    } catch (_) {
+      return const SubscriptionUpdateResult.failed('storage_error');
+    }
+    final updater = AutoSubscriptionUpdater(
+      readWrapperBytes: (String fileKey) async {
+        final file = File(_wrapperPath(rulesDir, fileKey));
+        if (!await file.exists()) return null;
+        return file.readAsBytes();
+      },
+      writeWrapperBytes: (String fileKey, List<int> bytes) async {
+        final file = File(_wrapperPath(rulesDir, fileKey));
+        await _replaceFileAtomic(file, bytes);
+      },
+      replacePack: (List<int> packBytes) async {
+        await _updater(packBytes: packBytes);
+      },
+      reload: _reload,
+      fetcher: _fetcher,
+    );
+    return updater.update(entry, confirmAnchor: confirmAnchor);
+  }
+}
+
+Future<void> _replaceFileAtomic(File target, List<int> bytes) async {
+  final parent = target.parent;
+  await parent.create(recursive: true);
+  final tmp = File('${target.path}.tmp');
+  await tmp.writeAsBytes(bytes, flush: true);
+  final hadOld = await target.exists();
+  if (!hadOld) {
+    await tmp.rename(target.path);
+    return;
+  }
+  final bak = File('${target.path}.bak');
+  try {
+    if (await bak.exists()) await bak.delete();
+  } catch (_) {}
+  await target.rename(bak.path);
+  try {
+    await tmp.rename(target.path);
+  } on FileSystemException {
+    try {
+      await bak.rename(target.path);
+    } on FileSystemException {
+      // 旧文件仍在 bak，避免丢数据。
+    }
+    try {
+      if (await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+    rethrow;
+  }
+  try {
+    if (await bak.exists()) await bak.delete();
+  } catch (_) {}
+}

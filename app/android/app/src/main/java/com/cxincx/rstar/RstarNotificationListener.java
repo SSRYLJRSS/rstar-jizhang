@@ -49,6 +49,7 @@ public class RstarNotificationListener extends NotificationListenerService {
         mRebindAttempts = 0;
         worker.start();
         DiagLog.line(this, "listener connected");
+        WatchedPackages.ensureLoaded(this);
         replayActive();
     }
 
@@ -157,8 +158,8 @@ public class RstarNotificationListener extends NotificationListenerService {
                 DiagLog.line(this, "notif paused, skip pkg=" + pkg);
                 return;
             }
-            // 白名单判断本身是 JNI（内存级、无 IO），放在 worker 上执行。
-            if (!RstarAccessibilityService.nativeIsWatchedPackage(pkg)) {
+            // 通知白名单判断可能在版本变化时重读快照，放在 worker 上避免占用回调线程。
+            if (!WatchedPackages.isNoticeWatched(pkg)) {
                 return;
             }
             int code = nativeOnNotification(

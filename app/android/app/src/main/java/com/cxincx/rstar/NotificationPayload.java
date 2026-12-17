@@ -52,8 +52,8 @@ final class NotificationPayload {
             if (pkg == null || pkg.equals(selfPkg) || sbn.isOngoing()) {
                 return null;
             }
-            // 隐私：非白名单包连标题/正文都不读（白名单判断是内存级 JNI）。
-            if (!RstarAccessibilityService.nativeIsWatchedPackage(pkg)) {
+            // 隐私：非通知白名单包连标题/正文都不读（WatchedPackages 只读版本化快照）。
+            if (!WatchedPackages.isNoticeWatched(pkg)) {
                 return null;
             }
             Notification n = sbn.getNotification();

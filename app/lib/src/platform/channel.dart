@@ -36,6 +36,60 @@ class PickedFile {
   bool get cancelled => path == null && errorCode.isEmpty;
 }
 
+/// 原生已装匹配返回的单个应用结果（ADR-0082 §5.7）。
+class InstalledAppStatus {
+  /// 创建单应用结果。
+  const InstalledAppStatus({
+    required this.key,
+    required this.installed,
+    this.versionName,
+    this.versionCode,
+  });
+
+  /// 候选 key（与 `RuleAppDto.key` 逐字一致）。
+  final String key;
+
+  /// 是否可见且已安装。
+  final bool installed;
+
+  /// 首个已装 probe 包的 versionName（取不到为 null）。
+  final String? versionName;
+
+  /// 首个已装 probe 包的 versionCode（取不到为 null）。
+  final int? versionCode;
+}
+
+/// 原生 `matchInstalledApps` 返回：有序 key 列表 + 逐项状态，或错误码。
+class InstalledAppsMatch {
+  /// 创建匹配结果。
+  const InstalledAppsMatch({
+    this.order = const <String>[],
+    this.apps = const <InstalledAppStatus>[],
+    this.error = '',
+    this.warning = '',
+  });
+
+  /// 原生 Collator 排好的 key 顺序（含已装与未检测）。
+  final List<String> order;
+
+  /// 逐项安装状态（未知 key 原样透传）。
+  final List<InstalledAppStatus> apps;
+
+  /// 非空表示检测失败（`installed_apps_failed` 等）。
+  final String error;
+
+  /// 原生附加告警（如候选超限截断），不翻译直出。
+  final String warning;
+
+  /// 是否失败。
+  bool get failed => error.isNotEmpty;
+
+  /// 按 key 索引。
+  Map<String, InstalledAppStatus> get byKey => <String, InstalledAppStatus>{
+    for (final app in apps) app.key: app,
+  };
+}
+
 /// 平台能力的 Dart 门面（全部为静态方法，无需实例）。
 class PlatformChannel {
   PlatformChannel._();
@@ -516,6 +570,69 @@ class PlatformChannel {
       return PickedFile(errorCode: e.code);
     } on MissingPluginException {
       return const PickedFile(errorCode: 'unavailable');
+    }
+  }
+
+  /// 原生检测已装应用（ADR-0082 §5.7）。
+  ///
+  /// [apps] 由 Dart 按当前 `rule_catalog` 生成：`[{key, name, probePackages}]`；
+  /// 原生不读订阅文件、不枚举全部应用，只查询传入的 probe 包并返回
+  /// `{order, apps, warning?}` 或 `{error}`。平台不可用/异常统一返回错误码，
+  /// 由页面显示横幅并按未检测分组，不伪造已安装。
+  static Future<InstalledAppsMatch> matchInstalledApps(
+    List<Map<String, Object?>> apps, {
+    bool forceRefresh = false,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'matchInstalledApps',
+        <String, Object?>{'apps': apps, 'forceRefresh': forceRefresh},
+      );
+      if (raw is! Map) {
+        return const InstalledAppsMatch(error: 'installed_apps_failed');
+      }
+      final error = raw['error']?.toString() ?? '';
+      if (error.isNotEmpty) {
+        return InstalledAppsMatch(error: error);
+      }
+      final order = <String>[
+        if (raw['order'] is List)
+          for (final item in raw['order'] as List) item.toString(),
+      ];
+      final statuses = <InstalledAppStatus>[];
+      final rawApps = raw['apps'];
+      if (rawApps is List) {
+        for (final item in rawApps) {
+          if (item is! Map) continue;
+          final key = item['key']?.toString();
+          if (key == null || key.isEmpty) continue;
+          final rawCode = item['versionCode'];
+          final versionCode = rawCode is int
+              ? rawCode
+              : int.tryParse(rawCode?.toString() ?? '');
+          statuses.add(
+            InstalledAppStatus(
+              key: key,
+              installed: item['installed'] == true,
+              versionName: item['versionName']?.toString(),
+              versionCode: versionCode,
+            ),
+          );
+        }
+      }
+      return InstalledAppsMatch(
+        order: order,
+        apps: statuses,
+        warning: raw['warning']?.toString() ?? '',
+      );
+    } on PlatformException catch (e) {
+      return InstalledAppsMatch(
+        error: e.code.isEmpty ? 'installed_apps_failed' : e.code,
+      );
+    } on MissingPluginException {
+      return const InstalledAppsMatch(error: 'installed_apps_failed');
+    } catch (_) {
+      return const InstalledAppsMatch(error: 'installed_apps_failed');
     }
   }
 

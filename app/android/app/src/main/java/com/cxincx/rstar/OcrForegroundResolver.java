@@ -32,10 +32,6 @@ final class OcrForegroundResolver {
     static final int SOURCE_EVENT = 3;
     static final int SOURCE_BOOTSTRAP = 4;
 
-    private static final String[] SUPPORTED_PACKAGES = {
-        "com.tencent.mm", "com.eg.android.AlipayGphone",
-    };
-
     private String recentTrustedPkg = "";
     private long recentTrustedAtMs = 0L;
     private int recentTrustedSource = SOURCE_NONE;
@@ -49,15 +45,8 @@ final class OcrForegroundResolver {
     private long bootAtMs = 0L;
 
     static boolean isSupportedPackage(String pkg) {
-        if (pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        for (String supported : SUPPORTED_PACKAGES) {
-            if (supported.equals(pkg)) {
-                return true;
-            }
-        }
-        return false;
+        // 动态 OCR 集合来自 Rust 快照；快照不可用/损坏时 WatchedPackages 回退内置两包。
+        return WatchedPackages.isOcrSupported(pkg);
     }
 
     static String normalizePackage(String pkg) {

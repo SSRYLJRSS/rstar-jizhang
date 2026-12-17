@@ -63,6 +63,14 @@ final class AutoEventPipeline {
     /** 当前连接期间的活动流水线；暂停广播需要在任意线程清掉它的在途缓冲。 */
     private static volatile AutoEventPipeline sActive;
 
+    /**
+     * 服务连接时先加载动态白名单快照，保证后续无障碍事件守卫与通知/OCR
+     * 入口读取同一份版本化集合。
+     */
+    AutoEventPipeline(android.content.Context context) {
+        WatchedPackages.ensureLoaded(context);
+    }
+
     void start() {
         if (worker != null) {
             sActive = this;

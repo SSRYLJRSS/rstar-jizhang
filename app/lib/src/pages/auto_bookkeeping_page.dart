@@ -22,16 +22,30 @@ import '../rust/api.dart';
 import 'auto/auto_bookkeeping_gateway.dart';
 import 'auto/auto_bookkeeping_view.dart';
 import 'auto/auto_diagnostics_page.dart';
+import 'auto/auto_rules_gateway.dart';
+import 'auto/auto_rules_page.dart';
+import 'auto/auto_subscription_gateway.dart';
 
 /// 自动记账设置页。
 class AutoBookkeepingPage extends StatefulWidget {
   /// 创建自动记账设置页。
   ///
   /// [gateway] 仅供测试注入；生产环境使用真实 bridge/平台通道实现。
-  const AutoBookkeepingPage({super.key, this.gateway});
+  const AutoBookkeepingPage({
+    super.key,
+    this.gateway,
+    this.rulesGateway,
+    this.subscriptionGateway,
+  });
 
   /// 数据与写入边界（null = 真实实现）。
   final AutoBookkeepingGateway? gateway;
+
+  /// 规则管理页网关（null = 真实实现；测试可注入）。
+  final AutoRulesGateway? rulesGateway;
+
+  /// 订阅页签网关（null = 真实实现；测试可注入）。
+  final AutoSubscriptionGateway? subscriptionGateway;
 
   @override
   State<AutoBookkeepingPage> createState() => _AutoBookkeepingPageState();
@@ -464,6 +478,20 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     await _refreshSystemAuth();
   }
 
+  /// 打开规则管理页；返回后重读本页（详情页可能重新开启了被关闭的应用）。
+  Future<void> _openRules() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => AutoRulesPage(
+          rulesGateway: widget.rulesGateway,
+          subscriptionGateway: widget.subscriptionGateway,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _refresh();
+  }
+
   /// 跳系统「通知使用权限」；返回后由生命周期回调重读授权/连接状态。
   Future<void> _openNotificationListener() async {
     final s = stringsOf(context);
@@ -564,6 +592,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         onConfirmDraft: _confirmDraft,
         onDiscardDraft: _discardDraft,
         onOpenSaved: _openSaved,
+        onOpenRules: _openRules,
       ),
     );
   }

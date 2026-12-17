@@ -13,8 +13,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto_bookkeeping_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/auto_rules_fakes.dart';
 
 const List<AutoAppDto> _apps = <AutoAppDto>[
   AutoAppDto(
@@ -128,6 +132,7 @@ class _FakeGateway implements AutoBookkeepingGateway {
   int clearPauseCalls = 0;
   int requestNotificationCalls = 0;
   int openNotificationSettingsCalls = 0;
+  int loadCalls = 0;
   int? mirrorValue;
 
   @override
@@ -145,7 +150,10 @@ class _FakeGateway implements AutoBookkeepingGateway {
   }
 
   @override
-  Future<AutoPageData> load() async => data;
+  Future<AutoPageData> load() async {
+    loadCalls++;
+    return data;
+  }
 
   @override
   Future<void> saveSettings({
@@ -368,19 +376,40 @@ DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
   counterpartyMemberDeleted: false,
 );
 
-Widget _app(_FakeGateway gateway) => CurrencyScope(
+Widget _app(
+  _FakeGateway gateway, {
+  AutoRulesGateway? rulesGateway,
+  AutoSubscriptionGateway? subscriptionGateway,
+  double textScale = 1.0,
+}) => CurrencyScope(
   currency: CurrencyInfo.cny,
   legacyAuditReadOnly: false,
   child: MaterialApp(
     locale: const Locale('zh'),
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    home: AutoBookkeepingPage(gateway: gateway),
+    builder: (BuildContext context, Widget? child) => MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child!,
+    ),
+    home: AutoBookkeepingPage(
+      gateway: gateway,
+      rulesGateway: rulesGateway,
+      subscriptionGateway: subscriptionGateway,
+    ),
   ),
 );
 
 void _useTallSurface(WidgetTester tester) {
   tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void _useSmallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(320, 640);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -686,5 +715,81 @@ void main() {
     await tester.tap(find.text('去开启'));
     await tester.pumpAndSettle();
     expect(gateway.openNotificationSettingsCalls, 1);
+  });
+
+  testWidgets('系统状态区合并为一个分组卡片并保留全部原有操作；规则入口打开规则管理页', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(enabled: true, accessibility: false, notifEnabled: false),
+    );
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[]),
+      match: const InstalledMatchResult(),
+    );
+    final subs = FakeAutoSubscriptionGateway();
+    await tester.pumpWidget(
+      _app(gateway, rulesGateway: rules, subscriptionGateway: subs),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('系统授权与诊断'), findsOneWidget);
+    expect(find.text('系统无障碍服务'), findsOneWidget);
+    expect(find.text('通知监听兜底'), findsOneWidget);
+    expect(find.text('自动记账规则管理'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_entry')),
+      findsOneWidget,
+    );
+    // 合并后不再有独立的状态分组标题。
+    expect(find.text('自动记账规则管理'), findsOneWidget);
+
+    final loadsBefore = gateway.loadCalls;
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_entry')));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_tab_apps')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+      findsOneWidget,
+    );
+    expect(rules.loadCalls, 1);
+
+    // 返回后自动记账页刷新（详情页可能重新开启了应用）。
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(gateway.loadCalls, greaterThan(loadsBefore));
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_entry')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('320dp + 1.5x 文本：自动记账页 smoke 不溢出', (tester) async {
+    _useSmallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(enabled: true, accessibility: false, notifEnabled: false),
+    );
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        rulesGateway: FakeAutoRulesGateway(
+          catalog: catalogDto(<RuleAppDto>[]),
+          match: const InstalledMatchResult(),
+        ),
+        subscriptionGateway: FakeAutoSubscriptionGateway(),
+        textScale: 1.5,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }

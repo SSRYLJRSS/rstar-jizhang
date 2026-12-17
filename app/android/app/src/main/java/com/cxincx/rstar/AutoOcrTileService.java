@@ -22,12 +22,14 @@ public class AutoOcrTileService extends TileService {
     @Override
     public void onStartListening() {
         super.onStartListening();
+        WatchedPackages.ensureLoaded(this);
         updateTile();
     }
 
     @Override
     public void onTileAdded() {
         super.onTileAdded();
+        WatchedPackages.ensureLoaded(this);
         updateTile();
     }
 
@@ -35,6 +37,7 @@ public class AutoOcrTileService extends TileService {
     @SuppressWarnings("deprecation")
     public void onClick() {
         Context app = getApplicationContext();
+        WatchedPackages.ensureLoaded(app != null ? app : this);
         if (isLocked()) {
             if (app != null) {
                 Toast.makeText(app, R.string.ocr_keyguard_locked, Toast.LENGTH_SHORT).show();

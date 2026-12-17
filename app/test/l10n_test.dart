@@ -174,6 +174,164 @@ void main() {
     }
   });
 
+  test('ADR-0082 规则管理/订阅文案 key 中英齐全且非空', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'autoSystemStatusTitle': (s) => s.autoSystemStatusTitle,
+      'autoRulesEntry': (s) => s.autoRulesEntry,
+      'autoRulesEntryHint': (s) => s.autoRulesEntryHint,
+      'autoRulesTitle': (s) => s.autoRulesTitle,
+      'autoRulesTabApps': (s) => s.autoRulesTabApps,
+      'autoRulesTabSubscriptions': (s) => s.autoRulesTabSubscriptions,
+      'autoRulesInstalledSection': (s) => s.autoRulesInstalledSection,
+      'autoRulesNotInstalledSection': (s) => s.autoRulesNotInstalledSection,
+      'autoRulesNotInstalledHint': (s) => s.autoRulesNotInstalledHint,
+      'autoRulesNotInstalledTag': (s) => s.autoRulesNotInstalledTag,
+      'autoRulesAppDisabledSuffix': (s) => s.autoRulesAppDisabledSuffix,
+      'autoRulesFooter': (s) => s.autoRulesFooter,
+      'autoRulesInstalledCheckFailed': (s) => s.autoRulesInstalledCheckFailed,
+      'autoRulesAppsTruncated': (s) => s.autoRulesAppsTruncated,
+      'autoRulesEmpty': (s) => s.autoRulesEmpty,
+      'autoRulesOverridesWriteFailed': (s) => s.autoRulesOverridesWriteFailed,
+      'autoRulesOverridesTooLarge': (s) => s.autoRulesOverridesTooLarge,
+      'autoRulesScenesTitle': (s) => s.autoRulesScenesTitle,
+      'autoRulesModesNote': (s) => s.autoRulesModesNote,
+      'autoRulesAppDisabledHint': (s) => s.autoRulesAppDisabledHint,
+      'autoRulesGoEnable': (s) => s.autoRulesGoEnable,
+      'autoRulesIgnoreVersion': (s) => s.autoRulesIgnoreVersion,
+      'autoRulesVersionIgnored': (s) => s.autoRulesVersionIgnored,
+      'autoRulesAtLeastOneMode': (s) => s.autoRulesAtLeastOneMode,
+      'autoRulesInvariantsNote': (s) => s.autoRulesInvariantsNote,
+      'autoRulesModeA11y': (s) => s.autoRulesModeA11y,
+      'autoRulesModeNotice': (s) => s.autoRulesModeNotice,
+      'autoRulesModeOcr': (s) => s.autoRulesModeOcr,
+      'ruleVersionNone': (s) => s.ruleVersionNone,
+      'ruleVersionCodes': (s) => s.ruleVersionCodes,
+      'autoSceneWechatPaySuccess': (s) => s.autoSceneWechatPaySuccess,
+      'autoSceneWechatReceive': (s) => s.autoSceneWechatReceive,
+      'autoSceneWechatRedPacketReceive': (s) =>
+          s.autoSceneWechatRedPacketReceive,
+      'autoSceneWechatRedPacketSend': (s) => s.autoSceneWechatRedPacketSend,
+      'autoSceneWechatTransfer': (s) => s.autoSceneWechatTransfer,
+      'autoSceneWechatBillDetail': (s) => s.autoSceneWechatBillDetail,
+      'autoSceneWechatMerchantTransfer': (s) =>
+          s.autoSceneWechatMerchantTransfer,
+      'autoSceneAlipayPaySuccess': (s) => s.autoSceneAlipayPaySuccess,
+      'autoSceneAlipayTransfer': (s) => s.autoSceneAlipayTransfer,
+      'autoSceneAlipayBillDetail': (s) => s.autoSceneAlipayBillDetail,
+      'autoSceneAlipayReceive': (s) => s.autoSceneAlipayReceive,
+      'autoSceneAlipayOcrDetail': (s) => s.autoSceneAlipayOcrDetail,
+      'autoSceneJdPaySuccess': (s) => s.autoSceneJdPaySuccess,
+      'autoSceneJdBillDetail': (s) => s.autoSceneJdBillDetail,
+      'autoSceneJdReceive': (s) => s.autoSceneJdReceive,
+      'autoSceneMeituanBillDetail': (s) => s.autoSceneMeituanBillDetail,
+      'autoSceneMeituanReceive': (s) => s.autoSceneMeituanReceive,
+      'autoSceneTaobaoPaySuccess': (s) => s.autoSceneTaobaoPaySuccess,
+      'autoSceneDouyinPaySuccess': (s) => s.autoSceneDouyinPaySuccess,
+      'autoSceneDouyinBillDetail': (s) => s.autoSceneDouyinBillDetail,
+      'autoSceneDouyinReceive': (s) => s.autoSceneDouyinReceive,
+      'autoScenePddBillDetail': (s) => s.autoScenePddBillDetail,
+      'autoSceneDcepPaySuccess': (s) => s.autoSceneDcepPaySuccess,
+      'autoSceneDcepBillDetail': (s) => s.autoSceneDcepBillDetail,
+      'autoSceneUnionpayPaySuccess': (s) => s.autoSceneUnionpayPaySuccess,
+      'autoSceneUnionpayBillDetail': (s) => s.autoSceneUnionpayBillDetail,
+      'autoSceneMybankPaySuccess': (s) => s.autoSceneMybankPaySuccess,
+      'autoSceneMybankTransfer': (s) => s.autoSceneMybankTransfer,
+      'autoSceneMybankBillDetail': (s) => s.autoSceneMybankBillDetail,
+      'autoSubIntro': (s) => s.autoSubIntro,
+      'autoSubImportFile': (s) => s.autoSubImportFile,
+      'autoSubImportLink': (s) => s.autoSubImportLink,
+      'autoSubEmpty': (s) => s.autoSubEmpty,
+      'autoSubEmptyHint': (s) => s.autoSubEmptyHint,
+      'autoSubSectionImported': (s) => s.autoSubSectionImported,
+      'autoSubStatusEnabled': (s) => s.autoSubStatusEnabled,
+      'autoSubStatusDisabled': (s) => s.autoSubStatusDisabled,
+      'autoSubStatusUpdating': (s) => s.autoSubStatusUpdating,
+      'autoSubOriginFile': (s) => s.autoSubOriginFile,
+      'autoSubMenuCheckUpdate': (s) => s.autoSubMenuCheckUpdate,
+      'autoSubMenuRename': (s) => s.autoSubMenuRename,
+      'autoSubMenuDelete': (s) => s.autoSubMenuDelete,
+      'autoSubRenameTitle': (s) => s.autoSubRenameTitle,
+      'autoSubNameLabel': (s) => s.autoSubNameLabel,
+      'autoSubNameHint': (s) => s.autoSubNameHint,
+      'autoSubLinkNameLabel': (s) => s.autoSubLinkNameLabel,
+      'autoSubLinkNameHint': (s) => s.autoSubLinkNameHint,
+      'autoSubLinkUrlLabel': (s) => s.autoSubLinkUrlLabel,
+      'autoSubLinkUrlHint': (s) => s.autoSubLinkUrlHint,
+      'autoSubInvalidUrl': (s) => s.autoSubInvalidUrl,
+      'autoSubInvalidName': (s) => s.autoSubInvalidName,
+      'autoSubDuplicateTitle': (s) => s.autoSubDuplicateTitle,
+      'autoSubImportAction': (s) => s.autoSubImportAction,
+      'autoSubImporting': (s) => s.autoSubImporting,
+      'autoSubDeleteTitle': (s) => s.autoSubDeleteTitle,
+      'autoSubDeleteConfirm': (s) => s.autoSubDeleteConfirm,
+      'autoSubCorruptDeleteConfirm': (s) => s.autoSubCorruptDeleteConfirm,
+      'autoSubCorrupt': (s) => s.autoSubCorrupt,
+      'autoSubCorruptHint': (s) => s.autoSubCorruptHint,
+      'autoSubCheckUpdateUpToDate': (s) => s.autoSubCheckUpdateUpToDate,
+      'autoSubImported': (s) => s.autoSubImported,
+      'autoSubUpdated': (s) => s.autoSubUpdated,
+      'autoSubUpdateFailed': (s) => s.autoSubUpdateFailed,
+      'autoSubFileUpdateConfirmTitle': (s) => s.autoSubFileUpdateConfirmTitle,
+      'autoSubAnchorChangeTitle': (s) => s.autoSubAnchorChangeTitle,
+      'autoSubUpdateInvalidUrl': (s) => s.autoSubUpdateInvalidUrl,
+      'autoSubCopyRedacted': (s) => s.autoSubCopyRedacted,
+      'autoSubCopied': (s) => s.autoSubCopied,
+      'autoSubErrorFileTooLarge': (s) => s.autoSubErrorFileTooLarge,
+      'autoSubErrorTooMany': (s) => s.autoSubErrorTooMany,
+      'autoSubErrorStorageLimit': (s) => s.autoSubErrorStorageLimit,
+      'autoSubErrorNetwork': (s) => s.autoSubErrorNetwork,
+      'autoSubErrorTimeout': (s) => s.autoSubErrorTimeout,
+      'autoSubErrorInvalidUtf8': (s) => s.autoSubErrorInvalidUtf8,
+      'autoSubErrorInvalidJson': (s) => s.autoSubErrorInvalidJson,
+      'autoSubErrorJson5': (s) => s.autoSubErrorJson5,
+      'autoSubErrorGkd': (s) => s.autoSubErrorGkd,
+      'autoSubErrorZip': (s) => s.autoSubErrorZip,
+      'autoSubErrorUnsupportedSchema': (s) => s.autoSubErrorUnsupportedSchema,
+      'autoSubErrorMinEngine': (s) => s.autoSubErrorMinEngine,
+      'autoSubErrorDuplicateId': (s) => s.autoSubErrorDuplicateId,
+      'autoSubErrorVersionNotAdvanced': (s) => s.autoSubErrorVersionNotAdvanced,
+      'autoSubErrorStorage': (s) => s.autoSubErrorStorage,
+      'autoSubErrorConflict': (s) => s.autoSubErrorConflict,
+      'autoSubErrorUnsupportedFeature': (s) => s.autoSubErrorUnsupportedFeature,
+      'autoSubErrorInvalidScene': (s) => s.autoSubErrorInvalidScene,
+      'autoSubErrorTooManyRules': (s) => s.autoSubErrorTooManyRules,
+      'autoSubErrorIdMismatch': (s) => s.autoSubErrorIdMismatch,
+      'autoSubErrorInvalidName': (s) => s.autoSubErrorInvalidName,
+      'autoSubErrorNotFound': (s) => s.autoSubErrorNotFound,
+      'autoSubErrorGeneric': (s) => s.autoSubErrorGeneric,
+    };
+    for (final entry in getters.entries) {
+      expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
+      expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(s.autoRulesSceneSummary(2, 1).trim(), isNotEmpty);
+      expect(s.autoRulesOverridesWarning('2:bad').trim(), isNotEmpty);
+      expect(
+        s.autoRulesIgnoreVersionHint('8.0.*', '8.0.50').trim(),
+        isNotEmpty,
+      );
+      expect(s.autoRulesIgnoreVersionHintUnknown('8.0.*').trim(), isNotEmpty);
+      expect(s.autoRulesVersionLine('r1', '8.0.*').trim(), isNotEmpty);
+      expect(s.autoRulesAliases('a, b').trim(), isNotEmpty);
+      expect(s.autoSubStatusLastError('x').trim(), isNotEmpty);
+      expect(s.autoSubSourceFile('a.json').trim(), isNotEmpty);
+      expect(s.autoSubVersion('2').trim(), isNotEmpty);
+      expect(s.autoSubSummaryLine('2', 1, 2).trim(), isNotEmpty);
+      expect(s.autoSubDuplicateConfirm(2).trim(), isNotEmpty);
+      expect(s.autoSubFileUpdateConfirmBody('example.com').trim(), isNotEmpty);
+      expect(
+        s.autoSubAnchorChangeBody('a.example', 'b.example').trim(),
+        isNotEmpty,
+      );
+      expect(s.autoSubWarnings('w').trim(), isNotEmpty);
+      expect(s.autoSubAuthor('Alice').trim(), isNotEmpty);
+      expect(s.autoSubSupport('https://example.com').trim(), isNotEmpty);
+    }
+    // 精确删除确认文案（任务验收）。
+    expect(zh.autoSubDeleteConfirm, '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。');
+  });
+
   test('已退场文案 key 不再存在', () {
     final source = _l10nSource();
     for (final key in <String>[

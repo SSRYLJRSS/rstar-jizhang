@@ -190,5 +190,10 @@
         <!-- ADR-0079：截图 OCR 取前台应用版本号需要查询包可见性（仅查询，无新权限）。 -->
         <package android:name="com.tencent.mm" />
         <package android:name="com.eg.android.AlipayGphone" />
+        <!-- ADR-0082 Q3=A：已装应用检测仅使用桌面入口可见性，不申请 QUERY_ALL_PACKAGES。 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 </manifest>

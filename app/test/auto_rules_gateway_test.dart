@@ -1,0 +1,407 @@
+// 规则管理网关：覆盖写回/回滚、已装匹配候选、分组排序（ADR-0082 §5.6/§5.7）。
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
+import 'package:rstar_flutter/src/rust/api.dart';
+
+const zh = RstarStringsZh();
+
+RuleCatalogDto _catalog(List<RuleAppDto> apps, {String? warning}) =>
+    RuleCatalogDto(
+      schemaVersion: 1,
+      apps: apps,
+      overrides: OverridesStatusDto(loaded: warning == null, warning: warning),
+    );
+
+RuleAppDto _app({
+  required String key,
+  List<String> packages = const <String>['com.example.app'],
+  List<String> probePackages = const <String>['com.example.app'],
+  List<String> overrideKeys = const <String>['com.example.app'],
+  bool visible = true,
+  bool hasVersionConstraints = false,
+  bool ignoreVersion = false,
+  bool builtin = true,
+  String? displayName,
+  List<RuleSceneDto> scenes = const <RuleSceneDto>[],
+}) => RuleAppDto(
+  key: key,
+  packages: packages,
+  probePackages: probePackages,
+  overrideKeys: overrideKeys,
+  watched: true,
+  visibleInAppTab: visible,
+  activeModes: const <RuleModeDto>[RuleModeDto.a11Y],
+  hasVersionConstraints: hasVersionConstraints,
+  ignoreVersion: ignoreVersion,
+  builtin: builtin,
+  displayName: displayName,
+  scenes: scenes,
+);
+
+void main() {
+  test('writeAppOverride 写文件 → 失效缓存 → 读回目录；保留旧注释', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-ov-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    await File(file.path).writeAsString('# keep me\n[meta]\nschema = 1\n');
+
+    final events = <String>[];
+    final nextCatalog = _catalog(<RuleAppDto>[_app(key: 'wechat')]);
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async {
+        events.add('invalidate');
+        return nextCatalog;
+      },
+      catalogLoader: () async {
+        events.add('catalog');
+        return nextCatalog;
+      },
+    );
+    final app = _app(
+      key: 'wechat',
+      overrideKeys: const <String>['com.tencent.mm'],
+      hasVersionConstraints: true,
+    );
+    final result = await gateway.writeAppOverride(
+      app: app,
+      ignoreVersion: true,
+      scenes: <String, SceneOverrideValue>{
+        'wechat.pay_success': SceneOverrideValue(
+          enabled: false,
+          modesOff: <RuleModeDto>{RuleModeDto.notice},
+        ),
+      },
+    );
+    expect(result, nextCatalog);
+    expect(events, <String>['invalidate', 'catalog']);
+    final text = await File(file.path).readAsString();
+    expect(text, startsWith('[meta]\nschema = 1\n'));
+    expect(text, contains('# keep me'));
+    expect(text, contains('[app:com.tencent.mm]\nignore_version = 1'));
+    expect(
+      text,
+      contains(
+        '[scene:com.tencent.mm:wechat.pay_success]\nenabled = 0\nmodes_off = notice',
+      ),
+    );
+  });
+
+  test('writeAppOverride 写后失效/读回失败恢复旧文件；原无文件则删除', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-rb-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    await File(file.path).writeAsString('# old\n[meta]\nschema = 1\n');
+    final oldBytes = await File(file.path).readAsBytes();
+
+    var invalidateCalls = 0;
+    var catalogCalls = 0;
+    final failing = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async {
+        invalidateCalls++;
+        throw StateError('invalidate failed');
+      },
+      catalogLoader: () async {
+        catalogCalls++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+    );
+    await expectLater(
+      failing.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsStateError,
+    );
+    expect(invalidateCalls, 1);
+    expect(catalogCalls, 0);
+    expect(await File(file.path).readAsBytes(), oldBytes);
+
+    // 读回失败同样回滚（走 invalidate 成功 + catalog 失败）。
+    final readFail = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
+      catalogLoader: () async => throw StateError('catalog failed'),
+    );
+    await expectLater(
+      readFail.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsStateError,
+    );
+    expect(await File(file.path).readAsBytes(), oldBytes);
+
+    // 原来没有文件：失败后不留新文件。
+    await File(file.path).delete();
+    await expectLater(
+      failing.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsStateError,
+    );
+    expect(await File(file.path).exists(), isFalse);
+  });
+
+  test('writeAppOverride 写入本身失败不调用失效/读回', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-err-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final blocker = File('${dir.path}${Platform.pathSeparator}blocked');
+    await blocker.writeAsString('x');
+    var called = 0;
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => blocker.path,
+      cacheInvalidator: () async {
+        called++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+      catalogLoader: () async {
+        called++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+    );
+    await expectLater(
+      gateway.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsA(
+        isA<AutoOverridesException>().having(
+          (e) => e.code,
+          'code',
+          'storage_error',
+        ),
+      ),
+    );
+    expect(called, 0);
+  });
+
+  test(
+    'matchInstalledApps：只送 visible 且 key 去重候选，probe 包与回退，forceRefresh 透传',
+    () async {
+      List<Map<String, Object?>>? sent;
+      bool? sentForce;
+      final gateway = BridgeAutoRulesGateway(
+        installedMatcher: (apps, force) async {
+          sent = apps;
+          sentForce = force;
+          return const InstalledAppsMatch(
+            order: <String>['wechat', 'alipay'],
+            apps: <InstalledAppStatus>[
+              InstalledAppStatus(
+                key: 'wechat',
+                installed: true,
+                versionName: '8.0.50',
+                versionCode: 2800,
+              ),
+              InstalledAppStatus(key: 'alipay', installed: false),
+            ],
+            warning: 'truncated_by_native',
+          );
+        },
+      );
+      final catalog = _catalog(<RuleAppDto>[
+        _app(
+          key: 'wechat',
+          probePackages: const <String>['com.tencent.mm'],
+          packages: const <String>['com.tencent.mm'],
+        ),
+        // 重复 key 只保留第一个。
+        _app(key: 'wechat', probePackages: const <String>['com.other']),
+        _app(
+          key: 'alipay',
+          probePackages: const <String>['com.eg.android.AlipayGphone'],
+        ),
+        // probe_packages 为空：回退 packages 中的精确包名，跳过前缀 spec。
+        _app(
+          key: 'meituan',
+          probePackages: const <String>[],
+          packages: const <String>[
+            'com.sankuai.',
+            'com.sankuai.meituan',
+            'com.sankuai.meituan',
+          ],
+        ),
+        _app(key: 'hidden', visible: false),
+      ]);
+      final result = await gateway.matchInstalledApps(
+        catalog: catalog,
+        strings: zh,
+        forceRefresh: true,
+      );
+      expect(sentForce, isTrue);
+      expect(sent, isNotNull);
+      expect(sent!.map((e) => e['key']).toList(), <String>[
+        'wechat',
+        'alipay',
+        'meituan',
+      ]);
+      expect(sent!.first['probePackages'], <String>['com.tencent.mm']);
+      expect(sent![1]['name'], isNotEmpty);
+      expect(sent![2]['probePackages'], <String>['com.sankuai.meituan']);
+      expect(result.failed, isFalse);
+      expect(result.isInstalled('wechat'), isTrue);
+      expect(result.isInstalled('alipay'), isFalse);
+      expect(result.isInstalled('missing'), isFalse);
+      expect(result.versionNameOf('wechat'), '8.0.50');
+      expect(result.versionNameOf('alipay'), isNull);
+      expect(result.warning, 'truncated_by_native');
+      expect(result.truncated, isFalse);
+    },
+  );
+
+  test('matchInstalledApps：原生失败/抛异常均返回失败结果，候选超 50 截断并告警', () async {
+    var sentCount = 0;
+    final failed = BridgeAutoRulesGateway(
+      installedMatcher: (apps, force) async {
+        sentCount = apps.length;
+        return const InstalledAppsMatch(error: 'installed_apps_failed');
+      },
+    );
+    final r1 = await failed.matchInstalledApps(
+      catalog: _catalog(<RuleAppDto>[_app(key: 'wechat')]),
+      strings: zh,
+    );
+    expect(r1.failed, isTrue);
+    expect(r1.error, 'installed_apps_failed');
+    expect(sentCount, 1);
+
+    final thrown = BridgeAutoRulesGateway(
+      installedMatcher: (apps, force) async => throw StateError('boom'),
+    );
+    final r2 = await thrown.matchInstalledApps(
+      catalog: _catalog(<RuleAppDto>[_app(key: 'wechat')]),
+      strings: zh,
+    );
+    expect(r2.failed, isTrue);
+    expect(r2.error, 'installed_apps_failed');
+
+    List<Map<String, Object?>>? sent;
+    final many = BridgeAutoRulesGateway(
+      installedMatcher: (apps, force) async {
+        sent = apps;
+        return const InstalledAppsMatch();
+      },
+    );
+    final apps = <RuleAppDto>[
+      for (var i = 54; i >= 0; i--)
+        _app(key: 'k${i.toString().padLeft(2, '0')}'),
+    ];
+    final r3 = await many.matchInstalledApps(
+      catalog: _catalog(apps),
+      strings: zh,
+    );
+    expect(r3.failed, isFalse);
+    expect(r3.truncated, isTrue);
+    expect(sent, hasLength(50));
+    expect(sent!.first['key'], 'k00');
+    expect(sent!.last['key'], 'k49');
+  });
+
+  test('groupRuleApps：可见过滤/去重/已装在前/原生 order 排序/缺失稳定', () {
+    final catalog = _catalog(<RuleAppDto>[
+      _app(key: 'a'),
+      _app(key: 'hidden', visible: false),
+      _app(key: 'b'),
+      _app(key: 'a'),
+      _app(key: 'c'),
+      _app(key: 'd'),
+      _app(key: 'e'),
+    ]);
+    const match = InstalledMatchResult(
+      order: <String>['e', 'b', 'a', 'd'],
+      apps: <String, InstalledAppStatus>{
+        'a': InstalledAppStatus(key: 'a', installed: true),
+        'b': InstalledAppStatus(key: 'b', installed: false),
+        'c': InstalledAppStatus(key: 'c', installed: true),
+        'd': InstalledAppStatus(key: 'd', installed: false),
+        'e': InstalledAppStatus(key: 'e', installed: true),
+      },
+    );
+    final grouped = groupRuleApps(catalog, match);
+    // 已装：e(order0) → a(order2) → c(缺失原生顺序，排后按目录序)。
+    expect(grouped.installed.map((e) => e.key).toList(), <String>[
+      'e',
+      'a',
+      'c',
+    ]);
+    // 未装：b(order1) → d(order3)。
+    expect(grouped.notInstalled.map((e) => e.key).toList(), <String>['b', 'd']);
+  });
+
+  test('groupRuleApps：检测失败时全部归未检测并保持目录顺序', () {
+    final catalog = _catalog(<RuleAppDto>[
+      _app(key: 'a'),
+      _app(key: 'b'),
+      _app(key: 'hidden', visible: false),
+      _app(key: 'c'),
+    ]);
+    const match = InstalledMatchResult(
+      error: 'installed_apps_failed',
+      order: <String>['c', 'b', 'a'],
+      apps: <String, InstalledAppStatus>{
+        'a': InstalledAppStatus(key: 'a', installed: true),
+      },
+    );
+    final grouped = groupRuleApps(catalog, match);
+    expect(grouped.installed, isEmpty);
+    expect(grouped.notInstalled.map((e) => e.key).toList(), <String>[
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+
+  test('loadAutoApps / setAppEnabled 透传，disabledAutoAppKeys 收集关闭项', () async {
+    String? setKey;
+    bool? setEnabled;
+    final gateway = BridgeAutoRulesGateway(
+      autoAppsLoader: () async => const <AutoAppDto>[
+        AutoAppDto(
+          key: 'wechat',
+          pkgs: <String>['com.tencent.mm'],
+          enabled: true,
+        ),
+        AutoAppDto(key: 'jd', pkgs: <String>['com.jd'], enabled: false),
+      ],
+      appEnabledSetter: (key, enabled) async {
+        setKey = key;
+        setEnabled = enabled;
+      },
+    );
+    final apps = await gateway.loadAutoApps();
+    expect(disabledAutoAppKeys(apps), <String>{'jd'});
+    await gateway.setAppEnabled(key: 'jd', enabled: true);
+    expect(setKey, 'jd');
+    expect(setEnabled, isTrue);
+  });
+}

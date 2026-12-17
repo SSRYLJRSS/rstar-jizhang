@@ -41,7 +41,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         sInstance = this; mDestroyed = false;
         if (mPipeline == null) {
-            mPipeline = new AutoEventPipeline();
+            mPipeline = new AutoEventPipeline(this);
         }
         mPipeline.start();
         DiagLog.line(this, "service connected");
@@ -74,8 +74,8 @@ public class RstarAccessibilityService extends AccessibilityService {
                 || pkg.equals("com.android.systemui")) {
             return;
         }
-        // ② 只处理支付/购物白名单（与 Rust AUTO_APPS 同源；非目标应用零遍历）。
-        if (!nativeIsWatchedPackage(pkg)) {
+        // ② 只处理监听白名单（Rust 动态 watch 快照；非目标应用零遍历）。
+        if (!WatchedPackages.isWatched(pkg)) {
             return;
         }
         // ③ 只关心窗口状态/内容变化。
@@ -128,7 +128,7 @@ public class RstarAccessibilityService extends AccessibilityService {
      * 返回 {@link AutoResult} 结果码。包级可见：同包流水线直接调用。 */
     native int nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts);
 
-    /** 包名是否在自动记账监听范围（Rust `AUTO_APPS`，静态方法；通知监听共用）。 */
+    /** 兼容保留：内置监听范围查询（守卫已改用 {@link WatchedPackages} 动态快照）。 */
     static native boolean nativeIsWatchedPackage(String pkg);
 
     /** 当前规则条数（诊断用：`extra=N categories=M`）。 */

@@ -3321,6 +3321,362 @@ abstract class RstarStrings {
 
   /// 汇率展示行：`1 CODE = rate CNY`。
   String fxRateLine(String code, String rate) => '1 $code = $rate CNY';
+
+  // ---- 自动记账规则管理（ADR-0082 / 事项 61 M3） ----
+  /// 自动记账页：系统授权与诊断分组标题。
+  String get autoSystemStatusTitle;
+
+  /// 自动记账页：规则管理入口标题。
+  String get autoRulesEntry;
+
+  /// 自动记账页：规则管理入口副标题。
+  String get autoRulesEntryHint;
+
+  /// 规则管理页标题。
+  String get autoRulesTitle;
+
+  /// 底部页签：应用。
+  String get autoRulesTabApps;
+
+  /// 底部页签：订阅。
+  String get autoRulesTabSubscriptions;
+
+  /// 应用页签：已安装分组。
+  String get autoRulesInstalledSection;
+
+  /// 应用页签：未检测到安装分组。
+  String get autoRulesNotInstalledSection;
+
+  /// 未检测到安装可能未授权可见。
+  String get autoRulesNotInstalledHint;
+
+  /// 未检测组行尾标签。
+  String get autoRulesNotInstalledTag;
+
+  /// 应用行副标题：场景总数与已启用场景数。
+  String autoRulesSceneSummary(int total, int enabled);
+
+  /// 应用行副标题追加：自动记账页已关闭。
+  String get autoRulesAppDisabledSuffix;
+
+  /// 应用页签底部说明。
+  String get autoRulesFooter;
+
+  /// 已装检测失败横幅。
+  String get autoRulesInstalledCheckFailed;
+
+  /// 候选超过 50 个时截断提示。
+  String get autoRulesAppsTruncated;
+
+  /// 应用页签空态。
+  String get autoRulesEmpty;
+
+  /// 覆盖文件部分内容未生效提示。
+  String autoRulesOverridesWarning(String detail);
+
+  /// 覆盖写回失败。
+  String get autoRulesOverridesWriteFailed;
+
+  /// 覆盖文件超过 256 KiB 上限。
+  String get autoRulesOverridesTooLarge;
+
+  /// 详情页：场景分组标题。
+  String get autoRulesScenesTitle;
+
+  /// 详情页：方式说明。
+  String get autoRulesModesNote;
+
+  /// 详情页：应用在自动记账页被关闭提示。
+  String get autoRulesAppDisabledHint;
+
+  /// 详情页：去开启按钮。
+  String get autoRulesGoEnable;
+
+  /// 详情页：忽略应用版本限制标题。
+  String get autoRulesIgnoreVersion;
+
+  /// 详情页：忽略版本副标题（已知当前版本）。
+  String autoRulesIgnoreVersionHint(String constraint, String version);
+
+  /// 详情页：忽略版本副标题（当前版本未知）。
+  String autoRulesIgnoreVersionHintUnknown(String constraint);
+
+  /// 详情页：规则版本已忽略标记。
+  String get autoRulesVersionIgnored;
+
+  /// 详情页：单条规则版本行。
+  String autoRulesVersionLine(String ruleId, String constraint);
+
+  /// 详情页：至少保留一种方式提示。
+  String get autoRulesAtLeastOneMode;
+
+  /// 详情页：引擎不变量说明。
+  String get autoRulesInvariantsNote;
+
+  /// 详情页：订阅场景别名技术详情。
+  String autoRulesAliases(String aliases);
+
+  /// 方式名：无障碍。
+  String get autoRulesModeA11y;
+
+  /// 方式名：通知监听。
+  String get autoRulesModeNotice;
+
+  /// 方式名：截图 OCR。
+  String get autoRulesModeOcr;
+
+  /// 版本摘要：无版本限制。
+  String get ruleVersionNone;
+
+  /// 版本摘要：按版本码匹配。
+  String get ruleVersionCodes;
+
+  /// ---- 内置场景名（catalog::SCENES 的 name_key） ----
+  String get autoSceneWechatPaySuccess;
+  String get autoSceneWechatReceive;
+  String get autoSceneWechatRedPacketReceive;
+  String get autoSceneWechatRedPacketSend;
+  String get autoSceneWechatTransfer;
+  String get autoSceneWechatBillDetail;
+  String get autoSceneWechatMerchantTransfer;
+  String get autoSceneAlipayPaySuccess;
+  String get autoSceneAlipayTransfer;
+  String get autoSceneAlipayBillDetail;
+  String get autoSceneAlipayReceive;
+  String get autoSceneAlipayOcrDetail;
+  String get autoSceneJdPaySuccess;
+  String get autoSceneJdBillDetail;
+  String get autoSceneJdReceive;
+  String get autoSceneMeituanBillDetail;
+  String get autoSceneMeituanReceive;
+  String get autoSceneTaobaoPaySuccess;
+  String get autoSceneDouyinPaySuccess;
+  String get autoSceneDouyinBillDetail;
+  String get autoSceneDouyinReceive;
+  String get autoScenePddBillDetail;
+  String get autoSceneDcepPaySuccess;
+  String get autoSceneDcepBillDetail;
+  String get autoSceneUnionpayPaySuccess;
+  String get autoSceneUnionpayBillDetail;
+  String get autoSceneMybankPaySuccess;
+  String get autoSceneMybankTransfer;
+  String get autoSceneMybankBillDetail;
+
+  /// 订阅页签说明。
+  String get autoSubIntro;
+
+  /// 从文件导入按钮。
+  String get autoSubImportFile;
+
+  /// 从链接导入按钮。
+  String get autoSubImportLink;
+
+  /// 订阅空态标题。
+  String get autoSubEmpty;
+
+  /// 订阅空态说明。
+  String get autoSubEmptyHint;
+
+  /// 已导入订阅分组标题。
+  String get autoSubSectionImported;
+
+  /// 订阅状态：启用中。
+  String get autoSubStatusEnabled;
+
+  /// 订阅状态：已停用。
+  String get autoSubStatusDisabled;
+
+  /// 订阅状态：更新中。
+  String get autoSubStatusUpdating;
+
+  /// 订阅状态：上次更新失败原因。
+  String autoSubStatusLastError(String reason);
+
+  /// 文件来源显示。
+  String autoSubSourceFile(String fileName);
+
+  /// 订阅版本号。
+  String autoSubVersion(String version);
+
+  /// 文件导入确认摘要。
+  String autoSubSummaryLine(String version, int apps, int rules);
+
+  /// 来源：文件导入。
+  String get autoSubOriginFile;
+
+  /// 溢出菜单：检查更新。
+  String get autoSubMenuCheckUpdate;
+
+  /// 溢出菜单：重命名。
+  String get autoSubMenuRename;
+
+  /// 溢出菜单：删除。
+  String get autoSubMenuDelete;
+
+  /// 重命名对话框标题。
+  String get autoSubRenameTitle;
+
+  /// 名称输入字段标签。
+  String get autoSubNameLabel;
+
+  /// 名称输入提示。
+  String get autoSubNameHint;
+
+  /// 链接导入：名称（可选）。
+  String get autoSubLinkNameLabel;
+
+  /// 链接导入：名称留空提示。
+  String get autoSubLinkNameHint;
+
+  /// 链接导入：订阅链接标签。
+  String get autoSubLinkUrlLabel;
+
+  /// 链接导入：订阅链接提示。
+  String get autoSubLinkUrlHint;
+
+  /// 链接格式错误。
+  String get autoSubInvalidUrl;
+
+  /// 名称非法。
+  String get autoSubInvalidName;
+
+  /// 重复 id 确认标题。
+  String get autoSubDuplicateTitle;
+
+  /// 重复 id 确认正文（当前版本 N）。
+  String autoSubDuplicateConfirm(int version);
+
+  /// 导入按钮。
+  String get autoSubImportAction;
+
+  /// 导入中。
+  String get autoSubImporting;
+
+  /// 删除订阅对话框标题。
+  String get autoSubDeleteTitle;
+
+  /// 删除订阅确认正文。
+  String get autoSubDeleteConfirm;
+
+  /// 删除损坏订阅文件确认正文。
+  String get autoSubCorruptDeleteConfirm;
+
+  /// 损坏订阅标签。
+  String get autoSubCorrupt;
+
+  /// 损坏订阅提示。
+  String get autoSubCorruptHint;
+
+  /// 检查更新结果：已是最新。
+  String get autoSubCheckUpdateUpToDate;
+
+  /// 导入成功提示。
+  String get autoSubImported;
+
+  /// 更新成功提示。
+  String get autoSubUpdated;
+
+  /// 更新失败提示（保留旧订阅）。
+  String get autoSubUpdateFailed;
+
+  /// 文件订阅首次更新确认标题。
+  String get autoSubFileUpdateConfirmTitle;
+
+  /// 文件订阅首次更新确认正文。
+  String autoSubFileUpdateConfirmBody(String host);
+
+  /// 更新包换更新地址确认标题。
+  String get autoSubAnchorChangeTitle;
+
+  /// 更新包换更新地址确认正文。
+  String autoSubAnchorChangeBody(String oldHost, String newHost);
+
+  /// 无锚点且包内更新地址无效提示。
+  String get autoSubUpdateInvalidUrl;
+
+  /// 订阅重载警告。
+  String autoSubWarnings(String detail);
+
+  /// 作者行。
+  String autoSubAuthor(String author);
+
+  /// 支持链接行。
+  String autoSubSupport(String uri);
+
+  /// 复制脱敏链接按钮。
+  String get autoSubCopyRedacted;
+
+  /// 已复制提示。
+  String get autoSubCopied;
+
+  /// 订阅错误：文件超过 1 MB。
+  String get autoSubErrorFileTooLarge;
+
+  /// 订阅错误：订阅数量达上限。
+  String get autoSubErrorTooMany;
+
+  /// 订阅错误：规则/订阅总大小超限。
+  String get autoSubErrorStorageLimit;
+
+  /// 订阅错误：网络。
+  String get autoSubErrorNetwork;
+
+  /// 订阅错误：超时。
+  String get autoSubErrorTimeout;
+
+  /// 订阅错误：非法 UTF-8。
+  String get autoSubErrorInvalidUtf8;
+
+  /// 订阅错误：非法 JSON。
+  String get autoSubErrorInvalidJson;
+
+  /// 订阅错误：JSON5 不支持。
+  String get autoSubErrorJson5;
+
+  /// 订阅错误：GKD 不支持。
+  String get autoSubErrorGkd;
+
+  /// 订阅错误：压缩包不支持。
+  String get autoSubErrorZip;
+
+  /// 订阅错误：schema 不支持。
+  String get autoSubErrorUnsupportedSchema;
+
+  /// 订阅错误：minEngine 过高。
+  String get autoSubErrorMinEngine;
+
+  /// 订阅错误：重复 id。
+  String get autoSubErrorDuplicateId;
+
+  /// 订阅错误：版本未前进。
+  String get autoSubErrorVersionNotAdvanced;
+
+  /// 订阅错误：存储失败。
+  String get autoSubErrorStorage;
+
+  /// 订阅错误：存储冲突。
+  String get autoSubErrorConflict;
+
+  /// 订阅错误：规则特性不支持。
+  String get autoSubErrorUnsupportedFeature;
+
+  /// 订阅错误：场景非法。
+  String get autoSubErrorInvalidScene;
+
+  /// 订阅错误：规则数量超限。
+  String get autoSubErrorTooManyRules;
+
+  /// 订阅错误：更新包 id 不一致。
+  String get autoSubErrorIdMismatch;
+
+  /// 订阅错误：名称非法。
+  String get autoSubErrorInvalidName;
+
+  /// 订阅错误：订阅不存在。
+  String get autoSubErrorNotFound;
+
+  /// 订阅错误：通用兜底。
+  String get autoSubErrorGeneric;
 }
 
 /// 中文文案（默认：目标用户与原 App 均为中文）。
@@ -6440,6 +6796,292 @@ class RstarStringsZh extends RstarStrings {
   String get fxRateEstimated => '估算';
   @override
   String get fxManualRateAction => '手动设置汇率';
+
+  // ---- 自动记账规则管理（ADR-0082 / 事项 61 M3） ----
+  @override
+  String get autoSystemStatusTitle => '系统授权与诊断';
+  @override
+  String get autoRulesEntry => '自动记账规则管理';
+  @override
+  String get autoRulesEntryHint => '按应用管理场景与识别方式';
+  @override
+  String get autoRulesTitle => '自动记账规则管理';
+  @override
+  String get autoRulesTabApps => '应用';
+  @override
+  String get autoRulesTabSubscriptions => '订阅';
+  @override
+  String get autoRulesInstalledSection => '已安装';
+  @override
+  String get autoRulesNotInstalledSection => '未检测到安装';
+  @override
+  String get autoRulesNotInstalledHint => '未检测到安装可能未授权可见';
+  @override
+  String get autoRulesNotInstalledTag => '未安装';
+  @override
+  String autoRulesSceneSummary(int total, int enabled) =>
+      '$total 个场景 · 已启用 $enabled 个';
+  @override
+  String get autoRulesAppDisabledSuffix => ' · 自动记账页已关闭';
+  @override
+  String get autoRulesFooter => '修改即时生效；规则来自内置引擎与已启用的订阅';
+  @override
+  String get autoRulesInstalledCheckFailed => '无法检测安装状态，请重试';
+  @override
+  String get autoRulesAppsTruncated => '应用数量超过 50 个，仅检测前 50 个';
+  @override
+  String get autoRulesEmpty => '暂无可管理的应用';
+  @override
+  String autoRulesOverridesWarning(String detail) => '覆盖文件部分内容未生效（$detail）';
+  @override
+  String get autoRulesOverridesWriteFailed => '保存失败，已恢复原设置';
+  @override
+  String get autoRulesOverridesTooLarge => '覆盖文件超过 256 KB 上限，无法保存';
+  @override
+  String get autoRulesScenesTitle => '场景';
+  @override
+  String get autoRulesModesNote =>
+      '默认开启全部方式；日常以无障碍/通知监听为主，截图 OCR 只在你手动点快捷磁贴截屏时触发';
+  @override
+  String get autoRulesAppDisabledHint => '该应用已在「自动记账」页关闭，期间不会自动识别；场景设置会保存';
+  @override
+  String get autoRulesGoEnable => '去开启';
+  @override
+  String get autoRulesIgnoreVersion => '忽略应用版本限制';
+  @override
+  String autoRulesIgnoreVersionHint(String constraint, String version) =>
+      '规则适配 $constraint，当前 $version';
+  @override
+  String autoRulesIgnoreVersionHintUnknown(String constraint) =>
+      '规则适配 $constraint，当前版本未知';
+  @override
+  String get autoRulesVersionIgnored => '已忽略';
+  @override
+  String autoRulesVersionLine(String ruleId, String constraint) =>
+      '规则 $ruleId：$constraint';
+  @override
+  String get autoRulesAtLeastOneMode => '至少保留一种方式';
+  @override
+  String get autoRulesInvariantsNote => '支付成功、明确金额、忽略列表页、去重、订单号由引擎保证，不在此修改';
+  @override
+  String autoRulesAliases(String aliases) => '另见：$aliases';
+  @override
+  String get autoRulesModeA11y => '无障碍';
+  @override
+  String get autoRulesModeNotice => '通知监听';
+  @override
+  String get autoRulesModeOcr => '截图 OCR';
+  @override
+  String get ruleVersionNone => '无版本限制';
+  @override
+  String get ruleVersionCodes => '按版本码匹配';
+  @override
+  String get autoSceneWechatPaySuccess => '支付成功';
+  @override
+  String get autoSceneWechatReceive => '收款到账';
+  @override
+  String get autoSceneWechatRedPacketReceive => '收红包';
+  @override
+  String get autoSceneWechatRedPacketSend => '发红包';
+  @override
+  String get autoSceneWechatTransfer => '转账与提现';
+  @override
+  String get autoSceneWechatBillDetail => '账单详情';
+  @override
+  String get autoSceneWechatMerchantTransfer => '商家转账';
+  @override
+  String get autoSceneAlipayPaySuccess => '支付成功';
+  @override
+  String get autoSceneAlipayTransfer => '转账与提现';
+  @override
+  String get autoSceneAlipayBillDetail => '账单详情';
+  @override
+  String get autoSceneAlipayReceive => '收款到账';
+  @override
+  String get autoSceneAlipayOcrDetail => '账单详情 / 支付成功（截图）';
+  @override
+  String get autoSceneJdPaySuccess => '支付成功';
+  @override
+  String get autoSceneJdBillDetail => '账单详情';
+  @override
+  String get autoSceneJdReceive => '收款到账';
+  @override
+  String get autoSceneMeituanBillDetail => '账单详情';
+  @override
+  String get autoSceneMeituanReceive => '收款到账';
+  @override
+  String get autoSceneTaobaoPaySuccess => '支付成功';
+  @override
+  String get autoSceneDouyinPaySuccess => '支付成功';
+  @override
+  String get autoSceneDouyinBillDetail => '账单详情';
+  @override
+  String get autoSceneDouyinReceive => '收款到账';
+  @override
+  String get autoScenePddBillDetail => '账单详情';
+  @override
+  String get autoSceneDcepPaySuccess => '支付成功';
+  @override
+  String get autoSceneDcepBillDetail => '账单详情';
+  @override
+  String get autoSceneUnionpayPaySuccess => '支付成功';
+  @override
+  String get autoSceneUnionpayBillDetail => '账单详情';
+  @override
+  String get autoSceneMybankPaySuccess => '支付成功';
+  @override
+  String get autoSceneMybankTransfer => '转账与提现';
+  @override
+  String get autoSceneMybankBillDetail => '账单详情';
+  @override
+  String get autoSubIntro =>
+      '订阅是严格 JSON 规则包（schema 1）；支持从文件或 HTTPS 链接导入；不支持 JSON5/压缩包/注释（GKD 订阅需先转换）';
+  @override
+  String get autoSubImportFile => '从文件导入';
+  @override
+  String get autoSubImportLink => '从链接导入';
+  @override
+  String get autoSubEmpty => '还没有订阅';
+  @override
+  String get autoSubEmptyHint => '导入严格 JSON 规则包后，可在「应用」页签按应用管理其场景';
+  @override
+  String get autoSubSectionImported => '已导入订阅';
+  @override
+  String get autoSubStatusEnabled => '启用中';
+  @override
+  String get autoSubStatusDisabled => '已停用';
+  @override
+  String get autoSubStatusUpdating => '更新中…';
+  @override
+  String autoSubStatusLastError(String reason) => '上次更新失败：$reason';
+  @override
+  String autoSubSourceFile(String fileName) => '本地文件（$fileName）';
+  @override
+  String autoSubVersion(String version) => '版本 $version';
+  @override
+  String autoSubSummaryLine(String version, int apps, int rules) =>
+      '版本 $version · $apps 个应用 / $rules 条规则';
+  @override
+  String get autoSubOriginFile => '来源：文件导入';
+  @override
+  String get autoSubMenuCheckUpdate => '检查更新';
+  @override
+  String get autoSubMenuRename => '重命名';
+  @override
+  String get autoSubMenuDelete => '删除';
+  @override
+  String get autoSubRenameTitle => '重命名订阅';
+  @override
+  String get autoSubNameLabel => '名称';
+  @override
+  String get autoSubNameHint => '不超过 40 个字符';
+  @override
+  String get autoSubLinkNameLabel => '名称（可选）';
+  @override
+  String get autoSubLinkNameHint => '留空使用规则包内名称';
+  @override
+  String get autoSubLinkUrlLabel => '订阅链接（仅 https://）';
+  @override
+  String get autoSubLinkUrlHint => 'https://…';
+  @override
+  String get autoSubInvalidUrl => '请输入有效的 https:// 链接';
+  @override
+  String get autoSubInvalidName => '名称不能为空且不超过 40 个字符';
+  @override
+  String get autoSubDuplicateTitle => '已存在同一订阅';
+  @override
+  String autoSubDuplicateConfirm(int version) =>
+      '已存在同一订阅（当前版本 $version），是否用新文件更新？';
+  @override
+  String get autoSubImportAction => '导入';
+  @override
+  String get autoSubImporting => '导入中…';
+  @override
+  String get autoSubDeleteTitle => '删除订阅';
+  @override
+  String get autoSubDeleteConfirm => '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。';
+  @override
+  String get autoSubCorruptDeleteConfirm => '删除这个损坏的订阅文件？删除后不会保留任何内容。';
+  @override
+  String get autoSubCorrupt => '文件损坏';
+  @override
+  String get autoSubCorruptHint => '需删除重导';
+  @override
+  String get autoSubCheckUpdateUpToDate => '已是最新';
+  @override
+  String get autoSubImported => '已导入';
+  @override
+  String get autoSubUpdated => '已更新';
+  @override
+  String get autoSubUpdateFailed => '更新失败，已保留当前订阅';
+  @override
+  String get autoSubFileUpdateConfirmTitle => '确认更新地址';
+  @override
+  String autoSubFileUpdateConfirmBody(String host) =>
+      '该订阅由文件导入，更新地址来自规则包，将访问 $host，是否继续？';
+  @override
+  String get autoSubAnchorChangeTitle => '确认新的更新地址';
+  @override
+  String autoSubAnchorChangeBody(String oldHost, String newHost) =>
+      '新订阅包将更新地址从 $oldHost 改为 $newHost，是否继续并切换？';
+  @override
+  String get autoSubUpdateInvalidUrl => '订阅包更新地址无效，可重新导入';
+  @override
+  String autoSubWarnings(String detail) => '部分订阅内容未生效：$detail';
+  @override
+  String autoSubAuthor(String author) => '作者：$author';
+  @override
+  String autoSubSupport(String uri) => '支持：$uri';
+  @override
+  String get autoSubCopyRedacted => '复制脱敏链接';
+  @override
+  String get autoSubCopied => '已复制';
+  @override
+  String get autoSubErrorFileTooLarge => '文件超过 1 MB';
+  @override
+  String get autoSubErrorTooMany => '订阅数量已达 64 个上限';
+  @override
+  String get autoSubErrorStorageLimit => '规则/订阅总大小超过 16 MB 上限';
+  @override
+  String get autoSubErrorNetwork => '无法获取订阅，请检查网络或链接';
+  @override
+  String get autoSubErrorTimeout => '请求超时，请检查网络后重试';
+  @override
+  String get autoSubErrorInvalidUtf8 => '文件不是有效的 UTF-8 文本';
+  @override
+  String get autoSubErrorInvalidJson => '不是有效的严格 JSON';
+  @override
+  String get autoSubErrorJson5 => '只支持严格 JSON：请去掉注释/单引号/尾逗号/无引号键';
+  @override
+  String get autoSubErrorGkd => '这是 GKD 订阅（JSON5），R星只支持严格 JSON；请转换格式或改用 R星订阅链接';
+  @override
+  String get autoSubErrorZip => '不支持压缩包，请解压或提供订阅 JSON 直链';
+  @override
+  String get autoSubErrorUnsupportedSchema => '不支持的规则包 schema';
+  @override
+  String get autoSubErrorMinEngine => '规则包需要更高版本的 R星引擎';
+  @override
+  String get autoSubErrorDuplicateId => '已存在同一个订阅';
+  @override
+  String get autoSubErrorVersionNotAdvanced => '新版本号未高于当前版本';
+  @override
+  String get autoSubErrorStorage => '保存失败，请重试';
+  @override
+  String get autoSubErrorConflict => '订阅存储冲突，请重试';
+  @override
+  String get autoSubErrorUnsupportedFeature => '规则包使用了暂不支持的规则特性';
+  @override
+  String get autoSubErrorInvalidScene => '规则引用了未声明的场景';
+  @override
+  String get autoSubErrorTooManyRules => '规则包超出规则数量上限';
+  @override
+  String get autoSubErrorIdMismatch => '更新包与当前订阅不是同一个规则包';
+  @override
+  String get autoSubErrorInvalidName => '名称不能为空且不超过 40 个字符';
+  @override
+  String get autoSubErrorNotFound => '订阅不存在';
+  @override
+  String get autoSubErrorGeneric => '操作失败，请重试';
 }
 
 /// 英文文案。
@@ -9778,4 +10420,318 @@ class RstarStringsEn extends RstarStrings {
   String get fxRateEstimated => 'Estimated';
   @override
   String get fxManualRateAction => 'Set manual rate';
+
+  // ---- Auto rule management (ADR-0082 / item 61 M3) ----
+  @override
+  String get autoSystemStatusTitle => 'System access & diagnostics';
+  @override
+  String get autoRulesEntry => 'Auto-bookkeeping rules';
+  @override
+  String get autoRulesEntryHint => 'Manage scenes and detection modes per app';
+  @override
+  String get autoRulesTitle => 'Auto-bookkeeping rules';
+  @override
+  String get autoRulesTabApps => 'Apps';
+  @override
+  String get autoRulesTabSubscriptions => 'Subscriptions';
+  @override
+  String get autoRulesInstalledSection => 'Installed';
+  @override
+  String get autoRulesNotInstalledSection => 'Installation not detected';
+  @override
+  String get autoRulesNotInstalledHint =>
+      'Installation not detected; the app may not be visible to this app';
+  @override
+  String get autoRulesNotInstalledTag => 'Not installed';
+  @override
+  String autoRulesSceneSummary(int total, int enabled) =>
+      '$total scenes · $enabled enabled';
+  @override
+  String get autoRulesAppDisabledSuffix =>
+      ' · Disabled on auto-bookkeeping page';
+  @override
+  String get autoRulesFooter =>
+      'Changes take effect immediately; rules come from the built-in engine and enabled subscriptions';
+  @override
+  String get autoRulesInstalledCheckFailed =>
+      'Could not detect installed apps. Please retry.';
+  @override
+  String get autoRulesAppsTruncated =>
+      'More than 50 apps; only the first 50 are checked';
+  @override
+  String get autoRulesEmpty => 'No apps to manage';
+  @override
+  String autoRulesOverridesWarning(String detail) =>
+      'Parts of the overrides file were not applied ($detail)';
+  @override
+  String get autoRulesOverridesWriteFailed =>
+      'Save failed; previous setting restored';
+  @override
+  String get autoRulesOverridesTooLarge =>
+      'Overrides file exceeds the 256 KB limit and was not saved';
+  @override
+  String get autoRulesScenesTitle => 'Scenes';
+  @override
+  String get autoRulesModesNote =>
+      'All modes are enabled by default. Accessibility and notification listening handle daily use; screenshot OCR runs only when you tap the quick tile.';
+  @override
+  String get autoRulesAppDisabledHint =>
+      'This app is disabled on the Auto-bookkeeping page, so it will not be detected while off. Scene settings are still saved.';
+  @override
+  String get autoRulesGoEnable => 'Enable';
+  @override
+  String get autoRulesIgnoreVersion => 'Ignore app version limit';
+  @override
+  String autoRulesIgnoreVersionHint(String constraint, String version) =>
+      'Rules target $constraint; current $version';
+  @override
+  String autoRulesIgnoreVersionHintUnknown(String constraint) =>
+      'Rules target $constraint; current version unknown';
+  @override
+  String get autoRulesVersionIgnored => 'Ignored';
+  @override
+  String autoRulesVersionLine(String ruleId, String constraint) =>
+      'Rule $ruleId: $constraint';
+  @override
+  String get autoRulesAtLeastOneMode => 'Keep at least one mode';
+  @override
+  String get autoRulesInvariantsNote =>
+      'Payment success, clear amounts, list-page ignoring, de-duplication and order IDs are guaranteed by the engine and cannot be changed here';
+  @override
+  String autoRulesAliases(String aliases) => 'Also: $aliases';
+  @override
+  String get autoRulesModeA11y => 'Accessibility';
+  @override
+  String get autoRulesModeNotice => 'Notification';
+  @override
+  String get autoRulesModeOcr => 'Screenshot OCR';
+  @override
+  String get ruleVersionNone => 'No version limit';
+  @override
+  String get ruleVersionCodes => 'Matched by version codes';
+  @override
+  String get autoSceneWechatPaySuccess => 'Payment success';
+  @override
+  String get autoSceneWechatReceive => 'Payment received';
+  @override
+  String get autoSceneWechatRedPacketReceive => 'Red packet received';
+  @override
+  String get autoSceneWechatRedPacketSend => 'Red packet sent';
+  @override
+  String get autoSceneWechatTransfer => 'Transfers & withdrawals';
+  @override
+  String get autoSceneWechatBillDetail => 'Bill details';
+  @override
+  String get autoSceneWechatMerchantTransfer => 'Merchant transfer';
+  @override
+  String get autoSceneAlipayPaySuccess => 'Payment success';
+  @override
+  String get autoSceneAlipayTransfer => 'Transfers & withdrawals';
+  @override
+  String get autoSceneAlipayBillDetail => 'Bill details';
+  @override
+  String get autoSceneAlipayReceive => 'Payment received';
+  @override
+  String get autoSceneAlipayOcrDetail =>
+      'Bill details / payment success (screenshot)';
+  @override
+  String get autoSceneJdPaySuccess => 'Payment success';
+  @override
+  String get autoSceneJdBillDetail => 'Bill details';
+  @override
+  String get autoSceneJdReceive => 'Payment received';
+  @override
+  String get autoSceneMeituanBillDetail => 'Bill details';
+  @override
+  String get autoSceneMeituanReceive => 'Payment received';
+  @override
+  String get autoSceneTaobaoPaySuccess => 'Payment success';
+  @override
+  String get autoSceneDouyinPaySuccess => 'Payment success';
+  @override
+  String get autoSceneDouyinBillDetail => 'Bill details';
+  @override
+  String get autoSceneDouyinReceive => 'Payment received';
+  @override
+  String get autoScenePddBillDetail => 'Bill details';
+  @override
+  String get autoSceneDcepPaySuccess => 'Payment success';
+  @override
+  String get autoSceneDcepBillDetail => 'Bill details';
+  @override
+  String get autoSceneUnionpayPaySuccess => 'Payment success';
+  @override
+  String get autoSceneUnionpayBillDetail => 'Bill details';
+  @override
+  String get autoSceneMybankPaySuccess => 'Payment success';
+  @override
+  String get autoSceneMybankTransfer => 'Transfers & withdrawals';
+  @override
+  String get autoSceneMybankBillDetail => 'Bill details';
+  @override
+  String get autoSubIntro =>
+      'Subscriptions are strict JSON rule packs (schema 1), imported from a file or HTTPS link. JSON5, archives and comments are not supported (convert GKD subscriptions first).';
+  @override
+  String get autoSubImportFile => 'Import from file';
+  @override
+  String get autoSubImportLink => 'Import from link';
+  @override
+  String get autoSubEmpty => 'No subscriptions yet';
+  @override
+  String get autoSubEmptyHint =>
+      'After importing a strict JSON rule pack, manage its scenes per app on the Apps tab';
+  @override
+  String get autoSubSectionImported => 'Imported subscriptions';
+  @override
+  String get autoSubStatusEnabled => 'Enabled';
+  @override
+  String get autoSubStatusDisabled => 'Disabled';
+  @override
+  String get autoSubStatusUpdating => 'Updating…';
+  @override
+  String autoSubStatusLastError(String reason) => 'Last update failed: $reason';
+  @override
+  String autoSubSourceFile(String fileName) => 'Local file ($fileName)';
+  @override
+  String autoSubVersion(String version) => 'Version $version';
+  @override
+  String autoSubSummaryLine(String version, int apps, int rules) =>
+      'Version $version · $apps apps / $rules rules';
+  @override
+  String get autoSubOriginFile => 'Source: file import';
+  @override
+  String get autoSubMenuCheckUpdate => 'Check for updates';
+  @override
+  String get autoSubMenuRename => 'Rename';
+  @override
+  String get autoSubMenuDelete => 'Delete';
+  @override
+  String get autoSubRenameTitle => 'Rename subscription';
+  @override
+  String get autoSubNameLabel => 'Name';
+  @override
+  String get autoSubNameHint => 'Up to 40 characters';
+  @override
+  String get autoSubLinkNameLabel => 'Name (optional)';
+  @override
+  String get autoSubLinkNameHint => 'Leave empty to use the pack name';
+  @override
+  String get autoSubLinkUrlLabel => 'Subscription link (https:// only)';
+  @override
+  String get autoSubLinkUrlHint => 'https://…';
+  @override
+  String get autoSubInvalidUrl => 'Enter a valid https:// link';
+  @override
+  String get autoSubInvalidName => 'Name must be 1 to 40 characters';
+  @override
+  String get autoSubDuplicateTitle => 'Subscription already exists';
+  @override
+  String autoSubDuplicateConfirm(int version) =>
+      'The same subscription already exists (current version $version). Update it with the new file?';
+  @override
+  String get autoSubImportAction => 'Import';
+  @override
+  String get autoSubImporting => 'Importing…';
+  @override
+  String get autoSubDeleteTitle => 'Delete subscription';
+  @override
+  String get autoSubDeleteConfirm =>
+      'Deleting this subscription removes its rules. Your per-scene switches are kept and built-in rule settings are not affected.';
+  @override
+  String get autoSubCorruptDeleteConfirm =>
+      'Delete this corrupt subscription file? Nothing will remain.';
+  @override
+  String get autoSubCorrupt => 'Corrupt file';
+  @override
+  String get autoSubCorruptHint => 'Delete and re-import';
+  @override
+  String get autoSubCheckUpdateUpToDate => 'Already up to date';
+  @override
+  String get autoSubImported => 'Imported';
+  @override
+  String get autoSubUpdated => 'Updated';
+  @override
+  String get autoSubUpdateFailed => 'Update failed; current subscription kept';
+  @override
+  String get autoSubFileUpdateConfirmTitle => 'Confirm update address';
+  @override
+  String autoSubFileUpdateConfirmBody(String host) =>
+      'This subscription was imported from a file. Its update address comes from the rule pack and will contact $host. Continue?';
+  @override
+  String get autoSubAnchorChangeTitle => 'Confirm new update address';
+  @override
+  String autoSubAnchorChangeBody(String oldHost, String newHost) =>
+      'The new pack changes the update address from $oldHost to $newHost. Continue and switch?';
+  @override
+  String get autoSubUpdateInvalidUrl =>
+      'The pack update address is invalid; re-import the subscription';
+  @override
+  String autoSubWarnings(String detail) =>
+      'Some subscription content did not take effect: $detail';
+  @override
+  String autoSubAuthor(String author) => 'Author: $author';
+  @override
+  String autoSubSupport(String uri) => 'Support: $uri';
+  @override
+  String get autoSubCopyRedacted => 'Copy redacted link';
+  @override
+  String get autoSubCopied => 'Copied';
+  @override
+  String get autoSubErrorFileTooLarge => 'File exceeds 1 MB';
+  @override
+  String get autoSubErrorTooMany => 'Subscription limit of 64 reached';
+  @override
+  String get autoSubErrorStorageLimit =>
+      'Rules and subscriptions exceed the 16 MB limit';
+  @override
+  String get autoSubErrorNetwork =>
+      'Could not fetch the subscription; check the network or link';
+  @override
+  String get autoSubErrorTimeout =>
+      'Request timed out; check the network and retry';
+  @override
+  String get autoSubErrorInvalidUtf8 => 'File is not valid UTF-8 text';
+  @override
+  String get autoSubErrorInvalidJson => 'Not valid strict JSON';
+  @override
+  String get autoSubErrorJson5 =>
+      'Strict JSON only: remove comments, single quotes, trailing commas and unquoted keys';
+  @override
+  String get autoSubErrorGkd =>
+      'This is a GKD subscription (JSON5). Rstar only supports strict JSON; convert it or use an Rstar subscription link';
+  @override
+  String get autoSubErrorZip =>
+      'Archives are not supported; extract it or use a direct subscription JSON link';
+  @override
+  String get autoSubErrorUnsupportedSchema => 'Unsupported rule pack schema';
+  @override
+  String get autoSubErrorMinEngine => 'Rule pack requires a newer Rstar engine';
+  @override
+  String get autoSubErrorDuplicateId =>
+      'A subscription with this id already exists';
+  @override
+  String get autoSubErrorVersionNotAdvanced =>
+      'New version is not higher than the current one';
+  @override
+  String get autoSubErrorStorage => 'Save failed; please retry';
+  @override
+  String get autoSubErrorConflict =>
+      'Subscription storage conflict; please retry';
+  @override
+  String get autoSubErrorUnsupportedFeature =>
+      'Rule pack uses an unsupported rule feature';
+  @override
+  String get autoSubErrorInvalidScene => 'Rule references an undeclared scene';
+  @override
+  String get autoSubErrorTooManyRules =>
+      'Rule pack exceeds the rule count limit';
+  @override
+  String get autoSubErrorIdMismatch =>
+      'Update pack is not the same subscription';
+  @override
+  String get autoSubErrorInvalidName => 'Name must be 1 to 40 characters';
+  @override
+  String get autoSubErrorNotFound => 'Subscription not found';
+  @override
+  String get autoSubErrorGeneric => 'Operation failed; please retry';
 }
