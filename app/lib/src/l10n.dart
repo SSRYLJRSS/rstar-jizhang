@@ -2072,7 +2072,7 @@ abstract class RstarStrings {
   /// 重试按钮文案（币种目录）。
   String get currencyRetry;
 
-  /// 外币折算行语义文案。
+  /// 历史键：外币折算行语义文案（旧组件已删，保留兼容）。
   String currencyConvertedSemantics(String amount, String code);
 
   /// 图片字段名。

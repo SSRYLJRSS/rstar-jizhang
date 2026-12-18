@@ -87,6 +87,20 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 > 验证可看文件诊断 `rstar_diag.log` 的 `rules extra=N categories=M`，或
 > `llvm-nm -D ... | grep nativeRulesInfo`。
 
+> **原生库与 `native-artifacts.lock` 同步（2026-12-18 校准）**：按上面 ②③ 重建并
+> 复制双 ABI（arm64-v8a + x86_64）`librstar_bridge.so` 后，必须在仓库根更新
+> `scripts/native-artifacts.lock` 的两条 sha256（`sha256sum` 生成，禁止手改生成物），
+> 并用 `sha256sum -c scripts/native-artifacts.lock` 确认全部 `OK`；`.so` 与 lock
+> 必须同提交，`bash scripts/gate.sh` 的 `check-native` 会核对。即使公共 DTO/FRB
+> 签名不变，只要改了 bridge 侧 Rust 实现就要重编双 ABI（参见
+> [`release-checklist.md`](release-checklist.md) §1.1）。
+
+> **显示层守护（ADR-0083）**：改金额展示/输入控件或新增页面后，除旧
+> `currency_ui_guard_test.dart` 外还要跑
+> `app/test/currency_display_guard_test.dart`；新增白名单必须同步
+> [`currency-display-allowlist.md`](currency-display-allowlist.md) 与源码行内注释，
+> 不得整文件豁免普通业务页。
+
 > **2026-12-07 R8 坑（开启 minify 后才成立）**：当前 release 块**没有**
 > `isMinifyEnabled`，`git log -S'isMinifyEnabled'` 查不到任何历史，所以 R8 实际未跑；
 > `app/android/app/proguard-rules.pro` 只是通过 `proguardFile(...)` 备好的配置，

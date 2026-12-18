@@ -1,0 +1,450 @@
+{
+  "schema": 1,
+  "id": "example.wallet.pack",
+  "name": "示例钱包多版本规则",
+  "version": 3,
+  "minEngine": 1,
+  "updateUrl": "https://rules.example.invalid/example-wallet.json",
+  "checkUpdateUrl": "example-wallet.check.json",
+  "author": "Example Author",
+  "supportUri": "https://rules.example.invalid/support",
+  "apps": [
+    {
+      "packageNames": [
+        "com.example.wallet",
+        "com.example.wallet.beta."
+      ],
+      "name": "示例钱包",
+      "scenes": [
+        {
+          "id": "example.wallet.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success",
+          "aliases": [
+            "付款成功",
+            "支付完成"
+          ]
+        },
+        {
+          "id": "example.wallet.receive",
+          "name": "收款到账",
+          "nameEn": "Payment Received",
+          "aliases": [
+            "收款"
+          ]
+        },
+        {
+          "id": "example.wallet.ocr_detail",
+          "name": "账单详情（截图）",
+          "nameEn": "Bill Detail (OCR)",
+          "aliases": [
+            "截图账单"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "id": "example.wallet.pay.a11y.exact850",
+          "name": "支付成功（8.0.50 精确版本）",
+          "mode": "a11y",
+          "scene": "example.wallet.pay_success",
+          "version": {
+            "names": {
+              "any": [
+                "8.0.50"
+              ]
+            }
+          },
+          "when": {
+            "activityIds": [
+              "com.example.wallet.PayResultActivity"
+            ],
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ],
+            "pageKind": "PaySuccess"
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string"
+            },
+            "orderId": {
+              "from": "label",
+              "label": "订单号",
+              "type": "string",
+              "optional": true
+            },
+            "note": {
+              "from": "label",
+              "label": "备注",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant}",
+            "note": "{note?}",
+            "orderId": "{orderId?}",
+            "categoryHint": "示例消费"
+          },
+          "examples": [
+            {
+              "name": "8.0.50 支付成功（合成）",
+              "texts": [
+                "支付成功",
+                "金额",
+                "12.50",
+                "商户",
+                "示例商户甲",
+                "备注",
+                "合成备注",
+                "订单号",
+                "ABC-1001"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.wallet.pay.a11y.prefix80",
+          "name": "支付成功（8.0. 前缀版本）",
+          "mode": "a11y",
+          "scene": "example.wallet.pay_success",
+          "version": {
+            "names": {
+              "prefix": "8.0."
+            }
+          },
+          "when": {
+            "activityIds": [
+              "com.example.wallet.PayResultActivity"
+            ],
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string"
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant}",
+            "note": "{merchant}"
+          },
+          "examples": [
+            {
+              "name": "8.0.51 支付成功（合成）",
+              "texts": [
+                "支付成功",
+                "金额",
+                "20.00",
+                "商户",
+                "示例商户乙"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.wallet.pay.a11y.generic",
+          "name": "支付成功（通用回退）",
+          "mode": "a11y",
+          "scene": "example.wallet.pay_success",
+          "when": {
+            "activityIds": [
+              "com.example.wallet.PayResultActivity"
+            ],
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant?}",
+            "note": "{merchant?}"
+          },
+          "examples": [
+            {
+              "name": "未知版本支付成功（合成）",
+              "texts": [
+                "支付成功",
+                "金额",
+                "6.00",
+                "商户",
+                "示例商户丙"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.wallet.pay.a11y.mixed",
+          "name": "支付成功（混合版本约束示例）",
+          "mode": "a11y",
+          "scene": "example.wallet.pay_success",
+          "version": {
+            "names": {
+              "prefix": "8.0."
+            },
+            "codes": {
+              "min": 100,
+              "max": 200,
+              "any": [
+                101,
+                100
+              ]
+            },
+            "excludeCodes": [
+              150
+            ]
+          },
+          "when": {
+            "activityIds": [
+              "com.example.wallet.PayResultActivity"
+            ],
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string"
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant}",
+            "note": "{merchant}"
+          },
+          "examples": [
+            {
+              "name": "混合约束支付成功（合成）",
+              "texts": [
+                "支付成功",
+                "金额",
+                "8.80",
+                "商户",
+                "示例商户丁"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.wallet.receive.notice.codes",
+          "name": "收款到账通知（版本码范围）",
+          "mode": "notice",
+          "scene": "example.wallet.receive",
+          "version": {
+            "codes": {
+              "min": 300,
+              "max": 399,
+              "any": [
+                320,
+                321
+              ]
+            },
+            "excludeCodes": [
+              350
+            ]
+          },
+          "when": {
+            "all": [
+              {
+                "text": "收款到账"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ],
+            "pageKind": "ReceiveSuccess"
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "accountTo": {
+              "from": "label",
+              "label": "收款账户",
+              "type": "string",
+              "optional": true
+            },
+            "time": {
+              "from": "label",
+              "label": "时间",
+              "type": "epochMs",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "income",
+            "amount": "{amount}",
+            "accountTo": "{accountTo?}",
+            "time": "{time?}",
+            "note": "示例收款",
+            "categoryHint": "示例收入"
+          },
+          "examples": [
+            {
+              "name": "收款到账通知（合成）",
+              "texts": [
+                "收款到账",
+                "金额",
+                "88.00",
+                "收款账户",
+                "示例账户",
+                "时间",
+                "2026-01-02 03:04:05"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.wallet.ocr.detail.prefix80",
+          "name": "账单详情截图（8.0. 前缀版本）",
+          "mode": "ocr",
+          "scene": "example.wallet.ocr_detail",
+          "version": {
+            "names": {
+              "prefix": "8.0."
+            }
+          },
+          "when": {
+            "all": [
+              {
+                "text": "账单详情"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ],
+            "pageKind": "BillDetail"
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string"
+            },
+            "time": {
+              "from": "label",
+              "label": "交易时间",
+              "type": "epochMs",
+              "optional": true
+            },
+            "orderId": {
+              "from": "label",
+              "label": "订单号",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant}",
+            "time": "{time?}",
+            "orderId": "{orderId?}",
+            "currency": "CNY",
+            "note": "{merchant}",
+            "categoryHint": "示例消费"
+          },
+          "examples": [
+            {
+              "name": "OCR 账单详情（合成）",
+              "texts": [
+                "账单详情",
+                "金额",
+                "45.60",
+                "商户",
+                "示例商户戊"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

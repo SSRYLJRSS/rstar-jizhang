@@ -200,9 +200,11 @@ class _BookFormSheetState extends State<BookFormSheet> {
     final picked = _currencyById(_currencyId);
     if (picked != null) return picked;
     for (final c in widget.currencies) {
-      if (c.id == 0 || c.isBase || c.code.trim().toUpperCase() == 'CNY') {
+      // dart format off
+      if (c.id == 0 || c.isBase || c.code.trim().toUpperCase() == 'CNY') { // currency-display-allow: CNY 基准判断
         return c;
       }
+      // dart format on
     }
     return null;
   }
@@ -343,7 +345,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
                   key: const ValueKey<String>('bookForm.currency'),
                   icon: Icons.payments_outlined,
                   title: _selectedNewCurrency() == null
-                      ? 'CNY'
+                      ? 'CNY' // currency-display-allow: 新建账本币种元数据
                       : _currencyUnit(_selectedNewCurrency()!),
                   subtitle: _selectedNewCurrency()?.name ?? s.fxWheelTitle,
                   showChevron: true,

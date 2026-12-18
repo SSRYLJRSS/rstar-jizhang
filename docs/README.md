@@ -16,6 +16,7 @@
 | [`ui-migration-v5/README.md`](ui-migration-v5/README.md) | v5.2 视觉与页面验收 | 改 Flutter 页面时按卡取用 |
 | [`maintenance/`](maintenance/) | 审计报告等一次性维护记录 | 按文件名取用 |
 | [`adr/`](adr/) | 架构决策记录 + 索引 | 想改结构/依赖/schema 时 |
+| [`rules/`](rules/) | 规则包 v1 冻结规范、校验和、合成示例与作者校验/模拟工具入口 | 编写、校验或模拟规则包时 |
 | [`ui-spec/`](ui-spec/) | 页面结构、设计语言、逐页规格、差距表 | 改 UI 前 |
 | [`research/`](research/) | 原 App 的功能/数据模型/自动记账规则调研 | 需要"原版怎么做"时 |
 | [`backlog/`](backlog/) | 未完成的事项与新工作包 | 领任务时 |
