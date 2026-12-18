@@ -6,8 +6,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -19,13 +23,17 @@ import com.cxincx.rstar.RstarAccessibilityService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.text.Collator
+import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 平台通道（WP-23a/23b/23c，ADR-0019 D3/D7）：
@@ -53,6 +61,16 @@ class MainActivity : FlutterActivity() {
         }
     private val installedAppsCache = HashMap<String, InstalledAppsCacheEntry>()
     private val installedAppsInFlight = HashMap<String, MutableList<MethodChannel.Result>>()
+
+    /** C2：应用图标解码/绘制独立单线程后台执行（不与已装探测共用）。 */
+    private val appIconsExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "rstar-app-icons").apply { isDaemon = true }
+        }
+    private val appIconsCacheLock = Any()
+    private val appIconsCache =
+        LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+    private var appIconsCacheBytes = 0L
     @Volatile
     private var destroyed = false
 
@@ -244,6 +262,9 @@ class MainActivity : FlutterActivity() {
                     "pickFile" -> pickFile(result)
                     // ADR-0082：已装应用匹配（仅可见包，后台查询，主线程回传）。
                     "matchInstalledApps" -> matchInstalledApps(call.arguments, result)
+                    // C2：已匹配已装应用图标（仅按传入包名查询，独立线程）。
+                    "loadInstalledAppIcons" ->
+                        loadInstalledAppIcons(call.arguments, result)
                     // v7：分享照片/导出文件（FileProvider；不引分享插件）。
                     "shareFile" -> {
                         val path = call.argument<String>("path")
@@ -803,8 +824,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 重新进入页面时丢弃旧探测缓存；Dart 侧同时以 forceRefresh=true 调用。
+        // 重新进入页面时丢弃旧探测/图标缓存；Dart 侧同时以 forceRefresh=true 调用。
         installedAppsCache.clear()
+        clearAppIconsCache()
     }
 
     override fun onDestroy() {
@@ -812,6 +834,8 @@ class MainActivity : FlutterActivity() {
         installedAppsCache.clear()
         installedAppsInFlight.clear()
         installedAppsExecutor.shutdownNow()
+        clearAppIconsCache()
+        appIconsExecutor.shutdownNow()
         dateReceiver?.let {
             try {
                 unregisterReceiver(it)
@@ -1090,6 +1114,276 @@ class MainActivity : FlutterActivity() {
     private fun installedAppsError(): Map<String, Any?> =
         linkedMapOf("error" to "installed_apps_failed")
 
+    /**
+     * C2 应用图标：入参 `{items:[{key, probePackages}], forceRefresh}`。
+     *
+     * 只按传入的精确包名查询，不枚举全机；非法/超限请求返回
+     * `{error:"icons_invalid_request"}`，整体不可用返回
+     * `{error:"icons_unavailable"}`，成功返回 `{icons: Map<key, ByteArray>}`。
+     */
+    private fun loadInstalledAppIcons(
+        arguments: Any?,
+        result: MethodChannel.Result
+    ) {
+        val request: AppIconsRequest =
+            try {
+                normalizeAppIconsRequest(arguments)
+            } catch (_: Throwable) {
+                result.success(appIconsError("icons_invalid_request"))
+                return
+            }
+        val appContext = applicationContext
+        try {
+            appIconsExecutor.execute {
+                val output: Map<String, Any?> =
+                    try {
+                        computeInstalledAppIcons(
+                            appContext.packageManager,
+                            request.items,
+                            request.forceRefresh
+                        )
+                    } catch (_: Throwable) {
+                        appIconsError("icons_unavailable")
+                    }
+                runOnUiThread {
+                    // 已销毁/正在结束：拒绝回传，避免向已分离引擎写入。
+                    if (destroyed || isFinishing) return@runOnUiThread
+                    try {
+                        result.success(output)
+                    } catch (_: Throwable) {
+                        // 引擎已分离时忽略回传失败。
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            result.success(appIconsError("icons_unavailable"))
+        }
+    }
+
+    private fun normalizeAppIconsRequest(arguments: Any?): AppIconsRequest {
+        val map = arguments as? Map<*, *> ?: throw IllegalArgumentException("arguments")
+        // 原始请求 JSON 总字节上限：防止把超长入参带入解码线程。
+        val rawBytes =
+            try {
+                JSONObject(map).toString().toByteArray(Charsets.UTF_8).size
+            } catch (_: Throwable) {
+                throw IllegalArgumentException("arguments")
+            }
+        if (rawBytes > MAX_ICON_REQUEST_BYTES) {
+            throw IllegalArgumentException("request_too_large")
+        }
+        val forceRefresh = map["forceRefresh"] == true
+        val rawItems = map["items"] as? List<*> ?: throw IllegalArgumentException("items")
+        if (rawItems.size > MAX_ICON_ITEMS) {
+            throw IllegalArgumentException("items_count")
+        }
+        val items = ArrayList<AppIconRequestItem>(rawItems.size)
+        val seenKeys = HashSet<String>()
+        for (rawItem in rawItems) {
+            val item = rawItem as? Map<*, *> ?: throw IllegalArgumentException("item")
+            val key = item["key"] as? String ?: throw IllegalArgumentException("key")
+            if (!APP_ICON_KEY_PATTERN.matches(key)) {
+                throw IllegalArgumentException("key")
+            }
+            // 重复 key 只保留首个，避免同一应用重复解码/覆盖。
+            if (!seenKeys.add(key)) continue
+            val rawProbes: Any? = item["probePackages"]
+            val probeList: List<*> =
+                when (rawProbes) {
+                    null -> emptyList<Any?>()
+                    is List<*> -> rawProbes
+                    else -> throw IllegalArgumentException("probePackages")
+                }
+            if (probeList.size > MAX_ICON_PROBE_PACKAGES) {
+                throw IllegalArgumentException("probePackages_count")
+            }
+            val probes = ArrayList<String>()
+            for (rawProbe in probeList) {
+                val probe =
+                    rawProbe as? String ?: throw IllegalArgumentException("probePackage")
+                if (probe.length > MAX_ICON_PROBE_LENGTH) {
+                    throw IllegalArgumentException("probePackage_length")
+                }
+                // 前缀 spec 不是精确包名，无法直接查询：跳过。
+                if (probe.endsWith(".")) continue
+                if (probe.isEmpty() || probe.startsWith(".") || probe.contains("..")) {
+                    throw IllegalArgumentException("probePackage")
+                }
+                if (!EXACT_PACKAGE_PATTERN.matches(probe)) {
+                    throw IllegalArgumentException("probePackage")
+                }
+                if (!probes.contains(probe)) probes.add(probe)
+            }
+            items.add(AppIconRequestItem(key, probes))
+        }
+        val request = AppIconsRequest(items, forceRefresh)
+        if (appIconsRequestBytes(request) > MAX_ICON_REQUEST_BYTES) {
+            throw IllegalArgumentException("request_too_large")
+        }
+        return request
+    }
+
+    private fun appIconsRequestBytes(request: AppIconsRequest): Int {
+        val root = JSONObject()
+        root.put("forceRefresh", request.forceRefresh)
+        val items = JSONArray()
+        for (item in request.items) {
+            val obj = JSONObject()
+            obj.put("key", item.key)
+            val probes = JSONArray()
+            for (probe in item.probePackages) probes.put(probe)
+            obj.put("probePackages", probes)
+            items.put(obj)
+        }
+        root.put("items", items)
+        return root.toString().toByteArray(Charsets.UTF_8).size
+    }
+
+    private fun computeInstalledAppIcons(
+        pm: PackageManager,
+        items: List<AppIconRequestItem>,
+        forceRefresh: Boolean
+    ): Map<String, Any?> {
+        val icons = LinkedHashMap<String, ByteArray>()
+        var totalBytes = 0L
+        for (item in items) {
+            val bytes = loadIconBytesForItem(pm, item, forceRefresh) ?: continue
+            if (bytes.size > MAX_ICON_BYTES) continue
+            // 响应累计超过上限后停止加入后续项，已加入的保持不变。
+            if (totalBytes + bytes.size > MAX_ICONS_RESPONSE_BYTES) break
+            icons[item.key] = bytes
+            totalBytes += bytes.size.toLong()
+        }
+        val output = LinkedHashMap<String, Any?>()
+        output["icons"] = icons
+        return output
+    }
+
+    private fun loadIconBytesForItem(
+        pm: PackageManager,
+        item: AppIconRequestItem,
+        forceRefresh: Boolean
+    ): ByteArray? {
+        try {
+            for (probe in item.probePackages) {
+                var info: PackageInfo? = null
+                try {
+                    info = pm.getPackageInfo(probe, 0)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    // 未安装/不可见：尝试下一个精确包名。
+                    continue
+                }
+                if (info == null) continue
+                val appInfo: ApplicationInfo? = info.applicationInfo
+                if (appInfo == null) return null
+                val versionCode =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        info.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        info.versionCode.toLong()
+                    }
+                val cacheKey = "${item.key}|$probe|$versionCode"
+                if (!forceRefresh) {
+                    val cached = appIconsCacheGet(cacheKey)
+                    if (cached != null) return cached
+                }
+                val bytes = drawAppIconBytes(pm, appInfo) ?: return null
+                if (bytes.isEmpty() || bytes.size > MAX_ICON_BYTES) return null
+                appIconsCachePut(cacheKey, bytes)
+                return bytes
+            }
+        } catch (_: SecurityException) {
+            // 包不可见：只省略该项。
+            return null
+        } catch (_: Throwable) {
+            // 单项任何异常只省略该项。
+            return null
+        }
+        return null
+    }
+
+    private fun drawAppIconBytes(
+        pm: PackageManager,
+        appInfo: ApplicationInfo
+    ): ByteArray? {
+        val drawable: Drawable? =
+            try {
+                appInfo.loadIcon(pm)
+            } catch (_: Throwable) {
+                null
+            }
+        if (drawable == null) return null
+        val bitmap =
+            try {
+                Bitmap.createBitmap(
+                    ICON_SIZE_PX,
+                    ICON_SIZE_PX,
+                    Bitmap.Config.ARGB_8888
+                )
+            } catch (_: Throwable) {
+                return null
+            }
+        try {
+            val canvas = Canvas(bitmap)
+            // AdaptiveIcon 等系统 drawable 直接按 96×96 边界绘制。
+            drawable.setBounds(0, 0, ICON_SIZE_PX, ICON_SIZE_PX)
+            drawable.draw(canvas)
+            val out = ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                return null
+            }
+            return out.toByteArray()
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun appIconsCacheGet(key: String): ByteArray? =
+        synchronized(appIconsCacheLock) { appIconsCache[key] }
+
+    private fun appIconsCachePut(key: String, bytes: ByteArray) {
+        synchronized(appIconsCacheLock) {
+            val previous = appIconsCache.remove(key)
+            if (previous != null) appIconsCacheBytes -= previous.size.toLong()
+            appIconsCache[key] = bytes
+            appIconsCacheBytes += bytes.size.toLong()
+            val iterator = appIconsCache.entries.iterator()
+            while (
+                (appIconsCache.size > MAX_ICON_CACHE_ENTRIES ||
+                    appIconsCacheBytes > MAX_ICON_CACHE_BYTES) &&
+                    iterator.hasNext()
+            ) {
+                val eldest = iterator.next()
+                appIconsCacheBytes -= eldest.value.size.toLong()
+                iterator.remove()
+            }
+            if (appIconsCacheBytes < 0L) appIconsCacheBytes = 0L
+        }
+    }
+
+    private fun clearAppIconsCache() {
+        synchronized(appIconsCacheLock) {
+            appIconsCache.clear()
+            appIconsCacheBytes = 0L
+        }
+    }
+
+    private fun appIconsError(code: String): Map<String, Any?> =
+        linkedMapOf("error" to code)
+
+    private data class AppIconsRequest(
+        val items: List<AppIconRequestItem>,
+        val forceRefresh: Boolean
+    )
+
+    private data class AppIconRequestItem(
+        val key: String,
+        val probePackages: List<String>
+    )
+
     private data class InstalledAppsCacheEntry(
         val atMs: Long,
         val result: Map<String, Any?>
@@ -1144,6 +1438,20 @@ class MainActivity : FlutterActivity() {
         /** ADR-0082：已装应用探测结果缓存 30 秒、候选上限 50。 */
         private const val INSTALLED_APPS_TTL_MS = 30_000L
         private const val MAX_INSTALLED_APPS = 50
+
+        /** C2：图标请求/响应/缓存上限（96×96 PNG，64 KiB 单张，2 MiB 总量）。 */
+        private const val MAX_ICON_ITEMS = 50
+        private const val MAX_ICON_PROBE_PACKAGES = 20
+        private const val MAX_ICON_PROBE_LENGTH = 128
+        private const val MAX_ICON_REQUEST_BYTES = 32 * 1024
+        private const val ICON_SIZE_PX = 96
+        private const val MAX_ICON_BYTES = 64 * 1024
+        private const val MAX_ICONS_RESPONSE_BYTES = 2 * 1024 * 1024
+        private const val MAX_ICON_CACHE_ENTRIES = 100
+        private const val MAX_ICON_CACHE_BYTES = 2 * 1024 * 1024
+        private val APP_ICON_KEY_PATTERN = Regex("^[A-Za-z0-9_.:-]{1,128}$")
+        private val EXACT_PACKAGE_PATTERN =
+            Regex("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$")
 
         @Volatile
         private var sChannel: MethodChannel? = null

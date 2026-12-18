@@ -636,6 +636,45 @@ class PlatformChannel {
     }
   }
 
+  /// 原生加载已匹配已装应用的图标（C2）。
+  ///
+  /// [items] 为 `[{key, probePackages}]`；原生只按传入的精确包名查询，
+  /// 返回 `{icons: {key: bytes}}` 或 `{error}`。任何失败/畸形响应都收敛为
+  /// 空 map，由 UI 回退到现有内置图标，不显示破图。
+  static Future<Map<String, Uint8List>> loadInstalledAppIcons(
+    List<Map<String, Object?>> items, {
+    bool forceRefresh = false,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'loadInstalledAppIcons',
+        <String, Object?>{'items': items, 'forceRefresh': forceRefresh},
+      );
+      if (raw is! Map) return const <String, Uint8List>{};
+      final error = raw['error']?.toString() ?? '';
+      if (error.isNotEmpty) return const <String, Uint8List>{};
+      final rawIcons = raw['icons'];
+      if (rawIcons is! Map) return const <String, Uint8List>{};
+      final icons = <String, Uint8List>{};
+      for (final entry in rawIcons.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || key.isEmpty) return const <String, Uint8List>{};
+        if (value is! Uint8List || value.isEmpty) {
+          return const <String, Uint8List>{};
+        }
+        icons[key] = value;
+      }
+      return icons;
+    } on PlatformException {
+      return const <String, Uint8List>{};
+    } on MissingPluginException {
+      return const <String, Uint8List>{};
+    } catch (_) {
+      return const <String, Uint8List>{};
+    }
+  }
+
   /// 标记恢复临界区状态（Android 侧用于让无障碍/通知事件延后重试）。
   ///
   /// 这是纯系统胶水标志，不是 FRB 契约；失败静默——Rust 侧的恢复门才是

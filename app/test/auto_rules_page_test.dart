@@ -1,9 +1,14 @@
 // 规则管理页两页签、详情页与订阅页签 widget 测试（ADR-0082 §2/§5）。
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rule_detail_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
@@ -17,6 +22,11 @@ import 'support/auto_rules_fakes.dart';
 
 const zh = RstarStringsZh();
 const en = RstarStringsEn();
+
+/// 1×1 合成 PNG（仅测试用，不含任何真实数据）。
+final Uint8List _pngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+);
 
 Widget _app(
   Widget home, {
@@ -308,6 +318,9 @@ void main() {
       find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
       findsOneWidget,
     );
+    // 重试走默认 forceRefresh=false；刷新则透传 true。
+    expect(rules.iconCalls, hasLength(1));
+    expect(rules.iconCalls.single.forceRefresh, isFalse);
 
     rules.catalog = catalogDto(const <RuleAppDto>[]);
     final loadsBefore = rules.loadCalls;
@@ -321,6 +334,7 @@ void main() {
     expect(find.text(zh.autoRulesEmpty), findsOneWidget);
     expect(rules.forceRefreshCalls.length, greaterThanOrEqualTo(2));
     expect(rules.forceRefreshCalls.last, isTrue);
+    expect(rules.iconCalls.last.forceRefresh, isTrue);
   });
 
   testWidgets('详情页：场景本地化/方式/版本/忽略版本写回/至少保留一种/不出现禁控项', (tester) async {
@@ -1378,6 +1392,239 @@ void main() {
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
       0,
     );
+  });
+
+  testWidgets('应用图标：已匹配已装显示 24dp 圆角图标，缺项/未检测/订阅回退现有图标', (tester) async {
+    _tallSurface(tester);
+    final subApp = ruleAppDto(
+      key: 'sub.pack:0',
+      packages: const <String>['com.example.sub'],
+      probePackages: const <String>['com.example.sub'],
+      overrideKeys: const <String>['com.example.sub'],
+      builtin: false,
+      subscriptionId: 'pack',
+      displayName: '订阅应用',
+    );
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp(), _alipayApp(), subApp]),
+      match: const InstalledMatchResult(
+        order: <String>['wechat', 'sub.pack:0', 'alipay'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          'sub.pack:0': InstalledAppStatus(key: 'sub.pack:0', installed: true),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
+        },
+      ),
+    )..icons = <String, Uint8List>{'wechat': _pngBytes};
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(rules.iconCalls, hasLength(1));
+    expect(rules.iconCalls.single.keys, <String>['wechat', 'sub.pack:0']);
+    expect(rules.iconCalls.single.forceRefresh, isTrue);
+
+    // 已装微信：24dp + ClipRRect(Tokens.br8) + Image.memory。
+    final row = find.byKey(const ValueKey<String>('auto_rule_app_wechat'));
+    final imageFinder = find.descendant(of: row, matching: find.byType(Image));
+    expect(imageFinder, findsOneWidget);
+    final image = tester.widget<Image>(imageFinder);
+    expect(Tokens.iconLg, 24);
+    expect(image.width, Tokens.iconLg);
+    expect(image.height, Tokens.iconLg);
+    expect(image.fit, BoxFit.cover);
+    expect(image.gaplessPlayback, isTrue);
+    final clip = tester.widget<ClipRRect>(
+      find.ancestor(of: imageFinder, matching: find.byType(ClipRRect)).first,
+    );
+    expect(clip.borderRadius, Tokens.br8);
+
+    // 订阅应用响应缺项：回退 Icons.extension_outlined，无破图。
+    final subRow = find.byKey(
+      const ValueKey<String>('auto_rule_app_sub.pack:0'),
+    );
+    expect(
+      find.descendant(of: subRow, matching: find.byType(Image)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: subRow,
+        matching: find.byIcon(Icons.extension_outlined),
+      ),
+      findsOneWidget,
+    );
+
+    // 未检测应用：内置图标回退。
+    final alipayRow = find.byKey(
+      const ValueKey<String>('auto_rule_app_alipay'),
+    );
+    expect(
+      find.descendant(of: alipayRow, matching: find.byType(Image)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: alipayRow,
+        matching: find.byIcon(autoAppIcon('alipay')),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('应用图标：图像字节解码失败由 errorBuilder 回退内置图标', (tester) async {
+    _tallSurface(tester);
+    final rules =
+        FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+            match: const InstalledMatchResult(
+              apps: <String, InstalledAppStatus>{
+                'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+              },
+            ),
+          )
+          ..icons = <String, Uint8List>{
+            'wechat': Uint8List.fromList(<int>[1, 2, 3, 4]),
+          };
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final row = find.byKey(const ValueKey<String>('auto_rule_app_wechat'));
+    expect(
+      find.descendant(of: row, matching: find.byIcon(autoAppIcon('wechat'))),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('应用图标：整方法失败回退内置图标且不抛错', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+        },
+      ),
+    )..loadIconsError = StateError('icons failed');
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(rules.iconCalls, hasLength(1));
+    final row = find.byKey(const ValueKey<String>('auto_rule_app_wechat'));
+    expect(
+      find.descendant(of: row, matching: find.byType(Image)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: row, matching: find.byIcon(autoAppIcon('wechat'))),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('应用图标：过期响应与销毁后不回写；新响应正常显示', (tester) async {
+    _tallSurface(tester);
+    final first = Completer<Map<String, Uint8List>>();
+    final second = Completer<Map<String, Uint8List>>();
+    var callIndex = 0;
+    final rules =
+        FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+            match: const InstalledMatchResult(
+              apps: <String, InstalledAppStatus>{
+                'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+              },
+            ),
+          )
+          ..onLoadIcons = (catalog, match, forceRefresh) {
+            callIndex++;
+            return callIndex == 1 ? first.future : second.future;
+          };
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.iconCalls, hasLength(1));
+
+    // 触发第二轮加载（forceRefresh=true），第一轮图标响应变为过期。
+    final refreshState = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator).first,
+    );
+    // ignore: unawaited_futures
+    refreshState.show();
+    await tester.pumpAndSettle();
+    expect(rules.iconCalls.length, 2);
+    expect(rules.iconCalls.last.forceRefresh, isTrue);
+
+    first.complete(<String, Uint8List>{'wechat': _pngBytes});
+    await tester.pump();
+    await tester.pump();
+    final row = find.byKey(const ValueKey<String>('auto_rule_app_wechat'));
+    expect(
+      find.descendant(of: row, matching: find.byType(Image)),
+      findsNothing,
+    );
+
+    second.complete(<String, Uint8List>{'wechat': _pngBytes});
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: row, matching: find.byType(Image)),
+      findsOneWidget,
+    );
+
+    // 页面销毁后完成的响应不回写、不抛错。
+    final third = Completer<Map<String, Uint8List>>();
+    final rules2 = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+        },
+      ),
+    )..onLoadIcons = (catalog, match, forceRefresh) => third.future;
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          key: UniqueKey(),
+          rulesGateway: rules2,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules2.iconCalls, hasLength(1));
+    await tester.pumpWidget(_app(const SizedBox.shrink()));
+    await tester.pump();
+    third.complete(<String, Uint8List>{'wechat': _pngBytes});
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('320dp + 1.5x 文本：规则页/订阅页/详情页 smoke 不溢出', (tester) async {

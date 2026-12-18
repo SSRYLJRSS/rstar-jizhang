@@ -2,6 +2,7 @@
 // 让「去下载」走可复制链接兜底，而不是一直无响应。
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, PlatformException;
@@ -210,6 +211,112 @@ void main() {
     );
     expect(missing.failed, isTrue);
     expect(missing.error, 'installed_apps_failed');
+  });
+
+  test('loadInstalledAppIcons 透传 items/forceRefresh 并解析 Uint8List', () async {
+    final binaryMessenger = messenger();
+    Map<Object?, Object?>? args;
+    final wechatBytes = Uint8List.fromList(<int>[1, 2, 3]);
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'loadInstalledAppIcons') return null;
+      args = call.arguments as Map<Object?, Object?>;
+      return <String, Object?>{
+        'icons': <String, Object?>{'wechat': wechatBytes},
+      };
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final result = await PlatformChannel.loadInstalledAppIcons(
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'key': 'wechat',
+          'probePackages': <String>['com.tencent.mm'],
+        },
+        <String, Object?>{
+          'key': 'alipay',
+          'probePackages': <String>['com.eg.android.AlipayGphone'],
+        },
+      ],
+      forceRefresh: true,
+    );
+    expect(args, isNotNull);
+    expect(args!['forceRefresh'], isTrue);
+    expect(args!['items'], hasLength(2));
+    // 缺项（alipay 未返回）不补造，由 UI 回退内置图标。
+    expect(result.keys, <String>['wechat']);
+    expect(result['wechat'], wechatBytes);
+  });
+
+  test('loadInstalledAppIcons 错误/异常/畸形响应均收敛为空 map', () async {
+    final binaryMessenger = messenger();
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    Future<Map<String, Uint8List>> callWith(Object? response) async {
+      binaryMessenger.setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async => response,
+      );
+      return PlatformChannel.loadInstalledAppIcons(
+        const <Map<String, Object?>>[],
+      );
+    }
+
+    expect(
+      await callWith(<String, Object?>{'error': 'icons_unavailable'}),
+      isEmpty,
+    );
+    expect(
+      await callWith(<String, Object?>{'error': 'icons_invalid_request'}),
+      isEmpty,
+    );
+    expect(await callWith('unexpected'), isEmpty);
+    expect(await callWith(<String, Object?>{'icons': 'bad'}), isEmpty);
+    expect(
+      await callWith(<String, Object?>{
+        'icons': <String, Object?>{'wechat': 'not-bytes'},
+      }),
+      isEmpty,
+    );
+    expect(
+      await callWith(<String, Object?>{
+        'icons': <String, Object?>{'wechat': Uint8List(0)},
+      }),
+      isEmpty,
+    );
+    expect(
+      await callWith(<String, Object?>{
+        'icons': <Object?, Object?>{
+          1: Uint8List.fromList(<int>[1]),
+        },
+      }),
+      isEmpty,
+    );
+    expect(
+      await callWith(<String, Object?>{
+        'icons': <String, Object?>{
+          '': Uint8List.fromList(<int>[1]),
+        },
+      }),
+      isEmpty,
+    );
+
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      throw PlatformException(code: 'icons_unavailable');
+    });
+    expect(
+      await PlatformChannel.loadInstalledAppIcons(
+        const <Map<String, Object?>>[],
+      ),
+      isEmpty,
+    );
+
+    binaryMessenger.setMockMethodCallHandler(channel, null);
+    expect(
+      await PlatformChannel.loadInstalledAppIcons(
+        const <Map<String, Object?>>[],
+      ),
+      isEmpty,
+    );
   });
 
   test('diagErrorSummary 压成单行并截断长数据', () {

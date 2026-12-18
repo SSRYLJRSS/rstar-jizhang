@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -46,6 +47,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   int _tab = 0;
   RuleCatalogDto? _catalog;
   InstalledMatchResult? _match;
+  Map<String, Uint8List> _icons = const <String, Uint8List>{};
+  int _iconsGeneration = 0;
   Set<String> _disabledAutoKeys = <String>{};
   String? _loadError;
   bool _loading = false;
@@ -68,6 +71,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
       return;
     }
     final hadData = _catalog != null;
+    final iconsGeneration = ++_iconsGeneration;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -97,6 +101,14 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
         _loading = false;
         _appsDirty = false;
       });
+      unawaited(
+        _loadIcons(
+          catalog,
+          match,
+          forceRefresh: forceRefresh,
+          generation: iconsGeneration,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -114,6 +126,27 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
         unawaited(_load(forceRefresh: force));
       }
     }
+  }
+
+  Future<void> _loadIcons(
+    RuleCatalogDto catalog,
+    InstalledMatchResult match, {
+    required bool forceRefresh,
+    required int generation,
+  }) async {
+    Map<String, Uint8List> icons;
+    try {
+      icons = await _rulesGateway.loadAppIcons(
+        catalog: catalog,
+        match: match,
+        forceRefresh: forceRefresh,
+      );
+    } catch (_) {
+      icons = const <String, Uint8List>{};
+    }
+    // 页面已销毁或已有更新一轮加载：丢弃过期图标响应。
+    if (!mounted || generation != _iconsGeneration) return;
+    setState(() => _icons = icons);
   }
 
   void _toast(String message) {
@@ -277,11 +310,23 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           else ...<Widget>[
             if (groups.installed.isNotEmpty) ...<Widget>[
               SectionHeader(s.autoRulesInstalledSection),
-              _appsCard(context, s, groups.installed, installed: true),
+              _appsCard(
+                context,
+                s,
+                groups.installed,
+                installed: true,
+                icons: _icons,
+              ),
             ],
             if (groups.notInstalled.isNotEmpty) ...<Widget>[
               SectionHeader(s.autoRulesNotInstalledSection),
-              _appsCard(context, s, groups.notInstalled, installed: false),
+              _appsCard(
+                context,
+                s,
+                groups.notInstalled,
+                installed: false,
+                icons: _icons,
+              ),
             ],
           ],
         ],
@@ -321,6 +366,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     RstarStrings s,
     List<RuleAppDto> apps, {
     required bool installed,
+    required Map<String, Uint8List> icons,
   }) {
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
@@ -336,6 +382,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
             _AppRuleRow(
               app: apps[i],
               installed: installed,
+              iconBytes: icons[apps[i].key],
               disabledOnAutoPage:
                   apps[i].builtin && _disabledAutoKeys.contains(apps[i].key),
               onTap: () => unawaited(_openDetail(apps[i])),
@@ -351,12 +398,14 @@ class _AppRuleRow extends StatelessWidget {
   const _AppRuleRow({
     required this.app,
     required this.installed,
+    this.iconBytes,
     required this.disabledOnAutoPage,
     required this.onTap,
   });
 
   final RuleAppDto app;
   final bool installed;
+  final Uint8List? iconBytes;
   final bool disabledOnAutoPage;
   final VoidCallback onTap;
 
@@ -373,6 +422,28 @@ class _AppRuleRow extends StatelessWidget {
         '${s.autoRulesSceneSummary(total, enabled)}'
         '${disabledOnAutoPage ? s.autoRulesAppDisabledSuffix : ''}';
     final icon = app.builtin ? autoAppIcon(app.key) : Icons.extension_outlined;
+    final fallbackIcon = Icon(icon, size: Tokens.iconLg, color: iconColor);
+    final bytes = iconBytes;
+    final Widget leading;
+    if (bytes != null && bytes.isNotEmpty) {
+      leading = ClipRRect(
+        borderRadius: Tokens.br8,
+        child: Image.memory(
+          bytes,
+          width: Tokens.iconLg,
+          height: Tokens.iconLg,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (
+            BuildContext context,
+            Object error,
+            StackTrace? stackTrace,
+          ) => fallbackIcon,
+        ),
+      );
+    } else {
+      leading = fallbackIcon;
+    }
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -388,7 +459,7 @@ class _AppRuleRow extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: Tokens.touchMin),
             child: Row(
               children: <Widget>[
-                Icon(icon, size: Tokens.iconLg, color: iconColor),
+                leading,
                 const SizedBox(width: Tokens.s12),
                 Expanded(
                   child: Column(

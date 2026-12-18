@@ -5,6 +5,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -69,6 +70,13 @@ abstract class AutoRulesGateway {
     bool forceRefresh = false,
   });
 
+  /// 加载已匹配已装应用的图标字节（key → 图像字节）；失败返回空 map。
+  Future<Map<String, Uint8List>> loadAppIcons({
+    required RuleCatalogDto catalog,
+    required InstalledMatchResult match,
+    bool forceRefresh = false,
+  });
+
   /// 读取自动记账页的内置应用开关（用于详情/列表提示「自动记账页已关闭」）。
   Future<List<AutoAppDto>> loadAutoApps();
 
@@ -88,6 +96,11 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
       bool forceRefresh,
     )?
     installedMatcher,
+    Future<Map<String, Uint8List>> Function(
+      List<Map<String, Object?>> items,
+      bool forceRefresh,
+    )?
+    loadAppIcons,
     Future<List<AutoAppDto>> Function()? autoAppsLoader,
     Future<void> Function(String key, bool enabled)? appEnabledSetter,
   }) : _rulesDirProvider = rulesDirProvider ?? _defaultRulesDir,
@@ -98,6 +111,13 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
            ((List<Map<String, Object?>> apps, bool forceRefresh) =>
                PlatformChannel.matchInstalledApps(
                  apps,
+                 forceRefresh: forceRefresh,
+               )),
+       _loadAppIcons =
+           loadAppIcons ??
+           ((List<Map<String, Object?>> items, bool forceRefresh) =>
+               PlatformChannel.loadInstalledAppIcons(
+                 items,
                  forceRefresh: forceRefresh,
                )),
        _autoAppsLoader = autoAppsLoader ?? autoApps,
@@ -114,6 +134,11 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
     bool forceRefresh,
   )
   _installedMatcher;
+  final Future<Map<String, Uint8List>> Function(
+    List<Map<String, Object?>> items,
+    bool forceRefresh,
+  )
+  _loadAppIcons;
   final Future<List<AutoAppDto>> Function() _autoAppsLoader;
   final Future<void> Function(String key, bool enabled) _appEnabledSetter;
 
@@ -226,6 +251,52 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
     addAll(app.probePackages);
     if (out.isEmpty) addAll(app.packages);
     return out;
+  }
+
+  static final RegExp _iconKeyPattern = RegExp(r'^[A-Za-z0-9_.:-]{1,128}$');
+  static final RegExp _exactPackagePattern = RegExp(
+    r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$',
+  );
+
+  /// 图标请求只含 `visible_in_app_tab=true` 且匹配已装的 key；包名限
+  /// 20 个、每个 ≤128 字符的精确包名，跳过前缀 spec/重复项。
+  static List<String> _iconProbePackagesFor(RuleAppDto app) {
+    final out = <String>[];
+    for (final p in _probePackagesFor(app)) {
+      if (out.length >= 20) break;
+      if (p.length > 128) continue;
+      if (p.startsWith('.') || p.contains('..')) continue;
+      if (!_exactPackagePattern.hasMatch(p)) continue;
+      if (!out.contains(p)) out.add(p);
+    }
+    return out;
+  }
+
+  @override
+  Future<Map<String, Uint8List>> loadAppIcons({
+    required RuleCatalogDto catalog,
+    required InstalledMatchResult match,
+    bool forceRefresh = false,
+  }) async {
+    final seen = <String>{};
+    final items = <Map<String, Object?>>[];
+    for (final app in catalog.apps) {
+      if (!app.visibleInAppTab) continue;
+      if (!seen.add(app.key)) continue;
+      if (!match.isInstalled(app.key)) continue;
+      if (!_iconKeyPattern.hasMatch(app.key)) continue;
+      items.add(<String, Object?>{
+        'key': app.key,
+        'probePackages': _iconProbePackagesFor(app),
+      });
+      if (items.length >= 50) break;
+    }
+    if (items.isEmpty) return const <String, Uint8List>{};
+    try {
+      return await _loadAppIcons(items, forceRefresh);
+    } catch (_) {
+      return const <String, Uint8List>{};
+    }
   }
 
   @override

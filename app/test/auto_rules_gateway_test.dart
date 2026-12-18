@@ -1,5 +1,6 @@
 // 规则管理网关：覆盖写回/回滚、已装匹配候选、分组排序（ADR-0082 §5.6/§5.7）。
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/l10n.dart';
@@ -366,6 +367,102 @@ void main() {
     expect(sent, hasLength(50));
     expect(sent!.first['key'], 'k00');
     expect(sent!.last['key'], 'k49');
+  });
+
+  test(
+    'loadAppIcons：只送 visible 且已装 key，probe 精确包名去重/跳 spec，forceRefresh 透传',
+    () async {
+      List<Map<String, Object?>>? sent;
+      bool? sentForce;
+      final gateway = BridgeAutoRulesGateway(
+        loadAppIcons: (items, force) async {
+          sent = items;
+          sentForce = force;
+          return <String, Uint8List>{
+            'wechat': Uint8List.fromList(<int>[9]),
+          };
+        },
+      );
+      final catalog = _catalog(<RuleAppDto>[
+        _app(key: 'wechat', probePackages: const <String>['com.tencent.mm']),
+        _app(key: 'wechat', probePackages: const <String>['com.other']),
+        _app(
+          key: 'alipay',
+          probePackages: const <String>['com.eg.android.AlipayGphone'],
+        ),
+        _app(key: 'hidden', visible: false),
+        _app(
+          key: 'meituan',
+          probePackages: const <String>[
+            'com.sankuai.',
+            'com.sankuai.meituan',
+            'com.sankuai.meituan',
+            'bad pkg',
+          ],
+        ),
+      ]);
+      const match = InstalledMatchResult(
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
+          'hidden': InstalledAppStatus(key: 'hidden', installed: true),
+          'meituan': InstalledAppStatus(key: 'meituan', installed: true),
+        },
+      );
+      final icons = await gateway.loadAppIcons(
+        catalog: catalog,
+        match: match,
+        forceRefresh: true,
+      );
+      expect(sentForce, isTrue);
+      expect(sent!.map((e) => e['key']).toList(), <String>[
+        'wechat',
+        'meituan',
+      ]);
+      expect(sent!.first['probePackages'], <String>['com.tencent.mm']);
+      expect(sent![1]['probePackages'], <String>['com.sankuai.meituan']);
+      expect(icons['wechat'], <int>[9]);
+    },
+  );
+
+  test('loadAppIcons：异常返回空 map；无已装候选不调用原生', () async {
+    var calls = 0;
+    final thrown = BridgeAutoRulesGateway(
+      loadAppIcons: (items, force) async {
+        calls++;
+        throw StateError('boom');
+      },
+    );
+    final catalog = _catalog(<RuleAppDto>[_app(key: 'wechat')]);
+    const installed = InstalledMatchResult(
+      apps: <String, InstalledAppStatus>{
+        'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+      },
+    );
+    expect(
+      await thrown.loadAppIcons(catalog: catalog, match: installed),
+      isEmpty,
+    );
+    expect(calls, 1);
+    expect(
+      await thrown.loadAppIcons(
+        catalog: catalog,
+        match: const InstalledMatchResult(
+          apps: <String, InstalledAppStatus>{
+            'wechat': InstalledAppStatus(key: 'wechat', installed: false),
+          },
+        ),
+      ),
+      isEmpty,
+    );
+    expect(
+      await thrown.loadAppIcons(
+        catalog: catalog,
+        match: const InstalledMatchResult(error: 'installed_apps_failed'),
+      ),
+      isEmpty,
+    );
+    expect(calls, 1);
   });
 
   test('groupRuleApps：可见过滤/去重/已装在前/原生 order 排序/缺失稳定', () {

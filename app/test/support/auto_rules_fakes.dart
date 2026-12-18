@@ -1,5 +1,6 @@
 // 规则管理页 widget 测试共用假网关与合成 DTO。
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
@@ -182,9 +183,11 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
   RuleCatalogDto catalog;
   InstalledMatchResult match;
   List<AutoAppDto> autoApps;
+  Map<String, Uint8List> icons = <String, Uint8List>{};
   Object? loadError;
   Object? writeError;
   Object? setAppEnabledError;
+  Object? loadIconsError;
   Future<RuleCatalogDto> Function()? onLoad;
   Future<RuleCatalogDto> Function(
     RuleAppDto app,
@@ -192,9 +195,17 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
     Map<String, SceneOverrideValue> scenes,
   )?
   onWrite;
+  Future<Map<String, Uint8List>> Function(
+    RuleCatalogDto catalog,
+    InstalledMatchResult match,
+    bool forceRefresh,
+  )?
+  onLoadIcons;
 
   int loadCalls = 0;
   final List<bool> forceRefreshCalls = <bool>[];
+  final List<({List<String> keys, bool forceRefresh})> iconCalls =
+      <({List<String> keys, bool forceRefresh})>[];
   final List<
     ({String key, bool ignoreVersion, Map<String, SceneOverrideValue> scenes})
   >
@@ -288,6 +299,28 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
   }) async {
     forceRefreshCalls.add(forceRefresh);
     return match;
+  }
+
+  @override
+  Future<Map<String, Uint8List>> loadAppIcons({
+    required RuleCatalogDto catalog,
+    required InstalledMatchResult match,
+    bool forceRefresh = false,
+  }) async {
+    final seen = <String>{};
+    final keys = <String>[];
+    for (final app in catalog.apps) {
+      if (!app.visibleInAppTab) continue;
+      if (!seen.add(app.key)) continue;
+      if (!match.isInstalled(app.key)) continue;
+      keys.add(app.key);
+    }
+    iconCalls.add((keys: keys, forceRefresh: forceRefresh));
+    if (onLoadIcons != null) {
+      return onLoadIcons!(catalog, match, forceRefresh);
+    }
+    if (loadIconsError != null) throw loadIconsError!;
+    return icons;
   }
 
   @override
