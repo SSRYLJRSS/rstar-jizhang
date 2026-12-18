@@ -6,6 +6,7 @@
 - 依据：`AUTORULE-UI-plan-r9.md`（两路复查 PASS；owner 2026-12-17 对 Q1–Q4 的拍板与全部 r8/r9 裁定）。
 - 范围：规则目录与显式场景、用户覆盖文件、v1 订阅存储与运行时、动态采集白名单、规则管理前端所需公共契约、`.rstar` v3/v4 规则备份与恢复语义。
 - 约束：金额 `i64` 分、时间 `i64` UTC 毫秒；不引入新 Rust/pub 依赖（无 serde/regex/JSON5；严格 JSON 与 v1 子集求值器零依赖自研）；不换框架、不改包名/DB schema/CSV 列/既有 JNI 签名、不手改生成物。
+- 修订注记（2026-12-18，owner 已批准公共边界）：v1 规则包校验/运行时语义、严格 JSON 共享层与错误映射（含移除 GKD 探针与 `gkd_unsupported`）、版本信息贯通与多版本组、`auto_overrides.ini` 的 `[version:<app_key>]` 段、作者 Skill/工具/共享向量等由 [ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md) 修订；本文件既有决策正文保持原文。
 
 ## 背景
 
