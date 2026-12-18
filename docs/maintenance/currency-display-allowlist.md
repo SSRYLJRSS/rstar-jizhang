@@ -25,7 +25,7 @@
 | 4 | `.code` / `.symbol` 且接收者为币种表达式：标识符 `currency`、`effective`、`scopeCurrency`、`displayCurrency`、`bookCurrency`、`mainCurrency`、`targetCurrency`、`currencyInfo`、`effectiveCurrency`（含 `?.`），以及 `CurrencyScope.currencyOf/maybeCurrencyOf(...)`、`displayCurrencyFor* (...)` 的返回值；`issue.code`、`callback.code`、`FxException.code`、`c.code`、`e.code`、`error.code` 不命中 | `app/lib/src` 全部 |
 | 5 | `.unit` 成员访问或 `unit:` 展示 | `app/lib/src` 全部 |
 | 6 | Dart 字符串字面量内容中的 `¥`/`￥`、字面 `$`、ISO 代码 `CNY`/`USD`/`JPY`/`EUR`/`HKD`（前后非 ASCII 字母）；扫描器跳过注释，按单/双/三引号、raw string、转义词法提取字面内容并剥离 `${...}`（平衡花括号）与 `$identifier` 插值；`\$` 解码为字面 `$`；raw string 末尾紧邻结束引号的 `$` 视为正则结尾锚点不计 | `app/lib/src` 全部（排除项见下表） |
-| 7 | `pages/create_page.dart` 不得出现 `CurrencyWheelPicker(`、`_pickCurrency`、`convertCurrencyAmount`、`convertAmount`；`pages/create/create_data_source.dart` 不得出现 `loadCurrencies`、`convertAmount` | 仅这两个文件 |
+| 7 | `pages/create_page.dart` 不得出现 `CurrencyWheelPicker`（含构造函数与 `.show(` 入口）、`_pickCurrency`、`convertCurrencyAmount`、`convertAmount`；`pages/create/create_data_source.dart` 不得出现 `loadCurrencies`、`convertAmount` | 仅这两个文件 |
 
 失败信息格式为 `文件:行 规则 N ...`。
 

@@ -82,8 +82,8 @@ impl TemplateFields {
         let raw_amount = json_i64(src, "amountCents");
         let raw_currency_amount = json_i64(src, "currencyAmountCents");
         // 旧外币模板的 amountCents 是基准币金额、原币金额在 currencyAmountCents；
-        // 读取旧 JSON 时非零币种优先取原币金额（新写入统一走主币 identity，不再
-        // 产生这两类旧形态）。
+        // 读取旧 JSON 时非零币种优先取原币金额（UI 新模板与明细提取固定主币
+        // identity；外部 save_template_on 非零币种调用仍保留旧形态）。
         let amount_cents = if currency_id != 0 {
             raw_currency_amount.or(raw_amount)
         } else {

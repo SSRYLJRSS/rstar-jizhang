@@ -152,7 +152,7 @@ final RegExp _displayReceiverCode = RegExp(
   r'displayCurrencyFor\w*\s*\([^)]*\)\s*\??\.\s*(code|symbol)\b',
 );
 final RegExp _createWheel = RegExp(
-  r'CurrencyWheelPicker\s*\(|\b_pickCurrency\b|\bconvertCurrencyAmount\b|'
+  r'\bCurrencyWheelPicker\b|\b_pickCurrency\b|\bconvertCurrencyAmount\b|'
   r'\bconvertAmount\b',
 );
 final RegExp _createSourceCurrency = RegExp(
@@ -997,7 +997,7 @@ final g = item.symbol;
       final violations = scanCurrencyDisplay(
         _mem(
           _createPagePath,
-          'CurrencyWheelPicker(items: []);\n_pickCurrency();',
+          'CurrencyWheelPicker.show(context: context);\n_pickCurrency();',
         ),
       );
       expect(violations.where((v) => v.contains('规则 7')), hasLength(2));
