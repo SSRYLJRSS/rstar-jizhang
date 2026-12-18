@@ -174,3 +174,29 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 - `target/` 与 `app/build/` **不要手动删**。
 - `scripts/prune-build-cache.sh`（hook 每 10 次 Bash 调用节流执行）把 cargo 缓存压在 25GiB 以内。
 - 预览：`bash scripts/prune-build-cache.sh --dry-run`。
+
+## 7. 规则作者 Skill 工具（C5）
+
+- 要求 Python 3.8+，只用标准库（零第三方、不联网、无子进程、不改输入文件）；不依赖 `datetime`/locale。
+- 门禁 `scripts/check-rule-skill.sh`（已接入 `scripts/gate.sh`）自动依次探测可执行的 `python3`、`python`、
+  `py -3`（会实际运行并检查版本 ≥3.8），全部不可用则失败；Windows 上若 `python3` 是应用商店别名或不存在，
+  直接用 `python` 或 `py -3`。
+- 常用命令（仓库根或解压后的 `rstar-rule-author/` Skill 根执行，Windows 可把 `python3` 换成 `python` / `py -3`）：
+
+```bash
+python3 skills/rstar-rule-author/scripts/validate_rule_pack.py path/to/pack.json --lint
+python3 skills/rstar-rule-author/scripts/simulate_rule_pack.py \
+  --pack path/to/pack.json --fixture path/to/case.json --json
+python3 skills/rstar-rule-author/scripts/self_test.py --root .
+bash scripts/check-rule-skill.sh
+```
+
+- 打包默认输出 `dist/rstar-rule-author-skill-v1.zip`（零依赖、不联网；`dist/` 被忽略，不提交）；解压后可运行
+  `python <解压>/rstar-rule-author/scripts/self_test.py --root <解压>/rstar-rule-author` 复核。对外分发前先获
+  owner 明确请求。
+- Windows 上 `core.autocrlf=true` 会让 `docs/rules/rule-pack-v1.md` 与 `.sha256` 工作树为 CRLF（提交 blob 为
+  LF）；`self_test.py`/打包器校验规范 sha 时在原始字节不匹配时接受仅由 CRLF→LF 还原后的摘要，打包仍逐字节
+  复制磁盘文件；`sha256sum -c rule-pack-v1.sha256` 需 LF 工作树或忽略行尾差异。不要为此改规范 md 或校验和。
+- 工具错误（退出码 1/2）只打印稳定错误码、字段路径与简短 detail，不输出绝对路径、输入原文、完整 URL 或
+  token；`--json` 为固定键序紧凑输出。测试只用合成数据与测试设备，取证后按
+  `skills/rstar-rule-author/references/evidence-collection.md` 清理 `/sdcard/window.xml` 与本地临时文件。

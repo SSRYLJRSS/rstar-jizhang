@@ -239,6 +239,16 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 - **备份与兼容**：`.rstar` v3/v4 原样拷贝 `auto_overrides.ini`，新备份恢复后保留手选；旧备份无 `[version:]` 段时恢复后等同自动选择。v1/v2 备份恢复仍只替换账本与照片，保持本机规则设置。orphan `[version:]` 段与其他保留内容共同占用 256 KiB 覆盖文件上限并保留，超限时写方拒绝并报 `overrides_too_large`。
 - **运行语义**：模板空结果回退顺序、金额/UTC+8 时间/订单号净化按冻结规范执行；OCR 币种区分非法 ISO 与非法币种不匹配；JNI 优先采用规则净化后的订单号，缺失时回退既有强订单号/OCR 订单号查找。
 
+## 5.6 规则作者 Skill 与规则包工具（C5）
+
+- **仓库内容**：`skills/rstar-rule-author/`（`SKILL.md`、`VERSION=1`、`references/` 教程/证据采集/发布更新/排障、`templates/` 合法合成模板、`scripts/` 零依赖 Python 校验/模拟/自测与共享实现）；`scripts/package_rule_skill.py` 打包器与 `scripts/check-rule-skill.sh` 门禁步。规范/示例/测试向量的唯一源仍是 `docs/rules/`，仓库 Skill 源不提交副本；本次不改 Rust/Dart/原生代码与 `.so`，不重编 APK。
+- **工具要求**：Python 3.8+ 标准库即可，零第三方、不联网、无子进程、无 `eval`/`exec`/`datetime`/locale，也不修改输入文件。校验/模拟/自测命令与 Windows `python` / `py -3` 替代见 `docs/maintenance/pitfalls.md` 第 7 节与 `skills/rstar-rule-author/SKILL.md`。
+- **打包**：`python scripts/package_rule_skill.py` 默认输出 `dist/rstar-rule-author-skill-v1.zip`（`dist/` 忽略，不提交）。zip 顶层固定 `rstar-rule-author/`，`references/rule-pack-v1.md` 与 `.sha256` 从 `docs/rules/` 逐字节原样复制（无头注/不改写），`SKILL.md` 与教程只把指向 `docs/rules/` 的链接改为包内本地相对路径；`references/SOURCES.md` 记录来源路径与 sha 文件名，`SHA256SUMS` 覆盖包内除自身外全部文件（相对 `rstar-rule-author/` 根目录，可在包根 `sha256sum -c SHA256SUMS`）。打包前校验 `sha256(rule-pack-v1.md)` 与 sha 文件一致；Windows 检出因 autocrlf 为 CRLF 时校验同时接受仅由 CRLF 还原 LF 的摘要，打包字节仍与磁盘文件一致。
+- **门禁与自测**：`bash scripts/check-rule-skill.sh` 自动查找可执行 `python3`/`python`/`py -3`（找不到失败），静态检查 `skills/**/*.md` 相对链接，调用打包器到临时目录并解压，断言顶层、`cmp` 包内规范 md/sha 与 `docs/rules/` 字节一致、`SHA256SUMS` 全部匹配、包内 md 链接存在、模板可校验，并运行仓库根与解压包内 `self_test.py`（当前向量 validation 130 / simulate 55 / override 21、examples 2；override 只校验信封/必需 id/下限/形状，语义由 Rust/Dart 测试消费）。`scripts/gate.sh` 已含该步骤。
+- **安装与分发**：解压 zip 后把 `rstar-rule-author/` 目录整体复制到 agent harness 的 skills 目录即可使用；也可直接使用仓库内 `skills/rstar-rule-author/` 源。**对外分发**（GitHub Release 资产、附件、群文件等）必须先获得 owner 明确请求；默认只在仓库内与本地验证，不自动发布、不把 zip 提交到仓库。
+- **隐私与清理**：教程与证据采集只使用测试设备与合成数据（合成包名 `com.example.*`、保留域名 `*.example.invalid`），不接触真实账单、截图、订单号、商户、账户或令牌；取证后清理测试设备 `/sdcard/window.xml` 与本地临时 XML/截图/pack/fixture/overrides/解压目录（清单见 `skills/rstar-rule-author/references/evidence-collection.md`）。v4 明文备份包含规则覆盖、订阅及 `sourceUrl`/`updateBaseUrl` 等 URL，任何拿到文件的人可读；备份不携带 token，但仍需向用户明确提醒。工具错误只输出稳定错误码、字段路径与简短 detail，不含绝对路径、输入原文、完整 URL/token。
+- **发布说明建议（面向普通用户可读）**：告知现在提供“规则作者技能包”，可用于编写/校验规则包；规则包继续采用严格 JSON 校验，旧开发版规则包需按最新规范重新导出；更新规则包需保持 id 不变并提高版本号，更新失败保留原规则包；测试与取证请只用测试设备和合成数据；使用明文备份（v4）时注意备份内包含规则、订阅与更新地址，请妥善保管。
+
 ## 6. 回滚
 
 分支保护用 classic API 设置，只开了禁 force-push 与禁删除，直推仍允许。删除保护：

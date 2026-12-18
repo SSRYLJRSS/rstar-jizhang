@@ -17,27 +17,29 @@
 
 ## 校验、模拟与 Skill 工具
 
-以下目录与脚本由后续实施卡片创建和维护，规则包 v1 冻结规范已锁定其契约（入口路径用代码路径文字列出，本页暂不设链接）：
-
-- `docs/rules/test-vectors/{validation,simulate,override}-cases.json`：三端共享的严格 JSON 测试向量（信封 `vectorSchema=1`、`suite`、`spec="rule-pack-v1"`、唯一 kebab-case `id`；下限 validation ≥80、simulate ≥40、override ≥15，必需 id 见规范附录 A）。
-- `docs/rules/CHANGELOG.md`：规则规范/作者工具变更记录（只追加）。
-- `skills/rstar-rule-author/`：仓库 Skill 源（`SKILL.md`、`VERSION`、`references/`、`templates/`、`scripts/{validate_rule_pack.py,simulate_rule_pack.py,self_test.py}`）；不提交规范/示例/向量的副本。
-- `scripts/package_rule_skill.py` 与 `scripts/check-rule-skill.sh`：零依赖打包 zip（规范 Markdown 与 sha 文件逐字节原样复制、`SHA256SUMS`、包内自测）与门禁检查。
+- 共享测试向量：[`validation-cases.json`](test-vectors/validation-cases.json)、[`simulate-cases.json`](test-vectors/simulate-cases.json)、[`override-cases.json`](test-vectors/override-cases.json)（信封 `vectorSchema=1`、`suite`、`spec="rule-pack-v1"`、唯一 kebab-case `id`；下限 validation ≥80、simulate ≥40、override ≥15，必需 id 见规范附录 A；override 语义由 Rust/Dart 测试消费）。
+- 规则作者变更记录：[`CHANGELOG.md`](CHANGELOG.md)（只追加）。
+- 仓库 Skill 源：[`../../skills/rstar-rule-author/SKILL.md`](../../skills/rstar-rule-author/SKILL.md)（`VERSION`、`references/` 教程与排障、`templates/` 合成模板、`scripts/` 唯一实现；不提交规范/示例/向量副本）。教程入口：[`authoring-tutorial.md`](../../skills/rstar-rule-author/references/authoring-tutorial.md)、[`evidence-collection.md`](../../skills/rstar-rule-author/references/evidence-collection.md)、[`publishing-and-updates.md`](../../skills/rstar-rule-author/references/publishing-and-updates.md)、[`troubleshooting.md`](../../skills/rstar-rule-author/references/troubleshooting.md)；模板：[`minimal.json`](../../skills/rstar-rule-author/templates/minimal.json)、[`multi-version.json`](../../skills/rstar-rule-author/templates/multi-version.json)。
+- 工具脚本：[`validate_rule_pack.py`](../../skills/rstar-rule-author/scripts/validate_rule_pack.py)、[`simulate_rule_pack.py`](../../skills/rstar-rule-author/scripts/simulate_rule_pack.py)、[`self_test.py`](../../skills/rstar-rule-author/scripts/self_test.py)（共享实现 `rule_common.py`/`rule_validate.py`/`rule_sim.py` 同目录随包分发）。
+- 打包与门禁：[`package_rule_skill.py`](../../scripts/package_rule_skill.py)（零依赖打包 zip：规范 Markdown 与 sha 文件逐字节原样复制、`references/SOURCES.md`、`SHA256SUMS`，输出默认 `dist/rstar-rule-author-skill-v1.zip`，不提交）与 [`check-rule-skill.sh`](../../scripts/check-rule-skill.sh)（找 `python3`/`python`/`py -3`、静态检查 `skills/**/*.md` 链接、临时打包解压并 `cmp` 规范 md/sha、校验 `SHA256SUMS` 与包内链接、运行仓库根与解压包内自测；已接入 `scripts/gate.sh`）。
 - `docs/rules/rule-pack-v1.md` 附录 A 给出 `simulate` fixture/overrides/expect 形状、`reason` 枚举与优先级、OCR 币种分层、`validation` 的 `inputBase64` 形状及 CLI 契约。
 
-计划中的校验/模拟用法（Python 3.8+ 标准库、零第三方、无网络/无子进程、不改输入文件；具体以 Skill 内脚本为准）：
+用法（Python 3.8+ 标准库、零第三方、无网络/无子进程、不改输入文件；Windows 上可用 `python` 或 `py -3` 替代 `python3`）：
 
 ```sh
 python3 skills/rstar-rule-author/scripts/validate_rule_pack.py path/to/pack.json --lint
 python3 skills/rstar-rule-author/scripts/simulate_rule_pack.py --pack path/to/pack.json --fixture path/to/fixture.json --json
+python3 skills/rstar-rule-author/scripts/self_test.py --root .
+bash scripts/check-rule-skill.sh
 ```
 
 - `validate_rule_pack.py` 退出码：0 合法（`--lint` 返回 `{ok:true,warnings}`），1 内容非法（含 >1 MiB `file_too_large`、坏 UTF-8 `invalid_utf8`、JSON/schema/字段错；`--json` 输出 `{ok:false,errors:[{code,path,detail}]}`），2 环境/用法错（缺参/未知参数/路径不存在/不可读/目录）。
 - `simulate_rule_pack.py` 退出码同 validate：0 包含合法无命中（`draft:null`+`reason`）；`--pack` 按 `importedAtMs=0` 包装成单元素 packs（fixture 内 packs 忽略）；`--fixture` 读取 fixture/overrides 而忽略 expect；`--overrides` 提供时整体替代 fixture 的 overrides；fixture/overrides 文件 >2 MiB 或 IO/参数错误为退出码 2，内容非法为 1。
 - 共享向量由 Rust/Dart/Python 三端断言信封、下限、必需 id 与同码结果；`self_test.py --root <dir>` 支持仓库根与打包 Skill 根双探测，断言规范 sha256、跑全部 validation/simulate 用例与 examples，并校验 override 信封/必需 id/下限（override 语义由 Rust/Dart 测试消费）。打包后的 Skill 目录复制到 harness skills 目录即可使用；对外分发 zip 需先获 owner 明确请求。
 
-## 隐私与排障约定
+## 隐私、清理与排障约定
 
-- 只用合成规则、合成商户/订单号与测试设备取证；不要提交真实账单、真实截图、真实包内敏感数据、凭据或令牌。测试设备取证后清理临时文件（如 `/sdcard/window.xml` 与本地临时副本）。
+- 只用合成规则、合成商户/订单号与测试设备取证；不要提交真实账单、真实截图、真实包内敏感数据、凭据或令牌。测试设备取证后清理临时文件（如 `/sdcard/window.xml` 与本地临时副本）；完整清理清单见 [`evidence-collection.md`](../../skills/rstar-rule-author/references/evidence-collection.md)。
 - 工具错误与日志只输出稳定错误码、字段路径和简短 detail，不含绝对路径、输入原文、完整 URL/token；v4 明文备份包含规则/订阅及来源 URL，任何拿到文件的人可读，需向用户明示。
-- 常见校验错误优先查 `rule-pack-v1.md` §3（字段表/校验顺序）、§4（运行语义）、§7（稳定错误码）与附录 A（向量/CLI）；示例非法应在 C0 修订示例，而不是在后续卡片改示例或放宽冻结规范。
+- 打包与分发：`package_rule_skill.py` 只复制仓库唯一源且不提交 `dist/`；打包 zip 复制到 harness skills 目录即可使用，对外分发（Release 资产等）必须先获仓库 owner 明确请求。
+- 常见校验错误优先查 `rule-pack-v1.md` §3（字段表/校验顺序）、§4（运行语义）、§7（稳定错误码）与附录 A（向量/CLI），以及 [`troubleshooting.md`](../../skills/rstar-rule-author/references/troubleshooting.md)；示例非法应在 C0 修订示例，而不是在后续卡片改示例或放宽冻结规范。

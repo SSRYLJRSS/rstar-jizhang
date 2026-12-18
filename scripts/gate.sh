@@ -145,6 +145,10 @@ step "check-docs" \
   "bash scripts/check-docs.sh" \
   bash scripts/check-docs.sh
 
+step "check-rule-skill" \
+  "bash scripts/check-rule-skill.sh" \
+  bash scripts/check-rule-skill.sh
+
 restore_lock
 
 if [ "$fail" -eq 0 ]; then
