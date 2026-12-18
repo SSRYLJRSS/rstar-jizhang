@@ -5,7 +5,7 @@
 ## 冻结规范与校验和
 
 - [`rule-pack-v1.md`](rule-pack-v1.md)：规则包 v1 冻结规范正文（严格 JSON 限额、字段表、校验顺序、运行语义、版本组、更新协议、错误码、测试向量信封与 CLI 契约）。
-- `rule-pack-v1.sha256`：`rule-pack-v1.md` 原始字节的 SHA-256，格式为 `<64 位小写 hex>  rule-pack-v1.md`。在 `docs/rules/` 下可运行 `sha256sum -c rule-pack-v1.sha256` 校验。
+- `rule-pack-v1.sha256`：`rule-pack-v1.md` 原始字节的 SHA-256，格式为 `<64 位小写 hex>  rule-pack-v1.md`。在 `docs/rules/` 下可运行 `sha256sum -c rule-pack-v1.sha256` 校验。根 `.gitattributes` 固定 `docs/rules/**` 与 `skills/**` 为 `-text`，冻结规范与 sha 文件必须保持 LF；校验和只按原始字节计算，不做行尾规范化。
 - 规范语义已冻结（2026-12-18 owner 批准公共边界，见 `docs/adr/ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md` 与 `docs/adr/ADR-0082-auto-rule-catalog-and-overrides.md`）。修改规范字节须同步更新校验和；改变校验/运行语义须新 ADR 或新 schema 版本，不得原地变更 v1 语义。
 
 ## 示例（严格 JSON，合成数据）

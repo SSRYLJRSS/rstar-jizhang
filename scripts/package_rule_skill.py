@@ -161,7 +161,7 @@ def build_package(stage_root):
         sha_text = sha_bytes.decode("utf-8")
     except UnicodeDecodeError:
         raise PackageError("rule-pack-v1.sha256 is not valid UTF-8")
-    digest, normalized = verify_spec_sha(md_bytes, sha_text)
+    digest = verify_spec_sha(md_bytes, sha_text)
     if digest is None:
         raise PackageError("rule-pack-v1.md SHA-256 does not match rule-pack-v1.sha256")
     write_bytes(os.path.join(root, "references", "rule-pack-v1.md"), md_bytes)
@@ -182,11 +182,6 @@ def build_package(stage_root):
         "- `references/rule-pack-v1.sha256` ← `docs/rules/rule-pack-v1.sha256`（逐字节原样复制；"
         "校验和文件名 `rule-pack-v1.md`，SHA-256 `" + digest + "`）"
     )
-    if normalized:
-        sources.append(
-            "- 注：打包时检测到工作树规范 md 为 CRLF 行尾（Windows autocrlf），校验接受 LF 规范化字节摘要；"
-            "包内 md 与磁盘字节逐字节一致。"
-        )
     sources.append("- `examples/` ← `docs/rules/examples/`（逐字节复制）")
     sources.append("- `test-vectors/` ← `docs/rules/test-vectors/`（逐字节复制）")
     sources.append("- `scripts/` ← `skills/rstar-rule-author/scripts/`（逐字节复制，唯一实现）")
@@ -275,7 +270,11 @@ def main(argv):
     else:
         out_path = os.path.abspath(out_arg)
 
-    stage = tempfile.mkdtemp(prefix="rstar-rule-skill-")
+    try:
+        stage = tempfile.mkdtemp(prefix="rstar-rule-skill-")
+    except OSError:
+        sys.stderr.write("error: cannot create temporary directory\n")
+        return 2
     try:
         try:
             root, digest, file_count = build_package(stage)
@@ -284,10 +283,17 @@ def main(argv):
         except PackageError as exc:
             sys.stderr.write("error: " + str(exc) + "\n")
             return 1
-        parent = os.path.dirname(out_path)
-        if parent and not os.path.isdir(parent):
-            os.makedirs(parent)
-        shutil.copyfile(tmp_zip, out_path)
+        except OSError:
+            sys.stderr.write("error: cannot stage package files\n")
+            return 2
+        try:
+            parent = os.path.dirname(out_path)
+            if parent and not os.path.isdir(parent):
+                os.makedirs(parent)
+            shutil.copyfile(tmp_zip, out_path)
+        except OSError:
+            sys.stderr.write("error: cannot write output zip\n")
+            return 2
         sys.stdout.write("rule-pack-v1.md sha256: " + digest + "\n")
         sys.stdout.write("files: %d\n" % file_count)
         sys.stdout.write("zip sha256: " + zip_digest + "\n")

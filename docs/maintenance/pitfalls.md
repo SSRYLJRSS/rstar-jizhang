@@ -194,9 +194,11 @@ bash scripts/check-rule-skill.sh
 - 打包默认输出 `dist/rstar-rule-author-skill-v1.zip`（零依赖、不联网；`dist/` 被忽略，不提交）；解压后可运行
   `python <解压>/rstar-rule-author/scripts/self_test.py --root <解压>/rstar-rule-author` 复核。对外分发前先获
   owner 明确请求。
-- Windows 上 `core.autocrlf=true` 会让 `docs/rules/rule-pack-v1.md` 与 `.sha256` 工作树为 CRLF（提交 blob 为
-  LF）；`self_test.py`/打包器校验规范 sha 时在原始字节不匹配时接受仅由 CRLF→LF 还原后的摘要，打包仍逐字节
-  复制磁盘文件；`sha256sum -c rule-pack-v1.sha256` 需 LF 工作树或忽略行尾差异。不要为此改规范 md 或校验和。
+- 根 `.gitattributes` 已固定 `docs/rules/** -text` 与 `skills/** -text`，冻结规范、sha 与 Skill 源在 Windows
+  工作树也保持 LF（禁用 autocrlf 行尾转换）。`self_test.py`/打包器/门禁只接受原始字节
+  `sha256(rule-pack-v1.md) == rule-pack-v1.sha256` 记录值，不做 CRLF→LF 规范化；冻结规范与 sha 必须为 LF，
+  工作树被改成 CRLF 时必须失败。可在 `docs/rules/` 运行 `sha256sum -c rule-pack-v1.sha256` 复核。不要为此改
+  规范 md 或校验和。
 - 工具错误（退出码 1/2）只打印稳定错误码、字段路径与简短 detail，不输出绝对路径、输入原文、完整 URL 或
   token；`--json` 为固定键序紧凑输出。测试只用合成数据与测试设备，取证后按
   `skills/rstar-rule-author/references/evidence-collection.md` 清理 `/sdcard/window.xml` 与本地临时文件。

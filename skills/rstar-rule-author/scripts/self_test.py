@@ -378,7 +378,7 @@ def check_spec_sha(root, kind):
             sha_text = handle.read().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         fail_and_exit("spec: invalid_sha_file")
-    verified, _normalized = verify_spec_sha(md_bytes, sha_text)
+    verified = verify_spec_sha(md_bytes, sha_text)
     if verified is None:
         tokens = sha_text.strip().split()
         if tokens and len(tokens[0]) == 64 and tokens[0] == tokens[0].lower():

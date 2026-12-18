@@ -20,10 +20,12 @@
   locale。要求 Python 3.8+。
 - Windows 上若 `python3` 不存在或指向不可用别名，依次尝试 `python`、`py -3`；门禁脚本会自动探测可执行的
   `python3` / `python` / `py -3`。脚本路径在 Windows 上用正斜杠或相对路径。
-- 打包器与 `self_test.py` 校验规范 md 与 `.sha256`：原始字节 sha256 必须等于 sha 文件；Windows 检出若因
-  autocrlf 把 LF 转成 CRLF，会在原始字节不匹配时额外接受仅由 `\r\n` 还原为 `\n` 后的摘要（提交的 LF blob
-  摘要仍必须一致），并保持打包字节与磁盘文件逐字节相同。若仍有 `sha256_mismatch`，先确认 `docs/rules/rule-pack-v1.md`
-  与 `rule-pack-v1.sha256` 未被改动；没有明确 ADR/owner 批准不要修改规范字节或校验和。
+- 打包器与 `self_test.py` 校验规范 md 与 `.sha256`：冻结规范与 sha 文件必须使用 LF 行尾（根 `.gitattributes`
+  固定 `docs/rules/** -text` 与 `skills/** -text`，禁用 Windows autocrlf），且只接受原始字节
+  `sha256(rule-pack-v1.md)` 严格等于 sha 文件记录值，不做 CRLF→LF 规范化；工作树被改成 CRLF 会报
+  `sha256_mismatch`。可在 `docs/rules/` 或解压包 `references/` 下运行 `sha256sum -c rule-pack-v1.sha256` 复核。
+  若仍报 `sha256_mismatch`，先确认 `rule-pack-v1.md` 与 `rule-pack-v1.sha256` 未被改动或改行尾；没有明确
+  ADR/owner 批准不要修改规范字节或校验和。
 
 ## 校验/导入稳定错误码
 
@@ -53,7 +55,7 @@ App `packageNames → scenes → rules → name`；Rule `id → name → mode �
 - **深度/长度/集合**：根容器算第 1 层，第 33 层拒绝；字符串按 UTF-8 字节计 ≤4096（中文 1 字符 3 字节，不能
   按字符数估）；对象/数组最多 2000 项。校验向量里 `depth-32-ok` / `string-4096-ok` / `collection-2000-ok` 用
   未知顶层键承载边界值，期望是 `unsupported_rule_feature`，表示严格层通过但结构校验拒绝。
-- **重复键**：`{"a":1,"a":2}` 与 `{"a":1,"a":2}` 都报 `invalid_json`（按解码后的键判断）。
+- **重复键**：`{"a":1,"a":2}` 与 `{"a":1,"\u0061":2}` 都报 `invalid_json`（按解码后的键判断；第二例中 `\u0061` 解码后同为键 `a`）。
 - **控制字符**：任意解码字符串（键或值）含 `U+0000–001F` 或 `U+007F–009F` 报 `invalid_json`，例如转义
   `"\u0001"` 解码后仍非法；模板里也不要放控制字符。
 - **模板**：`emit.type` 必须是字面量 `expense|income|transfer`（写 `{kind}` 报 `invalid_json`）；`emit.amount`

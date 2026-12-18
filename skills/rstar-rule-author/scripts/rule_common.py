@@ -780,23 +780,22 @@ def parse_unique_trimmed_strings(value, field, min_len, max_len, max_chars):
 def verify_spec_sha(md_bytes, sha_text):
     """Verify md_bytes against a sha256 file line ("<64hex>  rule-pack-v1.md").
 
-    Windows checkouts with core.autocrlf convert LF to CRLF without changing the
-    committed blob; accept the LF-normalized digest when raw bytes differ only by
-    CRLF pairs.  Returns (digest, normalized_flag) or (None, None).
+    The frozen spec and sha file must remain LF with no line-ending conversion;
+    only the raw md_bytes digest is accepted.  Returns the digest or None.
     """
+    if "\r" in sha_text:
+        return None
     tokens = sha_text.strip().split()
     if not tokens:
-        return None, None
+        return None
     recorded = tokens[0]
     if len(recorded) != 64 or recorded != recorded.lower():
-        return None, None
+        return None
     if len(tokens) > 1 and tokens[1].lstrip("*") != "rule-pack-v1.md":
-        return None, None
+        return None
+    if b"\r" in md_bytes:
+        return None
     raw_digest = hashlib.sha256(md_bytes).hexdigest()
     if raw_digest == recorded:
-        return recorded, False
-    if b"\r\n" in md_bytes:
-        normalized = md_bytes.replace(b"\r\n", b"\n")
-        if hashlib.sha256(normalized).hexdigest() == recorded:
-            return recorded, True
-    return None, None
+        return recorded
+    return None

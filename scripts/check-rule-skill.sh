@@ -2,9 +2,10 @@
 # 规则作者 Skill 门禁：
 # 1) 找可执行的 Python 3.8+（python3 / python / py -3，找不到失败）；
 # 2) 静态检查 skills/**/*.md 的相对 Markdown 链接存在；
-# 3) 打包到临时目录并解压，断言 zip 顶层仅 rstar-rule-author/、规范 md/sha 文件逐字节一致、
-#    SHA256SUMS 覆盖且全部匹配、包内 md 链接存在、模板可校验；
-# 4) 运行仓库根与解压包内 self_test.py，打印规范 sha256 与各 suite 用例数。
+# 3) 打包到临时目录并解压，断言 zip 顶层仅 rstar-rule-author/、规范 md/sha 文件逐字节一致且
+#    原始字节 sha256 严格匹配（LF，无 CRLF 规范化）、SHA256SUMS 覆盖且全部匹配、包内 md 链接存在；
+# 4) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；
+# 5) 运行仓库根与解压包内 self_test.py，打印规范 sha256 与各 suite 用例数。
 set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
@@ -208,14 +209,20 @@ for dirpath, _dirnames, filenames in os.walk(pkg_root):
             if not os.path.exists(resolved):
                 fail("broken markdown link in " + rel_doc + ": " + target)
 
-# Spec checksum verification (same logic as self_test/package).
+# Spec checksum verification: raw md bytes must match the sha file exactly.
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
 from rule_common import verify_spec_sha  # noqa: E402
 
-md_bytes = open(os.path.join(pkg_root, "references", "rule-pack-v1.md"), "rb").read()
-sha_text = open(os.path.join(pkg_root, "references", "rule-pack-v1.sha256"), encoding="utf-8").read()
-digest, _normalized = verify_spec_sha(md_bytes, sha_text)
-if digest is None:
+with open(os.path.join(pkg_root, "references", "rule-pack-v1.md"), "rb") as handle:
+    md_bytes = handle.read()
+with open(os.path.join(pkg_root, "references", "rule-pack-v1.sha256"), "rb") as handle:
+    sha_bytes = handle.read()
+if b"\r" in md_bytes or b"\r" in sha_bytes:
+    fail("packaged rule-pack-v1.md/.sha256 must use LF line endings")
+sha_text = sha_bytes.decode("utf-8")
+raw_digest = hashlib.sha256(md_bytes).hexdigest()
+digest = verify_spec_sha(md_bytes, sha_text)
+if digest is None or raw_digest != digest:
     fail("packaged rule-pack-v1.md SHA-256 mismatch")
 zip_digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
 print("rule-pack-v1.md sha256: " + digest)
@@ -231,6 +238,39 @@ cmp -s "$PACKED_ROOT/references/rule-pack-v1.md" "docs/rules/rule-pack-v1.md" \
 cmp -s "$PACKED_ROOT/references/rule-pack-v1.sha256" "docs/rules/rule-pack-v1.sha256" \
   || fail "包内 sha 文件与 docs/rules/rule-pack-v1.sha256 字节不一致"
 echo "cmp: references/rule-pack-v1.md and .sha256 byte-identical to repo"
+
+# 4b) CRLF negative: CRLF→LF digest fallback must not exist.
+echo "== crlf negative check"
+"${PY_CMD[@]}" - "$WORK_DIR/crlf-root" <<'PY' || fail "CRLF 规范 md 负例未被拒绝"
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join("skills", "rstar-rule-author", "scripts"))
+from rule_common import verify_spec_sha
+
+crlf_root = sys.argv[1]
+with open(os.path.join("docs", "rules", "rule-pack-v1.md"), "rb") as handle:
+    md = handle.read()
+with open(os.path.join("docs", "rules", "rule-pack-v1.sha256"), "rb") as handle:
+    sha_bytes = handle.read()
+if b"\r" in md or b"\r" in sha_bytes:
+    print("FAIL: repository rule-pack-v1.md/.sha256 must use LF")
+    sys.exit(1)
+sha = sha_bytes.decode("utf-8")
+crlf = md.replace(b"\n", b"\r\n")
+if verify_spec_sha(crlf, sha) is not None:
+    print("FAIL: verify_spec_sha accepted CRLF spec md")
+    sys.exit(1)
+refs = os.path.join(crlf_root, "references")
+os.makedirs(refs)
+with open(os.path.join(refs, "rule-pack-v1.md"), "wb") as handle:
+    handle.write(crlf)
+with open(os.path.join(refs, "rule-pack-v1.sha256"), "wb") as handle:
+    handle.write(sha_bytes)
+PY
+if "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$WORK_DIR/crlf-root" >/dev/null 2>&1; then
+  fail "CRLF 规范 md 的 self_test 负例意外通过"
+fi
+echo "crlf negative: rejected"
 
 # 5) Templates validate.
 echo "== validate templates"

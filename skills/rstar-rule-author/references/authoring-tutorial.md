@@ -82,8 +82,16 @@
 - 自动选择优先级（只考虑含当前模式规则的候选组）：`names.any` → `names.prefix`（同 tier 前缀字符数长者在
   前）→ 版本码/排除码 → 通用组；同 tier 按首次声明顺序。只尝试版本匹配的组（通用组总匹配），组失败继续
   下一组，命中首个合法草稿即止。
-- 未知版本（name 空/全 ASCII 空白、code 为 None 或负数）只可能匹配通用组；若没有通用组，本包无结果
-  （`version_not_matched`），不会回退到“全部规则”。诊断字段 `version_unknown` 仅在这种情况下为 true。
+- 版本证据：`versionName` ASCII trim 后非空为 name 证据，`versionCode` 非负为 code 证据；两者都缺即“完全未知版本”。
+  完全未知版本只可能匹配通用组（`none`）；若没有通用组，本包无结果（`version_not_matched`），不会回退到
+  “全部规则”。给未知版本保留一条无 `version` 的通用规则。
+- 诊断字段 `version_unknown` 按 §4.9 收窄语义，不等同于“版本完全未知”：仅当 `ignore_version=false`、手动
+  选择无效（无或 stale）、自动评估最终命中通用组（`none`），且本 App **当前模式**存在至少一个约束组因所需
+  证据缺失未参与自动匹配时为 `true`；跨模式约束组不计。约束组需 name（`names.any`/`prefix`）而 name 证据
+  缺失，或需 code（`codes.min`/`codes.max`/`codes.any`/`excludeCodes`）而 code 证据缺失，都算缺少对应证据；
+  自动匹配按已声明条件 AND，因此“部分证据缺失”也可能触发（例如只有 name 有证据、缺 code，而某当前模式组
+  只约束版本码；或反之），不要求 name/code 同时缺失。`ignore_version=true`、有效手选、命中约束组或应用无约束
+  时为 `false`。
 - 手动选择组（`overrides.versionGroups` 中的 64 位小写 hex 组 id）会**跳过版本校验**，只跑该组当前模式规则，
   且不回退自动组；该组当前模式无规则 → `manual_group_missing_for_mode`，规则全失败 →
   `manual_group_no_draft`。存储值不在本 App 分组中视为 stale，按自动评估（模拟器同样按自动路径）。
@@ -119,7 +127,7 @@
 - 只允许 RFC 8259 空白（空格、TAB、LF、CR）；VT/FF 不能当空白；文件开头只允许剥除单个 UTF-8 BOM，
   其它位置出现 BOM 非法。
 - 不接受注释、单引号、无引号键、尾逗号（命中 JSON5 语法探针报 `json5_unsupported`）；不接受 `NaN`/
-  `Infinity`、重复键（按解码后键判断，包括 `a` 与 `a` 视为同键）、孤立代理与尾垃圾。
+  `Infinity`、重复键（按解码后键判断，如 `{"a":1,"\u0061":2}` 中 `\u0061` 解码后同为键 `a`，报 `invalid_json`）、孤立代理与尾垃圾。
 - 深度按容器层数计数：根容器 = 第 1 层，最多 32 层，第 33 层拒绝（`invalid_json`）；标量根合法但规则包
   还必须顶层是对象。
 - 集合（数组/对象）最多 2000 项，第 2001 项拒绝；任意解码字符串（键与值）按 **UTF-8 字节**最多 4096。
@@ -269,8 +277,9 @@ bash scripts/gate.sh
 复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`（仓库 `../../docs/rules/`
 链接改为包内本地相对链接，其他内容不改）、`VERSION`；生成 `references/SOURCES.md` 与覆盖全部文件（除自身外）
 的 `SHA256SUMS`（可通过 `sha256sum -c SHA256SUMS` 在包根校验）；打包前校验规范 md 的 SHA-256 与 sha 文件一致。
-默认输出 `dist/rstar-rule-author-skill-v1.zip`；`dist/` 不提交。Windows 检出若启用 autocrlf 使 md 为 CRLF，
-校验和校验会同时在原始字节不匹配时接受仅由 CRLF 还原为 LF 的字节摘要；打包仍复制磁盘原字节。
+默认输出 `dist/rstar-rule-author-skill-v1.zip`；`dist/` 不提交。冻结规范 md 与 `.sha256` 必须保持 LF（根
+`.gitattributes` 固定 `docs/rules/** -text` 与 `skills/** -text`，禁用 Windows autocrlf）；打包前只接受原始字节
+`sha256(rule-pack-v1.md)` 与 sha 文件记录严格相等，不做 CRLF→LF 规范化，工作树为 CRLF 时会失败。
 
 安装：解压 zip，把 `rstar-rule-author/` 整个目录复制到你的 agent harness skills 目录即可。不要把 zip 或
 规范/示例/向量副本提交回仓库的 `skills/rstar-rule-author/`。对外发布 zip（GitHub Release 等）必须先获得

@@ -658,7 +658,7 @@ void main() {
     expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
     expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
   });
-  test('C4 版本规则卡文案中英成对，无 GKD 残留', () {
+  test('C4 版本规则卡文案中英成对，无旧格式残留', () {
     expect(zh.autoRulesVersionGroupTitle, '版本规则');
     expect(en.autoRulesVersionGroupTitle, 'Version rules');
     expect(zh.autoRulesVersionGroupAuto, '自动选择');
