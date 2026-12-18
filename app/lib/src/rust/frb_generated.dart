@@ -11109,15 +11109,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RuleVersionDto dco_decode_rule_version_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return RuleVersionDto(
       ruleId: dco_decode_String(arr[0]),
       mode: dco_decode_rule_mode_dto(arr[1]),
       kind: dco_decode_String(arr[2]),
       prefix: dco_decode_opt_String(arr[3]),
-      summaryKey: dco_decode_String(arr[4]),
-      summaryArg: dco_decode_opt_String(arr[5]),
+      namesAny: dco_decode_list_String(arr[4]),
+      codesMin: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      codesMax: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      codesAny: dco_decode_list_prim_i_64_strict(arr[7]),
+      excludeCodes: dco_decode_list_prim_i_64_strict(arr[8]),
+      summaryKey: dco_decode_String(arr[9]),
+      summaryArg: dco_decode_opt_String(arr[10]),
     );
   }
 
@@ -14682,6 +14687,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mode = sse_decode_rule_mode_dto(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_prefix = sse_decode_opt_String(deserializer);
+    var var_namesAny = sse_decode_list_String(deserializer);
+    var var_codesMin = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_codesMax = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_codesAny = sse_decode_list_prim_i_64_strict(deserializer);
+    var var_excludeCodes = sse_decode_list_prim_i_64_strict(deserializer);
     var var_summaryKey = sse_decode_String(deserializer);
     var var_summaryArg = sse_decode_opt_String(deserializer);
     return RuleVersionDto(
@@ -14689,6 +14699,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mode: var_mode,
       kind: var_kind,
       prefix: var_prefix,
+      namesAny: var_namesAny,
+      codesMin: var_codesMin,
+      codesMax: var_codesMax,
+      codesAny: var_codesAny,
+      excludeCodes: var_excludeCodes,
       summaryKey: var_summaryKey,
       summaryArg: var_summaryArg,
     );
@@ -17561,6 +17576,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_rule_mode_dto(self.mode, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_opt_String(self.prefix, serializer);
+    sse_encode_list_String(self.namesAny, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.codesMin, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.codesMax, serializer);
+    sse_encode_list_prim_i_64_strict(self.codesAny, serializer);
+    sse_encode_list_prim_i_64_strict(self.excludeCodes, serializer);
     sse_encode_String(self.summaryKey, serializer);
     sse_encode_opt_String(self.summaryArg, serializer);
   }

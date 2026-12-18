@@ -260,7 +260,7 @@ pub fn parse_overrides_text(text: &str) -> ParsedOverrides {
                 } else {
                     key_seen.push(key.clone());
                 }
-                if value == "auto" {
+                if value == "auto" || value.is_empty() {
                     overrides.version_groups.retain(|v| &v.app_key != app_key);
                     continue;
                 }
@@ -576,6 +576,27 @@ modes_off = a11y, bogus
         assert!(!parsed.overrides.loaded);
         assert!(!parsed.overrides.ignore_version("com.tencent.mm"));
         assert!(parsed.warnings.iter().any(|w| w.contains("invalid_schema")));
+    }
+
+    #[test]
+    fn blank_version_group_clears_selection_like_auto() {
+        let id = "a".repeat(64);
+        let text =
+            format!("[meta]\nschema = 1\n[version:sub:example.pack:0]\nversion_group = {id}\n");
+        let parsed = parse_overrides_text(&text);
+        assert_eq!(
+            parsed.overrides.version_group_scoped("sub:example.pack:0"),
+            Some(id.as_str())
+        );
+        assert!(parsed.warnings.is_empty());
+
+        let cleared = format!("{text}version_group =   \n");
+        let parsed = parse_overrides_text(&cleared);
+        assert_eq!(
+            parsed.overrides.version_group_scoped("sub:example.pack:0"),
+            None
+        );
+        assert_eq!(parsed.warnings, vec!["line 5: duplicate_key".to_string()]);
     }
 
     #[test]

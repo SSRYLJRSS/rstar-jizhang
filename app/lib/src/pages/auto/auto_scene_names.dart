@@ -102,60 +102,66 @@ String versionPrefixText(String? prefix) {
   return p.endsWith('.') ? '$p*' : p;
 }
 
-/// 单条规则版本约束摘要（summary_key 由 Rust 返回，UI 只选模板）。
-String versionConstraintText(RuleVersionDto v, RstarStrings s) {
-  final key = v.summaryKey.trim();
-  switch (key) {
-    case 'ruleVersionNone':
-      return s.ruleVersionNone;
-    case 'ruleVersionPrefix':
-      final text = versionPrefixText(v.summaryArg ?? v.prefix);
-      return text.isEmpty ? s.ruleVersionNone : text;
-    case 'ruleVersionNames':
-      final arg = (v.summaryArg ?? '').trim();
-      return arg.isEmpty ? s.ruleVersionNone : arg;
-    case 'ruleVersionCodes':
-      return s.ruleVersionCodes;
-  }
-  if (v.kind == 'none') return s.ruleVersionNone;
-  if (v.kind == 'prefix') {
-    final text = versionPrefixText(v.prefix ?? v.summaryArg);
-    return text.isEmpty ? s.ruleVersionNone : text;
-  }
-  final arg = (v.summaryArg ?? '').trim();
-  return arg.isNotEmpty ? arg : s.ruleVersionCodes;
-}
-
-/// 版本组摘要（§5.4）：`names.any`、prefix、codes 范围/列表、排除版本码以 ` · ` 连接；
-/// 无任何条件时显示 `ruleVersionNone`。
-String versionGroupSummary(RuleVersionGroupDto group, RstarStrings s) {
+/// 版本约束摘要（规则 DTO 与版本组 DTO 共用）：`names.any`、prefix、
+/// codes 范围/列表、排除版本码以 ` · ` 拼装；无任何条件时显示 `ruleVersionNone`。
+String versionConstraintSummary({
+  required List<String> namesAny,
+  required String? prefix,
+  required int? codesMin,
+  required int? codesMax,
+  required Iterable<Object?> codesAny,
+  required Iterable<Object?> excludeCodes,
+  required RstarStrings s,
+}) {
   final parts = <String>[];
-  if (group.namesAny.isNotEmpty) {
-    parts.add(group.namesAny.join(', '));
+  if (namesAny.isNotEmpty) {
+    parts.add(namesAny.join(', '));
   }
-  final prefix = versionPrefixText(group.prefix);
-  if (prefix.isNotEmpty) parts.add(prefix);
-  final int? codesMin = group.codesMin?.toInt();
-  final int? codesMax = group.codesMax?.toInt();
+  final prefixText = versionPrefixText(prefix);
+  if (prefixText.isNotEmpty) parts.add(prefixText);
   if (codesMin != null || codesMax != null) {
     parts.add(s.autoRulesVersionGroupCodesRange(codesMin, codesMax));
   }
-  if (group.codesAny.isNotEmpty) {
+  if (codesAny.isNotEmpty) {
     parts.add(
       s.autoRulesVersionGroupCodesAny(
-        group.codesAny.map((v) => v.toString()).join(', '),
+        codesAny.map((v) => v.toString()).join(', '),
       ),
     );
   }
-  if (group.excludeCodes.isNotEmpty) {
+  if (excludeCodes.isNotEmpty) {
     parts.add(
       s.autoRulesVersionGroupExcludeCodes(
-        group.excludeCodes.map((v) => v.toString()).join(', '),
+        excludeCodes.map((v) => v.toString()).join(', '),
       ),
     );
   }
   return parts.isEmpty ? s.ruleVersionNone : parts.join(' · ');
 }
+
+/// 单条规则版本约束摘要（结构字段由 Rust 归一，Dart 只拼展示文案）。
+String versionConstraintText(RuleVersionDto v, RstarStrings s) =>
+    versionConstraintSummary(
+      namesAny: v.namesAny,
+      prefix: v.prefix,
+      codesMin: v.codesMin?.toInt(),
+      codesMax: v.codesMax?.toInt(),
+      codesAny: v.codesAny,
+      excludeCodes: v.excludeCodes,
+      s: s,
+    );
+
+/// 版本组摘要（§5.4）：结构同 [versionConstraintSummary]。
+String versionGroupSummary(RuleVersionGroupDto group, RstarStrings s) =>
+    versionConstraintSummary(
+      namesAny: group.namesAny,
+      prefix: group.prefix,
+      codesMin: group.codesMin?.toInt(),
+      codesMax: group.codesMax?.toInt(),
+      codesAny: group.codesAny,
+      excludeCodes: group.excludeCodes,
+      s: s,
+    );
 
 /// 应用级忽略版本副标题里的约束摘要（去重、场景顺序）。
 String ignoreVersionConstraintText(RuleAppDto app, RstarStrings s) {

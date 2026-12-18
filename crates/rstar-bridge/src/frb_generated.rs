@@ -11043,6 +11043,11 @@ impl SseDecode for crate::api::RuleVersionDto {
         let mut var_mode = <crate::api::RuleModeDto>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
         let mut var_prefix = <Option<String>>::sse_decode(deserializer);
+        let mut var_namesAny = <Vec<String>>::sse_decode(deserializer);
+        let mut var_codesMin = <Option<i64>>::sse_decode(deserializer);
+        let mut var_codesMax = <Option<i64>>::sse_decode(deserializer);
+        let mut var_codesAny = <Vec<i64>>::sse_decode(deserializer);
+        let mut var_excludeCodes = <Vec<i64>>::sse_decode(deserializer);
         let mut var_summaryKey = <String>::sse_decode(deserializer);
         let mut var_summaryArg = <Option<String>>::sse_decode(deserializer);
         return crate::api::RuleVersionDto {
@@ -11050,6 +11055,11 @@ impl SseDecode for crate::api::RuleVersionDto {
             mode: var_mode,
             kind: var_kind,
             prefix: var_prefix,
+            names_any: var_namesAny,
+            codes_min: var_codesMin,
+            codes_max: var_codesMax,
+            codes_any: var_codesAny,
+            exclude_codes: var_excludeCodes,
             summary_key: var_summaryKey,
             summary_arg: var_summaryArg,
         };
@@ -14078,6 +14088,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::RuleVersionDto {
             self.mode.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.prefix.into_into_dart().into_dart(),
+            self.names_any.into_into_dart().into_dart(),
+            self.codes_min.into_into_dart().into_dart(),
+            self.codes_max.into_into_dart().into_dart(),
+            self.codes_any.into_into_dart().into_dart(),
+            self.exclude_codes.into_into_dart().into_dart(),
             self.summary_key.into_into_dart().into_dart(),
             self.summary_arg.into_into_dart().into_dart(),
         ]
@@ -16494,6 +16509,11 @@ impl SseEncode for crate::api::RuleVersionDto {
         <crate::api::RuleModeDto>::sse_encode(self.mode, serializer);
         <String>::sse_encode(self.kind, serializer);
         <Option<String>>::sse_encode(self.prefix, serializer);
+        <Vec<String>>::sse_encode(self.names_any, serializer);
+        <Option<i64>>::sse_encode(self.codes_min, serializer);
+        <Option<i64>>::sse_encode(self.codes_max, serializer);
+        <Vec<i64>>::sse_encode(self.codes_any, serializer);
+        <Vec<i64>>::sse_encode(self.exclude_codes, serializer);
         <String>::sse_encode(self.summary_key, serializer);
         <Option<String>>::sse_encode(self.summary_arg, serializer);
     }

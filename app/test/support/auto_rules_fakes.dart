@@ -19,6 +19,11 @@ RuleVersionDto versionDto({
   RuleModeDto mode = RuleModeDto.a11Y,
   String kind = 'none',
   String? prefix,
+  List<String> namesAny = const <String>[],
+  int? codesMin,
+  int? codesMax,
+  List<int> codesAny = const <int>[],
+  List<int> excludeCodes = const <int>[],
   String summaryKey = 'ruleVersionNone',
   String? summaryArg,
 }) => RuleVersionDto(
@@ -26,6 +31,11 @@ RuleVersionDto versionDto({
   mode: mode,
   kind: kind,
   prefix: prefix,
+  namesAny: namesAny,
+  codesMin: codesMin,
+  codesMax: codesMax,
+  codesAny: Int64List.fromList(codesAny),
+  excludeCodes: Int64List.fromList(excludeCodes),
   summaryKey: summaryKey,
   summaryArg: summaryArg,
 );

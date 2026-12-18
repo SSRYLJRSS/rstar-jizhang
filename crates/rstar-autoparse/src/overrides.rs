@@ -1,9 +1,11 @@
-//! 用户覆盖纯数据（ADR-0082）：`auto_overrides.ini` 的解析在 bridge 层，本模块只做
-//! 零 IO 的查表与生效判定。
+//! 用户覆盖纯数据（ADR-0082 / ADR-0084）：`auto_overrides.ini` 的解析在 bridge 层，
+//! 本模块只做零 IO 的查表与生效判定。
 //!
-//! 键只有 `[app:<pkg_spec>]` 与 `[scene:<pkg_spec>:<scene_id>]` 两套。查询按运行时
-//! 包名原样进行：先精确包名段，再无则覆盖它的最长前缀段；不做大小写折叠，不经过
-//! canonical app key。
+//! 键有三套：`[app:<pkg_spec>]`、`[scene:<pkg_spec>:<scene_id>]` 与
+//! `[version:<app_key>]`。前两者按运行时包名原样查询（先精确包名段，再无则最长
+//! 前缀段；不做大小写折叠、不经过 canonical app key）；`version_groups` 由
+//! `version_group_scoped(app_key)` 按 `sub:<pack_id>:<app_index>` **精确匹配**
+//! 查表，不参与包名前缀回退，空值/无记录表示自动选择。
 
 use crate::catalog::{RuleMode, SCENES};
 

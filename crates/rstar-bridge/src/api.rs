@@ -14030,6 +14030,16 @@ pub struct RuleVersionDto {
     pub kind: String,
     /// 版本前缀（仅 prefix）。
     pub prefix: Option<String>,
+    /// 精确 versionName 列表（UTF-8 字节序，与版本组同源）。
+    pub names_any: Vec<String>,
+    /// versionCode 最小值。
+    pub codes_min: Option<i64>,
+    /// versionCode 最大值。
+    pub codes_max: Option<i64>,
+    /// 精确 versionCode 列表（升序，与版本组同源）。
+    pub codes_any: Vec<i64>,
+    /// 排除 versionCode 列表（升序，与版本组同源）。
+    pub exclude_codes: Vec<i64>,
     /// l10n 模板键（不拼中文）。
     pub summary_key: String,
     /// 模板参数（如前缀原文）。
@@ -27857,6 +27867,213 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         assert!(snap3.contains("version=3\n"), "{snap3}");
         assert!(snap3.contains("watch=com.example.pay\n"), "{snap3}");
         assert_eq!(crate::subscription::native_watched_version(), 3);
+        drop(_guard);
+    }
+
+    fn m4_crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = if crc & 1 != 0 { 0xEDB8_8320 } else { 0 };
+                crc = (crc >> 1) ^ mask;
+            }
+        }
+        !crc
+    }
+
+    fn m4_store_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let name_bytes = name.as_bytes();
+            let offset = u32::try_from(out.len()).unwrap();
+            let crc = m4_crc32(data);
+            let size = u32::try_from(data.len()).unwrap();
+            let name_len = u16::try_from(name_bytes.len()).unwrap();
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&name_len.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&name_len.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let cd_offset = u32::try_from(out.len()).unwrap();
+        let cd_size = u32::try_from(central.len()).unwrap();
+        out.extend_from_slice(&central);
+        let count = u16::try_from(entries.len()).unwrap();
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    fn m4_legacy_plain_v2_pkg(src_db: &std::path::Path, out: &std::path::Path) {
+        use sha2::Digest as _;
+        use std::fmt::Write as _;
+
+        let db = std::fs::read(src_db).unwrap();
+        let digest = sha2::Sha256::digest(&db);
+        let mut sha = String::with_capacity(64);
+        for b in digest {
+            write!(sha, "{b:02x}").unwrap();
+        }
+        let manifest = format!(
+            "rstar-backup\nversion=2\nencryption=none\ncreated_ms=1700000000000\n\
+             db_entry=db.sqlite\ndb_size={}\ndb_sha256={sha}\nphoto_count=0\n",
+            db.len()
+        );
+        let zip = m4_store_zip(&[
+            ("manifest.txt", manifest.as_bytes()),
+            ("db.sqlite", db.as_slice()),
+        ]);
+        std::fs::write(out, zip).unwrap();
+    }
+
+    fn m4_restore_manual_version_case(password: Option<&str>, expected_version: u32) {
+        const NONE_GROUP_ID: &str =
+            "022bf45c5e27afde9ba2a15fe5261f234b55b746ab829e77e85fc314b26e4899";
+        let root = unique_temp_dir("m4-restore-version");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "manual-version-restore");
+        let (new_sub, new_bytes) = m4_wrapper("new.pack", "com.example.pay");
+        let new_ov = format!(
+            "[meta]\nschema = 1\n[version:sub:new.pack:0]\nversion_group = {NONE_GROUP_ID}\n"
+        );
+        let pkg = root.join(format!("manual-v{expected_version}.rstar"));
+        m4_write_pkg(
+            &src_db,
+            &pkg,
+            Some(new_ov.as_bytes()),
+            Some((&new_sub, &new_bytes)),
+            password,
+        );
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            password.map(str::to_string),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert_eq!(preview.format_version, expected_version);
+        assert!(preview.rules_in_backup);
+        assert_eq!(preview.rules_restore_mode, RstarRulesRestoreMode::Replace);
+        commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap();
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            new_ov.as_bytes()
+        );
+        let parsed = crate::overrides::parse_overrides_text(&new_ov);
+        assert_eq!(
+            parsed.overrides.version_group_scoped("sub:new.pack:0"),
+            Some(NONE_GROUP_ID)
+        );
+        crate::overrides::clear_overrides_cache();
+        let cat = crate::subscription::rule_catalog_at(Some(&rules_dir));
+        let app = cat.apps.iter().find(|a| a.key == "sub:new.pack:0").unwrap();
+        assert_eq!(app.selected_version_group.as_deref(), Some(NONE_GROUP_ID));
+        assert!(!app.version_group_fallback);
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_restore_v3_v4_preserves_manual_version_selection() {
+        m4_restore_manual_version_case(Some("pass1234"), 3);
+        m4_restore_manual_version_case(None, 4);
+    }
+
+    #[test]
+    fn rstar_restore_v2_keeps_local_rules_and_manual_version_selection() {
+        const NONE_GROUP_ID: &str =
+            "022bf45c5e27afde9ba2a15fe5261f234b55b746ab829e77e85fc314b26e4899";
+        let root = unique_temp_dir("m4-restore-v2-local");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let local_ov = format!(
+            "[meta]\nschema = 1\n[version:sub:new.pack:0]\nversion_group = {NONE_GROUP_ID}\n"
+        );
+        let local_ov_bytes = local_ov.as_bytes().to_vec();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), &local_ov_bytes).unwrap();
+        let (sub_name, sub_bytes) = m4_wrapper("new.pack", "com.example.pay");
+        std::fs::write(sub_dir.join(&sub_name), &sub_bytes).unwrap();
+        let first = crate::subscription::refresh_watched(&rules_dir, false).unwrap();
+        assert_eq!(first.version, 1);
+        let snap_before = std::fs::read(rules_dir.join("watched_snapshot.txt")).unwrap();
+
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "legacy-v2-backup");
+        let pkg = root.join("legacy-v2.rstar");
+        m4_legacy_plain_v2_pkg(&src_db, &pkg);
+        let preview =
+            inspect_rstar_backup(pkg.to_string_lossy().to_string(), None, 1_700_000_000_100)
+                .unwrap();
+        assert_eq!(preview.format_version, 2);
+        assert!(!preview.rules_in_backup);
+        assert!(!preview.rule_override_present);
+        assert_eq!(preview.rule_subscription_count, 0);
+        assert_eq!(
+            preview.rules_restore_mode,
+            RstarRulesRestoreMode::KeepLocalLegacy
+        );
+        commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap();
+
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            local_ov_bytes
+        );
+        assert_eq!(std::fs::read(sub_dir.join(&sub_name)).unwrap(), sub_bytes);
+        assert_eq!(
+            std::fs::read(rules_dir.join("watched_snapshot.txt")).unwrap(),
+            snap_before
+        );
+        let parsed = crate::overrides::parse_overrides_text(&local_ov);
+        assert_eq!(
+            parsed.overrides.version_group_scoped("sub:new.pack:0"),
+            Some(NONE_GROUP_ID)
+        );
         drop(_guard);
     }
 

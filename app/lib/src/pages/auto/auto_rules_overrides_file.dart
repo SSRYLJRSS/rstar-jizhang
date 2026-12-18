@@ -2,8 +2,9 @@
 //
 // 只生成规范化 schema 1 文件，仅写非默认值；不属于本次覆盖键的合法段与
 // 顶层注释原样保留（orphan 段让删除订阅后重新导入同名场景可恢复设置）。
-// 未知段类型/坏行只丢弃，不猜测语义；写入使用同目录临时文件 + 原子替换，
-// 失败保留旧文件，超过 256 KiB 直接拒绝写。
+// 无法识别的段头按原始段块逐字节保留（含原行尾、空白与注释），不猜测语义；
+// 仅无法构成段头的顶层坏行丢弃。写入使用同目录临时文件 + 原子替换，失败
+// 保留旧文件，超过 256 KiB 直接拒绝写。
 library;
 
 import 'dart:convert';
@@ -92,12 +93,12 @@ class AutoOverridesFile {
     final keys = overrideKeys.toSet();
     final sceneIds = scenes.keys.toSet();
 
-    // 解析现有文件：保留顶层注释、合法 orphan 段与未受管/保留的 version 段。
+    // 解析现有文件：保留顶层注释、合法 orphan 段、未受管/保留的 version 段与
+    // 原始未知段块。
     final preserved = <List<String>>[];
     List<String>? exactChunk;
     _Section? current;
     var droppingTarget = false;
-    var droppingUnknown = false;
     final lines = existing.split('\n');
     for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
       final rawLine = lines[lineIndex];
@@ -111,14 +112,14 @@ class AutoOverridesFile {
         _flushExact(preserved, exactChunk);
         exactChunk = null;
         droppingTarget = false;
-        droppingUnknown = false;
         if (current != null) {
           _finishSection(preserved, current);
           current = null;
         }
         final parsed = _parseHeader(trimmed);
         if (parsed == null) {
-          droppingUnknown = true;
+          // 未知段逐字节保留原始块到下一个段头/文件末尾。
+          exactChunk = <String>[rawLine];
           continue;
         }
         final keyword = parsed.$1;
@@ -155,7 +156,6 @@ class AutoOverridesFile {
         exactChunk.add(rawLine);
         continue;
       }
-      if (droppingUnknown) continue;
       if (current != null) {
         current.body.add(rawLine);
         continue;

@@ -76,7 +76,7 @@ void main() {
     expect(off, '[meta]\nschema = 1\n');
   });
 
-  test('保留合法 orphan 段与顶层注释；丢弃未知段与坏行；重建 meta', () {
+  test('保留合法 orphan 段、未知原样段与顶层注释；坏行丢弃；重建 meta', () {
     const existing = '''
 # 用户注释：保留
 [meta]
@@ -108,7 +108,8 @@ ignore_version = 1
     );
     expect(content, startsWith('[meta]\nschema = 1\n'));
     expect(content, contains('# 用户注释：保留'));
-    expect(content, isNot(contains('apps.old')));
+    // 未知段按原始段块保留，不丢弃也不重写。
+    expect(content, contains('[apps.old]\nignore_version = 1'));
     expect(content, isNot(contains('bad line here')));
     // orphan 段原样保留（含注释）。
     expect(

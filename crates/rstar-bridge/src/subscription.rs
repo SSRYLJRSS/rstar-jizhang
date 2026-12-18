@@ -1497,17 +1497,43 @@ fn version_dto_builtin(rule_id: &str, mode: RuleMode, version: VersionSpec) -> R
         mode: mode_dto(mode),
         kind: kind.to_string(),
         prefix,
+        names_any: Vec::new(),
+        codes_min: None,
+        codes_max: None,
+        codes_any: Vec::new(),
+        exclude_codes: Vec::new(),
         summary_key: summary_key.to_string(),
         summary_arg,
     }
 }
 
+struct NormalizedVersionFields {
+    names_any: Vec<String>,
+    codes_any: Vec<i64>,
+    exclude_codes: Vec<i64>,
+}
+
+fn normalized_version_fields(version: &V1VersionConstraint) -> NormalizedVersionFields {
+    let mut names_any = version.names_any.clone();
+    names_any.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    let mut codes_any = version.codes_any.clone();
+    codes_any.sort_unstable();
+    let mut exclude_codes = version.exclude_codes.clone();
+    exclude_codes.sort_unstable();
+    NormalizedVersionFields {
+        names_any,
+        codes_any,
+        exclude_codes,
+    }
+}
+
 fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint) -> RuleVersionDto {
     let kind = version.kind();
+    let fields = normalized_version_fields(version);
     let (summary_key, summary_arg) = match kind {
         "none" => ("ruleVersionNone", None),
         "prefix" => ("ruleVersionPrefix", version.prefix.clone()),
-        "names" => ("ruleVersionNames", Some(version.names_any.join(", "))),
+        "names" => ("ruleVersionNames", Some(fields.names_any.join(", "))),
         _ => ("ruleVersionCodes", None),
     };
     RuleVersionDto {
@@ -1515,6 +1541,11 @@ fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint)
         mode: mode_dto(mode),
         kind: kind.to_string(),
         prefix: version.prefix.clone(),
+        names_any: fields.names_any,
+        codes_min: version.codes_min,
+        codes_max: version.codes_max,
+        codes_any: fields.codes_any,
+        exclude_codes: fields.exclude_codes,
         summary_key: summary_key.to_string(),
         summary_arg,
     }
@@ -1524,21 +1555,16 @@ fn version_groups_dto(app: &rstar_autoparse::v1rules::V1AppRule) -> Vec<RuleVers
     rstar_autoparse::v1rules::version_groups(app)
         .into_iter()
         .map(|group| {
-            let mut names_any = group.constraint.names_any.clone();
-            names_any.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-            let mut codes_any = group.constraint.codes_any.clone();
-            codes_any.sort_unstable();
-            let mut exclude_codes = group.constraint.exclude_codes.clone();
-            exclude_codes.sort_unstable();
+            let fields = normalized_version_fields(&group.constraint);
             RuleVersionGroupDto {
                 id: group.id,
                 kind: group.constraint.kind().to_string(),
                 prefix: group.constraint.prefix.clone(),
-                names_any,
+                names_any: fields.names_any,
                 codes_min: group.constraint.codes_min,
                 codes_max: group.constraint.codes_max,
-                codes_any,
-                exclude_codes,
+                codes_any: fields.codes_any,
+                exclude_codes: fields.exclude_codes,
                 rule_count: group.rule_count,
             }
         })
@@ -2630,5 +2656,125 @@ mod tests {
             Some(two_id.as_str())
         );
         assert!(!app1.version_group_fallback);
+    }
+    #[test]
+    fn version_dto_sub_keeps_all_mixed_fields_and_utf8_sorted_names() {
+        use rstar_autoparse::v1rules::V1VersionConstraint;
+
+        let prefix_mixed = V1VersionConstraint {
+            prefix: Some("8.0.".to_string()),
+            names_any: Vec::new(),
+            codes_min: Some(100),
+            codes_max: Some(200),
+            codes_any: vec![150, 100],
+            exclude_codes: vec![120, 110],
+        };
+        let dto = version_dto_sub("r.prefix", RuleMode::A11y, &prefix_mixed);
+        assert_eq!(dto.kind, "prefix");
+        assert_eq!(dto.prefix.as_deref(), Some("8.0."));
+        assert!(dto.names_any.is_empty());
+        assert_eq!(dto.codes_min, Some(100));
+        assert_eq!(dto.codes_max, Some(200));
+        assert_eq!(dto.codes_any, vec![100, 150]);
+        assert_eq!(dto.exclude_codes, vec![110, 120]);
+        assert_eq!(dto.summary_key, "ruleVersionPrefix");
+        assert_eq!(dto.summary_arg.as_deref(), Some("8.0."));
+
+        let names_mixed = V1VersionConstraint {
+            prefix: Some("8.0.".to_string()),
+            names_any: vec![
+                "😀".to_string(),
+                "8.0.50".to_string(),
+                "\u{E000}".to_string(),
+            ],
+            codes_min: Some(100),
+            codes_max: Some(200),
+            codes_any: vec![100, 101],
+            exclude_codes: vec![150],
+        };
+        let dto = version_dto_sub("r.names", RuleMode::Ocr, &names_mixed);
+        assert_eq!(dto.kind, "names");
+        assert_eq!(dto.prefix.as_deref(), Some("8.0."));
+        assert_eq!(dto.names_any, vec!["8.0.50", "\u{E000}", "😀"]);
+        assert_eq!(dto.codes_min, Some(100));
+        assert_eq!(dto.codes_max, Some(200));
+        assert_eq!(dto.codes_any, vec![100, 101]);
+        assert_eq!(dto.exclude_codes, vec![150]);
+        assert_eq!(dto.summary_key, "ruleVersionNames");
+        assert_eq!(dto.summary_arg.as_deref(), Some("8.0.50, \u{E000}, 😀"));
+    }
+
+    #[test]
+    fn catalog_scene_versions_share_structured_fields_with_version_groups() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("scene-versions-mixed");
+        let raw = r#"{
+  "schema": 1,
+  "id": "mixed.pack",
+  "name": "Mixed constraint",
+  "version": 1,
+  "minEngine": 1,
+  "apps": [
+    {
+      "packageNames": ["com.mix.one"],
+      "scenes": [{"id": "example.mix", "name": "Example"}],
+      "rules": [
+        {
+          "id": "r.mix",
+          "mode": "a11y",
+          "scene": "example.mix",
+          "version": {
+            "names": {"prefix": "8.0.", "any": ["😀", "8.0.50", ""]},
+            "codes": {"min": 100, "max": 200, "any": [150, 100]},
+            "excludeCodes": [120, 110]
+          },
+          "when": {"all": [{"text": "PAY_OK"}]},
+          "emit": {"type": "expense", "amount": "1.00"}
+        }
+      ]
+    }
+  ]
+}"#;
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        let cat = rule_catalog_at(Some(&dir));
+        let app = cat
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:mixed.pack:0")
+            .unwrap();
+        assert_eq!(app.version_groups.len(), 1);
+        let group = &app.version_groups[0];
+        assert_eq!(group.kind, "names");
+        assert_eq!(group.prefix.as_deref(), Some("8.0."));
+        assert_eq!(group.names_any, vec!["8.0.50", "", "😀"]);
+        assert_eq!(group.codes_min, Some(100));
+        assert_eq!(group.codes_max, Some(200));
+        assert_eq!(group.codes_any, vec![100, 150]);
+        assert_eq!(group.exclude_codes, vec![110, 120]);
+        let scene = app.scenes.iter().find(|s| s.id == "example.mix").unwrap();
+        let version = scene
+            .versions
+            .iter()
+            .find(|v| v.rule_id == "r.mix")
+            .unwrap();
+        assert_eq!(version.kind, group.kind);
+        assert_eq!(version.prefix, group.prefix);
+        assert_eq!(version.names_any, group.names_any);
+        assert_eq!(version.codes_min, group.codes_min);
+        assert_eq!(version.codes_max, group.codes_max);
+        assert_eq!(version.codes_any, group.codes_any);
+        assert_eq!(version.exclude_codes, group.exclude_codes);
+        assert_eq!(version.summary_key, "ruleVersionNames");
+        assert_eq!(version.summary_arg.as_deref(), Some("8.0.50, , 😀"));
     }
 }

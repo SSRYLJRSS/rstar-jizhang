@@ -7876,6 +7876,21 @@ class RuleVersionDto {
   /// 版本前缀（仅 prefix）。
   final String? prefix;
 
+  /// 精确 versionName 列表（UTF-8 字节序，与版本组同源）。
+  final List<String> namesAny;
+
+  /// versionCode 最小值。
+  final PlatformInt64? codesMin;
+
+  /// versionCode 最大值。
+  final PlatformInt64? codesMax;
+
+  /// 精确 versionCode 列表（升序，与版本组同源）。
+  final Int64List codesAny;
+
+  /// 排除 versionCode 列表（升序，与版本组同源）。
+  final Int64List excludeCodes;
+
   /// l10n 模板键（不拼中文）。
   final String summaryKey;
 
@@ -7887,6 +7902,11 @@ class RuleVersionDto {
     required this.mode,
     required this.kind,
     this.prefix,
+    required this.namesAny,
+    this.codesMin,
+    this.codesMax,
+    required this.codesAny,
+    required this.excludeCodes,
     required this.summaryKey,
     this.summaryArg,
   });
@@ -7897,6 +7917,11 @@ class RuleVersionDto {
       mode.hashCode ^
       kind.hashCode ^
       prefix.hashCode ^
+      namesAny.hashCode ^
+      codesMin.hashCode ^
+      codesMax.hashCode ^
+      codesAny.hashCode ^
+      excludeCodes.hashCode ^
       summaryKey.hashCode ^
       summaryArg.hashCode;
 
@@ -7909,6 +7934,11 @@ class RuleVersionDto {
           mode == other.mode &&
           kind == other.kind &&
           prefix == other.prefix &&
+          namesAny == other.namesAny &&
+          codesMin == other.codesMin &&
+          codesMax == other.codesMax &&
+          codesAny == other.codesAny &&
+          excludeCodes == other.excludeCodes &&
           summaryKey == other.summaryKey &&
           summaryArg == other.summaryArg;
 }
