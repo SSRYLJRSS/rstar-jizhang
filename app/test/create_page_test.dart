@@ -547,8 +547,16 @@ class _TwoBookSource extends _EmptyCategorySource {
   ];
 }
 
-Widget _host(Widget child) => CurrencyScope(
-  currency: const CurrencyInfo(id: 1, code: 'CNY', symbol: '¥', decimals: 2),
+Widget _host(
+  Widget child, {
+  CurrencyInfo currency = const CurrencyInfo(
+    id: 1,
+    code: 'CNY',
+    symbol: '¥',
+    decimals: 2,
+  ),
+}) => CurrencyScope(
+  currency: currency,
   legacyAuditReadOnly: false,
   child: MaterialApp(
     theme: buildLightTheme(),
@@ -564,6 +572,12 @@ Future<void> _pumpPage(
   _FakeCreateDataSource source, {
   int? editId,
   Future<void> Function()? openCategories,
+  CurrencyInfo currency = const CurrencyInfo(
+    id: 1,
+    code: 'CNY',
+    symbol: '¥',
+    decimals: 2,
+  ),
 }) async {
   await tester.binding.setSurfaceSize(const Size(393, 852));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -574,6 +588,7 @@ Future<void> _pumpPage(
         dataSource: source,
         openCategories: openCategories,
       ),
+      currency: currency,
     ),
   );
   await tester.pumpAndSettle();
@@ -1336,6 +1351,36 @@ void main() {
 
     await _tapVisible(tester, find.text('确认'));
     expect(source.lastSave?.preferentialCents, 123456);
+  });
+
+  testWidgets('优惠金额对话框 JPY 0 位：纯数字预填无后缀单位，按主单位保存', (tester) async {
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(amountCents: 123456, preferentialCents: 12350),
+    );
+    await _pumpPage(
+      tester,
+      source,
+      editId: 5,
+      currency: const CurrencyInfo(
+        id: 3,
+        code: 'JPY',
+        symbol: 'JP¥',
+        decimals: 0,
+      ),
+    );
+
+    await _tapVisible(tester, find.text('优惠 124'));
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, '124');
+    expect(field.decoration?.suffixText, isNull);
+    expect(find.textContaining('JPY'), findsNothing);
+    expect(find.textContaining('¥'), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, '保存').last);
+    await tester.pumpAndSettle();
+    expect(find.text('优惠 124'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave?.preferentialCents, 12400);
   });
 
   testWidgets('优惠/手续费金额对话框拒绝负数（非负域）', (tester) async {

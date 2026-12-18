@@ -250,8 +250,9 @@ pub struct HomeSummary {
 
 /// 明细行（首页「最近明细」/明细列表/编辑回填通用）。
 ///
-/// 分类/账户名已在 Rust 侧解析，Dart 拿到即可渲染（WP-12 起扩展：id 类字段 +
-/// 转账对方 + 原币小字，供行渲染与编辑回填；可空语义按 WP-11 约定由 0/空串承载）。
+/// 分类/账户名已在 Rust 侧解析，Dart 拿到即可渲染（含 id 类字段、转账对方与旧
+/// 原币提示字段；按 ADR-0083 只读页金额纯数字、编辑回填主币金额；可空语义按
+/// WP-11 约定由 0/空串承载）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailDto {
     /// 明细 id
@@ -282,13 +283,14 @@ pub struct DetailDto {
     pub target_account_id: i64,
     /// 转账对方账户名（空 = 无）
     pub target_account_name: String,
-    /// 原币金额（分；0 = 主币直记，无原币小字）
+    /// 兼容旧外币快照的原币金额（分；0 = 主币直记；只读页不据此展示原币）
     pub currency_amount_cents: i64,
     /// 币种 id（0 = 人民币）
     pub currency_id: i64,
     /// 兼容旧列的镜像汇率 ×1000（主币直记 = 1000）
     pub currency_rate_x1000: i64,
-    /// 原币小字（如 `($1.80)`；基准币行 = 空串）——旧 DB 外币明细兼容展示（WP-10c 同款）
+    /// 旧原币提示串（如 `($1.80)`；基准币行 = 空串）——DTO 字段保留兼容，
+    /// 按 ADR-0083 只读页不再展示，金额统一显示主币纯数字
     pub currency_note: String,
     /// 来源（0手动/1语音/2自动/3周期/4导入/5退款/7对账差额；编辑流保持原样回传，Dart 不改）
     pub from_src: i64,
@@ -1309,7 +1311,7 @@ fn list_recent_on(
         .collect())
 }
 
-/// 币种 id → 代码映射（原币小字用；加载失败只影响小字，不影响数据）。
+/// 币种 id → 代码映射（旧 `currency_note` 提示串生成用；加载失败只影响该兼容字段，不影响数据）。
 fn currency_codes(conn: &Connection) -> HashMap<i64, String> {
     let mut map = HashMap::new();
     if let Ok(list) = CurrencyRepo::new(conn).list_all() {
@@ -1320,10 +1322,11 @@ fn currency_codes(conn: &Connection) -> HashMap<i64, String> {
     map
 }
 
-/// `Detail` → 渲染 DTO（名称/方向符号/原币小字全部在 Rust 侧解析好，Dart 只渲染）。
+/// `Detail` → 渲染 DTO（名称/方向符号与旧原币提示串在 Rust 侧解析好；只读页按
+/// ADR-0083 只渲染主币纯数字与方向）。
 ///
-/// 可空列 → 0/空串（WP-11 约定）；原币小字口径同旧 UI `reload_list`：
-/// `($代码 + format_cents(原币分))`，基准币行为空串。
+/// 可空列 → 0/空串（WP-11 约定）；旧原币提示串口径同旧 UI `reload_list`：
+/// `($代码 + format_cents(原币分))`，基准币行为空串（保留兼容，只读页不再展示）。
 fn detail_dto_of(
     d: &Detail,
     c_repo: &CategoryRepo,
@@ -3640,7 +3643,7 @@ fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i6
         return Err(StorageError::Invalid("原账单金额必须大于 0".into()));
     }
     // 外币拆分只有基准币分片输入，没有原币尾差分配规则；直接拒绝，
-    // 避免子单把基准币金额当成原币展示（原币小字消失/金额错位）。
+    // 避免子单丢失原币快照导致金额口径错位。
     if orig.currency_id != RMB_ID || orig.currency_amount_cents.is_some() {
         return Err(StorageError::Invalid("外币账单暂不支持拆分".into()));
     }
@@ -9274,7 +9277,7 @@ pub fn run_cycles_with_schedule(
 /// 报销页数据（待报销支出行 + 合计；口径同旧 ui/reimburse.rs）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReimbursePageDto {
-    /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名与原币小字）
+    /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名，旧原币提示字段保留但不展示）
     pub rows: Vec<DetailDto>,
     /// 全量待报销合计（基准币分；不是当前页求和）
     pub total_cents: i64,
@@ -23651,6 +23654,27 @@ mod tests {
         let copied = TemplateRepo::new(&conn).list_by_book(target).unwrap();
         assert_eq!(copied.len(), 1);
         assert_eq!(copied[0].name, "早餐");
+
+        // 旧外币模板原样复制 JSON，不换算也不改写币种（ADR-0083 已知限制）。
+        let legacy_json = r#"{"detailType":0,"amountCents":100,"currencyAmountCents":100,"currencyId":9,"currencyRateX1000":7123}"#;
+        TemplateRepo::new(&conn)
+            .insert(&Template {
+                book_id: source,
+                name: "外币模板".into(),
+                detail_json: legacy_json.into(),
+                sort: 1,
+                deleted: false,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(copy_templates_to_book_on(&conn, source, target).unwrap(), 2);
+        let copied = TemplateRepo::new(&conn).list_by_book(target).unwrap();
+        let legacy = copied.iter().find(|t| t.name == "外币模板").unwrap();
+        assert_eq!(legacy.detail_json, legacy_json);
+        let fields = rstar_storage::repo::fields_from_json(&legacy.detail_json);
+        assert_eq!(fields.currency_id, 9);
+        assert_eq!(fields.currency_amount_cents, Some(100));
+        assert_eq!(fields.amount_cents, 100);
     }
 
     // ---- P1：账单图片窄接口 set_detail_photos ----
@@ -25382,6 +25406,63 @@ mod tests {
         assert_eq!(f.amount_cents, 712, "提取模板应取明细主币金额");
         assert_ne!(f.amount_cents, 100, "不得把旧原币金额当作主币金额");
         assert_eq!(f.currency_rate_x1000, 1000);
+    }
+
+    #[test]
+    fn single_currency_ui_edit_foreign_detail_normalizes_snapshot() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let usd = c6_usd(&conn, 712_340_000);
+        let now = 1_795_860_000_000;
+        let id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            100,
+            gid,
+            cid,
+            acc,
+            now,
+            "旧外币".into(),
+            usd,
+            "2026-12-15",
+        )
+        .unwrap();
+        let before = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(before.amount_cents, 712);
+        assert_eq!(before.currency_id, usd);
+        assert_eq!(before.currency_amount_cents, Some(100));
+        assert_eq!(before.currency_rate_x1000, 7_123);
+
+        // UI 单币种编辑：按主币金额回填并固定 currencyId 0，快照归一为 identity。
+        save_detail_full_on(
+            &conn,
+            DetailSaveInput {
+                edit_id: id,
+                book_id: DEFAULT_BOOK_ID,
+                detail_type: i64::from(detail_type::EXPENSE),
+                amount_cents: 880,
+                group_id: gid,
+                category_id: cid,
+                account_id: acc,
+                occurred_at_ms: now,
+                now_ms: now + 1,
+                remark: "归一".into(),
+                currency_id: 0,
+                local_date: "2026-12-17".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let after = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(after.amount_cents, 880);
+        assert_eq!(after.currency_id, 0);
+        assert_eq!(after.currency_amount_cents, None);
+        assert_eq!(after.currency_rate_x1000, 1000);
+        assert_eq!(
+            DetailRepo::new(&conn).currency_snapshot(id).unwrap(),
+            (100_000_000, String::new(), "identity".into(), false)
+        );
     }
 
     #[test]

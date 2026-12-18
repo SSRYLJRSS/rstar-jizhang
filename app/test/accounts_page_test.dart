@@ -12,6 +12,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
@@ -123,7 +124,16 @@ Future<void> _pump(
 }
 
 /// 从一条真实路由里打开 Sheet：保存成功后表单会 `pop`，直接作为根路由会破坏导航。
-Future<void> _pumpSheet(WidgetTester tester, Widget sheet) async {
+Future<void> _pumpSheet(
+  WidgetTester tester,
+  Widget sheet, {
+  CurrencyInfo currency = const CurrencyInfo(
+    id: 0,
+    code: 'CNY',
+    symbol: '¥',
+    decimals: 2,
+  ),
+}) async {
   tester.view.physicalSize = const Size(400, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -139,7 +149,11 @@ Future<void> _pumpSheet(WidgetTester tester, Widget sheet) async {
                 context: context,
                 isScrollControlled: true,
                 useSafeArea: true,
-                builder: (_) => sheet,
+                builder: (_) => CurrencyScope(
+                  currency: currency,
+                  legacyAuditReadOnly: false,
+                  child: sheet,
+                ),
               ),
               child: const Text('open-sheet'),
             ),
@@ -464,6 +478,43 @@ void main() {
       expect(captured!.cardNum, '6222');
       expect(captured!.billingDayMode, 1);
       expect(captured!.repayDayType, 1);
+    });
+
+    testWidgets('0 位币种：余额输入纯数字无单位，保存按主单位落分', (tester) async {
+      AccountSaveInput? captured;
+      await _pumpSheet(
+        tester,
+        AccountFormSheet(bookId: 1, save: (input) async => captured = input),
+        currency: const CurrencyInfo(
+          id: 3,
+          code: 'JPY',
+          symbol: 'JP¥',
+          decimals: 0,
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField).first, 'Yen wallet');
+      await tester.tap(find.text('Initial balance'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.00'), findsNothing);
+      expect(find.text('0'), findsWidgets);
+      expect(find.textContaining('¥'), findsNothing);
+      expect(find.textContaining('JPY'), findsNothing);
+
+      await tester.tap(find.text('1'));
+      await tester.pump();
+      await tester.tap(find.text('2'));
+      await tester.pump();
+      await tester.tap(find.text('.'), warnIfMissed: false);
+      await tester.pump();
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(captured, isNotNull);
+      expect(captured!.name, 'Yen wallet');
+      expect(captured!.initialBalanceCents, 1200);
+      expect(captured!.limitCents, 0);
     });
   });
 

@@ -1,7 +1,7 @@
 # ADR-0083：单币种账本方向与纯数字显示层收敛
 
-- 状态：**提议（Proposed，草案随本 PR 提交，待 owner 确认后批准实施）**。本 ADR 为单币种方向（B1/B2/B3/B4）的前置决策记录；公共边界不变（不改 schema/DTO/FRB 签名/CSV 列/备份格式/包名/JNI 符号），B1 起按本 ADR 实施。
-- 日期：2026-12-17。
+- 状态：**已接受（2026-12-18；owner 已确认口径，B1–B4 已实施）**。本 ADR 为单币种方向（B1/B2/B3/B4）的前置决策记录；公共边界不变（不改 schema/DTO/FRB 签名/CSV 列/备份格式/包名/JNI 符号）。
+- 日期：2026-12-17（草案）；实施：B1–B4（2026-12-17 ~ 2026-12-18）。
 - 相关：ADR-0077（多币种账本与汇率，本 ADR 修订其 §7 显示与 Stage 1 外币记账入口口径，保留其余条文）、ADR-0081（schema v12 清理式迁移，CSV v4/DTO 保留不变，旧外币明细展示/编辑按本 ADR）、ADR-0082（自动记账规则目录/覆盖/备份，无展示边界改动）、ADR-0027（本地日历区间）、ADR-0037（v5.2 UI 视觉）、ADR-0031（非人民币账本设计门）。
 - 依据：owner 已确认的单币种口径（2026-12-17）与两路复查通过的实施方案。
 - 范围：全部 Dart 显示层、只读页、输入后缀、跨账本对比与搜索、旧保存筛选归一、模板/旧外币明细的 UI 兼容策略、升级提示在 app 层的配置键、0 位小数展示修复范围；不新增 Rust 拒绝/迁移校验。
@@ -40,14 +40,14 @@
 1. **本阶段只在 UI 写入口固定主币 identity（`currencyId: 0`）；不新增 Rust 拒绝/迁移校验，单币种是 UI 写入约定而非数据库不变量。**
 2. UI 记账/编辑/模板/退款/组合/周期/账户/预算/搜索筛选金额输入等一律按当前有效显示账本币种的 `decimals` 解析，保存固定 `currencyId: 0`（`currencyAmountCents: 0`，identity 约定 `rate_e8=1e8`/`rate_x1000=1000`）。记账页隐藏币种轮盘、`create.currencyUnit`、换算预览、手动汇率入口与最近币种读写。
 3. 旧外币明细（历史备份/CSV v2/v4/旧客户端写入的非零 `currency_id` 行）在只读页只显示主币 `amountCents` 单行数字；编辑按主币 `amountCents` 回填；保存经现有 `resolve_amount_inner` identity 分支与 `update_detail_on_impl`/`write_detail_snapshot` 更新快照为 identity/空值，原币 `currency_id`/`currency_amount_cents`/汇率快照被覆盖；原币信息仅保留在旧备份/历史 CSV 或尚未编辑的旧行中。不新增 Rust 迁移去改写存量明细。
-4. 模板：主币模板与 identity 模板（`currencyId == 0` 或等于当前主币 id）按主币金额正常显示/应用/重命名/删除并归一保存。旧外币模板（`currencyId != 0 && currencyId != 当前主币 id`）为 legacy：只显示 `legacyForeignTemplateHint`（不显示原数值），应用时不把原数值当主币金额（清空金额输入、保留类型/分类/账户/备注等非金额字段）并提示 `legacyForeignTemplateApplied` 需重存；重命名禁用，删除可用。判定 helper 统一定义在 `template_sheet.dart` 顶层并显式接收主币 `CurrencyInfo`（不从 `CurrencyScope` 隐式取值或回落 CNY）。
+4. 模板：主币模板与 identity 模板（`currencyId == 0` 或等于当前主币 id）按主币金额正常显示/应用/重命名/删除并归一保存。旧外币模板（`currencyId != 0 && currencyId != 当前主币 id`）为 legacy：只显示 `legacyForeignTemplateHint`（不显示原数值），应用时不把原数值当主币金额（清空金额输入、保留类型/分类/账户/备注等非金额字段）并提示 `legacyForeignTemplateApplied` 需重存；重命名禁用，删除可用。判定 helper 统一定义在 `template_sheet.dart` 顶层并显式接收主币 `CurrencyInfo`（不从 `CurrencyScope` 隐式取值或回落 CNY）。Rust 模板提取 `fields_from_detail` 同样固定主币 identity 并取明细主币金额（不复制旧外币快照）。
 5. 兼容路径保持现状并如实记录（不是本阶段新增行为）：
    - `save_template_on` 仍校验并允许保存非零 `currency_id` 模板；
    - `resolve_amount_inner`/`convert_currency_amount` 仍保留换算分支与公式；旧/外部调用传非零币种仍可写外币金额/快照；
    - CSV v2/v4 导入仍可在源基准币匹配时写外币行（`currency_id=foreign`、`currency_amount_cents=orig`）；旧备份/旧库迁移保留外币行；
    - `copy_details_on` 克隆完整明细与币种快照；`copy_templates_to_book_on` 原样复制模板 JSON（不换算）；`split_detail` 拒绝外币明细、`merge_details` 要求币种/快照一致，现有约束不改；
    - `save_currency_on` 没有「禁用被使用币种」的拦截校验；`delete_currency_on` 只检查在用的 books/accounts/details（未删），不检查 templates/cycles/软删 details 的引用。本阶段不改这两处，记为既有边界/风险。
-6. 不升 schema v13、不改 CSV v4 列/备份格式/`DetailDto`/`BookDto`/`AppInfo` 结构、不改 FRB 签名（目标 0 个公共 DTO 改动）；不手改生成物/jniLibs/native-artifacts.lock。
+6. 不升 schema v13、不改 CSV v4 列/备份格式/`DetailDto`/`BookDto`/`AppInfo` 结构、不改 FRB 签名（目标 0 个公共 DTO 改动）。生成物禁止手改；Rust 内部实现调整（回收站按显示小数位预格式化、`fields_from_detail` 归一主币 identity）按流程重建双 ABI `.so`、刷新 `jniLibs` 并更新 `scripts/native-artifacts.lock`（`sha256sum -c` 通过）。
 
 ### 4. 0 位小数修复范围
 
@@ -95,11 +95,11 @@
 
 ## 影响（迁移、兼容、测试）
 
-- **数据与公共边界**：无 schema/迁移/备份格式/CSV 列/DTO/FRB 签名/JNI 符号变更；无需重建 bridge 或更新 `native-artifacts.lock`。旧库/旧备份直接打开，旧外币明细与旧模板按上文归一/legacy 策略呈现。
+- **数据与公共边界**：无 schema/迁移/备份格式/CSV 列/DTO/FRB 签名/JNI 符号变更；B3 因 Rust 内部实现调整（回收站/模板提取）重建了双 ABI `.so` 并同步刷新 `jniLibs` 与 `scripts/native-artifacts.lock`（`sha256sum -c` 通过），生成物未手改。旧库/旧备份直接打开，旧外币明细与旧模板按上文归一/legacy 策略呈现。
 - **UI 行为变化**：除首页 Hero 外所有金额显示为纯数字；记账/编辑/模板/退款/组合/输入后缀不再出现币种轮盘、单位后缀与换算预览；保存按主币 identity；跨账本对比去 code 并按有效显示币种身份提示；搜索按目标账本 decimals；旧保存筛选 `currencyId` 归一 `-1`。
 - **不受影响的既有保护**：币种管理/FX/新建账本选择器/隐私开关、`currency_audit=1` 只读与 CNY 显示、`v11_upgrade_notice`、旧 `currency_ui_guard_test.dart` 与旧 allowlist。既有 Rust 多币种测试与兼容路径保留。
 - **测试**：删除被删组件专属测试并迁移有价值用例；更新显示期望为纯数字；新增/保留 Hero 唯一胶囊、旧外币单行主币数字、有效币种对比（含 audit=1 边界）、跨账本 0 位搜索、旧保存筛选归一、旧模板 legacy、回收站/迁移预览/图表 0 位、升级提示等合成回归。全量 `bash scripts/gate.sh` 在最终批收口执行。
-- **守护**：后续批新增精确规则（按接收者表达式匹配 `.code`/`.symbol`、Dart 字符串字面量扫描过滤 `$` 插值、allowlist line-allow/file-exclusion schema），不削弱旧 `currency_ui_guard_test.dart`；不得把普通业务页整文件豁免。
+- **守护**：已新增精确规则守护（按接收者表达式匹配 `.code`/`.symbol`、Dart 字符串字面量扫描过滤 `$` 插值、allowlist line-allow/file-exclusion schema，见 `docs/maintenance/currency-display-allowlist.md`），不削弱旧 `currency_ui_guard_test.dart`；不得把普通业务页整文件豁免。
 
 ## 备选与否决理由
 
