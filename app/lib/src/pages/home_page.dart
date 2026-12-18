@@ -354,15 +354,17 @@ class HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          CardCurrencyHeader(
+          // dart format off
+          CardCurrencyHeader( // currency-display-allow: Hero 唯一胶囊
             label: s.monthBalance,
-            code: currency.code,
+            code: currency.code, // currency-display-allow: Hero 显示有效币种代码
             tier: CurrencyPillTier.balance,
             labelStyle: TextStyle(
               fontSize: Tokens.fontLabel,
               color: scheme.onSurfaceVariant,
             ),
           ),
+          // dart format on
           const SizedBox(height: Tokens.s4),
           MoneyText(
             balance,
