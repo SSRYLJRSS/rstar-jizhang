@@ -9,7 +9,7 @@ use std::fmt;
 
 use rstar_core::{BillKind, DraftBill, TimestampMs};
 
-use crate::{PageKind, ParseOutcome};
+use crate::{PageKind, ParseOutcome, VersionInfo};
 
 /// 单条 OCR 行。几何为原图/内部坐标（调用方负责钳制），置信度为 0–1000 千分位整数。
 #[derive(Clone, PartialEq, Eq)]
@@ -32,8 +32,8 @@ pub struct OcrLine {
 pub struct OcrInput<'a> {
     /// 前台应用包名。
     pub package: &'a str,
-    /// 应用 versionName（空串表示查询不到/未知）。
-    pub version_name: &'a str,
+    /// 版本证据（name/code；JNI 归一后的值）。
+    pub version: VersionInfo<'a>,
     /// OCR 识别出的行。
     pub lines: &'a [OcrLine],
     /// 触发扫描的墙钟毫秒（诊断/上下文）。
@@ -2465,7 +2465,7 @@ pub fn ocr_page_signature(lines: &[OcrLine]) -> String {
     format!("{:016x}", fnv1a64(&parts.join("\n")))
 }
 
-fn is_list_page(lines: &[OcrLine]) -> bool {
+pub(crate) fn is_list_page(lines: &[OcrLine]) -> bool {
     let mut list_anchor = false;
     let mut amount_lines = 0usize;
     for line in lines {
@@ -2644,15 +2644,19 @@ fn match_rule<'a>(
                     status_lines,
                 });
             }
-            let version = input.version_name.trim();
-            if version.is_empty() {
+            let version = input
+                .version
+                .name
+                .map(crate::ascii_trim_v1)
+                .filter(|value| !value.is_empty());
+            let Some(version) = version else {
                 return Ok(RuleMatch {
                     rule,
                     version_unknown: true,
                     all_lines: matched_lines,
                     status_lines,
                 });
-            }
+            };
             if !version.starts_with(prefix) {
                 saw_version_mismatch = true;
                 continue;
@@ -3315,6 +3319,7 @@ pub fn parse_ocr_candidates_with_overrides(
                 category_name: result.category_name,
                 merchant: result.merchant,
                 scene_id: scene_id.clone(),
+                order_id: result.order_id,
                 blocked: None,
             };
             return Ok(OcrParsed {
@@ -3484,7 +3489,7 @@ fn parse_ocr_builtin_with_rules(
     let merchant = merchant_field.or_else(|| remark.clone());
     let note = merge_merchant_remark_note(merchant.as_deref(), remark.as_deref());
     let account_name = first_field_value(&pairs, PairField::Account).filter(|s| !s.is_empty());
-    let (_, order_lines) = extract_order_id_with_lines(&ordered);
+    let (order_id, order_lines) = extract_order_id_with_lines(&ordered);
     let mut participating: Vec<usize> = Vec::new();
     participating.extend(matched.all_lines);
     participating.extend(matched.status_lines);
@@ -3530,6 +3535,7 @@ fn parse_ocr_builtin_with_rules(
         category_name: None,
         merchant,
         scene_id: scene_id.clone(),
+        order_id,
         blocked: None,
     };
     Ok(OcrParsed {

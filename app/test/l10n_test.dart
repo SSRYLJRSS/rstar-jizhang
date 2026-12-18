@@ -658,4 +658,43 @@ void main() {
     expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
     expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
   });
+  test('C4 版本规则卡文案中英成对，无 GKD 残留', () {
+    expect(zh.autoRulesVersionGroupTitle, '版本规则');
+    expect(en.autoRulesVersionGroupTitle, 'Version rules');
+    expect(zh.autoRulesVersionGroupAuto, '自动选择');
+    expect(en.autoRulesVersionGroupAuto, 'Auto');
+    expect(zh.autoRulesVersionGroupFallback, '手动选择已失效，当前按自动匹配');
+    expect(
+      en.autoRulesVersionGroupFallback,
+      'Manual selection is stale; using auto',
+    );
+    expect(zh.autoRulesVersionGroupIgnoreNote, '已忽略应用版本限制，版本规则不生效');
+    expect(
+      en.autoRulesVersionGroupIgnoreNote,
+      'App version limit ignored; version rules are inactive',
+    );
+    expect(zh.autoRulesVersionGroupUnknownHint, '未检测到应用版本，手动选择的规则仍跳过版本校验');
+    expect(
+      en.autoRulesVersionGroupUnknownHint,
+      'App version unknown; manually selected rules still skip version checks',
+    );
+    expect(zh.autoRulesVersionGroupCodesRange(100, 200), '版本码 100–200');
+    expect(
+      en.autoRulesVersionGroupCodesRange(100, 200),
+      'Version codes 100–200',
+    );
+    expect(zh.autoRulesVersionGroupCodesRange(100, null), '版本码 ≥100');
+    expect(en.autoRulesVersionGroupCodesRange(100, null), 'Version codes ≥100');
+    expect(zh.autoRulesVersionGroupCodesRange(null, 200), '版本码 ≤200');
+    expect(en.autoRulesVersionGroupCodesRange(null, 200), 'Version codes ≤200');
+    expect(zh.autoRulesVersionGroupCodesRange(null, null), '版本码');
+    expect(en.autoRulesVersionGroupCodesRange(null, null), 'Version codes');
+    expect(zh.autoRulesVersionGroupCodesAny('100, 101'), '版本码 100, 101');
+    expect(
+      en.autoRulesVersionGroupCodesAny('100, 101'),
+      'Version codes 100, 101',
+    );
+    expect(zh.autoRulesVersionGroupExcludeCodes('150'), '排除版本码 150');
+    expect(en.autoRulesVersionGroupExcludeCodes('150'), 'Exclude codes 150');
+  });
 }

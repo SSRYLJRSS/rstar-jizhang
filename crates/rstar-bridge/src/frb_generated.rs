@@ -10307,6 +10307,18 @@ impl SseDecode for Vec<crate::api::RuleVersionDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::RuleVersionGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::RuleVersionGroupDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::SharedLimitDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10893,6 +10905,10 @@ impl SseDecode for crate::api::RuleAppDto {
         let mut var_builtin = <bool>::sse_decode(deserializer);
         let mut var_subscriptionId = <Option<String>>::sse_decode(deserializer);
         let mut var_displayName = <Option<String>>::sse_decode(deserializer);
+        let mut var_versionGroups =
+            <Vec<crate::api::RuleVersionGroupDto>>::sse_decode(deserializer);
+        let mut var_selectedVersionGroup = <Option<String>>::sse_decode(deserializer);
+        let mut var_versionGroupFallback = <bool>::sse_decode(deserializer);
         let mut var_scenes = <Vec<crate::api::RuleSceneDto>>::sse_decode(deserializer);
         return crate::api::RuleAppDto {
             key: var_key,
@@ -10907,6 +10923,9 @@ impl SseDecode for crate::api::RuleAppDto {
             builtin: var_builtin,
             subscription_id: var_subscriptionId,
             display_name: var_displayName,
+            version_groups: var_versionGroups,
+            selected_version_group: var_selectedVersionGroup,
+            version_group_fallback: var_versionGroupFallback,
             scenes: var_scenes,
         };
     }
@@ -11033,6 +11052,32 @@ impl SseDecode for crate::api::RuleVersionDto {
             prefix: var_prefix,
             summary_key: var_summaryKey,
             summary_arg: var_summaryArg,
+        };
+    }
+}
+
+impl SseDecode for crate::api::RuleVersionGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_prefix = <Option<String>>::sse_decode(deserializer);
+        let mut var_namesAny = <Vec<String>>::sse_decode(deserializer);
+        let mut var_codesMin = <Option<i64>>::sse_decode(deserializer);
+        let mut var_codesMax = <Option<i64>>::sse_decode(deserializer);
+        let mut var_codesAny = <Vec<i64>>::sse_decode(deserializer);
+        let mut var_excludeCodes = <Vec<i64>>::sse_decode(deserializer);
+        let mut var_ruleCount = <u32>::sse_decode(deserializer);
+        return crate::api::RuleVersionGroupDto {
+            id: var_id,
+            kind: var_kind,
+            prefix: var_prefix,
+            names_any: var_namesAny,
+            codes_min: var_codesMin,
+            codes_max: var_codesMax,
+            codes_any: var_codesAny,
+            exclude_codes: var_excludeCodes,
+            rule_count: var_ruleCount,
         };
     }
 }
@@ -13901,6 +13946,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::RuleAppDto {
             self.builtin.into_into_dart().into_dart(),
             self.subscription_id.into_into_dart().into_dart(),
             self.display_name.into_into_dart().into_dart(),
+            self.version_groups.into_into_dart().into_dart(),
+            self.selected_version_group.into_into_dart().into_dart(),
+            self.version_group_fallback.into_into_dart().into_dart(),
             self.scenes.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -14039,6 +14087,34 @@ impl flutter_rust_bridge::IntoDart for crate::api::RuleVersionDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RuleVersionDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::RuleVersionDto> for crate::api::RuleVersionDto {
     fn into_into_dart(self) -> crate::api::RuleVersionDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RuleVersionGroupDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.prefix.into_into_dart().into_dart(),
+            self.names_any.into_into_dart().into_dart(),
+            self.codes_min.into_into_dart().into_dart(),
+            self.codes_max.into_into_dart().into_dart(),
+            self.codes_any.into_into_dart().into_dart(),
+            self.exclude_codes.into_into_dart().into_dart(),
+            self.rule_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::RuleVersionGroupDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RuleVersionGroupDto>
+    for crate::api::RuleVersionGroupDto
+{
+    fn into_into_dart(self) -> crate::api::RuleVersionGroupDto {
         self
     }
 }
@@ -15930,6 +16006,16 @@ impl SseEncode for Vec<crate::api::RuleVersionDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::RuleVersionGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::RuleVersionGroupDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::SharedLimitDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -16323,6 +16409,9 @@ impl SseEncode for crate::api::RuleAppDto {
         <bool>::sse_encode(self.builtin, serializer);
         <Option<String>>::sse_encode(self.subscription_id, serializer);
         <Option<String>>::sse_encode(self.display_name, serializer);
+        <Vec<crate::api::RuleVersionGroupDto>>::sse_encode(self.version_groups, serializer);
+        <Option<String>>::sse_encode(self.selected_version_group, serializer);
+        <bool>::sse_encode(self.version_group_fallback, serializer);
         <Vec<crate::api::RuleSceneDto>>::sse_encode(self.scenes, serializer);
     }
 }
@@ -16407,6 +16496,21 @@ impl SseEncode for crate::api::RuleVersionDto {
         <Option<String>>::sse_encode(self.prefix, serializer);
         <String>::sse_encode(self.summary_key, serializer);
         <Option<String>>::sse_encode(self.summary_arg, serializer);
+    }
+}
+
+impl SseEncode for crate::api::RuleVersionGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.kind, serializer);
+        <Option<String>>::sse_encode(self.prefix, serializer);
+        <Vec<String>>::sse_encode(self.names_any, serializer);
+        <Option<i64>>::sse_encode(self.codes_min, serializer);
+        <Option<i64>>::sse_encode(self.codes_max, serializer);
+        <Vec<i64>>::sse_encode(self.codes_any, serializer);
+        <Vec<i64>>::sse_encode(self.exclude_codes, serializer);
+        <u32>::sse_encode(self.rule_count, serializer);
     }
 }
 

@@ -1,6 +1,9 @@
 // 规则管理页 widget 测试共用假网关与合成 DTO。
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:typed_data' show Uint8List;
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
@@ -25,6 +28,29 @@ RuleVersionDto versionDto({
   prefix: prefix,
   summaryKey: summaryKey,
   summaryArg: summaryArg,
+);
+
+RuleVersionGroupDto versionGroupDto({
+  String id =
+      '0000000000000000000000000000000000000000000000000000000000000000',
+  String kind = 'none',
+  String? prefix,
+  List<String> namesAny = const <String>[],
+  int? codesMin,
+  int? codesMax,
+  List<int> codesAny = const <int>[],
+  List<int> excludeCodes = const <int>[],
+  int ruleCount = 1,
+}) => RuleVersionGroupDto(
+  id: id,
+  kind: kind,
+  prefix: prefix,
+  namesAny: namesAny,
+  codesMin: codesMin,
+  codesMax: codesMax,
+  codesAny: Int64List.fromList(codesAny),
+  excludeCodes: Int64List.fromList(excludeCodes),
+  ruleCount: ruleCount,
 );
 
 RuleSceneDto sceneDto({
@@ -63,6 +89,9 @@ RuleAppDto ruleAppDto({
   bool builtin = true,
   String? subscriptionId,
   String? displayName,
+  List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
+  String? selectedVersionGroup,
+  bool versionGroupFallback = false,
   List<RuleSceneDto> scenes = const <RuleSceneDto>[],
 }) => RuleAppDto(
   key: key,
@@ -77,6 +106,9 @@ RuleAppDto ruleAppDto({
   builtin: builtin,
   subscriptionId: subscriptionId,
   displayName: displayName,
+  versionGroups: versionGroups,
+  selectedVersionGroup: selectedVersionGroup,
+  versionGroupFallback: versionGroupFallback,
   scenes: scenes,
 );
 
@@ -193,6 +225,7 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
     RuleAppDto app,
     bool ignoreVersion,
     Map<String, SceneOverrideValue> scenes,
+    String? versionGroup,
   )?
   onWrite;
   Future<Map<String, Uint8List>> Function(
@@ -207,7 +240,12 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
   final List<({List<String> keys, bool forceRefresh})> iconCalls =
       <({List<String> keys, bool forceRefresh})>[];
   final List<
-    ({String key, bool ignoreVersion, Map<String, SceneOverrideValue> scenes})
+    ({
+      String key,
+      bool ignoreVersion,
+      Map<String, SceneOverrideValue> scenes,
+      String? versionGroup,
+    })
   >
   writes =
       <
@@ -215,6 +253,7 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
           String key,
           bool ignoreVersion,
           Map<String, SceneOverrideValue> scenes,
+          String? versionGroup,
         })
       >[];
   final List<({String key, bool enabled})> appEnabledCalls =
@@ -233,15 +272,17 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
     required RuleAppDto app,
     required bool ignoreVersion,
     required Map<String, SceneOverrideValue> scenes,
+    String? versionGroup,
   }) async {
     writes.add((
       key: app.key,
       ignoreVersion: ignoreVersion,
       scenes: Map<String, SceneOverrideValue>.of(scenes),
+      versionGroup: versionGroup,
     ));
     if (writeError != null) throw writeError!;
     if (onWrite != null) {
-      catalog = await onWrite!(app, ignoreVersion, scenes);
+      catalog = await onWrite!(app, ignoreVersion, scenes, versionGroup);
       return catalog;
     }
     final nextApps = <RuleAppDto>[
@@ -260,6 +301,15 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
             builtin: a.builtin,
             subscriptionId: a.subscriptionId,
             displayName: a.displayName,
+            versionGroups: a.versionGroups,
+            selectedVersionGroup: versionGroup == null
+                ? a.selectedVersionGroup
+                : (versionGroup == 'auto' ? null : versionGroup),
+            versionGroupFallback: versionGroup == null
+                ? a.versionGroupFallback
+                : (versionGroup == 'auto'
+                      ? false
+                      : !a.versionGroups.any((g) => g.id == versionGroup)),
             scenes: <RuleSceneDto>[
               for (final sc in a.scenes)
                 RuleSceneDto(

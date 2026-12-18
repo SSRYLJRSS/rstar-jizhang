@@ -126,6 +126,37 @@ String versionConstraintText(RuleVersionDto v, RstarStrings s) {
   return arg.isNotEmpty ? arg : s.ruleVersionCodes;
 }
 
+/// 版本组摘要（§5.4）：`names.any`、prefix、codes 范围/列表、排除版本码以 ` · ` 连接；
+/// 无任何条件时显示 `ruleVersionNone`。
+String versionGroupSummary(RuleVersionGroupDto group, RstarStrings s) {
+  final parts = <String>[];
+  if (group.namesAny.isNotEmpty) {
+    parts.add(group.namesAny.join(', '));
+  }
+  final prefix = versionPrefixText(group.prefix);
+  if (prefix.isNotEmpty) parts.add(prefix);
+  final int? codesMin = group.codesMin?.toInt();
+  final int? codesMax = group.codesMax?.toInt();
+  if (codesMin != null || codesMax != null) {
+    parts.add(s.autoRulesVersionGroupCodesRange(codesMin, codesMax));
+  }
+  if (group.codesAny.isNotEmpty) {
+    parts.add(
+      s.autoRulesVersionGroupCodesAny(
+        group.codesAny.map((v) => v.toString()).join(', '),
+      ),
+    );
+  }
+  if (group.excludeCodes.isNotEmpty) {
+    parts.add(
+      s.autoRulesVersionGroupExcludeCodes(
+        group.excludeCodes.map((v) => v.toString()).join(', '),
+      ),
+    );
+  }
+  return parts.isEmpty ? s.ruleVersionNone : parts.join(' · ');
+}
+
 /// 应用级忽略版本副标题里的约束摘要（去重、场景顺序）。
 String ignoreVersionConstraintText(RuleAppDto app, RstarStrings s) {
   final out = <String>[];

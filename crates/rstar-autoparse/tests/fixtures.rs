@@ -140,6 +140,7 @@ fn fixtures_match_expectations() {
         let fx = parse_fixture(&path);
         let out = match fx.channel {
             Channel::Page => parse(PageInput {
+                version: rstar_autoparse::VersionInfo::default(),
                 package: &fx.package,
                 activity: &fx.activity,
                 texts: &fx.texts,

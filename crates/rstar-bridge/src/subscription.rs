@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{
     RuleAppDto, RuleCatalogDto, RuleModeDto, RuleModeStateDto, RuleSceneDto, RuleSubscriptionDto,
-    RuleVersionDto,
+    RuleVersionDto, RuleVersionGroupDto,
 };
 
 /// 单 wrapper 上限（2 MiB）。
@@ -1520,6 +1520,31 @@ fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint)
     }
 }
 
+fn version_groups_dto(app: &rstar_autoparse::v1rules::V1AppRule) -> Vec<RuleVersionGroupDto> {
+    rstar_autoparse::v1rules::version_groups(app)
+        .into_iter()
+        .map(|group| {
+            let mut names_any = group.constraint.names_any.clone();
+            names_any.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+            let mut codes_any = group.constraint.codes_any.clone();
+            codes_any.sort_unstable();
+            let mut exclude_codes = group.constraint.exclude_codes.clone();
+            exclude_codes.sort_unstable();
+            RuleVersionGroupDto {
+                id: group.id,
+                kind: group.constraint.kind().to_string(),
+                prefix: group.constraint.prefix.clone(),
+                names_any,
+                codes_min: group.constraint.codes_min,
+                codes_max: group.constraint.codes_max,
+                codes_any,
+                exclude_codes,
+                rule_count: group.rule_count,
+            }
+        })
+        .collect()
+}
+
 fn override_flag(values: &[bool], any_key: bool) -> (bool, bool) {
     let all_true = !values.is_empty() && values.iter().all(|v| *v);
     let any_true = values.iter().any(|v| *v);
@@ -1631,6 +1656,9 @@ pub fn rule_catalog_at(rules_dir: Option<&Path>) -> RuleCatalogDto {
             builtin: true,
             subscription_id: None,
             display_name: None,
+            version_groups: Vec::new(),
+            selected_version_group: None,
+            version_group_fallback: false,
             scenes,
         });
     }
@@ -1664,6 +1692,11 @@ pub fn rule_catalog_at(rules_dir: Option<&Path>) -> RuleCatalogDto {
             let mut active_modes: Vec<RuleModeDto> = Vec::new();
             let mut scenes: Vec<RuleSceneDto> = Vec::new();
             let mut has_version_constraints = false;
+            let version_groups = version_groups_dto(app);
+            let selected_version_group = overrides.version_group_scoped(&key).map(str::to_string);
+            let version_group_fallback = selected_version_group
+                .as_deref()
+                .is_some_and(|id| !version_groups.iter().any(|group| group.id == id));
             for scene in &app.scenes {
                 let scene_rules: Vec<_> =
                     app.rules.iter().filter(|r| r.scene == scene.id).collect();
@@ -1735,6 +1768,9 @@ pub fn rule_catalog_at(rules_dir: Option<&Path>) -> RuleCatalogDto {
                     .display_name
                     .clone()
                     .or_else(|| Some(wrapper.pack.name.clone())),
+                version_groups,
+                selected_version_group,
+                version_group_fallback,
                 scenes,
             });
         }
@@ -2430,5 +2466,169 @@ mod tests {
         assert_eq!(scan.wrappers.len(), 2);
         assert_eq!(scan.corrupt.len(), 1);
         assert_eq!(scan.corrupt[0].error_code, "invalid_scene");
+    }
+    #[test]
+    fn catalog_exposes_version_groups_selected_and_fallback_per_sub_app() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("version-groups");
+        let raw = r#"{
+  "schema": 1,
+  "id": "multi.pack",
+  "name": "Multi version",
+  "version": 1,
+  "minEngine": 1,
+  "apps": [
+    {
+      "packageNames": ["com.a.one"],
+      "scenes": [{"id": "example.one", "name": "Example"}],
+      "rules": [
+        {"id": "r.codes", "mode": "a11y", "scene": "example.one", "version": {"codes": {"min": 100, "max": 200, "any": [150, 100]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
+        {"id": "r.prefix", "mode": "a11y", "scene": "example.one", "version": {"names": {"prefix": "8.0."}, "codes": {"min": 100}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
+        {"id": "r.names1", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["9.0.0", "8.0.50"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
+        {"id": "r.names2", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["8.0.50", "9.0.0"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
+        {"id": "r.none", "mode": "a11y", "scene": "example.one", "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}}
+      ]
+    },
+    {
+      "packageNames": ["com.a.two"],
+      "scenes": [{"id": "example.two", "name": "Example"}],
+      "rules": [
+        {"id": "r.two", "mode": "a11y", "scene": "example.two", "version": {"names": {"any": ["1.0.0"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}}
+      ]
+    }
+  ]
+}"#;
+        import_pack(
+            &dir,
+            raw.as_bytes(),
+            "file",
+            None,
+            Some("rules.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+
+        let cat = rule_catalog_at(Some(&dir));
+        let app0 = cat
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:0")
+            .unwrap();
+        assert_eq!(app0.version_groups.len(), 4);
+        let kinds: Vec<&str> = app0
+            .version_groups
+            .iter()
+            .map(|g| g.kind.as_str())
+            .collect();
+        assert_eq!(kinds, vec!["names", "prefix", "codes", "none"]);
+        let names = &app0.version_groups[0];
+        assert_eq!(names.names_any, vec!["8.0.50", "9.0.0"]);
+        assert_eq!(names.rule_count, 2);
+        assert!(names.prefix.is_none());
+        assert!(names.codes_any.is_empty());
+        assert_eq!(names.id.len(), 64);
+        assert!(names
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        let prefix = &app0.version_groups[1];
+        assert_eq!(prefix.prefix.as_deref(), Some("8.0."));
+        assert_eq!(prefix.codes_min, Some(100));
+        assert_eq!(prefix.rule_count, 1);
+        let codes = &app0.version_groups[2];
+        assert_eq!(codes.codes_min, Some(100));
+        assert_eq!(codes.codes_max, Some(200));
+        assert_eq!(codes.codes_any, vec![100, 150]);
+        assert!(codes.exclude_codes.is_empty());
+        assert_eq!(codes.rule_count, 1);
+        let none = &app0.version_groups[3];
+        assert_eq!(none.kind, "none");
+        assert_eq!(none.rule_count, 1);
+        assert!(app0.selected_version_group.is_none());
+        assert!(!app0.version_group_fallback);
+        let app1 = cat
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:1")
+            .unwrap();
+        assert_eq!(app1.version_groups.len(), 1);
+        let two_id = app1.version_groups[0].id.clone();
+        let names_id = names.id.clone();
+        let stale_id = "f".repeat(64);
+        assert_ne!(two_id, names_id);
+        assert_eq!(stale_id.len(), 64);
+
+        // 两个订阅 app 条目独立选择；内置 wechat 忽略 version 段且 DTO 恒空。
+        let overrides_path = crate::overrides::overrides_path(&dir);
+        std::fs::write(
+            &overrides_path,
+            format!(
+                "[meta]\nschema = 1\n[version:sub:multi.pack:0]\nversion_group = {names_id}\n\
+                 [version:sub:multi.pack:1]\nversion_group = {two_id}\n\
+                 [version:wechat]\nversion_group = {names_id}\n"
+            ),
+        )
+        .unwrap();
+        crate::overrides::clear_overrides_cache();
+        let cat2 = rule_catalog_at(Some(&dir));
+        let app0 = cat2
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:0")
+            .unwrap();
+        assert_eq!(
+            app0.selected_version_group.as_deref(),
+            Some(names_id.as_str())
+        );
+        assert!(!app0.version_group_fallback);
+        let app1 = cat2
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:1")
+            .unwrap();
+        assert_eq!(
+            app1.selected_version_group.as_deref(),
+            Some(two_id.as_str())
+        );
+        assert!(!app1.version_group_fallback);
+        let wechat = cat2.apps.iter().find(|a| a.key == "wechat").unwrap();
+        assert!(wechat.builtin);
+        assert!(wechat.version_groups.is_empty());
+        assert!(wechat.selected_version_group.is_none());
+        assert!(!wechat.version_group_fallback);
+
+        // 仅 app0 变 stale：fallback 独立为 true，app1 仍有效。
+        std::fs::write(
+            &overrides_path,
+            format!(
+                "[meta]\nschema = 1\n[version:sub:multi.pack:0]\nversion_group = {stale_id}\n\
+                 [version:sub:multi.pack:1]\nversion_group = {two_id}\n"
+            ),
+        )
+        .unwrap();
+        crate::overrides::clear_overrides_cache();
+        let cat3 = rule_catalog_at(Some(&dir));
+        let app0 = cat3
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:0")
+            .unwrap();
+        assert_eq!(
+            app0.selected_version_group.as_deref(),
+            Some(stale_id.as_str())
+        );
+        assert!(app0.version_group_fallback);
+        let app1 = cat3
+            .apps
+            .iter()
+            .find(|a| a.key == "sub:multi.pack:1")
+            .unwrap();
+        assert_eq!(
+            app1.selected_version_group.as_deref(),
+            Some(two_id.as_str())
+        );
+        assert!(!app1.version_group_fallback);
     }
 }

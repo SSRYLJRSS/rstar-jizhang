@@ -55,7 +55,7 @@ fn shift_lines(lines: &mut [OcrLine], dy: i32) {
 fn input<'a>(package: &'a str, version: &'a str, lines: &'a [OcrLine]) -> OcrInput<'a> {
     OcrInput {
         package,
-        version_name: version,
+        version: crate::VersionInfo::normalized(Some(version), None),
         lines,
         now_ms: 1_760_000_000_000,
         utc_offset_ms: OFFSET_MS,
@@ -2096,6 +2096,7 @@ fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
     assert_eq!(parsed.outcome.scene_id, SceneId::AlipayOcrDetail);
 
     let scene_off = Overrides {
+        version_groups: Vec::new(),
         loaded: true,
         apps: vec![],
         scenes: vec![crate::overrides::SceneOverride {
@@ -2111,6 +2112,7 @@ fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
     assert_eq!(err.name(), "scene_disabled");
 
     let mode_off = Overrides {
+        version_groups: Vec::new(),
         loaded: true,
         apps: vec![],
         scenes: vec![crate::overrides::SceneOverride {
@@ -2124,4 +2126,59 @@ fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
         parse_ocr_candidates_with_overrides(&input, &OcrCandidates::builtin_only(), &mode_off)
             .expect_err("mode blocked");
     assert_eq!(err.name(), "mode_disabled");
+}
+
+#[test]
+fn builtin_match_rule_trims_ascii_version_whitespace_and_ignores_code() {
+    let lines = simple_pay_page("-35.20");
+    let raw_input = |version| OcrInput {
+        package: WECHAT,
+        version,
+        lines: &lines,
+        now_ms: 1_760_000_000_000,
+        utc_offset_ms: OFFSET_MS,
+        hour: 12,
+    };
+    // name 两端 ASCII 空白 → trim 后按 8.0. 前缀命中；code 不参与内置前缀判断。
+    let parsed = parse_ocr(&raw_input(crate::VersionInfo {
+        name: Some(" \t8.0.50\r "),
+        code: Some(-1),
+    }))
+    .expect("trimmed builtin version should match");
+    assert!(!parsed.notes.version_unknown);
+    // 全 ASCII 空白 name → 未知版本诊断，仍按带前缀规则产出。
+    let unknown = parse_ocr(&raw_input(crate::VersionInfo {
+        name: Some(" \t\r "),
+        code: Some(100),
+    }))
+    .expect("whitespace version should be unknown, not mismatch");
+    assert!(unknown.notes.version_unknown);
+    // 非法版本仍拒绝；ignore_version 时跳过前缀匹配且不报 version_unknown。
+    assert_eq!(
+        parse_ocr(&raw_input(crate::VersionInfo {
+            name: Some("7.0.0"),
+            code: Some(100),
+        }))
+        .unwrap_err(),
+        OcrParseError::VersionMismatch
+    );
+    let ignore = Overrides {
+        loaded: true,
+        apps: vec![crate::overrides::AppOverride {
+            pkg_spec: WECHAT.to_string(),
+            ignore_version: true,
+        }],
+        scenes: vec![],
+        version_groups: vec![],
+    };
+    let parsed_ignore = parse_ocr_candidates_with_overrides(
+        &raw_input(crate::VersionInfo {
+            name: Some("7.0.0"),
+            code: Some(100),
+        }),
+        &OcrCandidates::builtin_only(),
+        &ignore,
+    )
+    .expect("ignore_version should bypass builtin prefix");
+    assert!(!parsed_ignore.notes.version_unknown);
 }

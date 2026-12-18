@@ -29,6 +29,15 @@ pub struct SceneOverride {
     pub modes_off: Vec<RuleMode>,
 }
 
+/// 手动版本组选择条目（`[version:<app_key>]`，精确 appKey）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionGroupOverride {
+    /// `sub:<pack_id>:<app_index>` 形式的 app key。
+    pub app_key: String,
+    /// 64 位小写 hex 组 id。
+    pub group_id: String,
+}
+
 /// 用户覆盖数据（纯数据）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overrides {
@@ -38,6 +47,8 @@ pub struct Overrides {
     pub apps: Vec<AppOverride>,
     /// 场景级条目（同一 (pkg_spec, scene_id) 至多一条）。
     pub scenes: Vec<SceneOverride>,
+    /// 版本组手动选择（同一 app_key 至多一条，最后写入覆盖）。
+    pub version_groups: Vec<VersionGroupOverride>,
 }
 
 impl Overrides {
@@ -72,6 +83,14 @@ impl Overrides {
                 }
                 best.map(|(_, entry)| entry)
             })
+    }
+
+    /// 精确 app_key 的手动版本组选择（不做 `.` 后缀匹配）。
+    pub fn version_group_scoped(&self, app_key: &str) -> Option<&str> {
+        self.version_groups
+            .iter()
+            .find(|entry| entry.app_key == app_key)
+            .map(|entry| entry.group_id.as_str())
     }
 
     /// 运行时包是否忽略版本限制。
@@ -147,6 +166,7 @@ mod tests {
                     ignore_version: false,
                 },
             ],
+            version_groups: vec![],
             scenes: vec![
                 SceneOverride {
                     pkg_spec: "com.sankuai.".to_string(),
@@ -189,6 +209,7 @@ mod tests {
                 ignore_version: true,
             }],
             scenes: vec![],
+            version_groups: vec![],
         };
         assert!(o.ignore_version("com.eg.android.AlipayGphone"));
         assert!(!o.ignore_version("com.eg.android.alipaygphone"));

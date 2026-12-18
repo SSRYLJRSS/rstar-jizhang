@@ -67,46 +67,92 @@ class AutoOverridesFile {
   String get path => '$rulesDir${Platform.pathSeparator}auto_overrides.ini';
 
   /// 纯函数：基于现有文件内容生成新文件文本。
+  ///
+  /// `appKey == null` 不管理任何 `[version:]` 段；`versionGroup == null` 原样保留
+  /// 目标 `[version:<appKey>]` 段（含重复段/注释/空白/行尾）；`"auto"` 删除目标段；
+  /// 合法 64 位小写 hex 删除目标段后在受管 `[app:]`/scene 段后追加规范段。
   static String buildContent({
     required String existing,
     required List<String> overrideKeys,
     required bool ignoreVersion,
     required Map<String, SceneOverrideValue> scenes,
+    String? appKey,
+    String? versionGroup,
   }) {
+    if (appKey != null && !_validAppKey(appKey)) {
+      throw const AutoOverridesException('invalid_value');
+    }
+    if (appKey == null) {
+      versionGroup = null;
+    } else if (versionGroup != null &&
+        versionGroup != 'auto' &&
+        !_validGroupId(versionGroup)) {
+      throw const AutoOverridesException('invalid_value');
+    }
     final keys = overrideKeys.toSet();
     final sceneIds = scenes.keys.toSet();
 
-    // 解析现有文件：保留顶层注释与合法 orphan 段；受管段丢弃后按期望值重写。
+    // 解析现有文件：保留顶层注释、合法 orphan 段与未受管/保留的 version 段。
     final preserved = <List<String>>[];
-    final lines = existing.replaceAll('\r\n', '\n').split('\n');
+    List<String>? exactChunk;
     _Section? current;
+    var droppingTarget = false;
     var droppingUnknown = false;
-    for (final rawLine in lines) {
+    final lines = existing.split('\n');
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final rawLine = lines[lineIndex];
+      // split('\n') 在文件以换行结尾时产生末尾空串；它只是终止符，不重复输出。
+      if (lineIndex == lines.length - 1 && rawLine.isEmpty) {
+        continue;
+      }
       final trimmed = rawLine.trim();
       final isHeader = trimmed.startsWith('[') && trimmed.endsWith(']');
       if (isHeader) {
+        _flushExact(preserved, exactChunk);
+        exactChunk = null;
+        droppingTarget = false;
+        droppingUnknown = false;
         if (current != null) {
           _finishSection(preserved, current);
           current = null;
         }
-        droppingUnknown = false;
         final parsed = _parseHeader(trimmed);
         if (parsed == null) {
           droppingUnknown = true;
           continue;
         }
         final keyword = parsed.$1;
+        final spec = parsed.$2;
+        final sceneId = parsed.$3;
+        if (keyword == 'version') {
+          if (appKey != null && spec == appKey) {
+            if (versionGroup == null) {
+              // 目标段逐字节保留。
+              exactChunk = <String>[rawLine];
+            } else {
+              // auto/hex：删除全部目标段（不写替代，hex 在末尾写规范段）。
+              droppingTarget = true;
+            }
+          } else {
+            // 其它 appKey 或 appKey==null：逐字节保留。
+            exactChunk = <String>[rawLine];
+          }
+          continue;
+        }
         if (keyword == 'meta') {
           // [meta] 始终由写方重建。
           continue;
         }
-        final spec = parsed.$2;
-        final sceneId = parsed.$3;
         final managed = keyword == 'app'
             ? keys.contains(spec)
             : keys.contains(spec) && sceneIds.contains(sceneId);
         if (managed) continue;
         current = _Section(trimmed, true);
+        continue;
+      }
+      if (droppingTarget) continue;
+      if (exactChunk != null) {
+        exactChunk.add(rawLine);
         continue;
       }
       if (droppingUnknown) continue;
@@ -119,6 +165,7 @@ class AutoOverridesFile {
         preserved.add(<String>[rawLine.trimRight()]);
       }
     }
+    _flushExact(preserved, exactChunk);
     if (current != null) _finishSection(preserved, current);
 
     // 生成受管段（只写非默认值）。
@@ -146,6 +193,9 @@ class AutoOverridesFile {
         generated.add('[scene:$key:$sceneId]\n${body.join('\n')}');
       }
     }
+    if (appKey != null && versionGroup != null && versionGroup != 'auto') {
+      generated.add('[version:$appKey]\nversion_group = $versionGroup');
+    }
 
     final buffer = StringBuffer('[meta]\nschema = 1\n');
     final preservedLines = <String>[for (final chunk in preserved) ...chunk];
@@ -163,6 +213,17 @@ class AutoOverridesFile {
     }
     return buffer.toString();
   }
+
+  static void _flushExact(List<List<String>> preserved, List<String>? chunk) {
+    if (chunk == null) return;
+    preserved.add(List<String>.of(chunk));
+  }
+
+  static bool _validAppKey(String key) =>
+      RegExp(r'^[A-Za-z0-9_.:-]{1,128}$').hasMatch(key);
+
+  static bool _validGroupId(String id) =>
+      RegExp(r'^[0-9a-f]{64}$').hasMatch(id);
 
   static void _finishSection(List<List<String>> preserved, _Section section) {
     // 去掉段尾空行，保持原始段内容。
@@ -203,6 +264,12 @@ class AutoOverridesFile {
       if (!_validPkgSpec(spec) || !_validSceneId(sceneId)) return null;
       return ('scene', spec, sceneId);
     }
+    if (keyword == 'version') {
+      if (colon < 0) return null;
+      final key = inner.substring(colon + 1);
+      if (!_validAppKey(key)) return null;
+      return ('version', key, '');
+    }
     return null;
   }
 
@@ -229,6 +296,8 @@ class AutoOverridesFile {
     required List<String> overrideKeys,
     required bool ignoreVersion,
     required Map<String, SceneOverrideValue> scenes,
+    String? appKey,
+    String? versionGroup,
   }) async {
     final existing = await readExisting();
     final content = buildContent(
@@ -236,6 +305,8 @@ class AutoOverridesFile {
       overrideKeys: overrideKeys,
       ignoreVersion: ignoreVersion,
       scenes: scenes,
+      appKey: appKey,
+      versionGroup: versionGroup,
     );
     final bytes = utf8.encode(content);
     if (bytes.length > kMaxOverridesBytes) {

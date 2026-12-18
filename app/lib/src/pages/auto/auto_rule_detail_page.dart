@@ -70,6 +70,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   Future<void> _apply({
     bool? ignoreVersion,
     Map<String, SceneOverrideValue>? scenes,
+    String? versionGroup,
   }) async {
     if (_busy) return;
     final s = stringsOf(context);
@@ -79,6 +80,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         app: _app,
         ignoreVersion: ignoreVersion ?? _app.ignoreVersion,
         scenes: scenes ?? _currentSceneValues(),
+        versionGroup: versionGroup,
       );
       if (!mounted) return;
       RuleAppDto? updated;
@@ -107,6 +109,10 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
 
   Future<void> _toggleIgnoreVersion(bool value) async {
     await _apply(ignoreVersion: value);
+  }
+
+  Future<void> _selectVersionGroup(String? versionGroup) async {
+    await _apply(versionGroup: versionGroup);
   }
 
   Future<void> _toggleScene(RuleSceneDto scene, bool value) async {
@@ -199,6 +205,10 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             const SizedBox(height: Tokens.s12),
           ],
           _ignoreVersionCard(context, s),
+          if (_showVersionGroupCard) ...<Widget>[
+            const SizedBox(height: Tokens.s12),
+            _versionGroupCard(context, s),
+          ],
           const SizedBox(height: Tokens.s12),
           SectionHeader(s.autoRulesScenesTitle),
           for (final scene in _app.scenes) ...<Widget>[
@@ -333,6 +343,148 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             onChanged: _busy ? null : _toggleIgnoreVersion,
           ),
         ],
+      ),
+    );
+  }
+
+  bool get _showVersionGroupCard =>
+      !_app.builtin &&
+      (_app.hasVersionConstraints ||
+          _app.versionGroups.length > 1 ||
+          _app.selectedVersionGroup != null ||
+          _app.versionGroupFallback);
+
+  bool get _versionGroupUnknown {
+    final installed = widget.installed;
+    if (installed == null || !installed.installed) return false;
+    final name = (installed.versionName ?? '').trim();
+    return name.isEmpty || installed.versionCode == null;
+  }
+
+  Widget _versionGroupCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final autoSelected =
+        _app.selectedVersionGroup == null || _app.versionGroupFallback;
+    final storedOrFallback =
+        _app.selectedVersionGroup != null || _app.versionGroupFallback;
+    final autoEnabled = !_busy && (!_app.ignoreVersion || storedOrFallback);
+    final groupEnabled = !_busy && !_app.ignoreVersion;
+    return AppCard(
+      key: const ValueKey<String>('auto_rules_version_group_card'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            s.autoRulesVersionGroupTitle,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: Tokens.s8),
+          _versionGroupRow(
+            context,
+            key: const ValueKey<String>('auto_rules_version_group_auto'),
+            label: s.autoRulesVersionGroupAuto,
+            selected: autoSelected,
+            enabled: autoEnabled,
+            onTap: autoEnabled ? () => _selectVersionGroup('auto') : null,
+          ),
+          if (_app.versionGroupFallback)
+            Padding(
+              key: const ValueKey<String>('auto_rules_version_group_fallback'),
+              padding: const EdgeInsets.only(
+                left: Tokens.s24,
+                bottom: Tokens.s4,
+              ),
+              child: Text(
+                s.autoRulesVersionGroupFallback,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ),
+          if (_app.ignoreVersion)
+            Padding(
+              key: const ValueKey<String>(
+                'auto_rules_version_group_ignore_note',
+              ),
+              padding: const EdgeInsets.only(bottom: Tokens.s4),
+              child: Text(
+                s.autoRulesVersionGroupIgnoreNote,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          for (final group in _app.versionGroups)
+            _versionGroupRow(
+              context,
+              key: ValueKey<String>('auto_rules_version_group_${group.id}'),
+              label: versionGroupSummary(group, s),
+              selected:
+                  !_app.versionGroupFallback &&
+                  _app.selectedVersionGroup == group.id,
+              enabled: groupEnabled,
+              onTap: groupEnabled ? () => _selectVersionGroup(group.id) : null,
+            ),
+          if (_versionGroupUnknown)
+            Padding(
+              key: const ValueKey<String>(
+                'auto_rules_version_group_unknown_hint',
+              ),
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.autoRulesVersionGroupUnknownHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _versionGroupRow(
+    BuildContext context, {
+    required Key key,
+    required String label,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback? onTap,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = enabled ? scheme.onSurface : scheme.onSurfaceVariant;
+    return InkWell(
+      key: key,
+      borderRadius: Tokens.br8,
+      onTap: enabled ? onTap : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              selected
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+              size: Tokens.iconMd,
+              color: enabled
+                  ? (selected ? scheme.primary : scheme.onSurfaceVariant)
+                  : scheme.onSurfaceVariant.withValues(alpha: 0.5),
+            ),
+            const SizedBox(width: Tokens.s8),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodyMedium?.copyWith(color: color),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

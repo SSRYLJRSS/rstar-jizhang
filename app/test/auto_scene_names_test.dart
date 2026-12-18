@@ -4,6 +4,8 @@ import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_scene_names.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/auto_rules_fakes.dart';
+
 const zh = RstarStringsZh();
 const en = RstarStringsEn();
 
@@ -155,6 +157,8 @@ void main() {
       hasVersionConstraints: true,
       ignoreVersion: false,
       builtin: true,
+      versionGroups: const <RuleVersionGroupDto>[],
+      versionGroupFallback: false,
       scenes: <RuleSceneDto>[
         _scene(
           id: 'wechat.pay_success',
@@ -192,5 +196,71 @@ void main() {
       ],
     );
     expect(ignoreVersionConstraintText(app, zh), '8.0.*, 8.1.*');
+  });
+  test('版本组摘要与固定 canonical/SHA 向量（none/names/prefix/mixed/非 BMP）', () {
+    const noneId =
+        '022bf45c5e27afde9ba2a15fe5261f234b55b746ab829e77e85fc314b26e4899';
+    const namesId =
+        '6ba7eb454e251305216f447b233bae14fd07b2b6e7aea77b44c57620112057a0';
+    const prefixId =
+        'af9ce7acf48c831c9bc6c1d3f88abe52b4f9a73f05c08bbe7130065543d52128';
+    const mixedId =
+        'd0fd57e1b09ca55c7091856325de1cc9e8bba5bbfe3297dc73e45c84c7b39825';
+    const nonBmpId =
+        'd1df8475dbad84e395603ee9633e24f93cfff06597ea3b1aec19d8b59a981294';
+
+    final none = versionGroupDto(id: noneId);
+    expect(versionGroupSummary(none, zh), zh.ruleVersionNone);
+    expect(versionGroupSummary(none, en), en.ruleVersionNone);
+
+    final names = versionGroupDto(
+      id: namesId,
+      kind: 'names',
+      namesAny: const <String>['8.0.50'],
+    );
+    expect(versionGroupSummary(names, zh), '8.0.50');
+
+    final prefix = versionGroupDto(
+      id: prefixId,
+      kind: 'prefix',
+      prefix: '8.0.',
+    );
+    expect(versionGroupSummary(prefix, zh), '8.0.*');
+    expect(versionGroupSummary(prefix, en), '8.0.*');
+
+    final mixed = versionGroupDto(
+      id: mixedId,
+      kind: 'prefix',
+      prefix: '8.0.',
+      codesMin: 100,
+      codesMax: 200,
+      codesAny: const <int>[100, 101],
+      excludeCodes: const <int>[150],
+    );
+    expect(
+      versionGroupSummary(mixed, zh),
+      '8.0.* · 版本码 100–200 · 版本码 100, 101 · 排除版本码 150',
+    );
+    expect(
+      versionGroupSummary(mixed, en),
+      '8.0.* · Version codes 100–200 · Version codes 100, 101 · '
+      'Exclude codes 150',
+    );
+
+    final nonBmp = versionGroupDto(
+      id: nonBmpId,
+      kind: 'names',
+      namesAny: const <String>['', '😀'],
+    );
+    expect(versionGroupSummary(nonBmp, zh), ', 😀');
+
+    expect(
+      versionGroupSummary(versionGroupDto(kind: 'codes', codesMin: 100), zh),
+      '版本码 ≥100',
+    );
+    expect(
+      versionGroupSummary(versionGroupDto(kind: 'codes', codesMax: 200), zh),
+      '版本码 ≤200',
+    );
   });
 }

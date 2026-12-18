@@ -176,12 +176,19 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     thiz: JObject<'local>,
     package: JString<'local>,
     activity: JString<'local>,
+    version_name: JString<'local>,
+    version_code: jni::sys::jlong,
     now_ms: jni::sys::jlong,
     hour: jni::sys::jint,
     texts: JObjectArray<'local>,
 ) -> jint {
     let pkg = jstring_to_string(&mut env, &package);
     let act = jstring_to_string(&mut env, &activity);
+    let raw_version_name = jstring_to_string(&mut env, &version_name);
+    let version = rstar_autoparse::VersionInfo::normalized(
+        Some(raw_version_name.as_str()),
+        Some(version_code),
+    );
     let mut list: Vec<String> = Vec::new();
     let len = env.get_array_length(&texts).unwrap_or(0);
     for i in 0..len {
@@ -234,6 +241,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     let input = rstar_autoparse::PageInput {
         package: &pkg,
         activity: &act,
+        version,
         texts: &list,
         now_ms: now,
         utc_offset_ms,
@@ -274,7 +282,11 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     // 把「金额相同、单号不同」的两笔交易误判为同一笔。
     let page_fp = rstar_autoparse::dedup_identity(&list);
     // 订单号强身份：写入 details.import_row_key，与 CSV 导入共用唯一索引。
-    let order_id = rstar_autoparse::find_strong_order_id(&list);
+    // v1 规则产出净化订单号优先；None 时回退现有强订单号查找。
+    let order_id = outcome
+        .order_id
+        .clone()
+        .or_else(|| rstar_autoparse::find_strong_order_id(&list));
     let result = {
         // 诊断回调借 env/thiz 写 Java DiagLog；作用域限定在本调用内，
         // 之后 finish_store 还要再借 env。
@@ -309,6 +321,7 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     svc: JObject<'local>,
     pkg: JString<'local>,
     version_name: JString<'local>,
+    version_code: jlong,
     now_ms: jlong,
     hour: jint,
     texts: JObjectArray<'local>,
@@ -321,7 +334,11 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     image_height: jint,
 ) -> jint {
     let pkg = jstring_to_string(&mut env, &pkg);
-    let version = jstring_to_string(&mut env, &version_name);
+    let raw_version_name = jstring_to_string(&mut env, &version_name);
+    let version = rstar_autoparse::VersionInfo::normalized(
+        Some(raw_version_name.as_str()),
+        Some(version_code),
+    );
     let hour = hour.clamp(0, 23) as u32;
     let now = now_ms;
     let text_len = env.get_array_length(&texts).unwrap_or(0).max(0);
@@ -410,7 +427,7 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     let utc_offset_ms = local_utc_offset_ms(&mut env, now);
     let input = rstar_autoparse::ocr::OcrInput {
         package: &pkg,
-        version_name: &version,
+        version,
         lines: &lines,
         now_ms: now,
         utc_offset_ms,
@@ -468,7 +485,11 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     };
     let db_path = dir.join("ledger.db");
     let signature = rstar_autoparse::ocr::ocr_page_signature(&lines);
-    let order_id = rstar_autoparse::ocr::ocr_order_id(&lines);
+    let order_id = parsed
+        .outcome
+        .order_id
+        .clone()
+        .or_else(|| rstar_autoparse::ocr::ocr_order_id(&lines));
     let rule = parsed.rule_id.unwrap_or("-");
     let conf_min = parsed.min_conf_permille;
     let notes_reason = if parsed.notes.low_confidence {
@@ -596,6 +617,8 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
     key: JString<'local>,
     title: JString<'local>,
     body: JString<'local>,
+    version_name: JString<'local>,
+    version_code: jlong,
     now_ms: jlong,
     hour: jint,
 ) -> jint {
@@ -603,6 +626,11 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
     let key = jstring_to_string(&mut env, &key);
     let title = jstring_to_string(&mut env, &title);
     let body = jstring_to_string(&mut env, &body);
+    let raw_version_name = jstring_to_string(&mut env, &version_name);
+    let version = rstar_autoparse::VersionInfo::normalized(
+        Some(raw_version_name.as_str()),
+        Some(version_code),
+    );
     // 固定把标题放在第 0 段（Rust 侧约定 `texts[0]` 为标题，空标题也不能错位）。
     let mut texts = vec![title];
     // 正文按行拆成独立文本段：金额/账户识别依赖「单个节点」语义，整段拼接会漏判。
@@ -642,6 +670,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
         &texts,
         now,
         hour,
+        version,
         &candidates,
         &overrides,
     );
@@ -669,7 +698,10 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
     } else {
         format!("notify:{}:{}", key, draft.amount)
     };
-    let order_id = rstar_autoparse::find_strong_order_id(&texts);
+    let order_id = outcome
+        .order_id
+        .clone()
+        .or_else(|| rstar_autoparse::find_strong_order_id(&texts));
     // 通知的 postTime 只作为「交易发生时间」；跨通道窗口/TTL/草稿时间必须用处理时刻，
     // 否则重放旧通知会把任意间隔都算成 12 秒内，草稿也会落在过去。
     let store_ms = wall_clock_ms();

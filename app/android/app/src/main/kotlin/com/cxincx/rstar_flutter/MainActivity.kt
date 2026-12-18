@@ -19,6 +19,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.core.content.FileProvider
+import com.cxincx.rstar.AppVersion
 import com.cxincx.rstar.RstarAccessibilityService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -827,6 +828,7 @@ class MainActivity : FlutterActivity() {
         // 重新进入页面时丢弃旧探测/图标缓存；Dart 侧同时以 forceRefresh=true 调用。
         installedAppsCache.clear()
         clearAppIconsCache()
+        AppVersion.invalidateAll()
     }
 
     override fun onDestroy() {

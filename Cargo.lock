@@ -1168,6 +1168,7 @@ name = "rstar-autoparse"
 version = "0.1.0"
 dependencies = [
  "rstar-core",
+ "sha2",
 ]
 
 [[package]]

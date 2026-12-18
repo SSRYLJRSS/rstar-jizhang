@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use rstar_autoparse::catalog::{is_valid_pkg_spec, is_valid_scene_id, RuleMode};
-use rstar_autoparse::overrides::{AppOverride, Overrides, SceneOverride};
+use rstar_autoparse::overrides::{AppOverride, Overrides, SceneOverride, VersionGroupOverride};
 
 /// 覆盖文件大小上限（UTF-8 字节）。
 pub const MAX_OVERRIDES_BYTES: u64 = 256 * 1024;
@@ -56,6 +56,22 @@ enum Section {
     Meta,
     App(String),
     Scene(String, String),
+    Version(String),
+}
+
+fn is_valid_version_app_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 128
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+}
+
+fn is_valid_group_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// 解析覆盖文本（零 IO）。
@@ -64,6 +80,7 @@ pub fn parse_overrides_text(text: &str) -> ParsedOverrides {
         loaded: true,
         apps: Vec::new(),
         scenes: Vec::new(),
+        version_groups: Vec::new(),
     };
     let mut warnings: Vec<String> = Vec::new();
     let mut schema_seen = false;
@@ -123,6 +140,16 @@ pub fn parse_overrides_text(text: &str) -> ParsedOverrides {
                         });
                     }
                     Section::App(pkg.to_string())
+                }
+                ("version", Some(app_key)) if is_valid_version_app_key(app_key) => {
+                    let norm = format!("version:{app_key}");
+                    if seen_sections.iter().any(|s| s == &norm) {
+                        warnings.push(warn_line(line_no, "duplicate_section"));
+                        overrides.version_groups.retain(|v| v.app_key != app_key);
+                    } else {
+                        seen_sections.push(norm);
+                    }
+                    Section::Version(app_key.to_string())
                 }
                 ("scene", Some(target)) => match target.split_once(':') {
                     Some((pkg, scene_id))
@@ -221,6 +248,37 @@ pub fn parse_overrides_text(text: &str) -> ParsedOverrides {
                 };
                 if let Some(entry) = overrides.apps.iter_mut().find(|a| &a.pkg_spec == pkg) {
                     entry.ignore_version = flag;
+                }
+            }
+            Section::Version(app_key) => {
+                if key != "version_group" {
+                    warnings.push(warn_line(line_no, "unknown_key"));
+                    continue;
+                }
+                if key_seen.iter().any(|k| k == &key) {
+                    warnings.push(warn_line(line_no, "duplicate_key"));
+                } else {
+                    key_seen.push(key.clone());
+                }
+                if value == "auto" {
+                    overrides.version_groups.retain(|v| &v.app_key != app_key);
+                    continue;
+                }
+                if !is_valid_group_id(value) {
+                    warnings.push(warn_line(line_no, "invalid_value"));
+                    continue;
+                }
+                if let Some(entry) = overrides
+                    .version_groups
+                    .iter_mut()
+                    .find(|v| &v.app_key == app_key)
+                {
+                    entry.group_id = value.to_string();
+                } else {
+                    overrides.version_groups.push(VersionGroupOverride {
+                        app_key: app_key.clone(),
+                        group_id: value.to_string(),
+                    });
                 }
             }
             Section::Scene(pkg, scene_id) => {
@@ -536,5 +594,218 @@ enabled = 0
         assert!(parsed.warnings.is_empty());
         assert!(parsed.overrides.ignore_version("Com.Example.App"));
         assert!(!parsed.overrides.ignore_version("com.example.app"));
+    }
+}
+
+#[cfg(test)]
+mod override_vector_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use rstar_autoparse::v1json::{self, JsonValue};
+
+    const OVERRIDE_VECTORS: &str =
+        include_str!("../../../docs/rules/test-vectors/override-cases.json");
+
+    fn req_str<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+        value
+            .get(key)
+            .and_then(JsonValue::as_str)
+            .unwrap_or_else(|| panic!("missing/non-string {key}"))
+    }
+
+    fn req_bool(value: &JsonValue, key: &str) -> bool {
+        value
+            .get(key)
+            .and_then(JsonValue::as_bool)
+            .unwrap_or_else(|| panic!("missing/non-bool {key}"))
+    }
+
+    fn opt_bool(value: Option<&JsonValue>) -> Option<bool> {
+        match value {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Bool(b)) => Some(*b),
+            other => panic!("expected bool|null, got {other:?}"),
+        }
+    }
+
+    fn is_kebab_id(id: &str) -> bool {
+        if id.is_empty() || id.starts_with('-') || id.ends_with('-') || id.contains("--") {
+            return false;
+        }
+        id.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }
+
+    fn string_vec(value: &JsonValue, key: &str) -> Vec<String> {
+        value
+            .get(key)
+            .and_then(JsonValue::as_array)
+            .unwrap_or_else(|| panic!("missing array {key}"))
+            .iter()
+            .map(|item| item.as_str().expect("array item string").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn override_vectors_parse_cases_match_parser() {
+        let root = v1json::parse(OVERRIDE_VECTORS).expect("strict parse override vectors");
+        assert_eq!(
+            root.get("vectorSchema")
+                .and_then(JsonValue::as_i64)
+                .expect("vectorSchema"),
+            1
+        );
+        assert_eq!(
+            root.get("suite")
+                .and_then(JsonValue::as_str)
+                .expect("suite"),
+            "override"
+        );
+        assert_eq!(
+            root.get("spec").and_then(JsonValue::as_str).expect("spec"),
+            "rule-pack-v1"
+        );
+        let cases = root
+            .get("cases")
+            .and_then(JsonValue::as_array)
+            .expect("cases array");
+        assert!(cases.len() >= 15, "override vectors must have >= 15 cases");
+        let mut seen: Vec<String> = Vec::new();
+        for (idx, case) in cases.iter().enumerate() {
+            let id = case
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_else(|| panic!("case {idx} id"));
+            assert!(is_kebab_id(id), "case id not kebab-case: {id}");
+            assert!(!seen.iter().any(|x| x == id), "duplicate id {id}");
+            seen.push(id.to_string());
+        }
+        let required = [
+            "parse-ignore-version",
+            "parse-version-group-scoped",
+            "parse-duplicate-section",
+            "parse-invalid-value",
+            "parse-mixed-ignore-keys",
+            "parse-orphan-scene",
+            "parse-unknown-section-on-version",
+            "write-preserve-version-on-ignore-toggle",
+            "write-preserve-version-on-scene-toggle",
+            "write-clear-version-auto",
+            "write-set-version-group",
+            "write-preserve-other-app-version-section",
+            "write-preserve-orphans-and-comments",
+            "write-omit-auto",
+            "write-preserve-stale-id",
+        ];
+        for id in required {
+            assert!(seen.iter().any(|x| x == id), "missing required id {id}");
+        }
+        let mut parse_count = 0usize;
+        let mut write_count = 0usize;
+        for (idx, case) in cases.iter().enumerate() {
+            let id = case
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_else(|| panic!("case {idx} id"));
+            let kind = req_str(case, "kind");
+            match kind {
+                "parse" => {
+                    parse_count += 1;
+                    let parsed = parse_overrides_text(req_str(case, "input"));
+                    let expect = case.get("expect").expect("expect object");
+                    assert_eq!(
+                        parsed.overrides.loaded,
+                        req_bool(expect, "loaded"),
+                        "{id}: loaded"
+                    );
+                    assert_eq!(
+                        parsed.warnings,
+                        string_vec(expect, "warnings"),
+                        "{id}: warnings"
+                    );
+                    let expected_apps: Vec<(String, bool)> = expect
+                        .get("apps")
+                        .and_then(JsonValue::as_array)
+                        .expect("expect.apps")
+                        .iter()
+                        .map(|item| {
+                            (
+                                req_str(item, "pkgSpec").to_string(),
+                                req_bool(item, "ignoreVersion"),
+                            )
+                        })
+                        .collect();
+                    let actual_apps: Vec<(String, bool)> = parsed
+                        .overrides
+                        .apps
+                        .iter()
+                        .map(|entry| (entry.pkg_spec.clone(), entry.ignore_version))
+                        .collect();
+                    assert_eq!(actual_apps, expected_apps, "{id}: apps");
+                    let expected_scenes: Vec<(String, String, Option<bool>, Vec<String>)> = expect
+                        .get("scenes")
+                        .and_then(JsonValue::as_array)
+                        .expect("expect.scenes")
+                        .iter()
+                        .map(|item| {
+                            (
+                                req_str(item, "pkgSpec").to_string(),
+                                req_str(item, "sceneId").to_string(),
+                                opt_bool(item.get("enabled")),
+                                string_vec(item, "modesOff"),
+                            )
+                        })
+                        .collect();
+                    let actual_scenes: Vec<(String, String, Option<bool>, Vec<String>)> = parsed
+                        .overrides
+                        .scenes
+                        .iter()
+                        .map(|entry| {
+                            (
+                                entry.pkg_spec.clone(),
+                                entry.scene_id.clone(),
+                                entry.enabled,
+                                entry
+                                    .modes_off
+                                    .iter()
+                                    .map(|mode| mode.as_str().to_string())
+                                    .collect(),
+                            )
+                        })
+                        .collect();
+                    assert_eq!(actual_scenes, expected_scenes, "{id}: scenes");
+                    let expected_groups: Vec<(String, String)> = expect
+                        .get("versionGroups")
+                        .and_then(JsonValue::as_array)
+                        .expect("expect.versionGroups")
+                        .iter()
+                        .map(|item| {
+                            (
+                                req_str(item, "appKey").to_string(),
+                                req_str(item, "groupId").to_string(),
+                            )
+                        })
+                        .collect();
+                    let actual_groups: Vec<(String, String)> = parsed
+                        .overrides
+                        .version_groups
+                        .iter()
+                        .map(|entry| (entry.app_key.clone(), entry.group_id.clone()))
+                        .collect();
+                    assert_eq!(actual_groups, expected_groups, "{id}: versionGroups");
+                }
+                "write" => {
+                    write_count += 1;
+                    assert!(case.get("args").is_some(), "{id}: write case requires args");
+                    assert!(
+                        case.get("expect").is_some(),
+                        "{id}: write case requires expect"
+                    );
+                }
+                other => panic!("{id}: unknown kind {other}"),
+            }
+        }
+        assert!(parse_count >= 7, "parse cases must cover parser semantics");
+        assert!(write_count >= 8, "write cases must cover writer semantics");
     }
 }

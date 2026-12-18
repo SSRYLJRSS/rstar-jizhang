@@ -14036,6 +14036,29 @@ pub struct RuleVersionDto {
     pub summary_arg: Option<String>,
 }
 
+/// 编译后版本组 DTO（`RuleAppDto.version_groups` 按自动优先级排序）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleVersionGroupDto {
+    /// 组 id（64 位小写 sha256 hex）。
+    pub id: String,
+    /// `"none"` | `"prefix"` | `"names"` | `"codes"`（统一优先级）。
+    pub kind: String,
+    /// versionName 前缀（`names.prefix`）。
+    pub prefix: Option<String>,
+    /// 精确 versionName 列表（UTF-8 字节序）。
+    pub names_any: Vec<String>,
+    /// versionCode 最小值。
+    pub codes_min: Option<i64>,
+    /// versionCode 最大值。
+    pub codes_max: Option<i64>,
+    /// 精确 versionCode 列表（升序）。
+    pub codes_any: Vec<i64>,
+    /// 排除 versionCode 列表（升序）。
+    pub exclude_codes: Vec<i64>,
+    /// 组内全部规则数（跨模式/场景）。
+    pub rule_count: u32,
+}
+
 /// 场景内某方式的生效状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleModeStateDto {
@@ -14095,6 +14118,12 @@ pub struct RuleAppDto {
     pub subscription_id: Option<String>,
     /// 订阅显示名（内置应用 None，由 Dart l10n 提供）。
     pub display_name: Option<String>,
+    /// 版本组（按自动优先级排序；内置应用为空）。
+    pub version_groups: Vec<RuleVersionGroupDto>,
+    /// scoped 存储的手动选择非 auto 值（含 stale，与 ignore 无关）。
+    pub selected_version_group: Option<String>,
+    /// selected 为 Some 且不在本 App groups。
+    pub version_group_fallback: bool,
     /// 场景列表。
     pub scenes: Vec<RuleSceneDto>,
 }
@@ -27669,7 +27698,11 @@ mod tests {
         let rules_dir = live.join("rules");
         let sub_dir = rules_dir.join("subscriptions");
         std::fs::create_dir_all(&sub_dir).unwrap();
-        let ov = b"[meta]\nschema = 1\n";
+        let ov = b"[meta]
+schema = 1
+[version:sub:backup.pack:0]
+version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+";
         std::fs::write(rules_dir.join("auto_overrides.ini"), ov).unwrap();
         let (sub_name, sub_bytes) = m4_wrapper("backup.pack", "com.example.pay");
         std::fs::write(sub_dir.join(&sub_name), &sub_bytes).unwrap();
@@ -27776,6 +27809,14 @@ mod tests {
             std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
             new_ov
         );
+        // 旧备份无 [version:] 段：恢复后该 app 选择为自动（None），无 warning。
+        let restored_ov = std::fs::read_to_string(rules_dir.join("auto_overrides.ini")).unwrap();
+        let parsed_ov = crate::overrides::parse_overrides_text(&restored_ov);
+        assert!(parsed_ov
+            .overrides
+            .version_group_scoped("sub:new.pack:0")
+            .is_none());
+        assert!(parsed_ov.warnings.is_empty());
         assert_eq!(std::fs::read(sub_dir.join(&new_sub)).unwrap(), new_bytes);
         assert!(!sub_dir.join(&old_sub).exists());
         assert_eq!(std::fs::read(sub_dir.join("unknown.tmp")).unwrap(), b"keep");

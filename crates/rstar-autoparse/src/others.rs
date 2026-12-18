@@ -2890,6 +2890,7 @@ mod tests {
         let p = parse_taobao_body("com.taobao.taobao", &t).unwrap();
         assert_eq!(p.amount_cents, Some(8800));
         let out = crate::parse(crate::PageInput {
+            version: crate::VersionInfo::default(),
             package: "com.taobao.taobao",
             activity: "x",
             texts: &t,

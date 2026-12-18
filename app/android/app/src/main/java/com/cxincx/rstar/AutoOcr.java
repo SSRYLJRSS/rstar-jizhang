@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Point;
@@ -97,6 +96,7 @@ final class AutoOcr {
             RstarAccessibilityService svc,
             String pkg,
             String versionName,
+            long versionCode,
             long nowMs,
             int hour,
             String[] texts,
@@ -972,7 +972,6 @@ final class AutoOcr {
                 }
             }
             lineCount = texts.length;
-            String versionName = versionNameOf(app, pkg);
             long nowMs = System.currentTimeMillis();
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
             if (ACTIVE_SEQ.get() != seq) {
@@ -981,11 +980,13 @@ final class AutoOcr {
                         "ocr stage=ocr pkg=" + pkg + " reason=Aborted result=9");
                 return;
             }
+            AppVersion.Version version = AppVersion.lookup(app, pkg);
             try {
                 code = nativeOnOcr(
                         svc,
                         pkg,
-                        versionName,
+                        version.versionName,
+                        version.versionCode,
                         nowMs,
                         hour,
                         texts,
@@ -1086,23 +1087,6 @@ final class AutoOcr {
             }
         }
         return total == 0 ? 0 : (dark * 1000) / total;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static String versionNameOf(Context app, String pkg) {
-        try {
-            PackageManager pm = app.getPackageManager();
-            if (pm == null) {
-                return "";
-            }
-            PackageInfo info = pm.getPackageInfo(pkg, 0);
-            if (info == null || info.versionName == null) {
-                return "";
-            }
-            return info.versionName;
-        } catch (Throwable ignored) {
-            return "";
-        }
     }
 
     private static void recycleQuietly(Bitmap bitmap) {

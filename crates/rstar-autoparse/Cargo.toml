@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 rstar-core.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

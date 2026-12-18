@@ -248,4 +248,135 @@ ignore_version = 1
       returnsNormally,
     );
   });
+  test('override 向量：写方保留/删除/规范段/非法值/原子失败保持旧字节', () async {
+    final root = jsonDecode(
+      File('../docs/rules/test-vectors/override-cases.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(root['vectorSchema'], 1);
+    expect(root['suite'], 'override');
+    expect(root['spec'], 'rule-pack-v1');
+    final cases = (root['cases'] as List<dynamic>).cast<Map<String, dynamic>>();
+    expect(cases.length, greaterThanOrEqualTo(15));
+    final ids = <String>[];
+    for (final c in cases) {
+      final id = c['id'] as String;
+      expect(RegExp(r'^[a-z0-9]+(-[a-z0-9]+)*$').hasMatch(id), isTrue);
+      expect(ids.contains(id), isFalse);
+      ids.add(id);
+    }
+    for (final required in <String>[
+      'parse-ignore-version',
+      'parse-version-group-scoped',
+      'parse-duplicate-section',
+      'parse-invalid-value',
+      'parse-mixed-ignore-keys',
+      'parse-orphan-scene',
+      'parse-unknown-section-on-version',
+      'write-preserve-version-on-ignore-toggle',
+      'write-preserve-version-on-scene-toggle',
+      'write-clear-version-auto',
+      'write-set-version-group',
+      'write-preserve-other-app-version-section',
+      'write-preserve-orphans-and-comments',
+      'write-omit-auto',
+      'write-preserve-stale-id',
+    ]) {
+      expect(ids, contains(required));
+    }
+
+    RuleModeDto modeOf(String token) => switch (token) {
+      'a11y' => RuleModeDto.a11Y,
+      'notice' => RuleModeDto.notice,
+      'ocr' => RuleModeDto.ocr,
+      _ => throw StateError('bad mode $token'),
+    };
+
+    for (final c in cases) {
+      if (c['kind'] != 'write') continue;
+      final id = c['id'] as String;
+      final args = c['args'] as Map<String, dynamic>;
+      final scenes = <String, SceneOverrideValue>{};
+      final rawScenes =
+          args['scenes'] as Map<String, dynamic>? ?? <String, dynamic>{};
+      for (final entry in rawScenes.entries) {
+        final value = entry.value as Map<String, dynamic>;
+        scenes[entry.key] = SceneOverrideValue(
+          enabled: value['enabled'] as bool,
+          modesOff: <RuleModeDto>{
+            for (final token in (value['modesOff'] as List<dynamic>))
+              modeOf(token as String),
+          },
+        );
+      }
+      final overrideKeys = (args['overrideKeys'] as List<dynamic>)
+          .cast<String>();
+      final ignoreVersion = args['ignoreVersion'] as bool;
+      final appKey = args['appKey'] as String?;
+      final versionGroup = args['versionGroup'] as String?;
+      final existing = c['existing'] as String;
+      final expectMap = c['expect'] as Map<String, dynamic>;
+      final ok = expectMap['ok'] as bool;
+      if (c['injectFailure'] == 'tmp_is_directory') {
+        expect(ok, isFalse);
+        final dir = await Directory.systemTemp.createTemp('rstar-ov-vec-');
+        addTearDown(() async {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        });
+        final file = AutoOverridesFile(rulesDir: dir.path);
+        await File(file.path).writeAsString(existing);
+        final oldBytes = await File(file.path).readAsBytes();
+        await Directory(
+          '${dir.path}${Platform.pathSeparator}.auto_overrides.ini.tmp',
+        ).create();
+        await expectLater(
+          file.write(
+            overrideKeys: overrideKeys,
+            ignoreVersion: ignoreVersion,
+            scenes: scenes,
+            appKey: appKey,
+            versionGroup: versionGroup,
+          ),
+          throwsA(
+            isA<AutoOverridesException>().having(
+              (e) => e.code,
+              'code',
+              expectMap['error'],
+            ),
+          ),
+        );
+        expect(await File(file.path).readAsBytes(), oldBytes, reason: id);
+        continue;
+      }
+      if (ok) {
+        final content = AutoOverridesFile.buildContent(
+          existing: existing,
+          overrideKeys: overrideKeys,
+          ignoreVersion: ignoreVersion,
+          scenes: scenes,
+          appKey: appKey,
+          versionGroup: versionGroup,
+        );
+        expect(content, expectMap['content'], reason: id);
+      } else {
+        expect(
+          () => AutoOverridesFile.buildContent(
+            existing: existing,
+            overrideKeys: overrideKeys,
+            ignoreVersion: ignoreVersion,
+            scenes: scenes,
+            appKey: appKey,
+            versionGroup: versionGroup,
+          ),
+          throwsA(
+            isA<AutoOverridesException>().having(
+              (e) => e.code,
+              'code',
+              expectMap['error'],
+            ),
+          ),
+          reason: id,
+        );
+      }
+    }
+  });
 }

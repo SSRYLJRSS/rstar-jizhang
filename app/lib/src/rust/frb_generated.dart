@@ -10594,6 +10594,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RuleVersionGroupDto> dco_decode_list_rule_version_group_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_rule_version_group_dto)
+        .toList();
+  }
+
+  @protected
   List<SharedLimitDto> dco_decode_list_shared_limit_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_shared_limit_dto).toList();
@@ -10997,8 +11007,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RuleAppDto dco_decode_rule_app_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return RuleAppDto(
       key: dco_decode_String(arr[0]),
       packages: dco_decode_list_String(arr[1]),
@@ -11012,7 +11022,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       builtin: dco_decode_bool(arr[9]),
       subscriptionId: dco_decode_opt_String(arr[10]),
       displayName: dco_decode_opt_String(arr[11]),
-      scenes: dco_decode_list_rule_scene_dto(arr[12]),
+      versionGroups: dco_decode_list_rule_version_group_dto(arr[12]),
+      selectedVersionGroup: dco_decode_opt_String(arr[13]),
+      versionGroupFallback: dco_decode_bool(arr[14]),
+      scenes: dco_decode_list_rule_scene_dto(arr[15]),
     );
   }
 
@@ -11105,6 +11118,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       prefix: dco_decode_opt_String(arr[3]),
       summaryKey: dco_decode_String(arr[4]),
       summaryArg: dco_decode_opt_String(arr[5]),
+    );
+  }
+
+  @protected
+  RuleVersionGroupDto dco_decode_rule_version_group_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return RuleVersionGroupDto(
+      id: dco_decode_String(arr[0]),
+      kind: dco_decode_String(arr[1]),
+      prefix: dco_decode_opt_String(arr[2]),
+      namesAny: dco_decode_list_String(arr[3]),
+      codesMin: dco_decode_opt_box_autoadd_i_64(arr[4]),
+      codesMax: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      codesAny: dco_decode_list_prim_i_64_strict(arr[6]),
+      excludeCodes: dco_decode_list_prim_i_64_strict(arr[7]),
+      ruleCount: dco_decode_u_32(arr[8]),
     );
   }
 
@@ -13926,6 +13958,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RuleVersionGroupDto> sse_decode_list_rule_version_group_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RuleVersionGroupDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_rule_version_group_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<SharedLimitDto> sse_decode_list_shared_limit_dto(
     SseDeserializer deserializer,
   ) {
@@ -14507,6 +14553,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_builtin = sse_decode_bool(deserializer);
     var var_subscriptionId = sse_decode_opt_String(deserializer);
     var var_displayName = sse_decode_opt_String(deserializer);
+    var var_versionGroups = sse_decode_list_rule_version_group_dto(
+      deserializer,
+    );
+    var var_selectedVersionGroup = sse_decode_opt_String(deserializer);
+    var var_versionGroupFallback = sse_decode_bool(deserializer);
     var var_scenes = sse_decode_list_rule_scene_dto(deserializer);
     return RuleAppDto(
       key: var_key,
@@ -14521,6 +14572,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       builtin: var_builtin,
       subscriptionId: var_subscriptionId,
       displayName: var_displayName,
+      versionGroups: var_versionGroups,
+      selectedVersionGroup: var_selectedVersionGroup,
+      versionGroupFallback: var_versionGroupFallback,
       scenes: var_scenes,
     );
   }
@@ -14637,6 +14691,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       prefix: var_prefix,
       summaryKey: var_summaryKey,
       summaryArg: var_summaryArg,
+    );
+  }
+
+  @protected
+  RuleVersionGroupDto sse_decode_rule_version_group_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_prefix = sse_decode_opt_String(deserializer);
+    var var_namesAny = sse_decode_list_String(deserializer);
+    var var_codesMin = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_codesMax = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_codesAny = sse_decode_list_prim_i_64_strict(deserializer);
+    var var_excludeCodes = sse_decode_list_prim_i_64_strict(deserializer);
+    var var_ruleCount = sse_decode_u_32(deserializer);
+    return RuleVersionGroupDto(
+      id: var_id,
+      kind: var_kind,
+      prefix: var_prefix,
+      namesAny: var_namesAny,
+      codesMin: var_codesMin,
+      codesMax: var_codesMax,
+      codesAny: var_codesAny,
+      excludeCodes: var_excludeCodes,
+      ruleCount: var_ruleCount,
     );
   }
 
@@ -16959,6 +17040,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_rule_version_group_dto(
+    List<RuleVersionGroupDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_rule_version_group_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_shared_limit_dto(
     List<SharedLimitDto> self,
     SseSerializer serializer,
@@ -17387,6 +17480,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.builtin, serializer);
     sse_encode_opt_String(self.subscriptionId, serializer);
     sse_encode_opt_String(self.displayName, serializer);
+    sse_encode_list_rule_version_group_dto(self.versionGroups, serializer);
+    sse_encode_opt_String(self.selectedVersionGroup, serializer);
+    sse_encode_bool(self.versionGroupFallback, serializer);
     sse_encode_list_rule_scene_dto(self.scenes, serializer);
   }
 
@@ -17467,6 +17563,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.prefix, serializer);
     sse_encode_String(self.summaryKey, serializer);
     sse_encode_opt_String(self.summaryArg, serializer);
+  }
+
+  @protected
+  void sse_encode_rule_version_group_dto(
+    RuleVersionGroupDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_opt_String(self.prefix, serializer);
+    sse_encode_list_String(self.namesAny, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.codesMin, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.codesMax, serializer);
+    sse_encode_list_prim_i_64_strict(self.codesAny, serializer);
+    sse_encode_list_prim_i_64_strict(self.excludeCodes, serializer);
+    sse_encode_u_32(self.ruleCount, serializer);
   }
 
   @protected

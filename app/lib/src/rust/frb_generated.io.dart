@@ -461,6 +461,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RuleVersionDto> dco_decode_list_rule_version_dto(dynamic raw);
 
   @protected
+  List<RuleVersionGroupDto> dco_decode_list_rule_version_group_dto(dynamic raw);
+
+  @protected
   List<SharedLimitDto> dco_decode_list_shared_limit_dto(dynamic raw);
 
   @protected
@@ -576,6 +579,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RuleVersionDto dco_decode_rule_version_dto(dynamic raw);
+
+  @protected
+  RuleVersionGroupDto dco_decode_rule_version_group_dto(dynamic raw);
 
   @protected
   SearchFilterDto dco_decode_search_filter_dto(dynamic raw);
@@ -1200,6 +1206,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RuleVersionGroupDto> sse_decode_list_rule_version_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SharedLimitDto> sse_decode_list_shared_limit_dto(
     SseDeserializer deserializer,
   );
@@ -1337,6 +1348,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RuleVersionDto sse_decode_rule_version_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleVersionGroupDto sse_decode_rule_version_group_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SearchFilterDto sse_decode_search_filter_dto(SseDeserializer deserializer);
@@ -2154,6 +2170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rule_version_group_dto(
+    List<RuleVersionGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_shared_limit_dto(
     List<SharedLimitDto> self,
     SseSerializer serializer,
@@ -2336,6 +2358,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rule_version_dto(
     RuleVersionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_version_group_dto(
+    RuleVersionGroupDto self,
     SseSerializer serializer,
   );
 

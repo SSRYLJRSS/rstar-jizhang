@@ -3515,6 +3515,30 @@ abstract class RstarStrings {
   /// 版本摘要：按版本码匹配。
   String get ruleVersionCodes;
 
+  /// 详情页：版本规则卡标题。
+  String get autoRulesVersionGroupTitle;
+
+  /// 详情页：版本规则自动选择行。
+  String get autoRulesVersionGroupAuto;
+
+  /// 详情页：手选已失效回退自动提示。
+  String get autoRulesVersionGroupFallback;
+
+  /// 详情页：忽略版本时版本规则不生效提示。
+  String get autoRulesVersionGroupIgnoreNote;
+
+  /// 详情页：已装应用版本未知提示。
+  String get autoRulesVersionGroupUnknownHint;
+
+  /// 版本组摘要：版本码范围。
+  String autoRulesVersionGroupCodesRange(int? min, int? max);
+
+  /// 版本组摘要：版本码列表。
+  String autoRulesVersionGroupCodesAny(String list);
+
+  /// 版本组摘要：排除版本码列表。
+  String autoRulesVersionGroupExcludeCodes(String list);
+
   /// ---- 内置场景名（catalog::SCENES 的 name_key） ----
   String get autoSceneWechatPaySuccess;
   String get autoSceneWechatReceive;
@@ -7004,6 +7028,28 @@ class RstarStringsZh extends RstarStrings {
   String get ruleVersionNone => '无版本限制';
   @override
   String get ruleVersionCodes => '按版本码匹配';
+  @override
+  String get autoRulesVersionGroupTitle => '版本规则';
+  @override
+  String get autoRulesVersionGroupAuto => '自动选择';
+  @override
+  String get autoRulesVersionGroupFallback => '手动选择已失效，当前按自动匹配';
+  @override
+  String get autoRulesVersionGroupIgnoreNote => '已忽略应用版本限制，版本规则不生效';
+  @override
+  String get autoRulesVersionGroupUnknownHint => '未检测到应用版本，手动选择的规则仍跳过版本校验';
+  @override
+  String autoRulesVersionGroupCodesRange(int? min, int? max) {
+    if (min != null && max != null) return '版本码 $min–$max';
+    if (min != null) return '版本码 ≥$min';
+    if (max != null) return '版本码 ≤$max';
+    return '版本码';
+  }
+
+  @override
+  String autoRulesVersionGroupCodesAny(String list) => '版本码 $list';
+  @override
+  String autoRulesVersionGroupExcludeCodes(String list) => '排除版本码 $list';
   @override
   String get autoSceneWechatPaySuccess => '支付成功';
   @override
@@ -10694,6 +10740,32 @@ class RstarStringsEn extends RstarStrings {
   String get ruleVersionNone => 'No version limit';
   @override
   String get ruleVersionCodes => 'Matched by version codes';
+  @override
+  String get autoRulesVersionGroupTitle => 'Version rules';
+  @override
+  String get autoRulesVersionGroupAuto => 'Auto';
+  @override
+  String get autoRulesVersionGroupFallback =>
+      'Manual selection is stale; using auto';
+  @override
+  String get autoRulesVersionGroupIgnoreNote =>
+      'App version limit ignored; version rules are inactive';
+  @override
+  String get autoRulesVersionGroupUnknownHint =>
+      'App version unknown; manually selected rules still skip version checks';
+  @override
+  String autoRulesVersionGroupCodesRange(int? min, int? max) {
+    if (min != null && max != null) return 'Version codes $min–$max';
+    if (min != null) return 'Version codes ≥$min';
+    if (max != null) return 'Version codes ≤$max';
+    return 'Version codes';
+  }
+
+  @override
+  String autoRulesVersionGroupCodesAny(String list) => 'Version codes $list';
+  @override
+  String autoRulesVersionGroupExcludeCodes(String list) =>
+      'Exclude codes $list';
   @override
   String get autoSceneWechatPaySuccess => 'Payment success';
   @override

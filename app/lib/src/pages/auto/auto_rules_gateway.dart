@@ -57,10 +57,13 @@ abstract class AutoRulesGateway {
   Future<RuleCatalogDto> loadCatalog();
 
   /// 写覆盖文件并失效缓存 + 重新读回目录。
+  ///
+  /// `versionGroup`：null=不改手选（保留段）；`auto`=清除手选；64hex=选组。
   Future<RuleCatalogDto> writeAppOverride({
     required RuleAppDto app,
     required bool ignoreVersion,
     required Map<String, SceneOverrideValue> scenes,
+    String? versionGroup,
   });
 
   /// 调原生检测已装应用（候选来自 `visible_in_app_tab=true` 且 key 去重）。
@@ -155,6 +158,7 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
     required RuleAppDto app,
     required bool ignoreVersion,
     required Map<String, SceneOverrideValue> scenes,
+    String? versionGroup,
   }) async {
     final rulesDir = await _rulesDirProvider();
     final file = AutoOverridesFile(rulesDir: rulesDir);
@@ -169,6 +173,8 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
       overrideKeys: app.overrideKeys,
       ignoreVersion: ignoreVersion,
       scenes: scenes,
+      appKey: app.builtin ? null : app.key,
+      versionGroup: versionGroup,
     );
     try {
       await _cacheInvalidator();

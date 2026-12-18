@@ -3258,6 +3258,7 @@ mod tests {
         // 云闪付主界面 activity 在引擎忽略清单内 → parse() 返回 Unknown、无草稿
         let t = v(&["首页", "账单", "我的"]);
         let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+            version: rstar_autoparse::VersionInfo::default(),
             package: "com.unionpay",
             activity: "com.unionpay.activity.UPActivityMain",
             texts: &t,
@@ -3269,6 +3270,7 @@ mod tests {
         assert_eq!(out.page, rstar_autoparse::PageKind::Unknown);
         assert!(out.draft.is_none());
         let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+            version: rstar_autoparse::VersionInfo::default(),
             package: "com.eg.android.AlipayGphone",
             activity: "com.alipay.mobile.quinox.LauncherActivity",
             texts: &t,
@@ -5757,6 +5759,7 @@ mod tests {
         for (i, (raw, kind, category, _account)) in cases.iter().enumerate() {
             let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
             let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+                version: rstar_autoparse::VersionInfo::default(),
                 package: "com.tencent.mm",
                 activity: RP_DETAIL,
                 texts: &texts,
@@ -5856,6 +5859,7 @@ mod tests {
         ];
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
         let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+            version: rstar_autoparse::VersionInfo::default(),
             package: "com.tencent.mm",
             activity: RP_DETAIL,
             texts: &texts,
@@ -5969,6 +5973,7 @@ mod tests {
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
         for (i, activity) in [DETAIL, STALE].iter().enumerate() {
             let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
+                version: rstar_autoparse::VersionInfo::default(),
                 package: "com.tencent.mm",
                 activity,
                 texts: &texts,

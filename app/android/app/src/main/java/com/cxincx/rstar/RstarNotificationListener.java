@@ -162,8 +162,11 @@ public class RstarNotificationListener extends NotificationListenerService {
             if (!WatchedPackages.isNoticeWatched(pkg)) {
                 return;
             }
+            AppVersion.Version version = AppVersion.lookup(this, pkg);
             int code = nativeOnNotification(
-                    pkg, key, title, body, postedAt, hourOf(postedAt));
+                    pkg, key, title, body,
+                    version.versionName, version.versionCode,
+                    postedAt, hourOf(postedAt));
             // logcat 在部分 ROM 是空的，诊断文件是唯一可观测通道；DiagLog 已异步写盘，
             // 只记包名与结果码，不落正文。
             android.util.Log.d("RstarAutoDiag", "notif pkg=" + pkg + " result=" + code);
@@ -198,5 +201,6 @@ public class RstarNotificationListener extends NotificationListenerService {
     }
 
     private native int nativeOnNotification(
-            String pkg, String key, String title, String body, long nowMs, int hour);
+            String pkg, String key, String title, String body,
+            String versionName, long versionCode, long nowMs, int hour);
 }

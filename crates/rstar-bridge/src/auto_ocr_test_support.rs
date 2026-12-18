@@ -181,7 +181,7 @@ pub(crate) fn parse_page(
 ) -> Result<OcrParsed, OcrParseError> {
     let input = OcrInput {
         package,
-        version_name: version,
+        version: rstar_autoparse::VersionInfo::normalized(Some(version), None),
         lines,
         now_ms: 1_796_000_000_000,
         utc_offset_ms: OFFSET_MS,

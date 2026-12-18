@@ -7,12 +7,12 @@
 //! 中由 Dart 读取。
 
 use rstar_core::{BillKind, DraftBill, TimestampMs};
+use sha2::{Digest, Sha256};
 
 use crate::catalog::{self, RuleMode, SceneId};
-use crate::common::parse_amount;
 use crate::overrides::Overrides;
 use crate::v1json::JsonValue;
-use crate::{PageInput, PageKind};
+use crate::{PageInput, PageKind, VersionInfo};
 
 /// `minEngine` 当前支持的引擎版本。
 pub const ENGINE_V1: u32 = 1;
@@ -169,6 +169,8 @@ pub struct V1Rule {
     pub scene: String,
     /// 版本约束。
     pub version: V1VersionConstraint,
+    /// 编译期缓存的版本组 id（sha256(canonical)）。
+    pub version_group_id: String,
     /// 匹配条件。
     pub when: V1When,
     /// 变量提取。
@@ -205,17 +207,13 @@ impl V1VersionConstraint {
             && self.exclude_codes.is_empty()
     }
 
-    /// `RuleVersionDto.kind`。
+    /// 统一 kind 优先级（§5.1）：names_any→`names`；prefix→`prefix`；codes/exclude→`codes`；否则`none`。
     pub fn kind(&self) -> &'static str {
-        if self.prefix.is_some() {
-            "prefix"
-        } else if !self.names_any.is_empty() {
+        if !self.names_any.is_empty() {
             "names"
-        } else if self.codes_min.is_some()
-            || self.codes_max.is_some()
-            || !self.codes_any.is_empty()
-            || !self.exclude_codes.is_empty()
-        {
+        } else if self.prefix.is_some() {
+            "prefix"
+        } else if self.needs_code() {
             "codes"
         } else {
             "none"
@@ -227,32 +225,250 @@ impl V1VersionConstraint {
         self.prefix.as_deref()
     }
 
-    /// 是否满足给定 versionName（无 versionCode 输入）。
-    pub fn matches_name(&self, version_name: Option<&str>) -> bool {
-        if self.is_any() {
-            return true;
-        }
-        if self.codes_min.is_some()
+    /// 是否声明了需要的 name 证据条件。
+    pub fn needs_name(&self) -> bool {
+        !self.names_any.is_empty() || self.prefix.is_some()
+    }
+
+    /// 是否声明了需要的 code 证据条件。
+    pub fn needs_code(&self) -> bool {
+        self.codes_min.is_some()
             || self.codes_max.is_some()
             || !self.codes_any.is_empty()
             || !self.exclude_codes.is_empty()
-        {
-            // 当前三路输入没有 versionCode；带 codes 约束的规则不可判定，按不适用。
-            return false;
+    }
+
+    /// 自动组匹配（§5.2）：所有已声明条件 AND；缺对应证据即不匹配；none 总匹配。
+    pub fn matches_version(&self, version: &VersionInfo<'_>) -> bool {
+        if self.is_any() {
+            return true;
         }
-        let Some(version) = version_name.map(str::trim).filter(|v| !v.is_empty()) else {
-            return false;
-        };
-        if let Some(prefix) = self.prefix.as_deref() {
-            if !version.starts_with(prefix) {
+        let name = name_evidence(version);
+        let code = code_evidence(version);
+        if !self.names_any.is_empty() {
+            let Some(value) = name else {
+                return false;
+            };
+            if !self.names_any.iter().any(|item| item == value) {
                 return false;
             }
         }
-        if !self.names_any.is_empty() && !self.names_any.iter().any(|v| v == version) {
-            return false;
+        if let Some(prefix) = self.prefix.as_deref() {
+            let Some(value) = name else {
+                return false;
+            };
+            if !value.starts_with(prefix) {
+                return false;
+            }
+        }
+        if let Some(min) = self.codes_min {
+            let Some(value) = code else {
+                return false;
+            };
+            if value < min {
+                return false;
+            }
+        }
+        if let Some(max) = self.codes_max {
+            let Some(value) = code else {
+                return false;
+            };
+            if value > max {
+                return false;
+            }
+        }
+        if !self.codes_any.is_empty() {
+            let Some(value) = code else {
+                return false;
+            };
+            if !self.codes_any.contains(&value) {
+                return false;
+            }
+        }
+        if !self.exclude_codes.is_empty() {
+            let Some(value) = code else {
+                return false;
+            };
+            if self.exclude_codes.contains(&value) {
+                return false;
+            }
         }
         true
     }
+
+    /// 是否存在已声明约束因缺对应证据而未能参与自动匹配（§4.9 `version_unknown`）。
+    pub fn missing_evidence(&self, version: &VersionInfo<'_>) -> bool {
+        (self.needs_name() && name_evidence(version).is_none())
+            || (self.needs_code() && code_evidence(version).is_none())
+    }
+
+    /// 是否满足给定 versionName（无 versionCode 输入；兼容旧调用）。
+    pub fn matches_name(&self, version_name: Option<&str>) -> bool {
+        self.matches_version(&VersionInfo {
+            name: version_name,
+            code: None,
+        })
+    }
+}
+
+fn name_evidence<'a>(version: &VersionInfo<'a>) -> Option<&'a str> {
+    version
+        .name
+        .map(ascii_trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn code_evidence(version: &VersionInfo<'_>) -> Option<i64> {
+    version.code.filter(|value| *value >= 0)
+}
+
+fn json_escape_minimal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn canonical_opt_i64(value: Option<i64>) -> String {
+    match value {
+        Some(n) => n.to_string(),
+        None => "null".to_string(),
+    }
+}
+
+fn canonical_opt_str(value: Option<&str>) -> String {
+    match value {
+        Some(s) => format!("\"{}\"", json_escape_minimal(s)),
+        None => "null".to_string(),
+    }
+}
+
+/// 版本组 canonical JSON（§5.1）：固定键序、无空白、数值升序、names UTF-8 字节序、最小转义。
+pub fn canonical_version_constraint(c: &V1VersionConstraint) -> String {
+    let mut codes_any = c.codes_any.clone();
+    codes_any.sort_unstable();
+    let mut exclude = c.exclude_codes.clone();
+    exclude.sort_unstable();
+    let mut names = c.names_any.clone();
+    names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    let codes_any_text = codes_any
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let exclude_text = exclude
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let names_text = names
+        .iter()
+        .map(|s| format!("\"{}\"", json_escape_minimal(s)))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"codesAny\":[{}],\"codesMax\":{},\"codesMin\":{},\"excludeCodes\":[{}],\"namesAny\":[{}],\"prefix\":{}}}",
+        codes_any_text,
+        canonical_opt_i64(c.codes_max),
+        canonical_opt_i64(c.codes_min),
+        exclude_text,
+        names_text,
+        canonical_opt_str(c.prefix.as_deref())
+    )
+}
+
+/// 组 id = sha256(canonical).hex（64 位小写）。
+pub fn version_constraint_id(c: &V1VersionConstraint) -> String {
+    let canonical = canonical_version_constraint(c);
+    let digest = Sha256::digest(canonical.as_bytes());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// 编译后版本组（同一 App 内规范化约束相同的规则集合）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V1VersionGroup {
+    /// 组 id（canonical sha256）。
+    pub id: String,
+    /// 规范化版本约束。
+    pub constraint: V1VersionConstraint,
+    /// 组内最早声明索引。
+    pub first_index: usize,
+    /// 组内全部规则数（跨模式）。
+    pub rule_count: u32,
+    /// 组内规则索引（升序声明顺序）。
+    pub rule_indices: Vec<usize>,
+}
+
+fn group_tier(c: &V1VersionConstraint) -> u8 {
+    if !c.names_any.is_empty() {
+        1
+    } else if c.prefix.is_some() {
+        2
+    } else if c.needs_code() {
+        3
+    } else {
+        4
+    }
+}
+
+/// 按自动优先级排序版本组：tier1 names_any→tier2 prefix(标量长度降序)→tier3 codes/exclude→tier4 none；
+/// 同 tier 按 first_index 升序。
+pub fn version_groups(app: &V1AppRule) -> Vec<V1VersionGroup> {
+    let mut groups: Vec<V1VersionGroup> = Vec::new();
+    for (index, rule) in app.rules.iter().enumerate() {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group.id == rule.version_group_id)
+        {
+            group.rule_count += 1;
+            group.rule_indices.push(index);
+        } else {
+            groups.push(V1VersionGroup {
+                id: rule.version_group_id.clone(),
+                constraint: rule.version.clone(),
+                first_index: index,
+                rule_count: 1,
+                rule_indices: vec![index],
+            });
+        }
+    }
+    groups.sort_by(|a, b| {
+        let tier_a = group_tier(&a.constraint);
+        let tier_b = group_tier(&b.constraint);
+        if tier_a != tier_b {
+            return tier_a.cmp(&tier_b);
+        }
+        if tier_a == 2 {
+            let len_a = a
+                .constraint
+                .prefix
+                .as_deref()
+                .map(|p| p.chars().count())
+                .unwrap_or(0);
+            let len_b = b
+                .constraint
+                .prefix
+                .as_deref()
+                .map(|p| p.chars().count())
+                .unwrap_or(0);
+            if len_a != len_b {
+                return len_b.cmp(&len_a);
+            }
+        }
+        a.first_index.cmp(&b.first_index)
+    });
+    groups
 }
 
 /// `when` 匹配条件。
@@ -394,9 +610,11 @@ pub struct V1EvalResult {
     pub category_name: Option<String>,
     /// 商户。
     pub merchant: Option<String>,
-    /// OCR 币种（非 OCR 为 None）。
+    /// OCR 币种（规范化大写；缺失/模板空为 None，由 OCR 层按 CNY 处理）。
     pub currency: Option<String>,
-    /// 版本未知诊断（OCR 空版本跳过约束时 true）。
+    /// 净化后的订单号（`sanitize_v1_order_id` 结果）。
+    pub order_id: Option<String>,
+    /// 版本未知诊断（§4.9 收窄语义）。
     pub version_unknown: bool,
 }
 
@@ -1093,12 +1311,14 @@ fn parse_rule(
         parse_examples(examples, &format!("{base}.examples"))?;
     }
 
+    let version_group_id = version_constraint_id(&version);
     Ok(V1Rule {
         id: id.to_string(),
         name,
         mode,
         scene: scene.to_string(),
         version,
+        version_group_id,
         when,
         extract,
         emit,
@@ -1722,16 +1942,19 @@ pub fn eval_a11y(
     overrides: &Overrides,
 ) -> Option<V1EvalResult> {
     let texts: Vec<String> = input.texts.to_vec();
-    eval_text_pack(
+    match eval_pack_mode(
         pack,
         input.package,
         Some(input.activity),
         &texts,
         RuleMode::A11y,
         input.now_ms,
-        None,
+        input.version,
         overrides,
-    )
+    ) {
+        V1PackEval::Matched(result) => Some(*result),
+        _ => None,
+    }
 }
 
 /// 通知候选求值。
@@ -1740,74 +1963,25 @@ pub fn eval_notification(
     package: &str,
     texts: &[String],
     now_ms: TimestampMs,
+    version: VersionInfo<'_>,
     overrides: &Overrides,
 ) -> Option<V1EvalResult> {
-    eval_text_pack(
+    match eval_pack_mode(
         pack,
         package,
         None,
         texts,
         RuleMode::Notice,
         now_ms,
-        None,
+        version,
         overrides,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn eval_text_pack(
-    pack: &V1RulePack,
-    package: &str,
-    activity: Option<&str>,
-    texts: &[String],
-    mode: RuleMode,
-    now_ms: TimestampMs,
-    version_name: Option<&str>,
-    overrides: &Overrides,
-) -> Option<V1EvalResult> {
-    let ignore_version = overrides.ignore_version(package);
-    for app in &pack.apps {
-        if !app
-            .package_names
-            .iter()
-            .any(|p| package_matches(p, package))
-        {
-            continue;
-        }
-        for rule in &app.rules {
-            if rule.mode != mode {
-                continue;
-            }
-            let version_unknown = !ignore_version
-                && !rule.version.is_any()
-                && version_name.is_some_and(|v| v.trim().is_empty());
-            if !ignore_version && !rule.version.matches_name(version_name) {
-                continue;
-            }
-            if !run_when(&rule.when, activity, texts) {
-                continue;
-            }
-            let scene_id = SceneId::from_scene_str(&rule.scene);
-            if let Some(result) = build_result(
-                pack,
-                rule,
-                scene_id,
-                &rule.when,
-                &rule.extract,
-                &rule.emit,
-                texts,
-                now_ms,
-                None,
-                version_unknown,
-            ) {
-                return Some(result);
-            }
-        }
+    ) {
+        V1PackEval::Matched(result) => Some(*result),
+        _ => None,
     }
-    None
 }
 
-/// OCR 候选求值（订阅规则）。
+/// OCR 候选求值（订阅规则）：按 `(top, left)` 稳定排序后与 a11y/notice 共用求值。
 pub fn eval_ocr(
     pack: &V1RulePack,
     input: &crate::ocr::OcrInput<'_>,
@@ -1816,54 +1990,245 @@ pub fn eval_ocr(
     let mut ordered: Vec<&crate::ocr::OcrLine> = input.lines.iter().collect();
     ordered.sort_by_key(|line| (line.top, line.left));
     let texts: Vec<String> = ordered.iter().map(|line| line.text.clone()).collect();
-    let ignore_version = overrides.ignore_version(input.package);
-    for app in &pack.apps {
+    match eval_pack_mode(
+        pack,
+        input.package,
+        None,
+        &texts,
+        RuleMode::Ocr,
+        input.now_ms,
+        input.version,
+        overrides,
+    ) {
+        V1PackEval::Matched(result) => Some(*result),
+        _ => None,
+    }
+}
+
+/// 单条规则被评估但未产出时的失败阶段（供模拟器 reason 分类）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V1EvalReason {
+    /// `when` 条件不满足。
+    ConditionFailed,
+    /// `extract` 非 optional 字段失败。
+    ExtractFailed,
+    /// `emit.amount` 模板解析失败/结果空串。
+    TemplateFailed,
+    /// `emit.amount` 金额解析失败或 ≤0。
+    AmountInvalid,
+}
+
+impl V1EvalReason {
+    /// 模拟向量 reason token。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            V1EvalReason::ConditionFailed => "condition_failed",
+            V1EvalReason::ExtractFailed => "extract_failed",
+            V1EvalReason::TemplateFailed => "template_failed",
+            V1EvalReason::AmountInvalid => "amount_invalid",
+        }
+    }
+}
+
+/// 失败评估的命中上下文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V1EvalFailure {
+    /// 包 id。
+    pub pack_id: String,
+    /// 最后评估规则 id。
+    pub rule_id: String,
+    /// 最后评估规则场景。
+    pub scene_id: SceneId,
+    /// 最后评估规则页面类型。
+    pub page: PageKind,
+    /// 失败阶段。
+    pub reason: V1EvalReason,
+}
+
+/// 单个订阅包在指定模式下的求值结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum V1PackEval {
+    /// 产出合法草稿（覆盖阻断由调用方判定）。
+    Matched(Box<V1EvalResult>),
+    /// 手动组当前模式无规则（本包无结果，不回退自动组）。
+    ManualGroupMissingForMode,
+    /// 手动组当前模式规则全部失败。
+    ManualGroupNoDraft(V1EvalFailure),
+    /// 自动/忽略版本路径尝过规则但全部失败。
+    RuleFailed(V1EvalFailure),
+    /// 自动路径无匹配组/无候选规则。
+    VersionNotMatched,
+    /// 包内无 App 匹配该包名。
+    PackNoMatch,
+}
+
+fn rule_page(rule: &V1Rule) -> PageKind {
+    if let Some(page) = rule.when.page_kind {
+        return page;
+    }
+    match rule.emit.kind.as_str() {
+        "expense" => PageKind::PaySuccess,
+        "income" => PageKind::ReceiveSuccess,
+        "transfer" => PageKind::TransferSuccess,
+        _ => PageKind::Unknown,
+    }
+}
+
+fn make_failure(pack: &V1RulePack, rule: &V1Rule, reason: V1EvalReason) -> V1EvalFailure {
+    V1EvalFailure {
+        pack_id: pack.id.clone(),
+        rule_id: rule.id.clone(),
+        scene_id: SceneId::from_scene_str(&rule.scene),
+        page: rule_page(rule),
+        reason,
+    }
+}
+
+fn eval_rule(
+    pack: &V1RulePack,
+    rule: &V1Rule,
+    activity: Option<&str>,
+    texts: &[String],
+    now_ms: TimestampMs,
+) -> Result<V1EvalResult, V1EvalReason> {
+    if !run_when(&rule.when, activity, texts) {
+        return Err(V1EvalReason::ConditionFailed);
+    }
+    build_result(pack, rule, &rule.extract, &rule.emit, texts, now_ms)
+}
+
+/// 对一个订阅包按 §5.2 真值表（ignore/手动/stale/自动）求值；供运行时与模拟向量共用。
+#[allow(clippy::too_many_arguments)]
+pub fn eval_pack_mode(
+    pack: &V1RulePack,
+    package: &str,
+    activity: Option<&str>,
+    texts: &[String],
+    mode: RuleMode,
+    now_ms: TimestampMs,
+    version: VersionInfo<'_>,
+    overrides: &Overrides,
+) -> V1PackEval {
+    let ignore_version = overrides.ignore_version(package);
+    let mut matched_any_app = false;
+    let mut last: Option<V1PackEval> = None;
+    for (app_index, app) in pack.apps.iter().enumerate() {
         if !app
             .package_names
             .iter()
-            .any(|p| package_matches(p, input.package))
+            .any(|spec| package_matches(spec, package))
         {
             continue;
         }
-        for rule in &app.rules {
-            if rule.mode != RuleMode::Ocr {
-                continue;
-            }
-            let version_trim = input.version_name.trim();
-            let version_unknown =
-                !ignore_version && !rule.version.is_any() && version_trim.is_empty();
-            if !ignore_version {
-                if version_trim.is_empty() {
-                    // 空版本跳过版本前缀检查，但只有无约束规则或前缀约束可放行；
-                    // codes/names.any 无 versionName 证据时不猜测。
-                    if rule.version.prefix.is_none() && !rule.version.is_any() {
-                        continue;
-                    }
-                } else if !rule.version.matches_name(Some(version_trim)) {
+        matched_any_app = true;
+        let app_key = format!("sub:{}:{}", pack.id, app_index);
+        let groups = version_groups(app);
+        let stored = overrides.version_group_scoped(&app_key);
+        let manual_group = stored.and_then(|id| groups.iter().find(|group| group.id == id));
+
+        if ignore_version {
+            let mut any_rule = false;
+            let mut last_fail: Option<V1EvalFailure> = None;
+            for rule in &app.rules {
+                if rule.mode != mode {
                     continue;
                 }
+                any_rule = true;
+                match eval_rule(pack, rule, activity, texts, now_ms) {
+                    Ok(mut result) => {
+                        result.version_unknown = false;
+                        return V1PackEval::Matched(Box::new(result));
+                    }
+                    Err(reason) => last_fail = Some(make_failure(pack, rule, reason)),
+                }
             }
-            if !run_when(&rule.when, None, &texts) {
-                continue;
+            if let Some(failure) = last_fail {
+                last = Some(V1PackEval::RuleFailed(failure));
+            } else if !any_rule {
+                last = Some(V1PackEval::VersionNotMatched);
             }
-            let scene_id = SceneId::from_scene_str(&rule.scene);
-            if let Some(result) = build_result(
-                pack,
-                rule,
-                scene_id,
-                &rule.when,
-                &rule.extract,
-                &rule.emit,
-                &texts,
-                input.now_ms,
-                Some(input.package),
-                version_unknown,
-            ) {
-                return Some(result);
+            continue;
+        }
+
+        if let Some(group) = manual_group {
+            let mut any_rule = false;
+            let mut last_fail: Option<V1EvalFailure> = None;
+            for index in &group.rule_indices {
+                let rule = &app.rules[*index];
+                if rule.mode != mode {
+                    continue;
+                }
+                any_rule = true;
+                match eval_rule(pack, rule, activity, texts, now_ms) {
+                    Ok(mut result) => {
+                        result.version_unknown = false;
+                        return V1PackEval::Matched(Box::new(result));
+                    }
+                    Err(reason) => last_fail = Some(make_failure(pack, rule, reason)),
+                }
+            }
+            if !any_rule {
+                return V1PackEval::ManualGroupMissingForMode;
+            }
+            if let Some(failure) = last_fail {
+                return V1PackEval::ManualGroupNoDraft(failure);
+            }
+            return V1PackEval::ManualGroupMissingForMode;
+        }
+
+        // 无有效手动（无存储或 stale）：自动评估；未知版本只可能匹配 none 组。
+        let candidate_groups: Vec<&V1VersionGroup> = groups
+            .iter()
+            .filter(|group| {
+                group
+                    .rule_indices
+                    .iter()
+                    .any(|index| app.rules[*index].mode == mode)
+            })
+            .collect();
+        if candidate_groups.is_empty() {
+            last = Some(V1PackEval::VersionNotMatched);
+            continue;
+        }
+        let matching_groups: Vec<&V1VersionGroup> = candidate_groups
+            .iter()
+            .copied()
+            .filter(|group| group.constraint.matches_version(&version))
+            .collect();
+        if matching_groups.is_empty() {
+            last = Some(V1PackEval::VersionNotMatched);
+            continue;
+        }
+        let missing_evidence = candidate_groups
+            .iter()
+            .any(|group| !group.constraint.is_any() && group.constraint.missing_evidence(&version));
+        let mut last_fail: Option<V1EvalFailure> = None;
+        for group in matching_groups {
+            let none_group = group.constraint.is_any();
+            for index in &group.rule_indices {
+                let rule = &app.rules[*index];
+                if rule.mode != mode {
+                    continue;
+                }
+                match eval_rule(pack, rule, activity, texts, now_ms) {
+                    Ok(mut result) => {
+                        result.version_unknown = none_group && missing_evidence;
+                        return V1PackEval::Matched(Box::new(result));
+                    }
+                    Err(reason) => last_fail = Some(make_failure(pack, rule, reason)),
+                }
             }
         }
+        if let Some(failure) = last_fail {
+            last = Some(V1PackEval::RuleFailed(failure));
+        } else {
+            last = Some(V1PackEval::VersionNotMatched);
+        }
     }
-    None
+    if !matched_any_app {
+        return V1PackEval::PackNoMatch;
+    }
+    last.unwrap_or(V1PackEval::VersionNotMatched)
 }
 
 fn run_when(when: &V1When, activity: Option<&str>, texts: &[String]) -> bool {
@@ -1899,9 +2264,33 @@ fn condition_matches(condition: &V1Condition, texts: &[String]) -> bool {
     }
 }
 
-fn label_value(texts: &[String], label: &str, take: &str) -> Option<String> {
+fn next_nonempty_trimmed(texts: &[String], start: usize) -> Option<String> {
+    texts
+        .iter()
+        .skip(start)
+        .map(|s| ascii_trim(s))
+        .find(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+fn strip_label_prefix(mut s: &str) -> &str {
+    loop {
+        let next = s.trim_start_matches(|c: char| c == ':' || c == '：' || is_ascii_ws(c));
+        if next.len() == s.len() {
+            return next;
+        }
+        s = next;
+    }
+}
+
+/// label/pair 取值算法（§4.3）：ASCII trim、整行==label 终止、余串去分隔符后立即返回。
+pub fn label_value(texts: &[String], label: &str, take: &str) -> Option<String> {
+    let label = ascii_trim(label);
+    if label.is_empty() {
+        return None;
+    }
     for (idx, text) in texts.iter().enumerate() {
-        let trimmed = text.trim();
+        let trimmed = ascii_trim(text);
         if trimmed.is_empty() {
             continue;
         }
@@ -1909,33 +2298,184 @@ fn label_value(texts: &[String], label: &str, take: &str) -> Option<String> {
             if take == "sameLine" {
                 return None;
             }
-            // nextText / nextLine：取下一个非空文本。
-            return texts
-                .iter()
-                .skip(idx + 1)
-                .map(|s| s.trim())
-                .find(|s| !s.is_empty())
-                .map(|s| s.to_string());
+            return next_nonempty_trimmed(texts, idx + 1);
         }
         if let Some(pos) = text.find(label) {
-            let rest = text[pos + label.len()..]
-                .trim_start_matches([':', '：', ' ', '\u{3000}', '\t'])
-                .trim();
+            let after = &text[pos + label.len()..];
+            let rest = strip_label_prefix(ascii_trim(after));
             if !rest.is_empty() {
                 return Some(rest.to_string());
             }
             if take == "sameLine" {
                 return None;
             }
-            return texts
-                .iter()
-                .skip(idx + 1)
-                .map(|s| s.trim())
-                .find(|s| !s.is_empty())
-                .map(|s| s.to_string());
+            return next_nonempty_trimmed(texts, idx + 1);
         }
     }
     None
+}
+
+fn parse_i64_ascii(s: &str) -> Option<i64> {
+    if s.is_empty() {
+        return None;
+    }
+    s.parse::<i64>().ok()
+}
+
+/// v1 金额解析（§4.5）：ASCII trim；可选 +/-；整数部≥1 位；可选小数；checked i64；第三位≥5进分。
+pub fn parse_v1_amount(raw: &str) -> Option<i64> {
+    let text = ascii_trim(raw);
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    let mut negative = false;
+    if let Some(&b) = bytes.first() {
+        if b == b'+' || b == b'-' {
+            negative = b == b'-';
+            index = 1;
+        }
+    }
+    let int_start = index;
+    let mut int_part: i64 = 0;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        int_part = int_part
+            .checked_mul(10)?
+            .checked_add(i64::from(bytes[index] - b'0'))?;
+        index += 1;
+    }
+    if index == int_start {
+        return None;
+    }
+    let mut frac: Vec<u8> = Vec::new();
+    if index < bytes.len() {
+        if bytes[index] != b'.' {
+            return None;
+        }
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            frac.push(bytes[index] - b'0');
+            index += 1;
+        }
+        if index != bytes.len() {
+            return None;
+        }
+    }
+    let tens = frac.first().copied().unwrap_or(0);
+    let units = frac.get(1).copied().unwrap_or(0);
+    let mut cents = int_part
+        .checked_mul(100)?
+        .checked_add(i64::from(tens) * 10 + i64::from(units))?;
+    if frac.get(2).copied().unwrap_or(0) >= 5 {
+        cents = cents.checked_add(1)?;
+    }
+    if negative {
+        cents.checked_neg()
+    } else {
+        Some(cents)
+    }
+}
+
+fn format_cents_decimal(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let abs = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", abs / 100, abs % 100)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    year % 400 == 0 || (year % 4 == 0 && year % 100 != 0)
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn parse_digit_slice(bytes: &[u8]) -> Option<i64> {
+    let mut value = 0i64;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(i64::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
+/// v1 时间解析（§4.6）：整串 i64（直接毫秒）否则严格 `YYYY-MM-DD HH:MM:SS` 按 UTC+8 减 8h。
+pub fn parse_epoch_ms(raw: &str) -> Option<i64> {
+    let text = ascii_trim(raw);
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(value) = parse_i64_ascii(text) {
+        return Some(value);
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() != 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b' '
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = parse_digit_slice(&bytes[0..4])?;
+    let month = parse_digit_slice(&bytes[5..7])?;
+    let day = parse_digit_slice(&bytes[8..10])?;
+    let hour = parse_digit_slice(&bytes[11..13])?;
+    let minute = parse_digit_slice(&bytes[14..16])?;
+    let second = parse_digit_slice(&bytes[17..19])?;
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era
+        .checked_mul(146_097)?
+        .checked_add(doe)?
+        .checked_sub(719_468)?;
+    let secs_of_day = hour
+        .checked_mul(3600)?
+        .checked_add(minute.checked_mul(60)?)?
+        .checked_add(second)?;
+    days.checked_mul(86_400_000)?
+        .checked_add(secs_of_day.checked_mul(1000)?)?
+        .checked_sub(8 * 3_600_000)
+}
+
+/// v1 订单号净化（§4.8）：ASCII trim；空→None；1..128 且仅 `[A-Za-z0-9._:-]`。
+pub fn sanitize_v1_order_id(raw: &str) -> Option<String> {
+    let trimmed = ascii_trim(raw);
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return None;
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 fn extract_value(
@@ -1967,61 +2507,38 @@ fn extract_value(
         "now" => Some(now_ms.to_string()),
         _ => None,
     };
-    let normalized = match (raw, field.value_type.as_str()) {
-        (Some(v), "decimal") => parse_amount(&v).map(format_cents_decimal),
-        (Some(v), "int") => v.trim().parse::<i64>().ok().map(|n| n.to_string()),
-        (Some(v), "epochMs") => parse_epoch_ms(&v).map(|n| n.to_string()),
-        (Some(v), _) => Some(v),
+    let normalized = match (raw.as_deref(), field.value_type.as_str()) {
         (None, _) => None,
+        (Some(value), "string") => {
+            if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        (Some(value), "int") => {
+            let trimmed = ascii_trim(value);
+            if trimmed.is_empty() {
+                None
+            } else {
+                parse_i64_ascii(trimmed).map(|n| n.to_string())
+            }
+        }
+        (Some(value), "decimal") => parse_v1_amount(value).map(format_cents_decimal),
+        (Some(value), "epochMs") => parse_epoch_ms(value).map(|n| n.to_string()),
+        (Some(value), _) => {
+            if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
     };
     match normalized {
-        Some(v) if !v.is_empty() => Ok(Some(v)),
+        Some(value) if !value.is_empty() => Ok(Some(value)),
         _ if field.optional => Ok(None),
         _ => Err(()),
     }
-}
-
-fn format_cents_decimal(cents: i64) -> String {
-    let sign = if cents < 0 { "-" } else { "" };
-    let abs = cents.unsigned_abs();
-    format!("{sign}{}.{:02}", abs / 100, abs % 100)
-}
-
-fn parse_epoch_ms(raw: &str) -> Option<i64> {
-    let t = raw.trim();
-    if let Ok(v) = t.parse::<i64>() {
-        return Some(v);
-    }
-    // yyyy-MM-dd HH:mm:ss（本地时间按 +8 偏移近似解析成 UTC 毫秒）。
-    let bytes = t.as_bytes();
-    if bytes.len() < 19 {
-        return None;
-    }
-    let num = |range: std::ops::Range<usize>| t.get(range)?.parse::<i64>().ok();
-    let year = num(0..4)?;
-    let month = num(5..7)?;
-    let day = num(8..10)?;
-    let hour = num(11..13)?;
-    let minute = num(14..16)?;
-    let second = num(17..19)?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=59).contains(&second)
-    {
-        return None;
-    }
-    // days from civil (Howard Hinnant)。
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second - 8 * 3_600;
-    Some(secs * 1000)
 }
 
 fn resolve_template(
@@ -2034,12 +2551,8 @@ fn resolve_template(
     while let Some(start) = rest.find('{') {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
-        let Some(end) = after.find('}') else {
-            out.push_str(&rest[start..]);
-            rest = "";
-            break;
-        };
-        let token = after[..end].trim();
+        let end = after.find('}')?;
+        let token = &after[..end];
         rest = &after[end + 1..];
         if token == "now" {
             out.push_str(&now_ms.to_string());
@@ -2049,124 +2562,139 @@ fn resolve_template(
             Some(name) => (name, true),
             None => (token, false),
         };
-        let found = vars.iter().find(|(k, _)| k == name);
+        let found = vars.iter().find(|(key, _)| key == name);
         match found {
             Some((_, Some(value))) => out.push_str(value),
-            Some((_, None)) | None if optional => {}
+            Some((_, None)) if optional => {}
             _ => return None,
         }
     }
     out.push_str(rest);
-    Some(out)
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn var_value(vars: &[(String, Option<String>)], key: &str) -> Option<String> {
+    vars.iter()
+        .find(|(name, _)| name == key)
+        .and_then(|(_, value)| value.clone())
+}
+
+fn nonempty(value: Option<String>) -> Option<String> {
+    value.filter(|s| !s.is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_result(
     pack: &V1RulePack,
     rule: &V1Rule,
-    scene_id: SceneId,
-    when: &V1When,
     extract: &V1Extract,
     emit: &V1Emit,
     texts: &[String],
     now_ms: TimestampMs,
-    _package: Option<&str>,
-    version_unknown: bool,
-) -> Option<V1EvalResult> {
+) -> Result<V1EvalResult, V1EvalReason> {
     let mut vars: Vec<(String, Option<String>)> = Vec::new();
-    let mut push_var = |name: &str, field: &Option<V1ExtractField>| -> Result<(), ()> {
+    let fields: [(&str, &Option<V1ExtractField>); 7] = [
+        ("amount", &extract.amount),
+        ("merchant", &extract.merchant),
+        ("orderId", &extract.order_id),
+        ("time", &extract.time),
+        ("account", &extract.account),
+        ("accountTo", &extract.account_to),
+        ("note", &extract.note),
+    ];
+    for (name, field) in fields {
         let value = match field {
-            Some(field) => extract_value(field, texts, now_ms)?,
+            Some(field) => {
+                extract_value(field, texts, now_ms).map_err(|_| V1EvalReason::ExtractFailed)?
+            }
             None => None,
         };
         vars.push((name.to_string(), value));
-        Ok(())
-    };
-    push_var("amount", &extract.amount).ok()?;
-    push_var("merchant", &extract.merchant).ok()?;
-    push_var("orderId", &extract.order_id).ok()?;
-    push_var("time", &extract.time).ok()?;
-    push_var("account", &extract.account).ok()?;
-    push_var("accountTo", &extract.account_to).ok()?;
-    push_var("note", &extract.note).ok()?;
+    }
 
-    let kind_text = resolve_template(&emit.kind, &vars, now_ms)?;
-    let kind = match kind_text.trim() {
+    let kind = match emit.kind.as_str() {
         "expense" => BillKind::Expense,
         "income" => BillKind::Income,
         "transfer" => BillKind::Transfer,
-        _ => return None,
+        _ => return Err(V1EvalReason::TemplateFailed),
     };
-    let amount_text = resolve_template(&emit.amount, &vars, now_ms)?;
-    let amount = parse_amount(&amount_text)?;
+    let amount_text =
+        resolve_template(&emit.amount, &vars, now_ms).ok_or(V1EvalReason::TemplateFailed)?;
+    let amount = parse_v1_amount(&amount_text).ok_or(V1EvalReason::AmountInvalid)?;
     if amount <= 0 {
-        return None;
+        return Err(V1EvalReason::AmountInvalid);
     }
-    let time_ms = emit
+    let time_ms = match emit
         .time
         .as_deref()
         .and_then(|t| resolve_template(t, &vars, now_ms))
-        .and_then(|v| {
-            let v = v.trim().to_string();
-            if v.is_empty() || v == "now" {
-                Some(now_ms)
+    {
+        Some(value) => {
+            let trimmed = ascii_trim(&value);
+            if trimmed.is_empty() || trimmed == "now" {
+                now_ms
             } else {
-                parse_epoch_ms(&v)
+                parse_epoch_ms(trimmed).unwrap_or(now_ms)
             }
-        })
-        .unwrap_or(now_ms);
-    let merchant = emit
-        .merchant
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            vars.iter()
-                .find(|(k, _)| k == "merchant")
-                .and_then(|(_, v)| v.clone())
-        });
-    let note = emit
-        .note
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            vars.iter()
-                .find(|(k, _)| k == "note")
-                .and_then(|(_, v)| v.clone())
-        })
-        .or_else(|| merchant.clone())
+        }
+        None => now_ms,
+    };
+    let emit_merchant_raw = nonempty(
+        emit.merchant
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    );
+    let extract_merchant = var_value(&vars, "merchant");
+    let emit_note_raw = nonempty(
+        emit.note
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    );
+    let extract_note = var_value(&vars, "note");
+    let merchant = emit_merchant_raw
+        .clone()
+        .or_else(|| extract_merchant.clone());
+    let note = emit_note_raw
+        .or(extract_note)
+        .or(emit_merchant_raw)
+        .or(extract_merchant)
         .unwrap_or_default();
-    let account_name = emit
-        .account_from
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            vars.iter()
-                .find(|(k, _)| k == "account")
-                .and_then(|(_, v)| v.clone())
-        });
-    let target_account_name = emit
-        .account_to
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            vars.iter()
-                .find(|(k, _)| k == "accountTo")
-                .and_then(|(_, v)| v.clone())
-        });
-    let category_name = emit
-        .category_hint
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .filter(|s| !s.is_empty());
-    let page = when.page_kind.unwrap_or(match kind {
-        BillKind::Expense => PageKind::PaySuccess,
-        BillKind::Income => PageKind::ReceiveSuccess,
-        BillKind::Transfer => PageKind::TransferSuccess,
-    });
+    let account_name = nonempty(
+        emit.account_from
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    )
+    .or_else(|| var_value(&vars, "account"));
+    let target_account_name = nonempty(
+        emit.account_to
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    )
+    .or_else(|| var_value(&vars, "accountTo"));
+    let category_name = nonempty(
+        emit.category_hint
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    );
+    let raw_order_id = nonempty(
+        emit.order_id
+            .as_deref()
+            .and_then(|t| resolve_template(t, &vars, now_ms)),
+    )
+    .or_else(|| var_value(&vars, "orderId"));
+    let order_id = raw_order_id.and_then(|value| sanitize_v1_order_id(&value));
+    let currency = match emit.currency.as_deref() {
+        Some(template) => match resolve_template(template, &vars, now_ms) {
+            Some(raw) if !raw.is_empty() => Some(ascii_trim(&raw).to_ascii_uppercase()),
+            _ => None,
+        },
+        None => None,
+    };
+    let page = rule_page(rule);
     let draft = DraftBill {
         kind,
         amount,
@@ -2178,18 +2706,11 @@ fn build_result(
         source: format!("auto:sub:{}:{}", pack.id, rule.id),
     }
     .validated()
-    .ok()?;
-    let currency = emit
-        .currency
-        .as_deref()
-        .and_then(|t| resolve_template(t, &vars, now_ms))
-        .map(|c| c.trim().to_ascii_uppercase())
-        .filter(|c| !c.is_empty())
-        .or_else(|| Some("CNY".to_string()));
-    Some(V1EvalResult {
+    .map_err(|_| V1EvalReason::AmountInvalid)?;
+    Ok(V1EvalResult {
         pack_id: pack.id.clone(),
         rule_id: rule.id.clone(),
-        scene_id,
+        scene_id: SceneId::from_scene_str(&rule.scene),
         page,
         draft,
         account_name,
@@ -2197,7 +2718,8 @@ fn build_result(
         category_name,
         merchant,
         currency,
-        version_unknown,
+        order_id,
+        version_unknown: false,
     })
 }
 
@@ -2344,6 +2866,7 @@ mod tests {
             "Shop".to_string(),
         ];
         let input = PageInput {
+            version: crate::VersionInfo::default(),
             package: "com.example.pay",
             activity: "ExampleActivity",
             texts: &texts,
@@ -2363,6 +2886,7 @@ mod tests {
         // 场景/方式覆盖由候选层判定；求值本身只看规则。
         let negative_texts = vec!["OTHER".to_string()];
         let negative_input = PageInput {
+            version: crate::VersionInfo::default(),
             texts: &negative_texts,
             ..input
         };
@@ -2573,6 +3097,752 @@ mod tests {
         }
         for id in required {
             assert!(seen.iter().any(|x| x == id), "missing required id {id}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod simulate_vector_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::ascii_trim_v1;
+    use crate::ocr::OcrLine;
+    use crate::overrides::{AppOverride, Overrides, SceneOverride, VersionGroupOverride};
+    use crate::v1json::{self, JsonValue};
+
+    const SIMULATE_VECTORS: &str =
+        include_str!("../../../docs/rules/test-vectors/simulate-cases.json");
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct SimDraft {
+        kind: String,
+        amount_cents: i64,
+        occurred_at_ms: i64,
+        note: String,
+        merchant: String,
+        account_name: String,
+        target_account_name: String,
+        category_name: String,
+        order_id: Option<String>,
+        currency: Option<String>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct SimResult {
+        matched_pack_id: Option<String>,
+        matched_rule_id: Option<String>,
+        scene_id: Option<String>,
+        page: String,
+        blocked: Option<String>,
+        version_unknown: bool,
+        draft: Option<SimDraft>,
+        reason: Option<String>,
+    }
+
+    impl SimResult {
+        fn empty(reason: &str) -> Self {
+            Self {
+                matched_pack_id: None,
+                matched_rule_id: None,
+                scene_id: None,
+                page: "None".to_string(),
+                blocked: None,
+                version_unknown: false,
+                draft: None,
+                reason: Some(reason.to_string()),
+            }
+        }
+    }
+
+    struct Fixture {
+        mode: RuleMode,
+        package: String,
+        activity: String,
+        version_name: String,
+        version_code: i64,
+        now_ms: i64,
+        texts: Vec<String>,
+        lines: Vec<OcrLine>,
+        ledger_currency: String,
+    }
+
+    fn req_str<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+        value
+            .get(key)
+            .and_then(JsonValue::as_str)
+            .unwrap_or_else(|| panic!("missing/non-string {key}"))
+    }
+
+    fn req_i64(value: &JsonValue, key: &str) -> i64 {
+        value
+            .get(key)
+            .and_then(JsonValue::as_i64)
+            .unwrap_or_else(|| panic!("missing/non-int {key}"))
+    }
+
+    fn opt_str(value: Option<&JsonValue>) -> Option<String> {
+        match value {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::String(s)) => Some(s.clone()),
+            other => panic!("expected string|null, got {other:?}"),
+        }
+    }
+
+    fn opt_bool(value: Option<&JsonValue>) -> Option<bool> {
+        match value {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Bool(b)) => Some(*b),
+            other => panic!("expected bool|null, got {other:?}"),
+        }
+    }
+
+    fn page_token(page: PageKind) -> &'static str {
+        match page {
+            PageKind::PaySuccess => "PaySuccess",
+            PageKind::ReceiveSuccess => "ReceiveSuccess",
+            PageKind::TransferSuccess => "TransferSuccess",
+            PageKind::BillDetail => "BillDetail",
+            PageKind::Unknown => "Unknown",
+        }
+    }
+
+    fn scene_token(scene: &SceneId) -> Option<String> {
+        if matches!(scene, SceneId::Unknown) {
+            None
+        } else {
+            Some(scene.as_str().to_string())
+        }
+    }
+
+    fn parse_mode(mode: &str) -> RuleMode {
+        match mode {
+            "a11y" => RuleMode::A11y,
+            "notice" => RuleMode::Notice,
+            "ocr" => RuleMode::Ocr,
+            other => panic!("unknown mode {other}"),
+        }
+    }
+
+    fn parse_fixture(value: &JsonValue) -> Fixture {
+        let mode = parse_mode(req_str(value, "mode"));
+        let texts = value
+            .get("texts")
+            .and_then(JsonValue::as_array)
+            .unwrap_or(&[])
+            .iter()
+            .map(|v| v.as_str().expect("fixture text string").to_string())
+            .collect::<Vec<_>>();
+        let lines = value
+            .get("lines")
+            .and_then(JsonValue::as_array)
+            .unwrap_or(&[])
+            .iter()
+            .map(|line| OcrLine {
+                text: req_str(line, "text").to_string(),
+                left: req_i64(line, "left") as i32,
+                top: req_i64(line, "top") as i32,
+                right: req_i64(line, "right") as i32,
+                bottom: req_i64(line, "bottom") as i32,
+                conf_permille: req_i64(line, "confPermille") as i32,
+            })
+            .collect::<Vec<_>>();
+        Fixture {
+            mode,
+            package: req_str(value, "package").to_string(),
+            activity: req_str(value, "activity").to_string(),
+            version_name: req_str(value, "versionName").to_string(),
+            version_code: req_i64(value, "versionCode"),
+            now_ms: req_i64(value, "nowMs"),
+            texts,
+            lines,
+            ledger_currency: req_str(value, "ledgerCurrency").to_string(),
+        }
+    }
+
+    fn parse_overrides(value: Option<&JsonValue>) -> Overrides {
+        let mut overrides = Overrides::empty();
+        let Some(value) = value else {
+            return overrides;
+        };
+        if matches!(value, JsonValue::Null) {
+            return overrides;
+        }
+        overrides.loaded = true;
+        if let Some(list) = value
+            .get("ignoreVersionPackages")
+            .and_then(JsonValue::as_array)
+        {
+            for pkg in list {
+                overrides.apps.push(AppOverride {
+                    pkg_spec: pkg
+                        .as_str()
+                        .expect("ignoreVersionPackages string")
+                        .to_string(),
+                    ignore_version: true,
+                });
+            }
+        }
+        if let Some(map) = value.get("versionGroups").and_then(JsonValue::as_object) {
+            for (app_key, group_id) in map {
+                overrides.version_groups.push(VersionGroupOverride {
+                    app_key: app_key.clone(),
+                    group_id: group_id.as_str().expect("group id string").to_string(),
+                });
+            }
+        }
+        if let Some(scenes) = value.get("scenes").and_then(JsonValue::as_object) {
+            for (pkg, scene_map) in scenes {
+                for (scene_id, entry) in scene_map
+                    .as_object()
+                    .expect("scenes package object must be object")
+                {
+                    let enabled = opt_bool(entry.get("enabled"));
+                    let modes_off = entry
+                        .get("modesOff")
+                        .and_then(JsonValue::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .map(|m| parse_mode(m.as_str().expect("modesOff string")))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    overrides.scenes.push(SceneOverride {
+                        pkg_spec: pkg.clone(),
+                        scene_id: scene_id.clone(),
+                        enabled,
+                        modes_off,
+                    });
+                }
+            }
+        }
+        overrides
+    }
+
+    fn draft_sim(result: &V1EvalResult, currency: Option<String>) -> SimDraft {
+        SimDraft {
+            kind: match result.draft.kind {
+                BillKind::Expense => "expense",
+                BillKind::Income => "income",
+                BillKind::Transfer => "transfer",
+            }
+            .to_string(),
+            amount_cents: result.draft.amount,
+            occurred_at_ms: result.draft.occurred_at,
+            note: result.draft.note.clone(),
+            merchant: result.merchant.clone().unwrap_or_default(),
+            account_name: result.account_name.clone().unwrap_or_default(),
+            target_account_name: result.target_account_name.clone().unwrap_or_default(),
+            category_name: result.category_name.clone().unwrap_or_default(),
+            order_id: result.order_id.clone(),
+            currency,
+        }
+    }
+
+    fn failure_sim(failure: &V1EvalFailure, reason: &str) -> SimResult {
+        SimResult {
+            matched_pack_id: Some(failure.pack_id.clone()),
+            matched_rule_id: Some(failure.rule_id.clone()),
+            scene_id: scene_token(&failure.scene_id),
+            page: page_token(failure.page).to_string(),
+            blocked: None,
+            version_unknown: false,
+            draft: None,
+            reason: Some(reason.to_string()),
+        }
+    }
+
+    fn matched_sim(
+        result: &V1EvalResult,
+        fixture: &Fixture,
+        overrides: &Overrides,
+        mode: RuleMode,
+    ) -> SimResult {
+        let scene = result.scene_id.as_str().to_string();
+        let mut sim = SimResult {
+            matched_pack_id: Some(result.pack_id.clone()),
+            matched_rule_id: Some(result.rule_id.clone()),
+            scene_id: scene_token(&result.scene_id),
+            page: page_token(result.page).to_string(),
+            blocked: None,
+            version_unknown: result.version_unknown,
+            draft: None,
+            reason: None,
+        };
+        if !overrides.scene_enabled(&fixture.package, &scene) {
+            sim.blocked = Some("scene_disabled".to_string());
+            return sim;
+        }
+        if !overrides.mode_enabled(&fixture.package, &scene, mode) {
+            sim.blocked = Some("mode_disabled".to_string());
+            return sim;
+        }
+        if mode == RuleMode::Ocr {
+            let currency = result.currency.clone().unwrap_or_else(|| "CNY".to_string());
+            if !crate::ocr::is_iso_currency_code(&currency) {
+                sim.reason = Some("ocr_invalid_currency".to_string());
+                return sim;
+            }
+            if currency != fixture.ledger_currency {
+                sim.reason = Some("ocr_currency_mismatch".to_string());
+                return sim;
+            }
+            sim.draft = Some(draft_sim(result, Some(currency)));
+            return sim;
+        }
+        sim.draft = Some(draft_sim(result, None));
+        sim
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eval_packs(
+        packs: &[(i64, V1RulePack)],
+        fixture: &Fixture,
+        activity: Option<&str>,
+        texts: &[String],
+        mode: RuleMode,
+        version: VersionInfo<'_>,
+        overrides: &Overrides,
+        now_ms: i64,
+    ) -> Option<SimResult> {
+        let mut last_failure: Option<SimResult> = None;
+        let mut last_special: Option<SimResult> = None;
+        let mut manual_missing = false;
+        for (_, pack) in packs {
+            match eval_pack_mode(
+                pack,
+                &fixture.package,
+                activity,
+                texts,
+                mode,
+                now_ms,
+                version,
+                overrides,
+            ) {
+                V1PackEval::Matched(result) => {
+                    return Some(matched_sim(&result, fixture, overrides, mode));
+                }
+                V1PackEval::ManualGroupMissingForMode => {
+                    manual_missing = true;
+                }
+                V1PackEval::ManualGroupNoDraft(failure) => {
+                    last_failure = Some(failure_sim(&failure, "manual_group_no_draft"));
+                }
+                V1PackEval::RuleFailed(failure) => {
+                    last_failure = Some(failure_sim(&failure, failure.reason.as_str()));
+                }
+                V1PackEval::VersionNotMatched => {
+                    last_special = Some(SimResult::empty("version_not_matched"));
+                }
+                V1PackEval::PackNoMatch => {}
+            }
+        }
+        if let Some(failure) = last_failure {
+            return Some(failure);
+        }
+        if manual_missing {
+            return Some(SimResult::empty("manual_group_missing_for_mode"));
+        }
+        last_special
+    }
+
+    fn pack_supports(packs: &[(i64, V1RulePack)], package: &str) -> bool {
+        packs.iter().any(|(_, pack)| {
+            pack.apps.iter().any(|app| {
+                app.package_names
+                    .iter()
+                    .any(|spec| package_matches(spec, package))
+            })
+        })
+    }
+
+    fn simulate_case(case: &JsonValue) -> SimResult {
+        let packs = case
+            .get("packs")
+            .and_then(JsonValue::as_array)
+            .unwrap_or_else(|| panic!("case packs array"));
+        let mut compiled: Vec<(i64, V1RulePack)> = packs
+            .iter()
+            .map(|entry| {
+                let imported_at_ms = entry
+                    .get("importedAtMs")
+                    .and_then(JsonValue::as_i64)
+                    .unwrap_or(0);
+                let pack_value = entry.get("pack").expect("pack object");
+                let pack = compile_pack(pack_value).unwrap_or_else(|e| {
+                    panic!("pack compile failed: {e}");
+                });
+                (imported_at_ms, pack)
+            })
+            .collect();
+        compiled.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        let fixture = parse_fixture(case.get("fixture").expect("fixture"));
+        let overrides = parse_overrides(case.get("overrides"));
+        let version = VersionInfo::normalized(
+            Some(fixture.version_name.as_str()),
+            Some(fixture.version_code),
+        );
+
+        match fixture.mode {
+            RuleMode::A11y => {
+                if fixture.texts.is_empty()
+                    || fixture
+                        .texts
+                        .iter()
+                        .all(|text| ascii_trim_v1(text).is_empty())
+                {
+                    return SimResult::empty("no_text");
+                }
+                if crate::is_own_ui(&fixture.texts) {
+                    return SimResult::empty("own_ui");
+                }
+                if crate::common::is_ignored_page(
+                    &fixture.package,
+                    &fixture.activity,
+                    &fixture.texts,
+                ) {
+                    return SimResult::empty("ignored_page");
+                }
+                eval_packs(
+                    &compiled,
+                    &fixture,
+                    Some(fixture.activity.as_str()),
+                    &fixture.texts,
+                    RuleMode::A11y,
+                    version,
+                    &overrides,
+                    fixture.now_ms,
+                )
+                .unwrap_or_else(|| SimResult::empty("no_rule_matched"))
+            }
+            RuleMode::Notice => {
+                if fixture.texts.is_empty()
+                    || fixture
+                        .texts
+                        .iter()
+                        .all(|text| ascii_trim_v1(text).is_empty())
+                {
+                    return SimResult::empty("no_text");
+                }
+                let title = ascii_trim_v1(&fixture.texts[0]);
+                let body = fixture.texts[1..].join(" ");
+                let joined = format!("{title} {body}");
+                if !crate::subscription_notification_content_allowed(&joined) {
+                    return SimResult::empty("notification_gate");
+                }
+                eval_packs(
+                    &compiled,
+                    &fixture,
+                    None,
+                    &fixture.texts,
+                    RuleMode::Notice,
+                    version,
+                    &overrides,
+                    fixture.now_ms,
+                )
+                .unwrap_or_else(|| SimResult::empty("no_rule_matched"))
+            }
+            RuleMode::Ocr => {
+                if fixture.lines.is_empty()
+                    || fixture
+                        .lines
+                        .iter()
+                        .all(|line| ascii_trim_v1(&line.text).is_empty())
+                {
+                    return SimResult::empty("no_text");
+                }
+                if !pack_supports(&compiled, &fixture.package) {
+                    return SimResult::empty("unsupported_package");
+                }
+                if crate::ocr::is_list_page(&fixture.lines) {
+                    return SimResult::empty("list_page");
+                }
+                let mut ordered: Vec<&OcrLine> = fixture.lines.iter().collect();
+                ordered.sort_by_key(|line| (line.top, line.left));
+                let texts: Vec<String> = ordered.iter().map(|line| line.text.clone()).collect();
+                eval_packs(
+                    &compiled,
+                    &fixture,
+                    None,
+                    &texts,
+                    RuleMode::Ocr,
+                    version,
+                    &overrides,
+                    fixture.now_ms,
+                )
+                .unwrap_or_else(|| SimResult::empty("no_rule_matched"))
+            }
+        }
+    }
+
+    fn assert_draft(case_id: &str, actual: &Option<SimDraft>, expected: &JsonValue) {
+        if matches!(expected, JsonValue::Null) {
+            assert!(actual.is_none(), "{case_id}: expected draft null");
+            return;
+        }
+        let draft = actual
+            .as_ref()
+            .unwrap_or_else(|| panic!("{case_id}: expected draft, got null"));
+        assert_eq!(
+            draft.kind.as_str(),
+            req_str(expected, "kind"),
+            "{case_id}: draft.kind"
+        );
+        assert_eq!(
+            draft.amount_cents,
+            req_i64(expected, "amountCents"),
+            "{case_id}: draft.amountCents"
+        );
+        assert_eq!(
+            draft.occurred_at_ms,
+            req_i64(expected, "occurredAtMs"),
+            "{case_id}: draft.occurredAtMs"
+        );
+        for (field, actual_value, key) in [
+            ("note", draft.note.as_str(), "note"),
+            ("merchant", draft.merchant.as_str(), "merchant"),
+            ("accountName", draft.account_name.as_str(), "accountName"),
+            (
+                "targetAccountName",
+                draft.target_account_name.as_str(),
+                "targetAccountName",
+            ),
+            ("categoryName", draft.category_name.as_str(), "categoryName"),
+        ] {
+            assert_eq!(
+                actual_value,
+                req_str(expected, key),
+                "{case_id}: draft.{field}"
+            );
+        }
+        assert_eq!(
+            draft.order_id,
+            opt_str(expected.get("orderId")),
+            "{case_id}: draft.orderId"
+        );
+        assert_eq!(
+            draft.currency,
+            opt_str(expected.get("currency")),
+            "{case_id}: draft.currency"
+        );
+    }
+
+    fn assert_sim_result(case_id: &str, actual: &SimResult, expected: &JsonValue) {
+        assert_eq!(
+            actual.matched_pack_id,
+            opt_str(expected.get("matchedPackId")),
+            "{case_id}: matchedPackId"
+        );
+        assert_eq!(
+            actual.matched_rule_id,
+            opt_str(expected.get("matchedRuleId")),
+            "{case_id}: matchedRuleId"
+        );
+        assert_eq!(
+            actual.scene_id,
+            opt_str(expected.get("sceneId")),
+            "{case_id}: sceneId"
+        );
+        assert_eq!(actual.page, req_str(expected, "page"), "{case_id}: page");
+        assert_eq!(
+            actual.blocked,
+            opt_str(expected.get("blocked")),
+            "{case_id}: blocked"
+        );
+        assert_eq!(
+            actual.version_unknown,
+            expected
+                .get("versionUnknown")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or_else(|| panic!("{case_id}: versionUnknown")),
+            "{case_id}: versionUnknown"
+        );
+        assert_draft(
+            case_id,
+            &actual.draft,
+            expected.get("draft").expect("expect.draft"),
+        );
+        assert_eq!(
+            actual.reason,
+            opt_str(expected.get("reason")),
+            "{case_id}: reason"
+        );
+    }
+
+    fn is_kebab_id(id: &str) -> bool {
+        if id.is_empty() || id.starts_with('-') || id.ends_with('-') || id.contains("--") {
+            return false;
+        }
+        id.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }
+
+    #[test]
+    fn simulate_vectors_match_runtime() {
+        let root = v1json::parse(SIMULATE_VECTORS).expect("strict parse simulate vectors");
+        assert_eq!(
+            root.get("vectorSchema")
+                .and_then(JsonValue::as_i64)
+                .expect("vectorSchema"),
+            1
+        );
+        assert_eq!(
+            root.get("suite")
+                .and_then(JsonValue::as_str)
+                .expect("suite"),
+            "simulate"
+        );
+        assert_eq!(
+            root.get("spec").and_then(JsonValue::as_str).expect("spec"),
+            "rule-pack-v1"
+        );
+        let cases = root
+            .get("cases")
+            .and_then(JsonValue::as_array)
+            .expect("cases array");
+        assert!(cases.len() >= 40, "simulate vectors must have >= 40 cases");
+        let mut seen: Vec<String> = Vec::new();
+        for (idx, case) in cases.iter().enumerate() {
+            let id = case
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_else(|| panic!("case {idx} id"));
+            assert!(is_kebab_id(id), "case id not kebab-case: {id}");
+            assert!(!seen.iter().any(|x| x == id), "duplicate id {id}");
+            seen.push(id.to_string());
+        }
+        let required = [
+            "a11y-basic-expense",
+            "a11y-version-exact-wins",
+            "a11y-version-prefix-longest",
+            "a11y-version-codes-range",
+            "a11y-version-tie-declaration",
+            "a11y-version-mixed-constraint",
+            "a11y-unknown-version-generic-fallback",
+            "a11y-no-match-no-generic",
+            "a11y-manual-group-skips-version",
+            "a11y-manual-group-missing-mode",
+            "a11y-manual-group-condition-fail-no-fallback",
+            "a11y-ignore-version-wins-manual",
+            "a11y-manual-group-stale-fallback-auto",
+            "a11y-scene-disabled-blocks",
+            "a11y-mode-disabled-blocks",
+            "a11y-own-ui-gate",
+            "a11y-ignored-page-gate",
+            "a11y-pagekind-output-only",
+            "a11y-label-substring-sameline",
+            "a11y-amount-negative-rounding",
+            "a11y-time-utc8-leap",
+            "a11y-order-id-rule-priority",
+            "a11y-order-id-invalid-fallback",
+            "a11y-currency-ignored",
+            "notice-empty-title-body-ok",
+            "notice-all-empty-reject",
+            "notice-deny-status",
+            "notice-deny-marketing",
+            "notice-paid-keyword-overrides-marketing",
+            "notice-version-group",
+            "ocr-version-name-code-match",
+            "ocr-unknown-version-generic-only",
+            "ocr-currency-default-cny-mismatch-non-cny",
+            "ocr-currency-custom-match",
+            "ocr-list-page-reject",
+            "ocr-unsupported-package",
+            "multi-pack-order-imported-at-id",
+            "version-unknown-diagnostic-true",
+            "version-unknown-diagnostic-false",
+            "ocr-currency-invalid-iso",
+            "version-unknown-cross-mode-false",
+            "a11y-empty-texts-reject",
+            "a11y-all-whitespace-reject",
+            "a11y-when-empty-now-still-rejects-empty",
+            "emit-note-empty-falls-to-merchant",
+            "emit-orderid-empty-falls-to-extract",
+            "emit-orderid-invalid-sanitize-fail-fallback",
+            "ocr-currency-whitespace-reject",
+            "ocr-currency-missing-default-cny",
+            "ocr-currency-empty-template-defaults-cny",
+            "extract-string-whitespace-ok",
+            "time-i64-plus-leading-zero-ok",
+            "time-year-0000-leap-ok",
+            "time-invalid-0000-02-30-reject",
+        ];
+        for id in required {
+            assert!(seen.iter().any(|x| x == id), "missing required id {id}");
+        }
+        for (idx, case) in cases.iter().enumerate() {
+            let id = case
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_else(|| panic!("case {idx} id"));
+            let actual = simulate_case(case);
+            assert_sim_result(
+                id,
+                &actual,
+                case.get("expect")
+                    .unwrap_or_else(|| panic!("{id}: expect object")),
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_canonical_version_vectors() {
+        let none = V1VersionConstraint::default();
+        let names = V1VersionConstraint {
+            names_any: vec!["8.0.50".to_string()],
+            ..Default::default()
+        };
+        let prefix = V1VersionConstraint {
+            prefix: Some("8.0.".to_string()),
+            ..Default::default()
+        };
+        let mixed = V1VersionConstraint {
+            prefix: Some("8.0.".to_string()),
+            codes_min: Some(100),
+            codes_max: Some(200),
+            codes_any: vec![100, 101],
+            exclude_codes: vec![150],
+            ..Default::default()
+        };
+        let non_bmp = V1VersionConstraint {
+            names_any: vec!["\u{E000}".to_string(), "😀".to_string()],
+            ..Default::default()
+        };
+        let vectors = [
+            (
+                &none,
+                "{\"codesAny\":[],\"codesMax\":null,\"codesMin\":null,\"excludeCodes\":[],\"namesAny\":[],\"prefix\":null}",
+                "022bf45c5e27afde9ba2a15fe5261f234b55b746ab829e77e85fc314b26e4899",
+            ),
+            (
+                &names,
+                "{\"codesAny\":[],\"codesMax\":null,\"codesMin\":null,\"excludeCodes\":[],\"namesAny\":[\"8.0.50\"],\"prefix\":null}",
+                "6ba7eb454e251305216f447b233bae14fd07b2b6e7aea77b44c57620112057a0",
+            ),
+            (
+                &prefix,
+                "{\"codesAny\":[],\"codesMax\":null,\"codesMin\":null,\"excludeCodes\":[],\"namesAny\":[],\"prefix\":\"8.0.\"}",
+                "af9ce7acf48c831c9bc6c1d3f88abe52b4f9a73f05c08bbe7130065543d52128",
+            ),
+            (
+                &mixed,
+                "{\"codesAny\":[100,101],\"codesMax\":200,\"codesMin\":100,\"excludeCodes\":[150],\"namesAny\":[],\"prefix\":\"8.0.\"}",
+                "d0fd57e1b09ca55c7091856325de1cc9e8bba5bbfe3297dc73e45c84c7b39825",
+            ),
+            (
+                &non_bmp,
+                "{\"codesAny\":[],\"codesMax\":null,\"codesMin\":null,\"excludeCodes\":[],\"namesAny\":[\"\u{E000}\",\"😀\"],\"prefix\":null}",
+                "d1df8475dbad84e395603ee9633e24f93cfff06597ea3b1aec19d8b59a981294",
+            ),
+        ];
+        for (constraint, canonical, expected_id) in vectors {
+            let actual_canonical = canonical_version_constraint(constraint);
+            assert_eq!(actual_canonical, canonical, "canonical mismatch");
+            assert_eq!(
+                version_constraint_id(constraint),
+                expected_id,
+                "sha256 id mismatch"
+            );
         }
     }
 }

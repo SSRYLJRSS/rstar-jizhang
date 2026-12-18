@@ -48,6 +48,37 @@ pub enum PageKind {
     Unknown,
 }
 
+/// 版本证据（规范 §1/§5.2）：name 经 ASCII trim 后非空才算有证据，code 需 `Some(≥0)`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VersionInfo<'a> {
+    /// 应用 versionName。
+    pub name: Option<&'a str>,
+    /// 应用 versionCode。
+    pub code: Option<i64>,
+}
+
+/// v1 运行时 ASCII 空白集合（`{0x09,0x0A,0x0B,0x0C,0x0D,0x20}`，不含 U+3000）。
+pub fn is_ascii_ws_v1(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}' | '\u{000A}' | '\u{000B}' | '\u{000C}' | '\u{000D}' | '\u{0020}'
+    )
+}
+
+/// v1 运行时 ASCII trim（不处理 U+3000 或其它 Unicode 空白）。
+pub fn ascii_trim_v1(s: &str) -> &str {
+    s.trim_matches(is_ascii_ws_v1)
+}
+
+impl<'a> VersionInfo<'a> {
+    /// JNI/输入归一：name ASCII trim 后空→None；code<0→None。
+    pub fn normalized(name: Option<&'a str>, code: Option<i64>) -> Self {
+        let name = name.map(ascii_trim_v1).filter(|value| !value.is_empty());
+        let code = code.filter(|value| *value >= 0);
+        Self { name, code }
+    }
+}
+
 /// 一次页面解析请求。
 #[derive(Debug, Clone)]
 pub struct PageInput<'a> {
@@ -55,6 +86,8 @@ pub struct PageInput<'a> {
     pub package: &'a str,
     /// activity 类名
     pub activity: &'a str,
+    /// 版本证据（JNI 传入；缺失/空/负 code 归一为 None）。
+    pub version: VersionInfo<'a>,
     /// 无障碍节点文本（按屏幕从上到下）
     pub texts: &'a [String],
     /// 当前时间（毫秒），草稿 occurred_at 兜底
@@ -145,6 +178,8 @@ pub struct ParseOutcome {
     pub merchant: Option<String>,
     /// 显式稳定场景 id（ADR-0082；`Unknown` 表示无场景/忽略页）。
     pub scene_id: SceneId,
+    /// v1 规则产出的净化后订单号（JNI 优先取此值，None 再走旧 finder）。
+    pub order_id: Option<String>,
     /// 用户覆盖阻断原因（阻断时 draft 已清空）。
     pub blocked: Option<RuleBlock>,
 }
@@ -180,6 +215,7 @@ fn unknown() -> ParseOutcome {
         category_name: None,
         merchant: None,
         scene_id: SceneId::Unknown,
+        order_id: None,
         blocked: None,
     }
 }
@@ -243,6 +279,14 @@ pub fn parse_candidates_with_overrides(
     overrides: &overrides::Overrides,
 ) -> ParseOutcome {
     let package = input.package;
+    // 模式闸门（冻结规范 §4.9）：空或全 ASCII trim 空白→不产出；自身 UI/忽略页→无订阅命中。
+    if input.texts.is_empty() || input.texts.iter().all(|t| ascii_trim_v1(t).is_empty()) {
+        return unknown();
+    }
+    if is_own_ui(input.texts) || common::is_ignored_page(input.package, input.activity, input.texts)
+    {
+        return unknown();
+    }
     for pack in candidates.subscriptions {
         if let Some(result) = v1rules::eval_a11y(pack, &input, overrides) {
             let outcome = ParseOutcome {
@@ -253,6 +297,7 @@ pub fn parse_candidates_with_overrides(
                 category_name: result.category_name,
                 merchant: result.merchant,
                 scene_id: result.scene_id,
+                order_id: result.order_id,
                 blocked: None,
             };
             return apply_override_block(outcome, package, RuleMode::A11y, overrides);
@@ -287,6 +332,7 @@ pub fn parse_with_rules(input: PageInput<'_>, rules: &Ruleset) -> ParseOutcome {
     let input2 = PageInput {
         package: input.package,
         activity: input.activity,
+        version: input.version,
         texts: input.texts,
         now_ms: input.now_ms,
         utc_offset_ms: input.utc_offset_ms,
@@ -399,6 +445,7 @@ fn build_red_packet_outcome(input: PageInput<'_>, rp: wechat::RedPacket) -> Pars
         category_name: Some(category.to_string()),
         merchant: Some(note),
         scene_id,
+        order_id: None,
         blocked: None,
     }
 }
@@ -436,6 +483,7 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
             category_name: None,
             merchant: None,
             scene_id,
+            order_id: None,
             blocked: None,
         };
     };
@@ -455,6 +503,7 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
                 category_name: None,
                 merchant: None,
                 scene_id,
+                order_id: None,
                 blocked: None,
             };
         }
@@ -494,6 +543,7 @@ fn parse_other(input: PageInput<'_>) -> ParseOutcome {
         category_name: category_name.map(str::to_string),
         merchant: parsed.shop.or(parsed.remark),
         scene_id,
+        order_id: None,
         blocked: None,
     }
 }
@@ -582,6 +632,7 @@ fn build_outcome(
                 category_name: None,
                 merchant: None,
                 scene_id,
+                order_id: None,
                 blocked: None,
             };
         }
@@ -595,6 +646,7 @@ fn build_outcome(
             category_name: None,
             merchant: None,
             scene_id,
+            order_id: None,
             blocked: None,
         };
     };
@@ -607,6 +659,7 @@ fn build_outcome(
             category_name: None,
             merchant: None,
             scene_id,
+            order_id: None,
             blocked: None,
         };
     };
@@ -621,6 +674,7 @@ fn build_outcome(
             category_name: None,
             merchant: None,
             scene_id,
+            order_id: None,
             blocked: None,
         };
     }
@@ -635,6 +689,7 @@ fn build_outcome(
             category_name: None,
             merchant: None,
             scene_id,
+            order_id: None,
             blocked: None,
         };
     }
@@ -689,6 +744,7 @@ fn build_outcome(
         category_name: category_name.map(|s| s.to_string()),
         merchant,
         scene_id,
+        order_id: None,
         blocked: None,
     }
 }
@@ -725,6 +781,7 @@ pub fn parse_notification_with_overrides(
     texts: &[String],
     now_ms: TimestampMs,
     hour: u32,
+    version: VersionInfo<'_>,
     overrides: &overrides::Overrides,
 ) -> ParseOutcome {
     parse_notification_candidates_with_overrides(
@@ -732,6 +789,7 @@ pub fn parse_notification_with_overrides(
         texts,
         now_ms,
         hour,
+        version,
         &RuleCandidates {
             builtin: None,
             subscriptions: &[],
@@ -746,20 +804,23 @@ pub fn parse_notification_candidates_with_overrides(
     texts: &[String],
     now_ms: TimestampMs,
     hour: u32,
+    version: VersionInfo<'_>,
     candidates: &RuleCandidates<'_>,
     overrides: &overrides::Overrides,
 ) -> ParseOutcome {
-    if texts.is_empty() {
+    if texts.is_empty() || texts.iter().all(|t| ascii_trim_v1(t).is_empty()) {
         return unknown();
     }
-    let title = texts[0].trim();
+    let title = ascii_trim_v1(&texts[0]);
     let body = texts[1..].join(" ");
     let joined = format!("{title} {body}");
     for pack in candidates.subscriptions {
         if !subscription_notification_content_allowed(&joined) {
             break;
         }
-        if let Some(result) = v1rules::eval_notification(pack, package, texts, now_ms, overrides) {
+        if let Some(result) =
+            v1rules::eval_notification(pack, package, texts, now_ms, version, overrides)
+        {
             let outcome = ParseOutcome {
                 page: result.page,
                 draft: Some(result.draft),
@@ -768,6 +829,7 @@ pub fn parse_notification_candidates_with_overrides(
                 category_name: result.category_name,
                 merchant: result.merchant,
                 scene_id: result.scene_id,
+                order_id: result.order_id,
                 blocked: None,
             };
             return apply_override_block(outcome, package, RuleMode::Notice, overrides);
@@ -777,7 +839,7 @@ pub fn parse_notification_candidates_with_overrides(
     apply_override_block(outcome, package, RuleMode::Notice, overrides)
 }
 
-fn subscription_notification_content_allowed(joined: &str) -> bool {
+pub(crate) fn subscription_notification_content_allowed(joined: &str) -> bool {
     if NOTIF_DENY_STATUS.iter().any(|k| joined.contains(k)) {
         return false;
     }
@@ -873,6 +935,7 @@ fn parse_notification_builtin(
         category_name: category_name.map(|s| s.to_string()),
         merchant,
         scene_id,
+        order_id: None,
         blocked: None,
     }
 }
@@ -1319,6 +1382,7 @@ mod tests {
         hour: u32,
     ) -> PageInput<'a> {
         PageInput {
+            version: crate::VersionInfo::default(),
             package: pkg,
             activity: act,
             texts,
@@ -2346,6 +2410,7 @@ mod tests {
         offset: i64,
     ) -> PageInput<'a> {
         PageInput {
+            version: crate::VersionInfo::default(),
             package: pkg,
             activity: act,
             texts,
@@ -2537,6 +2602,7 @@ mod tests {
     fn candidates_subscription_priority_and_override_blocks() {
         let texts = v(&["PAY_OK", "AMOUNT", "12.34"]);
         let input = PageInput {
+            version: crate::VersionInfo::default(),
             package: "com.example.pay",
             activity: "Example",
             texts: &texts,
@@ -2564,6 +2630,7 @@ mod tests {
         );
 
         let scene_off = overrides::Overrides {
+            version_groups: Vec::new(),
             loaded: true,
             apps: vec![],
             scenes: vec![overrides::SceneOverride {
@@ -2582,6 +2649,7 @@ mod tests {
         );
 
         let mode_off = overrides::Overrides {
+            version_groups: Vec::new(),
             loaded: true,
             apps: vec![],
             scenes: vec![overrides::SceneOverride {
@@ -2598,6 +2666,7 @@ mod tests {
         // 内置规则同样受场景覆盖阻断（保留 scene_id）。
         let builtin_texts = v(&["支付成功", "¥23.45", "交易方式", "余额", "完成"]);
         let builtin_input = PageInput {
+            version: crate::VersionInfo::default(),
             package: alipay::PKG_ALIPAY,
             activity: "x",
             texts: &builtin_texts,
@@ -2608,6 +2677,7 @@ mod tests {
         };
         let rules = Ruleset::builtin();
         let scene_off = overrides::Overrides {
+            version_groups: Vec::new(),
             loaded: true,
             apps: vec![],
             scenes: vec![overrides::SceneOverride {
@@ -2637,6 +2707,7 @@ mod tests {
             &texts,
             1_760_000_000_000,
             12,
+            VersionInfo::default(),
             &candidates,
             &overrides::Overrides::empty(),
         );
@@ -2648,6 +2719,7 @@ mod tests {
         );
 
         let mode_off = overrides::Overrides {
+            version_groups: Vec::new(),
             loaded: true,
             apps: vec![],
             scenes: vec![overrides::SceneOverride {
@@ -2662,6 +2734,7 @@ mod tests {
             &texts,
             1_760_000_000_000,
             12,
+            VersionInfo::default(),
             &candidates,
             &mode_off,
         );
@@ -2671,6 +2744,7 @@ mod tests {
         // 内置通知覆盖：微信支付成功默认场景关闭。
         let builtin_texts = v(&["微信支付", "支付成功 ¥12.34"]);
         let scene_off = overrides::Overrides {
+            version_groups: Vec::new(),
             loaded: true,
             apps: vec![],
             scenes: vec![overrides::SceneOverride {
@@ -2685,6 +2759,7 @@ mod tests {
             &builtin_texts,
             1_760_000_000_000,
             12,
+            VersionInfo::default(),
             &scene_off,
         );
         assert_eq!(out.blocked, Some(RuleBlock::SceneDisabled));

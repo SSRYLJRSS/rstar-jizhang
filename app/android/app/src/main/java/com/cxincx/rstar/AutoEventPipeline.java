@@ -350,12 +350,14 @@ final class AutoEventPipeline {
             logDiag(svc, pkg, act, 0, rootKind, retry, AutoResult.NOT_RECOGNIZED, ms, texts);
             return AutoResult.NOT_RECOGNIZED;
         }
+        AppVersion.Version version = AppVersion.lookup(svc, pkg);
         long nowMs = System.currentTimeMillis();
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String[] payload = texts.toArray(new String[0]);
         int code = AutoResult.NOT_RECOGNIZED;
         try {
-            code = svc.nativeOnEvent(pkg, act, nowMs, hour, payload);
+            code = svc.nativeOnEvent(
+                    pkg, act, version.versionName, version.versionCode, nowMs, hour, payload);
         } catch (RuntimeException e) {
             Log.w(TAG, "nativeOnEvent failed pkg=" + pkg, e);
         }

@@ -41,6 +41,8 @@ RuleAppDto _app({
   ignoreVersion: ignoreVersion,
   builtin: builtin,
   displayName: displayName,
+  versionGroups: const <RuleVersionGroupDto>[],
+  versionGroupFallback: false,
   scenes: scenes,
 );
 
@@ -541,5 +543,94 @@ void main() {
     await gateway.setAppEnabled(key: 'jd', enabled: true);
     expect(setKey, 'jd');
     expect(setEnabled, isTrue);
+  });
+  test('writeAppOverride 转发 appKey/versionGroup 三态；内置不管理 version 段', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-vg-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    const appKey = 'sub:example.pack:0';
+    const a =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const b =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final nextCatalog = _catalog(<RuleAppDto>[
+      _app(
+        key: appKey,
+        packages: const <String>['com.example.pay'],
+        overrideKeys: const <String>['com.example.pay'],
+        builtin: false,
+        hasVersionConstraints: true,
+      ),
+    ]);
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async => nextCatalog,
+      catalogLoader: () async => nextCatalog,
+    );
+    final subApp = _app(
+      key: appKey,
+      packages: const <String>['com.example.pay'],
+      overrideKeys: const <String>['com.example.pay'],
+      builtin: false,
+      hasVersionConstraints: true,
+    );
+    await File(file.path).writeAsString(
+      '[meta]\nschema = 1\n[app:com.example.pay]\nignore_version = 1\n'
+      '[version:$appKey]\nversion_group = $a\n',
+    );
+    // null：切换 ignore 时原样保留版本选择段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: null,
+    );
+    var content = await File(file.path).readAsString();
+    expect(content, contains('[version:$appKey]\nversion_group = $a'));
+    expect(content, isNot(contains('[app:com.example.pay]')));
+    // 64hex：删除旧段并在末尾写规范段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: b,
+    );
+    content = await File(file.path).readAsString();
+    expect(content, isNot(contains('version_group = $a')));
+    expect(content, endsWith('[version:$appKey]\nversion_group = $b\n'));
+    expect(content, contains('[app:com.example.pay]\nignore_version = 1'));
+    // auto：删除目标段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: 'auto',
+    );
+    content = await File(file.path).readAsString();
+    expect(content, '[meta]\nschema = 1\n');
+
+    // 内置应用即使收到 versionGroup 也不管理/删除任何 version 段。
+    await File(file.path).writeAsString(
+      '# keep\n[meta]\nschema = 1\n[version:$appKey]\nversion_group = $a\n',
+    );
+    final builtin = _app(
+      key: 'wechat',
+      packages: const <String>['com.tencent.mm'],
+      overrideKeys: const <String>['com.tencent.mm'],
+      builtin: true,
+      hasVersionConstraints: true,
+    );
+    await gateway.writeAppOverride(
+      app: builtin,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: 'auto',
+    );
+    content = await File(file.path).readAsString();
+    expect(content, contains('# keep'));
+    expect(content, contains('[version:$appKey]\nversion_group = $a'));
+    expect(content, contains('[app:com.tencent.mm]\nignore_version = 1'));
   });
 }

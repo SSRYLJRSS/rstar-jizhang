@@ -1726,4 +1726,325 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(en.autoSubEmpty), findsOneWidget);
   });
+  testWidgets('详情页：版本规则卡显示条件全分支、相对顺序与未知版本提示', (tester) async {
+    _tallSurface(tester);
+    const namesId =
+        '6ba7eb454e251305216f447b233bae14fd07b2b6e7aea77b44c57620112057a0';
+    const prefixId =
+        'af9ce7acf48c831c9bc6c1d3f88abe52b4f9a73f05c08bbe7130065543d52128';
+    final groups = <RuleVersionGroupDto>[
+      versionGroupDto(
+        id: namesId,
+        kind: 'names',
+        namesAny: const <String>['8.0.50'],
+      ),
+      versionGroupDto(id: prefixId, kind: 'prefix', prefix: '8.0.'),
+    ];
+    RuleAppDto sub({
+      bool builtin = false,
+      bool hasConstraints = false,
+      List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
+      String? selected,
+      bool fallback = false,
+    }) => ruleAppDto(
+      key: 'sub:example.pack:0',
+      packages: const <String>['com.example.pay'],
+      probePackages: const <String>['com.example.pay'],
+      overrideKeys: const <String>['com.example.pay'],
+      builtin: builtin,
+      subscriptionId: 'example.pack',
+      displayName: '订阅应用',
+      hasVersionConstraints: hasConstraints,
+      versionGroups: versionGroups,
+      selectedVersionGroup: selected,
+      versionGroupFallback: fallback,
+      scenes: <RuleSceneDto>[sceneDto(id: 'example.pay', name: '示例支付')],
+    );
+    Future<void> pumpDetail(
+      RuleAppDto app, {
+      InstalledAppStatus? installed,
+      bool autoDisabled = false,
+      String? warning,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          AutoRuleDetailPage(
+            key: UniqueKey(),
+            gateway: FakeAutoRulesGateway(
+              catalog: catalogDto(<RuleAppDto>[app]),
+            ),
+            app: app,
+            installed: installed,
+            initialAutoDisabled: autoDisabled,
+            initialOverridesWarning: warning,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    const cardKey = ValueKey<String>('auto_rules_version_group_card');
+    final gPrefixKey = ValueKey<String>('auto_rules_version_group_$prefixId');
+
+    // 内置应用永不显示。
+    await pumpDetail(
+      sub(
+        builtin: true,
+        hasConstraints: true,
+        versionGroups: groups,
+        selected: prefixId,
+        fallback: true,
+      ),
+    );
+    expect(find.byKey(cardKey), findsNothing);
+
+    // 非内置但四个触发条件均不满足时不显示。
+    await pumpDetail(sub());
+    expect(find.byKey(cardKey), findsNothing);
+
+    // 四个条件任一满足即显示。
+    await pumpDetail(sub(hasConstraints: true));
+    expect(find.byKey(cardKey), findsOneWidget);
+    await pumpDetail(sub(versionGroups: groups));
+    expect(find.byKey(cardKey), findsOneWidget);
+    await pumpDetail(sub(selected: prefixId));
+    expect(find.byKey(cardKey), findsOneWidget);
+    await pumpDetail(sub(fallback: true));
+    expect(find.byKey(cardKey), findsOneWidget);
+
+    // 固定相对顺序：warning → 未检测 → 自动关闭 → 忽略版本 → 版本规则 → 场景。
+    await pumpDetail(
+      sub(hasConstraints: true, versionGroups: groups),
+      autoDisabled: true,
+      warning: '2:bad_line',
+    );
+    double top(Finder finder) => tester.getTopLeft(finder).dy;
+    final appBarY = top(find.text('订阅应用'));
+    final warningY = top(
+      find.byKey(const ValueKey<String>('auto_rules_overrides_warning_card')),
+    );
+    final chipY = top(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_chip')),
+    );
+    final disabledY = top(
+      find.byKey(const ValueKey<String>('auto_rules_auto_disabled_card')),
+    );
+    final ignoreY = top(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_card')),
+    );
+    final versionY = top(find.byKey(cardKey));
+    final scenesY = top(find.text(zh.autoRulesScenesTitle));
+    expect(appBarY < warningY, isTrue);
+    expect(warningY < chipY, isTrue);
+    expect(chipY < disabledY, isTrue);
+    expect(disabledY < ignoreY, isTrue);
+    expect(ignoreY < versionY, isTrue);
+    expect(versionY < scenesY, isTrue);
+
+    // 已装但版本名空/版本码缺 → 未知版本提示；均已知/未安装 → 无提示。
+    final visibleApp = sub(hasConstraints: true, versionGroups: groups);
+    await pumpDetail(
+      visibleApp,
+      installed: const InstalledAppStatus(
+        key: 'sub:example.pack:0',
+        installed: true,
+        versionName: '',
+        versionCode: 100,
+      ),
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsOneWidget,
+    );
+    await pumpDetail(
+      visibleApp,
+      installed: const InstalledAppStatus(
+        key: 'sub:example.pack:0',
+        installed: true,
+        versionName: '8.0.50',
+      ),
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsOneWidget,
+    );
+    await pumpDetail(
+      visibleApp,
+      installed: const InstalledAppStatus(
+        key: 'sub:example.pack:0',
+        installed: true,
+        versionName: '8.0.50',
+        versionCode: 100,
+      ),
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(gPrefixKey), findsOneWidget);
+  });
+
+  testWidgets('详情页：版本组选择/自动清除/ignore 禁用/fallback 与 stale orphan', (
+    tester,
+  ) async {
+    _tallSurface(tester);
+    const namesId =
+        '6ba7eb454e251305216f447b233bae14fd07b2b6e7aea77b44c57620112057a0';
+    const prefixId =
+        'af9ce7acf48c831c9bc6c1d3f88abe52b4f9a73f05c08bbe7130065543d52128';
+    const staleId =
+        'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    final groups = <RuleVersionGroupDto>[
+      versionGroupDto(
+        id: namesId,
+        kind: 'names',
+        namesAny: const <String>['8.0.50'],
+      ),
+      versionGroupDto(id: prefixId, kind: 'prefix', prefix: '8.0.'),
+    ];
+    RuleAppDto sub({
+      bool ignore = false,
+      List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
+      String? selected,
+      bool fallback = false,
+    }) => ruleAppDto(
+      key: 'sub:example.pack:0',
+      packages: const <String>['com.example.pay'],
+      probePackages: const <String>['com.example.pay'],
+      overrideKeys: const <String>['com.example.pay'],
+      builtin: false,
+      subscriptionId: 'example.pack',
+      displayName: '订阅应用',
+      hasVersionConstraints: true,
+      ignoreVersion: ignore,
+      versionGroups: versionGroups,
+      selectedVersionGroup: selected,
+      versionGroupFallback: fallback,
+      scenes: <RuleSceneDto>[sceneDto(id: 'example.pay', name: '示例支付')],
+    );
+    FakeAutoRulesGateway gatewayFor(RuleAppDto app) =>
+        FakeAutoRulesGateway(catalog: catalogDto(<RuleAppDto>[app]));
+    const autoKey = ValueKey<String>('auto_rules_version_group_auto');
+    final namesKey = ValueKey<String>('auto_rules_version_group_$namesId');
+    final prefixKey = ValueKey<String>('auto_rules_version_group_$prefixId');
+    const fallbackKey = ValueKey<String>('auto_rules_version_group_fallback');
+    const ignoreNoteKey = ValueKey<String>(
+      'auto_rules_version_group_ignore_note',
+    );
+    Future<void> pumpWith(
+      FakeAutoRulesGateway gateway,
+      RuleAppDto app, {
+      InstalledAppStatus? installed,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          AutoRuleDetailPage(
+            key: UniqueKey(),
+            gateway: gateway,
+            app: app,
+            installed:
+                installed ??
+                const InstalledAppStatus(
+                  key: 'sub:example.pack:0',
+                  installed: true,
+                  versionName: '8.0.50',
+                  versionCode: 100,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // 初始自动：标题/摘要/无 fallback/无 ignore 提示。
+    final app = sub(versionGroups: groups);
+    final rules = gatewayFor(app);
+    await pumpWith(rules, app);
+    expect(find.text(zh.autoRulesVersionGroupTitle), findsOneWidget);
+    expect(find.text(zh.autoRulesVersionGroupAuto), findsOneWidget);
+    expect(find.text('8.0.50'), findsOneWidget);
+    expect(find.text('8.0.*'), findsWidgets);
+    expect(find.byKey(fallbackKey), findsNothing);
+    expect(find.byKey(ignoreNoteKey), findsNothing);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNotNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNotNull);
+
+    // 点选版本组写回 group id，ignore 状态保持。
+    await tester.tap(find.byKey(prefixKey));
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.last.key, 'sub:example.pack:0');
+    expect(rules.writes.last.ignoreVersion, isFalse);
+    expect(rules.writes.last.versionGroup, prefixId);
+
+    // 切换 ignore：versionGroup=null 保留手选；组行禁用，自动行可点以清除。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(2));
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(rules.writes.last.versionGroup, isNull);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+
+    // 点自动清除手选存储（即使仍忽略版本）。
+    await tester.tap(find.byKey(autoKey));
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(3));
+    expect(rules.writes.last.versionGroup, 'auto');
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    // 清除后 ignore 下无存储/回退：自动行也禁用。
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNull);
+
+    // 失效手选（stale）：回退提示 + 自动行选中可点；ignore 下仍可清 orphan。
+    final staleApp = sub(
+      ignore: true,
+      versionGroups: groups,
+      selected: staleId,
+      fallback: true,
+    );
+    final staleRules = gatewayFor(staleApp);
+    await pumpWith(staleRules, staleApp);
+    expect(find.byKey(fallbackKey), findsOneWidget);
+    expect(find.text(zh.autoRulesVersionGroupFallback), findsOneWidget);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+    await tester.tap(find.byKey(autoKey));
+    await tester.pumpAndSettle();
+    expect(staleRules.writes, hasLength(1));
+    expect(staleRules.writes.last.versionGroup, 'auto');
+    expect(staleRules.writes.last.ignoreVersion, isTrue);
+    expect(find.byKey(fallbackKey), findsNothing);
+
+    // 非 ignore 的 stale：可改选有效组，回退提示消失。
+    final staleEditable = sub(
+      versionGroups: groups,
+      selected: staleId,
+      fallback: true,
+    );
+    final staleEditRules = gatewayFor(staleEditable);
+    await pumpWith(staleEditRules, staleEditable);
+    expect(find.byKey(fallbackKey), findsOneWidget);
+    await tester.tap(find.byKey(prefixKey));
+    await tester.pumpAndSettle();
+    expect(staleEditRules.writes, hasLength(1));
+    expect(staleEditRules.writes.last.versionGroup, prefixId);
+    expect(find.byKey(fallbackKey), findsNothing);
+
+    // 不同条目 key 独立写入，不影响另一个 key 的 DTO。
+    expect(staleEditRules.writes.last.key, 'sub:example.pack:0');
+  });
 }
