@@ -346,7 +346,7 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     if bytes.len() > MAX_SUB_BYTES {
         return Err("file_too_large".to_string());
     }
-    let value = v1json::parse_raw(bytes, MAX_SUB_BYTES)
+    let (value, pack_span) = v1json::parse_raw_with_top_level_span(bytes, MAX_SUB_BYTES, "pack")
         .map_err(|e| v1json::public_code(e.code).to_string())?;
     let envelope = parse_wrapper_envelope(&value)?;
     let pack_value = value
@@ -355,9 +355,16 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     if !matches!(pack_value, JsonValue::Object(_)) {
         return Err("invalid_json".to_string());
     }
+    // wrapper 单文件 ≤2 MiB，但内嵌 pack 的原始 UTF-8 跨度与规范化字节均受
+    // 共享 1 MiB 上限约束；原始跨度需按解析层记录的 token 边界判断，防止空白填充绕过。
+    let raw_pack_len = pack_span
+        .map(|(start, end)| end.saturating_sub(start))
+        .unwrap_or(0);
+    if raw_pack_len > MAX_PACK_BYTES {
+        return Err("file_too_large".to_string());
+    }
     let mut pack_json = String::new();
     canonical_json(pack_value, &mut pack_json);
-    // wrapper 单文件 ≤2 MiB，但内嵌 pack 原始/规范化字节仍受共享 1 MiB 上限约束。
     if pack_json.len() > MAX_PACK_BYTES {
         return Err("file_too_large".to_string());
     }
@@ -2260,6 +2267,78 @@ mod tests {
         assert_eq!(scan.corrupt[0].file_key, key);
         assert_eq!(scan.corrupt[0].error_code, "file_too_large");
         assert!(active_packs(&dir).is_empty());
+    }
+
+    #[test]
+    fn wrapper_raw_pack_span_over_limit_whitespace_padding_rejected() {
+        reset_watched_state_for_tests();
+        let compact = sample_pack_json("padded.pack", 1, "com.example.pay", "a11y", "padded.pay");
+        let mut padded_pack = String::with_capacity(MAX_PACK_BYTES + 4096);
+        padded_pack.push('{');
+        padded_pack.push_str(&" ".repeat(MAX_PACK_BYTES + 1024));
+        padded_pack.push_str(&compact[1..]);
+        assert!(padded_pack.len() > MAX_PACK_BYTES);
+        // 直接导入路径仍按整文件 ≤1 MiB。
+        assert_eq!(
+            parse_pack_raw(padded_pack.as_bytes()).unwrap_err(),
+            "file_too_large"
+        );
+        // 规范化后 pack 很小：旧的 canonical-only 检查会放过该输入。
+        let pack_value = v1json::parse_raw(padded_pack.as_bytes(), MAX_SUB_BYTES).unwrap();
+        let mut canonical = String::new();
+        canonical_json(&pack_value, &mut canonical);
+        assert!(canonical.len() < MAX_PACK_BYTES);
+
+        let wrapper = legacy_wrapper_bytes("padded.pack", &padded_pack);
+        assert!(wrapper.len() <= MAX_SUB_BYTES);
+        let (_, span) =
+            v1json::parse_raw_with_top_level_span(&wrapper, MAX_SUB_BYTES, "pack").unwrap();
+        let (start, end) = span.expect("pack span");
+        assert_eq!(&wrapper[start..end], padded_pack.as_bytes());
+        assert!(end - start > MAX_PACK_BYTES);
+
+        assert_eq!(parse_wrapper_bytes(&wrapper).unwrap_err(), "file_too_large");
+        let dir = temp_dir("wrapper-pack-raw-padding");
+        let sub_dir = subscriptions_dir(&dir);
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let key = sha256_hex(b"padded.pack");
+        std::fs::write(sub_dir.join(format!("{key}.json")), &wrapper).unwrap();
+        let scan = scan_subscriptions(&dir);
+        assert!(scan.wrappers.is_empty());
+        assert_eq!(scan.corrupt.len(), 1);
+        assert_eq!(scan.corrupt[0].file_key, key);
+        assert_eq!(scan.corrupt[0].error_code, "file_too_large");
+        assert!(active_packs(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 紧凑合法 pack（≤1 MiB）仍可正常解析/扫描，原向量与导入路径不退化。
+        let compact_dir = temp_dir("wrapper-pack-compact-ok");
+        let compact_raw =
+            sample_pack_json("compact.pack", 1, "com.example.pay", "a11y", "compact.pay");
+        let imported = import_pack(
+            &compact_dir,
+            compact_raw.as_bytes(),
+            "file",
+            None,
+            Some("compact.json"),
+            None,
+            1000,
+            false,
+        )
+        .unwrap();
+        assert_eq!(imported.pack.id, "compact.pack");
+        let key = sha256_hex(b"compact.pack");
+        let wrapper_bytes =
+            std::fs::read(subscriptions_dir(&compact_dir).join(format!("{key}.json"))).unwrap();
+        assert!(wrapper_bytes.len() <= MAX_PACK_BYTES);
+        assert_eq!(
+            parse_wrapper_bytes(&wrapper_bytes).unwrap().pack.id,
+            "compact.pack"
+        );
+        let scan = scan_subscriptions(&compact_dir);
+        assert_eq!(scan.wrappers.len(), 1);
+        assert!(scan.corrupt.is_empty());
+        let _ = std::fs::remove_dir_all(&compact_dir);
     }
 
     #[test]

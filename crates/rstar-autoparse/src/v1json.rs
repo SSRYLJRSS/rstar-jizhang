@@ -160,6 +160,14 @@ fn parse_text(input: &str) -> Result<JsonValue, V1JsonError> {
 }
 
 fn parse_text_with_limit(input: &str, max_string_bytes: usize) -> Result<JsonValue, V1JsonError> {
+    parse_text_with_span(input, max_string_bytes, None).map(|(value, _)| value)
+}
+
+fn parse_text_with_span(
+    input: &str,
+    max_string_bytes: usize,
+    span_key: Option<&str>,
+) -> Result<(JsonValue, Option<(usize, usize)>), V1JsonError> {
     if let Some(pos) = input.find('\u{feff}') {
         return Err(err_at("invalid_json", pos));
     }
@@ -167,6 +175,8 @@ fn parse_text_with_limit(input: &str, max_string_bytes: usize) -> Result<JsonVal
         bytes: input.as_bytes(),
         pos: 0,
         max_string_bytes,
+        span_key,
+        top_level_span: None,
     };
     parser.skip_ws();
     let value = parser.parse_value(0)?;
@@ -174,13 +184,14 @@ fn parse_text_with_limit(input: &str, max_string_bytes: usize) -> Result<JsonVal
     if parser.pos != parser.bytes.len() {
         return Err(parser.err("invalid_json"));
     }
-    Ok(value)
+    Ok((value, parser.top_level_span))
 }
 
-/// 按规范 §2.1 顺序解析原始字节：大小 → 压缩魔数 → 严格 UTF-8/BOM → JSON5 探针 → 严格 JSON。
-///
-/// 返回码保持内部子码；公共边界用 [`public_code`] 归一。
-pub fn parse_raw(raw: &[u8], max_bytes: usize) -> Result<JsonValue, V1JsonError> {
+fn parse_raw_inner(
+    raw: &[u8],
+    max_bytes: usize,
+    span_key: Option<&str>,
+) -> Result<(JsonValue, Option<(usize, usize)>), V1JsonError> {
     if raw.len() > max_bytes {
         return Err(err_at("file_too_large", 0));
     }
@@ -190,23 +201,51 @@ pub fn parse_raw(raw: &[u8], max_bytes: usize) -> Result<JsonValue, V1JsonError>
     let Ok(text) = std::str::from_utf8(raw) else {
         return Err(err_at("invalid_utf8", 0));
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (text, bom_len) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => (rest, 3),
+        None => (text, 0),
+    };
     if let Some(pos) = text.find('\u{feff}') {
         return Err(err_at("invalid_json", pos));
     }
     if has_json5_syntax(text) {
         return Err(err_at("json5_unsupported", 0));
     }
-    parse_text(text)
+    let (value, span) = parse_text_with_span(text, MAX_STRING_BYTES, span_key)?;
+    Ok((
+        value,
+        span.map(|(start, end)| (start + bom_len, end + bom_len)),
+    ))
 }
 
-struct Parser<'a> {
+/// 按规范 §2.1 顺序解析原始字节：大小 → 压缩魔数 → 严格 UTF-8/BOM → JSON5 探针 → 严格 JSON。
+///
+/// 返回码保持内部子码；公共边界用 [`public_code`] 归一。
+pub fn parse_raw(raw: &[u8], max_bytes: usize) -> Result<JsonValue, V1JsonError> {
+    parse_raw_inner(raw, max_bytes, None).map(|(value, _)| value)
+}
+
+/// 按 [`parse_raw`] 完全相同的严格校验流程解析，并返回顶层对象中 `span_key` 对应值的
+/// 原始 UTF-8 字节半开区间（相对原始输入字节，包含开头 BOM 偏移；从值首字节到值末
+/// 字节之后，包含值内部空白/转义原文、不含值外空白）。未命中或顶层非对象时为 `None`；
+/// 无论是否命中都完成全量严格校验，不提供任何放宽。
+pub fn parse_raw_with_top_level_span(
+    raw: &[u8],
+    max_bytes: usize,
+    span_key: &str,
+) -> Result<(JsonValue, Option<(usize, usize)>), V1JsonError> {
+    parse_raw_inner(raw, max_bytes, Some(span_key))
+}
+
+struct Parser<'a, 'k> {
     bytes: &'a [u8],
     pos: usize,
     max_string_bytes: usize,
+    span_key: Option<&'k str>,
+    top_level_span: Option<(usize, usize)>,
 }
 
-impl<'a> Parser<'a> {
+impl<'a, 'k> Parser<'a, 'k> {
     fn err(&self, code: &'static str) -> V1JsonError {
         V1JsonError {
             code,
@@ -462,7 +501,13 @@ impl<'a> Parser<'a> {
                 return Err(self.err("invalid_json"));
             }
             self.pos += 1;
+            self.skip_ws();
+            let value_start = self.pos;
+            let record_span = layer == 1 && self.span_key == Some(key.as_str());
             let value = self.parse_value(layer)?;
+            if record_span {
+                self.top_level_span = Some((value_start, self.pos));
+            }
             entries.push((key, value));
             self.skip_ws();
             match self.peek() {
@@ -861,6 +906,69 @@ mod tests {
         assert_eq!(
             parse("\"\\u0000\"").expect("escaped c0 accepted").as_str(),
             Some("\0")
+        );
+    }
+
+    #[test]
+    fn raw_span_tracks_top_level_value_and_keeps_full_validation() {
+        let raw =
+            "  {\"meta\":{\"pack\":0},\"pack\" : { \"a\" : \"你好\" } ,\"tail\":[1]} \n".as_bytes();
+        let (_, span) = parse_raw_with_top_level_span(raw, 1024, "pack").expect("parse");
+        let (start, end) = span.expect("span");
+        assert_eq!(&raw[start..end], "{ \"a\" : \"你好\" }".as_bytes());
+
+        // BOM 偏移计入原始输入字节坐标。
+        let mut with_bom = b"\xef\xbb\xbf".to_vec();
+        with_bom.extend_from_slice(raw);
+        let (_, span) = parse_raw_with_top_level_span(&with_bom, 1024, "pack").expect("bom");
+        let (start, end) = span.expect("bom span");
+        assert_eq!(&with_bom[start..end], "{ \"a\" : \"你好\" }".as_bytes());
+
+        // 值外空白不计入跨度；嵌套同名键/数组根不记录。
+        let raw2 = br#"{"pack":   [1, 2]   }"#;
+        let (_, span) = parse_raw_with_top_level_span(raw2, 1024, "pack").expect("spacing");
+        let (start, end) = span.expect("spacing span");
+        assert_eq!(&raw2[start..end], b"[1, 2]");
+        assert!(
+            parse_raw_with_top_level_span(br#"{"meta":{"pack":1}}"#, 1024, "pack")
+                .expect("nested")
+                .1
+                .is_none()
+        );
+        assert!(
+            parse_raw_with_top_level_span(b"[{\"pack\":1}]", 1024, "pack")
+                .expect("array")
+                .1
+                .is_none()
+        );
+
+        // 提取入口与生产 parse_raw 共享同一完整严格校验（错误一致、无放宽）。
+        let bad = br#"{"pack":{"a":1,}}"#;
+        assert_eq!(
+            parse_raw(bad, 1024).unwrap_err(),
+            parse_raw_with_top_level_span(bad, 1024, "pack").unwrap_err()
+        );
+        assert_eq!(
+            public_code(
+                parse_raw_with_top_level_span(b"{\"pack\":01}", 1024, "pack")
+                    .unwrap_err()
+                    .code
+            ),
+            "invalid_json"
+        );
+        assert_eq!(
+            parse_raw_with_top_level_span(b"{\"pack\":1}", 3, "pack")
+                .unwrap_err()
+                .code,
+            "file_too_large"
+        );
+        // 字符串上限仍固定 4096（不因带 span 而放宽）。
+        let long = format!("{{\"pack\":\"{}\"}}", "a".repeat(4097));
+        assert_eq!(
+            parse_raw_with_top_level_span(long.as_bytes(), 64 * 1024, "pack")
+                .unwrap_err()
+                .code,
+            "json_too_long"
         );
     }
 
