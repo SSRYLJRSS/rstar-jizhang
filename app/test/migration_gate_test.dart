@@ -55,58 +55,63 @@ class _GateApi implements RustLibApi {
   }
 }
 
-AppInfo _appInfo({required bool pending}) => AppInfo(
+AppInfo _appInfo({
+  required bool pending,
+  int currencyId = 0,
+  String displayCurrencyCode = 'CNY',
+  String displayCurrencySymbol = '¥',
+  int displayCurrencyDecimals = 2,
+}) => AppInfo(
   bookId: 1,
   bookName: '合成账本',
-  currencyId: 0,
+  currencyId: currencyId,
   monthStart: 1,
-  displayCurrencyCode: 'CNY',
-  displayCurrencySymbol: '¥',
-  displayCurrencyDecimals: 2,
+  displayCurrencyCode: displayCurrencyCode,
+  displayCurrencySymbol: displayCurrencySymbol,
+  displayCurrencyDecimals: displayCurrencyDecimals,
   currencyAudit: 0,
   legacyAuditReadOnly: false,
   pendingMigration: pending,
 );
 
-MigrationPreviewDto _preview({String confirmToken = 'token-1'}) =>
-    MigrationPreviewDto(
-      sourceSchemaVersion: 11,
-      sourceDigest: 'src-digest',
-      previewDigest: 'preview-digest',
-      confirmToken: confirmToken,
-      deletedDetails: const <DeletedDetailDto>[],
-      deletedLiveCount: 0,
-      deletedRecycleCount: 0,
-      remainingDetailsCount: 2,
-      remainingAmountSum: 200,
-      sourceDetailsCount: 2,
-      sourceAmountSum: 200,
-      tagsRemovedCount: 1,
-      shopsRemovedCount: 0,
-      tagGroupsRemovedCount: 0,
-      shopGroupsRemovedCount: 0,
-      detailTagsRemovedCount: 0,
-      detailsWithShopClearedCount: 0,
-      budgetItemsCleaned: const <String>[],
-      savedFiltersCleanedCount: 0,
-      templatesCleanedCount: 0,
-      autoMapsRemovedCount: 0,
-      loanCounterpartiesNormalizedCount: 0,
-      loanCounterpartiesClearedCount: 0,
-      singleDefaultNormalizedCount: 0,
-      comboGroupsSplitClearedCount: 0,
-      deletedWithPhotosCount: 0,
-      comboSplitDetails: const <ComboSplitDetailDto>[],
-      cleanupItems: const <MigrationCleanupItemDto>[
-        MigrationCleanupItemDto(
-          kind: 'tags_removed',
-          count: 1,
-          names: <String>[],
-        ),
-      ],
-      hasChanges: true,
-      announcementRequired: true,
-    );
+MigrationPreviewDto _preview({
+  String confirmToken = 'token-1',
+  List<DeletedDetailDto> deleted = const <DeletedDetailDto>[],
+  List<MigrationCleanupItemDto> cleanup = const <MigrationCleanupItemDto>[
+    MigrationCleanupItemDto(kind: 'tags_removed', count: 1, names: <String>[]),
+  ],
+}) => MigrationPreviewDto(
+  sourceSchemaVersion: 11,
+  sourceDigest: 'src-digest',
+  previewDigest: 'preview-digest',
+  confirmToken: confirmToken,
+  deletedDetails: deleted,
+  deletedLiveCount: deleted.length,
+  deletedRecycleCount: 0,
+  remainingDetailsCount: 2,
+  remainingAmountSum: 200,
+  sourceDetailsCount: 2 + deleted.length,
+  sourceAmountSum: 200 + deleted.fold<int>(0, (sum, d) => sum + d.amountCents),
+  tagsRemovedCount: 1,
+  shopsRemovedCount: 0,
+  tagGroupsRemovedCount: 0,
+  shopGroupsRemovedCount: 0,
+  detailTagsRemovedCount: 0,
+  detailsWithShopClearedCount: 0,
+  budgetItemsCleaned: const <String>[],
+  savedFiltersCleanedCount: 0,
+  templatesCleanedCount: 0,
+  autoMapsRemovedCount: 0,
+  loanCounterpartiesNormalizedCount: 0,
+  loanCounterpartiesClearedCount: 0,
+  singleDefaultNormalizedCount: 0,
+  comboGroupsSplitClearedCount: 0,
+  deletedWithPhotosCount: 0,
+  comboSplitDetails: const <ComboSplitDetailDto>[],
+  cleanupItems: cleanup,
+  hasChanges: true,
+  announcementRequired: true,
+);
 
 const zh = RstarStringsZh();
 
@@ -224,6 +229,53 @@ void main() {
     expect(find.text(zh.migrationErrGeneric), findsNothing);
     expect(api.confirmCalls, 0);
     expect(diagLines.any((line) => line.contains('stage=token')), isTrue);
+  });
+
+  testWidgets('根闸门按待确认库有效显示币种 0 位格式化预览金额', (tester) async {
+    final api = _GateApi(
+      preview: _preview(
+        deleted: <DeletedDetailDto>[
+          DeletedDetailDto(
+            id: 9,
+            bookName: '合成账本',
+            timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+            detailType: 0,
+            amountCents: 12350,
+            currencyId: 0,
+            currencyName: 'JPY',
+            currencyAmountCents: 0,
+            accountName: '现金',
+            targetAccountName: '',
+            groupName: '餐饮',
+            categoryName: '午餐',
+            remark: '',
+            shareSummary: '',
+            reasonCode: 'legacy_split',
+          ),
+        ],
+        cleanup: const <MigrationCleanupItemDto>[
+          MigrationCleanupItemDto(
+            kind: 'tags_removed',
+            count: 1,
+            amountCents: 12350,
+            names: <String>[],
+          ),
+        ],
+      ),
+      openDb: (dir, call) => _appInfo(
+        pending: true,
+        currencyId: 7,
+        displayCurrencyCode: 'JPY',
+        displayCurrencySymbol: '¥',
+        displayCurrencyDecimals: 0,
+      ),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    await pumpGate(tester, api);
+    expect(find.byKey(const Key('migration-preview-dialog')), findsOneWidget);
+    expect(find.textContaining('124 JPY'), findsOneWidget);
+    expect(find.textContaining('共 1 项设置 · 124'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
   });
 
   testWidgets('确认成功后离开迁移闸门，不因 Localizations 崩溃', (tester) async {

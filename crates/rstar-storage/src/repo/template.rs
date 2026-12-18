@@ -32,11 +32,11 @@ pub struct Template {
 pub struct TemplateFields {
     /// 账单类型 0支出/1收入/2转账/3借贷
     pub detail_type: i32,
-    /// 金额（分；新模板为所选币种原币金额，旧导入模板解析后同样回填原币金额）
+    /// 金额（分；UI 新模板与提取模板为主币金额，旧外部调用保存外币模板时保留所选币种原币金额）
     pub amount_cents: i64,
-    /// 原币金额（分；`None` = 主币直记；兼容旧快照字段）
+    /// 原币金额（分；`None` = 主币直记；兼容旧快照字段与旧外部调用）
     pub currency_amount_cents: Option<i64>,
-    /// 币种 id
+    /// 币种 id（0 = 账本主币直记；历史模板/旧外部调用可带非零值）
     pub currency_id: i64,
     /// 兼容旧快照的汇率 ×1000；仅保留读写兼容，不作为换算权威
     pub currency_rate_x1000: i64,
@@ -196,15 +196,15 @@ impl<'a> TemplateRepo<'a> {
 
 /// 明细 → 模板快照（只取白名单字段）。
 ///
+/// 模板按账本主币解释：旧外币明细的原币快照不复制，模板固定主币 identity 并取
+/// 主币金额（ADR-0083），避免把旧原币数值当作主币金额或继续携带外币币种。
 /// 退款/报销/支付/来源等字段不在入参里，天然不会被复制；标签/商家已退场。
 pub fn fields_from_detail(d: &crate::repo::Detail) -> TemplateFields {
-    // 模板保留所选原币与原币金额；旧汇率列不再作为权威写入。
-    let original_cents = d.currency_amount_cents.unwrap_or(d.amount_cents);
     TemplateFields {
         detail_type: d.detail_type,
-        amount_cents: original_cents,
-        currency_amount_cents: d.currency_amount_cents,
-        currency_id: d.currency_id,
+        amount_cents: d.amount_cents,
+        currency_amount_cents: None,
+        currency_id: 0,
         currency_rate_x1000: 1000,
         group_id: d.group_id.unwrap_or(0),
         category_id: d.category_id.unwrap_or(0),
@@ -333,6 +333,42 @@ mod tests {
         assert_eq!(f.remark, "旧模板");
         // 已发生状态不进入快照结构
         assert_eq!(f.group_id, 0);
+    }
+
+    #[test]
+    fn fields_from_detail_normalizes_to_main_currency_identity() {
+        let detail = crate::repo::Detail {
+            book_id: crate::seed::DEFAULT_BOOK_ID,
+            detail_type: 0,
+            amount_cents: 712,
+            currency_amount_cents: Some(100),
+            currency_id: 9,
+            currency_rate_x1000: 7123,
+            group_id: Some(11),
+            category_id: Some(22),
+            account_id: Some(33),
+            target_account_id: Some(44),
+            remark: Some("旧外币明细".into()),
+            ..Default::default()
+        };
+        let f = fields_from_detail(&detail);
+        assert_eq!(f.amount_cents, 712, "提取模板取主币金额而非旧原币金额");
+        assert_eq!(f.currency_amount_cents, None);
+        assert_eq!(f.currency_id, 0);
+        assert_eq!(f.currency_rate_x1000, 1000);
+        assert_eq!(f.detail_type, 0);
+        assert_eq!(f.group_id, 11);
+        assert_eq!(f.category_id, 22);
+        assert_eq!(f.account_id, 33);
+        assert_eq!(f.target_account_id, 44);
+        assert_eq!(f.remark, "旧外币明细");
+
+        // 经 JSON 读取链仍保持主币 identity 与主币金额。
+        let roundtrip = fields_from_json(&fields_to_json(&f));
+        assert_eq!(roundtrip, f);
+        assert_eq!(roundtrip.amount_cents, 712);
+        assert_eq!(roundtrip.currency_id, 0);
+        assert_eq!(roundtrip.currency_amount_cents, None);
     }
 
     #[test]

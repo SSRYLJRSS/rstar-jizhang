@@ -537,7 +537,10 @@ pub enum StoreResult {
     Drafted { draft_id: i64 },
 }
 
-/// 分金额文本（与旧 UI 的 format_cents 输出逐字一致）。
+/// 分金额文本（通知文案固定两位小数，沿用旧 UI 输出）。
+///
+/// 通知与原生面板契约未携带显示小数位，0 位账本仍按两位展示；精确格式化
+/// 需要先扩展通知契约。
 fn format_cents(cents: i64) -> String {
     let neg = cents < 0;
     let abs = cents.unsigned_abs();
