@@ -53,6 +53,29 @@ void main() {
     );
   });
 
+  test('无版本约束包写 ignore_version=1 与关闭回归', () {
+    const keys = <String>['com.eg.android.AlipayGphone', 'com.alipay.alt'];
+    final content = AutoOverridesFile.buildContent(
+      existing: '',
+      overrideKeys: keys,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+    );
+    expect(
+      content,
+      contains('[app:com.eg.android.AlipayGphone]\nignore_version = 1'),
+    );
+    expect(content, contains('[app:com.alipay.alt]\nignore_version = 1'));
+
+    final off = AutoOverridesFile.buildContent(
+      existing: content,
+      overrideKeys: keys,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+    );
+    expect(off, '[meta]\nschema = 1\n');
+  });
+
   test('保留合法 orphan 段与顶层注释；丢弃未知段与坏行；重建 meta', () {
     const existing = '''
 # 用户注释：保留

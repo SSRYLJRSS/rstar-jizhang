@@ -3428,9 +3428,6 @@ abstract class RstarStrings {
   /// 自动记账页：规则管理入口标题。
   String get autoRulesEntry;
 
-  /// 自动记账页：规则管理入口副标题。
-  String get autoRulesEntryHint;
-
   /// 规则管理页标题。
   String get autoRulesTitle;
 
@@ -3446,9 +3443,6 @@ abstract class RstarStrings {
   /// 应用页签：未检测到安装分组。
   String get autoRulesNotInstalledSection;
 
-  /// 未检测到安装可能未授权可见。
-  String get autoRulesNotInstalledHint;
-
   /// 未检测组行尾标签。
   String get autoRulesNotInstalledTag;
 
@@ -3457,9 +3451,6 @@ abstract class RstarStrings {
 
   /// 应用行副标题追加：自动记账页已关闭。
   String get autoRulesAppDisabledSuffix;
-
-  /// 应用页签底部说明。
-  String get autoRulesFooter;
 
   /// 已装检测失败横幅。
   String get autoRulesInstalledCheckFailed;
@@ -3482,9 +3473,6 @@ abstract class RstarStrings {
   /// 详情页：场景分组标题。
   String get autoRulesScenesTitle;
 
-  /// 详情页：方式说明。
-  String get autoRulesModesNote;
-
   /// 详情页：应用在自动记账页被关闭提示。
   String get autoRulesAppDisabledHint;
 
@@ -3500,17 +3488,14 @@ abstract class RstarStrings {
   /// 详情页：忽略版本副标题（当前版本未知）。
   String autoRulesIgnoreVersionHintUnknown(String constraint);
 
+  /// 详情页：忽略版本副标题（当前规则无版本限制）。
+  String get autoRulesIgnoreVersionHintNone;
+
   /// 详情页：规则版本已忽略标记。
   String get autoRulesVersionIgnored;
 
   /// 详情页：单条规则版本行。
   String autoRulesVersionLine(String ruleId, String constraint);
-
-  /// 详情页：至少保留一种方式提示。
-  String get autoRulesAtLeastOneMode;
-
-  /// 详情页：引擎不变量说明。
-  String get autoRulesInvariantsNote;
 
   /// 详情页：订阅场景别名技术详情。
   String autoRulesAliases(String aliases);
@@ -3561,9 +3546,6 @@ abstract class RstarStrings {
   String get autoSceneMybankTransfer;
   String get autoSceneMybankBillDetail;
 
-  /// 订阅页签说明。
-  String get autoSubIntro;
-
   /// 从文件导入按钮。
   String get autoSubImportFile;
 
@@ -3572,9 +3554,6 @@ abstract class RstarStrings {
 
   /// 订阅空态标题。
   String get autoSubEmpty;
-
-  /// 订阅空态说明。
-  String get autoSubEmptyHint;
 
   /// 已导入订阅分组标题。
   String get autoSubSectionImported;
@@ -6967,8 +6946,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesEntry => '自动记账规则管理';
   @override
-  String get autoRulesEntryHint => '按应用管理场景与识别方式';
-  @override
   String get autoRulesTitle => '自动记账规则管理';
   @override
   String get autoRulesTabApps => '应用';
@@ -6979,16 +6956,12 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesNotInstalledSection => '未检测到安装';
   @override
-  String get autoRulesNotInstalledHint => '未检测到安装可能未授权可见';
-  @override
-  String get autoRulesNotInstalledTag => '未安装';
+  String get autoRulesNotInstalledTag => '未检测';
   @override
   String autoRulesSceneSummary(int total, int enabled) =>
       '$total 个场景 · 已启用 $enabled 个';
   @override
   String get autoRulesAppDisabledSuffix => ' · 自动记账页已关闭';
-  @override
-  String get autoRulesFooter => '修改即时生效；规则来自内置引擎与已启用的订阅';
   @override
   String get autoRulesInstalledCheckFailed => '无法检测安装状态，请重试';
   @override
@@ -7004,10 +6977,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesScenesTitle => '场景';
   @override
-  String get autoRulesModesNote =>
-      '默认开启全部方式；日常以无障碍/通知监听为主，截图 OCR 只在你手动点快捷磁贴截屏时触发';
-  @override
-  String get autoRulesAppDisabledHint => '该应用已在「自动记账」页关闭，期间不会自动识别；场景设置会保存';
+  String get autoRulesAppDisabledHint => '自动记账页已关闭';
   @override
   String get autoRulesGoEnable => '去开启';
   @override
@@ -7019,14 +6989,12 @@ class RstarStringsZh extends RstarStrings {
   String autoRulesIgnoreVersionHintUnknown(String constraint) =>
       '规则适配 $constraint，当前版本未知';
   @override
+  String get autoRulesIgnoreVersionHintNone => '当前规则无版本限制';
+  @override
   String get autoRulesVersionIgnored => '已忽略';
   @override
   String autoRulesVersionLine(String ruleId, String constraint) =>
       '规则 $ruleId：$constraint';
-  @override
-  String get autoRulesAtLeastOneMode => '至少保留一种方式';
-  @override
-  String get autoRulesInvariantsNote => '支付成功、明确金额、忽略列表页、去重、订单号由引擎保证，不在此修改';
   @override
   String autoRulesAliases(String aliases) => '另见：$aliases';
   @override
@@ -7098,16 +7066,11 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSceneMybankBillDetail => '账单详情';
   @override
-  String get autoSubIntro =>
-      '订阅是严格 JSON 规则包（schema 1）；支持从文件或 HTTPS 链接导入；不支持 JSON5/压缩包/注释（GKD 订阅需先转换）';
-  @override
   String get autoSubImportFile => '从文件导入';
   @override
   String get autoSubImportLink => '从链接导入';
   @override
   String get autoSubEmpty => '还没有订阅';
-  @override
-  String get autoSubEmptyHint => '导入严格 JSON 规则包后，可在「应用」页签按应用管理其场景';
   @override
   String get autoSubSectionImported => '已导入订阅';
   @override
@@ -10668,8 +10631,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesEntry => 'Auto-bookkeeping rules';
   @override
-  String get autoRulesEntryHint => 'Manage scenes and detection modes per app';
-  @override
   String get autoRulesTitle => 'Auto-bookkeeping rules';
   @override
   String get autoRulesTabApps => 'Apps';
@@ -10680,19 +10641,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesNotInstalledSection => 'Installation not detected';
   @override
-  String get autoRulesNotInstalledHint =>
-      'Installation not detected; the app may not be visible to this app';
-  @override
-  String get autoRulesNotInstalledTag => 'Not installed';
+  String get autoRulesNotInstalledTag => 'Not detected';
   @override
   String autoRulesSceneSummary(int total, int enabled) =>
       '$total scenes · $enabled enabled';
   @override
   String get autoRulesAppDisabledSuffix =>
       ' · Disabled on auto-bookkeeping page';
-  @override
-  String get autoRulesFooter =>
-      'Changes take effect immediately; rules come from the built-in engine and enabled subscriptions';
   @override
   String get autoRulesInstalledCheckFailed =>
       'Could not detect installed apps. Please retry.';
@@ -10713,11 +10668,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesScenesTitle => 'Scenes';
   @override
-  String get autoRulesModesNote =>
-      'All modes are enabled by default. Accessibility and notification listening handle daily use; screenshot OCR runs only when you tap the quick tile.';
-  @override
-  String get autoRulesAppDisabledHint =>
-      'This app is disabled on the Auto-bookkeeping page, so it will not be detected while off. Scene settings are still saved.';
+  String get autoRulesAppDisabledHint => 'Disabled on auto-bookkeeping page';
   @override
   String get autoRulesGoEnable => 'Enable';
   @override
@@ -10729,15 +10680,13 @@ class RstarStringsEn extends RstarStrings {
   String autoRulesIgnoreVersionHintUnknown(String constraint) =>
       'Rules target $constraint; current version unknown';
   @override
+  String get autoRulesIgnoreVersionHintNone =>
+      'Current rules have no version limit';
+  @override
   String get autoRulesVersionIgnored => 'Ignored';
   @override
   String autoRulesVersionLine(String ruleId, String constraint) =>
       'Rule $ruleId: $constraint';
-  @override
-  String get autoRulesAtLeastOneMode => 'Keep at least one mode';
-  @override
-  String get autoRulesInvariantsNote =>
-      'Payment success, clear amounts, list-page ignoring, de-duplication and order IDs are guaranteed by the engine and cannot be changed here';
   @override
   String autoRulesAliases(String aliases) => 'Also: $aliases';
   @override
@@ -10810,17 +10759,11 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSceneMybankBillDetail => 'Bill details';
   @override
-  String get autoSubIntro =>
-      'Subscriptions are strict JSON rule packs (schema 1), imported from a file or HTTPS link. JSON5, archives and comments are not supported (convert GKD subscriptions first).';
-  @override
   String get autoSubImportFile => 'Import from file';
   @override
   String get autoSubImportLink => 'Import from link';
   @override
   String get autoSubEmpty => 'No subscriptions yet';
-  @override
-  String get autoSubEmptyHint =>
-      'After importing a strict JSON rule pack, manage its scenes per app on the Apps tab';
   @override
   String get autoSubSectionImported => 'Imported subscriptions';
   @override

@@ -281,33 +281,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
             ],
             if (groups.notInstalled.isNotEmpty) ...<Widget>[
               SectionHeader(s.autoRulesNotInstalledSection),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s4,
-                  0,
-                  Tokens.s4,
-                  Tokens.s8,
-                ),
-                child: Text(
-                  s.autoRulesNotInstalledHint,
-                  key: const ValueKey<String>('auto_rules_not_installed_hint'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
               _appsCard(context, s, groups.notInstalled, installed: false),
             ],
-            const SizedBox(height: Tokens.s16),
-            AppCard(
-              padding: const EdgeInsets.all(Tokens.s12),
-              child: Text(
-                s.autoRulesFooter,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
           ],
         ],
       ),

@@ -94,6 +94,47 @@ void main() {
     );
   });
 
+  test('无版本约束应用写 ignore_version=1 到全部 overrideKeys，关闭后清除', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-ov-none-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
+      catalogLoader: () async => _catalog(const <RuleAppDto>[]),
+    );
+    final app = _app(
+      key: 'alipay',
+      packages: const <String>['com.eg.android.AlipayGphone'],
+      overrideKeys: const <String>[
+        'com.eg.android.AlipayGphone',
+        'com.alipay.alt',
+      ],
+      hasVersionConstraints: false,
+    );
+    await gateway.writeAppOverride(
+      app: app,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+    );
+    final on = await File(file.path).readAsString();
+    expect(
+      on,
+      contains('[app:com.eg.android.AlipayGphone]\nignore_version = 1'),
+    );
+    expect(on, contains('[app:com.alipay.alt]\nignore_version = 1'));
+
+    await gateway.writeAppOverride(
+      app: app,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+    );
+    final off = await File(file.path).readAsString();
+    expect(off, '[meta]\nschema = 1\n');
+  });
+
   test('writeAppOverride 写后失效/读回失败恢复旧文件；原无文件则删除', () async {
     final dir = await Directory.systemTemp.createTemp('rstar-gw-rb-');
     addTearDown(() async {

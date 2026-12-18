@@ -178,29 +178,24 @@ void main() {
     final getters = <String, String Function(RstarStrings)>{
       'autoSystemStatusTitle': (s) => s.autoSystemStatusTitle,
       'autoRulesEntry': (s) => s.autoRulesEntry,
-      'autoRulesEntryHint': (s) => s.autoRulesEntryHint,
       'autoRulesTitle': (s) => s.autoRulesTitle,
       'autoRulesTabApps': (s) => s.autoRulesTabApps,
       'autoRulesTabSubscriptions': (s) => s.autoRulesTabSubscriptions,
       'autoRulesInstalledSection': (s) => s.autoRulesInstalledSection,
       'autoRulesNotInstalledSection': (s) => s.autoRulesNotInstalledSection,
-      'autoRulesNotInstalledHint': (s) => s.autoRulesNotInstalledHint,
       'autoRulesNotInstalledTag': (s) => s.autoRulesNotInstalledTag,
       'autoRulesAppDisabledSuffix': (s) => s.autoRulesAppDisabledSuffix,
-      'autoRulesFooter': (s) => s.autoRulesFooter,
       'autoRulesInstalledCheckFailed': (s) => s.autoRulesInstalledCheckFailed,
       'autoRulesAppsTruncated': (s) => s.autoRulesAppsTruncated,
       'autoRulesEmpty': (s) => s.autoRulesEmpty,
       'autoRulesOverridesWriteFailed': (s) => s.autoRulesOverridesWriteFailed,
       'autoRulesOverridesTooLarge': (s) => s.autoRulesOverridesTooLarge,
       'autoRulesScenesTitle': (s) => s.autoRulesScenesTitle,
-      'autoRulesModesNote': (s) => s.autoRulesModesNote,
       'autoRulesAppDisabledHint': (s) => s.autoRulesAppDisabledHint,
       'autoRulesGoEnable': (s) => s.autoRulesGoEnable,
       'autoRulesIgnoreVersion': (s) => s.autoRulesIgnoreVersion,
+      'autoRulesIgnoreVersionHintNone': (s) => s.autoRulesIgnoreVersionHintNone,
       'autoRulesVersionIgnored': (s) => s.autoRulesVersionIgnored,
-      'autoRulesAtLeastOneMode': (s) => s.autoRulesAtLeastOneMode,
-      'autoRulesInvariantsNote': (s) => s.autoRulesInvariantsNote,
       'autoRulesModeA11y': (s) => s.autoRulesModeA11y,
       'autoRulesModeNotice': (s) => s.autoRulesModeNotice,
       'autoRulesModeOcr': (s) => s.autoRulesModeOcr,
@@ -237,11 +232,9 @@ void main() {
       'autoSceneMybankPaySuccess': (s) => s.autoSceneMybankPaySuccess,
       'autoSceneMybankTransfer': (s) => s.autoSceneMybankTransfer,
       'autoSceneMybankBillDetail': (s) => s.autoSceneMybankBillDetail,
-      'autoSubIntro': (s) => s.autoSubIntro,
       'autoSubImportFile': (s) => s.autoSubImportFile,
       'autoSubImportLink': (s) => s.autoSubImportLink,
       'autoSubEmpty': (s) => s.autoSubEmpty,
-      'autoSubEmptyHint': (s) => s.autoSubEmptyHint,
       'autoSubSectionImported': (s) => s.autoSubSectionImported,
       'autoSubStatusEnabled': (s) => s.autoSubStatusEnabled,
       'autoSubStatusDisabled': (s) => s.autoSubStatusDisabled,
@@ -303,6 +296,17 @@ void main() {
     for (final entry in getters.entries) {
       expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
       expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
+      if (entry.key == 'autoSubErrorGkd') continue;
+      expect(
+        entry.value(zh).toUpperCase(),
+        isNot(contains('GKD')),
+        reason: '${entry.key} / zh 不应出现 GKD',
+      );
+      expect(
+        entry.value(en).toUpperCase(),
+        isNot(contains('GKD')),
+        reason: '${entry.key} / en 不应出现 GKD',
+      );
     }
     for (final s in <RstarStrings>[zh, en]) {
       expect(s.autoRulesSceneSummary(2, 1).trim(), isNotEmpty);
@@ -312,6 +316,7 @@ void main() {
         isNotEmpty,
       );
       expect(s.autoRulesIgnoreVersionHintUnknown('8.0.*').trim(), isNotEmpty);
+      expect(s.autoRulesIgnoreVersionHintNone.trim(), isNotEmpty);
       expect(s.autoRulesVersionLine('r1', '8.0.*').trim(), isNotEmpty);
       expect(s.autoRulesAliases('a, b').trim(), isNotEmpty);
       expect(s.autoSubStatusLastError('x').trim(), isNotEmpty);
@@ -328,6 +333,16 @@ void main() {
       expect(s.autoSubAuthor('Alice').trim(), isNotEmpty);
       expect(s.autoSubSupport('https://example.com').trim(), isNotEmpty);
     }
+    // C1 精简后的精确文案。
+    expect(zh.autoRulesNotInstalledTag, '未检测');
+    expect(en.autoRulesNotInstalledTag, 'Not detected');
+    expect(zh.autoRulesAppDisabledHint, '自动记账页已关闭');
+    expect(en.autoRulesAppDisabledHint, 'Disabled on auto-bookkeeping page');
+    expect(zh.autoRulesIgnoreVersionHintNone, '当前规则无版本限制');
+    expect(
+      en.autoRulesIgnoreVersionHintNone,
+      'Current rules have no version limit',
+    );
     // 精确删除确认文案（任务验收）。
     expect(zh.autoSubDeleteConfirm, '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。');
   });
@@ -476,6 +491,14 @@ void main() {
       'dimTag',
       'dimMember',
       'dimShop',
+      'autoRulesEntryHint',
+      'autoRulesNotInstalledHint',
+      'autoRulesFooter',
+      'autoRulesModesNote',
+      'autoRulesAtLeastOneMode',
+      'autoRulesInvariantsNote',
+      'autoSubIntro',
+      'autoSubEmptyHint',
     ]) {
       expect(
         source.contains('String get $key;'),

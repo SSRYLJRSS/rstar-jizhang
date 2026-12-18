@@ -157,7 +157,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ),
         children: <Widget>[
           if (_refreshing) const LinearProgressIndicator(minHeight: 2),
-          _introCard(context, s),
+          _introCard(s),
           if (_warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s12),
             _warningCard(context, s.autoSubWarnings(_warnings.join('; '))),
@@ -172,16 +172,6 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               ),
               message: s.autoSubEmpty,
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              child: Text(
-                s.autoSubEmptyHint,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
           ] else ...<Widget>[
             SectionHeader(s.autoSubSectionImported),
             for (final entry in entries) _entryCard(context, s, entry),
@@ -191,37 +181,24 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     );
   }
 
-  Widget _introCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
+  Widget _introCard(RstarStrings s) {
     return AppCard(
       padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Wrap(
+        spacing: Tokens.s8,
+        runSpacing: Tokens.s8,
         children: <Widget>[
-          Text(
-            s.autoSubIntro,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+          FilledButton.tonalIcon(
+            key: const ValueKey<String>('auto_sub_import_file'),
+            onPressed: () => unawaited(_importFromFile()),
+            icon: const Icon(Icons.file_open_outlined, size: Tokens.iconMd),
+            label: Text(s.autoSubImportFile),
           ),
-          const SizedBox(height: Tokens.s12),
-          Wrap(
-            spacing: Tokens.s8,
-            runSpacing: Tokens.s8,
-            children: <Widget>[
-              FilledButton.tonalIcon(
-                key: const ValueKey<String>('auto_sub_import_file'),
-                onPressed: () => unawaited(_importFromFile()),
-                icon: const Icon(Icons.file_open_outlined, size: Tokens.iconMd),
-                label: Text(s.autoSubImportFile),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey<String>('auto_sub_import_link'),
-                onPressed: () => unawaited(_importFromLink()),
-                icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
-                label: Text(s.autoSubImportLink),
-              ),
-            ],
+          OutlinedButton.icon(
+            key: const ValueKey<String>('auto_sub_import_link'),
+            onPressed: () => unawaited(_importFromLink()),
+            icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
+            label: Text(s.autoSubImportLink),
           ),
         ],
       ),

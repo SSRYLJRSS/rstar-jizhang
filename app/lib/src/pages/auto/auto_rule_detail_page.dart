@@ -1,8 +1,8 @@
 // 应用规则详情页（ADR-0082 §2.4）。
 //
 // 只暴露有引擎效果的控件：场景开关、允许方式（至少保留一种）、忽略版本限制
-// （仅 has_version_constraints=true 时渲染）与应用关闭提示；不做优先顺序/上移
-// 下移/自动 OCR 兜底。所有写入以 rule_catalog 读回结果为准。
+// （所有可见应用均渲染）与应用关闭提示；不做优先顺序/上移下移/自动 OCR 兜底。
+// 所有写入以 rule_catalog 读回结果为准。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -186,53 +186,34 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             _warningCard(
               context,
               s.autoRulesOverridesWarning(_overridesWarning!),
+              key: const ValueKey<String>('auto_rules_overrides_warning_card'),
             ),
             const SizedBox(height: Tokens.s12),
           ],
           if (widget.installed?.installed != true) ...<Widget>[
-            _warningCard(context, s.autoRulesNotInstalledHint),
+            _notInstalledChip(context, s),
             const SizedBox(height: Tokens.s12),
           ],
           if (_autoDisabled) ...<Widget>[
             _autoDisabledCard(context, s),
             const SizedBox(height: Tokens.s12),
           ],
-          if (_app.hasVersionConstraints) ...<Widget>[
-            _ignoreVersionCard(context, s),
-            const SizedBox(height: Tokens.s12),
-          ],
+          _ignoreVersionCard(context, s),
+          const SizedBox(height: Tokens.s12),
           SectionHeader(s.autoRulesScenesTitle),
-          AppCard(
-            padding: const EdgeInsets.all(Tokens.s12),
-            child: Text(
-              s.autoRulesModesNote,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
           for (final scene in _app.scenes) ...<Widget>[
             const SizedBox(height: Tokens.s12),
             _sceneCard(context, s, locale, scene),
           ],
-          const SizedBox(height: Tokens.s12),
-          AppCard(
-            padding: const EdgeInsets.all(Tokens.s12),
-            child: Text(
-              s.autoRulesInvariantsNote,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _warningCard(BuildContext context, String text) {
+  Widget _warningCard(BuildContext context, String text, {Key? key}) {
     final theme = Theme.of(context);
     return AppCard(
+      key: key,
       padding: const EdgeInsets.all(Tokens.s12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,9 +237,31 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
+  Widget _notInstalledChip(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        key: const ValueKey<String>('auto_rules_not_installed_chip'),
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: Tokens.br8,
+        ),
+        child: Text(
+          s.autoRulesNotInstalledTag,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _autoDisabledCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
     return AppCard(
+      key: const ValueKey<String>('auto_rules_auto_disabled_card'),
       padding: const EdgeInsets.all(Tokens.s12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,12 +288,18 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
 
   Widget _ignoreVersionCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
-    final constraint = ignoreVersionConstraintText(_app, s);
     final version = (widget.installed?.versionName ?? '').trim();
-    final hint = version.isEmpty
-        ? s.autoRulesIgnoreVersionHintUnknown(constraint)
-        : s.autoRulesIgnoreVersionHint(constraint, version);
+    final String hint;
+    if (!_app.hasVersionConstraints) {
+      hint = s.autoRulesIgnoreVersionHintNone;
+    } else {
+      final constraint = ignoreVersionConstraintText(_app, s);
+      hint = version.isEmpty
+          ? s.autoRulesIgnoreVersionHintUnknown(constraint)
+          : s.autoRulesIgnoreVersionHint(constraint, version);
+    }
     return AppCard(
+      key: const ValueKey<String>('auto_rules_ignore_version_card'),
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
         Tokens.s12,
@@ -399,16 +408,6 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                 _modeToggle(context, s, scene, m, enabledCount),
             ],
           ),
-          if (scene.enabled && enabledCount == 1)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                s.autoRulesAtLeastOneMode,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
         ],
       ),
     );

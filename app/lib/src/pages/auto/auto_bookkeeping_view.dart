@@ -616,7 +616,6 @@ class AutoBookkeepingView extends StatelessWidget {
         key: const ValueKey<String>('auto_rules_entry'),
         icon: Icons.rule,
         title: s.autoRulesEntry,
-        subtitle: s.autoRulesEntryHint,
         showChevron: true,
         onTap: busy || onOpenRules == null ? null : onOpenRules,
       ),

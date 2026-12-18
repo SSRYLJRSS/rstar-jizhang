@@ -175,7 +175,8 @@ void main() {
       1,
     );
     expect(find.text(zh.autoSubEmpty), findsOneWidget);
-    expect(find.text(zh.autoSubEmptyHint), findsOneWidget);
+    expect(find.textContaining('导入严格 JSON 规则包后'), findsNothing);
+    expect(find.textContaining('GKD'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_import_file')),
       findsOneWidget,
@@ -228,9 +229,10 @@ void main() {
     expect(find.text(zh.autoRulesNotInstalledSection), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('auto_rules_not_installed_hint')),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.text(zh.autoRulesNotInstalledHint), findsOneWidget);
+    expect(find.textContaining('未检测到安装可能未授权可见'), findsNothing);
+    expect(find.textContaining('修改即时生效'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('auto_rule_app_hidden')),
       findsNothing,
@@ -240,7 +242,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(zh.autoRulesAppsTruncated), findsOneWidget);
-    expect(find.text(zh.autoRulesFooter), findsOneWidget);
     expect(find.text(zh.autoRulesNotInstalledTag), findsNWidgets(2));
     // 自动记账页被关闭的内置应用副标题追加提示。
     expect(find.textContaining(zh.autoRulesAppDisabledSuffix), findsOneWidget);
@@ -358,8 +359,8 @@ void main() {
       find.text(zh.autoRulesVersionLine('wechat.ocr.pay_detail', '8.0.*')),
       findsOneWidget,
     );
-    expect(find.text(zh.autoRulesModesNote), findsOneWidget);
-    expect(find.text(zh.autoRulesInvariantsNote), findsOneWidget);
+    expect(find.textContaining('默认开启全部方式'), findsNothing);
+    expect(find.textContaining('支付成功、明确金额'), findsNothing);
     expect(
       find.text(zh.autoRulesIgnoreVersionHint('8.0.*, 8.1.*', '8.0.50')),
       findsOneWidget,
@@ -394,7 +395,7 @@ void main() {
       findsNWidgets(2),
     );
 
-    // 取消一种方式：写回 modesOff 包含 notice，并出现至少保留一种提示。
+    // 取消一种方式：写回 modesOff 包含 notice；不再显示说明文案。
     await tester.tap(
       find.byKey(
         const ValueKey<String>('auto_scene_mode_wechat.pay_success_notice'),
@@ -406,7 +407,7 @@ void main() {
       rules.writes.last.scenes['wechat.pay_success']!.modesOff,
       contains(RuleModeDto.notice),
     );
-    expect(find.text(zh.autoRulesAtLeastOneMode), findsNWidgets(2));
+    expect(find.textContaining('至少保留一种方式'), findsNothing);
     // 最后一种方式不可取消：再点不产生写回。
     await tester.tap(
       find.byKey(
@@ -460,7 +461,7 @@ void main() {
     expect(find.text(zh.autoRulesOverridesTooLarge), findsOneWidget);
   });
 
-  testWidgets('详情页：无版本约束不显示忽略版本；未知版本副标题；未检测提示；自动记账关闭去开启', (tester) async {
+  testWidgets('详情页：无版本约束/订阅应用显示忽略版本并可写回；三态副标题；未检测 chip；去开启', (tester) async {
     _tallSurface(tester);
     final app = _alipayApp();
     final rules = FakeAutoRulesGateway(
@@ -485,13 +486,42 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 无版本约束也渲染忽略版本开关，副标题为「当前规则无版本限制」。
     expect(
       find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
-      findsNothing,
+      findsOneWidget,
     );
-    expect(find.text(zh.autoRulesIgnoreVersion), findsNothing);
-    expect(find.text(zh.autoRulesNotInstalledHint), findsOneWidget);
+    expect(find.text(zh.autoRulesIgnoreVersion), findsOneWidget);
+    expect(find.text(zh.autoRulesIgnoreVersionHintNone), findsOneWidget);
+    // 未检测显示 chip，不再显示旧说明卡。
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_chip')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesNotInstalledTag), findsOneWidget);
+    expect(find.textContaining('未检测到安装可能未授权可见'), findsNothing);
     expect(find.text(zh.autoRulesAppDisabledHint), findsOneWidget);
+
+    // 无约束应用打开忽略版本：写回 ignoreVersion=true。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.last.key, 'alipay');
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_ignore_version_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    expect(find.text(zh.autoRulesIgnoreVersionHintNone), findsOneWidget);
+
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_rules_enable_app_button')),
     );
@@ -501,8 +531,35 @@ void main() {
     ]);
     expect(find.text(zh.autoRulesAppDisabledHint), findsNothing);
 
-    // 已知版本但版本名缺失时使用未知版本副标题。
+    // 有约束 + 已知版本 → 已知版本副标题；已检测不显示 chip。
     final constrained = _wechatApp();
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          key: UniqueKey(),
+          gateway: FakeAutoRulesGateway(
+            catalog: catalogDto(<RuleAppDto>[constrained]),
+          ),
+          app: constrained,
+          installed: const InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHint('8.0.*, 8.1.*', '8.0.50')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_chip')),
+      findsNothing,
+    );
+
+    // 有约束但版本名缺失 → 未知版本副标题。
     await tester.pumpWidget(
       _app(
         AutoRuleDetailPage(
@@ -519,6 +576,101 @@ void main() {
     expect(
       find.text(zh.autoRulesIgnoreVersionHintUnknown('8.0.*, 8.1.*')),
       findsOneWidget,
+    );
+
+    // 订阅应用（无版本约束）同样显示开关并可写回。
+    final subApp = ruleAppDto(
+      key: 'sub.pack:0',
+      packages: const <String>['com.example.sub'],
+      probePackages: const <String>['com.example.sub'],
+      overrideKeys: const <String>['com.example.sub'],
+      builtin: false,
+      subscriptionId: 'pack',
+      displayName: '订阅应用',
+      hasVersionConstraints: false,
+      scenes: <RuleSceneDto>[sceneDto(id: 'sub.pay', name: '订阅支付')],
+    );
+    final subRules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[subApp]),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          key: UniqueKey(),
+          gateway: subRules,
+          app: subApp,
+          installed: const InstalledAppStatus(
+            key: 'sub.pack:0',
+            installed: true,
+            versionName: '1.0.0',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesIgnoreVersionHintNone), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(subRules.writes, hasLength(1));
+    expect(subRules.writes.last.key, 'sub.pack:0');
+    expect(subRules.writes.last.ignoreVersion, isTrue);
+  });
+
+  testWidgets('详情页：固定相对顺序 warning→未检测 chip→自动记账关闭→忽略版本→场景', (tester) async {
+    _tallSurface(tester);
+    final app = _wechatApp();
+    final rules = FakeAutoRulesGateway(catalog: catalogDto(<RuleAppDto>[app]));
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: app,
+          installed: null,
+          initialAutoDisabled: true,
+          initialOverridesWarning: '2:bad_line',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    double top(Finder finder) => tester.getTopLeft(finder).dy;
+    final appBarY = top(find.text(zh.autoAppWechat));
+    final warningY = top(
+      find.byKey(const ValueKey<String>('auto_rules_overrides_warning_card')),
+    );
+    final chipY = top(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_chip')),
+    );
+    final disabledY = top(
+      find.byKey(const ValueKey<String>('auto_rules_auto_disabled_card')),
+    );
+    final ignoreY = top(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_card')),
+    );
+    final scenesY = top(find.text(zh.autoRulesScenesTitle));
+    final sceneCardY = top(
+      find.byKey(
+        const ValueKey<String>('auto_scene_switch_wechat.pay_success'),
+      ),
+    );
+    expect(appBarY < warningY, isTrue);
+    expect(warningY < chipY, isTrue);
+    expect(chipY < disabledY, isTrue);
+    expect(disabledY < ignoreY, isTrue);
+    expect(ignoreY < scenesY, isTrue);
+    expect(scenesY < sceneCardY, isTrue);
+    // 已删除的说明卡不渲染。
+    expect(find.textContaining('默认开启全部方式'), findsNothing);
+    expect(find.textContaining('支付成功、明确金额'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_not_installed_hint')),
+      findsNothing,
     );
   });
 
@@ -607,7 +759,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text(zh.autoSubIntro), findsOneWidget);
+    expect(find.textContaining('订阅是严格 JSON 规则包'), findsNothing);
+    expect(find.textContaining('GKD'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+      findsOneWidget,
+    );
     expect(find.text(zh.autoSubSectionImported), findsOneWidget);
     expect(find.text('链接规则'), findsOneWidget);
     expect(find.text('文件规则'), findsOneWidget);
