@@ -73,17 +73,11 @@ class CurrencyInfo {
   /// ISO 代码（如 `CNY`、`USD`、`JPY`）。
   final String code;
 
-  /// 符号（可为空串；为空时显示退化代码）。
+  /// 符号（可为空串）。
   final String symbol;
 
   /// 小数位（仅 0 或 2）。
   final int decimals;
-
-  /// 统一展示单位：`符号 + 空格 + ISO 代码`；符号为空时只用代码。
-  ///
-  /// 历史字段：ADR-0083 后只读金额不拼接单位（仅元数据/迁移预览等例外使用），
-  /// 计划随记账写入口收敛一并移除。
-  String get unit => symbol.isEmpty ? code : '$symbol $code';
 
   /// 人民币兜底（无作用域/旧测试兼容时使用）。
   static const CurrencyInfo cny = CurrencyInfo(

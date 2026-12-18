@@ -26,9 +26,6 @@ abstract class CreateDataSource {
   /// 账本列表。
   Future<List<BookDto>> loadBooks();
 
-  /// 币种列表。
-  Future<List<CurrencyDto>> loadCurrencies();
-
   /// 成员列表（借贷对方选择器用，仅 live 同账本成员）。
   Future<List<MemberDto>> loadMembers(int bookId);
 
@@ -59,19 +56,7 @@ abstract class CreateDataSource {
   /// 分类图标/颜色（F3-04；空 icon/color 表示未设置）。
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId);
 
-  /// 外币金额换算（统一走 bridge `convert_currency_amount`；口径只在 Rust）。
-  ///
-  /// [localDate] 为交易本地日期 `YYYY-MM-DD`；编辑已有明细时 [existingCurrencyId]
-  /// 传原行 `currency_id`（新建/非编辑传 0），用于保留原行已停用的合法币种。
-  Future<CurrencyConversionDto> convertAmount({
-    required int bookId,
-    required int selectedCurrencyId,
-    required int inputCents,
-    required String localDate,
-    required int existingCurrencyId,
-  });
-
-  /// 读取字符串配置（最近币种等偏好随备份）。
+  /// 读取字符串配置。
   Future<String> loadConfig(String key);
 
   /// 写入字符串配置。
@@ -129,9 +114,6 @@ class BridgeCreateDataSource implements CreateDataSource {
   Future<List<BookDto>> loadBooks() => listBooks();
 
   @override
-  Future<List<CurrencyDto>> loadCurrencies() => listCurrencies();
-
-  @override
   Future<List<MemberDto>> loadMembers(int bookId) =>
       listMembers(bookId: bookId);
 
@@ -176,23 +158,6 @@ class BridgeCreateDataSource implements CreateDataSource {
   @override
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) =>
       listCategoryStyles(bookId: bookId);
-
-  @override
-  Future<CurrencyConversionDto> convertAmount({
-    required int bookId,
-    required int selectedCurrencyId,
-    required int inputCents,
-    required String localDate,
-    required int existingCurrencyId,
-  }) => convertCurrencyAmount(
-    input: CurrencyConversionInput(
-      bookId: bookId,
-      selectedCurrencyId: selectedCurrencyId,
-      inputCents: inputCents,
-      localDate: localDate,
-      existingCurrencyId: existingCurrencyId,
-    ),
-  );
 
   @override
   Future<String> loadConfig(String key) => getConfig(key: key);

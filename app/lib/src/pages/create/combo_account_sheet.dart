@@ -244,7 +244,6 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
                     ),
                     decoration: InputDecoration(
                       isDense: true,
-                      suffixText: currency?.unit ?? '',
                       hintText: decimals == 0 ? '0' : '0.00',
                     ),
                     onChanged: (_) => setState(() {}),

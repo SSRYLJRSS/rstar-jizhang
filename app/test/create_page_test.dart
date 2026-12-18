@@ -59,26 +59,6 @@ const List<BookDto> _books = <BookDto>[
   ),
 ];
 
-const List<CurrencyDto> _currencies = <CurrencyDto>[
-  CurrencyDto(
-    id: 1,
-    code: 'CNY',
-    name: '人民币',
-    rateX1000: 1000,
-    isBase: true,
-    symbol: '¥',
-    decimals: 2,
-    decimalsUnknown: false,
-    enabled: true,
-    auto: false,
-    custom: false,
-    rateE8: 100000000,
-    rateSource: 'base',
-    rateDate: '',
-    rateUpdatedMs: 0,
-  ),
-];
-
 const List<MemberDto> _members = <MemberDto>[
   MemberDto(
     id: 1,
@@ -323,50 +303,18 @@ class _FakeCreateDataSource implements CreateDataSource {
   _FakeCreateDataSource({
     this.editDetail,
     AppInfo? appInfo,
-    List<CurrencyDto>? currencies,
     List<BookDto>? books,
     List<MemberDto>? members,
   }) : appInfo = appInfo ?? _appInfo,
-       currencies = currencies ?? _currencies,
        books = books ?? _books,
        members = members ?? _members;
 
   final DetailDto? editDetail;
   final AppInfo appInfo;
-  final List<CurrencyDto> currencies;
   final List<BookDto> books;
   final List<MemberDto> members;
 
   final Map<String, String> configs = <String, String>{};
-  int convertCount = 0;
-  final List<
-    ({
-      int bookId,
-      int selectedCurrencyId,
-      int inputCents,
-      String localDate,
-      int existingCurrencyId,
-    })
-  >
-  convertCalls =
-      <
-        ({
-          int bookId,
-          int selectedCurrencyId,
-          int inputCents,
-          String localDate,
-          int existingCurrencyId,
-        })
-      >[];
-
-  CurrencyConversionDto Function({
-    required int bookId,
-    required int selectedCurrencyId,
-    required int inputCents,
-    required String localDate,
-    required int existingCurrencyId,
-  })?
-  onConvert;
 
   DetailSaveInput? lastSave;
   Object? saveError;
@@ -394,9 +342,6 @@ class _FakeCreateDataSource implements CreateDataSource {
 
   @override
   Future<List<BookDto>> loadBooks() async => books;
-
-  @override
-  Future<List<CurrencyDto>> loadCurrencies() async => currencies;
 
   @override
   Future<List<MemberDto>> loadMembers(int bookId) async => members;
@@ -478,35 +423,6 @@ class _FakeCreateDataSource implements CreateDataSource {
   @override
   Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) async =>
       const <CategoryStyleDto>[];
-
-  @override
-  Future<CurrencyConversionDto> convertAmount({
-    required int bookId,
-    required int selectedCurrencyId,
-    required int inputCents,
-    required String localDate,
-    required int existingCurrencyId,
-  }) async {
-    convertCount += 1;
-    convertCalls.add((
-      bookId: bookId,
-      selectedCurrencyId: selectedCurrencyId,
-      inputCents: inputCents,
-      localDate: localDate,
-      existingCurrencyId: existingCurrencyId,
-    ));
-    final handler = onConvert;
-    if (handler == null) {
-      throw StateError('unexpected convertAmount call');
-    }
-    return handler(
-      bookId: bookId,
-      selectedCurrencyId: selectedCurrencyId,
-      inputCents: inputCents,
-      localDate: localDate,
-      existingCurrencyId: existingCurrencyId,
-    );
-  }
 
   @override
   Future<String> loadConfig(String key) async => configs[key] ?? '';
@@ -632,7 +548,7 @@ class _TwoBookSource extends _EmptyCategorySource {
 }
 
 Widget _host(Widget child) => CurrencyScope(
-  currency: CurrencyInfo.cny,
+  currency: const CurrencyInfo(id: 1, code: 'CNY', symbol: '¥', decimals: 2),
   legacyAuditReadOnly: false,
   child: MaterialApp(
     theme: buildLightTheme(),
@@ -697,7 +613,12 @@ void main() {
 
     await _enterAmount(tester, '12');
     expect(find.text('12'), findsOneWidget);
-    expect(find.text('¥ CNY'), findsOneWidget);
+    // 单币种记账：金额区不显示币种单位/代码，也没有币种轮盘入口。
+    expect(find.textContaining('CNY'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('create.currencyUnit')),
+      findsNothing,
+    );
 
     await _tapVisible(tester, find.text('收入'));
     // 收入档是独立金额缓冲，初始仍为 0.00
@@ -1356,7 +1277,7 @@ void main() {
     expect(find.text('已复制 2 个分类组、5 个分类'), findsOneWidget);
   });
 
-  testWidgets('0 位币种 JPY 输入页显示单位且小数点键禁用', (WidgetTester tester) async {
+  testWidgets('0 位币种 JPY 输入页纯数字且小数点键禁用', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(393, 852));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final source = _FakeCreateDataSource();
@@ -1380,7 +1301,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('JP¥ JPY'), findsOneWidget);
+    expect(find.textContaining('JPY'), findsNothing);
+    expect(find.textContaining('JP¥'), findsNothing);
+    expect(find.text('0'), findsWidgets);
     expect(find.text('0.00'), findsNothing);
 
     await tester.tap(find.text('1'));
@@ -1467,7 +1390,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('0'), findsWidgets);
     expect(find.text('0.00'), findsNothing);
-    expect(find.text('JP¥ JPY'), findsOneWidget);
+    expect(find.textContaining('JPY'), findsNothing);
 
     await tester.tap(find.text('.'), warnIfMissed: false);
     await tester.pump();
@@ -1486,7 +1409,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('12'), findsOneWidget);
-    expect(find.text('€ EUR'), findsOneWidget);
+    expect(find.textContaining('EUR'), findsNothing);
 
     await tester.tap(find.text('.'));
     await tester.pump();
