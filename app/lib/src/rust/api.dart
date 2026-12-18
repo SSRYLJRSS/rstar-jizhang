@@ -1093,6 +1093,7 @@ Future<PlatformInt64> saveTemplate({required TemplateSaveInput input}) =>
 
 /// 从一笔明细提取模板（只复制白名单字段）。
 ///
+/// 旧外币明细的币种与原币快照不复制，固定按当前账本主币 identity 保存；
 /// 明确不复制：退款、实际支付/还款日、报销状态、预付/对账状态、来源主键、
 /// 成员分摊（成员是历史归属，不是记账表单的默认值）。
 Future<PlatformInt64> insertTemplateFromDetail({
