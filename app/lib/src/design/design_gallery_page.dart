@@ -149,7 +149,8 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                     (context) => const Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        CardCurrencyHeader(
+                        // dart format off
+                        CardCurrencyHeader( // currency-display-allow: debug 陈列示例
                           label: '本月结余',
                           code: 'CNY',
                           tier: CurrencyPillTier.balance,
@@ -157,11 +158,12 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
                         SizedBox(height: Tokens.s8),
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: CurrencyPill(
+                          child: CurrencyPill( // currency-display-allow: debug 陈列示例
                             'CNY',
                             tier: CurrencyPillTier.balance,
                           ),
                         ),
+                        // dart format on
                         SizedBox(height: Tokens.s4),
                         Text('其余页面金额一律纯数字，不显示胶囊/代码/单位'),
                       ],

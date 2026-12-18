@@ -1,11 +1,12 @@
-// 币种轮盘（多国货币 Stage 1 / C7）：锚定紧凑弹层，滚动仅预览，点确定提交。
+// 币种轮盘（多国货币 Stage 1 / C7；ADR-0083 起仅用于新建账本选币）：锚定紧凑弹层，
+// 滚动仅预览，点确定提交。
 //
 // 交互口径（ADR-0077 §7 第 1/10 条）：
 // - 选项只含可新选择的币种（[isSelectableCurrency]）；停用/3 位/未知小数位不出现；
 // - 分组「常用 / 最近 / 全部（可搜索）」；最近列表由调用方从 configs 读取并持久化；
 // - `ListWheelScrollView.useDelegate`，行高 48dp，竖屏 4 行、横屏或高度不足 3 行；
 // - 滚动只更新预览，点确定才回传；取消/遮罩/返回都返回 null，由调用方保持原币种；
-// - 弹层锚定金额单位附近并让开自绘键盘高度，不复用全高 PickerSheet。
+// - 弹层锚定触发控件（新建账本币种行）附近，不复用全高 PickerSheet。
 library;
 
 import 'dart:math' as math;
@@ -45,10 +46,10 @@ class CurrencyWheelPicker extends StatefulWidget {
   /// 最近使用币种 id（新到旧）。
   final List<int> recentIds;
 
-  /// 锚点（金额单位）全局矩形；null 时居中定位。
+  /// 锚点（触发控件）全局矩形；null 时居中定位。
   final Rect? anchorRect;
 
-  /// 需要让开的底部高度（自绘键盘）；与系统 IME 高度取较大值。
+  /// 需要让开的底部高度（如键盘/底部栏）；与系统 IME 高度取较大值。
   final double avoidBottom;
 
   /// 可选轻提示（如非 CNY 主币账本暂不可选 CNY 的已知限制）。

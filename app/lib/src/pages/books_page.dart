@@ -249,7 +249,9 @@ class _BooksPageState extends State<BooksPage> {
   }
 
   bool _isBaseCurrency(CurrencyDto c) =>
-      c.isBase || c.id.toInt() == 0 || c.code.trim().toUpperCase() == 'CNY';
+      c.isBase ||
+      c.id.toInt() == 0 ||
+      c.code.trim().toUpperCase() == 'CNY'; // currency-display-allow: CNY 基准判断
 
   /// 打开币种新增/编辑对话框；保存/清手动返回 true，或对话框内已落库后
   /// 以任何方式关闭（取消/遮罩/返回）时都重载列表，避免已保存数据不可见。

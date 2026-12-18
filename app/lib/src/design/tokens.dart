@@ -426,10 +426,10 @@ abstract final class Tokens {
   /// 胶囊主档底色 — 浅色。
   static const Color pillBackgroundLight = Color(0xFFF2F2F5);
 
-  /// 胶囊弱档前景 — 浅色（折算行等处）。
+  /// 胶囊弱档前景 — 浅色（保留配色元数据）。
   static const Color pillMutedForegroundLight = Color(0xFF7C7C82);
 
-  /// 胶囊弱档底色 — 浅色（折算行等处）。
+  /// 胶囊弱档底色 — 浅色（保留配色元数据）。
   static const Color pillMutedBackgroundLight = Color(0xFFF5F5F7);
 
   /// 胶囊主档前景 — 深色。
@@ -492,10 +492,10 @@ abstract final class Tokens {
   /// 胶囊代码字距（相对字号的 em 比例）。
   static const double pillLetterSpacingEm = 0.04;
 
-  /// 待加载占位胶囊最小宽度。
+  /// 旧占位胶囊最小宽度（保留样式元数据）。
   static const double pillPendingMinWidth = 34;
 
-  /// 待加载占位胶囊最小高度。
+  /// 旧占位胶囊最小高度。
   static const double pillPendingMinHeight = 16;
 
   /// 行尾金额块默认最大宽度上限。

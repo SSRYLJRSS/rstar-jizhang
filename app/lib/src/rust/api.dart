@@ -4962,8 +4962,9 @@ class DeletedDetailDto {
 
 /// 明细行（首页「最近明细」/明细列表/编辑回填通用）。
 ///
-/// 分类/账户名已在 Rust 侧解析，Dart 拿到即可渲染（WP-12 起扩展：id 类字段 +
-/// 转账对方 + 原币小字，供行渲染与编辑回填；可空语义按 WP-11 约定由 0/空串承载）。
+/// 分类/账户名已在 Rust 侧解析，Dart 拿到即可渲染（含 id 类字段、转账对方与旧
+/// 原币提示字段；按 ADR-0083 只读页金额纯数字、编辑回填主币金额；可空语义按
+/// WP-11 约定由 0/空串承载）。
 class DetailDto {
   /// 明细 id
   final PlatformInt64 id;
@@ -5006,7 +5007,7 @@ class DetailDto {
   /// 转账对方账户名（空 = 无）
   final String targetAccountName;
 
-  /// 原币金额（分；0 = 主币直记，无原币小字）
+  /// 兼容旧外币快照的原币金额（分；0 = 主币直记；只读页不据此展示原币）
   final PlatformInt64 currencyAmountCents;
 
   /// 币种 id（0 = 人民币）
@@ -5015,7 +5016,8 @@ class DetailDto {
   /// 兼容旧列的镜像汇率 ×1000（主币直记 = 1000）
   final PlatformInt64 currencyRateX1000;
 
-  /// 原币小字（如 `($1.80)`；基准币行 = 空串）——旧 DB 外币明细兼容展示（WP-10c 同款）
+  /// 旧原币提示串（如 `($1.80)`；基准币行 = 空串）——DTO 字段保留兼容，
+  /// 按 ADR-0083 只读页不再展示，金额统一显示主币纯数字
   final String currencyNote;
 
   /// 来源（0手动/1语音/2自动/3周期/4导入/5退款/7对账差额；编辑流保持原样回传，Dart 不改）
@@ -7236,7 +7238,7 @@ class RefundSaveInput {
 
 /// 报销页数据（待报销支出行 + 合计；口径同旧 ui/reimburse.rs）。
 class ReimbursePageDto {
-  /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名与原币小字）
+  /// 当前页待报销行（时间倒序；明细 DTO 已含分类/账户名，旧原币提示字段保留但不展示）
   final List<DetailDto> rows;
 
   /// 全量待报销合计（基准币分；不是当前页求和）

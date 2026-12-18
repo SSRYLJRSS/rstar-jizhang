@@ -1,7 +1,7 @@
 // 币种胶囊配色主题扩展（3A-1）：把中性胶囊的浅/深两档挂到 ThemeData 上。
 //
-// 为什么用 ThemeExtension：胶囊出现在卡片头、明细行、折算行和占位态，
-// 颜色只应随主题亮暗切换；组件从扩展取值，测试可用自定义扩展验证不写死浅色。
+// 为什么用 ThemeExtension：币种胶囊按 ADR-0083 仅首页 Hero 使用（保留行/小档
+// 配色元数据），颜色只应随主题亮暗切换；组件从扩展取值，测试可用自定义扩展验证不写死浅色。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +24,7 @@ class PillPalette extends ThemeExtension<PillPalette> {
   /// 主档底色。
   final Color background;
 
-  /// 弱档前景（折算行等）。
+  /// 弱档前景（保留配色，Hero 使用主档）。
   final Color mutedForeground;
 
   /// 弱档底色。
