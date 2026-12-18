@@ -1,16 +1,23 @@
 //! Java 无障碍桩 → Rust 的 JNI 桥（WP-14 迁入）。
 //!
-//! Java 侧（`app/android/app/src/main/java/com/cxincx/rstar/RstarAccessibilityService.java`，
-//! 实例方法）调用 `nativeOnEvent(String pkg, String activity, long nowMs, int hour, String[] texts)`。
+//! Java 侧三个事件/OCR 原生入口（均带应用版本证据 `versionName`/`versionCode`，经
+//! `VersionInfo::normalized` 归一后用于版本约束评估）：
+//! - `RstarAccessibilityService.java` 实例方法
+//!   `nativeOnEvent(pkg, activity, versionName, versionCode, nowMs, hour, texts)`；
+//! - `RstarNotificationListener.java` 实例方法
+//!   `nativeOnNotification(pkg, key, title, body, versionName, versionCode, nowMs, hour)`；
+//! - `AutoOcr.java` 静态方法
+//!   `nativeOnOcr(svc, pkg, versionName, versionCode, nowMs, hour, texts, left, top, right, bottom, confPermille, imageWidth, imageHeight)`。
 //! 端到端接线：预检去重（[`crate::auto`]）→ 规则引擎解析 → 草稿映射入库
 //! （服务线程短连接，用完即关）→ 经 Java 桩 `notifyAdded` 发系统通知。
-//! 两个入口返回 ADR-0065 的结果码（0 未识别 / 1 已入账 / 2 草稿 / 3 判重 /
+//! 三个入口返回 ADR-0065 的结果码（0 未识别 / 1 已入账 / 2 草稿 / 3 判重 /
 //! 4 禁用 / 5 转账跳过），供 Java 诊断与决定是否重试。
 //! JNI 失败一律兜底返回 0（`NOT_RECOGNIZED`），不 panic。
 //!
 //! 迁移说明（逐函数对齐旧 JNI 桥实现，业务逻辑零改动）：
-//! - 符号名不变（`Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnEvent`），
-//!   仍由同一 Java 类调用；
+//! - 导出符号名不变（`Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnEvent`、
+//!   `Java_com_cxincx_rstar_RstarNotificationListener_nativeOnNotification`、
+//!   `Java_com_cxincx_rstar_AutoOcr_nativeOnOcr`），仍由上述 Java 类调用；
 //! - 仅 `crate::auto::*` 指向本 crate 的 [`crate::auto`]；`rstar_core::i18n` 与
 //!   `rstar_autoparse` 依赖不变；
 //! - 平台信息查询（system_lang/utc_offset_ms/night_mode/bar_insets/files_dir）属旧

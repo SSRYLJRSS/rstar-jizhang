@@ -3,7 +3,6 @@ package com.cxincx.rstar;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.Context;
-import android.content.pm.PackageInfo;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Point;

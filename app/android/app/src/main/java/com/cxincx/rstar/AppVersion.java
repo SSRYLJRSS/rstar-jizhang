@@ -127,7 +127,6 @@ public final class AppVersion {
             if (sReceiverTried) {
                 return;
             }
-            sReceiverTried = true;
             try {
                 IntentFilter filter = new IntentFilter();
                 filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
@@ -165,6 +164,8 @@ public final class AppVersion {
                 // 注册失败仅保留 onResume 失效 + TTL 兜底，不崩溃。
                 sReceiverRegistered = false;
             }
+            // 注册尝试结束后才置位：并发首次调用在锁上等待，不会看到 true 而跳过。
+            sReceiverTried = true;
         }
     }
 }

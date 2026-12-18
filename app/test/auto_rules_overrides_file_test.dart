@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
+import 'package:rstar_flutter/src/pages/auto/strict_json.dart';
 import 'package:rstar_flutter/src/rust/api.dart' show RuleModeDto;
 
 void main() {
@@ -84,6 +85,8 @@ schema = 9
 bad line here
 [apps.old]
 ignore_version = 1
+[version:bad key!]
+version_group = invalid
 [app:com.tencent.mm]
 ignore_version = 0
 [scene:com.tencent.mm:wechat.pay_success]
@@ -108,8 +111,9 @@ ignore_version = 1
     );
     expect(content, startsWith('[meta]\nschema = 1\n'));
     expect(content, contains('# 用户注释：保留'));
-    // 未知段按原始段块保留，不丢弃也不重写。
+    // 未知段与非法版本段头按原始段块保留，不丢弃也不重写。
     expect(content, contains('[apps.old]\nignore_version = 1'));
+    expect(content, contains('[version:bad key!]\nversion_group = invalid'));
     expect(content, isNot(contains('bad line here')));
     // orphan 段原样保留（含注释）。
     expect(
@@ -250,9 +254,12 @@ ignore_version = 1
     );
   });
   test('override 向量：写方保留/删除/规范段/非法值/原子失败保持旧字节', () async {
-    final root = jsonDecode(
-      File('../docs/rules/test-vectors/override-cases.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final root = Map<String, dynamic>.from(
+      decodeStrictJsonFixtureBytes(
+        File('../docs/rules/test-vectors/override-cases.json')
+            .readAsBytesSync(),
+      ) as Map,
+    );
     expect(root['vectorSchema'], 1);
     expect(root['suite'], 'override');
     expect(root['spec'], 'rule-pack-v1');
