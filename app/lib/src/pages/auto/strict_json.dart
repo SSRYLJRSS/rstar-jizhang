@@ -8,6 +8,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// 规则包原始字节上限（1 MiB）。
 const int kStrictMaxPackBytes = 1024 * 1024;
 
@@ -74,11 +76,34 @@ int? strictJsonAsI64(Object? value) => value is int ? value : null;
 
 /// 按规范 §2.1 顺序解析原始字节，失败抛 [StrictJsonException]（公共错误码）。
 ///
-/// [maxStringBytes] 默认 4096；仅测试向量信封等大夹具需要放宽单字符串上限。
+/// 生产入口固定单字符串上限 4096 字节，不提供放宽参数。
 Object? decodeStrictJsonBytes(
   List<int> bytes, {
   int maxBytes = kStrictMaxPackBytes,
-  int maxStringBytes = kStrictMaxStringBytes,
+}) {
+  return _decodeStrictJsonBytes(
+    bytes,
+    maxBytes: maxBytes,
+    maxStringBytes: kStrictMaxStringBytes,
+  );
+}
+
+/// 仅供测试加载共享向量信封：固定把单字符串上限放宽到 1 MiB，以容纳信封内
+/// base64 编码的超 4096 字节边界输入；其余规则与 [decodeStrictJsonBytes] 相同。
+/// 生产代码不得调用。
+@visibleForTesting
+Object? decodeStrictJsonFixtureBytes(List<int> bytes) {
+  return _decodeStrictJsonBytes(
+    bytes,
+    maxBytes: kStrictMaxPackBytes,
+    maxStringBytes: kStrictMaxPackBytes,
+  );
+}
+
+Object? _decodeStrictJsonBytes(
+  List<int> bytes, {
+  required int maxBytes,
+  required int maxStringBytes,
 }) {
   if (bytes.length > maxBytes) {
     throw const StrictJsonException('file_too_large');
@@ -133,8 +158,8 @@ bool _hasZipMagic(List<int> bytes) {
   return false;
 }
 
-bool _isJsonWs(int c) =>
-    c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d || c == 0x0b || c == 0x0c;
+// RFC 8259 仅允许空格/TAB/LF/CR；VT(0x0B)/FF(0x0C) 不是 JSON 空白。
+bool _isJsonWs(int c) => c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d;
 
 bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
 

@@ -355,9 +355,13 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     if !matches!(pack_value, JsonValue::Object(_)) {
         return Err("invalid_json".to_string());
     }
-    let pack = v1rules::compile_pack(pack_value).map_err(|e| e.code.to_string())?;
     let mut pack_json = String::new();
     canonical_json(pack_value, &mut pack_json);
+    // wrapper 单文件 ≤2 MiB，但内嵌 pack 原始/规范化字节仍受共享 1 MiB 上限约束。
+    if pack_json.len() > MAX_PACK_BYTES {
+        return Err("file_too_large".to_string());
+    }
+    let pack = v1rules::compile_pack(pack_value).map_err(|e| e.code.to_string())?;
     let computed_sha = sha256_hex(pack_json.as_bytes());
     let expected_sha = value
         .get("packSha256")
@@ -2221,6 +2225,41 @@ mod tests {
         );
         let _ = id;
         text.into_bytes()
+    }
+
+    #[test]
+    fn wrapper_embedded_pack_over_pack_limit_is_file_too_large() {
+        reset_watched_state_for_tests();
+        let mut pack = String::from(
+            r#"{"schema":1,"id":"oversized.pack","name":"Big","version":1,"minEngine":1,"pad":["#,
+        );
+        let chunk = "a".repeat(4000);
+        for i in 0..300 {
+            if i > 0 {
+                pack.push(',');
+            }
+            pack.push('"');
+            pack.push_str(&chunk);
+            pack.push('"');
+        }
+        pack.push_str("]}");
+        assert!(pack.len() > MAX_PACK_BYTES);
+        let wrapper = legacy_wrapper_bytes("oversized.pack", &pack);
+        assert!(wrapper.len() > MAX_PACK_BYTES);
+        assert!(wrapper.len() <= MAX_SUB_BYTES);
+        assert_eq!(parse_wrapper_bytes(&wrapper).unwrap_err(), "file_too_large");
+
+        let dir = temp_dir("wrapper-pack-large");
+        let sub_dir = subscriptions_dir(&dir);
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let key = sha256_hex(b"oversized.pack");
+        std::fs::write(sub_dir.join(format!("{key}.json")), &wrapper).unwrap();
+        let scan = scan_subscriptions(&dir);
+        assert!(scan.wrappers.is_empty());
+        assert_eq!(scan.corrupt.len(), 1);
+        assert_eq!(scan.corrupt[0].file_key, key);
+        assert_eq!(scan.corrupt[0].error_code, "file_too_large");
+        assert!(active_packs(&dir).is_empty());
     }
 
     #[test]

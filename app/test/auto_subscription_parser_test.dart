@@ -203,6 +203,35 @@ void main() {
     }
   });
 
+  test('严格空白仅 RFC 8259 四字符：VT/FF 首尾与 token 间均 invalid_json', () {
+    final baseText = utf8.decode(_encode(_basePack()));
+    final cases = <List<int>>[
+      <int>[0x0b, ..._encode(_basePack())],
+      <int>[0x0c, ..._encode(_basePack())],
+      <int>[..._encode(_basePack()), 0x0b],
+      <int>[..._encode(_basePack()), 0x0c],
+      utf8.encode(baseText.replaceFirst('"version":2', '"version":\u000b2')),
+      utf8.encode(baseText.replaceFirst('"version":2', '"version":\u000c2')),
+      utf8.encode(baseText.replaceFirst('"when":{', '"when":\u000b{')),
+      utf8.encode(baseText.replaceFirst('"when":{', '"when":\u000c{')),
+    ];
+    for (var i = 0; i < cases.length; i++) {
+      expect(
+        () => parseSubscriptionPack(cases[i]),
+        _throwsCode('invalid_json'),
+        reason: 'case $i',
+      );
+    }
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('\u000b1')),
+      throwsA(isA<StrictJsonException>()),
+    );
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('[1,\u000c2]')),
+      throwsA(isA<StrictJsonException>()),
+    );
+  });
+
   test('JSON5 探针：注释/单引号/无引号键/尾逗号 → json5_unsupported', () {
     for (final raw in <String>[
       '// c\n{"schema":1}',
@@ -295,6 +324,35 @@ void main() {
       () => decodeStrictJsonBytes(utf8.encode('1${'0' * 64}')),
       throwsA(isA<StrictJsonException>()),
     );
+  });
+
+  test('schema 数学整数边界：1.0 合法，越界 invalid_json，2 unsupported_schema', () {
+    final base = jsonEncode(_basePack());
+    expect(
+      parseSubscriptionPack(
+        utf8.encode(base.replaceFirst('"schema":1', '"schema":1.0')),
+      ).id,
+      'example.pack',
+    );
+    expect(
+      () => parseSubscriptionPack(
+        utf8.encode(base.replaceFirst('"schema":1', '"schema":2')),
+      ),
+      _throwsCode('unsupported_schema', field: 'schema'),
+    );
+    for (final raw in <String>[
+      '"schema":9223372036854775808',
+      '"schema":1.5',
+      '"schema":-9223372036854775809',
+    ]) {
+      expect(
+        () => parseSubscriptionPack(
+          utf8.encode(base.replaceFirst('"schema":1', raw)),
+        ),
+        _throwsCode('invalid_json', field: 'schema'),
+        reason: raw,
+      );
+    }
   });
 
   test('v1 顶层与数量校验', () {
@@ -656,12 +714,11 @@ void main() {
   });
 
   test('validation-cases 共享向量：信封/必需 id/全部 case 断言', () {
+    // depth-32-ok/string-4096-ok/collection-2000-ok 用未知顶层键 probe 承载边界值，
+    // expect 为 unsupported_rule_feature；"-ok" 指共享严格层接受该边界值，随后未知键
+    // 校验拒绝，不代表整包合法（合法 v1 字段深度/字符串/数组上限远低于共享层边界）。
     final rawBytes = _vectorFile().readAsBytesSync();
-    final rootRaw = decodeStrictJsonBytes(
-      rawBytes,
-      maxBytes: 1024 * 1024,
-      maxStringBytes: 1024 * 1024,
-    );
+    final rootRaw = decodeStrictJsonFixtureBytes(rawBytes);
     final root = Map<String, dynamic>.from(rootRaw as Map);
     expect(root['vectorSchema'], 1);
     expect(root['suite'], 'validation');

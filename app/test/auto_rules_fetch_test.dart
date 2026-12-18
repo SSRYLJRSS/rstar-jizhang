@@ -148,6 +148,10 @@ void main() {
       '{"id":"\\ud800","version":3}',
       '{"id":"a","version":3,}',
       "// c\n{\"id\":\"a\",\"version\":3}",
+      '\u000b{"id":"a","version":3}',
+      '{"id":"a","version":3}\u000c',
+      '{"id":"a",\u000b"version":3}',
+      '{"id":"a",\u000c"version":3}',
     ]) {
       expect(parseCheckUpdatePayload(utf8.encode(raw)), isNull, reason: raw);
     }

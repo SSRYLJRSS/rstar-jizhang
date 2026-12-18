@@ -146,8 +146,9 @@ pub fn parse(input: &str) -> Result<JsonValue, V1JsonError> {
 }
 
 /// 解析严格 JSON 夹具文本：仅放宽单个字符串的字节上限，用于测试向量信封内的 base64
-/// 边界输入（其余语法/深度/集合/数字规则与 [`parse`] 完全一致）。
-pub fn parse_fixture(input: &str) -> Result<JsonValue, V1JsonError> {
+/// 边界输入（其余语法/深度/集合/数字规则与 [`parse`] 完全一致）；仅测试构建可见。
+#[cfg(test)]
+pub(crate) fn parse_fixture(input: &str) -> Result<JsonValue, V1JsonError> {
     if input.len() > MAX_JSON_BYTES {
         return Err(err_at("file_too_large", 0));
     }
@@ -511,8 +512,9 @@ pub fn probe_format(raw: &[u8]) -> FormatProbe {
     }
 }
 
+// RFC 8259 仅允许空格/TAB/LF/CR；VT(0x0B)/FF(0x0C) 不是 JSON 空白。
 fn is_json_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
 fn skip_ws_bytes(bytes: &[u8], mut i: usize) -> usize {
@@ -736,6 +738,33 @@ mod tests {
             parse("\"\\u4f60\\u597d\"").expect("unicode"),
             JsonValue::String("你好".into())
         );
+    }
+
+    #[test]
+    fn strict_whitespace_rejects_vt_and_ff_at_edges_and_between_tokens() {
+        // RFC 8259 仅允许空格/TAB/LF/CR；VT(0x0B)/FF(0x0C) 在首尾与 token 间都非法。
+        let bad: &[&[u8]] = &[
+            b"\x0b{\"a\":1}",
+            b"\x0c{\"a\":1}",
+            b"{\"a\":1}\x0b",
+            b"{\"a\":1}\x0c",
+            b"{\"a\":\x0b1}",
+            b"{\"a\":\x0c1}",
+            b"[1,\x0b2]",
+            b"[1,\x0c2]",
+            b"{\"a\"\x0b:1}",
+            b"{\"a\":1,\x0c\"b\":2}",
+        ];
+        for raw in bad {
+            assert_eq!(
+                parse_raw(raw, 1024).unwrap_err().code,
+                "invalid_json",
+                "{raw:?}"
+            );
+            assert_eq!(probe_format(raw), FormatProbe::StrictJson, "{raw:?}");
+        }
+        // 四种合法 JSON 空白仍可出现在首尾与 token 间。
+        assert!(parse_raw(b" \t\r\n{\"a\" \t: \r\n1}\n", 1024).is_ok());
     }
 
     #[test]

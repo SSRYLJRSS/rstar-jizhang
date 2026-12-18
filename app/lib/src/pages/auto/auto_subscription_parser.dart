@@ -427,7 +427,8 @@ ParsedPack _validateV1(Map<String, dynamic> root, List<int> bytes) {
   if (!root.containsKey('schema')) _err('invalid_json', 'schema');
   final schema = root['schema'];
   if (!strictJsonIsMathInteger(schema)) _err('invalid_json', 'schema');
-  if (schema is! int || schema != 1) _err('unsupported_schema', 'schema');
+  if (schema is! int) _err('invalid_json', 'schema');
+  if (schema != 1) _err('unsupported_schema', 'schema');
 
   if (!root.containsKey('id')) _err('invalid_json', 'id');
   final idValue = root['id'];

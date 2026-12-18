@@ -676,19 +676,22 @@ pub fn compile_pack(root: &JsonValue) -> Result<V1RulePack, V1RuleError> {
     let schema_value = root
         .get("schema")
         .ok_or_else(|| V1RuleError::at("invalid_json", "schema", "missing schema"))?;
-    if !schema_value.is_math_integer() {
-        return Err(V1RuleError::at(
-            "invalid_json",
-            "schema",
-            "schema must be integer",
-        ));
-    }
-    if schema_value.as_i64() != Some(1) {
-        return Err(V1RuleError::at(
-            "unsupported_schema",
-            "schema",
-            "schema must be 1",
-        ));
+    match schema_value.as_i64() {
+        Some(1) => {}
+        Some(_) => {
+            return Err(V1RuleError::at(
+                "unsupported_schema",
+                "schema",
+                "schema must be 1",
+            ))
+        }
+        None => {
+            return Err(V1RuleError::at(
+                "invalid_json",
+                "schema",
+                "schema must be integer",
+            ))
+        }
     }
 
     let id = root
@@ -2301,6 +2304,36 @@ mod tests {
     }
 
     #[test]
+    fn schema_requires_i64_integer_value() {
+        let base = sample_pack_json();
+        // 1.0 的数学值为 i64 1，应接受；2 仍是合法 i64 整数但不支持。
+        let one_dot_zero = base.replace(r#""schema": 1"#, r#""schema": 1.0"#);
+        assert!(compile_pack(&parse(&one_dot_zero).expect("json")).is_ok());
+        let two = base.replace(r#""schema": 1"#, r#""schema": 2"#);
+        assert_eq!(
+            compile_pack(&parse(&two).expect("json"))
+                .expect_err("unsupported")
+                .code,
+            "unsupported_schema"
+        );
+        // 超出 i64 范围的数学整数/非整数小数都是 invalid_json，而非 unsupported_schema。
+        for raw in [
+            r#""schema": 9223372036854775808"#,
+            r#""schema": -9223372036854775809"#,
+            r#""schema": 1.5"#,
+        ] {
+            let json = base.replace(r#""schema": 1"#, raw);
+            assert_eq!(
+                compile_pack(&parse(&json).expect("json"))
+                    .expect_err("invalid")
+                    .code,
+                "invalid_json",
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
     fn eval_a11y_extracts_and_emits() {
         let pack = compile_pack(&parse(sample_pack_json()).expect("json")).expect("compile");
         let texts = vec![
@@ -2371,6 +2404,9 @@ mod tests {
     #[test]
     fn validation_vectors_shared_envelope_and_all_cases() {
         use crate::v1json;
+        // depth-32-ok/string-4096-ok/collection-2000-ok 用未知顶层键 probe 承载边界值，
+        // expect 为 unsupported_rule_feature；"-ok" 指共享严格层接受该边界值，随后未知键
+        // 校验拒绝，不代表整包合法（合法 v1 字段深度/字符串/数组上限远低于共享层边界）。
         let raw = include_str!("../../../docs/rules/test-vectors/validation-cases.json");
         let root = v1json::parse_fixture(raw).expect("vector json");
         assert_eq!(
