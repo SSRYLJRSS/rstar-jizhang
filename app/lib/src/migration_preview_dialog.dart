@@ -8,6 +8,7 @@ import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'currency.dart';
 import 'design/components/money_text.dart' show moneyTextOf;
 import 'format.dart';
 import 'l10n.dart';
@@ -24,10 +25,14 @@ class MigrationPreviewDialog extends StatefulWidget {
     this.onCancel,
     this.confirmLabel,
     this.cancelLabel,
+    this.currency,
   });
 
   /// 预览数据。
   final MigrationPreviewDto preview;
+
+  /// 显式显示币种（只取 `decimals`）；为 null 时读当前 [CurrencyScope]，再无则两位。
+  final CurrencyInfo? currency;
 
   /// 确认回调（失败抛出异常，由对话框展示本地化错误并允许重试）。
   final Future<void> Function() onConfirm;
@@ -77,7 +82,11 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     if (cancel != null) await cancel();
   }
 
-  String _cleanupLine(RstarStrings s, MigrationCleanupItemDto item) {
+  String _cleanupLine(
+    RstarStrings s,
+    MigrationCleanupItemDto item,
+    CurrencyInfo? currency,
+  ) {
     final label = s.migrationCleanupKindText(item.kind);
     final count = item.count.toInt();
     final amount = item.amountCents;
@@ -86,19 +95,26 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     final buffer = StringBuffer(
       '$label · ${s.migrationV12CleanupCount(item.kind, count, joined)}',
     );
-    if (amount != null) buffer.write(' · ${moneyTextOf(amount.toInt())}');
+    if (amount != null) {
+      buffer.write(' · ${moneyTextOf(amount.toInt(), currency: currency)}');
+    }
     return buffer.toString();
   }
 
-  String _deletedLine(RstarStrings s, DeletedDetailDto d) {
+  String _deletedLine(
+    RstarStrings s,
+    DeletedDetailDto d,
+    CurrencyInfo? currency,
+  ) {
     final category = d.categoryName.isEmpty
         ? d.groupName
         : (d.groupName.isEmpty
               ? d.categoryName
               : '${d.groupName}/${d.categoryName}');
+    final amountText = moneyTextOf(d.amountCents.toInt(), currency: currency);
     final amount = d.currencyName.isEmpty
-        ? moneyTextOf(d.amountCents.toInt())
-        : '${moneyTextOf(d.amountCents.toInt())} ${d.currencyName}';
+        ? amountText
+        : '$amountText ${d.currencyName}';
     final account = d.targetAccountName.isEmpty
         ? d.accountName
         : '${d.accountName} → ${d.targetAccountName}';
@@ -124,7 +140,11 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     return buffer.toString();
   }
 
-  String _comboSplitLine(RstarStrings s, ComboSplitDetailDto c) {
+  String _comboSplitLine(
+    RstarStrings s,
+    ComboSplitDetailDto c,
+    CurrencyInfo? currency,
+  ) {
     final category = c.categoryName.isEmpty
         ? c.groupName
         : (c.groupName.isEmpty
@@ -136,7 +156,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
     final parts = <String>[
       localMmddHhmm(c.timeMs.toInt()),
       detailTypeName(c.detailType.toInt(), s),
-      moneyTextOf(c.amountCents.toInt()),
+      moneyTextOf(c.amountCents.toInt(), currency: currency),
       if (account.trim().isNotEmpty) account,
       if (category.trim().isNotEmpty) category,
       if (c.bookName.trim().isNotEmpty) c.bookName,
@@ -163,6 +183,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
+    final currency = widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
     final p = widget.preview;
     final items = p.cleanupItems;
     final deleted = p.deletedDetails;
@@ -259,7 +280,8 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          for (final d in deleted) lineText(_deletedLine(s, d)),
+                          for (final d in deleted)
+                            lineText(_deletedLine(s, d, currency)),
                           const SizedBox(height: 12),
                         ],
                         if (hasCleanup && deleted.isEmpty) ...<Widget>[
@@ -284,7 +306,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                             style: theme.textTheme.titleSmall,
                           ),
                           for (final item in otherItems)
-                            lineText(_cleanupLine(s, item)),
+                            lineText(_cleanupLine(s, item, currency)),
                           const SizedBox(height: 12),
                         ],
                         if (comboItems.isNotEmpty ||
@@ -301,21 +323,21 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
                               ),
                             ),
                           for (final c in combos)
-                            lineText(_comboSplitLine(s, c)),
+                            lineText(_comboSplitLine(s, c, currency)),
                           const SizedBox(height: 12),
                         ],
                         if (tagShopItems.isNotEmpty) ...<Widget>[
                           sectionTitle(s.migrationV12TagShopTitle),
                           bodyText(s.migrationV12TagShopBody),
                           for (final item in tagShopItems)
-                            lineText(_cleanupLine(s, item)),
+                            lineText(_cleanupLine(s, item, currency)),
                           const SizedBox(height: 12),
                         ],
                         if (budgetItems.isNotEmpty) ...<Widget>[
                           sectionTitle(s.migrationV12BudgetTitle),
                           bodyText(s.migrationV12BudgetBody),
                           for (final item in budgetItems)
-                            lineText(_cleanupLine(s, item)),
+                            lineText(_cleanupLine(s, item, currency)),
                           const SizedBox(height: 12),
                         ],
                       ],
@@ -366,6 +388,7 @@ Future<bool> showMigrationPreviewDialog(
   required MigrationPreviewDto preview,
   Future<void> Function()? onConfirm,
   Future<void> Function()? onCancel,
+  CurrencyInfo? currency,
 }) async {
   var confirmed = false;
   final ok = await showDialog<bool>(
@@ -373,6 +396,7 @@ Future<bool> showMigrationPreviewDialog(
     barrierDismissible: false,
     builder: (BuildContext ctx) => MigrationPreviewDialog(
       preview: preview,
+      currency: currency,
       onConfirm: () async {
         if (onConfirm != null) await onConfirm();
         confirmed = true;

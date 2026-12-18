@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/migration_preview_dialog.dart';
@@ -53,16 +54,19 @@ MigrationPreviewDto _preview({
 
 DeletedDetailDto _deleted({
   int id = 9,
+  int amountCents = 1500,
+  String bookName = '合成账本',
+  String currencyName = '',
   String shareSummary = '甲: 10.00 / 乙: 5.00',
   String reasonCode = 'legacy_split',
 }) => DeletedDetailDto(
   id: id,
-  bookName: '合成账本',
+  bookName: bookName,
   timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
   detailType: 0,
-  amountCents: 1500,
+  amountCents: amountCents,
   currencyId: 0,
-  currencyName: '',
+  currencyName: currencyName,
   currencyAmountCents: 0,
   accountName: '现金',
   targetAccountName: '',
@@ -74,6 +78,7 @@ DeletedDetailDto _deleted({
 );
 
 ComboSplitDetailDto _combo({
+  int amountCents = 8000,
   String comboName = '聚餐',
   String counterpartyMemberName = '旧友',
   bool counterpartyMemberDeleted = true,
@@ -82,7 +87,7 @@ ComboSplitDetailDto _combo({
   bookName: '合成账本',
   timeMs: DateTime(2026, 12, 2, 18, 0).millisecondsSinceEpoch,
   detailType: 3,
-  amountCents: 8000,
+  amountCents: amountCents,
   currencyId: 0,
   currencyName: '',
   currencyAmountCents: 0,
@@ -112,6 +117,20 @@ Widget _host(
   builder: (BuildContext context, Widget? home) => MediaQuery(
     data: MediaQuery.of(context)
         .copyWith(textScaler: TextScaler.linear(textScale)),
+    child: home ?? const SizedBox.shrink(),
+  ),
+  home: Scaffold(body: Center(child: child)),
+);
+
+/// 模拟根作用域位于 Navigator 之上：对话框路由仍能读到 [CurrencyScope]。
+Widget _scopeHost(Widget child, CurrencyInfo currency) => MaterialApp(
+  locale: const Locale('zh'),
+  supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  theme: buildLightTheme(),
+  builder: (BuildContext context, Widget? home) => CurrencyScope(
+    currency: currency,
+    legacyAuditReadOnly: false,
     child: home ?? const SizedBox.shrink(),
   ),
   home: Scaffold(body: Center(child: child)),
@@ -502,6 +521,160 @@ void main() {
     expect(find.text('标签与商家'), findsNothing);
     expect(find.text('旧预算隐藏范围'), findsNothing);
     expect(find.textContaining('组合记账组已拆分'), findsNothing);
+  });
+
+  testWidgets('显式 0 位币种：删除/清理/组合金额整数 half-up，保留 currencyName', (tester) async {
+    const jpy = CurrencyInfo(id: 7, code: 'JPY', symbol: '¥', decimals: 0);
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[
+        _deleted(amountCents: 12350, currencyName: 'JPY', shareSummary: ''),
+      ],
+      cleanup: const <MigrationCleanupItemDto>[
+        MigrationCleanupItemDto(
+          kind: 'tags_removed',
+          count: 1,
+          amountCents: 12350,
+          names: <String>['旧标签'],
+        ),
+      ],
+      combos: <ComboSplitDetailDto>[_combo(amountCents: 12350)],
+    );
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          preview: preview,
+          currency: jpy,
+          onConfirm: () async {},
+          onCancel: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('124 JPY'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
+    expect(find.textContaining('.00'), findsNothing);
+    // 清理汇总项与组合拆单行同按 0 位整数展示。
+    expect(find.textContaining('旧标签 · 124'), findsOneWidget);
+    expect(find.textContaining('124'), findsWidgets);
+  });
+
+  testWidgets('未显式传币种时读取 CurrencyScope；无 scope 兜底 2 位', (tester) async {
+    const jpy = CurrencyInfo(id: 7, code: 'JPY', symbol: '¥', decimals: 0);
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[
+        _deleted(amountCents: 12350, shareSummary: ''),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        CurrencyScope(
+          currency: jpy,
+          legacyAuditReadOnly: false,
+          child: MigrationPreviewDialog(
+            preview: preview,
+            onConfirm: () async {},
+            onCancel: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('124'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
+
+    await tester.pumpWidget(
+      _host(MigrationPreviewDialog(preview: preview, onConfirm: () async {})),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('123.50'), findsOneWidget);
+  });
+
+  testWidgets('showMigrationPreviewDialog 透传 currency；未传时按当前 scope 兜底', (
+    tester,
+  ) async {
+    const jpy = CurrencyInfo(id: 7, code: 'JPY', symbol: '¥', decimals: 0);
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[
+        _deleted(amountCents: 12350, shareSummary: ''),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (BuildContext context) => TextButton(
+            onPressed: () => showMigrationPreviewDialog(
+              context,
+              preview: preview,
+              currency: jpy,
+            ),
+            child: const Text('open-explicit'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open-explicit'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('124'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
+    await tester.tap(find.byKey(const Key('migration-preview-confirm')));
+    await tester.pumpAndSettle();
+
+    // 恢复路径未改 DTO：不传 currency 时按当前作用域币种兜底 0 位。
+    await tester.pumpWidget(
+      _scopeHost(
+        Builder(
+          builder: (BuildContext context) => TextButton(
+            onPressed: () =>
+                showMigrationPreviewDialog(context, preview: preview),
+            child: const Text('open-scope'),
+          ),
+        ),
+        jpy,
+      ),
+    );
+    await tester.tap(find.text('open-scope'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('124'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
+    await tester.tap(find.byKey(const Key('migration-preview-cancel')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('多账本混合行仍共用单个币种 decimals（已知限制锁定）', (tester) async {
+    const jpy = CurrencyInfo(id: 7, code: 'JPY', symbol: '¥', decimals: 0);
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[
+        _deleted(
+          id: 9,
+          amountCents: 12350,
+          bookName: '账本A',
+          currencyName: 'JPY',
+          shareSummary: '',
+        ),
+        _deleted(
+          id: 10,
+          amountCents: 23450,
+          bookName: '账本B',
+          currencyName: '旧币',
+          shareSummary: '',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          preview: preview,
+          currency: jpy,
+          onConfirm: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('124 JPY'), findsOneWidget);
+    expect(find.textContaining('235 旧币'), findsOneWidget);
+    expect(find.textContaining('123.50'), findsNothing);
+    expect(find.textContaining('234.50'), findsNothing);
   });
 
   test('RstarStringsEn 标签文案与中文不同', () {

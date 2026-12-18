@@ -1543,10 +1543,22 @@ fn normalize_photos_json(raw: &str) -> Result<Option<String>, StorageError> {
 ///
 /// 整数字符串拼接（ADR-8：展示层无浮点）。
 fn format_cents(cents: i64) -> String {
+    format_cents_for_decimals(cents, 2)
+}
+
+/// 分 → 按显示小数位预格式化的纯数字文本（只读 DTO 用）。
+///
+/// 0 位按 half-up 输出整数主单位（与 Dart `formatCents`/`moneyTextOf` 对齐），
+/// 其余保持两位小数；`unsigned_abs` 避免 `i64::MIN` 取绝对值溢出。
+fn format_cents_for_decimals(cents: i64, decimals: i64) -> String {
     let neg = cents < 0;
     let abs = cents.unsigned_abs();
-    let frac = abs % 100;
     let sign = if neg { "-" } else { "" };
+    if decimals == 0 {
+        let major = abs / 100 + u64::from(abs % 100 >= 50);
+        return format!("{sign}{major}");
+    }
+    let frac = abs % 100;
     format!("{sign}{}.{frac:02}", abs / 100)
 }
 
@@ -7387,6 +7399,13 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
     let c_repo = CategoryRepo::new(conn);
     let a_repo = AccountRepo::new(conn);
     let codes = currency_codes(conn);
+    // 金额文本按账本有效显示币种小数位预格式化（旧非 RMB 待审计账本仍为 CNY 两位），
+    // 与 Dart `moneyTextOf` 的纯数字格式保持一致。
+    let book = BookRepo::new(conn).get(book_id)?;
+    let audit = fx::book_currency_audit(conn, book_id)?;
+    let currencies = fx::currency_map(conn)?;
+    let display = fx::display_currency_for_book(book.currency_id, audit, &currencies);
+    let decimals = display.decimals;
     // 明细：行名 = 分类名（同明细列表口径）、金额带方向符号（符号在 Rust 侧解析）
     let details = DetailRepo::new(conn)
         .list_deleted(book_id)?
@@ -7397,7 +7416,11 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
                 tab: RECYCLE_TAB_DETAIL,
                 id: d.id,
                 title: dto.category_name.clone(),
-                amount_text: format!("{}{}", dto.sign, format_cents(dto.amount_cents)),
+                amount_text: format!(
+                    "{}{}",
+                    dto.sign,
+                    format_cents_for_decimals(dto.amount_cents, decimals)
+                ),
                 time_ms: dto.time_ms,
                 detail_type: dto.detail_type,
                 remark: dto.remark.clone(),
@@ -7416,7 +7439,7 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
             tab: RECYCLE_TAB_ACCOUNT,
             id: a.id,
             title: a.name,
-            amount_text: format_cents(a.balance_cents),
+            amount_text: format_cents_for_decimals(a.balance_cents, decimals),
             time_ms: 0,
             detail_type: 0,
             remark: String::new(),
@@ -7507,7 +7530,7 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
             tab: RECYCLE_TAB_BUDGET,
             id: b.id,
             title: b.month.clone(),
-            amount_text: format_cents(b.limit_cents),
+            amount_text: format_cents_for_decimals(b.limit_cents, decimals),
             time_ms: 0,
             detail_type: 0,
             remark: String::new(),
@@ -7527,7 +7550,7 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
                 tab: RECYCLE_TAB_CYCLE,
                 id: row.id,
                 title: row.name,
-                amount_text: format_cents(row.amount_cents),
+                amount_text: format_cents_for_decimals(row.amount_cents, decimals),
                 time_ms: row.next_create_ms,
                 detail_type: row.detail_type,
                 remark: row.remark,
@@ -9693,7 +9716,8 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
     }
     let fields = rstar_storage::repo::TemplateFields {
         detail_type: input.detail_type as i32,
-        // 模板只存所选原币与该原币金额；汇率由明细保存时按交易日重算。
+        // 外部旧调用保存外币模板时保留所选币种原币金额；UI 新模板与提取模板固定
+        // 主币 identity。汇率由明细保存时按交易日重算。
         amount_cents: input.amount_cents,
         currency_amount_cents: (input.currency_id != 0).then_some(input.amount_cents),
         currency_id: input.currency_id,
@@ -9722,6 +9746,7 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
 
 /// 从一笔明细提取模板（只复制白名单字段）。
 ///
+/// 旧外币明细的币种与原币快照不复制，固定按当前账本主币 identity 保存；
 /// 明确不复制：退款、实际支付/还款日、报销状态、预付/对账状态、来源主键、
 /// 成员分摊（成员是历史归属，不是记账表单的默认值）。
 pub fn insert_template_from_detail(detail_id: i64, name: String) -> Result<i64, BridgeError> {
@@ -18496,6 +18521,144 @@ mod tests {
     }
 
     #[test]
+    fn recycle_amount_text_uses_zero_decimal_book_half_up() {
+        let conn = seeded();
+        let jpy = add_test_currency(&conn, "JPY", 0, true, false);
+        conn.execute(
+            "UPDATE books SET currency_id = ?1, currency_audit = 0 WHERE id = ?2",
+            rusqlite::params![jpy, DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let rounded_up = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            12_350,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            0,
+            "2026-12-15",
+        )
+        .unwrap();
+        let rounded_down = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            12_349,
+            gid,
+            cid,
+            acc,
+            now + 1,
+            String::new(),
+            0,
+            "2026-12-15",
+        )
+        .unwrap();
+        soft_delete_detail_on(&conn, rounded_up).unwrap();
+        soft_delete_detail_on(&conn, rounded_down).unwrap();
+        // 账户：负余额保留符号并按整数 half-up。
+        let acc_repo = AccountRepo::new(&conn);
+        let negative_acc = acc_repo
+            .insert(&Account {
+                book_id: DEFAULT_BOOK_ID,
+                kind: 0,
+                name: "负余额账户".into(),
+                balance_cents: -12_350,
+                include_in_net: true,
+                ..Default::default()
+            })
+            .unwrap();
+        acc_repo.soft_delete(negative_acc).unwrap();
+        let month_start = days_from_civil(2026, 11, 1) * DAY_MS;
+        let bid = insert_budget_on(&conn, DEFAULT_BOOK_ID, month_start, 0, 12_350, 0, 0).unwrap();
+        soft_delete_budget_on(&conn, bid).unwrap();
+        let cyc = insert_cycle_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            "日元房租".into(),
+            i64::from(detail_type::EXPENSE),
+            12_350,
+            i64::from(PERIOD_MONTH),
+            now,
+            acc,
+            gid,
+            cid,
+            String::new(),
+        )
+        .unwrap();
+        soft_delete_cycle_on(&conn, cyc).unwrap();
+
+        let r = list_recycle_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        let up = r.details.iter().find(|row| row.id == rounded_up).unwrap();
+        assert_eq!(up.amount_text, "-124", "12350 分按 half-up 进位到 124");
+        let down = r.details.iter().find(|row| row.id == rounded_down).unwrap();
+        assert_eq!(down.amount_text, "-123", "12349 分不得进位");
+        assert_eq!(r.accounts[0].amount_text, "-124");
+        assert_eq!(r.budgets[0].amount_text, "124");
+        assert_eq!(r.cycles[0].amount_text, "124");
+        for row in [up, down, &r.accounts[0], &r.budgets[0], &r.cycles[0]] {
+            assert!(
+                !row.amount_text.contains('.'),
+                "0 位账本回收站不得出现小数: {}",
+                row.amount_text
+            );
+        }
+        assert_eq!(format_cents_for_decimals(i64::MIN, 0), "-92233720368547758");
+        assert_eq!(
+            format_cents_for_decimals(i64::MIN, 2),
+            "-92233720368547758.08"
+        );
+    }
+
+    #[test]
+    fn recycle_amount_text_keeps_cny_two_decimals_for_legacy_audit_book() {
+        let conn = seeded();
+        let jpy = add_test_currency(&conn, "JPY", 0, true, false);
+        conn.execute(
+            "UPDATE books SET currency_id = ?1, currency_audit = 0 WHERE id = ?2",
+            rusqlite::params![jpy, DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let detail_id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            12_350,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            0,
+            "2026-12-15",
+        )
+        .unwrap();
+        soft_delete_detail_on(&conn, detail_id).unwrap();
+        let month_start = days_from_civil(2026, 11, 1) * DAY_MS;
+        let bid = insert_budget_on(&conn, DEFAULT_BOOK_ID, month_start, 0, 12_350, 0, 0).unwrap();
+        soft_delete_budget_on(&conn, bid).unwrap();
+        let r = list_recycle_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        assert_eq!(r.details[0].amount_text, "-124");
+        assert_eq!(r.budgets[0].amount_text, "124");
+
+        // 旧非 RMB 待审计账本有效显示币种为 CNY 两位，不按 JPY 原币 0 位。
+        conn.execute(
+            "UPDATE books SET currency_audit = 1 WHERE id = ?1",
+            [DEFAULT_BOOK_ID],
+        )
+        .unwrap();
+        let legacy = list_recycle_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        assert_eq!(legacy.details[0].amount_text, "-123.50");
+        assert_eq!(legacy.budgets[0].amount_text, "123.50");
+    }
+
+    #[test]
     fn budget_overview_does_not_double_count_nested_rows() {
         let conn = seeded();
         let acc = cash_account(&conn);
@@ -25208,14 +25371,16 @@ mod tests {
             (712_340_000, String::new(), "manual".into(), false)
         );
 
-        // 从外币明细提取模板：保留原币与原币金额，不写汇率权威。
+        // 从外币明细提取模板：归一为主币 identity，金额取明细主币而非旧原币。
         let tid2 = insert_template_from_detail_on(&conn, did, "提取".into()).unwrap();
         let t2 = rstar_storage::repo::TemplateRepo::new(&conn)
             .get(tid2)
             .unwrap();
         let f = rstar_storage::repo::fields_from_json(&t2.detail_json);
-        assert_eq!(f.currency_id, usd);
-        assert_eq!(f.amount_cents, 100);
+        assert_eq!(f.currency_id, 0);
+        assert_eq!(f.currency_amount_cents, None);
+        assert_eq!(f.amount_cents, 712, "提取模板应取明细主币金额");
+        assert_ne!(f.amount_cents, 100, "不得把旧原币金额当作主币金额");
         assert_eq!(f.currency_rate_x1000, 1000);
     }
 

@@ -281,8 +281,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await currencySessionController.ensureCatalogLoaded();
     // 原生面板保存照片时由 Rust 创建/切换照片代；启动后刷新缓存，首页/明细才能立即解析新代。
     await refreshPhotoPathCacheFromPlatform();
-    // 一次性升级提示不阻塞周期补跑/自动备份。
-    unawaited(_showUpgradeNoticeIfNeeded());
+    // 一次性升级提示不阻塞周期补跑/自动备份；两者串行展示，避免弹窗叠加。
+    unawaited(_showStartupNotices());
     await _syncAutoMirror();
     await _runDueCycles();
     await _autoBackupTick();
@@ -291,10 +291,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) await ReminderPlanner.sync(stringsOf(context));
   }
 
-  /// 首次启动展示一次 schema v11 升级提示（ADR-0077），关闭后清除标记。
-  Future<void> _showUpgradeNoticeIfNeeded() async {
+  /// 首次启动依次展示一次性提示（v11 升级提示 → 单币种口径提示），关闭后清除对应标记。
+  Future<void> _showStartupNotices() async {
     if (!mounted) return;
-    await showV11UpgradeNoticeIfNeeded(
+    await showStartupUpgradeNotices(
       context: context,
       readConfig: (String key) => getConfig(key: key),
       writeConfig: (String key, String value) =>

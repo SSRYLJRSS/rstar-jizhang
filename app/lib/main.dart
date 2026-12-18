@@ -92,6 +92,9 @@ class _RstarAppState extends State<RstarApp> {
   /// 待确认迁移的数据目录。
   String? _dbDir;
 
+  /// 待确认迁移库的有效显示币种（用于预览金额小数位）。
+  CurrencyInfo? _pendingCurrency;
+
   @override
   void initState() {
     super.initState();
@@ -105,16 +108,19 @@ class _RstarAppState extends State<RstarApp> {
     try {
       final info = await ensureDb();
       if (!mounted) return;
+      final pendingCurrency = displayCurrencyForAppInfo(info);
       setState(() {
         _gateChecked = true;
         _pendingMigration = info.pendingMigration;
         _dbDir = currentDbDir;
+        _pendingCurrency = info.pendingMigration ? pendingCurrency : null;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _gateChecked = true;
         _pendingMigration = false;
+        _pendingCurrency = null;
       });
     }
   }
@@ -221,6 +227,7 @@ class _RstarAppState extends State<RstarApp> {
                 dir: _dbDir,
                 onConfirm: _onMigrationConfirmed,
                 onQuit: () => SystemNavigator.pop(),
+                currency: _pendingCurrency,
               );
             }
             return ValueListenableBuilder<CurrencySession>(
@@ -304,11 +311,15 @@ class _MigrationGatePage extends StatefulWidget {
     required this.dir,
     required this.onConfirm,
     required this.onQuit,
+    this.currency,
   });
 
   final String? dir;
   final Future<void> Function() onConfirm;
   final VoidCallback onQuit;
+
+  /// 待确认库的有效显示币种（null 时按作用域/两位兜底）。
+  final CurrencyInfo? currency;
 
   @override
   State<_MigrationGatePage> createState() => _MigrationGatePageState();
@@ -351,6 +362,7 @@ class _MigrationGatePageState extends State<_MigrationGatePage> {
           child: preview != null
               ? MigrationPreviewDialog(
                   preview: preview,
+                  currency: widget.currency,
                   onConfirm: widget.onConfirm,
                   onCancel: () async => widget.onQuit(),
                 )
