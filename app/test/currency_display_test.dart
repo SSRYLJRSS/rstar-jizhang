@@ -148,16 +148,6 @@ void main() {
     expect(legacyAuditReadOnlyForBookDto(book), isTrue);
   });
 
-  test('CurrencyInfo.unit 符号为空时退化为代码', () {
-    expect(_usd.unit, r'$ USD');
-    expect(_jpy.unit, '¥ JPY');
-    expect(
-      const CurrencyInfo(id: 4, code: 'GBP', symbol: '', decimals: 2).unit,
-      'GBP',
-    );
-    expect(CurrencyInfo.cny.unit, '¥ CNY');
-  });
-
   test('CurrencySessionController 由 AppInfo 更新并去重通知', () {
     final controller = CurrencySessionController();
     expect(controller.value, CurrencySession.defaults);

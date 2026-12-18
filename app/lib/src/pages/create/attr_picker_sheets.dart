@@ -6,7 +6,6 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../currency.dart';
 import '../../design/components/grouped_list_tile.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
@@ -94,9 +93,7 @@ abstract final class BookPickerSheet {
             GroupedListTile(
               icon: Icons.menu_book_outlined,
               title: b.name,
-              subtitle: b.isCurrent
-                  ? s.currentBook
-                  : displayCurrencyForBookDto(b).unit,
+              subtitle: b.isCurrent ? s.currentBook : null,
               trailing: b.isCurrent
                   ? Icon(
                       Icons.check,

@@ -2,6 +2,9 @@
 //
 // 数据加载与写库由页面注入回调（页面仍只依赖 CreateDataSource），
 // 本组件只维护 sheet 内的临时列表与交互状态。
+// 单币种口径（ADR-0083）：模板金额按当前账本主币展示；旧外币模板不显示原值、
+// 不可改名，只提示按当前账本重新保存（仍可删除）。外层必须显式传入
+// [mainCurrency]，不在 sheet 内隐式读作用域或退回 CNY。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -13,18 +16,26 @@ import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
 
+/// 旧外币模板判定：非 identity（0）且不等于当前账本主币 id。
+///
+/// identity 与当前主币 id 的模板都按主币金额解释；跨账本复制到异币种账本的
+/// 模板（currencyId 指向原主币）自然成为 legacy。旧 `currency_audit=1` 只读账本
+/// 的 mainCurrency.id 为名义原币 id，判定按只读语义保留。
+bool isLegacyForeignTemplate(TemplateDto t, CurrencyInfo mainCurrency) =>
+    t.currencyId != 0 && t.currencyId != mainCurrency.id;
+
 /// 模板选择 / 管理 Sheet。
 abstract final class TemplatePickerSheet {
   /// 打开模板面板。
   ///
   /// 返回被点选的模板（应用）；关闭返回 null。
   ///
-  /// [currencyFor] 按模板自身币种解析展示信息（`currencyId == 0` 为账本主币）；
-  /// 模板金额是模板币种（原币）金额，不能用当前账本作用域币种格式化。
+  /// [mainCurrency] 为当前账本主币（decimals 决定主币模板金额格式，也用于
+  /// 判定旧外币模板）；模板金额一律按主币展示，不按模板自身币种解析。
   static Future<TemplateDto?> show({
     required BuildContext context,
     required List<TemplateDto> templates,
-    required CurrencyInfo Function(TemplateDto) currencyFor,
+    required CurrencyInfo mainCurrency,
     required Future<void> Function(int id) onDelete,
     required Future<void> Function(TemplateDto updated, String name) onRename,
     required Future<List<TemplateDto>> Function() reload,
@@ -136,31 +147,15 @@ abstract final class TemplatePickerSheet {
                 )
               else
                 for (final t in list)
-                  ListTile(
-                    leading: const Icon(Icons.receipt_long_outlined),
-                    title: Text(t.name),
-                    subtitle: Text(
-                      '${kindLabel(t.detailType)} · ${moneyTextOf(t.amountCents, currency: currencyFor(t))}'
-                      '${t.remark.isEmpty ? '' : ' · ${t.remark}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined),
-                          tooltip: s.rename,
-                          onPressed: () => rename(context, setSheetState, t),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: s.delete,
-                          onPressed: () => remove(context, setSheetState, t),
-                        ),
-                      ],
-                    ),
-                    onTap: () => Navigator.of(context).pop(t),
+                  _templateTile(
+                    context: context,
+                    s: s,
+                    t: t,
+                    mainCurrency: mainCurrency,
+                    kindLabel: kindLabel,
+                    setSheetState: setSheetState,
+                    onRename: rename,
+                    onRemove: remove,
                   ),
               if (onCreateFromDetail != null)
                 Padding(
@@ -175,6 +170,52 @@ abstract final class TemplatePickerSheet {
           );
         },
       ),
+    );
+  }
+
+  static Widget _templateTile({
+    required BuildContext context,
+    required RstarStrings s,
+    required TemplateDto t,
+    required CurrencyInfo mainCurrency,
+    required String Function(int type) kindLabel,
+    required StateSetter setSheetState,
+    required Future<void> Function(BuildContext, StateSetter, TemplateDto)
+    onRename,
+    required Future<void> Function(BuildContext, StateSetter, TemplateDto)
+    onRemove,
+  }) {
+    final legacy = isLegacyForeignTemplate(t, mainCurrency);
+    return ListTile(
+      leading: const Icon(Icons.receipt_long_outlined),
+      title: Text(t.name),
+      subtitle: Text(
+        legacy
+            ? s.legacyForeignTemplateHint
+            : '${kindLabel(t.detailType)} · '
+                  '${moneyTextOf(t.amountCents, currency: mainCurrency)}'
+                  '${t.remark.isEmpty ? '' : ' · ${t.remark}'}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: s.rename,
+            onPressed: legacy
+                ? null
+                : () => onRename(context, setSheetState, t),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: s.delete,
+            onPressed: () => onRemove(context, setSheetState, t),
+          ),
+        ],
+      ),
+      onTap: () => Navigator.of(context).pop(t),
     );
   }
 }

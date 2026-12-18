@@ -6,7 +6,7 @@
 // - 结构与顺序以 04 规格为准；颜色/圆角/字号只取 `design/tokens.dart`；
 // - 金额只用 `amount.dart` 的 AmountInput（i64 分，禁 double）；
 // - 备注只能走弹层 + 系统 IME（页面内不嵌 TextField，避免与自绘键盘抢屏）；
-// - 时间/换算等业务口径在 Rust 侧，Dart 只渲染与传参。
+// - 时间等业务口径在 Rust 侧，Dart 只渲染与传参。
 library;
 
 import 'dart:async';
@@ -32,7 +32,6 @@ import '../photo/photo_source_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
-import '../widgets/currency_wheel_picker.dart';
 import 'create/account_picker.dart';
 import 'create_settings_page.dart'
     show
@@ -69,7 +68,6 @@ class CreatePage extends StatefulWidget {
     this.initialPaid,
     this.categoryCopier,
     this.openCategories,
-    this.openManualRate,
   });
 
   /// 编辑目标明细 id（null = 新建模式）。
@@ -90,9 +88,6 @@ class CreatePage extends StatefulWidget {
   /// 打开分类管理页（null = push `/categories`；测试注入以便断言返回后的重载）。
   final Future<void> Function()? openCategories;
 
-  /// 手动汇率入口（null = push `/books` 到币种管理；测试注入）。
-  final Future<void> Function()? openManualRate;
-
   @override
   State<CreatePage> createState() => _CreatePageState();
 }
@@ -110,39 +105,20 @@ class _CreatePageState extends State<CreatePage> {
   CurrencyInfo? _scopeCurrency;
   bool _scopeLegacyAuditReadOnly = false;
 
-  /// 当前账本有效显示币种（主币种选择时未选外币的显示依据）。
+  /// 当前账本有效显示币种（单币种写入口径：金额小数位来自这里）。
+  ///
+  /// 回退顺序：根作用域币种 → `AppInfo` 有效显示币种 → CNY；
+  /// 独立测试/无根作用域场景仍按账本自身小数位输入与格式化。
   CurrencyInfo get _selectedCurrency {
-    if (_legacyReadOnly) return _scopeCurrency ?? CurrencyInfo.cny;
+    final scope = _scopeCurrency;
+    if (scope != null) return scope;
     final info = _info;
-    if (info == null || _currencyId == info.currencyId) {
-      return _scopeCurrency ?? CurrencyInfo.cny;
-    }
-    for (final c in _currencies) {
-      if (c.id == _currencyId) {
-        return CurrencyInfo(
-          id: c.id.toInt(),
-          code: c.code,
-          symbol: c.symbol,
-          decimals: c.decimals.toInt(),
-        );
-      }
-    }
-    return _scopeCurrency ?? CurrencyInfo.cny;
+    return info == null ? CurrencyInfo.cny : displayCurrencyForAppInfo(info);
   }
 
   /// 旧非 RMB 待审计只读（桥侧拒绝写入；页面只读显示 CNY 并提示）。
   bool get _legacyReadOnly =>
       _info?.legacyAuditReadOnly ?? _scopeLegacyAuditReadOnly;
-
-  /// 所选币种是否账本主币（0 或账本主币 id 均视为直记）。
-  bool get _isMainSelection {
-    final info = _info;
-    if (info == null || _legacyReadOnly) return true;
-    return _currencyId == info.currencyId;
-  }
-
-  /// 提交给写接口的币种 id（主币直记传 0）。
-  int get _saveCurrencyId => _isMainSelection ? 0 : _currencyId;
 
   @override
   void didChangeDependencies() {
@@ -152,7 +128,7 @@ class _CreatePageState extends State<CreatePage> {
     _syncAmountDecimals();
   }
 
-  /// 按所选币种小数位重建金额缓冲（0/2 切换时用同一 half-up 规则回填）。
+  /// 按当前账本有效显示币种小数位重建金额缓冲（0/2 切换时用同一 half-up 规则回填）。
   void _syncAmountDecimals() {
     final d = _selectedCurrency.decimals == 0 ? 0 : 2;
     if (!_amountsReady) {
@@ -168,14 +144,6 @@ class _CreatePageState extends State<CreatePage> {
       for (final k in EntryKind.values) k: _migrateAmountInput(_amounts[k], d),
     };
     _amountDecimals = d;
-  }
-
-  /// 账本主币直记的落库币种 id 归一到当前主币选择（0 → 账本主币行 id）。
-  int _normalizeCurrencyId(int raw, AppInfo? info) {
-    if (info == null) return raw;
-    if (info.legacyAuditReadOnly) return 0;
-    if (raw == 0) return info.currencyId.toInt();
-    return raw;
   }
 
   /// 切换账本导致小数位变化时重建缓冲：按旧分值与新小数位回填，空态保持空。
@@ -207,9 +175,6 @@ class _CreatePageState extends State<CreatePage> {
   /// 复制时保留原发生时间的配置键（原版同名字段 `copy_save_time`）。
   static const String _copySaveTimeKey = 'copy_save_time';
 
-  /// 自绘键盘总高（4 行键 + 3 道 4dp 间隙 + 上下各 4dp 内边距）。
-  static const double _keyPadHeight = Tokens.keyHeight * 4 + Tokens.s4 * 5;
-
   /// 是否有弹层打开（打开时隐藏自绘键盘，避免与 IME / 弹层抢屏）。
   bool _sheetOpen = false;
 
@@ -240,17 +205,6 @@ class _CreatePageState extends State<CreatePage> {
   /// 编辑旧借贷时靠它回显已删除对方（ADR-0081）。
   String _counterpartyName = '';
   bool _counterpartyDeleted = false;
-
-  // ---- 币种 ----
-  List<CurrencyDto> _currencies = [];
-  int _currencyId = 0;
-  int _existingCurrencyId = 0;
-  List<int> _recentCurrencyIds = <int>[];
-  String _convertedHint = '';
-  String? _convertError;
-  bool _converting = false;
-  int _convertSeq = 0;
-  final GlobalKey _currencyAnchorKey = GlobalKey();
 
   // ---- 账本 / 时间 / 备注 ----
   List<BookDto> _books = [];
@@ -352,13 +306,6 @@ class _CreatePageState extends State<CreatePage> {
       final info = await widget.dataSource.openDatabase();
       if (!mounted) return;
       _info = info;
-      try {
-        _recentCurrencyIds = parseRecentCurrencyIds(
-          await widget.dataSource.loadConfig(kFxRecentCurrencyIdsKey),
-        );
-      } catch (_) {
-        _recentCurrencyIds = <int>[];
-      }
       // 新建账单的默认类型（设置页可改；编辑/外部指定入口优先）。
       if (widget.editId == null &&
           widget.initialKind == null &&
@@ -421,7 +368,6 @@ class _CreatePageState extends State<CreatePage> {
         await _reloadSelectors(
           prefill: (groupId: d.groupId, categoryId: d.categoryId),
         );
-        await _refreshConvertedHint();
       } else {
         await _reloadSelectors();
       }
@@ -434,19 +380,16 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 账本维度的公共字典（成员 / 常用备注 / 币种 / 账本列表）。
+  /// 账本维度的公共字典（成员 / 常用备注 / 账本列表）。
   ///
   /// 标签/商家字典不再加载（入口已停用）；成员只服务借贷款「对方」选择器。
   Future<void> _loadDictionaries(AppInfo info) async {
-    _currencies = await widget.dataSource.loadCurrencies();
     _books = await widget.dataSource.loadBooks();
     _members = await widget.dataSource.loadMembers(info.bookId);
     _recentRemarks = await widget.dataSource.loadRecentRemarks(info.bookId);
     _catStyles = parseCategoryStyles(
       await widget.dataSource.loadCategoryStyles(info.bookId),
     );
-    _currencyId = info.legacyAuditReadOnly ? 0 : info.currencyId.toInt();
-    _existingCurrencyId = 0;
     _syncAmountDecimals();
     // 成员只服务借贷对方选择；新建不预选，借贷有 live 成员时保存前必选。
     _selectedMemberId = null;
@@ -462,15 +405,9 @@ class _CreatePageState extends State<CreatePage> {
       3 => EntryKind.loan,
       _ => EntryKind.expense,
     };
-    // 外币行按原币与原币金额回填；主币直记行按主币金额（换算口径只在 Rust）。
-    // 原行币种原样保留为 existingCurrencyId，不因编辑自动改币种。
-    final info = _info;
-    _existingCurrencyId = d.currencyId.toInt();
-    _currencyId = _normalizeCurrencyId(d.currencyId.toInt(), info);
+    // 单币种口径：旧外币行也只显示/回填主币金额（保存归一并清空原币快照）。
     _syncAmountDecimals();
-    final isMainRow =
-        info == null || d.currencyId == 0 || d.currencyId == info.currencyId;
-    prefillCents(_amount, isMainRow ? d.amountCents : d.currencyAmountCents);
+    prefillCents(_amount, d.amountCents);
     _selectedAccount = d.accountId > 0 ? d.accountId : null;
     _selectedTarget = d.targetAccountId > 0 ? d.targetAccountId : null;
     _occurredMs = d.timeMs;
@@ -510,7 +447,6 @@ class _CreatePageState extends State<CreatePage> {
       _memberTouched = false;
       await _loadDictionaries(next);
       await _reloadSelectors();
-      await _refreshConvertedHint();
       if (mounted) setState(() {});
     } catch (e) {
       if (!mounted) return;
@@ -701,7 +637,6 @@ class _CreatePageState extends State<CreatePage> {
     );
     if (!mounted) return;
     setState(() {});
-    await _refreshConvertedHint();
   }
 
   /// 弹层统一包装：打开期间隐藏自绘键盘。
@@ -845,23 +780,6 @@ class _CreatePageState extends State<CreatePage> {
 
   // ---- 模板（F1-06）：应用 / 管理 / 从当前明细提取 ----
 
-  /// 模板自身币种信息：0 表示账本主币，用当前账本有效显示币种；否则按 id 查币种字典。
-  CurrencyInfo _templateCurrencyInfo(TemplateDto t) {
-    final rawId = t.currencyId.toInt();
-    if (rawId == 0) return _scopeCurrency ?? CurrencyInfo.cny;
-    for (final c in _currencies) {
-      if (c.id.toInt() == rawId) {
-        return CurrencyInfo(
-          id: c.id.toInt(),
-          code: c.code,
-          symbol: c.symbol,
-          decimals: c.decimals.toInt(),
-        );
-      }
-    }
-    return _scopeCurrency ?? CurrencyInfo.cny;
-  }
-
   /// 打开模板面板；点选后回填表单（不保存、不改任何账）。
   Future<void> _openTemplates() async {
     final info = _info;
@@ -873,7 +791,7 @@ class _CreatePageState extends State<CreatePage> {
         () => TemplatePickerSheet.show(
           context: context,
           templates: list,
-          currencyFor: _templateCurrencyInfo,
+          mainCurrency: _selectedCurrency,
           onDelete: (id) => widget.dataSource.deleteTemplate(id),
           onRename: (t, name) =>
               widget.dataSource.saveTemplate(_templateInput(t, name: name)),
@@ -891,16 +809,16 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// DTO → 保存输入（改名时只替换 name，其余原样回传）。
+  /// DTO → 保存输入（改名时只替换 name；金额统一按账本主币 identity 保存）。
   TemplateSaveInput _templateInput(TemplateDto t, {String? name}) =>
       TemplateSaveInput(
         editId: t.id,
         bookId: t.bookId,
         name: name ?? t.name,
         detailType: t.detailType,
-        amountCents: t.amountCents > 0 ? t.amountCents : t.currencyAmountCents,
-        currencyAmountCents: t.currencyAmountCents,
-        currencyId: t.currencyId,
+        amountCents: t.amountCents,
+        currencyAmountCents: 0,
+        currencyId: 0,
         localDate: _fullDate(_occurredMs),
         groupId: t.groupId,
         categoryId: t.categoryId,
@@ -913,6 +831,8 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _applyTemplate(TemplateDto t) async {
     final info = _info;
     if (info == null) return;
+    final mainCurrency = _selectedCurrency;
+    final legacy = isLegacyForeignTemplate(t, mainCurrency);
     final kind = switch (t.detailType.toInt()) {
       1 => EntryKind.income,
       2 => EntryKind.transfer,
@@ -937,14 +857,13 @@ class _CreatePageState extends State<CreatePage> {
           ? t.targetAccountId.toInt()
           : null;
       _remark = t.remark;
-      _currencyId = _normalizeCurrencyId(t.currencyId.toInt(), info);
       _syncAmountDecimals();
-      prefillCents(
-        _amount,
-        t.amountCents > 0
-            ? t.amountCents.toInt()
-            : t.currencyAmountCents.toInt(),
-      );
+      if (legacy) {
+        // 旧外币模板原币金额无法直接当主币金额：不沿用数值，提示重新填写。
+        _amount.clear();
+      } else {
+        prefillCents(_amount, t.amountCents.toInt());
+      }
       // 模板不携带成员归属与已发生状态，全部按新建默认处理；旧模板里的
       // 标签/商家旧键已退场，不写回新账。
       _memberTouched = false;
@@ -971,7 +890,9 @@ class _CreatePageState extends State<CreatePage> {
         kind != EntryKind.transfer) {
       _toast(stringsOf(context).msgSelectAccount);
     }
-    await _refreshConvertedHint();
+    if (legacy) {
+      _toast(stringsOf(context).legacyForeignTemplateApplied);
+    }
   }
 
   // ---- 退款（F1-02）：编辑态对支出/收入做多次部分退款 ----
@@ -1008,82 +929,6 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 账本主币是否非 CNY（Stage 1 轮盘因此排除 CNY 行，见 ADR-0077 §7 已知限制）。
-  bool _wheelHidesCny(AppInfo info) {
-    final baseCode = info.displayCurrencyCode.trim().toUpperCase();
-    return baseCode.isNotEmpty && baseCode != 'CNY';
-  }
-
-  /// 可进入轮盘的可选币种（非 CNY 主币账本排除 id=0 的 CNY 行，避免与主币直记口径冲突）。
-  List<CurrencyDto> _wheelCurrencies(AppInfo info) {
-    if (!_wheelHidesCny(info)) return _currencies;
-    return _currencies
-        .where((c) => c.code.trim().toUpperCase() != 'CNY')
-        .toList(growable: false);
-  }
-
-  /// 记录最近使用币种（configs.fx_recent_currency_ids，随备份）。
-  Future<void> _recordRecentCurrency(int id) async {
-    final next = bumpRecentCurrencyId(_recentCurrencyIds, id);
-    _recentCurrencyIds = next;
-    try {
-      await widget.dataSource.saveConfig(
-        kFxRecentCurrencyIdsKey,
-        encodeRecentCurrencyIds(next),
-      );
-    } catch (_) {
-      // 偏好持久化失败不阻断选币
-    }
-  }
-
-  /// 币种轮盘：滚动仅预览，确定才提交并刷新换算预览。
-  Future<void> _pickCurrency() async {
-    final info = _info;
-    if (info == null || _legacyReadOnly) return;
-    final s = stringsOf(context);
-    final picked = await CurrencyWheelPicker.show(
-      context: context,
-      currencies: _wheelCurrencies(info),
-      selectedId: _currencyId,
-      mainCurrencyId: info.currencyId.toInt(),
-      recentIds: _recentCurrencyIds,
-      anchorKey: _currencyAnchorKey,
-      avoidBottom: _keyPadHeight,
-      notice: _wheelHidesCny(info) ? s.fxWheelCnyUnavailable : null,
-    );
-    if (picked == null || !mounted) return;
-    await _recordRecentCurrency(picked);
-    if (!mounted) return;
-    setState(() {
-      _currencyId = picked;
-      _syncAmountDecimals();
-    });
-    await _refreshConvertedHint();
-  }
-
-  /// 缺率/无效汇率错误条的手动汇率入口：去币种管理设置后回到本页重算预览。
-  Future<void> _openManualRate() async {
-    try {
-      final open = widget.openManualRate;
-      if (open != null) {
-        await open();
-      } else {
-        await Navigator.of(context).pushNamed('/books');
-      }
-    } catch (_) {
-      // 路由不可用或页面已关闭时保留当前输入
-    }
-    if (!mounted) return;
-    try {
-      _currencies = await widget.dataSource.loadCurrencies();
-    } catch (_) {
-      // 保留旧列表，继续刷新换算提示
-    }
-    if (!mounted) return;
-    setState(() {});
-    await _refreshConvertedHint();
-  }
-
   /// 顶栏账本选择器。
   Future<void> _pickBook() async {
     if (_editId != null) return;
@@ -1115,7 +960,6 @@ class _CreatePageState extends State<CreatePage> {
     if (cents == null || cents <= 0 || !mounted) return;
     prefillCents(_amount, cents);
     setState(() => _amountError = null);
-    await _refreshConvertedHint();
   }
 
   /// 日期选择（Material 日历；保留原时间）。
@@ -1137,7 +981,6 @@ class _CreatePageState extends State<CreatePage> {
         old.minute,
       ).millisecondsSinceEpoch;
     });
-    await _refreshConvertedHint();
   }
 
   /// 时间选择（Material 时钟；保留原日期）。
@@ -1196,70 +1039,6 @@ class _CreatePageState extends State<CreatePage> {
     );
     if (v == null || !mounted) return;
     setState(() => _feeCents = v);
-  }
-
-  /// 外币换算预览刷新（统一走 convert_currency_amount；主币/0 金额为空操作）。
-  Future<void> _refreshConvertedHint() async {
-    if (!mounted) return;
-    final info = _info;
-    final s = stringsOf(context);
-    final seq = ++_convertSeq;
-    final cents = _amount.cents;
-    if (info == null || _legacyReadOnly || cents <= 0 || _isMainSelection) {
-      setState(() {
-        _convertedHint = '';
-        _convertError = null;
-        _converting = false;
-      });
-      return;
-    }
-    setState(() {
-      _convertedHint = '';
-      _convertError = null;
-      _converting = true;
-    });
-    try {
-      final r = await widget.dataSource.convertAmount(
-        bookId: info.bookId.toInt(),
-        selectedCurrencyId: _currencyId,
-        inputCents: cents,
-        localDate: _fullDate(_occurredMs),
-        existingCurrencyId: _existingCurrencyId,
-      );
-      if (!mounted || seq != _convertSeq) return;
-      setState(() {
-        _converting = false;
-        _convertedHint = _formatConversion(r, s);
-      });
-    } catch (e) {
-      if (!mounted || seq != _convertSeq) return;
-      debugPrint('create currency conversion failed: $e');
-      setState(() {
-        _converting = false;
-        _convertedHint = '';
-        _convertError = fxErrorText(e, s);
-      });
-    }
-  }
-
-  /// 换算预览文案：`≈ 金额 主币单位 · 汇率 日期 · 来源 · 估算`。
-  String _formatConversion(CurrencyConversionDto r, RstarStrings s) {
-    final display = CurrencyInfo(
-      id: 0,
-      code: r.displayCurrencyCode,
-      symbol: r.displayCurrencySymbol,
-      decimals: r.displayCurrencyDecimals.toInt(),
-    );
-    final amount = moneyTextOf(r.amountCents.toInt(), currency: display);
-    final parts = <String>['≈ $amount'];
-    final date = r.currencyRateDate;
-    parts.add(date.isEmpty ? s.fxRateLabel : '${s.fxRateLabel} $date');
-    final source = r.currencyRateSource;
-    if (source.isNotEmpty && source != 'identity') {
-      parts.add(s.fxSourceLabel(source));
-    }
-    if (r.currencyRateEst) parts.add(s.fxRateEstimated);
-    return parts.join(' · ');
   }
 
   // ==========================================================================
@@ -1333,14 +1112,6 @@ class _CreatePageState extends State<CreatePage> {
       return;
     }
     if (account == null) return;
-    if (!_isMainSelection) {
-      await _refreshConvertedHint();
-      if (!mounted) return;
-      if (_convertError != null) {
-        setState(() => _saveError = _convertError);
-        return;
-      }
-    }
     setState(() => _saving = true);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final remark = _remark.trim();
@@ -1366,7 +1137,7 @@ class _CreatePageState extends State<CreatePage> {
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
-            currencyId: _saveCurrencyId,
+            currencyId: 0,
             localDate: _fullDate(_occurredMs),
             bxState: writeBx ? _bxState : null,
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
@@ -1420,7 +1191,7 @@ class _CreatePageState extends State<CreatePage> {
             occurredAtMs: _occurredMs,
             nowMs: nowMs,
             remark: remark,
-            currencyId: _saveCurrencyId,
+            currencyId: 0,
             localDate: _fullDate(_occurredMs),
             counterpartyMemberId: _kind == EntryKind.loan
                 ? ((_memberTouched || editId == null)
@@ -1466,10 +1237,6 @@ class _CreatePageState extends State<CreatePage> {
         setState(() {
           if (_resetAmountAfterSave) _amount.clear();
           _remark = '';
-          _convertedHint = '';
-          _convertError = null;
-          _converting = false;
-          _convertSeq++;
           _memberTouched = false;
           _comboParts = null;
           _comboGroupId = 0;
@@ -1498,8 +1265,6 @@ class _CreatePageState extends State<CreatePage> {
     if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
     return userError(e, s, fallback: s.msgSaveFailed);
   }
-
-  /// 当前金额的账本主币金额（主币直返；外币经统一换算入口）。
 
   /// 统一错误出口：复位加载/保存态并提示。
   void _fail(String message) {
@@ -1558,7 +1323,6 @@ class _CreatePageState extends State<CreatePage> {
                       ),
                     ),
                   ),
-                  if (_convertError != null) _convertErrorBar(s),
                   if (_saveError != null) _saveErrorBanner(s),
                   // 自绘键盘：弹层（含备注 IME）打开时让位（§3.5 / WP-12 教训）
                   if (!_sheetOpen)
@@ -1583,18 +1347,12 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 金额 > 0、换算就绪且未在保存中才允许保存（金额 0/缺率/只读时置灰）。
-  bool get _canSave =>
-      _amount.cents > 0 &&
-      !_saving &&
-      !_converting &&
-      _convertError == null &&
-      !_legacyReadOnly;
+  /// 金额 > 0 且未在保存中才允许保存（金额 0/只读时置灰）。
+  bool get _canSave => _amount.cents > 0 && !_saving && !_legacyReadOnly;
 
   void _pushDigit(int d) {
     if (!_amount.pushDigit(d)) return;
     setState(() => _amountError = null);
-    _refreshConvertedHint();
   }
 
   void _pushDot() {
@@ -1605,7 +1363,6 @@ class _CreatePageState extends State<CreatePage> {
   void _pushBackspace() {
     if (!_amount.pushBackspace()) return;
     setState(() => _amountError = null);
-    _refreshConvertedHint();
   }
 
   /// 复制当前明细为新建（原版 `copy()`）：保留表单内容，清空编辑目标与退款/组合组，
@@ -1620,14 +1377,12 @@ class _CreatePageState extends State<CreatePage> {
     final s = stringsOf(context);
     setState(() {
       _detached = true;
-      _existingCurrencyId = 0;
       if (!keepTime) _occurredMs = DateTime.now().millisecondsSinceEpoch;
       // 新记录没有退款子单/原组合组；组合分片保留，保存时新建一组。
       _comboGroupId = 0;
       _parentAmountCents = 0;
       _refundCents = 0;
     });
-    await _refreshConvertedHint();
     _toast(s.duplicateReady);
   }
 
@@ -1726,22 +1481,6 @@ class _CreatePageState extends State<CreatePage> {
         _attrChipRow1(s),
         const SizedBox(height: Tokens.s8),
         _attrChipRow2(s),
-        if (_convertedHint.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s8,
-              Tokens.s16,
-              0,
-            ),
-            child: Text(
-              _convertedHint,
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: scheme.primary,
-              ),
-            ),
-          ),
         const SizedBox(height: Tokens.s16),
       ],
     );
@@ -1776,11 +1515,9 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 金额区：金额左对齐、所选币种单位右侧贴边可点开轮盘、支出红 / 收入绿 / 转账借贷主文字色。
+  /// 金额区：金额左对齐纯数字（单币种记账无币种选择/单位），支出红 / 收入绿 / 转账借贷主文字色。
   Widget _amountBlock() {
     final scheme = Theme.of(context).colorScheme;
-    final s = stringsOf(context);
-    final currency = _selectedCurrency;
     final color = switch (_kind) {
       EntryKind.expense => Tokens.expenseOf(context),
       EntryKind.income => Tokens.incomeOf(context),
@@ -1803,50 +1540,6 @@ class _CreatePageState extends State<CreatePage> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: _amountText(color),
-                ),
-              ),
-              const SizedBox(width: Tokens.s4),
-              KeyedSubtree(
-                key: const ValueKey<String>('create.currencyUnit'),
-                child: Semantics(
-                  button: !_legacyReadOnly,
-                  label: '${s.fxWheelTitle}: ${currency.unit}',
-                  child: InkWell(
-                    key: _currencyAnchorKey,
-                    borderRadius: Tokens.br12,
-                    onTap: _legacyReadOnly ? null : _pickCurrency,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: Tokens.touchTarget,
-                        minWidth: Tokens.touchTarget,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Tokens.s4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              currency.unit,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: Tokens.fontTitle,
-                                fontWeight: FontWeight.w600,
-                                color: color,
-                              ),
-                            ),
-                            if (!_legacyReadOnly)
-                              Icon(
-                                Icons.arrow_drop_down,
-                                size: Tokens.iconMd,
-                                color: color,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
             ],
@@ -1884,33 +1577,6 @@ class _CreatePageState extends State<CreatePage> {
           fontSize: Tokens.fontCaption,
           color: scheme.onErrorContainer,
         ),
-      ),
-    );
-  }
-
-  /// 换算错误条（缺率/无效/3 位/溢出）+ 手动汇率入口。
-  Widget _convertErrorBar(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s8, Tokens.s16, 0),
-      child: Row(
-        key: const ValueKey<String>('create.conversionError'),
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              _convertError!,
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: scheme.error,
-              ),
-            ),
-          ),
-          TextButton(
-            key: const ValueKey<String>('create.manualRate'),
-            onPressed: _openManualRate,
-            child: Text(s.fxManualRateAction),
-          ),
-        ],
       ),
     );
   }
@@ -3058,7 +2724,10 @@ class _CreatePageState extends State<CreatePage> {
                     alignment: Alignment.centerRight,
                     child: Text(
                       hasRefund
-                          ? moneyTextOf(_refundCents, currency: _scopeCurrency)
+                          ? moneyTextOf(
+                              _refundCents,
+                              currency: _selectedCurrency,
+                            )
                           : s.noRefund,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -3084,7 +2753,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 属性 chips 第一行：日期 / 时间（币种单位在金额区右侧，不再放 chip）。
+  /// 属性 chips 第一行：日期 / 时间。
   ///
   /// 成员分摊、标签、商家 chip 已停用；借贷「对方」保留在表单行。
   Widget _attrChipRow1(RstarStrings s) {
@@ -3143,14 +2812,14 @@ class _CreatePageState extends State<CreatePage> {
             _kind == EntryKind.transfer) ...<Widget>[
           AttrChip(
             label: _preferentialCents > 0
-                ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _scopeCurrency)}'
+                ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _selectedCurrency)}'
                 : s.discountLabel,
             highlighted: _preferentialCents > 0,
             onTap: _pickPreferential,
           ),
           AttrChip(
             label: _feeCents > 0
-                ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _scopeCurrency)}'
+                ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _selectedCurrency)}'
                 : s.feeLabel,
             highlighted: _feeCents > 0,
             onTap: _pickFee,
@@ -3230,7 +2899,6 @@ class _AmountDialogState extends State<_AmountDialog> {
         controller: _controller,
         autofocus: true,
         keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
-        decoration: InputDecoration(suffixText: currency?.unit ?? ''),
       ),
       actions: <Widget>[
         TextButton(

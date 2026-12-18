@@ -359,7 +359,6 @@ class _RefundEditorState extends State<_RefundEditor> {
               ),
               decoration: InputDecoration(
                 labelText: s.refundAmount,
-                suffixText: currency?.unit ?? '',
                 helperText:
                     '${s.refundable} ${moneyTextOf(widget.remainingCents, currency: currency)}',
               ),
@@ -398,7 +397,6 @@ class _RefundEditorState extends State<_RefundEditor> {
               ),
               decoration: InputDecoration(
                 labelText: s.refundDifference,
-                suffixText: currency?.unit ?? '',
                 helperText: s.refundDifferenceHint,
               ),
             ),
