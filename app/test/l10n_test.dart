@@ -277,7 +277,6 @@ void main() {
       'autoSubErrorInvalidUtf8': (s) => s.autoSubErrorInvalidUtf8,
       'autoSubErrorInvalidJson': (s) => s.autoSubErrorInvalidJson,
       'autoSubErrorJson5': (s) => s.autoSubErrorJson5,
-      'autoSubErrorGkd': (s) => s.autoSubErrorGkd,
       'autoSubErrorZip': (s) => s.autoSubErrorZip,
       'autoSubErrorUnsupportedSchema': (s) => s.autoSubErrorUnsupportedSchema,
       'autoSubErrorMinEngine': (s) => s.autoSubErrorMinEngine,
@@ -296,17 +295,6 @@ void main() {
     for (final entry in getters.entries) {
       expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
       expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
-      if (entry.key == 'autoSubErrorGkd') continue;
-      expect(
-        entry.value(zh).toUpperCase(),
-        isNot(contains('GKD')),
-        reason: '${entry.key} / zh 不应出现 GKD',
-      );
-      expect(
-        entry.value(en).toUpperCase(),
-        isNot(contains('GKD')),
-        reason: '${entry.key} / en 不应出现 GKD',
-      );
     }
     for (final s in <RstarStrings>[zh, en]) {
       expect(s.autoRulesSceneSummary(2, 1).trim(), isNotEmpty);

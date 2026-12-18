@@ -1,17 +1,19 @@
-//! 零依赖严格 JSON 解析与格式探针（ADR-0082）。
+//! 零依赖严格 JSON 共享解析层与格式探针（ADR-0084 规则包 v1 冻结规范 §2）。
 //!
-//! 不引入 serde/regex：只接受严格 JSON（注释/单引号/尾逗号/无引号键/NaN/重复键一律拒绝）。
-//! 同时提供字符串感知的 GKD 探针（跳过双引号与单引号字符串及其转义），用于导入前
-//! 区分 `gkd_unsupported` / `json5_unsupported` / `zip_unsupported` / 合法严格 JSON。
+//! 不引入 serde/regex：接受严格 JSON（RFC 8259 加大小/深度/集合/字符串字节/数字文法限额），
+//! 拒绝注释/单引号/无引号键/尾逗号/NaN/重复键/孤立代理/指数/前导零；同时提供字符串感知的
+//! JSON5 语法探针，导入前区分 `json5_unsupported` / `zip_unsupported` / `invalid_utf8`。
 
 /// 最大输入字节数。
 pub const MAX_JSON_BYTES: usize = 1024 * 1024;
-/// 最大嵌套深度。
+/// 最大容器嵌套层数（根容器算第 1 层）。
 pub const MAX_DEPTH: usize = 32;
-/// 单个字符串最大字节数。
+/// 单个解码字符串（键与值）最大 UTF-8 字节数。
 pub const MAX_STRING_BYTES: usize = 4096;
 /// 单个数组/对象最大元素数。
 pub const MAX_COLLECTION_LEN: usize = 2000;
+/// 单个数字 token 最大字节数。
+pub const MAX_NUMBER_TOKEN_BYTES: usize = 64;
 
 /// 严格 JSON 值；对象保留插入顺序且已拒绝重复键。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +22,7 @@ pub enum JsonValue {
     Null,
     /// 布尔。
     Bool(bool),
-    /// 数值（保留原始十进制文本；整数用 [`JsonValue::as_i64`]）。
+    /// 数值（保留原始十进制文本；数学整数用 [`JsonValue::as_i64`]）。
     Number(String),
     /// 字符串。
     String(String),
@@ -55,15 +57,22 @@ impl JsonValue {
         }
     }
 
-    /// 整数值。
+    /// 数学整数且在 i64 范围内时返回该值（`-0` 与 `1.0` 按数学值解释）。
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            JsonValue::Number(raw)
-                if !raw.contains('.') && !raw.contains('e') && !raw.contains('E') =>
-            {
-                raw.parse::<i64>().ok()
-            }
+            JsonValue::Number(raw) => parse_math_i64(raw),
             _ => None,
+        }
+    }
+
+    /// 数字 token 按数学值是否为整数（不要求落在 i64 范围内）。
+    pub fn is_math_integer(&self) -> bool {
+        match self {
+            JsonValue::Number(raw) => match raw.split_once('.') {
+                Some((_, frac)) => !frac.is_empty() && frac.bytes().all(|b| b == b'0'),
+                None => true,
+            },
+            _ => false,
         }
     }
 
@@ -84,10 +93,27 @@ impl JsonValue {
     }
 }
 
-/// 严格 JSON 解析错误（稳定错误码 + 字节偏移）。
+fn parse_math_i64(raw: &str) -> Option<i64> {
+    let (int_part, frac_part) = match raw.split_once('.') {
+        Some((int_part, frac)) => (int_part, Some(frac)),
+        None => (raw, None),
+    };
+    if let Some(frac) = frac_part {
+        if frac.is_empty() || frac.bytes().any(|b| b != b'0') {
+            return None;
+        }
+    }
+    let trimmed = int_part.strip_prefix("-0").unwrap_or(int_part);
+    if trimmed.is_empty() && int_part.starts_with("-0") {
+        return Some(0);
+    }
+    trimmed.parse::<i64>().ok()
+}
+
+/// 严格 JSON 解析错误（内部诊断码 + 字节偏移）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V1JsonError {
-    /// 稳定错误码。
+    /// 内部/稳定错误码（公共边界需经 [`public_code`] 映射）。
     pub code: &'static str,
     /// 出错位置（字节偏移）。
     pub offset: usize,
@@ -99,17 +125,47 @@ impl std::fmt::Display for V1JsonError {
     }
 }
 
-/// 解析严格 JSON。
+fn err_at(code: &'static str, offset: usize) -> V1JsonError {
+    V1JsonError { code, offset }
+}
+
+/// 公共边界错误码映射：内部深度/长度/数字/语法子码统一归 `invalid_json`。
+pub fn public_code(code: &'static str) -> &'static str {
+    match code {
+        "file_too_large" | "zip_unsupported" | "invalid_utf8" | "json5_unsupported" => code,
+        _ => "invalid_json",
+    }
+}
+
+/// 解析严格 JSON 文本（调用方负责已剥除开头单个 BOM 与 UTF-8 校验）。
 pub fn parse(input: &str) -> Result<JsonValue, V1JsonError> {
     if input.len() > MAX_JSON_BYTES {
-        return Err(V1JsonError {
-            code: "file_too_large",
-            offset: 0,
-        });
+        return Err(err_at("file_too_large", 0));
+    }
+    parse_text(input)
+}
+
+/// 解析严格 JSON 夹具文本：仅放宽单个字符串的字节上限，用于测试向量信封内的 base64
+/// 边界输入（其余语法/深度/集合/数字规则与 [`parse`] 完全一致）。
+pub fn parse_fixture(input: &str) -> Result<JsonValue, V1JsonError> {
+    if input.len() > MAX_JSON_BYTES {
+        return Err(err_at("file_too_large", 0));
+    }
+    parse_text_with_limit(input, input.len().max(MAX_STRING_BYTES))
+}
+
+fn parse_text(input: &str) -> Result<JsonValue, V1JsonError> {
+    parse_text_with_limit(input, MAX_STRING_BYTES)
+}
+
+fn parse_text_with_limit(input: &str, max_string_bytes: usize) -> Result<JsonValue, V1JsonError> {
+    if let Some(pos) = input.find('\u{feff}') {
+        return Err(err_at("invalid_json", pos));
     }
     let mut parser = Parser {
         bytes: input.as_bytes(),
         pos: 0,
+        max_string_bytes,
     };
     parser.skip_ws();
     let value = parser.parse_value(0)?;
@@ -120,9 +176,33 @@ pub fn parse(input: &str) -> Result<JsonValue, V1JsonError> {
     Ok(value)
 }
 
+/// 按规范 §2.1 顺序解析原始字节：大小 → 压缩魔数 → 严格 UTF-8/BOM → JSON5 探针 → 严格 JSON。
+///
+/// 返回码保持内部子码；公共边界用 [`public_code`] 归一。
+pub fn parse_raw(raw: &[u8], max_bytes: usize) -> Result<JsonValue, V1JsonError> {
+    if raw.len() > max_bytes {
+        return Err(err_at("file_too_large", 0));
+    }
+    if raw.starts_with(&[0x1f, 0x8b]) || raw.starts_with(b"PK\x03\x04") {
+        return Err(err_at("zip_unsupported", 0));
+    }
+    let Ok(text) = std::str::from_utf8(raw) else {
+        return Err(err_at("invalid_utf8", 0));
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if let Some(pos) = text.find('\u{feff}') {
+        return Err(err_at("invalid_json", pos));
+    }
+    if has_json5_syntax(text) {
+        return Err(err_at("json5_unsupported", 0));
+    }
+    parse_text(text)
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    max_string_bytes: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -143,18 +223,16 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `depth` 为进入当前值前已进入的容器层数（根为 0）。
     fn parse_value(&mut self, depth: usize) -> Result<JsonValue, V1JsonError> {
-        if depth > MAX_DEPTH {
-            return Err(self.err("json_too_deep"));
-        }
         self.skip_ws();
         match self.peek() {
             Some(b'n') => self.parse_literal("null", JsonValue::Null),
             Some(b't') => self.parse_literal("true", JsonValue::Bool(true)),
             Some(b'f') => self.parse_literal("false", JsonValue::Bool(false)),
             Some(b'"') => self.parse_string().map(JsonValue::String),
-            Some(b'[') => self.parse_array(depth),
-            Some(b'{') => self.parse_object(depth),
+            Some(b'[') => self.parse_array(depth + 1),
+            Some(b'{') => self.parse_object(depth + 1),
             Some(b'-' | b'0'..=b'9') => self.parse_number(),
             _ => Err(self.err("invalid_json")),
         }
@@ -202,9 +280,11 @@ impl<'a> Parser<'a> {
                 return Err(self.err("invalid_json"));
             }
         }
-        // 指数形式：严格 JSON 允许，但本引擎规则数值只接受整数/有限小数，直接拒绝。
         if matches!(self.peek(), Some(b'e' | b'E')) {
             return Err(self.err("unsupported_number"));
+        }
+        if self.pos - start > MAX_NUMBER_TOKEN_BYTES {
+            return Err(self.err("json_too_long"));
         }
         let raw =
             std::str::from_utf8(&bytes[start..self.pos]).map_err(|_| self.err("invalid_json"))?;
@@ -224,7 +304,7 @@ impl<'a> Parser<'a> {
             match b {
                 b'"' => {
                     self.pos += 1;
-                    if out.len() > MAX_STRING_BYTES {
+                    if out.len() > self.max_string_bytes {
                         return Err(self.err("json_too_long"));
                     }
                     return Ok(out);
@@ -268,6 +348,9 @@ impl<'a> Parser<'a> {
                         }
                         _ => return Err(self.err("invalid_json")),
                     }
+                    if out.len() > self.max_string_bytes {
+                        return Err(self.err("json_too_long"));
+                    }
                 }
                 0x00..=0x1f => return Err(self.err("invalid_json")),
                 _ => {
@@ -283,6 +366,9 @@ impl<'a> Parser<'a> {
                     let chunk = std::str::from_utf8(&self.bytes[start..self.pos])
                         .map_err(|_| self.err("invalid_json"))?;
                     out.push_str(chunk);
+                    if out.len() > self.max_string_bytes {
+                        return Err(self.err("json_too_long"));
+                    }
                 }
             }
         }
@@ -309,7 +395,10 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
-    fn parse_array(&mut self, depth: usize) -> Result<JsonValue, V1JsonError> {
+    fn parse_array(&mut self, layer: usize) -> Result<JsonValue, V1JsonError> {
+        if layer > MAX_DEPTH {
+            return Err(self.err("json_too_deep"));
+        }
         self.pos += 1;
         self.skip_ws();
         let mut items = Vec::new();
@@ -321,7 +410,7 @@ impl<'a> Parser<'a> {
             if items.len() >= MAX_COLLECTION_LEN {
                 return Err(self.err("json_too_long"));
             }
-            items.push(self.parse_value(depth + 1)?);
+            items.push(self.parse_value(layer)?);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -340,7 +429,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_object(&mut self, depth: usize) -> Result<JsonValue, V1JsonError> {
+    fn parse_object(&mut self, layer: usize) -> Result<JsonValue, V1JsonError> {
+        if layer > MAX_DEPTH {
+            return Err(self.err("json_too_deep"));
+        }
         self.pos += 1;
         self.skip_ws();
         let mut entries: Vec<(String, JsonValue)> = Vec::new();
@@ -369,7 +461,7 @@ impl<'a> Parser<'a> {
                 return Err(self.err("invalid_json"));
             }
             self.pos += 1;
-            let value = self.parse_value(depth + 1)?;
+            let value = self.parse_value(layer)?;
             entries.push((key, value));
             self.skip_ws();
             match self.peek() {
@@ -395,10 +487,10 @@ impl<'a> Parser<'a> {
 pub enum FormatProbe {
     /// 可进入严格 JSON 解码。
     StrictJson,
-    /// 疑似 GKD JSON5 订阅。
-    GkdUnsupported,
-    /// 非 GKD 的 JSON5（注释/单引号/尾逗号/无引号键）。
+    /// JSON5 语法（注释/单引号/无引号键/尾逗号）。
     Json5Unsupported,
+    /// 非 UTF-8 字节。
+    InvalidUtf8,
     /// gzip/zip 压缩包魔数。
     ZipUnsupported,
 }
@@ -409,264 +501,207 @@ pub fn probe_format(raw: &[u8]) -> FormatProbe {
         return FormatProbe::ZipUnsupported;
     }
     let Ok(text) = std::str::from_utf8(raw) else {
-        // 非法 UTF-8 交给调用方按 invalid_utf8 处理；此处不误报 JSON5。
-        return FormatProbe::StrictJson;
+        return FormatProbe::InvalidUtf8;
     };
-    ProbeScanner::scan(text)
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if has_json5_syntax(text) {
+        FormatProbe::Json5Unsupported
+    } else {
+        FormatProbe::StrictJson
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
-    Punct(char),
-    Str { value: String, single: bool },
-    Ident(String),
+fn is_json_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
-struct ProbeScanner;
+fn skip_ws_bytes(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && is_json_ws(bytes[i]) {
+        i += 1;
+    }
+    i
+}
 
-impl ProbeScanner {
-    fn scan(text: &str) -> FormatProbe {
-        let bytes = text.as_bytes();
-        let mut pos = 0usize;
-        let mut tokens: Vec<Token> = Vec::new();
-        let mut json5 = false;
-        while pos < bytes.len() {
-            let b = bytes[pos];
-            match b {
-                b' ' | b'\t' | b'\n' | b'\r' => pos += 1,
-                b'"' => match read_string(bytes, &mut pos, b'"') {
-                    Some(value) => tokens.push(Token::Str {
-                        value,
-                        single: false,
-                    }),
-                    None => break,
-                },
-                b'\'' => {
-                    json5 = true;
-                    match read_string(bytes, &mut pos, b'\'') {
-                        Some(value) => tokens.push(Token::Str {
-                            value,
-                            single: true,
-                        }),
-                        None => break,
-                    }
-                }
-                b'/' => {
-                    if bytes.get(pos + 1) == Some(&b'/') {
-                        json5 = true;
-                        pos += 2;
-                        while pos < bytes.len() && bytes[pos] != b'\n' {
-                            pos += 1;
-                        }
-                    } else if bytes.get(pos + 1) == Some(&b'*') {
-                        json5 = true;
-                        pos += 2;
-                        while pos + 1 < bytes.len()
-                            && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/')
-                        {
-                            pos += 1;
-                        }
-                        pos = (pos + 2).min(bytes.len());
-                    } else {
-                        pos += 1;
-                    }
-                }
-                b'{' | b'}' | b'[' | b']' | b':' | b',' => {
-                    tokens.push(Token::Punct(b as char));
-                    pos += 1;
-                }
-                _ => {
-                    let start = pos;
-                    while pos < bytes.len()
-                        && !matches!(
-                            bytes[pos],
-                            b' ' | b'\t'
-                                | b'\n'
-                                | b'\r'
-                                | b'"'
-                                | b'\''
-                                | b'{'
-                                | b'}'
-                                | b'['
-                                | b']'
-                                | b':'
-                                | b','
-                                | b'/'
-                        )
-                    {
-                        pos += 1;
-                    }
-                    if pos == start {
-                        pos += 1;
-                        continue;
-                    }
-                    let raw = String::from_utf8_lossy(&bytes[start..pos]).into_owned();
-                    tokens.push(Token::Ident(raw));
-                }
+/// 字符串感知的 JSON5 语法探针：只在字符串外识别 `//`、`/*`、单引号、无引号键、尾逗号。
+fn has_json5_syntax(text: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Expect {
+        Value,
+        Key,
+        Colon,
+        Comma,
+    }
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut stack: Vec<bool> = Vec::new(); // true = object
+    let mut expect = Expect::Value;
+    let mut comma_pending = false;
+
+    while i < len {
+        let c = bytes[i];
+        if is_json_ws(c) {
+            i += 1;
+            continue;
+        }
+        if c == b'/' && i + 1 < len {
+            match bytes[i + 1] {
+                b'/' | b'*' => return true,
+                _ => {}
             }
         }
-        if !json5 {
-            // 严格 JSON 无注释/单引号/尾逗号/无引号键，不需要再扫；仍检测 GKD 结构。
-        }
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Container {
-            Object,
-            Array,
-        }
-        let mut stack: Vec<Container> = Vec::new();
-        let mut expect_key = false;
-        let mut expect_value = true;
-        let mut has_global_groups = false;
-        let mut has_groups = false;
-        let mut has_matches = false;
-        let mut has_action = false;
-        let mut top_has_schema = false;
-        let mut top_is_object = false;
-        let mut i = 0usize;
-        let mut pending_key: Option<String> = None;
-        while i < tokens.len() {
-            let tok = &tokens[i];
-            match tok {
-                Token::Punct('{') => {
-                    if stack.is_empty() {
-                        top_is_object = true;
-                    }
-                    stack.push(Container::Object);
-                    expect_key = true;
-                    expect_value = false;
-                }
-                Token::Punct('[') => {
-                    stack.push(Container::Array);
-                    expect_key = false;
-                    expect_value = true;
-                }
-                Token::Punct('}') | Token::Punct(']') => {
-                    // 尾逗号：上一个有效 token 是 `,`（在剥离空白后直接相邻）。
-                    if i > 0 && matches!(tokens.get(i - 1), Some(Token::Punct(','))) {
-                        json5 = true;
-                    }
-                    stack.pop();
-                    expect_key = false;
-                    expect_value = false;
-                }
-                Token::Punct(':') => {
-                    expect_key = false;
-                    expect_value = true;
-                }
-                Token::Punct(',') => {
-                    expect_key = matches!(stack.last(), Some(Container::Object));
-                    expect_value = matches!(stack.last(), Some(Container::Array));
-                }
-                _ => {
-                    let in_object = matches!(stack.last(), Some(Container::Object));
-                    if in_object
-                        && (expect_key
-                            || pending_key.is_none()
-                                && expect_value
-                                && !matches!(tok, Token::Punct(_)))
-                    {
-                        let key = match tok {
-                            Token::Str { value, .. } => Some(value.clone()),
-                            Token::Ident(s) => {
-                                let lower = s.as_str();
-                                if !matches!(lower, "true" | "false" | "null") {
-                                    json5 = true;
-                                }
-                                Some(lower.to_string())
-                            }
-                            _ => None,
-                        };
-                        if let Some(key) = key {
-                            let depth = stack.len();
-                            if depth == 1 && top_is_object && key == "schema" {
-                                top_has_schema = true;
-                            }
-                            match key.as_str() {
-                                "globalGroups" => has_global_groups = true,
-                                "groups" => has_groups = true,
-                                "matches" => has_matches = true,
-                                "action" => has_action = true,
-                                _ => {}
-                            }
-                            pending_key = Some(key);
-                            expect_key = false;
-                            expect_value = false;
-                            // 期待冒号；若下一 token 不是冒号，不记录为 key。
-                            if !matches!(tokens.get(i + 1), Some(Token::Punct(':'))) {
-                                pending_key = None;
-                            }
-                        }
+        if c == b'"' || c == b'\'' {
+            if c == b'\'' {
+                return true;
+            }
+            i += 1;
+            let mut closed = false;
+            while i < len {
+                let ch = bytes[i];
+                if ch == b'\\' {
+                    if i + 1 < len {
+                        i += 2;
                     } else {
-                        if let Token::Str { single: true, .. } = tok {
-                            json5 = true;
-                        }
-                        pending_key = None;
-                        expect_key = false;
-                        expect_value = false;
+                        i += 1;
                     }
+                    continue;
                 }
+                if ch == b'"' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if ch == b'\n' || ch == b'\r' {
+                    break;
+                }
+                i += 1;
+            }
+            if closed {
+                let in_key_position =
+                    expect == Expect::Key && stack.last().copied().unwrap_or(false);
+                if in_key_position {
+                    expect = Expect::Colon;
+                } else if stack.is_empty() {
+                    expect = Expect::Value;
+                } else {
+                    expect = Expect::Comma;
+                }
+                comma_pending = false;
+            }
+            continue;
+        }
+        if c == b'{' {
+            stack.push(true);
+            expect = Expect::Key;
+            comma_pending = false;
+            i += 1;
+            continue;
+        }
+        if c == b'[' {
+            stack.push(false);
+            expect = Expect::Value;
+            comma_pending = false;
+            i += 1;
+            continue;
+        }
+        if c == b'}' || c == b']' {
+            if comma_pending {
+                return true;
+            }
+            stack.pop();
+            expect = if stack.is_empty() {
+                Expect::Value
+            } else {
+                Expect::Comma
+            };
+            comma_pending = false;
+            i += 1;
+            continue;
+        }
+        if c == b',' {
+            comma_pending = true;
+            let in_object = stack.last().copied().unwrap_or(false);
+            expect = if in_object {
+                Expect::Key
+            } else {
+                Expect::Value
+            };
+            i += 1;
+            continue;
+        }
+        if c == b':' {
+            expect = Expect::Value;
+            comma_pending = false;
+            i += 1;
+            continue;
+        }
+        if c == b'-' || c.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < len {
+                let ch = bytes[i];
+                if is_json_ws(ch)
+                    || matches!(
+                        ch,
+                        b',' | b'}' | b']' | b'/' | b':' | b'{' | b'[' | b'"' | b'\''
+                    )
+                {
+                    break;
+                }
+                i += 1;
+            }
+            if i == start {
+                i += 1;
+                continue;
+            }
+            let in_key_position = expect == Expect::Key && stack.last().copied().unwrap_or(false);
+            if in_key_position && next_non_ws_is_colon(bytes, i) {
+                return true;
+            }
+            expect = if stack.is_empty() {
+                Expect::Value
+            } else {
+                Expect::Comma
+            };
+            comma_pending = false;
+            continue;
+        }
+        // 标识符/字面量/其它 token。
+        let start = i;
+        i += 1;
+        while i < len {
+            let ch = bytes[i];
+            if is_json_ws(ch)
+                || matches!(
+                    ch,
+                    b',' | b'}' | b']' | b'/' | b':' | b'{' | b'[' | b'"' | b'\''
+                )
+            {
+                break;
             }
             i += 1;
         }
-
-        let gkd = has_global_groups || (has_groups && (has_matches || has_action));
-        if gkd && !top_has_schema {
-            FormatProbe::GkdUnsupported
-        } else if json5 {
-            FormatProbe::Json5Unsupported
-        } else {
-            FormatProbe::StrictJson
+        if i == start {
+            i += 1;
+            continue;
         }
+        let in_key_position = expect == Expect::Key && stack.last().copied().unwrap_or(false);
+        if in_key_position && next_non_ws_is_colon(bytes, i) {
+            return true;
+        }
+        expect = if stack.is_empty() {
+            Expect::Value
+        } else {
+            Expect::Comma
+        };
+        comma_pending = false;
     }
+    false
 }
 
-fn read_string(bytes: &[u8], pos: &mut usize, quote: u8) -> Option<String> {
-    // 调用方已确认 quote 位置。
-    *pos += 1;
-    let mut out = String::new();
-    while *pos < bytes.len() {
-        let b = bytes[*pos];
-        if b == quote {
-            *pos += 1;
-            return Some(out);
-        }
-        if b == b'\\' {
-            *pos += 1;
-            if *pos >= bytes.len() {
-                return None;
-            }
-            let esc = bytes[*pos];
-            *pos += 1;
-            match esc {
-                b'n' => out.push('\n'),
-                b'r' => out.push('\r'),
-                b't' => out.push('\t'),
-                b'b' => out.push('\u{0008}'),
-                b'f' => out.push('\u{000c}'),
-                b'u' => {
-                    if *pos + 4 <= bytes.len() {
-                        if let Ok(hex) = std::str::from_utf8(&bytes[*pos..*pos + 4]) {
-                            if let Ok(code) = u16::from_str_radix(hex, 16) {
-                                if let Some(ch) = char::from_u32(u32::from(code)) {
-                                    out.push(ch);
-                                }
-                                *pos += 4;
-                            }
-                        }
-                    }
-                }
-                other => out.push(other as char),
-            }
-        } else {
-            // 非转义按 UTF-8 字符推进，避免截断多字节字符。
-            let rest = std::str::from_utf8(&bytes[*pos..]).ok()?;
-            let ch = rest.chars().next()?;
-            out.push(ch);
-            *pos += ch.len_utf8();
-        }
-    }
-    None
+fn next_non_ws_is_colon(bytes: &[u8], mut i: usize) -> bool {
+    i = skip_ws_bytes(bytes, i);
+    bytes.get(i) == Some(&b':')
 }
 
 #[cfg(test)]
@@ -691,6 +726,9 @@ mod tests {
             "{\"a\":1e3}",
             "{\"a\":\"\\x\"}",
             "{\"a\":\"unterminated}",
+            "{\"a\":+1}",
+            "{\"a\":.5}",
+            "{\"a\":1.}",
         ] {
             assert!(parse(bad).is_err(), "should reject: {bad}");
         }
@@ -701,29 +739,171 @@ mod tests {
     }
 
     #[test]
+    fn math_integer_and_number_token_limits() {
+        let v = parse("[-0, 1.0, -12.000, 1.5]").expect("numbers");
+        let arr = v.as_array().expect("array");
+        assert_eq!(arr[0].as_i64(), Some(0));
+        assert_eq!(arr[1].as_i64(), Some(1));
+        assert_eq!(arr[2].as_i64(), Some(-12));
+        assert_eq!(arr[3].as_i64(), None);
+        assert!(!arr[3].is_math_integer());
+        // 数字 token 上限 64 字节：65 字节拒绝。
+        let ok = "1".to_string() + &"0".repeat(63);
+        assert!(parse(&ok).is_ok());
+        let too_long = "1".to_string() + &"0".repeat(64);
+        assert_eq!(parse(&too_long).unwrap_err().code, "json_too_long");
+    }
+
+    #[test]
+    fn depth_counts_containers_with_root_as_one() {
+        let depth32 = format!("{}1{}", "[".repeat(32), "]".repeat(32));
+        assert!(parse(&depth32).is_ok());
+        let depth33 = format!("{}1{}", "[".repeat(33), "]".repeat(33));
+        assert_eq!(parse(&depth33).unwrap_err().code, "json_too_deep");
+        // 33 层空容器也拒绝。
+        let empty33 = format!("{}1{}", "{\"a\":".repeat(32), "}".repeat(32));
+        let too_deep = format!("{}1{}", "{\"a\":".repeat(33), "}".repeat(33));
+        assert!(parse(&empty33).is_ok());
+        assert_eq!(parse(&too_deep).unwrap_err().code, "json_too_deep");
+        // 标量根合法。
+        assert_eq!(
+            parse("123").expect("scalar"),
+            JsonValue::Number("123".into())
+        );
+    }
+
+    #[test]
+    fn collection_and_string_limits() {
+        let arr_ok = format!(
+            "[{}]",
+            (0..2000)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(parse(&arr_ok).is_ok());
+        let arr_bad = format!(
+            "[{}]",
+            (0..2001)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert_eq!(parse(&arr_bad).unwrap_err().code, "json_too_long");
+        let obj_ok = format!(
+            "{{{}}}",
+            (0..2000)
+                .map(|i| format!("\"k{i}\":0"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(parse(&obj_ok).is_ok());
+        let obj_bad = format!(
+            "{{{}}}",
+            (0..2001)
+                .map(|i| format!("\"k{i}\":0"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert_eq!(parse(&obj_bad).unwrap_err().code, "json_too_long");
+        // 4096 UTF-8 字节通过；4097 拒绝；多字节按字节计数。
+        let s4096 = format!("\"{}\"", "a".repeat(4096));
+        assert!(parse(&s4096).is_ok());
+        let s4097 = format!("\"{}\"", "a".repeat(4097));
+        assert_eq!(parse(&s4097).unwrap_err().code, "json_too_long");
+        let cjk = format!("\"{}\"", "你".repeat(1365)); // 4095 字节
+        assert!(parse(&cjk).is_ok());
+        let cjk_bad = format!("\"{}\"", "你".repeat(1366)); // 4098 字节
+        assert_eq!(parse(&cjk_bad).unwrap_err().code, "json_too_long");
+        // 键同样受限。
+        let key_bad = format!("{{{:?}:0}}", "k".repeat(4097));
+        assert_eq!(parse(&key_bad).unwrap_err().code, "json_too_long");
+    }
+
+    #[test]
+    fn strings_reject_lone_surrogates_and_duplicate_decoded_keys() {
+        assert!(parse(r#""\ud83d\ude00""#).is_ok());
+        assert!(parse(r#""\ud83d""#).is_err());
+        assert!(parse(r#""\ude00""#).is_err());
+        assert_eq!(
+            parse(r#"{"a":1,"\u0061":2}"#).unwrap_err().code,
+            "invalid_json"
+        );
+        assert_eq!(
+            parse("\"\\u0000\"").expect("escaped c0 accepted").as_str(),
+            Some("\0")
+        );
+    }
+
+    #[test]
     fn probe_is_string_aware() {
         assert_eq!(probe_format(b"PK\x03\x04rest"), FormatProbe::ZipUnsupported);
         assert_eq!(
             probe_format(&[0x1f, 0x8b, 0x08]),
             FormatProbe::ZipUnsupported
         );
-        let valid = br#"{"schema":1,"updateUrl":"https://example.com/a/*b*/","desc":"http://not-a-comment","apps":[]}"#;
+        assert_eq!(probe_format(&[0xff, 0xfe]), FormatProbe::InvalidUtf8);
+        let valid = br#"{"schema":1,"updateUrl":"https://example.com/a/*b*/","desc":"http://not-a-comment, 'x', trailing,","apps":[]}"#;
         assert_eq!(probe_format(valid), FormatProbe::StrictJson);
-        let gkd = br#"{id: 1, globalGroups: [], apps: []}"#;
-        assert_eq!(probe_format(gkd), FormatProbe::GkdUnsupported);
-        let gkd2 = br#"{"groups":[], "apps":[{"matches":[]}], "action": 1}"#;
-        assert_eq!(probe_format(gkd2), FormatProbe::GkdUnsupported);
-        let non_gkd_json5 = br#"{schema: 1, id: 'a', desc: 'globalGroups matches action'}"#;
-        assert_eq!(probe_format(non_gkd_json5), FormatProbe::Json5Unsupported);
-        let single_gkd = br#"{schema: 1, id: 'a', desc: 'globalGroups'}"#;
-        assert_eq!(probe_format(single_gkd), FormatProbe::Json5Unsupported);
-        let commented_strict = br#"{"schema":1, // c
-            "apps":[]}"#;
+        for json5 in [
+            br#"// c
+{"schema":1}"#
+                .as_slice(),
+            br#"/* c */ {"schema":1}"#,
+            br#"{'schema': 1}"#,
+            br#"{schema: 1}"#,
+            br#"{"schema":1,"x": [1,]}"#,
+            br#"{"schema":1,}"#,
+        ] {
+            assert_eq!(
+                probe_format(json5),
+                FormatProbe::Json5Unsupported,
+                "{}",
+                String::from_utf8_lossy(json5)
+            );
+        }
+    }
+
+    #[test]
+    fn parse_raw_order_and_public_mapping() {
+        // 大小优先于魔数/UTF-8。
+        let too_big = vec![0x1f, 0x8b, 0x00];
+        assert_eq!(parse_raw(&too_big, 2).unwrap_err().code, "file_too_large");
+        assert_eq!(parse_raw(&too_big, 10).unwrap_err().code, "zip_unsupported");
+        // gzip 魔数优先于坏 UTF-8。
         assert_eq!(
-            probe_format(commented_strict),
-            FormatProbe::Json5Unsupported
+            parse_raw(&[0x1f, 0x8b, 0xff], 10).unwrap_err().code,
+            "zip_unsupported"
         );
-        let trailing = br#"{"schema":1,"apps":[],}"#;
-        assert_eq!(probe_format(trailing), FormatProbe::Json5Unsupported);
+        assert_eq!(
+            parse_raw(&[0xff, 0xfe], 10).unwrap_err().code,
+            "invalid_utf8"
+        );
+        // 单个开头 BOM 可剥；第二个 BOM 非法。
+        let bom = [0xef, 0xbb, 0xbf];
+        let mut raw = bom.to_vec();
+        raw.extend_from_slice(b"{\"schema\":1}");
+        assert!(parse_raw(&raw, 100).is_ok());
+        let mut double_bom = bom.to_vec();
+        double_bom.extend_from_slice(&bom);
+        double_bom.extend_from_slice(b"{\"schema\":1}");
+        assert_eq!(
+            parse_raw(&double_bom, 100).unwrap_err().code,
+            "invalid_json"
+        );
+        // JSON5 优先于严格语法错。
+        assert_eq!(
+            parse_raw(b"{schema:1}", 100).unwrap_err().code,
+            "json5_unsupported"
+        );
+        assert_eq!(
+            public_code(parse("{\"a\":01}").map(|_| ()).unwrap_err().code),
+            "invalid_json"
+        );
+        assert_eq!(public_code("json_too_deep"), "invalid_json");
+        assert_eq!(public_code("json_too_long"), "invalid_json");
+        assert_eq!(public_code("unsupported_number"), "invalid_json");
+        assert_eq!(public_code("json5_unsupported"), "json5_unsupported");
+        assert_eq!(public_code("file_too_large"), "file_too_large");
     }
 }

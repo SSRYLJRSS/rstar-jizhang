@@ -186,7 +186,6 @@ void main() {
     );
     expect(find.text(zh.autoSubEmpty), findsOneWidget);
     expect(find.textContaining('导入严格 JSON 规则包后'), findsNothing);
-    expect(find.textContaining('GKD'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_import_file')),
       findsOneWidget,
@@ -774,7 +773,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('订阅是严格 JSON 规则包'), findsNothing);
-    expect(find.textContaining('GKD'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_import_file')),
       findsOneWidget,
@@ -1358,7 +1356,7 @@ void main() {
     expect(subs.fetchCalls, 0);
     expect(subs.imports, isEmpty);
 
-    subs.fetchError = const AutoSubException('gkd_unsupported');
+    subs.fetchError = const AutoSubException('json5_unsupported');
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       url,
@@ -1368,7 +1366,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(subs.fetchCalls, 1);
-    expect(find.text(zh.autoSubErrorGkd), findsOneWidget);
+    expect(find.text(zh.autoSubErrorJson5), findsOneWidget);
     expect(subs.imports, isEmpty);
 
     subs.fetchError = null;

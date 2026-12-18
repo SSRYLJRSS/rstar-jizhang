@@ -3711,9 +3711,6 @@ abstract class RstarStrings {
   /// 订阅错误：JSON5 不支持。
   String get autoSubErrorJson5;
 
-  /// 订阅错误：GKD 不支持。
-  String get autoSubErrorGkd;
-
   /// 订阅错误：压缩包不支持。
   String get autoSubErrorZip;
 
@@ -7179,8 +7176,6 @@ class RstarStringsZh extends RstarStrings {
   String get autoSubErrorInvalidJson => '不是有效的严格 JSON';
   @override
   String get autoSubErrorJson5 => '只支持严格 JSON：请去掉注释/单引号/尾逗号/无引号键';
-  @override
-  String get autoSubErrorGkd => '这是 GKD 订阅（JSON5），R星只支持严格 JSON；请转换格式或改用 R星订阅链接';
   @override
   String get autoSubErrorZip => '不支持压缩包，请解压或提供订阅 JSON 直链';
   @override
@@ -10880,9 +10875,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubErrorJson5 =>
       'Strict JSON only: remove comments, single quotes, trailing commas and unquoted keys';
-  @override
-  String get autoSubErrorGkd =>
-      'This is a GKD subscription (JSON5). Rstar only supports strict JSON; convert it or use an Rstar subscription link';
   @override
   String get autoSubErrorZip =>
       'Archives are not supported; extract it or use a direct subscription JSON link';

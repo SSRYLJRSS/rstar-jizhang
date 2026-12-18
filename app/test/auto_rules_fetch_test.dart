@@ -102,13 +102,34 @@ void main() {
     expect(redactUrlForDisplay('not a url'), '');
   });
 
-  test('检查更新响应解析与抓取错误码', () {
+  test('检查更新响应严格解析与抓取错误码', () {
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"example.pack","version":3}')),
+      (id: 'example.pack', version: 3),
+    );
+    // 单个开头 BOM 合法；version 按数学整数解释（-0/1.0）。
+    expect(
+      parseCheckUpdatePayload(<int>[
+        0xef,
+        0xbb,
+        0xbf,
+        ...utf8.encode('{"id":"a","version":0}'),
+      ]),
+      (id: 'a', version: 0),
+    );
+    expect(parseCheckUpdatePayload(utf8.encode('{"id":"a","version":3.0}')), (
+      id: 'a',
+      version: 3,
+    ));
+    // 未知键/多键/缺键/非对象一律 null。
     expect(
       parseCheckUpdatePayload(
         utf8.encode('{"id":"example.pack","version":3,"extra":1}'),
       ),
-      (id: 'example.pack', version: 3),
+      isNull,
     );
+    expect(parseCheckUpdatePayload(utf8.encode('{"id":"a"}')), isNull);
+    expect(parseCheckUpdatePayload(utf8.encode('[]')), isNull);
     expect(parseCheckUpdatePayload(utf8.encode('{')), isNull);
     expect(
       parseCheckUpdatePayload(utf8.encode('{"id":1,"version":3}')),
@@ -118,6 +139,45 @@ void main() {
       parseCheckUpdatePayload(utf8.encode('{"id":"a","version":"3"}')),
       isNull,
     );
+    // 严格 JSON 共享层：重复键/指数/前导零/尾垃圾/孤立代理/JSON5/UTF-8。
+    for (final raw in <String>[
+      '{"id":"a","id":"b","version":3}',
+      '{"id":"a","version":1e2}',
+      '{"id":"a","version":03}',
+      '{"id":"a","version":3} x',
+      '{"id":"\\ud800","version":3}',
+      '{"id":"a","version":3,}',
+      "// c\n{\"id\":\"a\",\"version\":3}",
+    ]) {
+      expect(parseCheckUpdatePayload(utf8.encode(raw)), isNull, reason: raw);
+    }
+    expect(parseCheckUpdatePayload(<int>[0xff, 0xfe]), isNull);
+    // id 长度/控制字符；version 负值/小数；超 64 KiB。
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"","version":3}')),
+      isNull,
+    );
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"${'a' * 129}","version":3}')),
+      isNull,
+    );
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"a\\u0001b","version":3}')),
+      isNull,
+    );
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"a","version":-1}')),
+      isNull,
+    );
+    expect(
+      parseCheckUpdatePayload(utf8.encode('{"id":"a","version":1.5}')),
+      isNull,
+    );
+    final padded = <int>[
+      ...utf8.encode('{"id":"a","version":3}'),
+      ...List<int>.filled(kMaxCheckUpdateBytes, 0x20),
+    ];
+    expect(parseCheckUpdatePayload(padded), isNull);
     expect(fetchErrorCode(const FetchedBytes(status: 200)), isNull);
     expect(fetchErrorCode(const FetchedBytes(status: 404)), 'network_error');
     expect(fetchErrorCode(const FetchedBytes(errorCode: 'timeout')), 'timeout');

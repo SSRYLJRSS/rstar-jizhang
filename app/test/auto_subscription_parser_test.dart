@@ -1,9 +1,12 @@
-// 订阅包导入校验测试（ADR-0082 §5.1）：魔数/UTF-8/字符串感知探针/v1 结构。
+// 订阅包导入校验测试（ADR-0082 §5.1 / ADR-0084 §2–§3）：
+// 魔数/UTF-8/字符串感知 JSON5 探针/严格 JSON 共享层/v1 结构与校验顺序/共享向量。
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/strict_json.dart';
 
 Map<String, dynamic> _basePack() => <String, dynamic>{
   'schema': 1,
@@ -45,7 +48,7 @@ Map<String, dynamic> _basePack() => <String, dynamic>{
               'type': 'decimal',
             },
           },
-          'emit': <String, dynamic>{'type': 'expense', 'amount': 'amount'},
+          'emit': <String, dynamic>{'type': 'expense', 'amount': '{amount}'},
         },
       ],
     },
@@ -54,8 +57,45 @@ Map<String, dynamic> _basePack() => <String, dynamic>{
 
 List<int> _encode(Map<String, dynamic> pack) => utf8.encode(jsonEncode(pack));
 
-Matcher _throwsCode(String code) =>
-    throwsA(isA<AutoSubException>().having((e) => e.code, 'code', code));
+Map<String, dynamic> _app(Map<String, dynamic> p) =>
+    (p['apps'] as List<dynamic>).first as Map<String, dynamic>;
+
+Map<String, dynamic> _rule(Map<String, dynamic> p) =>
+    (_app(p)['rules'] as List<dynamic>).first as Map<String, dynamic>;
+
+Map<String, dynamic> _validApp(int i) => <String, dynamic>{
+  'packageNames': <String>['com.example.app$i'],
+  'scenes': <Map<String, dynamic>>[
+    <String, dynamic>{'id': 'scene$i'},
+  ],
+  'rules': <Map<String, dynamic>>[
+    <String, dynamic>{
+      'id': 'rule$i',
+      'mode': 'a11y',
+      'scene': 'scene$i',
+      'when': <String, dynamic>{},
+      'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
+    },
+  ],
+};
+
+Matcher _throwsCode(String code, {String? field}) => throwsA(
+  isA<AutoSubException>()
+      .having((e) => e.code, 'code', code)
+      .having((e) => field == null || e.field == field, 'field', isTrue),
+);
+
+File _vectorFile() {
+  for (final path in <String>[
+    '../docs/rules/test-vectors/validation-cases.json',
+    'docs/rules/test-vectors/validation-cases.json',
+    '../../docs/rules/test-vectors/validation-cases.json',
+  ]) {
+    final f = File(path);
+    if (f.existsSync()) return f;
+  }
+  fail('validation-cases.json not found');
+}
 
 void main() {
   test('合法 v1 包：摘要、元数据、原始字节', () {
@@ -74,14 +114,25 @@ void main() {
     expect(parsed.rawBytes, bytes);
   });
 
-  test('BOM 去除、合法 HTTPS 字符串里的 // 与 /* 不误判为 JSON5', () {
+  test('BOM 单个开头可剥；字符串值里的 //、/* 与旧式字样不误判', () {
     final pack = _basePack()
-      ..['description'] = 'http://not-a-comment globalGroups'
+      ..['name'] = 'globalGroups http://not-a-comment /* x */ matches'
       ..['updateUrl'] = 'https://example.com/a/*b*/';
     final bytes = <int>[0xef, 0xbb, 0xbf, ..._encode(pack)];
     final parsed = parseSubscriptionPack(bytes);
     expect(parsed.updateUrl, 'https://example.com/a/*b*/');
-    expect(parsed.raw['description'], 'http://not-a-comment globalGroups');
+    expect(parsed.name, 'globalGroups http://not-a-comment /* x */ matches');
+    // 第二个 BOM（非开头唯一）非法。
+    final doubleBom = <int>[
+      0xef,
+      0xbb,
+      0xbf,
+      0xef,
+      0xbb,
+      0xbf,
+      ..._encode(pack),
+    ];
+    expect(() => parseSubscriptionPack(doubleBom), _throwsCode('invalid_json'));
   });
 
   test('魔数：gzip/zip 与读取前大小上限', () {
@@ -116,64 +167,133 @@ void main() {
       () => parseSubscriptionPack(utf8.encode('[]')),
       _throwsCode('invalid_json'),
     );
+    // 严格 JSON 缺 schema/必填字段走 invalid_json。
+    expect(
+      () => parseSubscriptionPack(
+        utf8.encode(
+          '{"id":"a","name":"n","version":1,"minEngine":1,"apps":[]}',
+        ),
+      ),
+      _throwsCode('invalid_json'),
+    );
+    // 重复键按解码后键判定。
+    expect(
+      () => parseSubscriptionPack(
+        utf8.encode('{"schema":1,"id":"a","\\u0069d":"b"}'),
+      ),
+      _throwsCode('invalid_json'),
+    );
+    // 指数/前导零/加号/小数非整数/孤立代理/尾垃圾。
+    for (final raw in <String>[
+      '{"version":1e3}',
+      '{"version":01}',
+      '{"version":-01}',
+      '{"version":+1}',
+      '{"version":.5}',
+      '{"version":1.}',
+      '{"version":1.5}',
+      '{"name":"\\ud800"}',
+      '{"schema":1} tail',
+    ]) {
+      expect(
+        () => parseSubscriptionPack(utf8.encode(raw)),
+        _throwsCode('invalid_json'),
+        reason: raw,
+      );
+    }
   });
 
-  test('GKD 探针：globalGroups 或 groups+matches/action（顶层无 schema）', () {
-    expect(
-      () => parseSubscriptionPack(utf8.encode('{globalGroups: [], rules: []}')),
-      _throwsCode('gkd_unsupported'),
-    );
-    expect(
-      () =>
-          parseSubscriptionPack(utf8.encode("{'groups': [1], 'matches': [2]}")),
-      _throwsCode('gkd_unsupported'),
-    );
-    expect(
-      () => parseSubscriptionPack(
-        utf8.encode('{"groups": [], "action": "click", }'),
-      ),
-      _throwsCode('gkd_unsupported'),
-    );
-    // 顶层有 schema 时不是 GKD（按 JSON5 处理）。
-    expect(
-      () => parseSubscriptionPack(
-        utf8.encode('{"schema": 1, "globalGroups": [],}'),
-      ),
-      _throwsCode('json5_unsupported'),
-    );
-    // 单引号字符串值里出现 globalGroups 不算对象 key。
-    expect(
-      () => parseSubscriptionPack(
-        utf8.encode("{schema: 1, description: 'globalGroups'}"),
-      ),
-      _throwsCode('json5_unsupported'),
-    );
+  test('JSON5 探针：注释/单引号/无引号键/尾逗号 → json5_unsupported', () {
+    for (final raw in <String>[
+      '// c\n{"schema":1}',
+      '/* c */ {"schema":1}',
+      "{\"schema\":1,}",
+      "{'schema': 1}",
+      '{schema: 1}',
+      '{"schema":1, "x": [1,]}',
+    ]) {
+      expect(
+        () => parseSubscriptionPack(utf8.encode(raw)),
+        _throwsCode('json5_unsupported'),
+        reason: raw,
+      );
+    }
+    // 字符串值内出现单引号/注释/无引号键字样不误判。
+    final pack = _basePack()
+      ..['name'] = "https://example.com/x '{schema: 1}' // not comment";
+    expect(parseSubscriptionPack(_encode(pack)).id, 'example.pack');
   });
 
-  test('非 GKD JSON5：注释/单引号/无引号键/尾逗号', () {
+  test('严格 JSON 共享层限额：深度/字符串/集合/数字（显式栈不溢出）', () {
+    final depth32 = '${'[' * 32}1${']' * 32}';
+    expect(decodeStrictJsonBytes(utf8.encode(depth32)), isA<List<dynamic>>());
     expect(
-      () => parseSubscriptionPack(utf8.encode('// c\n{"schema":1}')),
-      _throwsCode('json5_unsupported'),
+      () => decodeStrictJsonBytes(utf8.encode('${'[' * 33}1${']' * 33}')),
+      throwsA(
+        isA<StrictJsonException>().having(
+          (e) => e.code,
+          'code',
+          'invalid_json',
+        ),
+      ),
+    );
+    // 32 层空容器同样按容器层数计；33 层拒绝。
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('${'{"a":' * 33}1${'}' * 33}')),
+      throwsA(isA<StrictJsonException>()),
+    );
+    // 极深输入迭代拒绝而非 StackOverflow。
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('${'[' * 5000}1${']' * 5000}')),
+      throwsA(
+        isA<StrictJsonException>().having(
+          (e) => e.code,
+          'code',
+          'invalid_json',
+        ),
+      ),
+    );
+    final s4096 = '"${'a' * 4096}"';
+    expect(decodeStrictJsonBytes(utf8.encode(s4096)), isA<String>());
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('"${'a' * 4097}"')),
+      throwsA(isA<StrictJsonException>()),
+    );
+    final cjk4095 = '"${'你' * 1365}"';
+    expect(decodeStrictJsonBytes(utf8.encode(cjk4095)), isA<String>());
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode('"${'你' * 1366}"')),
+      throwsA(isA<StrictJsonException>()),
+    );
+    final arr2000 = '[${List<String>.filled(2000, '0').join(',')}]';
+    expect(decodeStrictJsonBytes(utf8.encode(arr2000)), isA<List<dynamic>>());
+    final arr2001 = '[${List<String>.filled(2001, '0').join(',')}]';
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode(arr2001)),
+      throwsA(isA<StrictJsonException>()),
+    );
+    final obj2001 =
+        '{${List<String>.generate(2001, (i) => '"k$i":0').join(',')}}';
+    expect(
+      () => decodeStrictJsonBytes(utf8.encode(obj2001)),
+      throwsA(isA<StrictJsonException>()),
+    );
+    // 数字按数学值解释：-0=0、1.0=1；非整数保留标记。
+    final nums =
+        decodeStrictJsonBytes(utf8.encode('[-0,1.0,2.00,1.5]')) as List;
+    expect(nums[0], 0);
+    expect(nums[1], 1);
+    expect(nums[2], 2);
+    expect(nums[3], isA<StrictJsonNumber>());
+    // 数字 token ≤64 字节。
+    final okToken = '1${'0' * 63}';
+    expect(
+      decodeStrictJsonBytes(utf8.encode(okToken)),
+      isA<StrictJsonNumber>(),
     );
     expect(
-      () => parseSubscriptionPack(utf8.encode('/* c */ {"schema":1}')),
-      _throwsCode('json5_unsupported'),
-    );
-    expect(
-      () => parseSubscriptionPack(utf8.encode('{"schema":1,}')),
-      _throwsCode('json5_unsupported'),
-    );
-    expect(
-      () => parseSubscriptionPack(utf8.encode("{'schema': 1}")),
-      _throwsCode('json5_unsupported'),
-    );
-    expect(
-      () => parseSubscriptionPack(utf8.encode('{schema: 1}')),
-      _throwsCode('json5_unsupported'),
-    );
-    expect(
-      () => parseSubscriptionPack(utf8.encode('{"schema":1, "x": [1,]}')),
-      _throwsCode('json5_unsupported'),
+      () => decodeStrictJsonBytes(utf8.encode('1${'0' * 64}')),
+      throwsA(isA<StrictJsonException>()),
     );
   });
 
@@ -181,19 +301,19 @@ void main() {
     Map<String, dynamic> pack() => _basePack();
     expect(
       () => parseSubscriptionPack(_encode(pack()..['schema'] = 2)),
-      _throwsCode('unsupported_schema'),
+      _throwsCode('unsupported_schema', field: 'schema'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['minEngine'] = 2)),
-      _throwsCode('min_engine_too_new'),
+      _throwsCode('min_engine_too_new', field: 'minEngine'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['id'] = '_bad')),
-      _throwsCode('invalid_json'),
+      _throwsCode('invalid_json', field: 'id'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['name'] = '   ')),
-      _throwsCode('invalid_json'),
+      _throwsCode('invalid_json', field: 'name'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['version'] = -1)),
@@ -203,22 +323,33 @@ void main() {
       () => parseSubscriptionPack(_encode(pack()..['apps'] = <Object>[])),
       _throwsCode('invalid_json'),
     );
+    // 51 个合法 App：第 51 个越界触发 too_many_rules。
+    final tooMany = _basePack()
+      ..['apps'] = List<Map<String, dynamic>>.generate(51, _validApp);
     expect(
-      () => parseSubscriptionPack(
-        _encode(
-          pack()
-            ..['apps'] = List<Object>.generate(
-              51,
-              (_) => <String, dynamic>{
-                'packageNames': <String>['a.b'],
-              },
-            ),
-        ),
-      ),
+      () => parseSubscriptionPack(_encode(tooMany)),
+      _throwsCode('too_many_rules', field: 'apps[50]'),
+    );
+    // 201 条规则在越界元素处拒绝。
+    final app = _validApp(0);
+    final rule0 = (app['rules'] as List).first as Map<String, dynamic>;
+    app['rules'] = List<Map<String, dynamic>>.generate(201, (i) {
+      final r = Map<String, dynamic>.from(rule0);
+      r['id'] = 'rule$i';
+      return r;
+    });
+    final tooManyRules = _basePack()..['apps'] = <Map<String, dynamic>>[app];
+    expect(
+      () => parseSubscriptionPack(_encode(tooManyRules)),
       _throwsCode('too_many_rules'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['updateUrl'] = 123)),
+      _throwsCode('invalid_json'),
+    );
+    // 元数据 null 不允许。
+    expect(
+      () => parseSubscriptionPack(_encode(pack()..['updateUrl'] = null)),
       _throwsCode('invalid_json'),
     );
     // checkUpdateUrl 跨 host/绝对 URL 在导入校验阶段不拒绝。
@@ -228,50 +359,39 @@ void main() {
   });
 
   test('v1 应用/场景/规则结构校验', () {
-    Map<String, dynamic> pack() => _basePack();
-    Map<String, dynamic> app(Map<String, dynamic> p) =>
-        (p['apps'] as List<dynamic>).first as Map<String, dynamic>;
-    Map<String, dynamic> rule(Map<String, dynamic> p) =>
-        (app(p)['rules'] as List<dynamic>).first as Map<String, dynamic>;
-
     expect(
       () => parseSubscriptionPack(
         _encode(
-          pack()
+          _basePack()
             ..['apps'] = <Map<String, dynamic>>[
               <String, dynamic>{
                 'packageNames': <String>['.bad'],
+                'scenes': <Map<String, dynamic>>[
+                  <String, dynamic>{'id': 's1'},
+                ],
+                'rules': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'id': 'r1',
+                    'mode': 'a11y',
+                    'scene': 's1',
+                    'when': <String, dynamic>{},
+                    'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
+                  },
+                ],
               },
             ],
         ),
       ),
       _throwsCode('invalid_json'),
     );
-    // 无场景且 rules 为空的 app 合法（Rust 侧同样允许）。
-    final noScenes = parseSubscriptionPack(
-      _encode(
-        pack()
-          ..['apps'] = <Map<String, dynamic>>[
-            <String, dynamic>{
-              'packageNames': <String>['com.a'],
-              'rules': <Object>[],
-            },
-          ],
-      ),
-    );
-    expect(noScenes.ruleCount, 0);
-    expect(noScenes.appCount, 1);
+    // scenes 与 rules 均必填且 rules 非空（空数组 invalid_json）。
     expect(
       () => parseSubscriptionPack(
         _encode(
-          pack()
+          _basePack()
             ..['apps'] = <Map<String, dynamic>>[
               <String, dynamic>{
                 'packageNames': <String>['com.a'],
-                'scenes': <Map<String, dynamic>>[
-                  <String, dynamic>{'id': 's1'},
-                  <String, dynamic>{'id': 's1'},
-                ],
                 'rules': <Object>[],
               },
             ],
@@ -282,7 +402,50 @@ void main() {
     expect(
       () => parseSubscriptionPack(
         _encode(
-          pack()
+          _basePack()
+            ..['apps'] = <Map<String, dynamic>>[
+              <String, dynamic>{
+                'packageNames': <String>['com.a'],
+                'scenes': <Map<String, dynamic>>[
+                  <String, dynamic>{'id': 's1'},
+                ],
+                'rules': <Object>[],
+              },
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _basePack()
+            ..['apps'] = <Map<String, dynamic>>[
+              <String, dynamic>{
+                'packageNames': <String>['com.a'],
+                'scenes': <Map<String, dynamic>>[
+                  <String, dynamic>{'id': 's1'},
+                  <String, dynamic>{'id': 's1'},
+                ],
+                'rules': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'id': 'r1',
+                    'mode': 'a11y',
+                    'scene': 's1',
+                    'when': <String, dynamic>{},
+                    'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
+                  },
+                ],
+              },
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _basePack()
             ..['apps'] = <Map<String, dynamic>>[
               <String, dynamic>{
                 'packageNames': <String>['com.a'],
@@ -295,7 +458,7 @@ void main() {
                     'mode': 'a11y',
                     'scene': 'missing',
                     'when': <String, dynamic>{},
-                    'emit': <String, dynamic>{'type': 'expense', 'amount': 'a'},
+                    'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
                   },
                 ],
               },
@@ -304,49 +467,21 @@ void main() {
       ),
       _throwsCode('invalid_scene'),
     );
-    final p = pack();
-    final r = rule(p);
-    r['when'] = <String, dynamic>{
-      'all': <Map<String, dynamic>>[
-        <String, dynamic>{'text': 'ok'},
-      ],
-    };
+    final p = _basePack();
+    final r = _rule(p);
+    expect(r['mode'], 'a11y');
+    // 重复 rule id。
+    final dup = _basePack();
+    (_app(dup)['rules'] as List).add(Map<String, dynamic>.from(_rule(dup)));
     expect(
-      () => parseSubscriptionPack(
-        _encode(
-          pack()
-            ..['apps'] = <Map<String, dynamic>>[
-              <String, dynamic>{
-                'packageNames': <String>['com.a'],
-                'scenes': <Map<String, dynamic>>[
-                  <String, dynamic>{'id': 's1'},
-                ],
-                'rules': <Map<String, dynamic>>[
-                  <String, dynamic>{
-                    'id': 'r1',
-                    'mode': 'a11y',
-                    'scene': 's1',
-                    'when': <String, dynamic>{},
-                    'emit': <String, dynamic>{'type': 'expense', 'amount': 'a'},
-                  },
-                  <String, dynamic>{
-                    'id': 'r1',
-                    'mode': 'a11y',
-                    'scene': 's1',
-                    'when': <String, dynamic>{},
-                    'emit': <String, dynamic>{'type': 'expense', 'amount': 'a'},
-                  },
-                ],
-              },
-            ],
-        ),
-      ),
+      () => parseSubscriptionPack(_encode(dup)),
       _throwsCode('invalid_json'),
     );
+    // aliases 超 10 / 重复 / 空串。
     expect(
       () => parseSubscriptionPack(
         _encode(
-          pack()
+          _basePack()
             ..['apps'] = <Map<String, dynamic>>[
               <String, dynamic>{
                 'packageNames': <String>['com.a'],
@@ -362,7 +497,35 @@ void main() {
                     'mode': 'a11y',
                     'scene': 's1',
                     'when': <String, dynamic>{},
-                    'emit': <String, dynamic>{'type': 'expense', 'amount': 'a'},
+                    'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
+                  },
+                ],
+              },
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _basePack()
+            ..['apps'] = <Map<String, dynamic>>[
+              <String, dynamic>{
+                'packageNames': <String>['com.a'],
+                'scenes': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'id': 's1',
+                    'aliases': <String>['a', ' a '],
+                  },
+                ],
+                'rules': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'id': 'r1',
+                    'mode': 'a11y',
+                    'scene': 's1',
+                    'when': <String, dynamic>{},
+                    'emit': <String, dynamic>{'type': 'expense', 'amount': '0'},
                   },
                 ],
               },
@@ -373,15 +536,12 @@ void main() {
     );
   });
 
-  test('未实现特性以 unsupported_rule_feature 拒绝整包', () {
+  test('未实现/已删除特性按未知键或字段错误拒绝', () {
     Map<String, dynamic> packWith(
       void Function(Map<String, dynamic> rule) edit,
     ) {
       final p = _basePack();
-      final app = (p['apps'] as List<dynamic>).first as Map<String, dynamic>;
-      final rule =
-          (app['rules'] as List<dynamic>).first as Map<String, dynamic>;
-      edit(rule);
+      edit(_rule(p));
       return p;
     }
 
@@ -417,7 +577,7 @@ void main() {
           }),
         ),
       ),
-      _throwsCode('unsupported_rule_feature'),
+      _throwsCode('invalid_json'),
     );
     expect(
       () => parseSubscriptionPack(
@@ -425,7 +585,7 @@ void main() {
           packWith((r) {
             r['emit'] = <String, dynamic>{
               'type': 'expense',
-              'amount': 'a',
+              'amount': '0',
               'x': 'y',
             };
           }),
@@ -433,27 +593,209 @@ void main() {
       ),
       _throwsCode('unsupported_rule_feature'),
     );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          packWith((r) {
+            r['modes'] = <String>['a11y'];
+          }),
+        ),
+      ),
+      _throwsCode('unsupported_rule_feature'),
+    );
+    // emit.type 必须是字面量；模板变量必须已声明。
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          packWith((r) {
+            r['emit'] = <String, dynamic>{'type': '{amount}', 'amount': '1'};
+          }),
+        ),
+      ),
+      _throwsCode('invalid_json'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          packWith((r) {
+            r['emit'] = <String, dynamic>{
+              'type': 'expense',
+              'amount': '{merchant}',
+            };
+          }),
+        ),
+      ),
+      _throwsCode('invalid_json'),
+    );
   });
 
-  test('内置 scene_id 可被订阅规则引用，未被引用场景通过校验', () {
+  test('内置 scene_id 必须由同一 App 声明；未引用场景校验后丢弃', () {
     final p = _basePack();
-    final app = (p['apps'] as List<dynamic>).first as Map<String, dynamic>;
+    final app = _app(p);
     app['scenes'] = <Map<String, dynamic>>[
       <String, dynamic>{'id': 'wechat.pay_success', 'name': '覆盖名'},
       <String, dynamic>{'id': 'unused.scene', 'name': 'Unused'},
     ];
-    final rule = (app['rules'] as List<dynamic>).first as Map<String, dynamic>;
-    rule['scene'] = 'wechat.pay_success';
+    _rule(p)['scene'] = 'wechat.pay_success';
     final parsed = parseSubscriptionPack(_encode(p));
     expect(parsed.ruleCount, 1);
+    // 未声明的内置 scene 仍非法。
+    final undeclared = _basePack();
+    _rule(undeclared)['scene'] = 'wechat.pay_success';
+    expect(
+      () => parseSubscriptionPack(_encode(undeclared)),
+      _throwsCode('invalid_scene'),
+    );
   });
 
-  test('重复标量数字与合法非 ASCII 名称', () {
-    // 非 ASCII 名称原样保留（校验不做中文限制）。
+  test('重复标量数字与合法非 ASCII 名称；数字数学值', () {
     final p = _basePack()..['name'] = '我的规则包';
     expect(parseSubscriptionPack(_encode(p)).name, '我的规则包');
-    // 非 Uint8List 输入同样工作。
     final bytes = Uint8List.fromList(_encode(p));
     expect(parseSubscriptionPack(bytes).id, 'example.pack');
+  });
+
+  test('validation-cases 共享向量：信封/必需 id/全部 case 断言', () {
+    final rawBytes = _vectorFile().readAsBytesSync();
+    final rootRaw = decodeStrictJsonBytes(
+      rawBytes,
+      maxBytes: 1024 * 1024,
+      maxStringBytes: 1024 * 1024,
+    );
+    final root = Map<String, dynamic>.from(rootRaw as Map);
+    expect(root['vectorSchema'], 1);
+    expect(root['suite'], 'validation');
+    expect(root['spec'], 'rule-pack-v1');
+    final cases = root['cases'] as List;
+    expect(cases.length, greaterThanOrEqualTo(80));
+    final required = <String>[
+      'valid-minimal',
+      'valid-full',
+      'valid-multi-version',
+      'valid-builtin-scene-declared',
+      'json5-comment',
+      'json5-single-quote',
+      'json5-unquoted-key',
+      'json5-trailing-comma',
+      'zip-gzip-magic',
+      'zip-magic',
+      'invalid-utf8',
+      'depth-32-ok',
+      'depth-33-reject',
+      'string-4096-ok',
+      'string-4097-reject',
+      'collection-2000-ok',
+      'collection-2001-reject',
+      'exponent-reject',
+      'duplicate-key',
+      'duplicate-key-unicode-escape',
+      'lone-surrogate-reject',
+      'unknown-top',
+      'unknown-app',
+      'unknown-scene',
+      'unknown-rule',
+      'unknown-version',
+      'unknown-when',
+      'unknown-condition',
+      'unknown-pair',
+      'unknown-extract-field',
+      'unknown-extract-prop',
+      'unknown-emit',
+      'unknown-examples-item',
+      'removed-app-modes',
+      'removed-app-icon',
+      'removed-rule-modes',
+      'removed-emit-item',
+      'removed-emit-channel',
+      'unsupported-schema',
+      'min-engine-too-new',
+      'too-many-apps',
+      'too-many-rules',
+      'empty-rules',
+      'duplicate-rule-id-pack',
+      'duplicate-scene-id',
+      'rule-scene-unresolved-builtin-without-declaration',
+      'rule-scene-wrong-app',
+      'version-null-reject',
+      'version-empty-object-reject',
+      'version-negative-code-reject',
+      'version-min-gt-max-reject',
+      'when-empty-object-ok',
+      'pagekind-invalid-reject',
+      'condition-text-and-pair-reject',
+      'extract-take-invalid-enum',
+      'extract-take-non-string',
+      'extract-label-non-string',
+      'extract-now-take-forbidden',
+      'extract-null-reject',
+      'emit-type-dynamic-reject',
+      'emit-type-literal-ok',
+      'emit-template-unclosed',
+      'emit-template-unknown-var',
+      'emit-template-var-without-extract',
+      'emit-template-whitespace-reject',
+      'emit-template-optional-var',
+      'emit-template-now-optional-reject',
+      'emit-template-extra-close',
+      'emit-template-literal-spaces-ok',
+      'examples-object-ok',
+      'examples-unknown-field-reject',
+      'control-char-any-string-reject',
+      'overlong-name-reject-no-truncate',
+      'url-outer-space-reject',
+      'label-trim-store',
+      'order-unknown-before-schema',
+      'order-schema-before-missing-id',
+      'order-app0-before-app1',
+      'order-unknown-before-missing-required',
+      'number-leading-zero-reject',
+      'number-negative-leading-zero-reject',
+      'number-negative-zero-ok',
+      'number-plus-reject',
+      'number-1-0-ok',
+      'order-top-author-before-supporturi',
+      'emit-template-empty-string-reject',
+    ];
+    final seen = <String>{};
+    for (var i = 0; i < cases.length; i++) {
+      final c = Map<String, dynamic>.from(cases[i] as Map);
+      final id = c['id'];
+      expect(id, isA<String>());
+      final idStr = id as String;
+      expect(
+        RegExp(r'^[a-z0-9]+(-[a-z0-9]+)*$').hasMatch(idStr),
+        isTrue,
+        reason: '$idStr kebab-case',
+      );
+      expect(seen.add(idStr), isTrue, reason: '$idStr unique');
+      final input = base64Decode(c['inputBase64'] as String);
+      final expectMap = Map<String, dynamic>.from(c['expect'] as Map);
+      final expectOk = expectMap['ok'] as bool;
+      final expectCode = expectMap['code'] as String?;
+      final expectField = expectMap['field'] as String?;
+      String? code;
+      String? field;
+      var ok = false;
+      try {
+        parseSubscriptionPack(input);
+        ok = true;
+      } on AutoSubException catch (e) {
+        code = e.code;
+        field = e.field;
+      }
+      if (expectOk) {
+        expect(ok, isTrue, reason: '$idStr should be valid (got $code)');
+        expect(expectCode, isNull, reason: '$idStr ok expects null code');
+      } else {
+        expect(ok, isFalse, reason: '$idStr should be rejected');
+        expect(code, expectCode, reason: '$idStr code');
+        if (expectField != null) {
+          expect(field, expectField, reason: '$idStr field');
+        }
+      }
+    }
+    for (final id in required) {
+      expect(seen.contains(id), isTrue, reason: 'missing required id $id');
+    }
   });
 }

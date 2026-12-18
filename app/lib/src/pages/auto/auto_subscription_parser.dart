@@ -1,11 +1,10 @@
-// 订阅 v1 规则包导入校验（ADR-0082 §5.1）：魔数、严格 UTF-8、字符串感知
-// GKD/JSON5 探针、严格 JSON 解码、v1 结构与未实现特性拒绝。
-//
-// Rust 侧加载时仍会再次校验（不信任磁盘文件）；这里的校验用于导入即时反馈
-// 与确认 sheet 摘要，错误码与 Rust 稳定错误码保持一致。
+// 订阅 v1 规则包导入校验（ADR-0082 / ADR-0084 §2–§3）：大小/魔数/严格 UTF-8/
+// JSON5 探针/严格 JSON 由共享 `strict_json.dart` 完成；这里按冻结字段表与固定顺序做
+// v1 结构与静态校验。Rust 侧加载时仍会再次校验（不信任磁盘文件）；错误码、字段路径与
+// 首错顺序和 Rust 保持一致。
 library;
 
-import 'dart:convert';
+import 'strict_json.dart';
 
 /// 导入原始包大小上限（1 MiB）。
 const int kMaxPackBytes = 1024 * 1024;
@@ -24,47 +23,116 @@ const int kEngineV1 = 1;
 
 const int _maxRulesPerPack = 200;
 const int _maxAppsPerPack = 50;
+const int _maxStringChars = 512;
 
-/// 内置既有 scene_id 集合（与 `catalog::SCENES` 对齐，订阅规则可引用）。
-const Set<String> kBuiltinSceneIds = <String>{
-  'wechat.pay_success',
-  'wechat.receive',
-  'wechat.red_packet_receive',
-  'wechat.red_packet_send',
-  'wechat.transfer',
-  'wechat.bill_detail',
-  'wechat.merchant_transfer',
-  'alipay.pay_success',
-  'alipay.transfer',
-  'alipay.bill_detail',
-  'alipay.receive',
-  'alipay.ocr_detail',
-  'jd.pay_success',
-  'jd.bill_detail',
-  'jd.receive',
-  'meituan.bill_detail',
-  'meituan.receive',
-  'taobao.pay_success',
-  'douyin.pay_success',
-  'douyin.bill_detail',
-  'douyin.receive',
-  'pdd.bill_detail',
-  'dcep.pay_success',
-  'dcep.bill_detail',
-  'unionpay.pay_success',
-  'unionpay.bill_detail',
-  'mybank.pay_success',
-  'mybank.transfer',
-  'mybank.bill_detail',
+const Set<String> _topKeys = <String>{
+  'schema',
+  'id',
+  'name',
+  'version',
+  'minEngine',
+  'apps',
+  'updateUrl',
+  'checkUpdateUrl',
+  'author',
+  'supportUri',
+};
+const Set<String> _appKeys = <String>{
+  'packageNames',
+  'scenes',
+  'rules',
+  'name',
+};
+const Set<String> _sceneKeys = <String>{'id', 'name', 'nameEn', 'aliases'};
+const Set<String> _ruleKeys = <String>{
+  'id',
+  'name',
+  'mode',
+  'scene',
+  'version',
+  'when',
+  'extract',
+  'emit',
+  'examples',
+};
+const Set<String> _versionKeys = <String>{'names', 'codes', 'excludeCodes'};
+const Set<String> _namesKeys = <String>{'prefix', 'any'};
+const Set<String> _codesKeys = <String>{'min', 'max', 'any'};
+const Set<String> _whenKeys = <String>{
+  'activityIds',
+  'excludeActivityIds',
+  'all',
+  'any',
+  'none',
+  'pageKind',
+};
+const Set<String> _pairKeys = <String>{'label', 'value'};
+const Set<String> _extractFields = <String>{
+  'amount',
+  'merchant',
+  'orderId',
+  'time',
+  'account',
+  'accountTo',
+  'note',
+};
+const List<String> _extractFieldOrder = <String>[
+  'amount',
+  'merchant',
+  'orderId',
+  'time',
+  'account',
+  'accountTo',
+  'note',
+];
+const Set<String> _extractFieldProps = <String>{
+  'from',
+  'type',
+  'label',
+  'take',
+  'optional',
+};
+const Set<String> _emitKeys = <String>{
+  'type',
+  'amount',
+  'currency',
+  'time',
+  'merchant',
+  'note',
+  'accountFrom',
+  'accountTo',
+  'orderId',
+  'categoryHint',
+};
+const List<String> _emitOptionalKeys = <String>[
+  'currency',
+  'time',
+  'merchant',
+  'note',
+  'accountFrom',
+  'accountTo',
+  'orderId',
+  'categoryHint',
+];
+const Set<String> _exampleKeys = <String>{'name', 'texts'};
+const Set<String> _pageKinds = <String>{
+  'PaySuccess',
+  'ReceiveSuccess',
+  'TransferSuccess',
+  'BillDetail',
+  'Unknown',
 };
 
-/// 订阅校验/解析异常（稳定错误码）。
+/// 订阅校验/解析异常（稳定错误码 + 首错字段路径）。
 class AutoSubException implements Exception {
   /// 创建异常。
-  const AutoSubException(this.code);
+  const AutoSubException(this.code, [this.field]);
 
-  /// 稳定错误码（与 Rust 错误码一致，如 `invalid_json` / `gkd_unsupported`）。
+  /// 稳定错误码（与 Rust 错误码一致，如 `invalid_json` / `json5_unsupported`）。
   final String code;
+
+  /// 首错字段路径（需要锁定首错位置时给出）。
+  final String? field;
 
   @override
   String toString() => code;
@@ -91,7 +159,7 @@ class ParsedPack {
   /// 稳定包 id。
   final String id;
 
-  /// 包内名称。
+  /// 包内名称（ASCII trim 后）。
   final String name;
 
   /// 包版本（非负整数）。
@@ -112,7 +180,7 @@ class ParsedPack {
   /// 可选检查更新地址原始值。
   final String? checkUpdateUrl;
 
-  /// 可选作者文本。
+  /// 可选作者文本（ASCII trim 后）。
   final String? author;
 
   /// 可选支持链接原始值。
@@ -130,31 +198,11 @@ ParsedPack parseSubscriptionPack(List<int> bytes) {
   if (bytes.length > kMaxPackBytes) {
     throw const AutoSubException('file_too_large');
   }
-  if (_hasZipMagic(bytes)) {
-    throw const AutoSubException('zip_unsupported');
-  }
-  String text;
+  Object? decoded;
   try {
-    text = utf8.decode(bytes, allowMalformed: false);
-  } on FormatException {
-    throw const AutoSubException('invalid_utf8');
-  }
-  if (text.startsWith('﻿')) text = text.substring(1);
-  final probe = _Probe.scan(text);
-  if (probe.gkdStructure && !probe.topLevelSchema) {
-    throw const AutoSubException('gkd_unsupported');
-  }
-  if (probe.json5Feature) {
-    throw const AutoSubException('json5_unsupported');
-  }
-  if (probe.duplicateKey) {
-    throw const AutoSubException('invalid_json');
-  }
-  dynamic decoded;
-  try {
-    decoded = jsonDecode(text);
-  } on FormatException {
-    throw const AutoSubException('invalid_json');
+    decoded = decodeStrictJsonBytes(bytes, maxBytes: kMaxPackBytes);
+  } on StrictJsonException catch (e) {
+    throw AutoSubException(e.code);
   }
   if (decoded is! Map) {
     throw const AutoSubException('invalid_json');
@@ -163,454 +211,330 @@ ParsedPack parseSubscriptionPack(List<int> bytes) {
   return _validateV1(root, bytes);
 }
 
-bool _hasZipMagic(List<int> bytes) {
-  if (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) return true;
-  if (bytes.length >= 4 &&
-      bytes[0] == 0x50 &&
-      bytes[1] == 0x4b &&
-      bytes[2] == 0x03 &&
-      bytes[3] == 0x04) {
-    return true;
+// ===== 公共校验辅助 =====
+
+bool _isAsciiWs(int c) =>
+    c == 0x09 || c == 0x0a || c == 0x0b || c == 0x0c || c == 0x0d || c == 0x20;
+
+String _asciiTrim(String s) {
+  var start = 0;
+  var end = s.length;
+  while (start < end && _isAsciiWs(s.codeUnitAt(start))) {
+    start++;
   }
-  return false;
+  while (end > start && _isAsciiWs(s.codeUnitAt(end - 1))) {
+    end--;
+  }
+  return s.substring(start, end);
 }
 
-class _Probe {
-  bool json5Feature = false;
-  bool globalGroups = false;
-  bool groups = false;
-  bool matches = false;
-  bool action = false;
-  bool topLevelSchema = false;
-  bool duplicateKey = false;
+bool _isForbiddenControlRune(int c) => c <= 0x1F || (c >= 0x7F && c <= 0x9F);
 
-  bool get gkdStructure => globalGroups || (groups && (matches || action));
+String _joinPath(String prefix, String key) =>
+    prefix.isEmpty ? key : '$prefix.$key';
 
-  static bool _isWs(int c) =>
-      c == 0x20 ||
-      c == 0x09 ||
-      c == 0x0a ||
-      c == 0x0d ||
-      c == 0x0b ||
-      c == 0x0c;
+Never _err(String code, String? field) => throw AutoSubException(code, field);
 
-  static int _skipLineComment(String text, int i) {
-    while (i < text.length && text.codeUnitAt(i) != 0x0a) {
-      i++;
+void _checkNoControls(Object? value, String path) {
+  if (value is String) {
+    if (value.runes.any(_isForbiddenControlRune)) {
+      _err('invalid_json', path);
     }
-    return i;
+    return;
   }
-
-  static int _skipBlockComment(String text, int i) {
-    // 调用方保证 i 指向 '/*'。
-    var j = i + 2;
-    while (j + 1 < text.length) {
-      if (text.codeUnitAt(j) == 0x2a && text.codeUnitAt(j + 1) == 0x2f) {
-        return j + 2;
-      }
-      j++;
+  if (value is List) {
+    for (var i = 0; i < value.length; i++) {
+      _checkNoControls(value[i], '$path[$i]');
     }
-    return text.length;
+    return;
   }
-
-  static int _skipWsAndComments(String text, int i, _Probe probe) {
-    while (i < text.length) {
-      final c = text.codeUnitAt(i);
-      if (_isWs(c)) {
-        i++;
-        continue;
-      }
-      if (c == 0x2f && i + 1 < text.length) {
-        final n = text.codeUnitAt(i + 1);
-        if (n == 0x2f) {
-          probe.json5Feature = true;
-          i = _skipLineComment(text, i + 2);
-          continue;
+  if (value is Map) {
+    for (final entry in value.entries) {
+      final key = entry.key;
+      if (key is String) {
+        if (key.runes.any(_isForbiddenControlRune)) {
+          _err('invalid_json', path);
         }
-        if (n == 0x2a) {
-          probe.json5Feature = true;
-          i = _skipBlockComment(text, i);
-          continue;
-        }
+        _checkNoControls(entry.value, _joinPath(path, key));
       }
-      break;
     }
-    return i;
   }
-
-  static _Probe scan(String text) {
-    final probe = _Probe();
-    final stack = <_Container>[];
-    var expect = _Expect.value;
-    var commaPending = false;
-    var i = 0;
-    final len = text.length;
-
-    void recordKey(String key) {
-      if (stack.isEmpty) return;
-      final top = stack.last;
-      if (!top.keys.add(key)) probe.duplicateKey = true;
-      if (stack.length == 1 && key == 'schema') probe.topLevelSchema = true;
-      if (key == 'globalGroups') probe.globalGroups = true;
-      if (key == 'groups') probe.groups = true;
-      if (key == 'matches') probe.matches = true;
-      if (key == 'action') probe.action = true;
-    }
-
-    while (i < len) {
-      final c = text.codeUnitAt(i);
-      if (_isWs(c)) {
-        i++;
-        continue;
-      }
-      if (c == 0x2f && i + 1 < len) {
-        final n = text.codeUnitAt(i + 1);
-        if (n == 0x2f) {
-          probe.json5Feature = true;
-          i = _skipLineComment(text, i + 2);
-          continue;
-        }
-        if (n == 0x2a) {
-          probe.json5Feature = true;
-          i = _skipBlockComment(text, i);
-          continue;
-        }
-      }
-
-      // 字符串（双引号或单引号）。
-      if (c == 0x22 || c == 0x27) {
-        final quote = c;
-        if (quote == 0x27) probe.json5Feature = true;
-        final buf = StringBuffer();
-        var closed = false;
-        i++;
-        while (i < len) {
-          final ch = text.codeUnitAt(i);
-          if (ch == 0x5c) {
-            if (i + 1 < len) {
-              buf.writeCharCode(text.codeUnitAt(i + 1));
-              i += 2;
-            } else {
-              i++;
-            }
-            continue;
-          }
-          if (ch == quote) {
-            closed = true;
-            i++;
-            break;
-          }
-          if (ch == 0x0a || ch == 0x0d) {
-            // 换行未闭合：停止字符串状态，交给严格解码判 invalid_json。
-            break;
-          }
-          buf.writeCharCode(ch);
-          i++;
-        }
-        if (!closed) continue;
-        final content = buf.toString();
-        final inObjectKey =
-            expect == _Expect.key && stack.isNotEmpty && stack.last.isObject;
-        if (inObjectKey) {
-          commaPending = false;
-          recordKey(content);
-          expect = _Expect.colon;
-        } else {
-          commaPending = false;
-          expect = stack.isEmpty ? _Expect.value : _Expect.comma;
-        }
-        continue;
-      }
-
-      if (c == 0x7b) {
-        // '{'
-        stack.add(_Container(isObject: true));
-        expect = _Expect.key;
-        commaPending = false;
-        i++;
-        continue;
-      }
-      if (c == 0x5b) {
-        // '['
-        stack.add(_Container(isObject: false));
-        expect = _Expect.value;
-        commaPending = false;
-        i++;
-        continue;
-      }
-      if (c == 0x7d || c == 0x5d) {
-        // '}' / ']'
-        if (commaPending) probe.json5Feature = true;
-        if (stack.isNotEmpty) stack.removeLast();
-        commaPending = false;
-        expect = stack.isEmpty ? _Expect.value : _Expect.comma;
-        i++;
-        continue;
-      }
-      if (c == 0x2c) {
-        // ','
-        commaPending = true;
-        expect = stack.isNotEmpty && stack.last.isObject
-            ? _Expect.key
-            : _Expect.value;
-        i++;
-        continue;
-      }
-      if (c == 0x3a) {
-        // ':'
-        expect = _Expect.value;
-        commaPending = false;
-        i++;
-        continue;
-      }
-
-      // 未加引号的标识符：对象 key（JSON5）或字面量值。
-      if (_isIdentStart(c)) {
-        final start = i;
-        i++;
-        while (i < len && _isIdentPart(text.codeUnitAt(i))) {
-          i++;
-        }
-        final word = text.substring(start, i);
-        var j = _skipWsAndComments(text, i, probe);
-        final followedByColon = j < len && text.codeUnitAt(j) == 0x3a;
-        final inObjectKey =
-            expect == _Expect.key && stack.isNotEmpty && stack.last.isObject;
-        if (inObjectKey && followedByColon) {
-          probe.json5Feature = true;
-          commaPending = false;
-          recordKey(word);
-          expect = _Expect.colon;
-        } else {
-          commaPending = false;
-          expect = stack.isEmpty ? _Expect.value : _Expect.comma;
-        }
-        continue;
-      }
-
-      // 数字/其它字面量 token：消费到分隔符。
-      final start = i;
-      i++;
-      while (i < len) {
-        final ch = text.codeUnitAt(i);
-        if (_isWs(ch) ||
-            ch == 0x2c ||
-            ch == 0x7d ||
-            ch == 0x5d ||
-            ch == 0x2f ||
-            ch == 0x3a ||
-            ch == 0x7b ||
-            ch == 0x5b ||
-            ch == 0x22 ||
-            ch == 0x27) {
-          break;
-        }
-        i++;
-      }
-      if (i == start) {
-        i++;
-        continue;
-      }
-      commaPending = false;
-      expect = stack.isEmpty ? _Expect.value : _Expect.comma;
-    }
-    return probe;
-  }
-
-  static bool _isIdentStart(int c) =>
-      (c >= 0x41 && c <= 0x5a) ||
-      (c >= 0x61 && c <= 0x7a) ||
-      c == 0x5f ||
-      c == 0x24;
-
-  static bool _isIdentPart(int c) =>
-      _isIdentStart(c) || (c >= 0x30 && c <= 0x39);
 }
 
-enum _Expect { value, key, colon, comma }
-
-class _Container {
-  _Container({required this.isObject});
-  final bool isObject;
-  final Set<String> keys = <String>{};
+Map<String, dynamic> _requireObject(Object? value, String field, String code) {
+  if (value is! Map) _err(code, field);
+  return Map<String, dynamic>.from(value);
 }
 
-// ===== v1 结构校验（对齐 Rust v1rules::compile_pack 的稳定错误码） =====
+void _checkUnknownKeys(
+  Map<String, dynamic> map,
+  Set<String> allowed,
+  String prefix,
+) {
+  for (final key in map.keys) {
+    if (!allowed.contains(key)) {
+      _err('unsupported_rule_feature', _joinPath(prefix, key));
+    }
+  }
+}
 
-final RegExp _packIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$');
-final RegExp _pkgSpecPattern = RegExp(r'^[A-Za-z0-9_.-]+$');
-final RegExp _sceneIdPattern = RegExp(r'^[A-Za-z0-9_.:-]{1,128}$');
+String _checkTrimmedString(Object? value, String field, int maxChars) {
+  if (value is! String) _err('invalid_json', field);
+  if (value.runes.any(_isForbiddenControlRune)) {
+    _err('invalid_json', field);
+  }
+  final trimmed = _asciiTrim(value);
+  final len = trimmed.runes.length;
+  if (len == 0 || len > maxChars) _err('invalid_json', field);
+  return trimmed;
+}
 
-bool _validPackId(String id) => _packIdPattern.hasMatch(id);
+String? _optionalTrimmed(
+  Map<String, dynamic> map,
+  String key,
+  String field,
+  int maxChars,
+) {
+  if (!map.containsKey(key)) return null;
+  return _checkTrimmedString(map[key], field, maxChars);
+}
+
+String _checkUrlString(Object? value, String field) {
+  if (value is! String) _err('invalid_json', field);
+  if (value.runes.any(_isForbiddenControlRune)) {
+    _err('invalid_json', field);
+  }
+  final len = value.runes.length;
+  if (len == 0 || len > 2048) _err('invalid_json', field);
+  if (value.isNotEmpty &&
+      (_isAsciiWs(value.codeUnitAt(0)) ||
+          _isAsciiWs(value.codeUnitAt(value.length - 1)))) {
+    _err('invalid_json', field);
+  }
+  return value;
+}
+
+String _checkOriginalString(Object? value, String field, int maxChars) {
+  if (value is! String) _err('invalid_json', field);
+  if (value.runes.any(_isForbiddenControlRune)) {
+    _err('invalid_json', field);
+  }
+  final len = value.runes.length;
+  if (len == 0 || len > maxChars) _err('invalid_json', field);
+  return value;
+}
+
+int _requireI64(Object? value, String field) {
+  final n = strictJsonAsI64(value);
+  if (n == null) _err('invalid_json', field);
+  return n;
+}
+
+int _requireNonnegI64(Object? value, String field) {
+  final n = _requireI64(value, field);
+  if (n < 0) _err('invalid_json', field);
+  return n;
+}
+
+List<int> _parseUniqueI64Array(
+  Object? value,
+  String field,
+  int minLen,
+  int maxLen, {
+  required bool nonNegative,
+}) {
+  if (value is! List) _err('invalid_json', field);
+  if (value.length < minLen || value.length > maxLen) {
+    _err('invalid_json', field);
+  }
+  final out = <int>[];
+  for (final item in value) {
+    final n = nonNegative
+        ? _requireNonnegI64(item, field)
+        : _requireI64(item, field);
+    if (out.contains(n)) _err('invalid_json', field);
+    out.add(n);
+  }
+  return out;
+}
+
+List<String> _parseUniqueTrimmedStrings(
+  Object? value,
+  String field,
+  int minLen,
+  int maxLen,
+  int maxChars,
+) {
+  if (value is! List) _err('invalid_json', field);
+  if (value.length < minLen || value.length > maxLen) {
+    _err('invalid_json', field);
+  }
+  final out = <String>[];
+  for (final item in value) {
+    final cleaned = _checkTrimmedString(item, field, maxChars);
+    if (out.contains(cleaned)) _err('invalid_json', field);
+    out.add(cleaned);
+  }
+  return out;
+}
+
+bool _validPackId(String id) {
+  if (id.isEmpty || id.length > 64) return false;
+  final units = id.codeUnits;
+  if (!_isAsciiAlnum(units.first)) return false;
+  return units.every(
+    (int c) => _isAsciiAlnum(c) || c == 0x2e || c == 0x5f || c == 0x2d,
+  );
+}
+
+bool _validRuleId(String id) {
+  if (id.isEmpty || id.length > 128) return false;
+  final units = id.codeUnits;
+  if (!_isAsciiAlnum(units.first)) return false;
+  return units.every(
+    (int c) => _isAsciiAlnum(c) || c == 0x2e || c == 0x5f || c == 0x2d,
+  );
+}
+
+bool _isAsciiAlnum(int c) =>
+    (c >= 0x30 && c <= 0x39) ||
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a);
+
+bool _isAsciiPkgChar(int c) =>
+    _isAsciiAlnum(c) || c == 0x5f || c == 0x2e || c == 0x2d;
 
 bool _validPkgSpec(String spec) {
   if (spec.isEmpty || spec.length > 128) return false;
   if (spec.startsWith('.') || spec.contains('..')) return false;
-  return _pkgSpecPattern.hasMatch(spec);
+  return spec.codeUnits.every(_isAsciiPkgChar);
 }
 
-bool _validSceneId(String id) => _sceneIdPattern.hasMatch(id);
-
-Never _err(String code) => throw AutoSubException(code);
-
-int _requireInt(dynamic value) {
-  if (value is int) return value;
-  _err('invalid_json');
+bool _validSceneId(String id) {
+  if (id.isEmpty || id.length > 128) return false;
+  return id.codeUnits.every(
+    (int c) =>
+        _isAsciiAlnum(c) || c == 0x5f || c == 0x2e || c == 0x3a || c == 0x2d,
+  );
 }
 
-String _requireString(dynamic value) {
-  if (value is String) return value;
-  _err('invalid_json');
-}
-
-String? _optionalCleanString(dynamic value, int maxChars) {
-  if (value == null) return null;
-  if (value is! String) _err('invalid_json');
-  final cleaned = _cleanText(value, maxChars);
-  return cleaned.isEmpty ? null : cleaned;
-}
-
-String _cleanText(String s, int maxChars) {
-  final filtered = String.fromCharCodes(
-    s.runes.where((int c) => !(c < 0x20 || (c >= 0x7f && c <= 0x9f))),
-  ).trim();
-  final runes = filtered.runes.toList();
-  if (runes.length <= maxChars) return filtered;
-  return String.fromCharCodes(runes.take(maxChars));
-}
-
-void _validateModesArray(dynamic value) {
-  if (value is! List) _err('invalid_json');
-  for (final item in value) {
-    if (item is! String) _err('invalid_json');
-    if (item != 'a11y' && item != 'notice' && item != 'ocr') {
-      _err('invalid_json');
-    }
-  }
-}
+// ===== v1 结构校验 =====
 
 ParsedPack _validateV1(Map<String, dynamic> root, List<int> bytes) {
-  final schema = root['schema'];
-  if (schema is! int) _err('invalid_json');
-  if (schema != 1) _err('unsupported_schema');
-  final id = _requireString(root['id']);
-  if (!_validPackId(id)) _err('invalid_json');
-  final name = _requireString(root['name']);
-  if (name.trim().isEmpty || name.runes.length > 200) _err('invalid_json');
-  final version = _requireInt(root['version']);
-  if (version < 0) _err('invalid_json');
-  final minEngine = _requireInt(root['minEngine']);
-  if (minEngine < 0) _err('invalid_json');
-  if (minEngine > kEngineV1) _err('min_engine_too_new');
+  _checkNoControls(root, '');
+  _checkUnknownKeys(root, _topKeys, '');
 
+  if (!root.containsKey('schema')) _err('invalid_json', 'schema');
+  final schema = root['schema'];
+  if (!strictJsonIsMathInteger(schema)) _err('invalid_json', 'schema');
+  if (schema is! int || schema != 1) _err('unsupported_schema', 'schema');
+
+  if (!root.containsKey('id')) _err('invalid_json', 'id');
+  final idValue = root['id'];
+  if (idValue is! String) _err('invalid_json', 'id');
+  if (!_validPackId(idValue)) _err('invalid_json', 'id');
+
+  if (!root.containsKey('name')) _err('invalid_json', 'name');
+  final name = _checkTrimmedString(root['name'], 'name', 200);
+
+  if (!root.containsKey('version')) _err('invalid_json', 'version');
+  final versionValue = _requireI64(root['version'], 'version');
+  if (versionValue < 0 || versionValue > 4294967295) {
+    _err('invalid_json', 'version');
+  }
+
+  if (!root.containsKey('minEngine')) _err('invalid_json', 'minEngine');
+  final minEngineValue = _requireI64(root['minEngine'], 'minEngine');
+  if (minEngineValue < 0) _err('invalid_json', 'minEngine');
+  if (minEngineValue > kEngineV1) _err('min_engine_too_new', 'minEngine');
+
+  if (!root.containsKey('apps')) _err('invalid_json', 'apps');
   final rawApps = root['apps'];
-  if (rawApps is! List) _err('invalid_json');
-  if (rawApps.isEmpty) _err('invalid_json');
-  if (rawApps.length > _maxAppsPerPack) _err('too_many_rules');
+  if (rawApps is! List) _err('invalid_json', 'apps');
+  if (rawApps.isEmpty) _err('invalid_json', 'apps');
 
   final declaredSceneIds = <String>{};
+  final ruleIds = <String>{};
   var totalRules = 0;
-  for (final rawApp in rawApps) {
-    if (rawApp is! Map) _err('invalid_json');
-    final app = Map<String, dynamic>.from(rawApp);
+  for (var appIndex = 0; appIndex < rawApps.length; appIndex++) {
+    if (appIndex >= _maxAppsPerPack) {
+      _err('too_many_rules', 'apps[$appIndex]');
+    }
+    final appBase = 'apps[$appIndex]';
+    final app = _requireObject(rawApps[appIndex], appBase, 'invalid_json');
+    _checkUnknownKeys(app, _appKeys, appBase);
+
+    final pkgField = '$appBase.packageNames';
+    if (!app.containsKey('packageNames')) _err('invalid_json', pkgField);
     final pkgValues = app['packageNames'];
-    if (pkgValues is! List) _err('invalid_json');
-    if (pkgValues.isEmpty) _err('invalid_json');
+    if (pkgValues is! List) _err('invalid_json', pkgField);
+    if (pkgValues.isEmpty || pkgValues.length > 20) {
+      _err('invalid_json', pkgField);
+    }
+    final packageNames = <String>[];
     for (final p in pkgValues) {
-      if (p is! String) _err('invalid_json');
-      if (!_validPkgSpec(p)) _err('invalid_json');
-    }
-    _optionalCleanString(app['name'], 200);
-    if (app.containsKey('modes')) _validateModesArray(app['modes']);
-
-    final appScenes = <String>{};
-    if (app.containsKey('scenes')) {
-      final sceneValues = app['scenes'];
-      if (sceneValues is! List) _err('invalid_scene');
-      for (final sceneValue in sceneValues) {
-        if (sceneValue is! Map) _err('invalid_scene');
-        final scene = Map<String, dynamic>.from(sceneValue);
-        final sid = scene['id'];
-        if (sid is! String) _err('invalid_scene');
-        if (!_validSceneId(sid)) _err('invalid_scene');
-        if (declaredSceneIds.contains(sid)) _err('invalid_scene');
-        declaredSceneIds.add(sid);
-        appScenes.add(sid);
-        _optionalCleanString(scene['name'], 100);
-        _optionalCleanString(scene['nameEn'], 100);
-        if (scene.containsKey('aliases') && scene['aliases'] != null) {
-          final aliases = scene['aliases'];
-          if (aliases is! List) {
-            _err('invalid_scene');
-          }
-          if (aliases.length > 10) _err('invalid_scene');
-          for (final alias in aliases) {
-            if (alias is! String) _err('invalid_scene');
-          }
-        }
-      }
+      if (p is! String) _err('invalid_json', pkgField);
+      if (!_validPkgSpec(p)) _err('invalid_json', pkgField);
+      if (packageNames.contains(p)) _err('invalid_json', pkgField);
+      packageNames.add(p);
     }
 
+    final scenesField = '$appBase.scenes';
+    if (!app.containsKey('scenes')) _err('invalid_scene', scenesField);
+    final sceneValues = app['scenes'];
+    if (sceneValues is! List) _err('invalid_scene', scenesField);
+    if (sceneValues.isEmpty || sceneValues.length > 100) {
+      _err('invalid_scene', scenesField);
+    }
+    final appSceneIds = <String>{};
+    for (var sceneIndex = 0; sceneIndex < sceneValues.length; sceneIndex++) {
+      final sceneBase = '$scenesField[$sceneIndex]';
+      _parseScene(
+        sceneValues[sceneIndex],
+        sceneBase,
+        declaredSceneIds,
+        appSceneIds,
+      );
+    }
+
+    final rulesField = '$appBase.rules';
+    if (!app.containsKey('rules')) _err('invalid_json', rulesField);
     final rulesValues = app['rules'];
-    if (rulesValues is! List) _err('invalid_json');
-    final ruleIds = <String>{};
-    for (final ruleValue in rulesValues) {
+    if (rulesValues is! List) _err('invalid_json', rulesField);
+    if (rulesValues.isEmpty) _err('invalid_json', rulesField);
+    for (var ruleIndex = 0; ruleIndex < rulesValues.length; ruleIndex++) {
       totalRules++;
-      if (totalRules > _maxRulesPerPack) _err('too_many_rules');
-      if (ruleValue is! Map) _err('invalid_json');
-      final rule = Map<String, dynamic>.from(ruleValue);
-      final ruleId = _requireString(rule['id']);
-      if (ruleId.isEmpty || ruleId.runes.length > 128) _err('invalid_json');
-      if (!ruleIds.add(ruleId)) _err('invalid_json');
-      _optionalCleanString(rule['name'], 200);
-      final modeText = _requireString(rule['mode']);
-      if (modeText != 'a11y' && modeText != 'notice' && modeText != 'ocr') {
-        _err('invalid_json');
+      final ruleBase = '$rulesField[$ruleIndex]';
+      if (totalRules > _maxRulesPerPack) {
+        _err('too_many_rules', ruleBase);
       }
-      final scene = rule['scene'];
-      if (scene is! String) _err('invalid_scene');
-      if (!_validSceneId(scene)) _err('invalid_scene');
-      if (!appScenes.contains(scene) && !kBuiltinSceneIds.contains(scene)) {
-        _err('invalid_scene');
-      }
-      if (rule.containsKey('modes')) _validateModesArray(rule['modes']);
-      if (rule.containsKey('version')) {
-        _validateVersionConstraint(rule['version']);
-      }
-      if (!rule.containsKey('when')) _err('invalid_json');
-      _validateWhen(rule['when']);
-      if (rule.containsKey('extract')) _validateExtract(rule['extract']);
-      if (!rule.containsKey('emit')) _err('invalid_json');
-      _validateEmit(rule['emit']);
-      if (rule.containsKey('examples') && rule['examples'] is! List) {
-        _err('invalid_json');
-      }
+      _parseRule(rulesValues[ruleIndex], ruleBase, appSceneIds, ruleIds);
     }
+    _optionalTrimmed(app, 'name', '$appBase.name', 200);
   }
 
-  // 可选元数据基础类型/长度校验（不因协议、跨 host 或绝对 URL 拒绝整包）。
   String? updateUrl;
-  if (root.containsKey('updateUrl') && root['updateUrl'] != null) {
-    updateUrl = _validateMetaUrl(root['updateUrl']);
+  if (root.containsKey('updateUrl')) {
+    updateUrl = _checkUrlString(root['updateUrl'], 'updateUrl');
   }
   String? checkUpdateUrl;
-  if (root.containsKey('checkUpdateUrl') && root['checkUpdateUrl'] != null) {
-    checkUpdateUrl = _validateMetaUrl(root['checkUpdateUrl']);
+  if (root.containsKey('checkUpdateUrl')) {
+    checkUpdateUrl = _checkUrlString(root['checkUpdateUrl'], 'checkUpdateUrl');
   }
   String? author;
-  if (root.containsKey('author') && root['author'] != null) {
-    author = _requireString(root['author']);
+  if (root.containsKey('author')) {
+    author = _checkTrimmedString(root['author'], 'author', 100);
   }
   String? supportUri;
-  if (root.containsKey('supportUri') && root['supportUri'] != null) {
-    supportUri = _requireString(root['supportUri']);
+  if (root.containsKey('supportUri')) {
+    supportUri = _checkUrlString(root['supportUri'], 'supportUri');
   }
 
   return ParsedPack(
-    id: id,
+    id: idValue,
     name: name,
-    version: version,
-    minEngine: minEngine,
+    version: versionValue,
+    minEngine: minEngineValue,
     appCount: rawApps.length,
     ruleCount: totalRules,
     updateUrl: updateUrl,
@@ -622,187 +546,383 @@ ParsedPack _validateV1(Map<String, dynamic> root, List<int> bytes) {
   );
 }
 
-String _validateMetaUrl(dynamic raw) {
-  if (raw is! String) _err('invalid_json');
-  if (raw.length > 2048) _err('invalid_json');
-  if (raw.runes.any((int c) => c < 0x20 || c == 0x7f)) _err('invalid_json');
-  return raw;
-}
+void _parseScene(
+  Object? value,
+  String base,
+  Set<String> declaredSceneIds,
+  Set<String> appSceneIds,
+) {
+  final scene = _requireObject(value, base, 'invalid_scene');
+  _checkUnknownKeys(scene, _sceneKeys, base);
 
-void _validateVersionConstraint(dynamic value) {
-  if (value == null) return;
-  if (value is! Map) _err('invalid_json');
-  final map = Map<String, dynamic>.from(value);
-  for (final entry in map.entries) {
-    final key = entry.key;
-    final val = entry.value;
-    if (key == 'codes') {
-      if (val is! Map) _err('invalid_json');
-      for (final ce in Map<String, dynamic>.from(val).entries) {
-        if (ce.key == 'min' || ce.key == 'max') {
-          _requireInt(ce.value);
-        } else if (ce.key == 'any') {
-          if (ce.value is! List) _err('invalid_json');
-          for (final item in ce.value as List) {
-            _requireInt(item);
-          }
-        } else {
-          _err('unsupported_rule_feature');
-        }
+  final idField = '$base.id';
+  final id = scene['id'];
+  if (id is! String) _err('invalid_scene', idField);
+  if (!_validSceneId(id)) _err('invalid_scene', idField);
+  if (!declaredSceneIds.add(id)) _err('invalid_scene', idField);
+  appSceneIds.add(id);
+
+  _optionalTrimmed(scene, 'name', '$base.name', 100);
+  _optionalTrimmed(scene, 'nameEn', '$base.nameEn', 100);
+  if (scene.containsKey('aliases')) {
+    final aliasesField = '$base.aliases';
+    final aliases = scene['aliases'];
+    if (aliases is! List) _err('invalid_scene', aliasesField);
+    if (aliases.length > 10) _err('invalid_scene', aliasesField);
+    final seen = <String>[];
+    for (final item in aliases) {
+      if (item is! String) _err('invalid_scene', aliasesField);
+      if (item.runes.any(_isForbiddenControlRune)) {
+        _err('invalid_json', aliasesField);
       }
-    } else if (key == 'excludeCodes') {
-      if (val is! List) _err('invalid_json');
-      for (final item in val) {
-        _requireInt(item);
-      }
-    } else if (key == 'names') {
-      if (val is! Map) _err('invalid_json');
-      for (final ne in Map<String, dynamic>.from(val).entries) {
-        if (ne.key == 'prefix') {
-          final p = ne.value is String
-              ? ne.value as String
-              : _err('invalid_json');
-          if (p.isEmpty || p.runes.length > 64) _err('invalid_json');
-        } else if (ne.key == 'any') {
-          if (ne.value is! List) _err('invalid_json');
-          for (final item in ne.value as List) {
-            if (item is! String) _err('invalid_json');
-          }
-        } else {
-          _err('unsupported_rule_feature');
-        }
-      }
-    } else {
-      _err('unsupported_rule_feature');
+      final trimmed = _asciiTrim(item);
+      final len = trimmed.runes.length;
+      if (len == 0 || len > 50) _err('invalid_scene', aliasesField);
+      if (seen.contains(trimmed)) _err('invalid_scene', aliasesField);
+      seen.add(trimmed);
     }
   }
 }
 
-void _validateWhen(dynamic value) {
-  if (value is! Map) _err('invalid_json');
-  final map = Map<String, dynamic>.from(value);
-  for (final key in map.keys) {
-    if (key == 'all' || key == 'any' || key == 'none') {
-      _validateConditions(map[key]);
-    } else if (key == 'activityIds' || key == 'excludeActivityIds') {
-      final v = map[key];
-      if (v is! List) _err('invalid_json');
-      for (final item in v) {
-        if (item is! String) _err('invalid_json');
-      }
-    } else if (key == 'pageKind') {
-      final v = map[key];
-      const allowed = <String>{
-        'PaySuccess',
-        'ReceiveSuccess',
-        'TransferSuccess',
-        'BillDetail',
-        'Unknown',
-      };
-      if (v is! String || !allowed.contains(v)) _err('invalid_json');
-    } else {
-      _err('unsupported_rule_feature');
+void _parseRule(
+  Object? value,
+  String base,
+  Set<String> appSceneIds,
+  Set<String> ruleIds,
+) {
+  final rule = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(rule, _ruleKeys, base);
+
+  final idField = '$base.id';
+  final id = rule['id'];
+  if (id is! String) _err('invalid_json', idField);
+  if (!_validRuleId(id)) _err('invalid_json', idField);
+  if (!ruleIds.add(id)) _err('invalid_json', idField);
+
+  _optionalTrimmed(rule, 'name', '$base.name', 200);
+
+  final modeField = '$base.mode';
+  final mode = rule['mode'];
+  if (mode is! String) _err('invalid_json', modeField);
+  if (mode != 'a11y' && mode != 'notice' && mode != 'ocr') {
+    _err('invalid_json', modeField);
+  }
+
+  final sceneField = '$base.scene';
+  final scene = rule['scene'];
+  if (scene is! String) _err('invalid_scene', sceneField);
+  if (!_validSceneId(scene)) _err('invalid_scene', sceneField);
+  if (!appSceneIds.contains(scene)) _err('invalid_scene', sceneField);
+
+  if (rule.containsKey('version')) {
+    _validateVersionConstraint(rule['version'], '$base.version');
+  }
+
+  final whenField = '$base.when';
+  if (!rule.containsKey('when')) _err('invalid_json', whenField);
+  _validateWhen(rule['when'], whenField);
+
+  Set<String> declaredExtract = <String>{};
+  if (rule.containsKey('extract')) {
+    declaredExtract = _validateExtract(rule['extract'], '$base.extract');
+  }
+
+  final emitField = '$base.emit';
+  if (!rule.containsKey('emit')) _err('invalid_json', emitField);
+  _validateEmit(rule['emit'], emitField, declaredExtract);
+
+  if (rule.containsKey('examples')) {
+    _validateExamples(rule['examples'], '$base.examples');
+  }
+}
+
+void _validateVersionConstraint(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _versionKeys, base);
+  if (map.isEmpty) _err('invalid_json', base);
+
+  if (map.containsKey('names')) {
+    _validateNames(map['names'], '$base.names');
+  }
+  if (map.containsKey('codes')) {
+    _validateCodes(map['codes'], '$base.codes');
+  }
+  if (map.containsKey('excludeCodes')) {
+    _parseUniqueI64Array(
+      map['excludeCodes'],
+      '$base.excludeCodes',
+      1,
+      50,
+      nonNegative: true,
+    );
+  }
+  if (!map.containsKey('names') &&
+      !map.containsKey('codes') &&
+      !map.containsKey('excludeCodes')) {
+    _err('invalid_json', base);
+  }
+}
+
+void _validateNames(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _namesKeys, base);
+  if (map.isEmpty) _err('invalid_json', base);
+  if (map.containsKey('prefix')) {
+    _checkTrimmedString(map['prefix'], '$base.prefix', 64);
+  }
+  if (map.containsKey('any')) {
+    _parseUniqueTrimmedStrings(map['any'], '$base.any', 1, 50, 64);
+  }
+  if (!map.containsKey('prefix') && !map.containsKey('any')) {
+    _err('invalid_json', base);
+  }
+}
+
+void _validateCodes(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _codesKeys, base);
+  if (map.isEmpty) _err('invalid_json', base);
+  int? min;
+  int? max;
+  if (map.containsKey('min')) {
+    min = _requireNonnegI64(map['min'], '$base.min');
+  }
+  if (map.containsKey('max')) {
+    max = _requireNonnegI64(map['max'], '$base.max');
+  }
+  if (map.containsKey('any')) {
+    _parseUniqueI64Array(map['any'], '$base.any', 1, 50, nonNegative: true);
+  }
+  if (min == null && max == null && !map.containsKey('any')) {
+    _err('invalid_json', base);
+  }
+  if (min != null && max != null && min > max) {
+    _err('invalid_json', '$base.max');
+  }
+}
+
+void _validateWhen(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _whenKeys, base);
+  if (map.containsKey('activityIds')) {
+    _validateActivityIds(map['activityIds'], '$base.activityIds');
+  }
+  if (map.containsKey('excludeActivityIds')) {
+    _validateActivityIds(map['excludeActivityIds'], '$base.excludeActivityIds');
+  }
+  for (final key in <String>['all', 'any', 'none']) {
+    if (map.containsKey(key)) {
+      _validateConditions(map[key], '$base.$key');
+    }
+  }
+  if (map.containsKey('pageKind')) {
+    final v = map['pageKind'];
+    if (v is! String || !_pageKinds.contains(v)) {
+      _err('invalid_json', '$base.pageKind');
     }
   }
 }
 
-void _validateConditions(dynamic value) {
-  if (value is! List) _err('invalid_json');
+void _validateActivityIds(Object? value, String field) {
+  if (value is! List) _err('invalid_json', field);
+  if (value.isEmpty || value.length > 50) _err('invalid_json', field);
+  final seen = <String>[];
   for (final item in value) {
-    if (item is! Map) _err('invalid_json');
-    final map = Map<String, dynamic>.from(item);
-    final text = map['text'];
-    if (text is String) {
-      if (text.isEmpty) _err('invalid_json');
-    } else if (text is Map) {
-      _err('unsupported_rule_feature');
-    } else {
-      _err('invalid_json');
-    }
+    final id = _checkOriginalString(item, field, 256);
+    if (seen.contains(id)) _err('invalid_json', field);
+    seen.add(id);
   }
 }
 
-void _validateExtract(dynamic value) {
-  if (value == null) return;
-  if (value is! Map) _err('invalid_json');
-  const allowedKeys = <String>{
-    'amount',
-    'merchant',
-    'orderId',
-    'time',
-    'account',
-    'accountTo',
-    'note',
-  };
-  for (final entry in Map<String, dynamic>.from(value).entries) {
-    if (!allowedKeys.contains(entry.key)) _err('unsupported_rule_feature');
-    final field = entry.value;
-    if (field is! Map) _err('invalid_json');
-    final map = Map<String, dynamic>.from(field);
-    var from = '';
-    var type = 'string';
-    String? label;
-    for (final fe in map.entries) {
-      final k = fe.key;
-      final v = fe.value;
-      if (k == 'from') {
-        from = v is String ? v : _err('invalid_json');
-      } else if (k == 'type') {
-        type = v is String ? v : _err('invalid_json');
-      } else if (k == 'label') {
-        if (v != null && v is! String) _err('invalid_json');
-        label = v as String?;
-      } else if (k == 'take') {
-        if (v != null && v is! String) _err('invalid_json');
-      } else if (k == 'optional') {
-        if (v is! bool) _err('invalid_json');
-      } else {
-        _err('unsupported_rule_feature');
+void _validateConditions(Object? value, String base) {
+  if (value is! List) _err('invalid_json', base);
+  if (value.isEmpty || value.length > 50) _err('invalid_json', base);
+  for (var i = 0; i < value.length; i++) {
+    _validateCondition(value[i], '$base[$i]');
+  }
+}
+
+void _validateCondition(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  for (final key in map.keys) {
+    if (key != 'text' && key != 'pair') {
+      _err('unsupported_rule_feature', _joinPath(base, key));
+    }
+  }
+  if (map.isEmpty) _err('invalid_json', base);
+  if (map.length > 1) _err('invalid_json', base);
+  if (map.containsKey('text')) {
+    _checkOriginalString(map['text'], '$base.text', _maxStringChars);
+    return;
+  }
+  if (map.containsKey('pair')) {
+    final pairField = '$base.pair';
+    final pair = _requireObject(map['pair'], pairField, 'invalid_json');
+    _checkUnknownKeys(pair, _pairKeys, pairField);
+    final labelField = '$pairField.label';
+    if (!pair.containsKey('label')) _err('invalid_json', labelField);
+    _checkTrimmedString(pair['label'], labelField, 200);
+    if (pair.containsKey('value')) {
+      final v = pair['value'];
+      final valueField = '$pairField.value';
+      if (v is! String) _err('invalid_json', valueField);
+      if (v != 'nextLine' && v != 'sameLine' && v != 'nextText') {
+        _err('invalid_json', valueField);
       }
     }
-    const allowedFrom = <String>{
-      'label',
-      'lineAfter.label',
-      'notice.title',
-      'notice.text',
-      'now',
-    };
-    if (!allowedFrom.contains(from)) _err('unsupported_rule_feature');
-    const allowedTypes = <String>{'string', 'decimal', 'int', 'epochMs'};
-    if (!allowedTypes.contains(type)) _err('unsupported_rule_feature');
-    if ((from == 'label' || from == 'lineAfter.label') && label == null) {
-      _err('invalid_json');
+    return;
+  }
+  _err('invalid_json', base);
+}
+
+Set<String> _validateExtract(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _extractFields, base);
+  final declared = <String>{};
+  for (final key in _extractFieldOrder) {
+    if (map.containsKey(key)) {
+      _validateExtractField(map[key], '$base.$key');
+      declared.add(key);
+    }
+  }
+  return declared;
+}
+
+void _validateExtractField(Object? value, String base) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _extractFieldProps, base);
+
+  final fromField = '$base.from';
+  if (!map.containsKey('from')) _err('invalid_json', fromField);
+  final from = map['from'];
+  if (from is! String) _err('invalid_json', fromField);
+  const allowedFrom = <String>{
+    'label',
+    'lineAfter.label',
+    'notice.title',
+    'notice.text',
+    'now',
+  };
+  if (!allowedFrom.contains(from)) _err('invalid_json', fromField);
+
+  final typeField = '$base.type';
+  var valueType = 'string';
+  if (map.containsKey('type')) {
+    final t = map['type'];
+    if (t is! String) _err('invalid_json', typeField);
+    if (t != 'string' && t != 'decimal' && t != 'int' && t != 'epochMs') {
+      _err('invalid_json', typeField);
+    }
+    valueType = t;
+  }
+
+  final isLabelSource = from == 'label' || from == 'lineAfter.label';
+  final labelField = '$base.label';
+  if (isLabelSource) {
+    if (!map.containsKey('label')) _err('invalid_json', labelField);
+    _checkTrimmedString(map['label'], labelField, 200);
+  } else if (map.containsKey('label')) {
+    _err('invalid_json', labelField);
+  }
+
+  final takeField = '$base.take';
+  if (isLabelSource) {
+    if (map.containsKey('take')) {
+      final take = map['take'];
+      if (take is! String) _err('invalid_json', takeField);
+      if (take != 'nextLine' && take != 'sameLine' && take != 'nextText') {
+        _err('invalid_json', takeField);
+      }
+    }
+  } else if (map.containsKey('take')) {
+    _err('invalid_json', takeField);
+  }
+
+  if (from == 'now' && valueType != 'string') {
+    _err('invalid_json', typeField);
+  }
+
+  if (map.containsKey('optional')) {
+    if (map['optional'] is! bool) _err('invalid_json', '$base.optional');
+  }
+}
+
+void _validateEmit(Object? value, String base, Set<String> declaredExtract) {
+  final map = _requireObject(value, base, 'invalid_json');
+  _checkUnknownKeys(map, _emitKeys, base);
+
+  final typeField = '$base.type';
+  if (!map.containsKey('type')) _err('invalid_json', typeField);
+  final type = map['type'];
+  if (type is! String) _err('invalid_json', typeField);
+  if (type != 'expense' && type != 'income' && type != 'transfer') {
+    _err('invalid_json', typeField);
+  }
+
+  final amountField = '$base.amount';
+  if (!map.containsKey('amount')) _err('invalid_json', amountField);
+  _validateTemplateString(map['amount'], amountField, declaredExtract);
+
+  for (final key in _emitOptionalKeys) {
+    if (map.containsKey(key)) {
+      _validateTemplateString(map[key], '$base.$key', declaredExtract);
     }
   }
 }
 
-void _validateEmit(dynamic value) {
-  if (value is! Map) _err('invalid_json');
-  const allowedKeys = <String>{
-    'type',
-    'amount',
-    'currency',
-    'time',
-    'merchant',
-    'note',
-    'accountFrom',
-    'accountTo',
-    'orderId',
-    'categoryHint',
-    'item',
-    'channel',
-  };
-  String? kind;
-  String? amount;
-  for (final entry in Map<String, dynamic>.from(value).entries) {
-    if (!allowedKeys.contains(entry.key)) _err('unsupported_rule_feature');
-    final v = entry.value;
-    if (v is! String) _err('invalid_json');
-    if (entry.key == 'type') kind = v;
-    if (entry.key == 'amount') amount = v;
+void _validateTemplateString(
+  Object? value,
+  String field,
+  Set<String> declaredExtract,
+) {
+  final template = _checkOriginalString(value, field, _maxStringChars);
+  var i = 0;
+  while (i < template.length) {
+    final c = template.codeUnitAt(i);
+    if (c == 0x7b) {
+      final close = template.indexOf('}', i + 1);
+      if (close < 0) _err('invalid_json', field);
+      final content = template.substring(i + 1, close);
+      if (content.isEmpty || content.contains('{')) {
+        _err('invalid_json', field);
+      }
+      var name = content;
+      var optional = false;
+      if (content.endsWith('?')) {
+        name = content.substring(0, content.length - 1);
+        optional = true;
+      }
+      if (name == 'now') {
+        if (optional) _err('invalid_json', field);
+      } else if (!declaredExtract.contains(name)) {
+        _err('invalid_json', field);
+      }
+      i = close + 1;
+    } else if (c == 0x7d) {
+      _err('invalid_json', field);
+    } else {
+      i++;
+    }
   }
-  if ((kind == null || kind.trim().isEmpty) ||
-      (amount == null || amount.trim().isEmpty)) {
-    _err('invalid_json');
+}
+
+void _validateExamples(Object? value, String base) {
+  if (value is! List) _err('invalid_json', base);
+  if (value.length > 5) _err('invalid_json', base);
+  for (var i = 0; i < value.length; i++) {
+    final itemBase = '$base[$i]';
+    final item = _requireObject(value[i], itemBase, 'invalid_json');
+    _checkUnknownKeys(item, _exampleKeys, itemBase);
+    if (item.containsKey('name')) {
+      _checkTrimmedString(item['name'], '$itemBase.name', 100);
+    }
+    final textsField = '$itemBase.texts';
+    if (!item.containsKey('texts')) _err('invalid_json', textsField);
+    final texts = item['texts'];
+    if (texts is! List) _err('invalid_json', textsField);
+    if (texts.isEmpty || texts.length > 50) _err('invalid_json', textsField);
+    for (var j = 0; j < texts.length; j++) {
+      _checkOriginalString(texts[j], '$textsField[$j]', _maxStringChars);
+    }
   }
 }

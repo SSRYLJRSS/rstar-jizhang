@@ -1,12 +1,11 @@
 // 订阅 UI 视图模型、错误码映射与更新流程结果类型（ADR-0082 §5）。
 library;
 
-import 'dart:convert';
-
 import '../../l10n.dart';
 import '../../rust/api.dart';
 import 'auto_rules_fetch.dart';
 import 'auto_subscription_parser.dart';
+import 'strict_json.dart';
 
 /// 从异常/错误串提取稳定错误码（不把原始长文本当用户文案）。
 String errorCodeOf(Object error) {
@@ -30,7 +29,6 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'invalid_utf8' => s.autoSubErrorInvalidUtf8,
     'invalid_json' => s.autoSubErrorInvalidJson,
     'json5_unsupported' => s.autoSubErrorJson5,
-    'gkd_unsupported' => s.autoSubErrorGkd,
     'zip_unsupported' => s.autoSubErrorZip,
     'unsupported_schema' => s.autoSubErrorUnsupportedSchema,
     'min_engine_too_new' => s.autoSubErrorMinEngine,
@@ -78,7 +76,7 @@ class SubscriptionPackMeta {
 /// 从 wrapper JSON 文本提取 `pack` 元数据；解析失败返回空（不崩、不猜）。
 SubscriptionPackMeta packMetaFromWrapperBytes(List<int> bytes) {
   try {
-    final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: false));
+    final decoded = decodeStrictJsonBytes(bytes, maxBytes: kMaxWrapperBytes);
     if (decoded is! Map) return SubscriptionPackMeta.empty;
     final pack = decoded['pack'];
     if (pack is! Map) return SubscriptionPackMeta.empty;

@@ -11,7 +11,7 @@ use rstar_autoparse::catalog::{
     self, RuleMode, VersionSpec, ACTIVE_WATCHED_APPS, BUILTIN_OCR_PACKAGES, CANONICAL_APPS, SCENES,
 };
 use rstar_autoparse::overrides::Overrides;
-use rstar_autoparse::v1json::{self, FormatProbe, JsonValue};
+use rstar_autoparse::v1json::{self, JsonValue};
 use rstar_autoparse::v1rules::{self, V1RulePack, V1VersionConstraint};
 use sha2::{Digest, Sha256};
 
@@ -248,15 +248,8 @@ fn parse_pack_raw(raw: &[u8]) -> Result<(V1RulePack, String, String), String> {
     if raw.len() > MAX_PACK_BYTES {
         return Err("file_too_large".to_string());
     }
-    match v1json::probe_format(raw) {
-        FormatProbe::StrictJson => {}
-        FormatProbe::GkdUnsupported => return Err("gkd_unsupported".to_string()),
-        FormatProbe::Json5Unsupported => return Err("json5_unsupported".to_string()),
-        FormatProbe::ZipUnsupported => return Err("zip_unsupported".to_string()),
-    }
-    let text = std::str::from_utf8(raw).map_err(|_| "invalid_utf8".to_string())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = v1json::parse(text).map_err(|e| e.code.to_string())?;
+    let value = v1json::parse_raw(raw, MAX_PACK_BYTES)
+        .map_err(|e| v1json::public_code(e.code).to_string())?;
     let pack = v1rules::compile_pack(&value).map_err(|e| e.code.to_string())?;
     let mut canonical = String::new();
     canonical_json(&value, &mut canonical);
@@ -264,14 +257,19 @@ fn parse_pack_raw(raw: &[u8]) -> Result<(V1RulePack, String, String), String> {
     Ok((pack, canonical, pack_sha256))
 }
 
-/// 解析并校验 wrapper 字节。
-pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> {
-    if bytes.len() > MAX_SUB_BYTES {
-        return Err("file_too_large".to_string());
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| "invalid_utf8".to_string())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = v1json::parse(text).map_err(|e| e.code.to_string())?;
+/// wrapper 信封元数据（不含 pack 校验）；用于旧/损坏 wrapper 更新时保留来源字段。
+struct WrapperEnvelope {
+    enabled: bool,
+    imported_at_ms: i64,
+    updated_at_ms: i64,
+    source_kind: String,
+    source_url: Option<String>,
+    source_file_name: Option<String>,
+    update_base_url: Option<String>,
+    display_name: Option<String>,
+}
+
+fn parse_wrapper_envelope(value: &JsonValue) -> Result<WrapperEnvelope, String> {
     if !matches!(value, JsonValue::Object(_)) {
         return Err("invalid_json".to_string());
     }
@@ -304,8 +302,8 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     if source_kind != "link" && source_kind != "file" {
         return Err("invalid_json".to_string());
     }
-    let source_url = parse_opt_string(&value, "sourceUrl", true)?;
-    let source_file_name = parse_opt_string(&value, "sourceFileName", true)?;
+    let source_url = parse_opt_string(value, "sourceUrl", true)?;
+    let source_file_name = parse_opt_string(value, "sourceFileName", true)?;
     if source_kind == "link" {
         if source_file_name.is_some() || !source_url.as_deref().is_some_and(is_https_url_basic) {
             return Err("invalid_json".to_string());
@@ -317,15 +315,40 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     {
         return Err("invalid_json".to_string());
     }
-    let update_base_url = parse_opt_string(&value, "updateBaseUrl", true)?;
+    let update_base_url = parse_opt_string(value, "updateBaseUrl", true)?;
     if let Some(url) = update_base_url.as_deref() {
         if !is_https_url_basic(url) {
             return Err("invalid_json".to_string());
         }
     }
     let display_name =
-        normalize_display_name(parse_opt_string(&value, "displayName", true)?.as_deref())
+        normalize_display_name(parse_opt_string(value, "displayName", true)?.as_deref())
             .map_err(|_| "invalid_json".to_string())?;
+    Ok(WrapperEnvelope {
+        enabled,
+        imported_at_ms,
+        updated_at_ms,
+        source_kind,
+        source_url,
+        source_file_name,
+        update_base_url,
+        display_name,
+    })
+}
+
+fn parse_wrapper_envelope_bytes(bytes: &[u8]) -> Option<WrapperEnvelope> {
+    let value = v1json::parse_raw(bytes, MAX_SUB_BYTES).ok()?;
+    parse_wrapper_envelope(&value).ok()
+}
+
+/// 解析并校验 wrapper 字节。
+pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> {
+    if bytes.len() > MAX_SUB_BYTES {
+        return Err("file_too_large".to_string());
+    }
+    let value = v1json::parse_raw(bytes, MAX_SUB_BYTES)
+        .map_err(|e| v1json::public_code(e.code).to_string())?;
+    let envelope = parse_wrapper_envelope(&value)?;
     let pack_value = value
         .get("pack")
         .ok_or_else(|| "invalid_json".to_string())?;
@@ -345,14 +368,14 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     }
     Ok(SubscriptionWrapper {
         storage_version: 1,
-        enabled,
-        imported_at_ms,
-        updated_at_ms,
-        source_kind,
-        source_url,
-        source_file_name,
-        update_base_url,
-        display_name,
+        enabled: envelope.enabled,
+        imported_at_ms: envelope.imported_at_ms,
+        updated_at_ms: envelope.updated_at_ms,
+        source_kind: envelope.source_kind,
+        source_url: envelope.source_url,
+        source_file_name: envelope.source_file_name,
+        update_base_url: envelope.update_base_url,
+        display_name: envelope.display_name,
         pack,
         pack_json,
         pack_sha256: computed_sha,
@@ -583,11 +606,12 @@ pub fn import_pack(
     let (pack, pack_json, pack_sha256) = parse_pack_raw(raw)?;
     let target = wrapper_path(rules_dir, &pack.id);
     let existing = if target.exists() {
-        match parse_wrapper_bytes(
-            &std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?,
-        ) {
+        let bytes = std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?;
+        match parse_wrapper_bytes(&bytes) {
             Ok(old) if old.pack.id == pack.id => Some(old),
-            _ => return Err("storage_conflict".to_string()),
+            Ok(_) => return Err("storage_conflict".to_string()),
+            // 旧预发布/损坏 wrapper：重导合法包直接原子替换，不删其它文件。
+            Err(_) => None,
         }
     } else {
         None
@@ -671,28 +695,55 @@ pub fn update_pack(
     if !target.exists() {
         return Err("not_found".to_string());
     }
-    let old =
-        parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?)
-            .map_err(|_| "storage_conflict".to_string())?;
-    if old.pack.id != pack.id {
-        return Err("storage_conflict".to_string());
-    }
-    if pack.version <= old.pack.version {
-        return Err("version_not_advanced".to_string());
-    }
-    let wrapper = SubscriptionWrapper {
-        storage_version: 1,
-        enabled: old.enabled,
-        imported_at_ms: old.imported_at_ms,
-        updated_at_ms: now_ms,
-        source_kind: old.source_kind,
-        source_url: old.source_url,
-        source_file_name: old.source_file_name,
-        update_base_url: old.update_base_url,
-        display_name: old.display_name,
-        pack,
-        pack_json,
-        pack_sha256,
+    let bytes = std::fs::read(&target).map_err(|_| "storage_conflict".to_string())?;
+    let old_wrapper = match parse_wrapper_bytes(&bytes) {
+        Ok(old) if old.pack.id != pack.id => return Err("storage_conflict".to_string()),
+        Ok(old) => Some(old),
+        Err(_) => None,
+    };
+    let old_envelope = if old_wrapper.is_none() {
+        parse_wrapper_envelope_bytes(&bytes)
+    } else {
+        None
+    };
+    let wrapper = match old_wrapper {
+        Some(old) => {
+            if pack.version <= old.pack.version {
+                return Err("version_not_advanced".to_string());
+            }
+            SubscriptionWrapper {
+                storage_version: 1,
+                enabled: old.enabled,
+                imported_at_ms: old.imported_at_ms,
+                updated_at_ms: now_ms,
+                source_kind: old.source_kind,
+                source_url: old.source_url,
+                source_file_name: old.source_file_name,
+                update_base_url: old.update_base_url,
+                display_name: old.display_name,
+                pack,
+                pack_json,
+                pack_sha256,
+            }
+        }
+        None => {
+            // 旧预发布/损坏 wrapper：按可恢复信封元数据原子替换为合法包。
+            let envelope = old_envelope.ok_or_else(|| "storage_conflict".to_string())?;
+            SubscriptionWrapper {
+                storage_version: 1,
+                enabled: envelope.enabled,
+                imported_at_ms: envelope.imported_at_ms,
+                updated_at_ms: now_ms,
+                source_kind: envelope.source_kind,
+                source_url: envelope.source_url,
+                source_file_name: envelope.source_file_name,
+                update_base_url: envelope.update_base_url,
+                display_name: envelope.display_name,
+                pack,
+                pack_json,
+                pack_sha256,
+            }
+        }
     };
     let text = serialize_wrapper(&wrapper);
     validate_limits(rules_dir, &target, text.len())?;
@@ -1845,27 +1896,75 @@ mod tests {
     }
 
     #[test]
-    fn gkd_json5_zip_probe_errors() {
+    fn json5_zip_and_strict_probe_errors() {
         let dir = temp_dir("probe");
-        let gkd = br#"{
-  // gkd
-  globalGroups: [],
-  groups: [{matches: [], action: {}}]
-}"#;
-        assert_eq!(
-            import_pack(&dir, gkd, "file", None, Some("gkd.json5"), None, 1, false).unwrap_err(),
-            "gkd_unsupported"
-        );
-        let json5 = b"{'schema': 1}";
-        assert_eq!(
-            import_pack(&dir, json5, "file", None, Some("x.json"), None, 1, false).unwrap_err(),
-            "json5_unsupported"
-        );
+        for json5 in [
+            br#"{
+  // comment
+  schema: 1
+}"#
+            .as_slice(),
+            b"{'schema': 1}",
+            b"{schema: 1}",
+            b"{\"schema\": 1,}",
+        ] {
+            assert_eq!(
+                import_pack(&dir, json5, "file", None, Some("x.json"), None, 1, false).unwrap_err(),
+                "json5_unsupported"
+            );
+        }
         let zip = [0x1f, 0x8b, 0x00, 0x01];
         assert_eq!(
             import_pack(&dir, &zip, "file", None, Some("x.gz"), None, 1, false).unwrap_err(),
             "zip_unsupported"
         );
+        // 严格 JSON 缺 schema/必填字段走 invalid_json，不再有第三方专有码。
+        assert_eq!(
+            import_pack(
+                &dir,
+                br#"{"id":"a","name":"n","version":1,"minEngine":1,"apps":[]}"#,
+                "file",
+                None,
+                Some("x.json"),
+                None,
+                1,
+                false
+            )
+            .unwrap_err(),
+            "invalid_json"
+        );
+        // 严格 JSON 未知/已删键按未知键扫描归 unsupported_rule_feature。
+        let old_style = sample_pack_json("old.pack", 1, "com.a", "a11y", "example.pay")
+            .replace("\"packageNames\"", "\"modes\":[\"a11y\"],\"packageNames\"");
+        assert_eq!(
+            import_pack(
+                &dir,
+                old_style.as_bytes(),
+                "file",
+                None,
+                Some("old.json"),
+                None,
+                1,
+                false
+            )
+            .unwrap_err(),
+            "unsupported_rule_feature"
+        );
+        // 字符串值含 JSON5/旧格式字样不误判。
+        let quoted = sample_pack_json("quoted.pack", 1, "com.a", "a11y", "example.pay")
+            .replace("Sample rules", "globalGroups // matches /* action */");
+        let imported = import_pack(
+            &dir,
+            quoted.as_bytes(),
+            "file",
+            None,
+            Some("quoted.json"),
+            None,
+            1,
+            false,
+        )
+        .unwrap();
+        assert_eq!(imported.pack.id, "quoted.pack");
     }
 
     #[test]
@@ -2110,5 +2209,108 @@ mod tests {
         reset_watched_state_for_tests();
         let ok = refresh_watched(&dir, false).unwrap();
         assert_eq!(ok.version, 1);
+    }
+
+    fn legacy_wrapper_bytes(id: &str, pack_json: &str) -> Vec<u8> {
+        let text = format!(
+            "{{\"storageVersion\":1,\"enabled\":true,\"importedAtMs\":1000,\"updatedAtMs\":1000,\
+             \"sourceKind\":\"file\",\"sourceUrl\":null,\"sourceFileName\":\"legacy.json\",\
+             \"updateBaseUrl\":null,\"displayName\":\"Legacy\",\"pack\":{pack_json},\
+             \"packSha256\":\"{}\"}}",
+            "0".repeat(64)
+        );
+        let _ = id;
+        text.into_bytes()
+    }
+
+    #[test]
+    fn legacy_wrapper_corrupt_untouched_catalog_and_reimport_recovery() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("legacy-wrap");
+        let sub_dir = subscriptions_dir(&dir);
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let old_removed = r#"{"schema":1,"id":"legacy.removed","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r1","mode":"a11y","scene":"legacy.pay","when":{},"emit":{"type":"expense","amount":"0","item":"x"}}]}]}"#;
+        let old_version_null = r#"{"schema":1,"id":"legacy.nullver","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r2","mode":"a11y","scene":"legacy.pay","version":null,"when":{},"emit":{"type":"expense","amount":"0"}}]}]}"#;
+        let old_builtin = r#"{"schema":1,"id":"legacy.scene","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r3","mode":"a11y","scene":"wechat.pay_success","when":{},"emit":{"type":"expense","amount":"0"}}]}]}"#;
+        let cases = [
+            ("legacy.removed", old_removed, "unsupported_rule_feature"),
+            ("legacy.nullver", old_version_null, "invalid_json"),
+            ("legacy.scene", old_builtin, "invalid_scene"),
+        ];
+        let mut originals = Vec::new();
+        for (id, pack_json, _) in cases {
+            let key = sha256_hex(id.as_bytes());
+            let bytes = legacy_wrapper_bytes(id, pack_json);
+            std::fs::write(sub_dir.join(format!("{key}.json")), &bytes).unwrap();
+            originals.push((key, bytes));
+        }
+        let scan = scan_subscriptions(&dir);
+        assert!(scan.wrappers.is_empty());
+        assert_eq!(scan.corrupt.len(), 3);
+        for (id, _, expected) in cases {
+            let key = sha256_hex(id.as_bytes());
+            let corrupt = scan
+                .corrupt
+                .iter()
+                .find(|c| c.file_key == key)
+                .unwrap_or_else(|| panic!("missing corrupt {id}"));
+            assert_eq!(corrupt.error_code, expected, "{id}");
+        }
+        for (key, bytes) in &originals {
+            assert_eq!(
+                std::fs::read(sub_dir.join(format!("{key}.json"))).unwrap(),
+                *bytes,
+                "旧 wrapper 原字节不得被删除或修改"
+            );
+        }
+        assert!(active_packs(&dir).is_empty());
+        let dtos = subscription_dtos(&dir);
+        assert_eq!(dtos.len(), 3);
+        assert!(dtos.iter().all(|d| !d.valid));
+        let cat = rule_catalog_at(Some(&dir));
+        assert!(!cat.apps.iter().any(|a| a.key.starts_with("sub:")));
+
+        // 重导合法包：同 id 原子替换损坏 wrapper，其余损坏文件与字节不动。
+        let valid = sample_pack_json("legacy.removed", 1, "com.legacy.pay", "a11y", "legacy.pay");
+        let imported = import_pack(
+            &dir,
+            valid.as_bytes(),
+            "file",
+            None,
+            Some("legacy.json"),
+            None,
+            2000,
+            false,
+        )
+        .unwrap();
+        assert_eq!(imported.pack.id, "legacy.removed");
+        let scan = scan_subscriptions(&dir);
+        assert_eq!(scan.wrappers.len(), 1);
+        assert_eq!(scan.corrupt.len(), 2);
+        let cat = rule_catalog_at(Some(&dir));
+        assert!(cat.apps.iter().any(|a| a.key == "sub:legacy.removed:0"));
+        for (idx, (key, bytes)) in originals.iter().enumerate().skip(1) {
+            let _ = idx;
+            assert_eq!(
+                std::fs::read(sub_dir.join(format!("{key}.json"))).unwrap(),
+                *bytes
+            );
+        }
+
+        // 更新另一个旧 wrapper：原子替换并保留信封来源元数据。
+        let updated = sample_pack_json("legacy.nullver", 2, "com.legacy.pay", "a11y", "legacy.pay");
+        let updated_wrapper = update_pack(&dir, updated.as_bytes(), 3000).unwrap();
+        assert_eq!(updated_wrapper.pack.id, "legacy.nullver");
+        assert_eq!(
+            updated_wrapper.source_file_name.as_deref(),
+            Some("legacy.json")
+        );
+        assert_eq!(updated_wrapper.display_name.as_deref(), Some("Legacy"));
+        assert_eq!(updated_wrapper.imported_at_ms, 1000);
+        assert_eq!(updated_wrapper.updated_at_ms, 3000);
+        let scan = scan_subscriptions(&dir);
+        assert_eq!(scan.wrappers.len(), 2);
+        assert_eq!(scan.corrupt.len(), 1);
+        assert_eq!(scan.corrupt[0].error_code, "invalid_scene");
     }
 }

@@ -27613,8 +27613,19 @@ mod tests {
         sub: Option<(&str, &[u8])>,
         password: Option<&str>,
     ) {
-        let subs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = sub
-            .into_iter()
+        let entries: Vec<(&str, &[u8])> = sub.into_iter().collect();
+        m4_write_pkg_subs(src_db, pkg, ov, &entries, password);
+    }
+
+    fn m4_write_pkg_subs(
+        src_db: &std::path::Path,
+        pkg: &std::path::Path,
+        ov: Option<&[u8]>,
+        subs: &[(&str, &[u8])],
+        password: Option<&str>,
+    ) {
+        let inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = subs
+            .iter()
             .map(
                 |(n, b)| rstar_storage::backup_package::RuleSubscriptionInput {
                     file_name: n,
@@ -27624,7 +27635,7 @@ mod tests {
             .collect();
         let input = rstar_storage::backup_package::RuleInput {
             override_bytes: ov,
-            subscriptions: &subs,
+            subscriptions: &inputs,
         };
         rstar_storage::backup_package::write_package(
             src_db,
@@ -27806,6 +27817,100 @@ mod tests {
         assert!(snap3.contains("watch=com.example.pay\n"), "{snap3}");
         assert_eq!(crate::subscription::native_watched_version(), 3);
         drop(_guard);
+    }
+
+    fn m4_legacy_wrapper_bytes(pack_json: &str) -> Vec<u8> {
+        format!(
+            "{{\"storageVersion\":1,\"enabled\":true,\"importedAtMs\":1000,\"updatedAtMs\":1000,\
+             \"sourceKind\":\"file\",\"sourceUrl\":null,\"sourceFileName\":\"legacy.json\",\
+             \"updateBaseUrl\":null,\"displayName\":\"Legacy\",\"pack\":{pack_json},\
+             \"packSha256\":\"{}\"}}",
+            "0".repeat(64)
+        )
+        .into_bytes()
+    }
+
+    fn m4_restore_legacy_wrapper_case(password: Option<&str>, expected_version: u32) {
+        let root = unique_temp_dir("m4-legacy-restore");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let src_db = root.join("src.db");
+        m4_source_db(&src_db, "legacy-restore");
+        let (valid_name, valid_bytes) = m4_wrapper("restore.valid", "com.valid.pay");
+        let legacy_key = format!("{:064x}", 42u64);
+        let legacy_name = format!("{legacy_key}.json");
+        let legacy_pack = r#"{"schema":1,"id":"legacy.restore","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"modes":["a11y"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r1","mode":"a11y","scene":"legacy.pay","when":{},"emit":{"type":"expense","amount":"0"}}]}]}"#;
+        let legacy_bytes = m4_legacy_wrapper_bytes(legacy_pack);
+        let pkg = root.join(format!("legacy-v{expected_version}.rstar"));
+        m4_write_pkg_subs(
+            &src_db,
+            &pkg,
+            None,
+            &[(&valid_name, &valid_bytes), (&legacy_name, &legacy_bytes)],
+            password,
+        );
+
+        let preview = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            password.map(str::to_string),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert_eq!(preview.format_version, expected_version);
+        assert!(preview.rules_in_backup);
+        assert_eq!(preview.rule_subscription_count, 2);
+        assert_eq!(preview.rules_restore_mode, RstarRulesRestoreMode::Replace);
+        commit_rstar_restore(preview.ticket, 1_700_000_000_200).unwrap();
+
+        assert_eq!(
+            std::fs::read(sub_dir.join(&valid_name)).unwrap(),
+            valid_bytes
+        );
+        assert_eq!(
+            std::fs::read(sub_dir.join(&legacy_name)).unwrap(),
+            legacy_bytes,
+            "旧 wrapper 恢复后原字节保留"
+        );
+        let scan = crate::subscription::scan_subscriptions(&rules_dir);
+        assert_eq!(scan.wrappers.len(), 1);
+        assert_eq!(scan.wrappers[0].pack.id, "restore.valid");
+        assert_eq!(scan.corrupt.len(), 1);
+        assert_eq!(scan.corrupt[0].file_key, legacy_key);
+        assert_eq!(scan.corrupt[0].error_code, "unsupported_rule_feature");
+        let packs = crate::subscription::active_packs(&rules_dir);
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].id, "restore.valid");
+        let dtos = crate::subscription::subscription_dtos(&rules_dir);
+        assert_eq!(dtos.len(), 2);
+        let corrupt_dto = dtos
+            .iter()
+            .find(|d| d.file_key == legacy_key)
+            .expect("corrupt dto");
+        assert!(!corrupt_dto.valid);
+        assert_eq!(
+            corrupt_dto.error_code.as_deref(),
+            Some("unsupported_rule_feature")
+        );
+
+        crate::subscription::delete_subscription_file(&rules_dir, &legacy_key).unwrap();
+        assert!(!sub_dir.join(&legacy_name).exists());
+        let scan = crate::subscription::scan_subscriptions(&rules_dir);
+        assert!(scan.corrupt.is_empty());
+        assert_eq!(scan.wrappers.len(), 1);
+        drop(_guard);
+    }
+
+    #[test]
+    fn rstar_restore_v3_v4_legacy_corrupt_wrapper_succeeds_and_deletable() {
+        m4_restore_legacy_wrapper_case(Some("pass1234"), 3);
+        m4_restore_legacy_wrapper_case(None, 4);
     }
 
     #[test]

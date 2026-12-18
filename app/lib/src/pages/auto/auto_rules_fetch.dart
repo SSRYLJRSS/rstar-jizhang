@@ -6,11 +6,11 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import '../../platform/channel.dart';
+import 'strict_json.dart';
 
 /// 抓取结果：成功时 `errorCode == null` 且带 HTTP 状态；传输失败带稳定错误码。
 class FetchedBytes {
@@ -215,16 +215,34 @@ String redactUrlForDisplay(String raw) {
 ///
 /// 实际上由网关封装抓取与解析；这里只保留纯函数，避免页面直接触碰网络。
 ///
-/// 供网关使用：解析严格 JSON 检查响应中的 `id` / `version`。
+/// 检查更新响应大小上限（64 KiB）。
+const int kMaxCheckUpdateBytes = 64 * 1024;
+
+bool _hasControlRune(int c) => c <= 0x1F || (c >= 0x7F && c <= 0x9F);
+
+/// 供网关使用：严格解析检查更新响应中的 `id` / `version`。
+///
+/// 按共享严格 JSON 层校验 UTF-8/BOM/JSON5 探针/限额/重复键/指数/尾垃圾；顶层必须恰有
+/// `id`（1..128 非空无控制字符）与 `version`（非负 i64 数学整数）。任何不合法返回 null，
+/// 上层回退全量检查。
 ({String? id, int? version})? parseCheckUpdatePayload(List<int> bytes) {
+  if (bytes.length > kMaxCheckUpdateBytes) return null;
   try {
-    var text = utf8.decode(bytes, allowMalformed: false);
-    if (text.startsWith('﻿')) text = text.substring(1);
-    final decoded = jsonDecode(text);
+    final decoded = decodeStrictJsonBytes(
+      bytes,
+      maxBytes: kMaxCheckUpdateBytes,
+    );
     if (decoded is! Map) return null;
+    if (decoded.length != 2 ||
+        !decoded.containsKey('id') ||
+        !decoded.containsKey('version')) {
+      return null;
+    }
     final id = decoded['id'];
     final version = decoded['version'];
-    if (id is! String || version is! int) return null;
+    if (id is! String || id.isEmpty || id.runes.length > 128) return null;
+    if (id.runes.any(_hasControlRune)) return null;
+    if (version is! int || version < 0) return null;
     return (id: id, version: version);
   } catch (_) {
     return null;

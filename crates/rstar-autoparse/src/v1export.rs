@@ -1,11 +1,11 @@
-//! 内置规则导出为 v1 形状 JSON（ADR-0082）。
+//! 内置规则导出为 v1 形状 JSON（ADR-0082 / ADR-0084 §6）。
 //!
-//! 产物仅用于结构锁定/接口契约样例，**不是可消费订阅包**：a11y/notice 规则用
-//! `when.engine="builtin"` 占位，订阅运行时不解析该产物。包名与场景文本由调用方传入，
-//! 本模块不写任何中文/用户文案。
+//! 产物只是结构样例（不保证与内置求值等价），不是可消费订阅包：只输出 v1 允许的字段，
+//! 省略空数组，`when` 仅保留文本条件与 `pageKind`，`emit` 使用字面量 `type` 与已声明变量
+//! 一致的模板。包名、场景文本与规则 id 来自内置目录，本模块不写任何中文/用户文案。
 
 use crate::catalog::{self, RuleMode, SceneSpec, VersionSpec};
-use crate::ocr::{OcrRule, PairField, PairMode, RuleLocale, OCR_RULES};
+use crate::ocr::{OcrRule, PairField, PairMode};
 
 /// 调用方传入的内置场景显示文本（由 l10n 提供）。
 pub struct BuiltinSceneText<'a> {
@@ -28,7 +28,8 @@ pub fn export_builtin_v1_json(name: &str, scene_texts: &[BuiltinSceneText<'_>]) 
     let mut first_app = true;
     for app in catalog::CANONICAL_APPS {
         let scenes: Vec<&SceneSpec> = catalog::scenes_for_app(app.key).collect();
-        if scenes.is_empty() {
+        let has_rules = scenes.iter().any(|scene| !scene.rules.is_empty());
+        if !has_rules {
             continue;
         }
         if !first_app {
@@ -44,19 +45,16 @@ pub fn export_builtin_v1_json(name: &str, scene_texts: &[BuiltinSceneText<'_>]) 
         }
         out.push_str("],\"name\":");
         push_json_string(&mut out, app.key);
-        out.push_str(",\"modes\":[");
-        let modes = app_modes(&scenes);
-        for (i, mode) in modes.iter().enumerate() {
-            if i > 0 {
+        out.push_str(",\"scenes\":[");
+        let mut first_scene = true;
+        for scene in &scenes {
+            if scene.rules.is_empty() {
+                continue;
+            }
+            if !first_scene {
                 out.push(',');
             }
-            push_json_string(&mut out, mode.as_str());
-        }
-        out.push_str("],\"scenes\":[");
-        for (i, scene) in scenes.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
+            first_scene = false;
             push_scene(&mut out, scene, scene_texts);
         }
         out.push_str("],\"rules\":[");
@@ -67,7 +65,10 @@ pub fn export_builtin_v1_json(name: &str, scene_texts: &[BuiltinSceneText<'_>]) 
                     out.push(',');
                 }
                 first_rule = false;
-                if let Some(ocr_rule) = OCR_RULES.iter().find(|rule| rule.id == meta.rule_id) {
+                if let Some(ocr_rule) = crate::ocr::OCR_RULES
+                    .iter()
+                    .find(|rule| rule.id == meta.rule_id)
+                {
                     push_ocr_rule(&mut out, scene, ocr_rule);
                 } else {
                     push_meta_rule(&mut out, scene, meta.rule_id, meta.mode, meta.version);
@@ -80,34 +81,36 @@ pub fn export_builtin_v1_json(name: &str, scene_texts: &[BuiltinSceneText<'_>]) 
     out
 }
 
-fn app_modes(scenes: &[&SceneSpec]) -> Vec<RuleMode> {
-    let mut out = Vec::new();
-    for mode in [RuleMode::A11y, RuleMode::Notice, RuleMode::Ocr] {
-        if scenes.iter().any(|scene| scene.modes.contains(&mode)) {
-            out.push(mode);
-        }
-    }
-    out
-}
-
 fn push_scene(out: &mut String, scene: &SceneSpec, texts: &[BuiltinSceneText<'_>]) {
     let text = texts.iter().find(|t| t.scene_id == scene.id);
     out.push_str("{\"id\":");
     push_json_string(out, scene.id);
     out.push_str(",\"name\":");
-    push_json_string(out, text.map(|t| t.name).unwrap_or(scene.id));
+    let name = text.map(|t| t.name.trim()).filter(|v| !v.is_empty());
+    push_json_string(out, name.unwrap_or(scene.id));
     out.push_str(",\"nameEn\":");
-    push_json_string(out, text.map(|t| t.name_en).unwrap_or(scene.id));
-    out.push_str(",\"aliases\":[");
+    let name_en = text.map(|t| t.name_en.trim()).filter(|v| !v.is_empty());
+    push_json_string(out, name_en.unwrap_or(scene.id));
+    let mut aliases: Vec<&str> = Vec::new();
     if let Some(text) = text {
-        for (i, alias) in text.aliases.iter().enumerate() {
+        for alias in text.aliases {
+            let trimmed = alias.trim();
+            if !trimmed.is_empty() && !aliases.contains(&trimmed) {
+                aliases.push(trimmed);
+            }
+        }
+    }
+    if !aliases.is_empty() {
+        out.push_str(",\"aliases\":[");
+        for (i, alias) in aliases.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
             push_json_string(out, alias);
         }
+        out.push(']');
     }
-    out.push_str("]}");
+    out.push('}');
 }
 
 fn push_meta_rule(
@@ -130,9 +133,7 @@ fn push_meta_rule(
         push_json_string(out, prefix);
         out.push_str("}}");
     }
-    out.push_str(",\"when\":{\"engine\":\"builtin\",\"scene\":");
-    push_json_string(out, scene.id);
-    out.push_str("},\"extract\":{},\"emit\":{}}");
+    out.push_str(",\"when\":{},\"emit\":{\"type\":\"expense\",\"amount\":\"0\"}}");
 }
 
 fn push_ocr_rule(out: &mut String, scene: &SceneSpec, rule: &OcrRule) {
@@ -147,103 +148,140 @@ fn push_ocr_rule(out: &mut String, scene: &SceneSpec, rule: &OcrRule) {
         push_json_string(out, prefix);
         out.push_str("}}");
     }
-    out.push_str(",\"when\":{\"engine\":\"builtin\",\"scene\":");
-    push_json_string(out, scene.id);
-    out.push_str(",\"all\":[");
-    for (i, text) in rule.all_text.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"text\":");
-        push_json_string(out, text);
-        out.push('}');
+    out.push_str(",\"when\":{");
+    let mut first_when = true;
+    if !rule.all_text.is_empty() {
+        push_condition_array(out, "all", rule.all_text, &mut first_when);
     }
-    out.push_str("],\"any\":[");
-    for (i, text) in rule.status_any.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"text\":");
-        push_json_string(out, text);
-        out.push('}');
+    if !rule.status_any.is_empty() {
+        push_condition_array(out, "any", rule.status_any, &mut first_when);
     }
-    out.push_str("],\"none\":[");
-    for (i, text) in rule.none_text.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"text\":");
-        push_json_string(out, text);
-        out.push('}');
+    if !rule.none_text.is_empty() {
+        push_condition_array(out, "none", rule.none_text, &mut first_when);
     }
-    out.push_str("],\"pairs\":[");
-    for (i, pair) in rule.pairs.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"label\":");
-        push_json_string(out, pair.label);
-        out.push_str(",\"value\":");
-        push_json_string(
-            out,
-            match pair.mode {
-                PairMode::SameLine => "sameLine",
-                PairMode::NextLine => "nextLine",
-            },
-        );
-        out.push_str(",\"field\":");
-        push_json_string(
-            out,
-            match pair.field {
-                PairField::Status => "status",
-                PairField::Amount => "amount",
-                PairField::Merchant => "merchant",
-                PairField::Remark => "remark",
-                PairField::Account => "account",
-                PairField::Time => "time",
-                PairField::OrderId => "orderId",
-            },
-        );
-        out.push_str(",\"optional\":");
-        out.push_str(if pair.optional { "true" } else { "false" });
-        out.push('}');
+    if !first_when {
+        out.push(',');
     }
-    out.push_str("],\"pageKind\":");
+    out.push_str("\"pageKind\":");
     push_json_string(out, page_kind_name(rule.page_kind));
-    out.push_str(",\"direction\":{\"expenseAnchors\":[");
-    for (i, text) in rule.direction.expense_anchors.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+    out.push('}');
+
+    let extract_fields = ocr_extract_fields(rule);
+    if !extract_fields.is_empty() {
+        out.push_str(",\"extract\":{");
+        for (i, (name, field)) in extract_fields.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_json_string(out, name);
+            out.push_str(":{\"from\":\"label\",\"label\":");
+            push_json_string(out, field.label);
+            out.push_str(",\"type\":");
+            push_json_string(out, field.value_type);
+            out.push_str(",\"take\":");
+            push_json_string(
+                out,
+                match field.mode {
+                    PairMode::SameLine => "sameLine",
+                    PairMode::NextLine => "nextLine",
+                },
+            );
+            if field.optional {
+                out.push_str(",\"optional\":true");
+            }
+            out.push('}');
         }
-        push_json_string(out, text);
+        out.push('}');
     }
-    out.push_str("],\"incomeAnchors\":[");
-    for (i, text) in rule.direction.income_anchors.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        push_json_string(out, text);
-    }
-    out.push_str("],\"english\":");
-    out.push_str(if rule.direction.english {
-        "true"
+
+    let kind = match rule.emit_kind {
+        Some(rstar_core::BillKind::Income) => "income",
+        Some(rstar_core::BillKind::Transfer) => "transfer",
+        _ => "expense",
+    };
+    out.push_str(",\"emit\":{\"type\":");
+    push_json_string(out, kind);
+    out.push_str(",\"amount\":");
+    if extract_fields.iter().any(|(name, _)| *name == "amount") {
+        out.push_str("\"{amount}\"");
     } else {
-        "false"
-    });
-    out.push_str("},\"currency\":");
-    match rule.currency {
-        Some(currency) => push_json_string(out, currency),
-        None => out.push_str("null"),
+        out.push_str("\"0\"");
     }
-    out.push_str(",\"locale\":");
-    push_json_string(
-        out,
-        match rule.locale {
-            RuleLocale::Zh => "zh",
-            RuleLocale::En => "en",
-        },
-    );
-    out.push_str("},\"extract\":{},\"emit\":{}}");
+    if let Some(currency) = rule.currency {
+        if crate::ocr::is_iso_currency_code(currency) {
+            out.push_str(",\"currency\":");
+            push_json_string(out, currency);
+        }
+    }
+    out.push_str("}}");
+}
+
+fn push_condition_array(out: &mut String, key: &str, texts: &[&str], first_when: &mut bool) {
+    if !*first_when {
+        out.push(',');
+    }
+    *first_when = false;
+    push_json_string(out, key);
+    out.push_str(":[");
+    for (i, text) in texts.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"text\":");
+        push_json_string(out, text);
+        out.push('}');
+    }
+    out.push(']');
+}
+
+struct ExtractedPair {
+    label: &'static str,
+    mode: PairMode,
+    value_type: &'static str,
+    optional: bool,
+}
+
+fn ocr_extract_fields(rule: &OcrRule) -> Vec<(&'static str, ExtractedPair)> {
+    let mut out: Vec<(&'static str, ExtractedPair)> = Vec::new();
+    for pair in rule.pairs {
+        let (key, value_type) = match pair.field {
+            PairField::Amount => ("amount", "decimal"),
+            PairField::Merchant => ("merchant", "string"),
+            PairField::OrderId => ("orderId", "string"),
+            PairField::Time => ("time", "epochMs"),
+            PairField::Account => ("account", "string"),
+            PairField::Remark => ("note", "string"),
+            PairField::Status => continue,
+        };
+        if out.iter().any(|(existing, _)| *existing == key) {
+            continue;
+        }
+        out.push((
+            key,
+            ExtractedPair {
+                label: pair.label,
+                mode: pair.mode,
+                value_type,
+                optional: pair.optional,
+            },
+        ));
+    }
+    let order = [
+        "amount",
+        "merchant",
+        "orderId",
+        "time",
+        "account",
+        "accountTo",
+        "note",
+    ];
+    out.sort_by_key(|(key, _)| {
+        order
+            .iter()
+            .position(|candidate| candidate == key)
+            .unwrap_or(order.len())
+    });
+    out
 }
 
 fn page_kind_name(page: crate::PageKind) -> &'static str {
@@ -278,17 +316,40 @@ fn push_json_string(out: &mut String, value: &str) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use crate::v1json;
+    use crate::v1json::{self, JsonValue};
+
+    fn assert_no_empty_arrays(value: &JsonValue) {
+        match value {
+            JsonValue::Array(items) => {
+                assert!(!items.is_empty(), "export must omit empty arrays");
+                for item in items {
+                    assert_no_empty_arrays(item);
+                }
+            }
+            JsonValue::Object(entries) => {
+                for (_, child) in entries {
+                    assert_no_empty_arrays(child);
+                }
+            }
+            _ => {}
+        }
+    }
 
     #[test]
     fn export_has_scene_contract_and_six_ocr_rules() {
         let json = export_builtin_v1_json("Builtin", &[]);
-        let value = v1json::parse(&json).expect("strict json");
+        let value =
+            v1json::parse_raw(json.as_bytes(), v1json::MAX_JSON_BYTES).expect("strict json");
+        let pack = crate::v1rules::compile_pack(&value).expect("compile_pack(export)");
+        assert_eq!(pack.id, "rstar.builtin");
+        assert_no_empty_arrays(&value);
         let apps = value.get("apps").and_then(|v| v.as_array()).expect("apps");
         assert!(!apps.is_empty());
         let mut rule_ids = Vec::new();
         let mut scene_ok = true;
         for app in apps {
+            assert!(app.get("modes").is_none());
+            assert!(app.get("icon").is_none());
             let scene_ids: Vec<&str> = app
                 .get("scenes")
                 .and_then(|v| v.as_array())
@@ -304,7 +365,6 @@ mod tests {
                 assert!(scene.get("id").and_then(|v| v.as_str()).is_some());
                 assert!(scene.get("name").and_then(|v| v.as_str()).is_some());
                 assert!(scene.get("nameEn").and_then(|v| v.as_str()).is_some());
-                assert!(scene.get("aliases").and_then(|v| v.as_array()).is_some());
             }
             for rule in app.get("rules").and_then(|v| v.as_array()).expect("rules") {
                 let rid = rule.get("id").and_then(|v| v.as_str()).expect("rule id");
@@ -313,9 +373,48 @@ mod tests {
                 if !scene_ids.contains(&scene) {
                     scene_ok = false;
                 }
+                assert!(rule.get("modes").is_none());
+                assert!(rule.get("direction").is_none());
+                assert!(rule.get("locale").is_none());
+                let when = rule.get("when").and_then(|v| v.as_object()).expect("when");
+                for (key, _) in when {
+                    assert!(
+                        matches!(
+                            key.as_str(),
+                            "activityIds"
+                                | "excludeActivityIds"
+                                | "all"
+                                | "any"
+                                | "none"
+                                | "pageKind"
+                        ),
+                        "unexpected when key {key}"
+                    );
+                }
+                let emit = rule.get("emit").and_then(|v| v.as_object()).expect("emit");
+                for (key, _) in emit {
+                    assert!(matches!(
+                        key.as_str(),
+                        "type"
+                            | "amount"
+                            | "currency"
+                            | "time"
+                            | "merchant"
+                            | "note"
+                            | "accountFrom"
+                            | "accountTo"
+                            | "orderId"
+                            | "categoryHint"
+                    ));
+                }
+                if rule.get("mode").and_then(|v| v.as_str()) != Some("ocr") {
+                    assert!(emit.iter().all(|(k, _)| k != "currency"));
+                }
             }
         }
         assert!(scene_ok);
+        assert!(rule_ids.iter().any(|id| id == "wechat.a11y.pay_success"));
+        assert!(rule_ids.iter().any(|id| id == "wechat.notice.pay_success"));
         for ocr_id in [
             "wechat.ocr.pay_detail",
             "wechat.ocr.pay_detail_en",
@@ -367,5 +466,34 @@ mod tests {
                 .map(|a| a.len()),
             Some(1)
         );
+        // 空别名数组必须省略。
+        let no_alias = [BuiltinSceneText {
+            scene_id: "wechat.pay_success",
+            name: "Pay",
+            name_en: "Pay",
+            aliases: &[],
+        }];
+        let json2 = export_builtin_v1_json("Builtin", &no_alias);
+        let value2 = v1json::parse(&json2).expect("strict json2");
+        assert_no_empty_arrays(&value2);
+        crate::v1rules::compile_pack(&value2).expect("compile");
+    }
+
+    #[test]
+    fn frozen_examples_compile_with_strict_validator() {
+        for (label, raw) in [
+            (
+                "minimal",
+                include_str!("../../../docs/rules/examples/minimal.json"),
+            ),
+            (
+                "multi-version",
+                include_str!("../../../docs/rules/examples/multi-version.json"),
+            ),
+        ] {
+            let value = v1json::parse_raw(raw.as_bytes(), v1json::MAX_JSON_BYTES)
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            crate::v1rules::compile_pack(&value).unwrap_or_else(|e| panic!("{label}: {e}"));
+        }
     }
 }
