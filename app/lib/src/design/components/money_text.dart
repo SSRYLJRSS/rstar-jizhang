@@ -1,12 +1,17 @@
 // 金额文本组件（WP-16）：金额一律以 **int 分** 入参，组件内部只做格式化，绝不重算金额。
 //
-// 展示口径（ADR-0017 D3 / ADR-0077 §7）：
-// - 按币种小数位格式化：2 位 `-1,234.56`、0 位 `-1,234`（half-up）；
-// - 单位（`符号 ISO`，如 `¥ CNY`）统一在数字右侧；符号为空退化代码；
+// 展示口径（ADR-0017 D3 / ADR-0083）：
+// - 纯数字为固有行为：保留小数位（2 位 `-1,234.56`、0 位 `-1,234`，half-up）、
+//   千分位与符号，不拼接币种符号、ISO 代码或单位后缀；
+// - 币种文字仅首页「本月结余」Hero 的胶囊（`CurrencyPill`/`CardCurrencyHeader`）展示，
+//   其余页面禁止；
+// - `currency` 参数只用于取 `decimals`；
 // - 支出红 / 收入绿 / 中性取 `onSurface`（深浅两档由 Tokens 提供）；
 // - 数字统一 tabular figures（等宽数字），避免列表内数字跳动；
-// - 关键金额用 FittedBox(scaleDown)，单位不被省略。
+// - 关键金额用 FittedBox(scaleDown)。
 library;
+
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -47,11 +52,31 @@ enum MoneySize {
   label,
 }
 
+/// 明细类型 → 金额语义色档（0 支出 / 1 收入 / 其余中性）。
+MoneyKind moneyKindForDetailType(int detailType) => switch (detailType) {
+  0 => MoneyKind.expense,
+  1 => MoneyKind.income,
+  _ => MoneyKind.neutral,
+};
+
+/// 明细符号标记 → 显式符号（`'-'` / `'+'` / `''`，0 恒不带号由格式化器处理）。
+String explicitSignForDetailType(String sign) => switch (sign) {
+  '-' => '-',
+  '+' => '+',
+  _ => '',
+};
+
+/// 行尾金额块默认最大宽度：屏宽 40%，上限 160dp（320dp 屏约 128dp）。
+double kTrailingAmountMaxWidth(BuildContext context) => math.min(
+  Tokens.trailingAmountMaxWidth,
+  MediaQuery.sizeOf(context).width * Tokens.trailingAmountWidthFactor,
+);
+
 /// 分 → 千分位文本（无符号；负值只取绝对值）：`-123456` → `"-1,234.56"`。
 ///
 /// [decimals] 2 保持旧输出；0 位按 half-up 输出主单位整数（`12350` → `"124"`）。
-/// [unit] 非空时拼在末尾，如 `1,234.56 ¥ CNY`。只做字符串拼接（无浮点）。
-String formatMoney(int cents, {int decimals = 2, String? unit}) {
+/// 只输出纯数字，不带币种符号/代码/单位（ADR-0083）。只做字符串拼接（无浮点）。
+String formatMoney(int cents, {int decimals = 2}) {
   final plain = formatCents(cents.abs(), decimals: decimals);
   final dot = plain.indexOf('.');
   final integerPart = dot < 0 ? plain : plain.substring(0, dot);
@@ -61,12 +86,10 @@ String formatMoney(int cents, {int decimals = 2, String? unit}) {
     if (i > 0 && (integerPart.length - i) % 3 == 0) buffer.write(',');
     buffer.write(integerPart[i]);
   }
-  final body = '$buffer$fractionPart';
-  if (unit == null || unit.isEmpty) return body;
-  return '$body $unit';
+  return '$buffer$fractionPart';
 }
 
-/// 带符号金额文本：负号最前、单位最后；0 恒不带号。
+/// 带符号金额文本：负号最前；0 恒不带号。
 ///
 /// [negative] / [positive] 由调用方按语义决定；两者都 false 时只输出数值。
 String formatMoneySigned(
@@ -74,9 +97,8 @@ String formatMoneySigned(
   required bool negative,
   bool positive = false,
   int decimals = 2,
-  String? unit,
 }) {
-  final body = formatMoney(cents.abs(), decimals: decimals, unit: unit);
+  final body = formatMoney(cents.abs(), decimals: decimals);
   if (cents == 0) return body;
   if (negative) return '-$body';
   if (positive) return '+$body';
@@ -97,7 +119,7 @@ String formatMoneyNumber(int cents, {int decimals = 2}) {
 ///
 /// [explicitSign] 为 `'-'` / `'+'` / `''` 时分别强制负号 / 正号 / 无号（0 恒无号）；
 /// 为 null 时走旧规则（[cents] 为负或 `signed && expense` → `-`，`signed` 正数 → `+`）。
-/// 供只读金额展示（胶囊块/行内数字）与测试使用。
+/// 供只读金额展示与测试使用。
 String moneyNumberTextOf(
   int cents, {
   CurrencyInfo? currency,
@@ -124,24 +146,13 @@ String moneyNumberTextOf(
   );
 }
 
-/// 纯文本入口：按可选 [currency] 输出带单位文本；[currency] 为 null 时保留旧格式
-/// （2 位小数、无单位），供无作用域的旧测试/旧调用兼容。
+/// 纯文本入口：恒输出纯数值（decimals 取自可选 [currency]，null 时 2 位）。
 String moneyTextOf(
   int cents, {
   CurrencyInfo? currency,
   MoneyKind kind = MoneyKind.neutral,
   bool signed = false,
-  bool showUnit = true,
-}) {
-  final body = moneyNumberTextOf(
-    cents,
-    currency: currency,
-    kind: kind,
-    signed: signed,
-  );
-  if (currency == null || !showUnit) return body;
-  return '$body ${currency.unit}';
-}
+}) => moneyNumberTextOf(cents, currency: currency, kind: kind, signed: signed);
 
 /// 可编辑金额输入框的纯数值预填文本：无千分位、无单位。
 ///
@@ -160,7 +171,7 @@ String moneyInputTextOf(int cents, {CurrencyInfo? currency}) =>
 /// - [textAlign]：对齐方式（默认左对齐，父级可改）；
 /// - [currency]：显式币种（跨账本/对比场景传入目标账本的
 ///   `displayCurrencyForBook` 结果；null 时 [build] 读 [CurrencyScope]）；
-/// - [showUnit]：false 时只输出数值（不带 `符号 ISO`）；
+///   仅决定 `decimals`，不拼接符号/代码/单位；
 /// - [explicitSign]：`'-'` / `'+'` / `''` 强制符号（0 恒不带号）；null 时沿用
 ///   [signed]/[kind] 旧规则（默认行为不变）。
 class MoneyText extends StatelessWidget {
@@ -174,7 +185,6 @@ class MoneyText extends StatelessWidget {
     this.color,
     this.textAlign = TextAlign.start,
     this.currency,
-    this.showUnit = true,
     this.explicitSign,
   });
 
@@ -196,11 +206,8 @@ class MoneyText extends StatelessWidget {
   /// 文本对齐。
   final TextAlign textAlign;
 
-  /// 显式币种（null 时 build 读当前作用域；无作用域保留旧输出）。
+  /// 显式币种（null 时 build 读当前作用域；只用于 decimals）。
   final CurrencyInfo? currency;
-
-  /// 是否显示单位（`符号 ISO`）。
-  final bool showUnit;
 
   /// 显式符号覆盖（见 [moneyNumberTextOf]）；null 走旧规则。
   final String? explicitSign;
@@ -240,29 +247,16 @@ class MoneyText extends StatelessWidget {
   /// 带符号的展示文本（0 恒不带号）。
   ///
   /// 固定只基于显式 [currency] 字段计算（不读取 context / [CurrencyScope]）；
-  /// 无显式 [currency] 时保留旧格式（2 位小数、无单位）。
+  /// 无显式 [currency] 时 2 位小数。
   String get text => _format(currency);
 
-  String _format(CurrencyInfo? effective) {
-    if (explicitSign == null) {
-      return moneyTextOf(
-        cents,
-        currency: effective,
-        kind: kind,
-        signed: signed,
-        showUnit: showUnit,
-      );
-    }
-    final body = moneyNumberTextOf(
-      cents,
-      currency: effective,
-      kind: kind,
-      signed: signed,
-      explicitSign: explicitSign,
-    );
-    if (!showUnit || effective == null) return body;
-    return '$body ${effective.unit}';
-  }
+  String _format(CurrencyInfo? effective) => moneyNumberTextOf(
+    cents,
+    currency: effective,
+    kind: kind,
+    signed: signed,
+    explicitSign: explicitSign,
+  );
 
   AlignmentGeometry get _alignment => switch (textAlign) {
     TextAlign.end || TextAlign.right => Alignment.centerRight,

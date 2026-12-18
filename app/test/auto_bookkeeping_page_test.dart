@@ -569,8 +569,8 @@ void main() {
     expect(find.text('99'), findsOneWidget);
     expect(find.text('2 条待确认'), findsOneWidget);
     expect(find.text('餐饮'), findsOneWidget);
-    expect(find.text('-12.34 ¥ CNY'), findsOneWidget);
-    expect(find.text('+56.78 ¥ CNY'), findsOneWidget);
+    expect(find.text('-12.34'), findsOneWidget);
+    expect(find.text('+56.78'), findsOneWidget);
     expect(find.textContaining('现金'), findsWidgets);
     expect(find.textContaining('午饭'), findsOneWidget);
   });

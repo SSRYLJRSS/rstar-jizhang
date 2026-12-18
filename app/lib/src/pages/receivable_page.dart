@@ -619,7 +619,6 @@ class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
               decimal: decimals == 2,
             ),
             decoration: InputDecoration(
-              suffixText: currency?.unit ?? '',
               hintText: decimals == 0 ? '0' : '0.00',
               errorText: _error,
             ),

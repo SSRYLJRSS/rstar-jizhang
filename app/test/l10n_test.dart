@@ -610,4 +610,41 @@ void main() {
       );
     }
   });
+
+  test('ADR-0083 单币种显示文案：新 key 中英成对、owner 原句、提示不含「币种」', () {
+    expect(zh.singleCurrencyNoticeTitle, '提示');
+    expect(en.singleCurrencyNoticeTitle, 'Notice');
+    expect(zh.singleCurrencyNoticeBody, '虽然现在支持多个货币，但一个账本只能用一个货币');
+    expect(
+      en.singleCurrencyNoticeBody,
+      'Although multiple currencies are supported, each ledger can use only one currency.',
+    );
+    expect(zh.singleCurrencyNoticeAction, '知道了');
+    expect(en.singleCurrencyNoticeAction, 'Got it');
+    expect(zh.legacyForeignTemplateHint, '旧外币模板，需重新保存');
+    expect(
+      en.legacyForeignTemplateHint,
+      'Legacy foreign-currency template; save it again',
+    );
+    expect(zh.legacyForeignTemplateApplied, '旧外币模板的金额不再沿用，请按当前账本金额重新填写');
+    expect(
+      en.legacyForeignTemplateApplied,
+      'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.',
+    );
+    expect(zh.reportCompareMixedCurrencyNotice, '所选账本口径不同，数字不可直接比较');
+    expect(zh.reportCompareMixedCurrencyNotice, isNot(contains('币种')));
+    expect(
+      en.reportCompareMixedCurrencyNotice,
+      'Selected books use different accounting bases; amounts are not directly comparable.',
+    );
+    expect(zh.reportCompareBooksHint, '选择账本后按各自口径分别展示（不跨账本相加）');
+    expect(zh.reportCompareBooksHint, isNot(contains('币种')));
+    expect(
+      en.reportCompareBooksHint,
+      'Choose books to display each on its own basis (not added across books).',
+    );
+    // 旧 key 保留（历史兼容）。
+    expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
+    expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
+  });
 }

@@ -399,4 +399,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  testWidgets('周期预算金额输入框不带币种后缀单位', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (BuildContext context) => Center(
+            child: TextButton(
+              onPressed: () => showBudgetItemForm(
+                context,
+                bookId: 1,
+                groups: const <BudgetGroupDto>[],
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final fields = tester.widgetList<TextField>(find.byType(TextField));
+    expect(fields, isNotEmpty);
+    for (final field in fields) {
+      expect(field.decoration?.suffixText, isNull);
+      expect(field.decoration?.suffix, isNull);
+    }
+  });
 }

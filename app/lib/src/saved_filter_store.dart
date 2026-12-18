@@ -28,10 +28,22 @@ class SavedFilter {
 
 /// 常用筛选存储（按账本）。
 class SavedFilterStore {
+  /// 创建存储；[readConfig]/[writeConfig] 供测试注入内存读写（null = bridge config）。
+  SavedFilterStore({this.readConfig, this.writeConfig});
+
+  /// 测试注入的配置读取（null = bridge `getConfig`）。
+  final Future<String> Function(String key)? readConfig;
+
+  /// 测试注入的配置写入（null = bridge `setConfig`）。
+  final Future<void> Function(String key, String value)? writeConfig;
+
   /// 读取全部方案（最近保存在前）。
   Future<List<SavedFilter>> load(int bookId) async {
     try {
-      final raw = await getConfig(key: _key(bookId));
+      final reader = readConfig;
+      final raw = reader != null
+          ? await reader(_key(bookId))
+          : await getConfig(key: _key(bookId));
       if (raw.trim().isEmpty) return const <SavedFilter>[];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const <SavedFilter>[];
@@ -67,11 +79,11 @@ class SavedFilterStore {
     final current = await load(bookId);
     final id = DateTime.now().millisecondsSinceEpoch.toString();
     final next = <SavedFilter>[
-      SavedFilter(id: id, name: trimmed, filter: filter),
+      SavedFilter(id: id, name: trimmed, filter: normalizeFilter(filter)),
       for (final item in current)
         if (item.name != trimmed) item,
     ];
-    await setConfig(key: _key(bookId), value: jsonEncode(_toJson(next)));
+    await _write(bookId, jsonEncode(_toJson(next)));
     return next;
   }
 
@@ -81,8 +93,17 @@ class SavedFilterStore {
       for (final item in await load(bookId))
         if (item.id != id) item,
     ];
-    await setConfig(key: _key(bookId), value: jsonEncode(_toJson(next)));
+    await _write(bookId, jsonEncode(_toJson(next)));
     return next;
+  }
+
+  Future<void> _write(int bookId, String value) async {
+    final writer = writeConfig;
+    if (writer != null) {
+      await writer(_key(bookId), value);
+    } else {
+      await setConfig(key: _key(bookId), value: value);
+    }
   }
 
   static String _key(int bookId) => 'saved_filters_$bookId';
@@ -106,7 +127,7 @@ class SavedFilterStore {
         'groupId': f.groupId.toInt(),
         'categoryId': f.categoryId.toInt(),
         'accountId': f.accountId.toInt(),
-        'currencyId': f.currencyId.toInt(),
+        'currencyId': -1,
         'bxState': f.bxState.toInt(),
         'hasPhoto': f.hasPhoto,
         'hasRefund': f.hasRefund,
@@ -114,6 +135,25 @@ class SavedFilterStore {
         'notIncludeOnly': f.notIncludeOnly,
         'sortByAmount': f.sortByAmount.toInt(),
       };
+
+  /// 旧/新筛选统一归一：`currencyId` 固定 `-1`（ADR-0083 单币种 identity 写入，
+  /// 旧 `currencyId != 0` 会过滤掉新 identity 明细；Rust DTO/SQL 字段保留不改）。
+  static SearchFilterDto normalizeFilter(SearchFilterDto f) => SearchFilterDto(
+    minCents: f.minCents,
+    maxCents: f.maxCents,
+    startMs: f.startMs,
+    endMs: f.endMs,
+    groupId: f.groupId,
+    categoryId: f.categoryId,
+    accountId: f.accountId,
+    currencyId: -1,
+    bxState: f.bxState,
+    hasPhoto: f.hasPhoto,
+    hasRefund: f.hasRefund,
+    hasPreferential: f.hasPreferential,
+    notIncludeOnly: f.notIncludeOnly,
+    sortByAmount: f.sortByAmount,
+  );
 
   static SearchFilterDto _filterFromJson(Map<String, Object?> m) {
     int asInt(String key, [int fallback = 0]) {
@@ -132,7 +172,7 @@ class SavedFilterStore {
       groupId: asInt('groupId'),
       categoryId: asInt('categoryId'),
       accountId: asInt('accountId'),
-      currencyId: asInt('currencyId', -1),
+      currencyId: -1,
       bxState: asInt('bxState', -1),
       hasPhoto: asBool('hasPhoto'),
       hasRefund: asBool('hasRefund'),

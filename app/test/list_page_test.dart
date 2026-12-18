@@ -173,6 +173,7 @@ Widget _listHost({
   BookListLoader? loadBooks,
   BookTransferLoader? transferToBook,
   TransferComboExpandLoader? expandTransferCombos,
+  ComboPartsLoader? loadComboParts,
   BookMemberLoader? loadMembers,
   BatchLinkLoader? loadLinks,
   AppInfo? info,
@@ -201,6 +202,7 @@ Widget _listHost({
         loadBooks: loadBooks,
         transferToBook: transferToBook,
         expandTransferCombos: expandTransferCombos,
+        loadComboParts: loadComboParts,
         loadMembers: loadMembers,
         loadLinks: loadLinks,
         initialInfo: info ?? _info,
@@ -1539,10 +1541,20 @@ void main() {
       );
       expect(disabled.onTap, isNull);
       expect(disabled.subtitle, contains('Target book is not an RMB book'));
+      // 目标行副标题只保留账本起始日（非 RMB 追加原因），不拼币种代码/单位。
+      expect(disabled.subtitle, isNot(contains('USD')));
+      expect(disabled.subtitle, isNot(contains('CNY')));
+      expect(disabled.subtitle, isNot(contains('¥')));
+      expect(find.textContaining('USD'), findsNothing);
+      expect(find.textContaining('€'), findsNothing);
       final enabled = tester.widget<GroupedListTile>(
         find.byKey(const Key('targetBook_7')),
       );
       expect(enabled.onTap, isNotNull);
+      // 可转入行副标题只剩账本起始日，不再拼 `${effective.code} · `。
+      expect(enabled.subtitle, 'Month starts on 1');
+      expect(enabled.subtitle, isNot(contains('CNY')));
+      expect(enabled.subtitle, isNot(contains('¥')));
 
       // 置灰行点不动，sheet 仍停留在选择器。
       await tester.tap(
@@ -1988,16 +2000,109 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('-123.45'), findsWidgets);
-    expect(find.byType(CurrencyPill), findsWidgets);
-    expect(
-      tester
-          .widgetList<CurrencyPill>(find.byType(CurrencyPill))
-          .every((p) => p.code == 'CNY'),
-      isTrue,
-    );
+    // ADR-0083：列表不再显示币种胶囊/代码/单位，只保留纯数字。
+    expect(find.byType(CurrencyPill), findsNothing);
     expect(find.textContaining('¥'), findsNothing);
+    // 只读提示横幅本身说明「以 CNY 显示」，属元数据；金额/行/标题不得拼代码。
+    expect(find.textContaining('· CNY'), findsNothing);
+    expect(find.textContaining('CNY ·'), findsNothing);
     expect(find.textContaining(r'$'), findsNothing);
     expect(find.textContaining('USD'), findsNothing);
+  });
+
+  testWidgets('组合组详情分片行：单行纯数字（主币 amountCents），不读旧外币快照且无胶囊/代码', (tester) async {
+    final partA = _detail(
+      id: 11,
+      categoryName: 'Lunch',
+      accountName: 'Card',
+      amountCents: 300,
+      comboGroupId: 5,
+    );
+    final partB = DetailDto(
+      comboGroupId: 5,
+      id: 12,
+      detailType: 0,
+      timeMs: 1000,
+      amountCents: 700,
+      sign: '-',
+      categoryName: 'Coffee',
+      accountName: 'Cash',
+      remark: '',
+      groupId: 0,
+      categoryId: 0,
+      accountId: 0,
+      targetAccountId: 0,
+      targetAccountName: '',
+      currencyAmountCents: 99999,
+      currencyId: 1,
+      currencyRateX1000: 1000,
+      currencyNote: '',
+      fromSrc: 0,
+      bxState: 0,
+      preferentialCents: 0,
+      refundCents: 0,
+      feeCents: 0,
+      includeInBudget: true,
+      countsInRegularStats: true,
+      paid: true,
+      dueDateMs: 0,
+      photoCount: 0,
+      address: '',
+      linkId: 0,
+      checked: false,
+      imgJson: '',
+      comboName: '套餐',
+      splitParentId: 0,
+      mergedIntoId: 0,
+      importBatchId: 0,
+      counterpartyMemberId: 0,
+      counterpartyMemberName: '',
+      counterpartyMemberDeleted: false,
+    );
+    await tester.pumpWidget(
+      _listHost(
+        loadMonth: _monthLoader(<DetailDto>[
+          _detail(
+            id: 1,
+            categoryName: '套餐',
+            accountName: 'Card',
+            amountCents: 1000,
+            comboGroupId: 5,
+          ),
+        ]),
+        loadComboParts: (int id) async => <DetailDto>[partA, partB],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.account_tree_outlined));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('-3.00'), findsOneWidget);
+    expect(find.text('-7.00'), findsOneWidget);
+    // 旧外币快照 currencyAmountCents=99999 不再展示。
+    expect(find.text('-999.99'), findsNothing);
+    expect(find.textContaining('≈'), findsNothing);
+    expect(find.byType(CurrencyPill), findsNothing);
+    final sheetTexts = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data ?? t.textSpan?.toPlainText() ?? '')
+        .toList();
+    expect(
+      sheetTexts.where(
+        (t) =>
+            t.contains('¥') ||
+            t.contains(r'$') ||
+            t.contains('CNY') ||
+            t.contains('USD'),
+      ),
+      isEmpty,
+    );
   });
 
   testWidgets('批量拆分：≥1000 CNY 预填无千分位且可直接提交', (tester) async {

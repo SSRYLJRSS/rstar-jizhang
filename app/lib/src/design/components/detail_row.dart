@@ -10,11 +10,9 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../currency.dart';
-import '../../currency_display.dart';
 import '../../photo/photo_thumb_strip.dart';
 import '../../rust/api.dart' show DetailDto;
 import '../tokens.dart';
-import 'currency_amount_block.dart';
 import 'money_text.dart';
 
 /// 明细行：`DetailRow(avatar: ..., title: '早餐', subtitle: '今天 10:31 · 备注',
@@ -28,8 +26,8 @@ import 'money_text.dart';
 /// - [amountCents]：金额（分；null 不显示金额列）；
 /// - [amountKind]：金额语义色；
 /// - [signed]：金额是否强制带号（支出补 `-`、收入补 `+`）；
-/// - [detail]：明细 DTO；提供且存在币种作用域时按币种目录解析原币/折算并显示
-///   行尾胶囊，缺作用域时保留无单位数值的旧渲染；
+/// - [detail]：明细 DTO；提供时按 `detailType`/`sign` 推导语义色与显式符号，
+///   金额恒为账本主币 [amountCents] 单行纯数字（不读原币/汇率快照）；
 /// - [amountMeta]：金额下方右对齐的附加说明（v5.2 明细行用于账户名；长文本省略）；
 /// - [trailing]：行尾附加控件（周期 / 关联图标等）；
 /// - [enabled]：false 时整行 38% 透明度（不可编辑的系统行）；
@@ -62,7 +60,6 @@ class DetailRow extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.currency,
-    this.showUnit = true,
   });
 
   /// 左侧圆标。
@@ -89,7 +86,7 @@ class DetailRow extends StatelessWidget {
   /// 金额是否带号。
   final bool signed;
 
-  /// 明细数据（提供时按币种目录解析原币/折算与符号）。
+  /// 明细数据（提供时推导语义色与显式符号；金额仍用 [amountCents]）。
   final DetailDto? detail;
 
   /// 金额下方右对齐的附加说明（账户名等；空 = 不显示）。
@@ -119,11 +116,8 @@ class DetailRow extends StatelessWidget {
   /// 长按回调。
   final VoidCallback? onLongPress;
 
-  /// 显式币种（跨账本钻取传入目标账本 `displayCurrencyForBook` 结果）。
+  /// 显式币种（跨账本钻取传入目标账本 `displayCurrencyForBook` 结果；仅用于 decimals）。
   final CurrencyInfo? currency;
-
-  /// 旧参数兼容：有币种作用域时由金额块统一控制单位/胶囊，无作用域时只渲染数值。
-  final bool showUnit;
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +126,6 @@ class DetailRow extends StatelessWidget {
     final hasMeta = tags.isNotEmpty || marks.isNotEmpty;
     final amountCents = this.amountCents;
     final detail = this.detail;
-    final scope = CurrencyScope.maybeOf(context);
 
     Widget content = Padding(
       padding: EdgeInsets.symmetric(
@@ -154,52 +147,27 @@ class DetailRow extends StatelessWidget {
                 final meta = amountMeta;
                 Widget? amountWidget;
                 if (amountCents != null) {
-                  if (detail != null && scope != null) {
-                    final resolution = resolveDetailAmount(
-                      detail: detail,
-                      displayCurrency: currency ?? scope.currency,
-                      catalog: scope.currencies,
-                      catalogReady: scope.catalogReady,
-                      legacyAuditReadOnly: scope.legacyAuditReadOnly,
-                    );
-                    if (resolution.state == CurrencyResolutionState.pending) {
-                      amountWidget = CurrencyAmountBlock.pending(
-                        maxWidth: rightMax,
-                      );
-                    } else {
-                      amountWidget = CurrencyAmountBlock(
-                        cents: resolution.primaryCents,
-                        currency: resolution.primaryCurrency,
-                        kind: amountKind,
-                        signed: signed,
-                        explicitSign: resolution.explicitSign,
-                        size: MoneySize.body,
-                        maxWidth: rightMax,
-                        convertedCents: resolution.convertedCents,
-                        convertedCurrency: resolution.convertedCurrency,
-                      );
-                    }
-                  } else if (scope != null || currency != null) {
-                    amountWidget = CurrencyAmountBlock(
-                      cents: amountCents,
-                      currency: currency ?? scope!.currency,
-                      kind: amountKind,
-                      signed: signed,
-                      size: MoneySize.body,
-                      maxWidth: rightMax,
-                    );
-                  } else {
-                    // 无作用域的旧调用/单测保留纯数值渲染，不伪造胶囊。
-                    amountWidget = MoneyText(
-                      amountCents,
-                      kind: amountKind,
-                      size: MoneySize.body,
-                      signed: signed,
-                      textAlign: TextAlign.end,
-                      currency: currency,
-                      showUnit: false,
-                    );
-                  }
+                  // 仅支出/收入按 detailType 定色；借贷(3)/系统(4)等沿用调用方
+                  // 按 sign 推导的 amountKind，保留既有收支配色。
+                  final effectiveKind = detail == null
+                      ? amountKind
+                      : switch (detail.detailType.toInt()) {
+                          0 => MoneyKind.expense,
+                          1 => MoneyKind.income,
+                          _ => amountKind,
+                        };
+                  final effectiveSign = detail == null
+                      ? null
+                      : explicitSignForDetailType(detail.sign);
+                  amountWidget = MoneyText(
+                    amountCents,
+                    kind: effectiveKind,
+                    size: MoneySize.body,
+                    signed: signed,
+                    explicitSign: effectiveSign,
+                    textAlign: TextAlign.end,
+                    currency: currency,
+                  );
                 }
                 return Row(
                   children: <Widget>[

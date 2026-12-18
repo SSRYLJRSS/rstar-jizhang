@@ -1754,14 +1754,6 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: Tokens.s4),
-                      Text(
-                        CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
                     ],
                   ),
                 ),

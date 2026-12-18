@@ -686,7 +686,6 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
                     (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) == 0
                     ? '0'
                     : '0.00',
-                suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
               ),
               onChanged: (_) => setState(() {}),
             ),
@@ -1037,7 +1036,6 @@ class _BudgetTransferSheetState extends State<_BudgetTransferSheet> {
                     (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) == 0
                     ? '0'
                     : '0.00',
-                suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
               ),
             ),
           ),

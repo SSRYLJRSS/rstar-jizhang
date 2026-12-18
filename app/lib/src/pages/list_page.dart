@@ -26,13 +26,10 @@ import 'package:material_ui/material_ui.dart';
 import '../amount.dart' show splitEvenlyCents, tryParseAmountText;
 import '../calendar.dart';
 import '../currency.dart';
-import '../currency_display.dart';
 import '../category_style.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
-import '../design/components/currency_amount_block.dart';
-import '../design/components/currency_pill.dart';
 import '../design/components/day_group_card.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
@@ -103,6 +100,9 @@ typedef BookTransferLoader = Future<void> Function(
 typedef TransferComboExpandLoader = Future<TransferComboExpansionDto> Function(
   List<int> ids,
 );
+
+/// 组合分片查询（生产走 bridge `listComboParts`；测试注入）。
+typedef ComboPartsLoader = Future<List<DetailDto>> Function(int id);
 
 /// 账本成员列表（转移借贷无对方时检查目标账本是否有 live 成员；测试注入）。
 typedef BookMemberLoader = Future<List<MemberDto>> Function(int bookId);
@@ -322,6 +322,7 @@ class ListPage extends StatefulWidget {
     this.loadBooks,
     this.transferToBook,
     this.expandTransferCombos,
+    this.loadComboParts,
     this.loadMembers,
     this.loadLinks,
     this.initialInfo,
@@ -359,6 +360,9 @@ class ListPage extends StatefulWidget {
 
   /// 组合展开预览（null = 调用 bridge `expandTransferCombos`）。
   final TransferComboExpandLoader? expandTransferCombos;
+
+  /// 组合分片查询（null = 调用 bridge `listComboParts`）。
+  final ComboPartsLoader? loadComboParts;
 
   /// 目标账本成员查询（null = 调用 bridge `listMembers`）。
   final BookMemberLoader? loadMembers;
@@ -618,16 +622,13 @@ class _ListPageState extends State<ListPage> {
   /// 组合组详情：列出各分片、逐片跳转、整组编辑/删除。
   Future<void> _openComboGroup(DetailDto detail) async {
     final s = stringsOf(context);
-    final scope = CurrencyScope.maybeOf(context);
     final displayCurrency = _effectiveCurrency ?? CurrencyInfo.cny;
-    final catalog = scope?.currencies ?? const <int, CurrencyInfo>{};
-    final catalogReady = scope?.catalogReady ?? true;
-    final legacyAuditReadOnly = _overrideCurrency != null
-        ? _overrideLegacyAuditReadOnly
-        : (scope?.legacyAuditReadOnly ?? false);
     List<DetailDto> parts;
     try {
-      parts = await listComboParts(id: detail.id);
+      final loader = widget.loadComboParts;
+      parts = loader != null
+          ? await loader(detail.id)
+          : await listComboParts(id: detail.id);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -678,28 +679,17 @@ class _ListPageState extends State<ListPage> {
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   final part = parts[index];
-                  final resolution = resolveDetailAmount(
-                    detail: part,
-                    displayCurrency: displayCurrency,
-                    catalog: catalog,
-                    catalogReady: catalogReady,
-                    legacyAuditReadOnly: legacyAuditReadOnly,
-                  );
                   final maxWidth = kTrailingAmountMaxWidth(sheetContext);
-                  final Widget trailing;
-                  if (resolution.state == CurrencyResolutionState.pending) {
-                    trailing = CurrencyAmountBlock.pending(maxWidth: maxWidth);
-                  } else {
-                    trailing = CurrencyAmountBlock(
-                      cents: resolution.primaryCents,
-                      currency: resolution.primaryCurrency,
-                      kind: resolution.kind,
-                      explicitSign: resolution.explicitSign,
-                      maxWidth: maxWidth,
-                      convertedCents: resolution.convertedCents,
-                      convertedCurrency: resolution.convertedCurrency,
-                    );
-                  }
+                  final trailing = ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxWidth),
+                    child: MoneyText(
+                      part.amountCents.toInt(),
+                      currency: displayCurrency,
+                      kind: moneyKindForDetailType(part.detailType.toInt()),
+                      explicitSign: explicitSignForDetailType(part.sign),
+                      textAlign: TextAlign.end,
+                    ),
+                  );
                   return ListTile(
                     title: Text(
                       '${part.accountName} · ${part.categoryName.isEmpty ? s.uncategorized : part.categoryName}',
@@ -1056,8 +1046,7 @@ class _ListPageState extends State<ListPage> {
     RstarStrings s,
   ) {
     final enabled = book.currencyId == 0;
-    final effective = displayCurrencyForBookDto(book);
-    final base = '${effective.code} · ${s.monthStartDay} ${book.monthStart}';
+    final base = '${s.monthStartDay} ${book.monthStart}';
     final tile = GroupedListTile(
       key: Key('targetBook_${book.id}'),
       icon: Icons.menu_book_outlined,
@@ -1812,18 +1801,10 @@ class _ListPageState extends State<ListPage> {
   /// Header 卡：三列统计（收入 / 支出 / 结余，按过滤后的完整窗口记录重算）。
   Widget _headerCard(RstarStrings s, MonthDetailDto month) {
     final balance = month.incomeCents - month.expenseCents;
-    final currency = _effectiveCurrency ?? CurrencyInfo.cny;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              CurrencyPill(currency.code, tier: CurrencyPillTier.small),
-            ],
-          ),
-          const SizedBox(height: Tokens.s8),
           Row(
             children: <Widget>[
               Expanded(
@@ -1992,8 +1973,7 @@ class _ListPageState extends State<ListPage> {
     return (income: income, expense: expense, net: income - expense);
   }
 
-  /// 带正负号的金额数值（0 保持零值，与 [MoneyText] 的显示约定一致）。
-  /// 单位由摘要条右侧的币种胶囊承载，数字不再拼单位。
+  /// 带正负号的金额纯数值（0 保持零值，与 [MoneyText] 的显示约定一致）。
   String _formatSignedMoney(int cents, CurrencyInfo? currency) =>
       moneyNumberTextOf(cents, currency: currency, signed: true);
 
@@ -2069,11 +2049,6 @@ class _ListPageState extends State<ListPage> {
             children: <Widget>[
               Expanded(child: _batchSummaryText(s)),
               const SizedBox(width: Tokens.s8),
-              CurrencyPill(
-                (_effectiveCurrency ?? CurrencyInfo.cny).code,
-                tier: CurrencyPillTier.small,
-              ),
-              const SizedBox(width: Tokens.s4),
               IconButton(
                 key: const Key('batchDelete'),
                 tooltip: s.delete,

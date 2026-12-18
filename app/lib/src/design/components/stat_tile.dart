@@ -20,7 +20,7 @@ import 'money_text.dart';
 /// - [signed]：金额是否带号（支出补 `-`、收入补 `+`）；
 /// - [align]：文本对齐（默认居中）。
 ///
-/// 金额只显示数值，不画币种胶囊；所属卡片头统一挂一枚币种胶囊。
+/// 金额只显示纯数值，不画币种胶囊或单位（ADR-0083）。
 class StatTile extends StatelessWidget {
   /// 创建统计小格。
   const StatTile({
@@ -88,7 +88,6 @@ class StatTile extends StatelessWidget {
               size: MoneySize.title,
               signed: signed,
               textAlign: align,
-              showUnit: false,
             ),
           )
         else

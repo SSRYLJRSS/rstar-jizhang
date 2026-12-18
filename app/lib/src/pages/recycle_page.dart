@@ -10,12 +10,13 @@
 // - 分类档拆「一级 / 二级」两段、预算档拆「预算组 / 预算」两段（同旧 UI 分段口径）；
 // - 「恢复」直接执行（`restore_recycle`），「彻底删除」先弹确认，明确对象与不可恢复后果
 //   再执行（`purge_recycle`）；不展示任何保留期限承诺；
-// - 恢复明细后余额重算、周期 purge 置空 cycle_id 等语义全在 bridge 侧。
+// - 恢复明细后余额重算、周期 purge 置空 cycle_id 等语义全在 bridge 侧；
+// - 金额 `amountText` 由 Rust 预格式化纯数字，页面只原样展示，不拼单位/胶囊；
+//   按账本有效显示币种 decimals 预格式化（含 0 位）在 B3 补齐（ADR-0083）。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
@@ -323,7 +324,6 @@ class _RecyclePageState extends State<RecyclePage> {
   Widget _rowCard(RecycleRowDto r, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final currency = CurrencyScope.maybeCurrencyOf(context);
     final sub = _subtitle(r, s);
     return AppCard(
       margin: const EdgeInsets.only(bottom: Tokens.s8),
@@ -376,9 +376,7 @@ class _RecyclePageState extends State<RecyclePage> {
                                   fit: BoxFit.scaleDown,
                                   alignment: Alignment.centerRight,
                                   child: Text(
-                                    currency == null
-                                        ? r.amountText
-                                        : '${r.amountText} ${currency.unit}',
+                                    r.amountText,
                                     maxLines: 1,
                                     softWrap: false,
                                     textAlign: TextAlign.end,

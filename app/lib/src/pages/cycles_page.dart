@@ -1296,14 +1296,6 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: Tokens.s4),
-                      Text(
-                        CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -1696,7 +1688,6 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                           0
                       ? '0'
                       : '0.00',
-                  suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                 ),
                 onChanged: (_) => setState(() {}),
               ),
@@ -1965,7 +1956,6 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
                           0
                       ? '0'
                       : '0.00',
-                  suffix: CurrencyScope.maybeCurrencyOf(context)?.unit ?? '',
                 ),
                 onChanged: (_) => setState(() {}),
               ),

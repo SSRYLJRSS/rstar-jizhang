@@ -226,6 +226,8 @@ void main() {
           .widgetList<TextField>(find.byType(TextField))
           .toList();
       expect(fields[1].controller?.text, '1234.56');
+      expect(fields[1].decoration?.suffixText, isNull);
+      expect(fields[1].decoration?.suffix, isNull);
 
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();

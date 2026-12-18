@@ -184,11 +184,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Expenses'), findsOneWidget);
-    expect(find.text('1 entry · 8.46 ¥ CNY'), findsOneWidget);
+    expect(find.text('1 entry · 8.46'), findsOneWidget);
     expect(find.text('Income'), findsOneWidget);
-    expect(find.text('1 entry · 100.00 ¥ CNY'), findsOneWidget);
+    expect(find.text('1 entry · 100.00'), findsOneWidget);
     expect(find.text('Transfers'), findsOneWidget);
-    expect(find.text('1 entry · 5.00 ¥ CNY'), findsOneWidget);
+    expect(find.text('1 entry · 5.00'), findsOneWidget);
     expect(find.text('3 references, 0 missing'), findsOneWidget);
     expect(find.text('Times are interpreted as UTC+8'), findsOneWidget);
     expect(find.text('Start import'), findsOneWidget);
@@ -325,7 +325,7 @@ void main() {
     expect(find.text('Import complete'), findsOneWidget);
     expect(find.text('合成账本 (2)'), findsOneWidget);
     expect(find.text('Imported 3 entries'), findsOneWidget);
-    expect(find.text('Total 113.46 ¥ CNY'), findsOneWidget);
+    expect(find.text('Total 113.46'), findsOneWidget);
     expect(find.text('3 photos'), findsOneWidget);
     expect(service.committedTicket, 'ticket-1');
 

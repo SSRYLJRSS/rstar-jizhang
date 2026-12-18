@@ -776,7 +776,7 @@ void main() {
     await _enterAmount(tester, '100');
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
     expect(find.textContaining('汇率 2026-12-15'), findsOneWidget);
     expect(find.textContaining('Frankfurter'), findsOneWidget);
     expect(find.textContaining('估算'), findsOneWidget);
@@ -849,7 +849,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(manualOpened, isTrue);
     expect(find.textContaining('缺少可用汇率'), findsNothing);
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
     await tester.tap(find.text('确认'));
     await tester.pumpAndSettle();
     expect(source.saveCount, 1);
@@ -920,7 +920,7 @@ void main() {
       await tester.tap(find.text('模板'));
       await tester.pumpAndSettle();
       // 模板列表副标题按模板自身币种（原币）显示，而不是账本主币 CNY。
-      expect(find.textContaining(r'支出 · 100.00 US$ USD'), findsOneWidget);
+      expect(find.textContaining('支出 · 100.00'), findsOneWidget);
       expect(find.textContaining('100.00 ¥ CNY'), findsNothing);
       await tester.tap(find.text('美元早餐'));
       await tester.pumpAndSettle();
@@ -948,7 +948,7 @@ void main() {
       await tester.tap(find.text('美元早餐'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+      expect(find.textContaining('≈ 712.34'), findsOneWidget);
       expect(find.textContaining('缺少可用汇率'), findsNothing);
       await tester.tap(find.text('确认'));
       await tester.pumpAndSettle();
@@ -989,7 +989,7 @@ void main() {
 
     expect(find.text(r'US$ USD'), findsWidgets);
     expect(find.text('100'), findsOneWidget);
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
     final previewCall = source.convertCalls.last;
     expect(previewCall.selectedCurrencyId, 2);
     expect(previewCall.inputCents, 10000);
@@ -1204,7 +1204,7 @@ void main() {
     await _enterAmount(tester, '100');
     await tester.pumpAndSettle();
 
-    expect(find.textContaining(r'≈ 144.00 US$ USD'), findsOneWidget);
+    expect(find.textContaining('≈ 144.00'), findsOneWidget);
     expect(find.textContaining('交叉'), findsOneWidget);
     expect(find.textContaining('未知来源'), findsNothing);
     expect(find.textContaining('估算'), findsOneWidget);
@@ -1261,11 +1261,11 @@ void main() {
       find.byKey(const ValueKey<String>('create.conversionError')),
       findsNothing,
     );
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsNothing);
+    expect(find.textContaining('≈ 712.34'), findsNothing);
 
     await _enterAmount(tester, '100');
     await tester.pumpAndSettle();
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
   });
 
   testWidgets('stage1_duplicate_refreshes_conversion_date_preview', (
@@ -1291,7 +1291,7 @@ void main() {
           inputCents: inputCents,
         );
     await _pumpPage(tester, source, editId: 5);
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
     expect(source.convertCalls.last.localDate, '2026-12-01');
     final before = source.convertCount;
 
@@ -1301,7 +1301,7 @@ void main() {
     expect(source.convertCount, greaterThan(before));
     expect(source.convertCalls.last.localDate, isNot('2026-12-01'));
     expect(source.convertCalls.last.existingCurrencyId, 0);
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
   });
 
   testWidgets('stage1_old_non_rmb_readonly_ui', (WidgetTester tester) async {
@@ -1594,7 +1594,7 @@ void main() {
     expect(find.text('100'), findsOneWidget);
     expect(find.text('借出'), findsWidgets);
     expect(find.text('自己'), findsOneWidget);
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
     final previewCall = source.convertCalls.last;
     expect(previewCall.selectedCurrencyId, 2);
     expect(previewCall.inputCents, 10000);
@@ -1656,7 +1656,7 @@ void main() {
     await _confirmWheel(tester);
     await _enterAmount(tester, '100');
     await tester.pumpAndSettle();
-    expect(find.textContaining('≈ 712.34 ¥ CNY'), findsOneWidget);
+    expect(find.textContaining('≈ 712.34'), findsOneWidget);
 
     await tester.tap(find.text('对方'));
     await tester.pumpAndSettle();

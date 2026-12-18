@@ -17,8 +17,6 @@ import '../db.dart';
 import '../currency.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
-import '../design/components/currency_amount_block.dart';
-import '../design/components/currency_pill.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
@@ -307,13 +305,6 @@ class _CalendarPageState extends State<CalendarPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: <Widget>[
-                  CurrencyPill(currency.code, tier: CurrencyPillTier.small),
-                ],
-              ),
-              const SizedBox(height: Tokens.s8),
-              Row(
                 children: <Widget>[
                   Expanded(
                     child: _SummaryCell(
@@ -357,8 +348,6 @@ class _CalendarPageState extends State<CalendarPage> {
                     s.expenseShort,
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
-                  const Spacer(),
-                  CurrencyPill(currency.code, tier: CurrencyPillTier.small),
                 ],
               ),
               const SizedBox(height: Tokens.s8),
@@ -428,7 +417,7 @@ class _CalendarPageState extends State<CalendarPage> {
         const SizedBox(height: Tokens.s12),
         LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            // trailing 有界，长金额时只缩放数字（胶囊不缩放），标题仍有剩余宽度。
+            // trailing 有界，长金额时只缩放数字，标题仍有剩余宽度。
             final maxTrailing = constraints.maxWidth * 0.6;
             return SectionHeader(
               selected == null
@@ -446,9 +435,10 @@ class _CalendarPageState extends State<CalendarPage> {
                             style: Theme.of(context).textTheme.labelMedium,
                           ),
                           Flexible(
-                            child: CurrencyInlineAmount(
+                            child: MoneyText(
                               selectedGroup.expenseCents.toInt(),
                               currency: currency,
+                              size: MoneySize.label,
                             ),
                           ),
                         ],
@@ -562,7 +552,7 @@ class _SummaryCell extends StatelessWidget {
       children: <Widget>[
         Text(label, style: Theme.of(context).textTheme.labelSmall),
         const SizedBox(height: Tokens.s4),
-        MoneyText(cents, kind: kind, size: MoneySize.body, showUnit: false),
+        MoneyText(cents, kind: kind, size: MoneySize.body),
       ],
     );
   }
@@ -607,12 +597,11 @@ class _DayCell extends StatelessWidget {
         : scheme.primary.withValues(alpha: 0.10 + 0.55 * ratio);
     final textColor = ratio > 0.6 ? scheme.onPrimary : scheme.onSurface;
     final dateLabel = '${day.year}-${day.month}-${day.day}';
-    // 格内不放胶囊，语义补上支出数值与币种口径。
+    // 语义只播报日期与支出纯数字（decimals 取作用域），不带币种代码/符号。
     final semanticLabel = expense <= 0
         ? dateLabel
         : '$dateLabel ${s.expenseShort} '
-              '${moneyTextOf(expense, currency: currency, showUnit: false)} '
-              '${currency.code}';
+              '${moneyTextOf(expense, currency: currency)}';
     return Semantics(
       selected: selected,
       button: true,
@@ -670,7 +659,7 @@ class _DayCell extends StatelessWidget {
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      moneyTextOf(expense, currency: currency, showUnit: false),
+                      moneyTextOf(expense, currency: currency),
                       style: Theme.of(context).textTheme.labelSmall
                           ?.copyWith(color: textColor, fontSize: 9),
                     ),

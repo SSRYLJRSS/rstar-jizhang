@@ -79,6 +79,7 @@
 | [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘） |
 | [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（SCOPE59，ADR-0080 留 Stage 3） |
 | [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界） |
+| [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 提议（2026-12-17 草案，待 owner 随 PR 确认） |
 
 ## 新增 ADR 的最小格式
 

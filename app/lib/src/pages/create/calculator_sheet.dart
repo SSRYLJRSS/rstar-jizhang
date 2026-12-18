@@ -87,11 +87,11 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   String get _display {
     final result = _result;
     if (result != null) {
-      return moneyTextOf(result, currency: _currency, showUnit: false);
+      return moneyTextOf(result, currency: _currency);
     }
     final op = _op;
     if (op == null) return _input.display;
-    return '${moneyTextOf(_lhs, currency: _currency, showUnit: false)} $op ${_input.display}';
+    return '${moneyTextOf(_lhs, currency: _currency)} $op ${_input.display}';
   }
 
   /// 按数字键。
