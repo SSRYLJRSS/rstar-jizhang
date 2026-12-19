@@ -368,7 +368,7 @@ class _RefundEditorState extends State<_RefundEditor> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final currency = _effectiveCurrency;
     final decimals = currency?.decimals ?? 2;
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(

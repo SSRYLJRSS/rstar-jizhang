@@ -157,9 +157,8 @@ class _CreatePageState extends State<CreatePage> {
   /// 当前表单账本名称。
   String get _effectiveBookName => _editBook?.name ?? _info?.bookName ?? '';
 
-  /// 是否处于跨账本编辑态（明细所属账本 != 当前全局账本）。
+  /// 是否处于跨账本上下文（明细所属账本 != 当前全局账本；复制脱离后仍保持归属，A08/B05）。
   bool get _isCrossBookEdit =>
-      _isEditing &&
       _info != null &&
       _editBookId != null &&
       _editBookId != _info!.bookId.toInt();
@@ -464,17 +463,27 @@ class _CreatePageState extends State<CreatePage> {
               0,
               (sum, p) => sum + p.amountCents.toInt(),
             );
+            final rootPart = parts.firstWhere(
+              (p) => p.id.toInt() == d.comboGroupId.toInt(),
+              orElse: () => parts.first,
+            );
             _syncAmountDecimals();
             prefillCents(_amount, comboTotal);
             _parentAmountCents = comboTotal;
-            _detailBudgetExclude = parts.first.budgetExclude;
-            // 组合地址/照片只挂在首片：从组根回填，避免编辑非首片时丢图。
-            _address = parts.first.address;
+            _detailBudgetExclude = rootPart.budgetExclude;
+            // 组合地址/照片/优惠/手续费只挂在组根行：从组根回填，避免从非组根
+            // 分片编辑时丢图或把根行优惠/手续费清零（B-2 / CT-02）。
+            _address = rootPart.address;
             // 防御拷贝：解析结果之外再包一层可增长列表，后续拍照/删图原地改。
-            _photos = List<String>.of(parsePhotoPaths(parts.first.imgJson));
-            if (_remark.trim().isEmpty && parts.first.comboName.isNotEmpty) {
-              _remark = parts.first.comboName;
+            _photos = List<String>.of(parsePhotoPaths(rootPart.imgJson));
+            if (_remark.trim().isEmpty && rootPart.comboName.isNotEmpty) {
+              _remark = rootPart.comboName;
             }
+            _feeCents = rootPart.feeCents.toInt();
+            _detailOrigPrefCents = rootPart.preferentialCents.toInt();
+            _preferentialCents = _kind == EntryKind.transfer
+                ? 0
+                : rootPart.preferentialCents.toInt();
           }
         }
         await _reloadSelectors(
@@ -579,7 +588,13 @@ class _CreatePageState extends State<CreatePage> {
   /// 切换账本：重新加载账本维度字典并清空已选（仅新建态顶栏「账本名 ▾」）。
   Future<void> _switchBook(BookDto book) async {
     final info = _info;
-    if (_isEditing || info == null || info.bookId == book.id) return;
+    if (_isEditing ||
+        _isCrossBookEdit ||
+        _detached ||
+        info == null ||
+        info.bookId == book.id) {
+      return;
+    }
     try {
       final next = await widget.dataSource.switchToBook(book.id);
       syncCurrencySession(next);
@@ -612,8 +627,10 @@ class _CreatePageState extends State<CreatePage> {
   ///
   /// 转账档不挂分类（口径同旧 UI build_draft）：清空分类与当前选择。
   /// [prefill] 携带编辑回填的组 / 分类 id（校验存在性后再选中）。
+  /// [applyDefaults] 为 false 时（如应用缺失映射的模板，S-1）不自动补默认/首账户与转入账户。
   Future<void> _reloadSelectors({
     ({int groupId, int categoryId})? prefill,
+    bool applyDefaults = true,
   }) async {
     final info = _info;
     if (info == null) return;
@@ -635,7 +652,7 @@ class _CreatePageState extends State<CreatePage> {
       _selectedTarget = null;
     }
     // 新建态优先应用 external initialAccountId（仅限属于当前账本），其次按账本默认账户，最后第一个账户。
-    if (_editId == null) {
+    if (_editId == null && applyDefaults) {
       if (_selectedAccount == null && accounts.isNotEmpty) {
         final initialAcc = widget.initialAccountId;
         if (initialAcc != null && accounts.any((a) => a.id == initialAcc)) {
@@ -648,9 +665,12 @@ class _CreatePageState extends State<CreatePage> {
           } catch (_) {
             perBookRaw = '';
           }
-          int? preferred = int.tryParse(perBookRaw);
-          if (preferred == null || preferred <= 0) {
-            // A15：兼容未迁键的旧全局值，仅当该账户属于当前账本时沿用。
+          // S-2：仅当 per-book 键缺失/为空时才兼容旧全局值；显式 '0' 表示自动首户，不回退。
+          final perBookTrimmed = perBookRaw.trim();
+          int? preferred;
+          if (perBookTrimmed.isNotEmpty) {
+            preferred = int.tryParse(perBookTrimmed);
+          } else {
             try {
               final legacy = int.tryParse(
                 await widget.dataSource.loadConfig(kCreateDefaultAccountKey),
@@ -871,8 +891,8 @@ class _CreatePageState extends State<CreatePage> {
         groupId: _selectedGroup ?? 0,
         categoryId: _selectedCategory ?? 0,
         title: _kindName(s),
-        manageLabel: s.manageCategories,
-        onManage: _manageCategoriesFromPicker,
+        manageLabel: _isCrossBookEdit ? null : s.manageCategories,
+        onManage: _isCrossBookEdit ? null : _manageCategoriesFromPicker,
         loadTree: _loadTreeForPicker,
         onCreateGroup: info == null
             ? null
@@ -1055,6 +1075,11 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _applyTemplate(TemplateDto t) async {
     final info = _info;
     if (info == null) return;
+    // B-1：编辑已有组合时应用模板会清掉组合状态并进入后端拒绝保存的死路，这里显式拦截。
+    if (_isEditing && _comboGroupId > 0) {
+      _toast(stringsOf(context).createSingleLockedForCombo);
+      return;
+    }
     final mainCurrency = _selectedCurrency;
     final legacy = isLegacyForeignTemplate(t, mainCurrency);
     final crossBookTemplate =
@@ -1112,7 +1137,10 @@ class _CreatePageState extends State<CreatePage> {
       _targetError = null;
       _saveError = null;
     });
-    await _reloadSelectors(prefill: (groupId: groupId, categoryId: categoryId));
+    await _reloadSelectors(
+      prefill: (groupId: groupId, categoryId: categoryId),
+      applyDefaults: false,
+    );
     if (!mounted) return;
     final s = stringsOf(context);
     // A06：检查跨账本复制后被置 0 或当前账本不存在的映射项。
@@ -1188,7 +1216,7 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 顶栏账本选择器。
   Future<void> _pickBook() async {
-    if (_editId != null) return;
+    if (_editId != null || _isCrossBookEdit || _detached) return;
     final book = await _withSheet(
       () => BookPickerSheet.show(context: context, books: _books),
     );
@@ -1802,6 +1830,8 @@ class _CreatePageState extends State<CreatePage> {
       _detailOrigDetailType = null;
       _detailOrigBxState = 0;
       _detailOrigPrefCents = 0;
+      // B-4：保留 _editBookId/_editBook 归属上下文时同步金额缓冲小数位。
+      _syncAmountDecimals();
     });
     _toast(s.duplicateReady);
   }
@@ -2309,7 +2339,8 @@ class _CreatePageState extends State<CreatePage> {
             children: <Widget>[
               TextButton.icon(
                 key: const ValueKey<String>('create.createCategory'),
-                onPressed: _openCategories,
+                // B-5：跨账本编辑时禁用跳往全局账本 /categories 的入口，避免写错账本。
+                onPressed: _isCrossBookEdit ? null : _openCategories,
                 icon: const Icon(Icons.add_circle_outline, size: Tokens.iconMd),
                 label: Text(s.goCreateCategories),
               ),
@@ -2321,6 +2352,18 @@ class _CreatePageState extends State<CreatePage> {
               ),
             ],
           ),
+          if (_isCrossBookEdit)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.createCrossBookBadge(_effectiveBookName),
+                key: const ValueKey<String>('create.crossBookCategoryHint'),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -2328,6 +2371,7 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 打开分类管理页（测试可注入 [CreatePage.openCategories] 替代路由）。
   Future<void> _pushCategories() async {
+    if (_isCrossBookEdit) return;
     final open = widget.openCategories;
     if (open != null) {
       await open();

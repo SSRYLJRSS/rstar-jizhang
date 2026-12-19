@@ -107,8 +107,8 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
       final perBookKey = createDefaultAccountKeyForBook(bookId);
       final perBookRaw = await _getCfg(perBookKey);
       int? account;
-      if (perBookRaw.isNotEmpty) {
-        account = int.tryParse(perBookRaw);
+      if (perBookRaw.trim().isNotEmpty) {
+        account = int.tryParse(perBookRaw.trim());
       } else {
         // A15：兼容尚未运行迁移的旧全局键，仅当该账户属于当前账本时沿用并迁键。
         final legacy = int.tryParse(await _getCfg(kCreateDefaultAccountKey));

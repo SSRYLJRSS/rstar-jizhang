@@ -4,6 +4,8 @@
 //
 // 全部使用合成数据，不触碰真实账单、Rust 或网络。
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -173,12 +175,18 @@ class _FakeSource implements CreateDataSource {
     this.editDetail,
     this.comboParts = const <DetailDto>[],
     this.templates = const <TemplateDto>[],
+    this.books = _twoBooks,
+    this.emptyCategoriesForBook,
+    this.accountsOverride,
     Map<String, String>? configs,
   }) : configs = configs ?? <String, String>{};
 
   final DetailDto? editDetail;
   final List<DetailDto> comboParts;
   final List<TemplateDto> templates;
+  final List<BookDto> books;
+  final int? emptyCategoriesForBook;
+  final List<AccountDto>? accountsOverride;
   final Map<String, String> configs;
 
   int switchBookCalls = 0;
@@ -190,9 +198,12 @@ class _FakeSource implements CreateDataSource {
   final List<int> loadedBooksForCategories = <int>[];
 
   List<AccountDto> _accountsFor(int bookId) =>
-      bookId == 2 ? _book2Accounts : _book1Accounts;
+      accountsOverride ?? (bookId == 2 ? _book2Accounts : _book1Accounts);
 
   List<CategoryGroupTreeDto> _treeFor(int bookId, int type) {
+    if (emptyCategoriesForBook == bookId) {
+      return const <CategoryGroupTreeDto>[];
+    }
     if (bookId == 2) {
       return <CategoryGroupTreeDto>[
         CategoryGroupTreeDto(
@@ -246,7 +257,7 @@ class _FakeSource implements CreateDataSource {
   Future<DetailDto> loadDetail(int id) async => editDetail!;
 
   @override
-  Future<List<BookDto>> loadBooks() async => _twoBooks;
+  Future<List<BookDto>> loadBooks() async => books;
 
   @override
   Future<List<MemberDto>> loadMembers(int bookId) async =>
@@ -1212,5 +1223,524 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('现金'), findsOneWidget);
+  });
+
+  testWidgets('B-1 编辑已有组合点模板：拒绝清掉组合并提示，保存仍走 saveCombo', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final part1 = _makeDetail(
+      id: 50,
+      accountId: 1,
+      amountCents: 3000,
+      comboGroupId: 50,
+    );
+    final part2 = _makeDetail(
+      id: 51,
+      accountId: 2,
+      amountCents: 2000,
+      comboGroupId: 50,
+    );
+    final source = _FakeSource(
+      editDetail: part1,
+      comboParts: <DetailDto>[part1, part2],
+      templates: const <TemplateDto>[
+        TemplateDto(
+          id: 9,
+          bookId: 1,
+          name: '单笔模板',
+          sort: 0,
+          detailType: 0,
+          amountCents: 900,
+          currencyAmountCents: 0,
+          currencyId: 0,
+          currencyRateX1000: 1000,
+          groupId: 10,
+          categoryId: 100,
+          accountId: 1,
+          targetAccountId: 0,
+          remark: '单笔',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b1-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(editId: 50, dataSource: source),
+                ),
+              ),
+              child: const Text('go-b1'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-b1'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('模板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('单笔模板'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('编辑组合账单时不支持切回单账户'), findsWidgets);
+    expect(find.text('50'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastComboSave, isNotNull);
+    expect(source.lastSave, isNull);
+    expect(source.lastComboSave!.totalCents, 5000);
+  });
+
+  testWidgets('B-2 从非组根分片编辑组合：保留根行手续费/优惠及历史转账优惠只读提示', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final root = _makeDetail(
+      id: 50,
+      accountId: 1,
+      amountCents: 3000,
+      comboGroupId: 50,
+      preferentialCents: 300,
+      feeCents: 150,
+      budgetExclude: true,
+    );
+    final nonRoot = _makeDetail(
+      id: 51,
+      accountId: 2,
+      amountCents: 2000,
+      comboGroupId: 50,
+      preferentialCents: 0,
+      feeCents: 0,
+      budgetExclude: false,
+    );
+    final expenseSource = _FakeSource(
+      editDetail: nonRoot,
+      comboParts: <DetailDto>[root, nonRoot],
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b2-exp-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) =>
+                      CreatePage(editId: 51, dataSource: expenseSource),
+                ),
+              ),
+              child: const Text('go-b2-exp'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-b2-exp'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('优惠 3.00'), findsOneWidget);
+    expect(find.text('手续费 1.50'), findsOneWidget);
+    await _tapVisible(tester, find.text('确认'));
+    expect(expenseSource.lastComboSave, isNotNull);
+    expect(expenseSource.lastComboSave!.preferentialCents, 300);
+    expect(expenseSource.lastComboSave!.feeCents, 150);
+    expect(expenseSource.lastComboSave!.budgetExclude, isTrue);
+
+    // 历史转账组合从非组根分片编辑：显示只读提示且保存置 0 优惠、保留手续费。
+    final txRoot = _makeDetail(
+      id: 60,
+      detailType: 2,
+      groupId: 0,
+      categoryId: 0,
+      accountId: 1,
+      targetAccountId: 3,
+      amountCents: 4000,
+      comboGroupId: 60,
+      preferentialCents: 200,
+      feeCents: 80,
+    );
+    final txNonRoot = _makeDetail(
+      id: 61,
+      detailType: 2,
+      groupId: 0,
+      categoryId: 0,
+      accountId: 2,
+      targetAccountId: 3,
+      amountCents: 1000,
+      comboGroupId: 60,
+      preferentialCents: 0,
+      feeCents: 0,
+    );
+    final txSource = _FakeSource(
+      editDetail: txNonRoot,
+      comboParts: <DetailDto>[txNonRoot, txRoot],
+      accountsOverride: const <AccountDto>[
+        AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+        AccountDto(id: 2, name: '储蓄卡', kind: 1, balanceCents: 20000),
+        AccountDto(id: 3, name: '理财账户', kind: 4, balanceCents: 50000),
+      ],
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b2-tx-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(editId: 61, dataSource: txSource),
+                ),
+              ),
+              child: const Text('go-b2-tx'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-b2-tx'));
+    await tester.pumpAndSettle();
+    expect(find.text('历史转账包含优惠金额，重新保存后优惠将清零，统计保留原记录'), findsOneWidget);
+    expect(find.text('手续费 0.80'), findsOneWidget);
+    await _tapVisible(tester, find.text('确认'));
+    expect(txSource.lastComboSave?.preferentialCents, 0);
+    expect(txSource.lastComboSave?.feeCents, 80);
+  });
+
+  testWidgets('B-3 退款编辑弹窗 build 使用 _effectiveCurrency（CNY 全局下 JPY 0 位）', (
+    tester,
+  ) async {
+    RefundSaveInput? saved;
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => RefundManageSheet.show(
+                context: context,
+                parentId: 10,
+                parentAmountCents: 150000, // 1500 JPY
+                parentAccountId: 21,
+                defaultTimeMs: DateTime(2026, 12, 10).millisecondsSinceEpoch,
+                accounts: _book2Accounts,
+                initial: const <RefundDto>[],
+                currency: _jpy,
+                reload: () async => const <RefundDto>[],
+                onSave: (RefundSaveInput input) async {
+                  saved = input;
+                },
+                onDelete: (_) async {},
+              ),
+              child: const Text('open-jpy-refund'),
+            ),
+          ),
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.tap(find.text('open-jpy-refund'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新增退款'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('可退 1,500'), findsOneWidget);
+    expect(find.text('可退 1,500.00'), findsNothing);
+    final amountField = tester.widget<TextField>(find.byType(TextField).first);
+    expect(amountField.keyboardType.decimal, isFalse);
+
+    await tester.enterText(find.byType(TextField).first, '100');
+    await tester.tap(find.widgetWithText(TextButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(saved, isNotNull);
+    expect(saved!.amountCents, 10000);
+  });
+
+  testWidgets('B-4 跨账本复制保留所属 bookId、0 位小数与只读审计态', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // 1. CNY 全局下复制 JPY 账本明细：保持 0 位小数并保存 bookId=2。
+    final jpyDetail = _makeDetail(
+      id: 42,
+      bookId: 2,
+      amountCents: 150000,
+      groupId: 210,
+      categoryId: 2100,
+      accountId: 21,
+    );
+    final jpySource = _FakeSource(editDetail: jpyDetail);
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b4-jpy-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(editId: 42, dataSource: jpySource),
+                ),
+              ),
+              child: const Text('go-b4-jpy'),
+            ),
+          ),
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.tap(find.text('go-b4-jpy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<KeyPad>(find.byType(KeyPad)).allowDecimal, isFalse);
+    expect(find.text('正在编辑「日元旅行」中的明细'), findsOneWidget);
+    await _tapVisible(tester, find.text('确认'));
+    expect(jpySource.lastSave, isNotNull);
+    expect(jpySource.lastSave!.editId, 0);
+    expect(jpySource.lastSave!.bookId, 2);
+
+    // 2. CNY 全局下复制旧只读审计账本明细：保持只读横幅并禁保存。
+    const readonlyBooks = <BookDto>[
+      BookDto(
+        id: 1,
+        name: '人民币账本',
+        currencyId: 0,
+        currencyCode: 'CNY',
+        monthStart: 1,
+        icon: '',
+        isCurrent: true,
+        displayCurrencyCode: 'CNY',
+        displayCurrencySymbol: '¥',
+        displayCurrencyDecimals: 2,
+        currencyAudit: 0,
+        legacyAuditReadOnly: false,
+      ),
+      BookDto(
+        id: 3,
+        name: '旧只读账本',
+        currencyId: 2,
+        currencyCode: 'USD',
+        monthStart: 1,
+        icon: '',
+        isCurrent: false,
+        displayCurrencyCode: 'CNY',
+        displayCurrencySymbol: '¥',
+        displayCurrencyDecimals: 2,
+        currencyAudit: 1,
+        legacyAuditReadOnly: true,
+      ),
+    ];
+    final roSource = _FakeSource(
+      books: readonlyBooks,
+      editDetail: _makeDetail(
+        id: 43,
+        bookId: 3,
+        amountCents: 1200,
+        groupId: 10,
+        categoryId: 100,
+        accountId: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b4-ro-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(editId: 43, dataSource: roSource),
+                ),
+              ),
+              child: const Text('go-b4-ro'),
+            ),
+          ),
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.tap(find.text('go-b4-ro'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('该明细所属账本处于只读审计状态，仅可查看'), findsOneWidget);
+    final pad = tester.widget<KeyPad>(find.byType(KeyPad));
+    expect(pad.onSave, isNull);
+    expect(pad.onSaveAndAgain, isNull);
+  });
+
+  testWidgets('B-5 跨账本编辑禁用跳往全局 /categories 的管理与创建入口', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // 1. 分类树非空：选择器隐藏「管理分类」。
+    var openCatCalls = 0;
+    final nonEmptySource = _FakeSource(
+      editDetail: _makeDetail(
+        id: 44,
+        bookId: 2,
+        amountCents: 150000,
+        groupId: 210,
+        categoryId: 2100,
+        accountId: 21,
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        CreatePage(
+          key: const ValueKey<String>('b5-non-empty'),
+          editId: 44,
+          dataSource: nonEmptySource,
+          openCategories: () async => openCatCalls += 1,
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.allCategories')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('管理分类'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(openCatCalls, 0);
+
+    // 2. 分类树为空：「去创建分类」禁用且展示所属账本提示。
+    final emptySource = _FakeSource(
+      emptyCategoriesForBook: 2,
+      editDetail: _makeDetail(
+        id: 45,
+        bookId: 2,
+        amountCents: 150000,
+        groupId: 0,
+        categoryId: 0,
+        accountId: 21,
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        CreatePage(
+          key: const ValueKey<String>('b5-empty'),
+          editId: 45,
+          dataSource: emptySource,
+          openCategories: () async => openCatCalls += 1,
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final btn = tester.widget<TextButton>(
+      find.byKey(const ValueKey<String>('create.createCategory')),
+    );
+    expect(btn.onPressed, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('create.crossBookCategoryHint')),
+      findsOneWidget,
+    );
+    expect(openCatCalls, 0);
+  });
+
+  testWidgets('S-1 模板映射项置 0 后保持未选，不自动补默认账户/首账户', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final source = _FakeSource(
+      configs: <String, String>{createDefaultAccountKeyForBook(1): '2'},
+      templates: const <TemplateDto>[
+        TemplateDto(
+          id: 8,
+          bookId: 2,
+          name: '空映射模板',
+          sort: 0,
+          detailType: 0,
+          amountCents: 500,
+          currencyAmountCents: 0,
+          currencyId: 0,
+          currencyRateX1000: 1000,
+          groupId: 0,
+          categoryId: 0,
+          accountId: 0,
+          targetAccountId: 0,
+          remark: '',
+        ),
+      ],
+    );
+    await tester.pumpWidget(_wrapApp(CreatePage(dataSource: source)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('模板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('空映射模板'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('储蓄卡'), findsNothing);
+    expect(find.text('现金'), findsNothing);
+    expect(find.text('未选择'), findsOneWidget);
+  });
+
+  testWidgets('S-2 显式 per-book 默认账户 0 不回退旧全局键', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final source = _FakeSource(
+      configs: <String, String>{
+        createDefaultAccountKeyForBook(1): '0',
+        kCreateDefaultAccountKey: '2',
+      },
+    );
+    await tester.pumpWidget(_wrapApp(CreatePage(dataSource: source)));
+    await tester.pumpAndSettle();
+
+    // 显式 '0' 代表自动首户（现金），不能回退旧全局值 2（储蓄卡）。
+    expect(find.text('现金'), findsOneWidget);
+    expect(find.text('储蓄卡'), findsNothing);
+  });
+
+  testWidgets('S-3 MembersPage 异步保存期间销毁页面不抛 setState after dispose', (
+    tester,
+  ) async {
+    final completer = Completer<int>();
+    await tester.pumpWidget(
+      _wrapApp(
+        MembersPage(
+          bookId: 1,
+          loadMembers: (_) async => _book1Members,
+          insertMember: ({
+            required int bookId,
+            required String name,
+            required bool isDefault,
+          }) => completer.future,
+          updateMember: ({
+            required int id,
+            required String name,
+            required bool isDefault,
+          }) async {},
+          deleteMember: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '新成员');
+    await tester.tap(find.widgetWithText(TextButton, '保存'));
+    await tester.pump();
+
+    // 在 insertMember 仍挂起时卸载 MembersPage，再完成 Future。
+    await tester.pumpWidget(const SizedBox.shrink());
+    completer.complete(2);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }

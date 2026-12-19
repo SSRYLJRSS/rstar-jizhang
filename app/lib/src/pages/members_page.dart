@@ -1,4 +1,4 @@
-// 成员（借贷对方）管理：名称、默认成员（可编辑）、头像；任意成员可软删。
+// 成员（借贷对方）管理：名称、默认标记（仅展示并在编辑时保留原值，A15）、头像；任意成员可软删。
 //
 // 头像只存相对路径（与账单照片同一根目录），显示时再转绝对路径；缺图回退占位。
 library;
@@ -94,6 +94,7 @@ class _MembersPageState extends State<MembersPage> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -157,6 +158,7 @@ class _MembersPageState extends State<MembersPage> {
           );
         }
       }
+      if (!mounted) return;
       await _load();
     } catch (e) {
       if (mounted) {
@@ -198,7 +200,7 @@ class _MembersPageState extends State<MembersPage> {
         final path = picker != null
             ? await picker(_bookId)
             : await pickAndStorePhoto(bookId: _bookId, camera: false);
-        if (path == null) return;
+        if (path == null || !mounted) return;
         if (setAvatar != null) {
           await setAvatar(member.id, path);
         } else {
@@ -211,6 +213,7 @@ class _MembersPageState extends State<MembersPage> {
           await setMemberAvatar(id: member.id, avatarPath: '');
         }
       }
+      if (!mounted) return;
       await _load();
     } catch (e) {
       if (mounted) _snack(userError(e, s));
@@ -243,6 +246,7 @@ class _MembersPageState extends State<MembersPage> {
       } else {
         await softDeleteMember(id: member.id);
       }
+      if (!mounted) return;
       await _load();
     } catch (e) {
       if (mounted) _snack(userError(e, s, fallback: s.msgDeleteFailed));
