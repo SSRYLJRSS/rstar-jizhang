@@ -143,7 +143,8 @@ pub fn purge_recycle_batch(input: BatchRecycleInput) -> Result<BatchRecycleRepor
      - 清空序：明细(`0`) → 预算(`6`) → 预算组(`5`) → 周期(`7`) → 账户(`1`) → 二级分类(`3`) → 一级分类(`2`) → 账本(`4`)；
      - 恢复序：完全相反。
 3. **单一外层事务、零嵌套事务错误**：
-   - 为 `restore_recycle_on` / `purge_recycle_on` 的 `RECYCLE_TAB_DETAIL` 分支（`api.rs:7591-7698`）拆出 `restore_recycle_detail_in_tx(&Transaction, ...)` / `purge_recycle_detail_in_tx(&Transaction, ...)`（`record_explicit_photo_removals` 复用同事务连接）；
+   - 为 `restore_recycle_on` / `purge_recycle_on` 的 `RECYCLE_TAB_DETAIL` 分支（`api.rs:7591-7698`）拆出 `restore_recycle_detail_in_tx(&Transaction, ...)` / `purge_recycle_detail_in_tx(&Transaction, ...)`；
+   - **照片墓碑边车例外（SQLite 事务外 sidecar）**：`purge_recycle_on` / `purge_recycle_batch_on` 在事务内复用同一连接调用 `collect_photo_removal_ops(&tx, ...)` 查询引用计数并收集待写删除 op（不在事务内写边车），待外层 `tx.commit()` 成功后一次性调用 `append_delete_ops` 写入 JSONL 边车；事务回滚时零墓碑写入；若提交后边车追加失败，仅记 `log::error!`，不得把已提交的 DB 批次误报为失败；
    - `RECYCLE_TAB_BOOK` 批量彻底删除直接复用既有 `repo::book::purge_in_tx(&tx, id)`，并将 `remove_unreferenced_book_photos` 延迟到外层 `tx.commit()` 之后执行；
    - 配合 `CycleRepo` / `BudgetRepo` / `AccountRepo` / `CategoryRepo` 的 `is_autocommit()` 守卫，确保 `scope = 0/1/2` 全部运行在单一外层事务内。
 

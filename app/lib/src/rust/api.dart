@@ -7882,7 +7882,7 @@ class SearchPageDto {
   /// 普通收入净额合计（分，复用 `Detail::regular_stat_delta()`；A05）
   final PlatformInt64 incomeCents;
 
-  /// 全部命中行扣退款净额（分；不排除 `bx_state<>0`/`not_include`，供报销页合计；A05）
+  /// 命中行净额合计（分；系统/退款子单/差额行不计入，其余行 `amount - refund`，不排除 `bx_state<>0`/`not_include`，供报销页合计；A05）
   final PlatformInt64 matchedNetCents;
 
   const SearchPageDto({

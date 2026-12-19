@@ -7388,11 +7388,15 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(saved, StoreResult::Stored { .. }), "{saved:?}");
-        // 确认后不得残留无消费者的 auto_draft_book_deleted 死键
-        assert!(cfg_repo
-            .get(&format!("auto_draft_book_deleted_{draft_id}"))
-            .unwrap()
-            .is_none());
+        // 确认后不得残留无消费者的 auto_draft_book_deleted（含旧冒号/下划线前缀）死键
+        let leftover_dead_keys: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM configs WHERE key LIKE 'auto_draft_book_deleted%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftover_dead_keys, 0);
 
         // 验证软删目标下走 maybe_prune（预填超量草稿后触发修剪间隔，再重放重复事件）
         conn.execute("UPDATE books SET deleted = 1 WHERE id = ?1", [book2])

@@ -1706,8 +1706,30 @@ fn a17_symlink_candidate_and_wal_rejected() {
         seed_if_empty(&c).unwrap();
     }
     std::os::unix::fs::symlink(&real, safety_dir.join("rstar-before-restore-sym.db")).unwrap();
-    let info = inspect_db_rescue(dir_str).unwrap();
+    let info = inspect_db_rescue(dir_str.clone()).unwrap();
     assert!(info.candidates.is_empty(), "符号链接候选必须被排除");
+
+    // 真实普通文件候选 + 符号链接 -wal 边车 -> verify 必须拒绝
+    let wal_cand = safety_dir.join("rstar-before-restore-symwal.db");
+    {
+        let c = rstar_storage::open_new(&wal_cand).unwrap();
+        seed_if_empty(&c).unwrap();
+    }
+    let fake_wal_target = dir.join("real.wal");
+    std::fs::write(&fake_wal_target, b"fake-wal").unwrap();
+    std::os::unix::fs::symlink(
+        &fake_wal_target,
+        PathBuf::from(format!("{}-wal", wal_cand.display())),
+    )
+    .unwrap();
+    let info_wal = inspect_db_rescue(dir_str.clone()).unwrap();
+    assert_eq!(info_wal.candidates.len(), 1);
+    let wal_err =
+        verify_rescue_candidate(dir_str, info_wal.candidates[0].candidate_id.clone()).unwrap_err();
+    assert!(
+        wal_err.message.contains("RESCUE_ERR:") && wal_err.message.contains("WAL"),
+        "{wal_err:?}"
+    );
     close_global_conn_for_rescue();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1922,21 +1944,20 @@ fn b10_scope0_order_independence_diff_normalization_and_duplicates() {
     assert!(dup_purge.to_string().contains("重复"));
 }
 
-#[test]
-fn b10_scope1_whitelists_and_scope2_restore_and_failpoint_rollback() {
-    let conn = seeded_conn();
-    let photo_dir = temp_dir("scope2_fp");
-    let now = 1_700_000_000_000i64;
-    let acc = make_account(&conn, DEFAULT_BOOK_ID, "已删户", 0);
-    let (gid, cid) = make_cat_pair(&conn, DEFAULT_BOOK_ID, detail_type::EXPENSE, "组X", "类X");
-    let bg = BudgetRepo::new(&conn)
+fn setup_all_8_deleted_recycle_tabs(
+    conn: &Connection,
+    now: i64,
+) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+    let acc = make_account(conn, DEFAULT_BOOK_ID, "已删户", 0);
+    let (gid, cid) = make_cat_pair(conn, DEFAULT_BOOK_ID, detail_type::EXPENSE, "组X", "类X");
+    let bg = BudgetRepo::new(conn)
         .insert_group(&BudgetGroup {
             book_id: DEFAULT_BOOK_ID,
             name: "预算组X".into(),
             ..Default::default()
         })
         .unwrap();
-    let bid = BudgetRepo::new(&conn)
+    let bid = BudgetRepo::new(conn)
         .insert_budget(&Budget {
             book_id: DEFAULT_BOOK_ID,
             month: "2023-11".into(),
@@ -1944,14 +1965,14 @@ fn b10_scope1_whitelists_and_scope2_restore_and_failpoint_rollback() {
             ..Default::default()
         })
         .unwrap();
-    let cyc = CycleRepo::new(&conn)
+    let cyc = CycleRepo::new(conn)
         .insert(&Cycle {
             book_id: DEFAULT_BOOK_ID,
             data_json: Some("{}".into()),
             ..Default::default()
         })
         .unwrap();
-    let det = DetailRepo::new(&conn)
+    let det = DetailRepo::new(conn)
         .insert(&Detail {
             book_id: DEFAULT_BOOK_ID,
             detail_type: detail_type::EXPENSE,
@@ -1962,27 +1983,33 @@ fn b10_scope1_whitelists_and_scope2_restore_and_failpoint_rollback() {
             ..Default::default()
         })
         .unwrap();
-    let del_book = BookRepo::new(&conn)
+    let del_book = BookRepo::new(conn)
         .insert(&Book {
             name: "已删本".into(),
             deleted: true,
             ..Default::default()
         })
         .unwrap();
-    conn.execute("UPDATE accounts SET deleted = 1 WHERE id = ?1", [acc])
-        .unwrap();
-    conn.execute("UPDATE type_groups SET deleted = 1 WHERE id = ?1", [gid])
-        .unwrap();
-    conn.execute("UPDATE categories SET deleted = 1 WHERE id = ?1", [cid])
-        .unwrap();
-    conn.execute("UPDATE budget_groups SET deleted = 1 WHERE id = ?1", [bg])
-        .unwrap();
-    conn.execute("UPDATE budgets SET deleted = 1 WHERE id = ?1", [bid])
-        .unwrap();
-    conn.execute("UPDATE cycles SET deleted = 1 WHERE id = ?1", [cyc])
-        .unwrap();
+    for sql in [
+        format!("UPDATE accounts SET deleted = 1 WHERE id = {acc}"),
+        format!("UPDATE type_groups SET deleted = 1 WHERE id = {gid}"),
+        format!("UPDATE categories SET deleted = 1 WHERE id = {cid}"),
+        format!("UPDATE budget_groups SET deleted = 1 WHERE id = {bg}"),
+        format!("UPDATE budgets SET deleted = 1 WHERE id = {bid}"),
+        format!("UPDATE cycles SET deleted = 1 WHERE id = {cyc}"),
+    ] {
+        conn.execute(&sql, []).unwrap();
+    }
+    (det, acc, gid, cid, del_book, bg, bid, cyc)
+}
 
-    // 1) scope=1 全部合法白名单组合正向校验（每组前重设软删确保真实命中）
+#[test]
+fn b10_scope1_whitelists() {
+    let conn = seeded_conn();
+    let now = 1_700_000_000_000i64;
+    let (det, acc, gid, cid, del_book, bg, bid, cyc) = setup_all_8_deleted_recycle_tabs(&conn, now);
+
+    // scope=1 全部合法白名单组合正向校验（每组前重设软删确保真实命中）
     for tabs in [
         vec![0],
         vec![1],
@@ -2020,24 +2047,90 @@ fn b10_scope1_whitelists_and_scope2_restore_and_failpoint_rollback() {
             },
         )
         .unwrap();
+        assert_eq!(rep.requested, expected);
         assert_eq!(rep.affected, expected);
     }
     assert!(!BookRepo::new(&conn).get(del_book).unwrap().deleted);
     assert!(!DetailRepo::new(&conn).get(det).unwrap().deleted);
+}
 
-    // 全部重新软删，测试 scope=2 中途 failpoint 回滚全 8 tab
-    for sql in [
-        format!("UPDATE details SET deleted = 1 WHERE id = {det}"),
-        format!("UPDATE accounts SET deleted = 1 WHERE id = {acc}"),
-        format!("UPDATE type_groups SET deleted = 1 WHERE id = {gid}"),
-        format!("UPDATE categories SET deleted = 1 WHERE id = {cid}"),
-        format!("UPDATE budget_groups SET deleted = 1 WHERE id = {bg}"),
-        format!("UPDATE budgets SET deleted = 1 WHERE id = {bid}"),
-        format!("UPDATE cycles SET deleted = 1 WHERE id = {cyc}"),
-        format!("UPDATE books SET deleted = 1 WHERE id = {del_book}"),
-    ] {
-        conn.execute(&sql, []).unwrap();
-    }
+#[test]
+fn b10_scope2_restore_order_and_failpoint_rollback() {
+    let conn = seeded_conn();
+    let photo_dir = temp_dir("scope2_fp");
+    let now = 1_700_000_000_000i64;
+    let (det, acc, gid, cid, del_book, bg, bid, cyc) = setup_all_8_deleted_recycle_tabs(&conn, now);
+    let mark_all_deleted = |c: &Connection| {
+        for sql in [
+            format!("UPDATE details SET deleted = 1 WHERE id = {det}"),
+            format!("UPDATE accounts SET deleted = 1 WHERE id = {acc}"),
+            format!("UPDATE type_groups SET deleted = 1 WHERE id = {gid}"),
+            format!("UPDATE categories SET deleted = 1 WHERE id = {cid}"),
+            format!("UPDATE budget_groups SET deleted = 1 WHERE id = {bg}"),
+            format!("UPDATE budgets SET deleted = 1 WHERE id = {bid}"),
+            format!("UPDATE cycles SET deleted = 1 WHERE id = {cyc}"),
+            format!("UPDATE books SET deleted = 1 WHERE id = {del_book}"),
+        ] {
+            c.execute(&sql, []).unwrap();
+        }
+    };
+    let assert_all_deleted = |c: &Connection| {
+        assert!(DetailRepo::new(c).get(det).unwrap().deleted);
+        assert!(AccountRepo::new(c).get(acc).unwrap().deleted);
+        assert!(CategoryRepo::new(c).get_group(gid).unwrap().deleted);
+        assert!(CategoryRepo::new(c).get_category(cid).unwrap().deleted);
+        assert!(BudgetRepo::new(c).get_group(bg).unwrap().deleted);
+        assert!(BudgetRepo::new(c).get_budget(bid).unwrap().deleted);
+        assert!(CycleRepo::new(c).get(cyc).unwrap().deleted);
+        assert!(BookRepo::new(c).get(del_book).unwrap().deleted);
+    };
+
+    // 1) scope=2 恢复中途 failpoint（末尾 RECYCLE_TAB_DETAIL）→ 全 8 tab 整批回滚
+    TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().clear());
+    TEST_RESTORE_FAIL_AT_TAB.with(|c| c.set(Some(RECYCLE_TAB_DETAIL)));
+    let r_fp = restore_recycle_batch_on(
+        &conn,
+        &BatchRecycleInput {
+            book_id: DEFAULT_BOOK_ID,
+            scope: 2,
+            targets: vec![],
+            internal_tabs: vec![],
+        },
+    );
+    TEST_RESTORE_FAIL_AT_TAB.with(|c| c.set(None));
+    assert!(r_fp.is_err());
+    let trace_fail = TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow().clone());
+    assert_eq!(trace_fail, RECYCLE_RESTORE_ORDER.to_vec());
+    assert_all_deleted(&conn);
+
+    // 2) scope=2 恢复正向（含已删账本 RECYCLE_TAB_BOOK 豁免）→ 严格按 RECYCLE_RESTORE_ORDER 执行
+    TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().clear());
+    let r_ok = restore_recycle_batch_on(
+        &conn,
+        &BatchRecycleInput {
+            book_id: DEFAULT_BOOK_ID,
+            scope: 2,
+            targets: vec![],
+            internal_tabs: vec![],
+        },
+    )
+    .unwrap();
+    let trace_ok = TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow().clone());
+    assert_eq!(trace_ok, RECYCLE_RESTORE_ORDER.to_vec());
+    assert_eq!(r_ok.requested, 8);
+    assert_eq!(r_ok.affected, 8);
+    assert_eq!(r_ok.extra_combo_members, 0);
+    assert!(!DetailRepo::new(&conn).get(det).unwrap().deleted);
+    assert!(!AccountRepo::new(&conn).get(acc).unwrap().deleted);
+    assert!(!CategoryRepo::new(&conn).get_group(gid).unwrap().deleted);
+    assert!(!CategoryRepo::new(&conn).get_category(cid).unwrap().deleted);
+    assert!(!BudgetRepo::new(&conn).get_group(bg).unwrap().deleted);
+    assert!(!BudgetRepo::new(&conn).get_budget(bid).unwrap().deleted);
+    assert!(!CycleRepo::new(&conn).get(cyc).unwrap().deleted);
+    assert!(!BookRepo::new(&conn).get(del_book).unwrap().deleted);
+
+    // 3) scope=2 彻底删除中途 failpoint（末尾 RECYCLE_TAB_BOOK）→ 全 8 tab 整批回滚
+    mark_all_deleted(&conn);
     TEST_PURGE_FAIL_AT_TAB.with(|c| c.set(Some(RECYCLE_TAB_BOOK)));
     let fp_res = purge_recycle_batch_on(
         &conn,
@@ -2051,15 +2144,7 @@ fn b10_scope1_whitelists_and_scope2_restore_and_failpoint_rollback() {
     );
     TEST_PURGE_FAIL_AT_TAB.with(|c| c.set(None));
     assert!(fp_res.is_err());
-    // 全部 8 tab 必须仍在回收站（deleted = true）
-    assert!(DetailRepo::new(&conn).get(det).unwrap().deleted);
-    assert!(AccountRepo::new(&conn).get(acc).unwrap().deleted);
-    assert!(CategoryRepo::new(&conn).get_group(gid).unwrap().deleted);
-    assert!(CategoryRepo::new(&conn).get_category(cid).unwrap().deleted);
-    assert!(BudgetRepo::new(&conn).get_group(bg).unwrap().deleted);
-    assert!(BudgetRepo::new(&conn).get_budget(bid).unwrap().deleted);
-    assert!(CycleRepo::new(&conn).get(cyc).unwrap().deleted);
-    assert!(BookRepo::new(&conn).get(del_book).unwrap().deleted);
+    assert_all_deleted(&conn);
     let _ = std::fs::remove_dir_all(&photo_dir);
 }
 
@@ -2121,6 +2206,42 @@ fn b10_batch_purge_photo_tombstones_once_on_commit_zero_on_rollback() {
     .unwrap_err();
     assert!(!err.to_string().is_empty());
     assert!(DetailRepo::new(&conn).get(photo_det).is_ok());
+    assert!(!ops_path.exists());
+
+    // 事务内已物理删除首条含图明细后、后续 tab 注入失败 -> 回滚且零墓碑
+    let del_acc = AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: DEFAULT_BOOK_ID,
+            name: "待删卡".into(),
+            deleted: true,
+            ..Default::default()
+        })
+        .unwrap();
+    TEST_PURGE_FAIL_AT_TAB.with(|c| c.set(Some(RECYCLE_TAB_ACCOUNT)));
+    let mid_err = purge_recycle_batch_on(
+        &conn,
+        &BatchRecycleInput {
+            book_id: DEFAULT_BOOK_ID,
+            scope: 0,
+            targets: vec![
+                RecycleTargetRef {
+                    tab: RECYCLE_TAB_DETAIL,
+                    id: photo_det,
+                },
+                RecycleTargetRef {
+                    tab: RECYCLE_TAB_ACCOUNT,
+                    id: del_acc,
+                },
+            ],
+            internal_tabs: vec![],
+        },
+        &dir,
+    )
+    .unwrap_err();
+    TEST_PURGE_FAIL_AT_TAB.with(|c| c.set(None));
+    assert!(mid_err.to_string().contains("injected purge failure"));
+    assert!(DetailRepo::new(&conn).get(photo_det).is_ok());
+    assert!(AccountRepo::new(&conn).get(del_acc).is_ok());
     assert!(!ops_path.exists());
 
     // 仅传合法已删明细 -> commit 后一次性写入 1 条墓碑

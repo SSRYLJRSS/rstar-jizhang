@@ -8793,6 +8793,16 @@ fn restore_recycle_batch_on(
     let mut already_restored_details = std::collections::HashSet::new();
 
     for t in targets {
+        #[cfg(test)]
+        {
+            TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().push(t.tab));
+            if TEST_RESTORE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
+                return Err(StorageError::Invalid(format!(
+                    "injected restore failure at tab {}",
+                    t.tab
+                )));
+            }
+        }
         match t.tab {
             RECYCLE_TAB_DETAIL => {
                 if already_restored_details.contains(&t.id) {
@@ -8959,6 +8969,8 @@ fn purge_recycle_batch_on(
 #[cfg(test)]
 thread_local! {
     static TEST_PURGE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    static TEST_RESTORE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    static TEST_RESTORE_ORDER_TRACE: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// 连接级 [`restore_recycle`]。
@@ -11126,7 +11138,7 @@ pub struct SearchPageDto {
     pub expense_cents: i64,
     /// 普通收入净额合计（分，复用 `Detail::regular_stat_delta()`；A05）
     pub income_cents: i64,
-    /// 全部命中行扣退款净额（分；不排除 `bx_state<>0`/`not_include`，供报销页合计；A05）
+    /// 命中行净额合计（分；系统/退款子单/差额行不计入，其余行 `amount - refund`，不排除 `bx_state<>0`/`not_include`，供报销页合计；A05）
     pub matched_net_cents: i64,
 }
 
