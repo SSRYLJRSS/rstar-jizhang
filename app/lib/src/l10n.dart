@@ -392,6 +392,12 @@ abstract class RstarStrings {
   /// 复制分类完成（N 个组、M 个分类）。
   String copyCategoriesDone(int groups, int categories);
 
+  /// 复制分类因重名或空白名跳过 N 项分类。
+  String copyCategoriesSkipped(int skipped);
+
+  /// 复制分类未完成（目标账本名）：已写入部分保留、可重试。
+  String copyCategoriesFailed(String bookName);
+
   /// 复制到其他账本。
   String get copyToBook;
 
@@ -4323,6 +4329,11 @@ class RstarStringsZh extends RstarStrings {
   String copyCategoriesDone(int groups, int categories) =>
       '已复制 $groups 个分类组、$categories 个分类';
   @override
+  String copyCategoriesSkipped(int skipped) => '已跳过 $skipped 项重名或空白分类';
+  @override
+  String copyCategoriesFailed(String bookName) =>
+      '复制分类未完成，已写入的部分会保留；可重试，若持续失败请查看诊断日志（目标账本：$bookName）';
+  @override
   String get copyToBook => '复制到其他账本';
   @override
   String get moveToBook => '迁移到其他账本';
@@ -7812,6 +7823,12 @@ class RstarStringsEn extends RstarStrings {
   @override
   String copyCategoriesDone(int groups, int categories) =>
       'Copied $groups groups and $categories categories';
+  @override
+  String copyCategoriesSkipped(int skipped) =>
+      'Skipped $skipped duplicate or blank categories';
+  @override
+  String copyCategoriesFailed(String bookName) =>
+      'Category copy did not finish; categories already written are kept. You can retry; if it keeps failing, check the diagnostic log (target ledger: $bookName)';
   @override
   String get copyToBook => 'Copy to another book';
   @override

@@ -7,14 +7,17 @@ library;
 
 import '../../rust/api.dart';
 
-/// 复制统计（新建数量；已存在同名项跳过）。
-typedef CategoryCopyResult = ({int groups, int categories});
+/// 复制统计：新建组/分类数，以及因重名或空白名跳过的分类数。
+typedef CategoryCopyResult = ({int groups, int categories, int skipped});
 
 /// 把 [fromBookId] 的 [detailTypes] 各档分类复制到 [toBookId]。
 ///
-/// - 组按名称去重；目标账本已有同名组时只补缺失的二级分类；
-/// - 二级分类按组内名称去重，不会重复插入；
-/// - 中途失败直接抛出，已写入的部分保留（再次复制会跳过已有项，天然可重试）。
+/// - 组按 trim 后名称去重；目标账本已有同名组时只补缺失的二级分类；
+/// - 二级分类按 `(detail_type, trim 后名称)` 在目标全部组与来源全部组上全局去重，
+///   与 Rust `insert_group_on` / `insert_category_on` 的整账本同类型 trim 查重口径一致；
+///   已存在或来源内重复的同名分类只保留首次出现，后续跳过并计入 [CategoryCopyResult.skipped]；
+/// - 空白组名整组跳过、空白分类名跳过，同样计入 skipped，不把空名送给 Rust 触发拒绝；
+/// - 中途失败直接抛出，已写入的部分保留（再次复制会跳过已有项，重复冲突下可重试收敛）。
 Future<CategoryCopyResult> copyCategories({
   required int fromBookId,
   required int toBookId,
@@ -28,34 +31,56 @@ Future<CategoryCopyResult> copyCategories({
 }) async {
   var groups = 0;
   var categories = 0;
+  var skipped = 0;
   for (final type in detailTypes) {
     final source = await loadTree(fromBookId, type);
     if (source.isEmpty) continue;
     final target = await loadTree(toBookId, type);
+    // 目标树按 book_id 取组、按 group_id 取分类，覆盖整账本该类型全部组，
+    // 与 Rust 查重作用域一致；名称统一 trim 后比较。
+    final usedNames = <String>{
+      for (final group in target)
+        for (final category in group.categories) category.name.trim(),
+    };
     final byName = <String, CategoryGroupTreeDto>{
-      for (final group in target) group.name: group,
+      for (final group in target) group.name.trim(): group,
     };
     for (final group in source) {
-      var existing = byName[group.name];
+      final groupName = group.name.trim();
+      if (groupName.isEmpty) {
+        // 空组名会被 Rust 拒绝；整组无法落库，组内分类视为跳过。
+        skipped += group.categories.length;
+        continue;
+      }
+      var existing = byName[groupName];
       var groupId = existing?.id ?? 0;
       if (existing == null) {
-        groupId = await addGroup(toBookId, type, group.name);
+        groupId = await addGroup(toBookId, type, groupName);
         groups += 1;
         existing = CategoryGroupTreeDto(
           id: groupId,
-          name: group.name,
+          name: groupName,
           detailType: type,
           categories: const <CategoryDto>[],
         );
-        byName[group.name] = existing;
+        byName[groupName] = existing;
       }
-      final names = <String>{for (final c in existing.categories) c.name};
       for (final category in group.categories) {
-        if (!names.add(category.name)) continue;
-        await addCategory(toBookId, groupId, category.name);
+        final nameKey = category.name.trim();
+        if (nameKey.isEmpty) {
+          skipped += 1;
+          continue;
+        }
+        // usedNames.add 是全局唯一权威去重点：首次出现放行，之后（目标已存在或
+        // 来源跨组重复）一律跳过，避免送入 Rust 触发整账本同类型查重错误。
+        if (!usedNames.add(nameKey)) {
+          skipped += 1;
+          continue;
+        }
+        await addCategory(toBookId, groupId, nameKey);
         categories += 1;
       }
     }
   }
-  return (groups: groups, categories: categories);
+  return (groups: groups, categories: categories, skipped: skipped);
 }

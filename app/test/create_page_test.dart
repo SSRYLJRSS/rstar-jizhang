@@ -1273,7 +1273,7 @@ void main() {
           dataSource: _TwoBookSource(),
           categoryCopier: (fromBookId) async {
             copiedFrom.add(fromBookId);
-            return (groups: 2, categories: 5);
+            return (groups: 2, categories: 5, skipped: 0);
           },
         ),
       ),
@@ -1290,6 +1290,69 @@ void main() {
 
     expect(copiedFrom, <int>[2]);
     expect(find.text('已复制 2 个分类组、5 个分类'), findsOneWidget);
+  });
+
+  testWidgets('复制分类默认通道覆盖支出/收入/转账/借贷四档', (tester) async {
+    expect(kCategoryCopyDetailTypes, <int>[0, 1, 2, 3]);
+  });
+
+  testWidgets('复制分类有跳过项时提示跳过数量', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(
+        CreatePage(
+          dataSource: _TwoBookSource(),
+          categoryCopier: (fromBookId) async =>
+              (groups: 1, categories: 2, skipped: 3),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('create.copyCategory')),
+    );
+    await tester.tap(find.text('旧账本'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已复制 1 个分类组、2 个分类，已跳过 3 项重名或空白分类'), findsOneWidget);
+  });
+
+  testWidgets('复制分类失败不展示原始存储错误，提示目标账本与可重试', (tester) async {
+    final originalDebugPrint = debugPrint;
+    final logs = <String>[];
+    debugPrint = (String? message, {int? wrapWidth}) => logs.add(message ?? '');
+    addTearDown(() => debugPrint = originalDebugPrint);
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(
+        CreatePage(
+          dataSource: _TwoBookSource(),
+          categoryCopier: (fromBookId) async =>
+              throw const BridgeError(message: '非法数据: 已有同名分类'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('create.copyCategory')),
+    );
+    await tester.tap(find.text('旧账本'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('复制分类未完成，已写入的部分会保留；可重试，若持续失败请查看诊断日志（目标账本：测试账本）'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('非法数据'), findsNothing);
+    expect(find.textContaining('已有同名分类'), findsNothing);
+    expect(logs, hasLength(1));
+    expect(logs.single, contains('已有同名分类'));
   });
 
   testWidgets('0 位币种 JPY 输入页纯数字且小数点键禁用', (WidgetTester tester) async {

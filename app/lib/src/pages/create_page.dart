@@ -57,6 +57,12 @@ enum EntryKind { expense, income, transfer, loan }
 /// 测试注入计数结果）。
 typedef CategoryCopier = Future<CategoryCopyResult> Function(int fromBookId);
 
+/// 复制分类默认覆盖的四档：支出/收入/转账/借贷（顺序同页签）。
+///
+/// 新增分类的 `use_count` 保持写入默认 0，不改 bridge；常用分类排序按分类树顺序
+/// （`common_sort, sort, id`）取前 N，不读 `use_count`。
+const List<int> kCategoryCopyDetailTypes = <int>[0, 1, 2, 3];
+
 /// 记一笔页。
 class CreatePage extends StatefulWidget {
   /// 创建记一笔页。
@@ -1744,13 +1750,13 @@ class _CreatePageState extends State<CreatePage> {
     await _pickCategory();
   }
 
-  /// 默认复制通道：读来源账本分类树，写入当前账本（支出/收入/借贷三档）。
+  /// 默认复制通道：读来源账本分类树，写入当前账本（支出/收入/转账/借贷四档）。
   Future<CategoryCopyResult> _bridgeCategoryCopier(int fromBookId) {
     final toBookId = _info?.bookId ?? 0;
     return copyCategories(
       fromBookId: fromBookId,
       toBookId: toBookId,
-      detailTypes: const <int>[0, 1, 3],
+      detailTypes: kCategoryCopyDetailTypes,
       loadTree: (bookId, type) =>
           listCategoryTree(bookId: bookId, storageType: type),
       addGroup: (bookId, type, name) async => (await insertGroup(
@@ -1806,10 +1812,17 @@ class _CreatePageState extends State<CreatePage> {
       if (!mounted) return;
       await _reloadSelectors();
       if (!mounted) return;
-      _toast(s.copyCategoriesDone(result.groups, result.categories));
+      final done = s.copyCategoriesDone(result.groups, result.categories);
+      _toast(
+        result.skipped > 0
+            ? '$done，${s.copyCategoriesSkipped(result.skipped)}'
+            : done,
+      );
     } catch (e) {
+      // 只记错误摘要排查，不打印来源/目标分类树（分类名可能是用户敏感数据）。
+      debugPrint(diagErrorSummary(e));
       if (!mounted) return;
-      _toast(errorText(e));
+      _toast(s.copyCategoriesFailed(info.bookName));
     }
   }
 

@@ -506,6 +506,24 @@ void main() {
     expect(en.memberDeletedLabel('Old').trim(), isNotEmpty);
   });
 
+  test('复制分类失败/跳过文案中英齐全且带目标账本名与数量', () {
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(s.copyCategoriesSkipped(3).trim(), isNotEmpty);
+      expect(s.copyCategoriesSkipped(3), contains('3'));
+      expect(s.copyCategoriesFailed('测试账本').trim(), isNotEmpty);
+      expect(s.copyCategoriesFailed('测试账本'), contains('测试账本'));
+      expect(
+        s.copyCategoriesFailed('测试账本'),
+        isNot(contains('非法数据')),
+        reason: '${s.runtimeType}',
+      );
+    }
+    expect(zh.copyCategoriesSkipped(3), '已跳过 3 项重名或空白分类');
+    expect(zh.copyCategoriesFailed('测试账本'), contains('可重试'));
+    expect(en.copyCategoriesSkipped(3), contains('3'));
+    expect(en.copyCategoriesFailed('测试账本'), contains('retry'));
+  });
+
   test('detailEditable：0..3 可编辑，系统行 4 不可', () {
     for (final t in <int>[0, 1, 2, 3]) {
       expect(detailEditable(t), isTrue, reason: 'detailType=$t');
