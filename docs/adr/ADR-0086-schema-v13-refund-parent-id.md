@@ -1,6 +1,6 @@
 # ADR-0086：schema v13 物理拆列 `details.refund_parent_id`（消除与 `cycle_id` 的语义复用）
 
-- 状态：**提议（草案，待 owner 明确书面批准 M-GATE 后解锁 Batch 1 实现）**
+- 状态：**已批准 / 生效（owner 2026-12-19 书面批准，M-GATE 通过；待 Batch 1 / WP-05 实现）**
 - 日期：2026-12-19（基线 `origin/main` @ `18d3bca9790ad0553535ffa4ac34bf7e9ec45334`）
 - 决策编号：A01（来源 Finding：`DB-03`、`CT-04`）
 - 关联：[ADR-0032](ADR-0032-cycle-host-calendar.md)（周期账单宿主展开）、[ADR-0045](ADR-0045-f1-f2-extension-fields.md)（v5 扩展字段，曾沿用 `cycle_id + from_src=5` 关联退款）、[ADR-0047](ADR-0047-v6-additive-fields.md)（v6 D6 退款差额）、[ADR-0081](ADR-0081-schema-v12-cleanup-member-loan-only.md)（v12 清理式迁移与跨 crate 迁移事务契约）、[ADR-0087](ADR-0087-db-rescue-contract.md)（损坏候选与恢复阻塞救援）、[ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)（WP-05 与 WP-06 同分支联合合并）
@@ -126,4 +126,4 @@
 
 - **基线核对已证实**：`rstar_core::source::{CYCLE=3, REFUND=5}`、`migrate_v12.rs:20-45,182-205`、`migrate.rs:15,406-426,454-535`、`lib.rs:186-196`、`backup.rs:279,326,348,566,722,930,1177`、`restore_bundle.rs:321,336,359,633,735,764`、`api.rs:808,831,1010,1046-1052,10602,10744,10838,13811`、`auto.rs:1425,2243` 均已在基线 `18d3bca` 核实。
 - **待实现期确认项**：`api.rs` 中全部 `cycle_id` 与退款相关 SQL 需在 WP-05 实施时全量 grep 逐行切换；`backup.rs` 新增 `V13_SAFETY_PREFIX = "rstar-v13-safety-"` 常量后须与 ADR-0087 扫描清单一致。
-- **审批门（M-GATE）**：本 ADR 获 owner 明确书面批准后方可启动 WP-05 实现。
+- **审批门（M-GATE）**：已通过（owner 2026-12-19 明确批准），已解锁 Batch 1 / WP-05 实现。

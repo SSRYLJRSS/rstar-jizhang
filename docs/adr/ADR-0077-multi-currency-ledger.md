@@ -169,7 +169,7 @@
 
 ### 12. CSV v1/v2/v3、XLSX 与备份格式
 
-> **2026-12-19 修订草案（Q1 方案 A，owner 2026-12-19 已定 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 owner 书面批准 M-GATE）**：旧 CSV v1/v2/v3 兼容导入、自定义列映射与旧 6 表 XLSX 导出拟于 WP-06 断代，统一收口为 **18 列标准单表**（CSV 与 XLSX 100% 同构；已删重复「基准金额」列，第 5 列 `金额` 恒为账本主币 `details.amount_cents`）。历史外币快照的导出/导入映射与 i128 容差校验公式继续沿用本节第 1 条（第 14 列 `币种`、第 17 列 `原币金额`、第 18 列 `汇率x1000`；普通行 17–18 列留空），落库来源标记拟记 `"tabular_v1"`。
+> **2026-12-19 修订（已获 owner 批准生效 · Q1 方案 A / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)）**：旧 CSV v1/v2/v3 兼容导入、自定义列映射与旧 6 表 XLSX 导出将于 WP-06 断代，统一收口为 **18 列标准单表**（CSV 与 XLSX 100% 同构；已删重复「基准金额」列，第 5 列 `金额` 恒为账本主币 `details.amount_cents`）。历史外币快照的导出/导入映射与 i128 容差校验公式继续沿用本节第 1 条（第 14 列 `币种`、第 17 列 `原币金额`、第 18 列 `汇率x1000`；普通行 17–18 列留空），落库来源标记拟记 `"tabular_v1"`。
 
 1. **Q2 B：Stage 1 收紧 v1/v2 导入（R7 修正）**：
    - v2 导出列/格式不变（仍 `HEADER_V2`）；`currency_id=0` 直记行币种名按有效显示币种 `display_currency_for_book(book)` 解析（n2）：CNY 账本/新非 RMB 账本按书主币名称，旧非 RMB 只读账本（`currency_id != 0 && currency_audit == 1`）按 CNY 名称导出（不拒绝导出，与 §7.4 唯一显示口径及该文件 CNY 基准语义一致）；外币行取该币种自身 `name`。修复当前 SQL `JOIN cur ON cur.id=d.currency_id` 在非 RMB 账本错显人民币问题，保证 v2 导出/收紧后导入往返一致。

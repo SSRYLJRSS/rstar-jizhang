@@ -1,6 +1,6 @@
 # ADR-0049：CSV 导入的重复识别（账本 + 文件摘要 + 列映射）
 
-- 状态：已实施（2026-12-04）；2026-12-19 局部修订草案（移除列映射身份，收敛为标准导入文件指纹，见 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 owner 书面批准 M-GATE）
+- 状态：已实施（2026-12-04）；2026-12-19 局部修订已获 owner 批准生效（移除列映射身份，收敛为标准导入文件指纹，见 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待实施）
 - 日期：2026-12-04
 - 关联：ADR-0041（导入预检/发布）、ADR-0048（v7 导入批次 `import_batches`）
 
@@ -66,7 +66,7 @@
 - **按 CSV 行内容哈希逐行去重**：会把同一天同额的真实两笔误合并，违反账务语义。
 - **撤销时删除身份键**：需要反查批次→摘要，多一次写；判定时过滤 `deleted` 已足够。
 
-## 2026-12-19 修订注记（草案 · §6 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 M-GATE 批准）
+## 2026-12-19 修订注记（已获 owner 批准生效 · §6 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)）
 
 - 随着旧自定义列映射导入（`import_csv_mapped` / `CsvColumnMappingDto`）与旧 CSV v1/v2/v3 被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 删除，重复导入身份不再包含映射列字段序列，统一收敛为 **`(book_id, 源文件字节 SHA-256)`**，持久化键仍为 `configs` 表 `import_fp:{book_id}:{sha256}`，同时覆盖标准 CSV 与标准 XLSX 统一导入（`tabular_import.rs`）。
 - 「默认拒绝并报原批次号、`allow_duplicate = Some(true)` 放行、撤销后允许重导」语义不变。

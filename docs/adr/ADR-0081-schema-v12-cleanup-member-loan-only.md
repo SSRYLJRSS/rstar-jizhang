@@ -1,6 +1,6 @@
 # ADR-0081：schema v12 清理式迁移、成员仅服务借贷对方、标签/商家退场与外幣借贷核对
 
-- 状态：已批准（owner 已完成 10 项拍板与公告口径 Q1 拍板；范围 S59-0～S59-4 实施）；2026-12-19 局部修订草案（§9.1 移除成员默认勾选框、§12 标准 18 列导出断代、§13 `test-floor` §6 显式例外，待 owner 书面批准 M-GATE）
+- 状态：已批准（owner 已完成 10 项拍板与公告口径 Q1 拍板；范围 S59-0～S59-4 实施）；2026-12-19 局部修订已获 owner 批准生效（§9.1 移除成员默认勾选框、§12 标准 18 列导出断代、§13 `test-floor` §6 显式例外，待实施）
 - 编号说明：ADR-0080 由 Stage 3 预留；SCOPE59 使用 0081。
 - 相关：ADR-0035（成员分摊一致性，本 ADR 取代其成员分摊写入/补丁口径）、ADR-0045/0047/0048/0051（旧扩展字段，本 ADR 清理其中标签/商家/成员分摊部分）、ADR-0075（跨账本转移，成员拒绝谓词由本 ADR 取代）、ADR-0076（方案 B 隐藏入口，本 ADR 升级为彻底退场）、ADR-0077（多币种与 schema v11，本 ADR 在其后升 v12）、ADR-0079（P3 OCR）、Stage 3 计划（从 v12 起步）。
 - 依据：SCOPE59 规划 r11（owner 10 项拍板、Q1 公告拍板、两路复审与 R10-B1 组合拆单补齐）。
@@ -158,7 +158,7 @@ pub fn migrate_candidate_with_expected(conn: &Connection, expected: &MigrationEx
 
 ### 9. 成员仅服务借贷对方与借贷必选
 
-1. 设置页恢复成员管理入口，`/members` 保留；删 `/tags-shops` 与 `TagsShopsPage`；成员页保留姓名、默认 checkbox（可编辑）、头像、`membersPageHint`、`editMember`；任意成员（含默认/6 种子）可软删（`deleted=1`，不清 `is_default`）。*(2026-12-19 修订草案 · A15 / UX-20b，待 M-GATE 批准：成员管理页移除默认成员勾选框，编辑既有成员时保留原 `is_default` 不变，数据层列与软删规则不变。)* `MemberPickerSheet` 只列 live 同账本成员、标题 `memberPickerTitle`、无 `currentBook` 副标题、空态 `memberPickerEmpty`；删除 `TagPickerSheet/ShopPickerSheet/MemberSplitSheet`（`splitEvenly` 保留）。
+1. 设置页恢复成员管理入口，`/members` 保留；删 `/tags-shops` 与 `TagsShopsPage`；成员页保留姓名、默认 checkbox（可编辑）、头像、`membersPageHint`、`editMember`；任意成员（含默认/6 种子）可软删（`deleted=1`，不清 `is_default`）。*(2026-12-19 修订，已获 owner 批准生效 · A15 / UX-20b：成员管理页移除默认成员勾选框，编辑既有成员时保留原 `is_default` 不变，数据层列与软删规则不变。)* `MemberPickerSheet` 只列 live 同账本成员、标题 `memberPickerTitle`、无 `currentBook` 副标题、空态 `memberPickerEmpty`；删除 `TagPickerSheet/ShopPickerSheet/MemberSplitSheet`（`splitEvenly` 保留）。
 2. 旧借贷引用软删成员：`DetailDto.counterparty_member_id/name/deleted` 返回原 id/name 与 `counterparty_deleted=true`；UI 用 `memberDeletedLabel(name)`（空名回退 `memberDeletedFallback`）；未改可保存，新选仅 live。
 3. `DetailSaveInput.counterparty_member_id: Option<i64>`：`None` 不改、`Some(0)` 清除、`Some(id>0)` 设置/校验；仅 BORROW 可非 0。`ComboSaveInput` 无对方字段。
 4. Rust 权威规则（`save_detail_full_on` 与 `update_detail_on` 共用）：
@@ -190,7 +190,7 @@ pub fn migrate_candidate_with_expected(conn: &Connection, expected: &MigrationEx
 
 ### 12. CSV v4 14 列、XLSX 10 列与导入
 
-> **2026-12-19 修订草案（Q1 方案 A，owner 2026-12-19 已定 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 M-GATE 批准）**：本节的 CSV v4（14 列）、XLSX（6 表 10 列）、旧 CSV v1/v2/v3 兼容导入、自定义列映射、支付宝预设、ObjectBox `.lch` 预扫描与小星六表导入，拟于 WP-06 整体断代并由 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 的 **18 列统一标准单表（CSV 与 XLSX 100% 同构）**取代；旧 Rstar CSV v4 / 旧 6 表 XLSX 不再直导，改由离线 Conversion Skill 提供转换规则；库内既有 `xxjz-*` 数据只读保留。
+> **2026-12-19 修订（已获 owner 批准生效 · Q1 方案 A / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)）**：本节的 CSV v4（14 列）、XLSX（6 表 10 列）、旧 CSV v1/v2/v3 兼容导入、自定义列映射、支付宝预设、ObjectBox `.lch` 预扫描与小星六表导入，将于 WP-06 整体断代并由 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 的 **18 列统一标准单表（CSV 与 XLSX 100% 同构）**取代；旧 Rstar CSV v4 / 旧 6 表 XLSX 不再直导，改由离线 Conversion Skill 提供转换规则；库内既有 `xxjz-*` 数据只读保留。
 
 1. **CSV v4**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000`；新常量 `HEADER_V4`；`export_book_to_string`/`export_book_range_to_path` 写 v4；查询与 `build_row` 删角色/标签/商家，保留币种名/原币/汇率。**2026-12-17 注记（ADR-0083）**：CSV v4 列与导入行为保留不变；旧外币行在 UI 只读页按主币单行数字展示、编辑保存归一为 identity。
 2. 导入版本识别：
@@ -209,7 +209,7 @@ pub fn migrate_candidate_with_expected(conn: &Connection, expected: &MigrationEx
 
 1. 冻结项：schema v12；storage `open/open_new/open_confirmed_migration` 与 `rstar_storage::migrate::*` 公开项（`MigrationExpectation`/`V12Outcome` 公开字段、`migrate_schema_in_tx`/`migrate_v12_in_tx`/`migrate`/`migrate_up_to`/`migrate_with_expected`/`migrate_candidate_with_expected`，`migrate_with_expected_in_tx` 私有）；`StorageError::PreviewChanged`；bridge 删除标签/商家/份额 API/DTO；新增/修改的预检确认、三路恢复接口/DTO/`confirm_token`；`MigrationPreviewDto` 新增字段（`cleanup_items`/`announcement_required`/`combo_groups_split_cleared_count`/`combo_split_details`）、`MigrationCleanupItemDto`、`ComboSplitDetailDto`；`DetailDto/DetailSaveInput/ComboSaveInput/SearchFilterDto/Template*/CsvColumnMappingDto/ImportReportDto/CsvRowIssueDto`；`RestorePreview/TicketEntry` 迁移确认字段；`LedgerRestoreInspectDto`。
 2. 生成物 `app/lib/src/rust/api.dart`、`frb_generated.*`、双 ABI `jniLibs/*/librstar_bridge.so`、`scripts/native-artifacts.lock` 由 FRB 2.13.0 codegen 与 `cargo ndk` 工具同批产生，禁手改；`RstarAccessibilityService.java` 行数只减不增；release 不开 R8；不新增依赖。
-3. 测试矩阵（合成数据）：见 SCOPE59-plan r11 §4.3 Rust 1–33、35（跨 crate 契约测试放 `crates/rstar-bridge/src/api.rs` 的 `#[cfg(test)]`，调用真实冻结路径；`migrate_with_expected` 需调用方 `BEGIN IMMEDIATE` 前置）、36（Q1 公告触发/清单，含仅标签清理、仅组合拆单、零变化、全分类一致）与 Flutter 1–17；`scripts/test-floor.txt` 只升不降，逐卡记录删除/新增账本。*(2026-12-19 修订草案 · §6 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 M-GATE 批准：WP-06 删除旧导入器专属测试时允许一次性显式例外，同提交按「删减旧导入测试数 vs 新增标准导入测试数」的真实总用例数更新 `scripts/test-floor.txt` [基线 `1144`] 并逐项记账；严禁删活测试或空断言凑数，WP-07 起恢复只升不降。)*
+3. 测试矩阵（合成数据）：见 SCOPE59-plan r11 §4.3 Rust 1–33、35（跨 crate 契约测试放 `crates/rstar-bridge/src/api.rs` 的 `#[cfg(test)]`，调用真实冻结路径；`migrate_with_expected` 需调用方 `BEGIN IMMEDIATE` 前置）、36（Q1 公告触发/清单，含仅标签清理、仅组合拆单、零变化、全分类一致）与 Flutter 1–17；`scripts/test-floor.txt` 只升不降，逐卡记录删除/新增账本。*(2026-12-19 修订，已获 owner 批准生效 · §6 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)：WP-06 删除旧导入器专属测试时允许一次性显式例外，同提交按「删减旧导入测试数 vs 新增标准导入测试数」的真实总用例数更新 `scripts/test-floor.txt` [基线 `1144`] 并逐项记账；严禁删活测试或空断言凑数，WP-07 起恢复只升不降。)*
 4. l10n：新增 `memberDeletedLabel(name)`、`msgSelectCounterpartyMember`、`counterparty*`、`comboLoanNotAllowed`、`transferCounterpartyRequired`、迁移公告全套 key（含 `migrationV12CleanupComboSplit` 中文「组合记账组已拆分」）、`csvLegacyRemovedColumns/csvV3Unsupported/importSkippedMemberSplit/importDroppedTagsShops`；删除 `memberSplitTitle/splitShareTotal/msgSplitSumMismatch/msgSelectMemberShare/msgComboNoMemberSplit/tagPickerTitle/shopPickerTitle/budgetScopeMember/budgetScopeShop/budgetScopeTag/reportNoTag/reportEmptyMember/reportEmptyShop/settingsTagsShopsSubtitle/csvColShop`；不新增 `legacySplitAmountLocked/memberShareCorrupt/memberShareInvalid/defaultMemberDeleteBlocked/budgetLegacyScopeIgnored/splitRetirementNotice*`。
 
 ## 影响（迁移、兼容、测试）

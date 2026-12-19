@@ -1,6 +1,6 @@
 # ADR-0083：单币种账本方向与纯数字显示层收敛
 
-- 状态：**已接受（2026-12-18；owner 已确认口径，B1–B4 已实施）**。本 ADR 为单币种方向（B1/B2/B3/B4）的前置决策记录；公共边界不变（不改 schema/DTO/FRB 签名/CSV 列/备份格式/包名/JNI 符号）。2026-12-19 局部修订草案（§3 第 5 条 A06 模板按名映射、§7.3/§8 第 3 条对接 Q1 18 列标准单表与历史外币快照导出策略，待 owner 书面批准 M-GATE）。
+- 状态：**已接受（2026-12-18；owner 已确认口径，B1–B4 已实施）**。本 ADR 为单币种方向（B1/B2/B3/B4）的前置决策记录；公共边界不变（不改 schema/DTO/FRB 签名/CSV 列/备份格式/包名/JNI 符号）。2026-12-19 局部修订已获 owner 批准生效（§3 第 5 条 A06 模板按名映射、§7.3/§8 第 3 条对接 Q1 18 列标准单表与历史外币快照导出策略，待实施）。
 - 日期：2026-12-17（草案）；实施：B1–B4（2026-12-17 ~ 2026-12-18）。
 - 相关：ADR-0077（多币种账本与汇率，本 ADR 修订其 §7 显示与 Stage 1 外币记账入口口径，保留其余条文）、ADR-0081（schema v12 清理式迁移，CSV v4/DTO 保留不变，旧外币明细展示/编辑按本 ADR）、ADR-0082（自动记账规则目录/覆盖/备份，无展示边界改动）、ADR-0027（本地日历区间）、ADR-0037（v5.2 UI 视觉）、ADR-0031（非人民币账本设计门）。
 - 依据：owner 已确认的单币种口径（2026-12-17）与两路复查通过的实施方案。
@@ -45,7 +45,7 @@
    - `save_template_on` 仍校验并允许保存非零 `currency_id` 模板；
    - `resolve_amount_inner`/`convert_currency_amount` 仍保留换算分支与公式；旧/外部调用传非零币种仍可写外币金额/快照；
    - CSV v2/v4 导入仍可在源基准币匹配时写外币行（`currency_id=foreign`、`currency_amount_cents=orig`）；旧备份/旧库迁移保留外币行；
-   - `copy_details_on` 克隆完整明细与币种快照；`copy_templates_to_book_on` 原样复制模板 JSON（不换算）；`split_detail` 拒绝外币明细、`merge_details` 要求币种/快照一致，现有约束不改；*(2026-12-19 修订草案 · A06 / BE-17，待 M-GATE 批准：`copy_templates_to_book_on` 拟改为按名映射 `account_id`/`target_account_id`/`group_id`/`category_id`——同类型且 `deleted = 0`，重名或缺失一律置 `0`、不自动建项，UI 提示用户补选。)*
+   - `copy_details_on` 克隆完整明细与币种快照；`copy_templates_to_book_on` 原样复制模板 JSON（不换算）；`split_detail` 拒绝外币明细、`merge_details` 要求币种/快照一致，现有约束不改；*(2026-12-19 修订，已获 owner 批准生效 · A06 / BE-17：`copy_templates_to_book_on` 改为按名映射 `account_id`/`target_account_id`/`group_id`/`category_id`——同类型且 `deleted = 0`，重名或缺失一律置 `0`、不自动建项，UI 提示用户补选。)*
    - `save_currency_on` 没有「禁用被使用币种」的拦截校验；`delete_currency_on` 只检查在用的 books/accounts/details（未删），不检查 templates/cycles/软删 details 的引用。本阶段不改这两处，记为既有边界/风险。
 6. 不升 schema v13、不改 CSV v4 列/备份格式/`DetailDto`/`BookDto`/`AppInfo` 结构、不改 FRB 签名（目标 0 个公共 DTO 改动）。生成物禁止手改；Rust 内部实现调整（回收站按显示小数位预格式化、`fields_from_detail` 归一主币 identity）按流程重建双 ABI `.so`、刷新 `jniLibs` 并更新 `scripts/native-artifacts.lock`（`sha256sum -c` 通过）。
 
@@ -78,14 +78,14 @@
 
 1. **取代 ADR-0077 §7 的展示口径**（符号+ISO 代码右侧贴边、`showUnit`、明细折算行、行尾胶囊）与 **Stage 1 外币记账入口/轮盘口径**（记账页金额区单位/币种轮盘/手动汇率/换算预览入口、模板保留原币换算）；记账/模板/编辑的 UI 写入改为固定主币 identity。
 2. **保留 ADR-0077 其余条文**：Plan B 金额语义与 `_cents` 列含义、快照字段语义、Stage 3 `convert_book_currency` 与转换公式/resolver 能力（保留供未来/外部 API 使用）、`currency_audit=1` 只读与按 CNY 显示、审计门 `ensure_book_writable`、FX 源/缓存/隐私/手动覆盖、币种目录管理、历史日期规则、CSV 与备份结构、§13 panel JSON 契约（AutoPanel 本阶段不改）。
-3. **与 ADR-0081**：schema v12、`DetailDto`/`Template*`/`SearchFilterDto`、CSV v4 列与 XLSX 10 列结构均不变；旧外币明细的展示/编辑归一、旧外币模板 legacy 提示与保存筛选 `currencyId` 归一属 UI 层兼容策略，不改迁移/存储/DTO。*(2026-12-19 修订草案 · Q1 方案 A，owner 2026-12-19 已定 / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)，待 M-GATE 批准：标准导出/导入拟统一为 18 列标准单表，第 5 列恒为账本主币 `amount_cents`，第 14/17/18 列按 [ADR-0077](ADR-0077-multi-currency-ledger.md) §12 保留并无损往返历史外币快照，单币种账本留空 17–18 列；旧 CSV v4 / 旧 6 表 XLSX 不再直导，由 Conversion Skill 转换。)*
+3. **与 ADR-0081**：schema v12、`DetailDto`/`Template*`/`SearchFilterDto`、CSV v4 列与 XLSX 10 列结构均不变；旧外币明细的展示/编辑归一、旧外币模板 legacy 提示与保存筛选 `currencyId` 归一属 UI 层兼容策略，不改迁移/存储/DTO。*(2026-12-19 修订，已获 owner 批准生效 · Q1 方案 A / [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)：标准导出/导入统一为 18 列标准单表，第 5 列恒为账本主币 `amount_cents`，第 14/17/18 列按 [ADR-0077](ADR-0077-multi-currency-ledger.md) §12 保留并无损往返历史外币快照，单币种账本留空 17–18 列；旧 CSV v4 / 旧 6 表 XLSX 不再直导，由 Conversion Skill 转换。)*
 4. 与 ADR-0082 无展示边界重叠；自动规则目录/覆盖/备份不涉及金额展示或币种选择。
 
 ### 8. 已知限制（明确记录，不在本阶段修）
 
 1. Rust 桥接/CSV v2/v4/旧客户端/旧备份/copy 路径不强制单币种，旧外币快照仍可能存在/产生；单币种不是数据库不变量。
 2. 旧外币明细首次编辑保存后原币快照被 identity/空值覆盖，原币信息仅在旧备份/历史 CSV 或未编辑旧行中保留。
-3. 旧外币模板无法安全换算：不显示/不填原值，需用户按当前账本重新填写；`copy_templates_to_book_on` 原样复制不换算（identity/主币模板复制到异币种账本按目标主币解释，legacy 仍提示）。*(2026-12-19 修订草案 · A06 / Q1，待 M-GATE 批准：模板跨账本复制改按名映射不自动建项；历史外币快照明细的表格导出/导入按 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 18 列方案保留 17–18 列，不再局限于旧 CSV v4。)*
+3. 旧外币模板无法安全换算：不显示/不填原值，需用户按当前账本重新填写；`copy_templates_to_book_on` 原样复制不换算（identity/主币模板复制到异币种账本按目标主币解释，legacy 仍提示）。*(2026-12-19 修订，已获 owner 批准生效 · A06 / Q1：模板跨账本复制改按名映射不自动建项；历史外币快照明细的表格导出/导入按 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 18 列方案保留 17–18 列，不再局限于旧 CSV v4。)*
 4. 恢复/备份/云恢复预览在候选库币种不可得（不改 DTO）时按当前 scope/2 位兜底；迁移预览跨多个账本且 0/2 位不同时，清理项行按单个传入/scope `currency` 的 decimals 格式化（`DeletedDetailDto`/`ComboSplitDetailDto` 无逐行 display decimals）。
 5. `AutoPanel.kt` 0 位账本预填/提示显示 `.00` 并允许小数输入；`auto.rs notice_text` 固定 2 位；无 100 倍错误。
 6. 跨账本混合币种对比不换算，仅显示无币种文字提示；跨账本搜索目标账本加载失败时回退当前 scope 可能位数偏差。

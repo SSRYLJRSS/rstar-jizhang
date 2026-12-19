@@ -1,6 +1,6 @@
 # ADR-0087：数据库损坏候选与恢复阻塞人工救援契约
 
-- 状态：**提议（草案，待 owner 明确书面批准 M-GATE 后解锁 Batch 2/3 实现）**
+- 状态：**已批准 / 生效（owner 2026-12-19 书面批准，M-GATE 通过；待 Batch 2/3 实现）**
 - 日期：2026-12-19（基线 `origin/main` @ `18d3bca9790ad0553535ffa4ac34bf7e9ec45334`）
 - 决策编号：A17（来源 Finding：`DB-01`、`BE-04`、`DB-06`）
 - 关联：[ADR-0030](ADR-0030-validated-backup-restore.md)（可校验、可回滚的备份恢复）、[ADR-0042](ADR-0042-bundle-restore-generations.md)（`.rstar` 整组恢复与照片代）、[ADR-0081](ADR-0081-schema-v12-cleanup-member-loan-only.md)（迁移安全备份）、[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则恢复与 `.rollback-incomplete`）、[ADR-0086](ADR-0086-schema-v13-refund-parent-id.md)（`rstar-v13-safety-*` 前缀）、[ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md)（`RESCUE_ERR:` 错误码注册表）
@@ -84,4 +84,4 @@ pub fn discard_db_rescue_artifacts(dir: String, confirm_token: String) -> Result
 
 - **基线核对已证实**：`backup.rs:25,27,676,687,743-745,1078-1089`、`restore_bundle.rs:32,34,965,2210`、`api.rs:755,895-965,11370,13972`、`subscription.rs:1315` 均已在基线 `18d3bca` 核实。
 - **未定细化项**：`DbRescueInfoDto` 与 `RescueVerifyDto` 的具体辅助字段名（如显示标签、候选排序键）与 `quarantine/` 子目录命名由 WP-07 实现时按 FRB 约定定稿并在提交说明中列明，不得违背本 ADR 的脱敏与防穿越约束。
-- **审批门（M-GATE）**：本 ADR 获 owner 明确书面批准后方可解锁 WP-07/WP-09 救援 API 与页面实现（WP-01 纯止血不改 FRB 签名）。
+- **审批门（M-GATE）**：已通过（owner 2026-12-19 明确批准），已解锁 WP-07/WP-09 救援 API 与页面实现。

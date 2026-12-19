@@ -30,7 +30,7 @@ Material 默认件直出——用户评价「毛坯房」，且功能面相对�
 | [04-spec-create.md](04-spec-create.md) | 记一笔（四档 + 全部 chips + 选择器 + 键盘） |
 | [05-spec-list-search.md](05-spec-list-search.md) | 明细列表 / 明细详情 / 全局搜索与高级筛选 |
 | [06-spec-account-report.md](06-spec-account-report.md) | 账户 Tab / 资产报表 / 报表 Tab |
-| [07-spec-settings-admin.md](07-spec-settings-admin.md) | 设置 8 页 + 账本/分类/标签/角色/商家管理 + 预算/周期/报销/回收站/备份（注：导入导出段拟随 [ADR-0088](../adr/ADR-0088-standard-tabular-import-and-legacy-removal.md) 于 WP-06 更新） |
+| [07-spec-settings-admin.md](07-spec-settings-admin.md) | 设置 8 页 + 账本/分类/标签/角色/商家管理 + 预算/周期/报销/回收站/备份（注：导入导出段按已生效的 [ADR-0088](../adr/ADR-0088-standard-tabular-import-and-legacy-removal.md) 于 WP-06 更新） |
 | [08-gap-analysis.md](08-gap-analysis.md) | 原版 ↔ Rust 后端 ↔ 当前 Flutter 三列差距表（含缺失功能清单） |
 | [screens.json](screens.json) | 机读屏幕清单，子代理直接消费 |
 | [../adr/ADR-0017-ui-language.md](../adr/ADR-0017-ui-language.md) | 历史 UI 语言与设计系统决策 |

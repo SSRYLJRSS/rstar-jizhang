@@ -1,6 +1,6 @@
 # ADR-0089：Bridge 契约清理、错误前缀注册表与批量/回收站原子 API
 
-- 状态：**提议（草案，待 owner 明确书面批准 M-GATE 后解锁 Batch 2 实现）**
+- 状态：**已批准 / 生效（owner 2026-12-19 书面批准，M-GATE 通过；待 Batch 2 / WP-07 实现）**
 - 日期：2026-12-19（基线 `origin/main` @ `18d3bca9790ad0553535ffa4ac34bf7e9ec45334`）
 - 决策编号：`A05`、`A07`、`A08`、`A12`、`A13`、`A17`（错误码）、`B10`（C 级批量 API）
 - 关联：[ADR-0081](ADR-0081-schema-v12-cleanup-member-loan-only.md)、[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)、[ADR-0086](ADR-0086-schema-v13-refund-parent-id.md)（v13 `refund_parent_id`）、[ADR-0087](ADR-0087-db-rescue-contract.md)（救援 API 与 `RESCUE_ERR:`）、[ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)（删除旧导入 API 与 `XLSX_ERR:`）
@@ -163,4 +163,4 @@ pub fn purge_recycle_batch(input: BatchRecycleInput) -> Result<BatchRecycleRepor
 
 - **基线核对已证实**：29 个零调用导出名与 `api.dart` 行号、9 个规则 API（`api.rs:14236-14348`）、`RECYCLE_TAB_*`（`api.rs:7379-7394`）、`AccountSaveInput`（`api.rs:5750-5796,5877-5888`）、`SearchPageDto`（`api.rs:9835-9844`）、`BatchUpdateInput`（`api.rs:4880-4895`）、`ComboSaveInput`（`api.rs:3222-3268`）、5 个既有 `*_ERR:` 前缀与 `format.dart` 映射均已在基线 `18d3bca` 核实。
 - **待实现期确认项**：`DetailSaveInput` 中 `budget_exclude` 与 `DetailDto` 新增 `book_id` / `budget_exclude` 的 Dart 端最小编译适配范围在 WP-07 执行 FRB codegen 时一并核对；`account` 表单 4 字段清空交互在 WP-11a 落地。
-- **审批门（M-GATE）**：本 ADR 获 owner 明确书面批准后方可解锁 WP-07 实现。
+- **审批门（M-GATE）**：已通过（owner 2026-12-19 明确批准），已解锁 Batch 2 / WP-07 实现。

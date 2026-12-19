@@ -1,6 +1,6 @@
 # ADR-0088：删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约
 
-- 状态：**提议（草案，待 owner 明确书面批准 M-GATE 后解锁 Batch 1 实现；其中 Q1 方案 A「18 列统一标准单表」已由 owner 于 2026-12-19 拍板确认）**
+- 状态：**已批准 / 生效（owner 2026-12-19 书面批准 Q1 方案 A「18 列统一标准单表」与全文，M-GATE 通过；待 Batch 1 / WP-06 实现）**
 - 日期：2026-12-19（基线 `origin/main` @ `18d3bca9790ad0553535ffa4ac34bf7e9ec45334`）
 - 决策编号：§6 数据导入重构 + Q1（方案 A，owner 2026-12-19 已定）
 - 关联：[ADR-0027](ADR-0027-local-calendar-windows.md)（本地日历窗口）、[ADR-0049](ADR-0049-import-duplicate-detection.md)（文件重复指纹，本 ADR 修订其移除映射列身份部分）、[ADR-0077](ADR-0077-multi-currency-ledger.md)（§12 历史外币快照校验公式）、[ADR-0081](ADR-0081-schema-v12-cleanup-member-loan-only.md)（修订 §12 导出列与 §13 `test-floor` 显式例外）、[ADR-0083](ADR-0083-single-currency-ledger-display.md)（修订 §7.3/§8 标准导出与历史外币快照说明）、[ADR-0086](ADR-0086-schema-v13-refund-parent-id.md)（WP-05+WP-06 同分支联合合并）、[ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md)（`CSV_ERR:` / `XLSX_ERR:` 错误码）
@@ -131,4 +131,4 @@
 
 - **基线核对已证实**：11 个旧导入 API 与 9 个旧 DTO 行号、`import_csv`（`api.rs:12545`）、`ImportReportDto.total`（`api.rs:10376-10397`）、`parse_type`（`csvio.rs:1982-1990`）、`MAX_CONVERT_AMOUNT_CENTS`/`MAX_RATE_X1000`/容差公式（`csvio.rs:1895-1970`）、`scripts/test-floor.txt = 1144` 均已在基线 `18d3bca` 核实。
 - **已知差异备注**：本 ADR 中标准导入历史外币快照行的 `currency_rate_source` 拟写 `"tabular_v1"`（区别于旧 `"csv_v2"`），WP-06 实施时须确保 `fx` / 审计 / 报表模块对 `"tabular_v1"` 与 `"csv_v2"` 同等兼容（按非空/估算快照处理）。
-- **审批门（M-GATE）**：Q1 已由 owner 于 2026-12-19 定案；本 ADR 全文获 owner 明确书面批准后方可解锁 WP-06 实现。
+- **审批门（M-GATE）**：已通过（owner 2026-12-19 明确批准 Q1 与全文），已解锁 Batch 1 / WP-06 实现。

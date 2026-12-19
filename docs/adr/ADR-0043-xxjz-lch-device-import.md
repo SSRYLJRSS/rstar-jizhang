@@ -1,6 +1,6 @@
 # ADR-0043：小星 `.lch` 设备内导入（用户口令）与 LMDB 构建补丁
 
-- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后于 WP-06 移除 `.lch` 设备内导入与 `vendor/lmdb-master-sys/`；原状态：已实施 I3，决策 1 曾被 ADR-0044 取代）
+- 状态：**已被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088，owner 2026-12-19 批准生效；将于 WP-06 移除 `.lch` 设备内导入与 `vendor/lmdb-master-sys/`；原状态：已实施 I3，决策 1 曾被 ADR-0044 取代）
 - 相关：`01-source-import.md` I3、ADR-0010、ADR-0011、ADR-0041、ADR-0042、ADR-0044
 - 实施：`crates/rstar-storage/src/importer/{source_package,session}.rs`、
   `crates/rstar-bridge/src/api.rs`、`app/lib/src/pages/xxjz_import_page.dart`、

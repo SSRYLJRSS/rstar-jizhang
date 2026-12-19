@@ -1,7 +1,7 @@
 # ADR-0010：WP-02 导入器新增依赖 heed / flatbuffers / clap
 
 - 日期：2026-11-28
-- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后于 WP-06 移除 `heed`/`flatbuffers`/`clap` 与 `host-import`）
+- 状态：**已被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088，owner 2026-12-19 批准生效；将于 WP-06 移除 `heed`/`flatbuffers`/`clap` 与 `host-import`）
 - 决策：
   - `xxjz-storage` 新增 feature `host-import`，门控依赖：
     - `heed = "0.21"`（LMDB 只读绑定，读 ObjectBox `data.mdb` 副本）。

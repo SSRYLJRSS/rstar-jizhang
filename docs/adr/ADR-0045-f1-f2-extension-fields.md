@@ -1,7 +1,7 @@
 # ADR-0045：F1/F2 扩展字段、组合账户与账户表单契约
 
 - 状态：**已批准执行（2026-12-02 任务书授权）**，分步实施；本 ADR 只定契约，
-  未完成的子项按文末“实施状态”标注。2026-12-19 局部修订草案（A01 退款拆列、A09/B05 单笔↔组合禁转、B09 转账优惠归零，待 owner 书面批准 M-GATE）。
+  未完成的子项按文末“实施状态”标注。2026-12-19 局部修订已获 owner 批准生效（A01 退款拆列、A09/B05 单笔↔组合禁转、B09 转账优惠归零，待实施）。
 - 相关：F1-01 / F1-02（差额）/ F1-03 / F2-01；ADR-0039（D1/D4/D5）、
   ADR-0033（选项补丁）、ADR-0038（自动记账）、[ADR-0086](ADR-0086-schema-v13-refund-parent-id.md)、[ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md)。
 - 证据：只读反编译源码（`build-cache/unpacked-jadx/sources`，不作为可执行输入）：
@@ -36,7 +36,7 @@ CREATE INDEX idx_details_refund_children ON details(cycle_id)
 - `fee_included` 对应原版 `outIncludeHandlingFee`：1 = 金额已含手续费。
 - `combo_group_id` 由服务端分配为组合首行的明细 id；不建外键（行可独立软删）。
 - 退款继续复用既有 `cycle_id + from_src=5`（见 ADR-0039/F1 报告），不新增父子列。
-  *(2026-12-19 修订草案 · A01：已拟由 [ADR-0086](ADR-0086-schema-v13-refund-parent-id.md) 在 schema v13 物理拆列为 `details.refund_parent_id`，无自引用 FK，待 M-GATE 批准。)*
+  *(2026-12-19 修订，已获 owner 批准生效 · A01：由 [ADR-0086](ADR-0086-schema-v13-refund-parent-id.md) 在 schema v13 物理拆列为 `details.refund_parent_id`，无自引用 FK。)*
 
 ### D2 · 金额语义
 
@@ -60,7 +60,7 @@ CREATE INDEX idx_details_refund_children ON details(cycle_id)
   总额，否则整组拒绝。
 - 优惠只记在首行（对齐原版）；转账/借贷的对手账户语义按各行自身类型处理。
 - 组合与成员分摊是正交概念：分摊仍按行金额落 `detail_members`。
-- **2026-12-19 修订草案（B09 / A09 / B05，待 M-GATE 批准）**：
+- **2026-12-19 修订（已获 owner 批准生效 · B09 / A09 / B05）**：
   - **B09（转账优惠）**：UI 隐藏转账档优惠行（**保留手续费行**），切档清残留 `_preferentialCents`；后端 `save_detail_full_on` 与 `save_detail_combo_on` 对 `detail_type == TRANSFER` 的新保存/编辑统一强制 `preferential_cents = 0`（历史存量记录不动、不迁移删改）。
   - **A09 / B05（单笔↔组合双向禁转）**：编辑态已有单笔（`combo_group_id == 0`）禁止转为组合；编辑态已有组合禁止拆回单账户（新建态组合仍允许「改回单账户」）。前端隐藏/禁用，后端 `save_detail_full_on` / `save_detail_combo_on` 显式拒绝（见 [ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md)）。
 

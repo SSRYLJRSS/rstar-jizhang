@@ -1,6 +1,6 @@
 # ADR-0067：小星记账六表导入（`.xls` / CSV ZIP + 图片）
 
-- 状态：已批准（2026-12-11 owner 明确要求 B2 落库；同名自动加 `(2)` 并返回提示字段）；**2026-12-19 局部取代标注（草案，待 M-GATE 批准）**：仅小星六表导入实现（`xxjz_import/` 与 4 个 `*_xxjz_sheet_import` API）拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代；库内历史 `xxjz-*` 批次及明细只读保留（不可撤销），照片云同步（[ADR-0068](ADR-0068-cloud-photo-incremental-backup.md)）保持有效。
+- 状态：已批准（2026-12-11 owner 明确要求 B2 落库；同名自动加 `(2)` 并返回提示字段）；**2026-12-19 局部取代（owner 批准生效）**：仅小星六表导入实现（`xxjz_import/` 与 4 个 `*_xxjz_sheet_import` API）已被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代；库内历史 `xxjz-*` 批次及明细只读保留（不可撤销），照片云同步（[ADR-0068](ADR-0068-cloud-photo-incremental-backup.md)）保持有效。
 - 相关：ADR-0027（Rust 只按显式区间聚合）、ADR-0039（余额口径）、ADR-0049（导入
   重复识别）、ADR-0060（支付宝导入与 `import_batches`）
 - 实施：`rstar-storage/src/xxjz_import/`（`xls_read`、`preflight`、`commit`）、
