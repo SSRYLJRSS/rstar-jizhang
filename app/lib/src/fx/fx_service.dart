@@ -287,6 +287,9 @@ class FxService {
             fetchedMs: nowMs,
           ),
         );
+        if (stored.stored.toInt() == 0) {
+          throw const FxException('rate_invalid', 'no quotes stored');
+        }
         final rateDate = fetched.quotes
             .map((q) => q.rateDate)
             .where((d) => d.isNotEmpty)

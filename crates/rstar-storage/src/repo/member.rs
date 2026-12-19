@@ -60,20 +60,30 @@ impl<'a> MemberRepo<'a> {
     /// 不变量：同一账本内「默认成员」唯一——`is_default=true` 时先清掉同账本
     /// 其余成员的默认标记（原 App 的「自己」只允许一个）。
     pub fn insert(&self, m: &Member) -> Result<i64, StorageError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
         if m.is_default {
-            tx.execute(
+            c.execute(
                 "UPDATE members SET is_default = 0 WHERE book_id = ?1 AND deleted = 0",
                 [m.book_id],
             )?;
         }
-        tx.execute(
+        c.execute(
             "INSERT INTO members(book_id, name, is_default, avatar_path, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![m.book_id, m.name, m.is_default, m.avatar_path, m.deleted],
         )?;
-        let id = tx.last_insert_rowid();
-        tx.commit()?;
+        let id = c.last_insert_rowid();
+        if let Some(t) = tx {
+            t.commit()?;
+        }
         Ok(id)
     }
 
@@ -81,15 +91,23 @@ impl<'a> MemberRepo<'a> {
     ///
     /// 不变量同 [`Self::insert`]：置为默认时清掉同账本其余成员的默认标记。
     pub fn update(&self, m: &Member) -> Result<(), StorageError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
         if m.is_default {
-            tx.execute(
+            c.execute(
                 "UPDATE members SET is_default = 0
                  WHERE book_id = ?1 AND deleted = 0 AND id <> ?2",
                 [m.book_id, m.id],
             )?;
         }
-        let n = tx.execute(
+        let n = c.execute(
             "UPDATE members SET book_id = ?1, name = ?2, is_default = ?3,
              avatar_path = ?4, deleted = ?5 WHERE id = ?6",
             rusqlite::params![
@@ -104,7 +122,9 @@ impl<'a> MemberRepo<'a> {
         if n == 0 {
             return Err(not_found(m.id, "members"));
         }
-        tx.commit()?;
+        if let Some(t) = tx {
+            t.commit()?;
+        }
         Ok(())
     }
 

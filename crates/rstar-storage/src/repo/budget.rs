@@ -541,13 +541,14 @@ impl<'a> BudgetRepo<'a> {
             if is_pre && paid == Some(false) {
                 continue;
             }
-            stats.detail_count += 1;
             let net = amount - refund.unwrap_or(0);
             if detail_type == 0 {
                 if !is_reimburse && bx_state == 0 {
+                    stats.detail_count += 1;
                     stats.expense_cents += net;
                 }
             } else if detail_type == 1 {
+                stats.detail_count += 1;
                 stats.income_cents += net;
             }
         }
@@ -638,15 +639,25 @@ impl<'a> BudgetRepo<'a> {
     /// 先把 `budget_items.group_id` 对本组的引用置 NULL（对齐 WP-10a
     /// 「账户/分类 purge 先解引用」的惯例，避免外键约束失败）。
     pub fn purge_group(&self, id: i64) -> Result<(), StorageError> {
-        self.conn.execute(
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        c.execute(
             "UPDATE budget_items SET group_id = NULL WHERE group_id = ?1",
             [id],
         )?;
-        let n = self
-            .conn
-            .execute("DELETE FROM budget_groups WHERE id = ?1", [id])?;
+        let n = c.execute("DELETE FROM budget_groups WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "budget_groups"));
+        }
+        if let Some(t) = tx {
+            t.commit()?;
         }
         Ok(())
     }

@@ -686,10 +686,18 @@ pub fn run_cycles_with_schedule(
     if schedules.is_empty() {
         return Ok(report);
     }
-    let tx = conn.unchecked_transaction()?;
-    let repo = CycleRepo::new(&tx);
-    let b_repo = BookRepo::new(&tx);
-    let d_repo = DetailRepo::new(&tx);
+    let tx = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction()?)
+    } else {
+        None
+    };
+    let c_conn: &Connection = match &tx {
+        Some(t) => t,
+        None => conn,
+    };
+    let repo = CycleRepo::new(c_conn);
+    let b_repo = BookRepo::new(c_conn);
+    let d_repo = DetailRepo::new(c_conn);
     let mut seen = HashSet::new();
     let mut touched_accounts: Vec<i64> = Vec::new();
 
@@ -730,7 +738,7 @@ pub fn run_cycles_with_schedule(
             continue;
         };
         let book = b_repo.get(c.book_id)?;
-        let audit: i64 = tx.query_row(
+        let audit: i64 = c_conn.query_row(
             "SELECT currency_audit FROM books WHERE id = ?1",
             [c.book_id],
             |r| r.get(0),
@@ -778,11 +786,13 @@ pub fn run_cycles_with_schedule(
         repo.update(&upd)?;
     }
     // 余额重算失败 → 整体回滚（不留「已插明细但余额未更新」的半状态）。
-    let a_repo = AccountRepo::new(&tx);
+    let a_repo = AccountRepo::new(c_conn);
     for id in touched_accounts {
         a_repo.recalc_balance(id)?;
     }
-    tx.commit()?;
+    if let Some(t) = tx {
+        t.commit()?;
+    }
     Ok(report)
 }
 
@@ -800,10 +810,18 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
 
     let mut report = CycleRunReport::default();
     // 事务保证「插账单 + 推进 next + 计数」原子提交：中断则整体回滚，不产生半截状态
-    let tx = conn.unchecked_transaction()?;
-    let pending = CycleRepo::new(&tx).list_all_active()?;
-    let b_repo = BookRepo::new(&tx);
-    let d_repo = DetailRepo::new(&tx);
+    let tx = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction()?)
+    } else {
+        None
+    };
+    let c_conn: &Connection = match &tx {
+        Some(t) => t,
+        None => conn,
+    };
+    let pending = CycleRepo::new(c_conn).list_all_active()?;
+    let b_repo = BookRepo::new(c_conn);
+    let d_repo = DetailRepo::new(c_conn);
     let mut touched_accounts: Vec<i64> = Vec::new();
     for c in pending {
         // 模板不可解析 = 导入历史行（data_json 原文保留、amount_cents=0）→ 跳过
@@ -831,7 +849,7 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
         };
         let (deleted, currency_id, audit) = match b_repo.get(c.book_id) {
             Ok(b) => {
-                let audit: i64 = tx.query_row(
+                let audit: i64 = c_conn.query_row(
                     "SELECT currency_audit FROM books WHERE id = ?1",
                     [c.book_id],
                     |r| r.get(0),
@@ -885,17 +903,17 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
             let mut upd = c.clone();
             upd.next_create_ms = cur.next_create_ms;
             upd.add_count = cur.add_count;
-            CycleRepo::new(&tx).update(&upd)?;
+            CycleRepo::new(c_conn).update(&upd)?;
         }
     }
-    // 涉及账户余额重算（失败仅记日志，不影响补跑结果）
-    let a_repo = AccountRepo::new(&tx);
+    // 涉及账户余额重算：失败必须 `?` 冒泡以回滚事务，避免已生成明细但余额未同步。
+    let a_repo = AccountRepo::new(c_conn);
     for id in touched_accounts {
-        if let Err(e) = a_repo.recalc_balance(id) {
-            log::error!("周期补跑账户余额重算失败 id={id}: {e}");
-        }
+        a_repo.recalc_balance(id)?;
     }
-    tx.commit()?;
+    if let Some(t) = tx {
+        t.commit()?;
+    }
     Ok(report)
 }
 

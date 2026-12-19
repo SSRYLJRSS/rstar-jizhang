@@ -1,2 +1,2 @@
-1ae716b064853975646c2c552762f1ef6956f5553dcb630e429648e880e36924 *app/android/app/src/main/jniLibs/arm64-v8a/librstar_bridge.so
-d882722d4af340e45058d9ffa8a834571722914f9755f07d8035d66c787fe0f8 *app/android/app/src/main/jniLibs/x86_64/librstar_bridge.so
+ef31473d61c41915f83e401f53403792b7b6091e32256531014da5ed7dbf3739 *app/android/app/src/main/jniLibs/arm64-v8a/librstar_bridge.so
+6c4bc0e7777c81500b18ac3ed16726fe98e72c4578d677be6ea4df4fb29a005d *app/android/app/src/main/jniLibs/x86_64/librstar_bridge.so

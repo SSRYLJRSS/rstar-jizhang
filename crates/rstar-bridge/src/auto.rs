@@ -1272,9 +1272,20 @@ fn same_amount_hint(
         return Ok(Some(hint()));
     }
     // 默认是草稿模式：第一笔还没进 details，同额冲突必须在草稿之间也能提示。
-    // 草稿不带 book_id；自动记账的目标账本是全局配置，草稿同属该账本。
+    // 按 ocr_draft_book 过滤账本（无侧键的旧草稿视为同属当前目标账本）。
+    let cfg_repo = ConfigRepo::new(conn);
+    let current_book_str = book_id.to_string();
     let kind = bill_kind_code(draft.kind);
-    for (_, value) in ConfigRepo::new(conn).list_prefix(DRAFT_PREFIX)? {
+    for (key, value) in cfg_repo.list_prefix(DRAFT_PREFIX)? {
+        if let Some(id_str) = key.strip_prefix(DRAFT_PREFIX) {
+            if let Ok(did) = id_str.parse::<i64>() {
+                if let Some(draft_book) = cfg_repo.get(&ocr_draft_book_key(did))? {
+                    if draft_book.trim() != current_book_str {
+                        continue;
+                    }
+                }
+            }
+        }
         let Some(d) = AutoDraft::decode(&value) else {
             continue;
         };
@@ -2234,8 +2245,7 @@ pub fn confirm_draft(
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
     // 持有恢复读门贯穿整个临界区（换库 window 里的短连接会写丢或破坏回滚链）。
-    let _gate = crate::recovery_gate::try_read()
-        .map_err(|e| StorageError::Invalid(e.message))?;
+    let _gate = crate::recovery_gate::try_read().map_err(|e| StorageError::Invalid(e.message))?;
     let version = rstar_storage::peek_version(db_path)?;
     if (1..=11).contains(&version)
         || rstar_storage::backup::migration_sidecar_path(db_path).exists()
@@ -3188,7 +3198,7 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)] // 测试断言允许 unwrap
+    #![allow(clippy::unwrap_used, clippy::expect_used)] // 测试断言允许 unwrap/expect
     use super::*;
 
     fn v(items: &[&str]) -> Vec<String> {

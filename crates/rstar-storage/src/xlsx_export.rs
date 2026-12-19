@@ -122,11 +122,13 @@ fn sheet_rows(
          WHERE d.book_id = ?2 AND d.deleted = 0 AND d.detail_type = ?3
            AND d.is_pre = ?4",
     );
+    let mut next_param = 5usize;
     if start_ms > 0 {
-        sql.push_str(" AND d.time_ms >= ?5");
+        sql.push_str(&format!(" AND d.time_ms >= ?{next_param}"));
+        next_param += 1;
     }
     if end_ms > 0 {
-        sql.push_str(" AND d.time_ms < ?6");
+        sql.push_str(&format!(" AND d.time_ms < ?{next_param}"));
     }
     sql.push_str(" ORDER BY d.time_ms, d.id");
 
@@ -232,7 +234,7 @@ fn text_cell(index: usize, row: usize, value: &str) -> String {
 
 fn money(cents: i64) -> String {
     let sign = if cents < 0 { "-" } else { "" };
-    let abs = cents.abs();
+    let abs = cents.unsigned_abs();
     format!("{sign}{}.{:02}", abs / 100, abs % 100)
 }
 
@@ -354,5 +356,13 @@ mod tests {
         assert!(xml.contains("12.34"), "金额应写成元：{xml}");
         assert!(xml.contains("午餐 &amp; 咖啡"), "XML 必须转义");
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn sheet_rows_handles_single_end_ms_and_i64_min_money() {
+        let conn = crate::testutil::seeded_conn();
+        let rows = sheet_rows(&conn, 1, 0, false, 0, 0, 1_700_000_000_000).unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(money(i64::MIN), "-92233720368547758.08");
     }
 }

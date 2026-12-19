@@ -1244,7 +1244,10 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateGroup<'local
     let _gate = match crate::recovery_gate::try_read() {
         Ok(guard) => guard,
         Err(error) => {
-            log::warn!("面板新建一级分类被恢复门拒绝 book={book_id}: {}", error.message);
+            log::warn!(
+                "面板新建一级分类被恢复门拒绝 book={book_id}: {}",
+                error.message
+            );
             return category_result::STORAGE;
         }
     };
@@ -1286,7 +1289,10 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateCategory<'lo
     let _gate = match crate::recovery_gate::try_read() {
         Ok(guard) => guard,
         Err(error) => {
-            log::warn!("面板新建二级分类被恢复门拒绝 book={book_id}: {}", error.message);
+            log::warn!(
+                "面板新建二级分类被恢复门拒绝 book={book_id}: {}",
+                error.message
+            );
             return category_result::STORAGE;
         }
     };
@@ -1320,7 +1326,10 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeDis
     let _gate = match crate::recovery_gate::try_read() {
         Ok(guard) => guard,
         Err(error) => {
-            log::warn!("悬浮窗丢弃草稿被恢复门拒绝 draft={draft_id}: {}", error.message);
+            log::warn!(
+                "悬浮窗丢弃草稿被恢复门拒绝 draft={draft_id}: {}",
+                error.message
+            );
             return;
         }
     };

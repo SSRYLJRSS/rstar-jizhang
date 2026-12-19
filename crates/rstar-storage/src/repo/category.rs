@@ -219,16 +219,26 @@ impl<'a> CategoryRepo<'a> {
 
     /// 软删一级分类，并级联软删其下全部二级分类。
     pub fn soft_delete_group(&self, id: i64) -> Result<(), StorageError> {
-        let tx = self.conn.unchecked_transaction()?;
-        let n = tx.execute("UPDATE type_groups SET deleted = 1 WHERE id = ?1", [id])?;
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        let n = c.execute("UPDATE type_groups SET deleted = 1 WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "type_groups"));
         }
-        tx.execute(
+        c.execute(
             "UPDATE categories SET deleted = 1 WHERE group_id = ?1",
             [id],
         )?;
-        tx.commit()?;
+        if let Some(t) = tx {
+            t.commit()?;
+        }
         Ok(())
     }
 

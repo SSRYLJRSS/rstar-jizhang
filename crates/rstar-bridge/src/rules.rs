@@ -124,6 +124,7 @@ pub fn parse_rules(text: &str) -> Result<Ruleset, String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]

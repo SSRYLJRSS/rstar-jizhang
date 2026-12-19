@@ -247,7 +247,9 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
         args.push(Value::Integer(i64::from(v)));
     }
     if f.has_photo {
-        sql.push_str(" AND d.img_json IS NOT NULL AND TRIM(d.img_json) NOT IN ('', '[]')");
+        sql.push_str(
+            r#" AND d.img_json IS NOT NULL AND TRIM(d.img_json) NOT IN ('', '[]', '{"s":[]}')"#,
+        );
     }
     if f.has_refund {
         sql.push_str(" AND d.refund_amount_cents IS NOT NULL AND d.refund_amount_cents > 0");

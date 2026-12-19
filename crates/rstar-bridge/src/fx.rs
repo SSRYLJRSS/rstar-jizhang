@@ -348,7 +348,10 @@ pub(crate) fn ensure_book_writable(conn: &Connection, book_id: i64) -> Result<Bo
         other => other,
     })?;
     if book.deleted {
-        return Err(fx_err("book_deleted", format!("book id={} is deleted", book.id)));
+        return Err(fx_err(
+            "book_deleted",
+            format!("book id={} is deleted", book.id),
+        ));
     }
     let audit = book_currency_audit(conn, book_id)?;
     if book.currency_id != RMB_ID && audit == 1 {
@@ -681,8 +684,6 @@ fn normalize_self_host_url(raw: &str) -> Result<String, StorageError> {
                     | b'~'
                     | b':'
                     | b'/'
-                    | b'?'
-                    | b'#'
                     | b'['
                     | b']'
                     | b'@'
@@ -1032,7 +1033,12 @@ pub(crate) fn fx_store_quotes_on(
             &quote.rate_date,
             input.fetched_ms,
         ) {
-            cache_updates.insert(cur.id, update);
+            let replace = cache_updates
+                .get(&cur.id)
+                .is_none_or(|prev| update.rate_date >= prev.rate_date);
+            if replace {
+                cache_updates.insert(cur.id, update);
+            }
         }
     }
 
@@ -1059,7 +1065,12 @@ pub(crate) fn fx_store_quotes_on(
                             cny_date,
                             input.fetched_ms,
                         ) {
-                            cache_updates.insert(cur.id, update);
+                            let replace = cache_updates
+                                .get(&cur.id)
+                                .is_none_or(|prev| update.rate_date >= prev.rate_date);
+                            if replace {
+                                cache_updates.insert(cur.id, update);
+                            }
                         }
                     }
                 }
@@ -1073,7 +1084,7 @@ pub(crate) fn fx_store_quotes_on(
             "UPDATE currencies
              SET rate_e8 = ?1, rate_source = ?2, rate_date = ?3,
                  rate_updated_ms = ?4, rate_x1000 = ?5
-             WHERE id = ?6",
+             WHERE id = ?6 AND (rate_date IS NULL OR rate_date = '' OR rate_date <= ?3)",
             rusqlite::params![
                 update.rate_e8,
                 update.source,
@@ -1392,7 +1403,7 @@ pub(crate) fn fx_merge_catalog_on(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
     use crate::api::{BridgeError, FxCatalogEntryInput, FxQuoteInput};
@@ -1535,11 +1546,22 @@ mod tests {
             assert_eq!(fx_code(&err), "invalid_url", "url={bad_url}");
         }
 
-        let ok = fx_set_settings_on(
+        let query_err = fx_set_settings_on(
             &conn,
             FxSettingsInput {
                 enabled: true,
                 self_host_url: "https://fx.example.com/proxy?x=1".into(),
+                source_order: vec!["frankfurter".into()],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_code(&query_err), "invalid_url");
+
+        let ok = fx_set_settings_on(
+            &conn,
+            FxSettingsInput {
+                enabled: true,
+                self_host_url: "https://fx.example.com/proxy".into(),
                 source_order: vec![
                     "ECB".into(),
                     "frankfurter".into(),
@@ -1550,7 +1572,7 @@ mod tests {
         )
         .unwrap();
         assert!(ok.enabled);
-        assert_eq!(ok.self_host_url, "https://fx.example.com/proxy?x=1");
+        assert_eq!(ok.self_host_url, "https://fx.example.com/proxy");
         assert_eq!(
             ok.source_order,
             vec!["ecb".to_string(), "frankfurter".to_string()]
@@ -1559,7 +1581,7 @@ mod tests {
         assert_eq!(config_value(&conn, "fx_enabled").as_deref(), Some("1"));
         assert_eq!(
             config_value(&conn, "fx_self_host_url").as_deref(),
-            Some("https://fx.example.com/proxy?x=1")
+            Some("https://fx.example.com/proxy")
         );
         assert_eq!(
             config_value(&conn, "fx_source_order").as_deref(),

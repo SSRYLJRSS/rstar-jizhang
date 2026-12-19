@@ -28,3 +28,6 @@ jni = "0.21"
 [lib]
 # cdylib：cargo-ndk 产出 librstar_bridge.so 随 APK 打包；rlib：宿主单测/宿主检查用
 crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true

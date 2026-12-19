@@ -166,6 +166,10 @@ pub fn parse_amount(s: &str) -> Option<i64> {
     let (neg, body) = split_sign(s);
     let (yuan, fen) = match body.split_once('.') {
         Some((y, f)) => {
+            // 先验证小数段全是 ASCII 数字，避免对多字节 UTF-8 字符按字节下标 split_at(2) panic。
+            if !f.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             let mut f2 = f.to_string();
             while f2.len() < 2 {
                 f2.push('0');
@@ -670,6 +674,8 @@ mod tests {
 
     #[test]
     fn amounts() {
+        assert_eq!(parse_amount("1.元"), None);
+        assert_eq!(parse_amount("12.3a"), None);
         assert!(is_amount_text("23.45"));
         assert!(is_amount_text("-1"));
         assert!(is_amount_text("0.05"));

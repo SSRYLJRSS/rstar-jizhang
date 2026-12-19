@@ -245,9 +245,9 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
                             } else {
                                 legacy_role_sign(role)
                             };
-                            if signed >= 0 {
+                            if signed > 0 {
                                 add(&mut want, a, amount)?;
-                            } else {
+                            } else if signed < 0 {
                                 sub(&mut want, a, amount)?;
                             }
                         }
@@ -259,9 +259,9 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
                             } else {
                                 legacy_role_sign(role)
                             };
-                            if target_sign >= 0 {
+                            if target_sign > 0 {
                                 add(&mut want, t, base)?;
-                            } else {
+                            } else if target_sign < 0 {
                                 sub(&mut want, t, base)?;
                             }
                         }

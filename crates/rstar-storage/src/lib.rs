@@ -119,6 +119,43 @@ pub fn peek_version(path: &std::path::Path) -> Result<i32, StorageError> {
     if magic != 0x377f_0682 && magic != 0x377f_0683 {
         return Ok(main_uv);
     }
+    let big_endian = magic == 0x377f_0683;
+    let wal_cksum = |bytes: &[u8], mut s1: u32, mut s2: u32| -> (u32, u32) {
+        let mut i = 0;
+        while i + 8 <= bytes.len() {
+            let (w0, w1) = if big_endian {
+                (
+                    u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]),
+                    u32::from_be_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]),
+                )
+            } else {
+                (
+                    u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]),
+                    u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]),
+                )
+            };
+            s1 = s1.wrapping_add(w0).wrapping_add(s2);
+            s2 = s2.wrapping_add(w1).wrapping_add(s1);
+            i += 8;
+        }
+        (s1, s2)
+    };
+    let (hdr_s1, hdr_s2) = wal_cksum(&wal_header[0..24], 0, 0);
+    let stored_hdr_s1 = u32::from_be_bytes([
+        wal_header[24],
+        wal_header[25],
+        wal_header[26],
+        wal_header[27],
+    ]);
+    let stored_hdr_s2 = u32::from_be_bytes([
+        wal_header[28],
+        wal_header[29],
+        wal_header[30],
+        wal_header[31],
+    ]);
+    if hdr_s1 != stored_hdr_s1 || hdr_s2 != stored_hdr_s2 {
+        return Ok(main_uv);
+    }
     let wal_page_size =
         u32::from_be_bytes([wal_header[8], wal_header[9], wal_header[10], wal_header[11]]) as usize;
     if wal_page_size != page_size {
@@ -128,6 +165,8 @@ pub fn peek_version(path: &std::path::Path) -> Result<i32, StorageError> {
     }
     let salt1 = &wal_header[16..20];
     let salt2 = &wal_header[20..24];
+    let mut run_s1 = hdr_s1;
+    let mut run_s2 = hdr_s2;
     let mut committed_page1: Option<Vec<u8>> = None;
     let mut staged_page1: Option<Vec<u8>> = None;
     let mut frame_header = [0u8; 24];
@@ -158,6 +197,25 @@ pub fn peek_version(path: &std::path::Path) -> Result<i32, StorageError> {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(e.into()),
         }
+        let (s1, s2) = wal_cksum(&frame_header[0..8], run_s1, run_s2);
+        let (s1, s2) = wal_cksum(&page_buf, s1, s2);
+        let expected_s1 = u32::from_be_bytes([
+            frame_header[16],
+            frame_header[17],
+            frame_header[18],
+            frame_header[19],
+        ]);
+        let expected_s2 = u32::from_be_bytes([
+            frame_header[20],
+            frame_header[21],
+            frame_header[22],
+            frame_header[23],
+        ]);
+        if s1 != expected_s1 || s2 != expected_s2 {
+            break;
+        }
+        run_s1 = s1;
+        run_s2 = s2;
         if page_no == 1 {
             staged_page1 = Some(page_buf.clone());
         }

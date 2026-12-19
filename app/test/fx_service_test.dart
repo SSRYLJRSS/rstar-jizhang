@@ -411,4 +411,31 @@ void main() {
     expect(isFxRateStale('', now: DateTime(2026, 12, 15)), isTrue);
     expect(isFxRateStale('2026-12-20', now: DateTime(2026, 12, 15)), isFalse);
   });
+
+  test('stored == 0 时不得调用 fxRecordSyncResult(ok: true)', () async {
+    api.storeQuotesResult = const FxStoreQuotesDto(
+      stored: 0,
+      skipped: 1,
+      currenciesUpdated: 0,
+    );
+    final service = FxService(
+      transport: FakeFxTransport((uri, headers) => fxOk(_ecbXml)),
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    final outcome = await service.syncNow(
+      settings: makeFxSettings(
+        enabled: true,
+        consentVersion: 1,
+        sourceOrder: const <String>['ecb'],
+      ),
+      currencies: api.currencies,
+    );
+    expect(outcome.status, isNot(FxSyncStatus.success));
+    expect(
+      api.recordSyncCalls.where((r) => r.ok),
+      isEmpty,
+      reason: 'stored == 0 不得记为同步成功',
+    );
+  });
 }

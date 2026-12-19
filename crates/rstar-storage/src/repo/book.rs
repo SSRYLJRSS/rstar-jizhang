@@ -141,9 +141,19 @@ impl<'a> BookRepo<'a> {
     /// 仍被其它账本或回收站（软删明细/成员头像）引用的文件保留。文件清理失败
     /// 会向上返回，但账本删除已提交、不回滚。
     pub fn purge(&self, id: i64, photo_root: &Path) -> Result<(), StorageError> {
-        let tx = self.conn.unchecked_transaction()?;
-        purge_in_tx(&tx, id)?;
-        tx.commit()?;
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        purge_in_tx(c, id)?;
+        if let Some(t) = tx {
+            t.commit()?;
+        }
         crate::photo_sync::remove_unreferenced_book_photos(self.conn, photo_root, id)?;
         Ok(())
     }
@@ -197,6 +207,20 @@ pub(crate) fn purge_in_tx(conn: &Connection, id: i64) -> Result<(), StorageError
     if n == 0 {
         return Err(not_found(id, "books"));
     }
+    // 清理按 book_id 索引的关联 configs 键，防止删账本后留下孤儿配置。
+    let book_str = id.to_string();
+    conn.execute(
+        "DELETE FROM configs WHERE key = ?1 OR key = ?2 OR key LIKE ?3",
+        rusqlite::params![
+            format!("book_icon_{book_str}"),
+            format!("create_default_account_{book_str}"),
+            format!("import_fp:{book_str}:%"),
+        ],
+    )?;
+    conn.execute(
+        "DELETE FROM configs WHERE (key = 'current_book_id' OR key = 'auto_book_id') AND value = ?1",
+        [book_str],
+    )?;
     Ok(())
 }
 
