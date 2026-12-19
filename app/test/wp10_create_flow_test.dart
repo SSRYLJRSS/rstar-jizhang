@@ -178,6 +178,7 @@ class _FakeSource implements CreateDataSource {
     this.books = _twoBooks,
     this.emptyCategoriesForBook,
     this.accountsOverride,
+    this.switchResults,
     Map<String, String>? configs,
   }) : configs = configs ?? <String, String>{};
 
@@ -187,6 +188,7 @@ class _FakeSource implements CreateDataSource {
   final List<BookDto> books;
   final int? emptyCategoriesForBook;
   final List<AccountDto>? accountsOverride;
+  final Map<int, AppInfo>? switchResults;
   final Map<String, String> configs;
 
   int switchBookCalls = 0;
@@ -250,6 +252,8 @@ class _FakeSource implements CreateDataSource {
   @override
   Future<AppInfo> switchToBook(int bookId) async {
     switchBookCalls += 1;
+    final next = switchResults?[bookId];
+    if (next != null) return next;
     throw StateError('WP-10/A08 forbid switchToBook in edit mode');
   }
 
@@ -1502,10 +1506,30 @@ void main() {
 
     expect(tester.widget<KeyPad>(find.byType(KeyPad)).allowDecimal, isFalse);
     expect(find.text('正在编辑「日元旅行」中的明细'), findsOneWidget);
+    // B-6：跨账本复制态顶栏以纯文本展示所属账本名，无下拉箭头且不可点击切账本。
+    final appBar = find.byType(AppBar);
+    expect(
+      find.descendant(of: appBar, matching: find.byIcon(Icons.arrow_drop_down)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: appBar,
+        matching: find.ancestor(
+          of: find.text('日元旅行'),
+          matching: find.byType(InkWell),
+        ),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.descendant(of: appBar, matching: find.text('日元旅行')));
+    await tester.pumpAndSettle();
+    expect(jpySource.switchBookCalls, 0);
     await _tapVisible(tester, find.text('确认'));
     expect(jpySource.lastSave, isNotNull);
     expect(jpySource.lastSave!.editId, 0);
     expect(jpySource.lastSave!.bookId, 2);
+    expect(jpySource.switchBookCalls, 0);
 
     // 2. CNY 全局下复制旧只读审计账本明细：保持只读横幅并禁保存。
     const readonlyBooks = <BookDto>[
@@ -1707,15 +1731,19 @@ void main() {
     expect(find.text('储蓄卡'), findsNothing);
   });
 
-  testWidgets('S-3 MembersPage 异步保存期间销毁页面不抛 setState after dispose', (
+  testWidgets('S-3 MembersPage 异步保存期间销毁页面不抛 setState after dispose 且不触发重载', (
     tester,
   ) async {
     final completer = Completer<int>();
+    var loadMembersCalls = 0;
     await tester.pumpWidget(
       _wrapApp(
         MembersPage(
           bookId: 1,
-          loadMembers: (_) async => _book1Members,
+          loadMembers: (_) async {
+            loadMembersCalls += 1;
+            return _book1Members;
+          },
           insertMember: ({
             required int bookId,
             required String name,
@@ -1731,6 +1759,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(loadMembersCalls, 1);
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '新成员');
@@ -1741,6 +1770,76 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     completer.complete(2);
     await tester.pumpAndSettle();
+    expect(loadMembersCalls, 1);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B-6 同账本复制后仍可切账本，且保存 bookId/币种/只读态按新账本', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const jpyAppInfo = AppInfo(
+      bookId: 2,
+      bookName: '日元旅行',
+      currencyId: 4,
+      monthStart: 1,
+      displayCurrencyCode: 'JPY',
+      displayCurrencySymbol: 'JP¥',
+      displayCurrencyDecimals: 0,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+      pendingMigration: false,
+    );
+    final source = _FakeSource(
+      editDetail: _makeDetail(id: 95, bookId: 1, amountCents: 1200),
+      switchResults: const <int, AppInfo>{2: jpyAppInfo},
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('b6-same-book-host'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(editId: 95, dataSource: source),
+                ),
+              ),
+              child: const Text('go-b6'),
+            ),
+          ),
+        ),
+        currency: _cny,
+      ),
+    );
+    await tester.tap(find.text('go-b6'));
+    await tester.pumpAndSettle();
+
+    // 同账本复制：顶栏保留可点击账本名与下拉箭头。
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    final appBar = find.byType(AppBar);
+    expect(
+      find.descendant(of: appBar, matching: find.byIcon(Icons.arrow_drop_down)),
+      findsOneWidget,
+    );
+    await tester.tap(find.descendant(of: appBar, matching: find.text('人民币账本')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日元旅行'));
+    await tester.pumpAndSettle();
+
+    expect(source.switchBookCalls, 1);
+    expect(tester.widget<KeyPad>(find.byType(KeyPad)).allowDecimal, isFalse);
+    expect(
+      find.byKey(const ValueKey<String>('create.crossBookBadge')),
+      findsNothing,
+    );
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave, isNotNull);
+    expect(source.lastSave!.editId, 0);
+    expect(source.lastSave!.bookId, 2);
   });
 }

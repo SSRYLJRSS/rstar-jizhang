@@ -585,12 +585,11 @@ class _CreatePageState extends State<CreatePage> {
     _counterpartyDeleted = d.counterpartyMemberDeleted;
   }
 
-  /// 切换账本：重新加载账本维度字典并清空已选（仅新建态顶栏「账本名 ▾」）。
+  /// 切换账本：重新加载账本维度字典并清空已选（新建态与同账本复制态顶栏「账本名 ▾」）。
   Future<void> _switchBook(BookDto book) async {
     final info = _info;
     if (_isEditing ||
         _isCrossBookEdit ||
-        _detached ||
         info == null ||
         info.bookId == book.id) {
       return;
@@ -602,7 +601,12 @@ class _CreatePageState extends State<CreatePage> {
       _info = next;
       _books = await widget.dataSource.loadBooks();
       if (!mounted) return;
+      // B-6：同账本复制后切到新账本时清空旧所属上下文，避免保存/币种/只读态仍指向原账本。
+      _editBookId = null;
+      _editBook = null;
       _scopeCurrency = displayCurrencyForAppInfo(next);
+      _scopeLegacyAuditReadOnly = next.legacyAuditReadOnly;
+      _syncAmountDecimals();
       _selectedGroup = null;
       _selectedCategory = null;
       _selectedAccount = null;
@@ -1214,9 +1218,9 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 顶栏账本选择器。
+  /// 顶栏账本选择器（新建态与同账本复制态可用；编辑态与跨账本上下文禁用）。
   Future<void> _pickBook() async {
-    if (_editId != null || _isCrossBookEdit || _detached) return;
+    if (_editId != null || _isCrossBookEdit) return;
     final book = await _withSheet(
       () => BookPickerSheet.show(context: context, books: _books),
     );
@@ -1902,6 +1906,13 @@ class _CreatePageState extends State<CreatePage> {
       titleSpacing: 0,
       title: isEdit
           ? Text(s.editTitle, style: theme.textTheme.titleLarge)
+          : _isCrossBookEdit
+          ? Text(
+              bookName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleLarge,
+            )
           : InkWell(
               onTap: _pickBook,
               child: Row(
@@ -2179,7 +2190,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// A08：跨账本编辑提示条（显式标识明细所属账本，不切全局账本）。
+  /// A08：跨账本上下文（含复制）提示条，显式标识明细所属账本且不切全局账本。
   Widget _crossBookBanner(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
@@ -2200,7 +2211,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 旧非 RMB 待审计只读提示条（跨账本只读审计本补专属提示）。
+  /// 旧非 RMB 待审计只读提示条（跨账本上下文含复制补专属提示）。
   Widget _legacyReadOnlyBanner(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
