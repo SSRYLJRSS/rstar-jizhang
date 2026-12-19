@@ -67,8 +67,8 @@ enum ReportPreset {
 }
 
 /// 商家 KPI 聚合（收入口径：销售额 − 退款）。
-class _MerchantMetrics {
-  const _MerchantMetrics({
+class MerchantMetrics {
+  const MerchantMetrics({
     required this.sales,
     required this.refunds,
     required this.expenses,
@@ -88,11 +88,68 @@ class _MerchantMetrics {
 }
 
 /// 收款分类排行的一行。
-class _MerchantRankRow {
-  const _MerchantRankRow(this.name, this.value);
+class MerchantRankRow {
+  const MerchantRankRow(this.name, this.value);
 
   final String name;
   final int value;
+}
+
+typedef _MerchantMetrics = MerchantMetrics;
+typedef _MerchantRankRow = MerchantRankRow;
+
+/// 计算商家视角 KPI：严格过滤 `countsInRegularStats` 并扣除 `refundCents`。
+MerchantMetrics computeMerchantMetrics(MonthDetailDto? month) {
+  var sales = 0;
+  var refunds = 0;
+  var expenses = 0;
+  var orders = 0;
+  if (month != null) {
+    for (final day in month.days) {
+      for (final row in day.rows) {
+        if (!row.countsInRegularStats) continue;
+        final amount = row.amountCents.toInt();
+        final refund = row.refundCents.toInt();
+        if (row.detailType.toInt() == 1) {
+          sales += amount;
+          refunds += refund;
+          orders++;
+        } else if (row.detailType.toInt() == 0) {
+          expenses += amount - refund;
+        }
+      }
+    }
+  }
+  final netIncome = sales - refunds;
+  return MerchantMetrics(
+    sales: sales,
+    refunds: refunds,
+    expenses: expenses,
+    orders: orders,
+    netIncome: netIncome,
+    aov: orders == 0 ? 0 : netIncome ~/ orders,
+    net: netIncome - expenses,
+  );
+}
+
+/// 计算商家视角收款分类排行：严格过滤 `countsInRegularStats` 并扣除 `refundCents`。
+List<MerchantRankRow> computeMerchantIncomeRank(MonthDetailDto? month) {
+  final sums = <String, int>{};
+  if (month != null) {
+    for (final day in month.days) {
+      for (final row in day.rows) {
+        if (!row.countsInRegularStats) continue;
+        if (row.detailType.toInt() != 1) continue;
+        final amount = row.amountCents.toInt() - row.refundCents.toInt();
+        sums[row.categoryName] = (sums[row.categoryName] ?? 0) + amount;
+      }
+    }
+  }
+  final rows = <MerchantRankRow>[
+    for (final e in sums.entries)
+      if (e.value > 0) MerchantRankRow(e.key, e.value),
+  ]..sort((a, b) => b.value.compareTo(a.value));
+  return rows.take(5).toList(growable: false);
 }
 
 /// 报表页。
@@ -1165,56 +1222,10 @@ class ChartsPageState extends State<ChartsPage> {
     );
   }
 
-  _MerchantMetrics _merchantMetrics() {
-    var sales = 0;
-    var refunds = 0;
-    var expenses = 0;
-    var orders = 0;
-    final month = _month;
-    if (month != null) {
-      for (final day in month.days) {
-        for (final row in day.rows) {
-          final amount = row.amountCents.toInt();
-          if (row.detailType.toInt() == 1) {
-            sales += amount;
-            refunds += row.refundCents.toInt();
-            orders++;
-          } else if (row.detailType.toInt() == 0) {
-            expenses += amount;
-          }
-        }
-      }
-    }
-    final netIncome = sales - refunds;
-    return _MerchantMetrics(
-      sales: sales,
-      refunds: refunds,
-      expenses: expenses,
-      orders: orders,
-      netIncome: netIncome,
-      aov: orders == 0 ? 0 : netIncome ~/ orders,
-      net: netIncome - expenses,
-    );
-  }
+  _MerchantMetrics _merchantMetrics() => computeMerchantMetrics(_month);
 
-  List<_MerchantRankRow> _merchantIncomeRank() {
-    final sums = <String, int>{};
-    final month = _month;
-    if (month != null) {
-      for (final day in month.days) {
-        for (final row in day.rows) {
-          if (row.detailType.toInt() != 1) continue;
-          final amount = row.amountCents.toInt() - row.refundCents.toInt();
-          sums[row.categoryName] = (sums[row.categoryName] ?? 0) + amount;
-        }
-      }
-    }
-    final rows = <_MerchantRankRow>[
-      for (final e in sums.entries)
-        if (e.value > 0) _MerchantRankRow(e.key, e.value),
-    ]..sort((a, b) => b.value.compareTo(a.value));
-    return rows.take(5).toList(growable: false);
-  }
+  List<_MerchantRankRow> _merchantIncomeRank() =>
+      computeMerchantIncomeRank(_month);
 
   Widget _summaryCard(RstarStrings s) {
     final expense = _chart!.expenseCents.toInt();

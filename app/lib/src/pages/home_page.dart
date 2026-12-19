@@ -584,43 +584,35 @@ class HomePageState extends State<HomePage> {
       ];
     }
     // 两个上限同时生效：最多 N 个日分组 + 最多 M 条明细（默认 6）。
-    // 最后一天放不下时截断，并按实际包含的行重算当日合计。
-    final shown = <DayGroupDto>[];
+    // 最后一天放不下时截断，保留 Rust 计算的全日合计并记录被截断的剩余笔数。
+    final shown = <(DayGroupDto, int)>[];
     var remaining = _prefs.recentLimit;
     for (final group in days.take(_prefs.recentDays)) {
       if (remaining <= 0) break;
       if (group.rows.length <= remaining) {
-        shown.add(group);
+        shown.add((group, 0));
         remaining -= group.rows.length;
         continue;
       }
       final rows = group.rows.take(remaining).toList(growable: false);
-      var income = 0;
-      var expense = 0;
-      for (final row in rows) {
-        final amount = row.amountCents.toInt();
-        if (row.detailType.toInt() == 1) {
-          income += amount;
-        } else if (row.detailType.toInt() == 0) {
-          expense += amount;
-        }
-      }
-      shown.add(
+      final hiddenCount = group.rows.length - rows.length;
+      shown.add((
         DayGroupDto(
           year: group.year,
           month: group.month,
           day: group.day,
           weekdayIndex: group.weekdayIndex,
-          expenseCents: expense,
-          incomeCents: income,
+          expenseCents: group.expenseCents,
+          incomeCents: group.incomeCents,
           rows: rows,
         ),
-      );
+        hiddenCount,
+      ));
       remaining = 0;
     }
     return <Widget>[
-      for (final group in shown) ...<Widget>[
-        _dayCard(group, s),
+      for (final (group, hiddenCount) in shown) ...<Widget>[
+        _dayCard(group, s, hiddenCount: hiddenCount),
         const SizedBox(height: Tokens.s12),
       ],
       // 明确的链接行，不藏在只能长按的手势里
@@ -634,7 +626,7 @@ class HomePageState extends State<HomePage> {
   }
 
   /// 单个日分组卡（日期头 + 明细行；日期头点击进本月明细）。
-  Widget _dayCard(DayGroupDto group, RstarStrings s) {
+  Widget _dayCard(DayGroupDto group, RstarStrings s, {int hiddenCount = 0}) {
     return DayGroupCard(
       dateLabel:
           '${dayHeaderText(group.month, group.day)} '
@@ -644,6 +636,26 @@ class HomePageState extends State<HomePage> {
       onHeaderTap: () => _open('/list'),
       children: <Widget>[
         for (final detail in group.rows) _detailRow(detail, s),
+        if (hiddenCount > 0)
+          InkWell(
+            key: ValueKey<String>(
+              'home-day-more-${group.year}-${group.month}-${group.day}',
+            ),
+            onTap: () => _open('/list'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s16,
+                vertical: Tokens.s12,
+              ),
+              child: Text(
+                s.homeDayMoreEntries(hiddenCount),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

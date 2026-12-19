@@ -12,7 +12,7 @@ library;
 
 import 'dart:async' show unawaited;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +23,7 @@ import 'src/l10n.dart';
 import 'src/migration_preview_dialog.dart';
 import 'src/rust/api.dart'
     show
+        AppInfo,
         BridgeError,
         MigrationPreviewDto,
         confirmMigration,
@@ -45,6 +46,7 @@ import 'src/pages/reminder_page.dart';
 import 'src/pages/charts_page.dart';
 import 'src/pages/cloud_page.dart';
 import 'src/pages/cycles_page.dart';
+import 'src/pages/db_rescue_page.dart';
 import 'src/pages/list_page.dart';
 import 'src/pages/create_page.dart';
 import 'src/pages/import_export_page.dart';
@@ -85,6 +87,22 @@ class RstarApp extends StatefulWidget {
 /// 启动闸门错误分类：绝不静默放行 `AppShell`。
 enum _GateErrorKind { none, rescue, futureVersion, other }
 
+/// 解析启动闸门错误消息，决定进入迁移确认 / 数据库救援 / 未来版本只读 / 普通重试页。
+@visibleForTesting
+String classifyStartupErrorMessage(Object error) {
+  final msg = error is BridgeError ? error.message : '$error';
+  if (msg.contains('MIGRATION_ERR:pending:')) return 'pending';
+  if (msg.contains('RESCUE_ERR:') ||
+      msg.contains('.rollback-incomplete') ||
+      msg.contains('rollback_incomplete') ||
+      msg.contains('rescue_blocked') ||
+      msg.contains('rules_rescue_blocked')) {
+    return 'rescue';
+  }
+  if (msg.contains('MIGRATION_ERR:future_version:')) return 'future_version';
+  return 'other';
+}
+
 class _RstarAppState extends State<RstarApp> {
   /// Android 12+ 系统主色（ARGB）；null = 未取到/低版本。
   int? _systemAccent;
@@ -98,7 +116,13 @@ class _RstarAppState extends State<RstarApp> {
   /// 启动闸门错误类别。
   _GateErrorKind _gateError = _GateErrorKind.none;
 
-  /// 待确认迁移的数据目录。
+  /// 救援提示：启动错误是否明确涉及 `.rollback-incomplete`。
+  bool _rescueRollbackHint = false;
+
+  /// 救援提示：启动错误是否明确涉及规则待救援阻塞。
+  bool _rescueRulesBlockedHint = false;
+
+  /// 待确认迁移或救援的数据目录。
   String? _dbDir;
 
   /// 待确认迁移库的有效显示币种（用于预览金额小数位）。
@@ -122,6 +146,8 @@ class _RstarAppState extends State<RstarApp> {
         _gateChecked = true;
         _pendingMigration = info.pendingMigration;
         _gateError = _GateErrorKind.none;
+        _rescueRollbackHint = false;
+        _rescueRulesBlockedHint = false;
         _dbDir = currentDbDir;
         _pendingCurrency = info.pendingMigration ? pendingCurrency : null;
       });
@@ -131,26 +157,38 @@ class _RstarAppState extends State<RstarApp> {
       );
       if (!mounted) return;
       final msg = e is BridgeError ? e.message : '$e';
-      if (msg.contains('MIGRATION_ERR:pending:')) {
+      final kind = classifyStartupErrorMessage(e);
+      if (kind == 'pending') {
         setState(() {
           _gateChecked = true;
           _pendingMigration = true;
           _gateError = _GateErrorKind.none;
+          _rescueRollbackHint = false;
+          _rescueRulesBlockedHint = false;
           _dbDir = currentDbDir;
           _pendingCurrency = null;
         });
-      } else if (msg.contains('RESCUE_ERR:')) {
+      } else if (kind == 'rescue') {
         setState(() {
           _gateChecked = true;
           _pendingMigration = false;
           _gateError = _GateErrorKind.rescue;
+          _rescueRollbackHint =
+              msg.contains('.rollback-incomplete') ||
+              msg.contains('rollback_incomplete');
+          _rescueRulesBlockedHint =
+              msg.contains('rules_rescue_blocked') ||
+              msg.contains('rescue_blocked');
+          _dbDir = currentDbDir;
           _pendingCurrency = null;
         });
-      } else if (msg.contains('MIGRATION_ERR:future_version:')) {
+      } else if (kind == 'future_version') {
         setState(() {
           _gateChecked = true;
           _pendingMigration = false;
           _gateError = _GateErrorKind.futureVersion;
+          _rescueRollbackHint = false;
+          _rescueRulesBlockedHint = false;
           _pendingCurrency = null;
         });
       } else {
@@ -158,9 +196,34 @@ class _RstarAppState extends State<RstarApp> {
           _gateChecked = true;
           _pendingMigration = false;
           _gateError = _GateErrorKind.other;
+          _rescueRollbackHint = false;
+          _rescueRulesBlockedHint = false;
           _pendingCurrency = null;
         });
       }
+    }
+  }
+
+  Future<void> _onRescueCompleted(AppInfo info) async {
+    syncCurrencySession(info);
+    try {
+      final reopened = await ensureDb();
+      await refreshPhotoPathCacheFromPlatform();
+      if (!mounted) return;
+      setState(() {
+        _gateChecked = true;
+        _pendingMigration = reopened.pendingMigration;
+        _gateError = _GateErrorKind.none;
+        _rescueRollbackHint = false;
+        _rescueRulesBlockedHint = false;
+        _dbDir = currentDbDir;
+        _pendingCurrency = reopened.pendingMigration
+            ? displayCurrencyForAppInfo(reopened)
+            : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      await _retryStartupGate();
     }
   }
 
@@ -169,6 +232,8 @@ class _RstarAppState extends State<RstarApp> {
     setState(() {
       _gateChecked = false;
       _gateError = _GateErrorKind.none;
+      _rescueRollbackHint = false;
+      _rescueRulesBlockedHint = false;
     });
     await _checkMigrationGate();
   }
@@ -268,6 +333,16 @@ class _RstarAppState extends State<RstarApp> {
                 onConfirm: _onMigrationConfirmed,
                 onQuit: () => SystemNavigator.pop(),
                 currency: _pendingCurrency,
+              );
+            }
+            if (_gateError == _GateErrorKind.rescue) {
+              return DbRescuePage(
+                dir: _dbDir ?? currentDbDir ?? '',
+                rollbackIncompleteHint: _rescueRollbackHint,
+                rulesRescueBlockedHint: _rescueRulesBlockedHint,
+                onRetryStartup: _retryStartupGate,
+                onContinueToApp: _onRescueCompleted,
+                onQuit: () => SystemNavigator.pop(),
               );
             }
             if (_gateError != _GateErrorKind.none) {

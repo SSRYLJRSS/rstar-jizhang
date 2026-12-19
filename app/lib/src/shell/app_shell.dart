@@ -362,7 +362,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (generated <= 0 || !mounted) return;
     await _homeKey.currentState?.reload();
     await _accountsKey.currentState?.reload();
-    await _chartsKey.currentState?.reload();
+    await _chartsKey.currentState?.reload(invalidate: true);
   }
 
   /// 自动备份检查（WP-23b）：到期则后台静默备份，成功后刷新外壳红点。
@@ -433,7 +433,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (index == _tabAccount) {
       _accountsKey.currentState?.reload();
     } else {
-      _chartsKey.currentState?.reload();
+      _chartsKey.currentState?.reload(invalidate: true);
     }
   }
 
@@ -457,7 +457,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await _homeKey.currentState?.reload();
     }
     await _accountsKey.currentState?.reload();
-    await _chartsKey.currentState?.reload();
+    await _chartsKey.currentState?.reload(invalidate: true);
   }
 
   /// 首页账名下拉：调用真实 `switchBook` 并刷新外壳与三个 Tab。
