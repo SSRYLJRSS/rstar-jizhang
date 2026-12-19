@@ -136,6 +136,9 @@ def test_ast_purity(layout):
                 _assert(top not in FORBIDDEN_IMPORTS, "forbidden import in %s: %s" % (name, top))
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 _assert(node.func.id != "float", "forbidden float() call in %s" % name)
+                _assert(node.func.id != "__import__", "forbidden __import__() call in %s" % name)
+            elif isinstance(node, ast.Div):
+                _assert(False, "forbidden true division '/' operator in %s" % name)
         checked += 1
     _assert(checked >= 4, "expected at least 4 python scripts")
     return checked
@@ -162,6 +165,17 @@ def test_templates_and_examples(layout):
         payload = json.loads(out)
         _assert(payload["ok"] is True, "expected ok=true for " + rel)
         count += 1
+
+    # Assert sample CSV and sample XLSX contain identical headers and rows.
+    csv_path = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+    xlsx_path = os.path.join(skill_dir, "examples", "sample-ledger.xlsx")
+    _cfmt, chdr, crows, _cleg = ledger_common.read_tabular_file(csv_path)
+    _xfmt, xhdr, xrows, _xleg = ledger_common.read_tabular_file(xlsx_path)
+    _assert(chdr == xhdr, "sample CSV and XLSX headers differ")
+    _assert(
+        [cells for _rn, cells in crows] == [cells for _rn, cells in xrows],
+        "sample CSV and XLSX row contents differ",
+    )
     return count
 
 
@@ -193,13 +207,20 @@ def test_vectors(layout):
             "vector %s: expected ok=%s, got ok=%s errors=%s" % (cid, expect_ok, res["ok"], res["errors"]),
         )
         expected_codes = case.get("expect_codes", [])
-        if expected_codes:
-            actual_codes = [e["code"] for e in res["errors"]]
-            for ec in expected_codes:
-                _assert(
-                    ec in actual_codes,
-                    "vector %s: missing expected code %s in %s" % (cid, ec, actual_codes),
-                )
+        expected_errors = case.get("expect_errors")
+        if expected_errors is not None:
+            actual_tuples = sorted((e["code"], e["row"], e["column"]) for e in res["errors"])
+            expect_tuples = sorted((e["code"], e["row"], e["column"]) for e in expected_errors)
+            _assert(
+                actual_tuples == expect_tuples,
+                "vector %s: expected errors %s, got %s" % (cid, expect_tuples, actual_tuples),
+            )
+        elif expected_codes:
+            actual_codes = sorted(e["code"] for e in res["errors"])
+            _assert(
+                actual_codes == sorted(expected_codes),
+                "vector %s: expected exact codes %s, got %s" % (cid, sorted(expected_codes), actual_codes),
+            )
     return len(cases)
 
 

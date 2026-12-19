@@ -71,7 +71,9 @@ Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在�
 - **第 11 列 `收付状态`**：仅 `应付款`/`应收款` 可填 `未付`/`已付`，其余留空。
 - **第 12 列 `借贷对方`**：仅 `借贷` 可填，其余留空。
 - **第 14、17、18 列（历史外币快照）**：普通行第 14 列留空或填账本主币 ISO，第 17、18 列留空；历史外币快照行须同时填非主币 ISO、原币金额（按该币种小数位）与非负整数 `汇率x1000`（允许 `0`，如 VND），并满足 `ADR-0077 §12` 容差公式。
-- **第 15–16 列 `优惠`/`手续费`**：`优惠` 仅允许 `支出`/`收入`/`应付款`/`应收款`；`手续费` 仅允许 `支出`/`转账`/`应付款`。
+- **第 15–16 列 `优惠`/`手续费`**：`优惠` 仅允许 `支出`/`收入`（`应付款`/`应收款`/`转账`/`借贷` 必须留空）；`手续费` 仅允许 `支出`/`转账`（`收入`/`借贷`/`应付款`/`应收款` 必须留空）。
+- **数字与小数位**：日期、金额、原币金额、优惠、手续费与 `汇率x1000` 均仅接受 ASCII 数字（`0-9`）；2 位币种小数位严格 `<= 2`（`10.000` 非法），0 位币种严禁小数点（`10.0` 非法）。
+- **上下文 `currencies` 严格模式**：在 `--ledger-context` JSON 中提供 `currencies` 数组时，校验器严格检查 `deleted=0`、`enabled=1`、`decimals ∈ {0, 2}`、`decimals_unknown=0`；若省略 `currencies`，则仅回退到内置 ISO 小数位表（非严格模式，无法拦截目标账本已删除或已停用的币种）。
 - CSV 中含逗号、双引号或换行的备注须按 RFC 4180 双引号包裹并把内部 `"` 转义为 `""`。
 
 ### 第 4 步：反复运行本地校验器直到 0 错（按需无损互转）
@@ -87,6 +89,7 @@ python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/o
   --ledger-context path/to/book-context.json --json
 
 # 3) 按需在标准 CSV 与标准 XLSX（工作表名「账单」）之间无损互转
+#    注意：本脚本仅处理已符合 18 列标准表的 CSV/XLSX；旧 6 表 XLSX 须先由 AI 按 source-mappings.md 映射转换。
 python3 skills/rstar-ledger-converter/scripts/csv_xlsx_convert.py --in path/to/output.csv --out path/to/output.xlsx
 python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/output.xlsx \
   --ledger-context path/to/book-context.json --json

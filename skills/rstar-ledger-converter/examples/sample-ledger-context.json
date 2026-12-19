@@ -1,12 +1,12 @@
 {
   "base_currency": "CNY",
   "currencies": [
-    { "code": "CNY", "name": "人民币", "decimals": 2, "enabled": true, "decimals_unknown": false },
-    { "code": "USD", "name": "美元", "decimals": 2, "enabled": true, "decimals_unknown": false },
-    { "code": "JPY", "name": "日元", "decimals": 0, "enabled": true, "decimals_unknown": false },
-    { "code": "VND", "name": "越南盾", "decimals": 0, "enabled": true, "decimals_unknown": false },
-    { "code": "EUR", "name": "欧元", "decimals": 2, "enabled": true, "decimals_unknown": false },
-    { "code": "KWD", "name": "科威特第纳尔", "decimals": 3, "enabled": false, "decimals_unknown": false }
+    { "code": "CNY", "name": "人民币", "decimals": 2, "enabled": true, "deleted": false, "decimals_unknown": false },
+    { "code": "USD", "name": "美元", "decimals": 2, "enabled": true, "deleted": false, "decimals_unknown": false },
+    { "code": "JPY", "name": "日元", "decimals": 0, "enabled": true, "deleted": false, "decimals_unknown": false },
+    { "code": "VND", "name": "越南盾", "decimals": 0, "enabled": true, "deleted": false, "decimals_unknown": false },
+    { "code": "EUR", "name": "欧元", "decimals": 2, "enabled": true, "deleted": false, "decimals_unknown": false },
+    { "code": "KWD", "name": "科威特第纳尔", "decimals": 3, "enabled": false, "deleted": false, "decimals_unknown": false }
   ],
   "accounts": ["示例银行卡", "示例现金", "示例信用卡"],
   "members": ["示例联系人"],

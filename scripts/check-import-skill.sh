@@ -50,8 +50,10 @@ fail() {
 
 SKILL_DIR="skills/rstar-ledger-converter"
 
-# 1) 规范副本逐字节一致
-echo "== spec copy cmp"
+# 1) 规范副本逐字节一致 + .gitattributes 固定 LF
+echo "== spec copy cmp and gitattributes"
+tr -d '\r' < .gitattributes | grep -Fxq 'docs/import/** -text' \
+  || fail ".gitattributes 缺少 docs/import/** -text"
 cmp -s "docs/import/standard-ledger-v1.md" "$SKILL_DIR/references/standard-ledger-v1.md" \
   || fail "references/standard-ledger-v1.md 与 docs/import 副本字节不一致"
 cmp -s "docs/import/standard-ledger-v1.sha256" "$SKILL_DIR/references/standard-ledger-v1.sha256" \
@@ -100,12 +102,16 @@ for path in py_files:
 print("markdown links and python syntax: ok (%d py files)" % len(py_files))
 PY
 
-# 3) 打包到临时目录
+# 3) 连续打包两次并断言字节 SHA-256 完全一致（确定性打包）
 ZIP_FILE="$WORK_DIR/rstar-ledger-converter-skill-v1.zip"
+ZIP_FILE_2="$WORK_DIR/rstar-ledger-converter-skill-v1-check2.zip"
 UNPACK_DIR="$WORK_DIR/unpack"
-echo "== package import skill"
-OUTPUT=$("${PY_CMD[@]}" scripts/package_import_skill.py --out "$ZIP_FILE") || fail "打包失败"
+echo "== package import skill (determinism check)"
+OUTPUT=$("${PY_CMD[@]}" scripts/package_import_skill.py --out "$ZIP_FILE") || fail "打包失败（第 1 次）"
 printf '%s\n' "$OUTPUT"
+"${PY_CMD[@]}" scripts/package_import_skill.py --out "$ZIP_FILE_2" >/dev/null || fail "打包失败（第 2 次）"
+cmp -s "$ZIP_FILE" "$ZIP_FILE_2" || fail "两次打包产物字节不一致（非确定性）"
+echo "package determinism: ok"
 
 # 4) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha
 echo "== verify zip"
@@ -171,6 +177,11 @@ for dirpath, _dirnames, filenames in os.walk(pkg_root):
     for filename in filenames:
         full = os.path.join(dirpath, filename)
         actual_files.add(os.path.relpath(full, pkg_root).replace(os.sep, "/"))
+
+allowed = set(required)
+unexpected = sorted(actual_files - allowed)
+if unexpected:
+    fail("unexpected extra files in package: " + ", ".join(unexpected))
 
 entries = {}
 with open(os.path.join(pkg_root, "SHA256SUMS"), encoding="utf-8") as handle:
@@ -255,10 +266,11 @@ os.makedirs(os.path.join(crlf_root, "scripts"), exist_ok=True)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.md"), "wb").write(crlf)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.sha256"), "wb").write(sha_bytes)
 PY
-if "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$WORK_DIR/crlf-root" >/dev/null 2>&1; then
+CRLF_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$WORK_DIR/crlf-root" 2>&1) && \
   fail "CRLF 规范 md 的 self_test 负例意外通过"
-fi
-echo "crlf negative: rejected"
+printf '%s\n' "$CRLF_OUT" | grep -Fq "spec markdown must use LF" \
+  || fail "CRLF 负例退出非零但未报出预期原因（spec markdown must use LF）：$CRLF_OUT"
+echo "crlf negative: rejected (LF reason verified)"
 
 # 6) 模板与示例校验
 echo "== validate templates and examples"

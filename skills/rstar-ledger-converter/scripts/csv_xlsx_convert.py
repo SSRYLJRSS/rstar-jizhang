@@ -57,7 +57,8 @@ def _parse_args(argv):
 
 def _print_usage(stream):
     stream.write(
-        "usage: csv_xlsx_convert.py --in <src.csv|src.xlsx> --out <dst.xlsx|dst.csv> [--no-bom]\n"
+        "usage: csv_xlsx_convert.py --in <src.csv|src.xlsx> --out <dst.xlsx|dst.csv> "
+        "[--no-bom] [--allow-nonstandard-header]\n"
     )
 
 
@@ -78,7 +79,15 @@ def main(argv):
     if in_fmt is None or out_fmt is None:
         sys.stderr.write("error: unsupported_extension: input and output must be .csv or .xlsx\n")
         return 2
-    if os.path.abspath(in_path) == os.path.abspath(out_path):
+    same_target = False
+    if os.path.exists(in_path) and os.path.exists(out_path):
+        try:
+            same_target = os.path.samefile(in_path, out_path)
+        except OSError:
+            same_target = False
+    if not same_target:
+        same_target = os.path.normcase(os.path.realpath(in_path)) == os.path.normcase(os.path.realpath(out_path))
+    if same_target:
         sys.stderr.write("error: refuse_overwrite_input: output path must differ from input path\n")
         return 2
 

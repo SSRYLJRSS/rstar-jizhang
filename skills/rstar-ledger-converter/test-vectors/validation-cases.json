@@ -217,7 +217,92 @@
       "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
       "rows": [["支出","2026-08-15 10:00:00","餐饮","","10.00","示例现金","","","","","","","","USD","","","1.00","10000001"]],
       "expect_ok": false,
-      "expect_codes": ["rate_invalid"]
+      "expect_codes": ["rate_invalid"],
+      "expect_errors": [{"code": "rate_invalid", "row": 2, "column": "汇率x1000"}]
+    },
+    {
+      "id": "err-payable-pref-and-fee-not-allowed",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["应付款","2026-08-16 09:00:00","居住","","100.00","示例银行卡","","","","","未付","","","CNY","5.00","1.00","",""]],
+      "expect_ok": false,
+      "expect_errors": [
+        {"code": "preferential_not_allowed", "row": 2, "column": "优惠"},
+        {"code": "fee_not_allowed", "row": 2, "column": "手续费"}
+      ]
+    },
+    {
+      "id": "err-receivable-pref-not-allowed",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["应收款","2026-08-17 09:00:00","其他收入","","100.00","示例银行卡","","","","","已付","","","CNY","5.00","","",""]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "preferential_not_allowed", "row": 2, "column": "优惠"}]
+    },
+    {
+      "id": "err-base-2dec-trailing-zero-3frac",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","2026-08-15 10:00:00","餐饮","","10.000","示例现金","","","","","","","","CNY","","","",""]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "amount_invalid_decimals", "row": 2, "column": "金额"}]
+    },
+    {
+      "id": "err-base-0dec-decimal-point-zero",
+      "book_base": "JPY",
+      "book_decimals": 0,
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","2026-08-15 10:00:00","餐饮","","10.0","示例现金","","","","","","","","JPY","","","",""]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "amount_invalid_decimals", "row": 2, "column": "金额"}]
+    },
+    {
+      "id": "err-orig-2dec-trailing-zero-3frac",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","2026-08-15 10:00:00","餐饮","","71.23","示例现金","","","","","","","","USD","","","10.000","7123"]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "amount_invalid_decimals", "row": 2, "column": "原币金额"}]
+    },
+    {
+      "id": "err-orig-0dec-decimal-point-zero",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","2026-08-15 10:00:00","餐饮","","41.32","示例现金","","","","","","","","JPY","","","1000.0","41"]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "amount_invalid_decimals", "row": 2, "column": "原币金额"}]
+    },
+    {
+      "id": "err-fullwidth-date-and-amount",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","２０２６-08-15 10:00:00","餐饮","","１２.３４","示例现金","","","","","","","","CNY","","","",""]],
+      "expect_ok": false,
+      "expect_errors": [
+        {"code": "invalid_date", "row": 2, "column": "日期"},
+        {"code": "amount_invalid", "row": 2, "column": "金额"}
+      ]
+    },
+    {
+      "id": "err-arabic-indic-digits-date-and-orig",
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","٢٠٢٦-08-15 10:00:00","餐饮","","71.23","示例现金","","","","","","","","USD","","","١٠.٠٠","٧١٢٣"]],
+      "expect_ok": false,
+      "expect_errors": [
+        {"code": "invalid_date", "row": 2, "column": "日期"},
+        {"code": "amount_invalid", "row": 2, "column": "原币金额"},
+        {"code": "rate_invalid", "row": 2, "column": "汇率x1000"}
+      ]
+    },
+    {
+      "id": "err-deleted-currency-in-context",
+      "context": {
+        "base_currency": "CNY",
+        "currencies": [
+          {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": true, "deleted": false, "decimals_unknown": false},
+          {"code": "EUR", "name": "欧元", "decimals": 2, "enabled": true, "deleted": true, "decimals_unknown": false}
+        ],
+        "accounts": ["示例现金"],
+        "groups": {"支出": {"餐饮": []}}
+      },
+      "header": ["类型","日期","大类","小类","金额","账户","对方账户","报销","不计收支","不计预算","收付状态","借贷对方","备注","币种","优惠","手续费","原币金额","汇率x1000"],
+      "rows": [["支出","2026-08-15 10:00:00","餐饮","","10.00","示例现金","","","","","","","","EUR","","","1.00","8000"]],
+      "expect_ok": false,
+      "expect_errors": [{"code": "currency_unknown", "row": 2, "column": "币种"}]
     }
   ]
 }

@@ -171,10 +171,10 @@ UNSUPPORTED_3_DECIMAL_ISO = frozenset(
     ("KWD", "BHD", "OMR", "JOD", "TND", "LYD", "IQD")
 )
 
-_DATETIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$")
-_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
-_UINT_RE = re.compile(r"^[0-9]+$")
-_CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
+_DATETIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?$", re.ASCII)
+_DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$", re.ASCII)
+_UINT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+_CELL_REF_RE = re.compile(r"^([A-Za-z]+)([0-9]+)$", re.ASCII)
 _DTD_ENTITY_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _ZIP_DATE = (2020, 1, 1, 0, 0, 0)
@@ -247,13 +247,11 @@ def parse_decimal_cents(raw, decimals):
     if dec < 0:
         return None, "amount_invalid"
     if "." in text:
-        frac = text.split(".", 1)[1]
         if decimals == 0:
-            if any(ch != "0" for ch in frac):
-                return None, "amount_invalid_decimals"
-        elif len(frac) > 2:
-            if any(ch != "0" for ch in frac[2:]):
-                return None, "amount_invalid_decimals"
+            return None, "amount_invalid_decimals"
+        frac = text.split(".", 1)[1]
+        if len(frac) > 2:
+            return None, "amount_invalid_decimals"
     # Multiply by 100 using exact Decimal arithmetic (all currencies store x100 minor units).
     scaled = dec * Decimal(100)
     if scaled != scaled.to_integral_value():
@@ -329,7 +327,7 @@ def _resolve_currency(raw, ledger_ctx):
     entry = cmap.get(upper)
     if entry is None:
         entry = nmap.get(token)
-    if entry is None:
+    if entry is None or entry.get("deleted", False):
         if upper in UNSUPPORTED_3_DECIMAL_ISO:
             return None, "currency_decimals_unsupported"
         return None, "currency_unknown"
@@ -391,6 +389,7 @@ def normalize_ledger_context(raw_ctx, book_base_override=None, book_decimals_ove
                 "name": str(item.get("name", "")).strip(),
                 "decimals": decimals,
                 "enabled": bool(item.get("enabled", True)),
+                "deleted": bool(item.get("deleted", False)),
                 "decimals_unknown": bool(item.get("decimals_unknown", False)),
             }
             currencies_by_code[code] = entry
@@ -1072,19 +1071,19 @@ def validate_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
         if "\x00" in remark:
             add_err("invalid_char", row_num, "备注", "remark contains forbidden NUL character")
 
-        # 15) 优惠 (only 支出/收入/应付款/应收款)
+        # 15) 优惠 (strictly ADR-0088: only 支出/收入)
         if pref_str != "":
-            if detail_type in (2, 3):
-                add_err("preferential_not_allowed", row_num, "优惠", "preferential is not allowed on transfer/loan rows")
+            if is_pre or detail_type not in (0, 1):
+                add_err("preferential_not_allowed", row_num, "优惠", "preferential is only allowed on expense or income rows")
             else:
                 _p_cents, p_err = parse_decimal_cents(pref_str, base_decimals)
                 if p_err is not None:
                     add_err(p_err, row_num, "优惠", "invalid or out-of-range preferential amount")
 
-        # 16) 手续费 (only 支出/转账/应付款)
+        # 16) 手续费 (strictly ADR-0088: only 支出/转账)
         if fee_str != "":
-            if detail_type not in (0, 2):
-                add_err("fee_not_allowed", row_num, "手续费", "fee is only allowed on expense, payable, or transfer rows")
+            if is_pre or detail_type not in (0, 2):
+                add_err("fee_not_allowed", row_num, "手续费", "fee is only allowed on expense or transfer rows")
             else:
                 _f_cents, f_err = parse_decimal_cents(fee_str, base_decimals)
                 if f_err is not None:
