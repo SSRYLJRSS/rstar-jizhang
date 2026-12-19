@@ -45,13 +45,19 @@ import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
+import 'accounts_page.dart'
+    show
+        AccountFormSheet,
+        kCreditCardKind,
+        showAccountReconcileDialog,
+        showCreditFeeSheet;
 
-/// 排序档（Dart 侧排序，默认时间倒序；金额档为大额在前）。
+/// 排序档（Dart 侧排序，默认时间倒序；金额档为当前窗口全量扁平大额降序）。
 enum DetailSort {
   /// 时间倒序（默认，与原版一致）。
   time,
 
-  /// 金额从大到小（仅在每个日分组内部重排，日分组本身仍按日期倒序）。
+  /// 金额从大到小（当前窗口全量扁平排序，行内显示 MM-dd HH:mm，B06）。
   amount,
 }
 
@@ -110,6 +116,12 @@ typedef BookMemberLoader = Future<List<MemberDto>> Function(int bookId);
 /// 批量加入关联时读取已有分组（生产走 bridge `listDetailLinks`；测试注入）。
 typedef BatchLinkLoader = Future<List<DetailLinkDto>> Function(int bookId);
 
+/// 批量设置核对状态（生产走 bridge `setDetailsChecked`；测试注入）。
+typedef BatchCheckLoader = Future<void> Function(List<int> ids, bool checked);
+
+/// 账户全量读取（账户即流水页顶栏动作；生产走 bridge `listAccountsFull`）。
+typedef AccountRowsLoader = Future<List<AccountRowDto>> Function(int bookId);
+
 /// `/list` 的结构化钻取参数（纯 Dart 路由参数，不属于 bridge DTO）。
 ///
 /// 与 `docs/ui-migration-v5/03-data-contracts.md` §5 一致：
@@ -147,6 +159,35 @@ class ListDrillFilter {
       categoryId: _parseId(arguments['categoryId']),
       accountId: _parseId(arguments['accountId']),
       emptyDimension: _parseDimension(arguments['emptyDimension']),
+    );
+  }
+
+  /// 从 RouteSettings 解析：优先读 `arguments` Map，缺省再兼容 `/list?accountId=...` 查询串。
+  factory ListDrillFilter.fromRoute(RouteSettings? settings) {
+    final fromArgs = ListDrillFilter.fromArguments(settings?.arguments);
+    final name = settings?.name;
+    if (name == null || !name.contains('?')) return fromArgs;
+    final uri = Uri.tryParse(name);
+    if (uri == null || uri.queryParameters.isEmpty) return fromArgs;
+    final q = uri.queryParameters;
+    return ListDrillFilter(
+      bookId: fromArgs.bookId > 0 ? fromArgs.bookId : _parseId(q['bookId']),
+      startMs: fromArgs.startMs > 0 ? fromArgs.startMs : _parseId(q['startMs']),
+      endMs: fromArgs.endMs > 0 ? fromArgs.endMs : _parseId(q['endMs']),
+      title: fromArgs.title.isNotEmpty
+          ? fromArgs.title
+          : (q['title']?.trim() ?? ''),
+      detailType: fromArgs.detailType ?? _parseDetailType(q['detailType']),
+      groupId: fromArgs.groupId > 0 ? fromArgs.groupId : _parseId(q['groupId']),
+      categoryId: fromArgs.categoryId > 0
+          ? fromArgs.categoryId
+          : _parseId(q['categoryId']),
+      accountId: fromArgs.accountId > 0
+          ? fromArgs.accountId
+          : _parseId(q['accountId']),
+      emptyDimension: fromArgs.emptyDimension.isNotEmpty
+          ? fromArgs.emptyDimension
+          : _parseDimension(q['emptyDimension']),
     );
   }
 
@@ -207,7 +248,12 @@ class ListDrillFilter {
     } else if (groupId > 0 && row.groupId != groupId) {
       return false;
     }
-    if (accountId > 0 && row.accountId != accountId) return false;
+    // 账户钻取统一包含来源腿与转账转入目标腿（A04 / B01）。
+    if (accountId > 0 &&
+        row.accountId != accountId &&
+        row.targetAccountId != accountId) {
+      return false;
+    }
     return true;
   }
 }
@@ -325,6 +371,8 @@ class ListPage extends StatefulWidget {
     this.loadComboParts,
     this.loadMembers,
     this.loadLinks,
+    this.setChecked,
+    this.loadAccountRows,
     this.initialInfo,
   });
 
@@ -369,6 +417,12 @@ class ListPage extends StatefulWidget {
 
   /// 批量加入关联的分组查询（null = 调用 bridge `listDetailLinks`）。
   final BatchLinkLoader? loadLinks;
+
+  /// 批量设置核对状态（null = 调用 bridge `setDetailsChecked`）。
+  final BatchCheckLoader? setChecked;
+
+  /// 账户全量读取（账户即流水页顶栏动作；null = 调用 bridge `listAccountsFull`）。
+  final AccountRowsLoader? loadAccountRows;
 
   /// 预置账本信息（测试用；null = 启动时 `ensureDb()`）。
   final AppInfo? initialInfo;
@@ -420,6 +474,12 @@ class _ListPageState extends State<ListPage> {
   /// 结构化钻取条件（路由带入；0 / 空列表 = 不限制）。
   ListDrillFilter _drill = const ListDrillFilter();
 
+  /// 账户即流水模式下的当前账户元数据（用于顶栏编辑/对账/年费菜单）。
+  AccountRowDto? _drillAccount;
+
+  /// 账户即流水模式下是否浏览「全部」窗口（默认 false = 本月）。
+  bool _accountAllTime = false;
+
   /// 路由 arguments 只读一次（didChangeDependencies 可能多次触发）。
   bool _argsApplied = false;
 
@@ -431,9 +491,7 @@ class _ListPageState extends State<ListPage> {
     super.didChangeDependencies();
     if (_argsApplied) return;
     _argsApplied = true;
-    _drill = ListDrillFilter.fromArguments(
-      ModalRoute.of(context)?.settings.arguments,
-    );
+    _drill = ListDrillFilter.fromRoute(ModalRoute.of(context)?.settings);
     _reload();
   }
 
@@ -522,6 +580,26 @@ class _ListPageState extends State<ListPage> {
           : legacyAuditReadOnlyForBookDto(targetBook);
       final now = DateTime.now();
       final offset = now.timeZoneOffset.inMilliseconds;
+      AccountRowDto? drillAccount;
+      if (_drill.accountId > 0) {
+        final canLoadAccounts =
+            widget.loadAccountRows != null || widget.initialInfo == null;
+        if (canLoadAccounts) {
+          try {
+            final rows = widget.loadAccountRows != null
+                ? await widget.loadAccountRows!(bookId)
+                : (await listAccountsFull(bookId: bookId)).accounts;
+            for (final a in rows) {
+              if (a.id == _drill.accountId) {
+                drillAccount = a;
+                break;
+              }
+            }
+          } catch (_) {
+            // 账户元数据取不到时不阻断流水展示。
+          }
+        }
+      }
       final MonthDetailDto raw;
       if (_drill.hasWindow) {
         final startLocal = DateTime.fromMillisecondsSinceEpoch(_drill.startMs);
@@ -531,6 +609,15 @@ class _ListPageState extends State<ListPage> {
           endMs: _drill.endMs,
           year: startLocal.year,
           month: startLocal.month,
+          utcOffsetMs: offset,
+        );
+      } else if (_drill.accountId > 0 && _accountAllTime) {
+        raw = await _queryMonth(
+          bookId: bookId,
+          startMs: 0,
+          endMs: DateTime.utc(2100, 1, 1).millisecondsSinceEpoch,
+          year: now.year,
+          month: now.month,
           utcOffsetMs: offset,
         );
       } else {
@@ -555,6 +642,7 @@ class _ListPageState extends State<ListPage> {
       };
       setState(() {
         _month = filtered;
+        _drillAccount = drillAccount;
         _bookId = bookId;
         _bookCurrencyId =
             targetBook?.currencyId.toInt() ?? info.currencyId.toInt();
@@ -792,9 +880,100 @@ class _ListPageState extends State<ListPage> {
     _exitBatch();
     setState(() {
       _drill = const ListDrillFilter();
+      _drillAccount = null;
+      _accountAllTime = false;
       _anchorMs = null;
     });
     await _reload();
+  }
+
+  /// 账户即流水顶栏动作：编辑 / 对账 / 撤销对账 / 核对 / 年费规则。
+  Future<bool> _accountReconcile(AccountRowDto account) async {
+    final s = stringsOf(context);
+    final currency = _effectiveCurrency;
+    final actual = await showAccountReconcileDialog(context, account: account);
+    if (!mounted || actual == null) return false;
+    try {
+      final diff = await reconcileAccountV2(
+        accountId: account.id,
+        actualBalanceCents: actual,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      if (!mounted) return true;
+      await _reload();
+      if (!mounted) return false;
+      final sign = diff >= 0 ? '+' : '-';
+      _snack(
+        '${s.reconcileDone} · ${s.reconcileDiff} '
+        '$sign${moneyTextOf(diff.abs(), currency: currency)}',
+      );
+      return true;
+    } catch (e) {
+      if (mounted) _snack(userError(e, s));
+      return false;
+    }
+  }
+
+  Future<bool> _accountUndoReconcile(AccountRowDto account) async {
+    final s = stringsOf(context);
+    try {
+      await undoReconcile(accountId: account.id);
+      if (!mounted) return true;
+      await _reload();
+      if (mounted) _snack(s.undoReconcileDone);
+      return true;
+    } catch (e) {
+      if (mounted) _snack(userError(e, s));
+      return false;
+    }
+  }
+
+  Future<bool> _accountSetChecked(AccountRowDto account, bool checked) async {
+    final s = stringsOf(context);
+    try {
+      await setAccountChecked(accountId: account.id, checked: checked);
+      if (!mounted) return true;
+      await _reload();
+      return true;
+    } catch (e) {
+      if (mounted) _snack(userError(e, s));
+      return false;
+    }
+  }
+
+  Future<bool> _accountAnnualFee(AccountRowDto account) async {
+    final saved = await showCreditFeeSheet(context, account);
+    if (saved && mounted) {
+      await _reload();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _accountEdit(AccountRowDto account) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
+      builder: (_) => AccountFormSheet(
+        bookId: _bookId,
+        edit: account,
+        onReconcile: () => _accountReconcile(account),
+        onUndoReconcile: () => _accountUndoReconcile(account),
+        onSetChecked: (checked) => _accountSetChecked(account, checked),
+        onAnnualFee: () => _accountAnnualFee(account),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _reload();
+    }
   }
 
   // ==========================================================================
@@ -921,9 +1100,13 @@ class _ListPageState extends State<ListPage> {
   }
 
   /// 批量操作统一收尾：忙碌态 → 执行 → 退出批量并重载；失败提示并重载对齐。
-  Future<void> _runBatch(Future<void> Function() action) async {
+  Future<void> _runBatch(
+    Future<void> Function() action, {
+    String? successMessage,
+  }) async {
     final s = stringsOf(context);
     if (_busy) return;
+    final count = _selected.length;
     setState(() => _busy = true);
     try {
       await action();
@@ -933,6 +1116,7 @@ class _ListPageState extends State<ListPage> {
         _batch = false;
         _selected.clear();
       });
+      _snack(successMessage ?? s.batchOperationDone(count));
       await _reload();
     } catch (e) {
       if (!mounted) return;
@@ -1241,8 +1425,9 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
-  /// 批量改日期（保留 12:00 本地时刻；具体时分仍可在记账页逐笔调整）。
+  /// 批量改日期（保留每笔原有时分秒；走单事务 `timesMs` 数组契约，B10）。
   Future<void> _batchChangeDate() async {
+    final s = stringsOf(context);
     final ids = _selected.toList();
     if (ids.isEmpty || _busy) return;
     final picked = await showDatePicker(
@@ -1250,25 +1435,51 @@ class _ListPageState extends State<ListPage> {
       initialDate: DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
+      helpText: s.batchChangeDateKeepTimeHint,
     );
     if (picked == null || !mounted) return;
-    final ms = DateTime(
-      picked.year,
-      picked.month,
-      picked.day,
-      12,
-    ).millisecondsSinceEpoch;
+    final rowById = <int, DetailDto>{
+      for (final row in _selectedRows()) row.id: row,
+    };
+    final times = <int>[
+      for (final id in ids)
+        _replaceDateKeepLocalTime(picked, rowById[id]?.timeMs ?? 0),
+    ];
     await _runBatch(
-      () => updateDetailsBatch(
-        input: BatchUpdateInput(
+      () => _submitBatchUpdate(
+        BatchUpdateInput(
           ids: Int64List.fromList(ids),
           groupId: 0,
           categoryId: 0,
           accountId: 0,
-          timeMs: ms,
+          timeMs: 0,
+          timesMs: Int64List.fromList(times),
         ),
       ),
+      successMessage: s.batchChangeDateDone(ids.length),
     );
+  }
+
+  /// 替换本地年月日并保留原有本地时分秒（原时间缺失时退回中午 12:00）。
+  static int _replaceDateKeepLocalTime(DateTime picked, int oldMs) {
+    if (oldMs <= 0) {
+      return DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        12,
+      ).millisecondsSinceEpoch;
+    }
+    final oldLocal = DateTime.fromMillisecondsSinceEpoch(oldMs);
+    return DateTime(
+      picked.year,
+      picked.month,
+      picked.day,
+      oldLocal.hour,
+      oldLocal.minute,
+      oldLocal.second,
+      oldLocal.millisecond,
+    ).millisecondsSinceEpoch;
   }
 
   /// 当前选中的明细行（来自已过滤的月视图数据）。
@@ -1333,7 +1544,14 @@ class _ListPageState extends State<ListPage> {
     if (ids.isEmpty || _busy) return;
     final kind = _batchSimpleKind(_selectedRows());
     if (kind == null) return;
-    final groups = await _queryGroups(_bookId, kind);
+    List<CategoryGroupDto> groups;
+    try {
+      groups = await _queryGroups(_bookId, kind);
+    } catch (e) {
+      if (!mounted) return;
+      _snack(userError(e, s, fallback: s.listQueryFailed));
+      return;
+    }
     if (!mounted) return;
     if (groups.isEmpty) return; // 账本缺分类：由记账页空态入口补齐
     final picked = await showDialog<int>(
@@ -1364,7 +1582,14 @@ class _ListPageState extends State<ListPage> {
     final ids = _selected.toList();
     if (ids.isEmpty || _busy) return;
     if (_batchSimpleKind(_selectedRows()) == null) return;
-    final accounts = await _queryAccounts(_bookId);
+    List<AccountDto> accounts;
+    try {
+      accounts = await _queryAccounts(_bookId);
+    } catch (e) {
+      if (!mounted) return;
+      _snack(userError(e, s, fallback: s.listQueryFailed));
+      return;
+    }
     if (!mounted) return;
     if (accounts.isEmpty) return;
     final picked = await showDialog<int>(
@@ -1422,7 +1647,7 @@ class _ListPageState extends State<ListPage> {
     });
   }
 
-  /// 批量加入关联（选择已有分组或新建）。
+  /// 批量加入关联（选择已有分组或新建；弹窗自持控制器避免退场动画崩溃）。
   Future<void> _batchAddToLink() async {
     final s = stringsOf(context);
     final ids = _selected.toList();
@@ -1434,91 +1659,25 @@ class _ListPageState extends State<ListPage> {
           : await listDetailLinks(bookId: _bookId);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(userError(e, stringsOf(context)))),
-          );
+        _snack(userError(e, s, fallback: s.batchLinkUpdateFailed));
       }
       return;
     }
     if (!mounted) return;
-    final name = TextEditingController();
-    var selected = links.isEmpty ? null : links.first.id.toInt();
-    final confirmed = await showDialog<bool>(
+    final result = await showDialog<({int? selectedId, String newName})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text(s.linkTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    s.batchLinkHint(ids.length),
-                    key: const Key('batchLinkHint'),
-                    style: Theme.of(dialogContext).textTheme.bodySmall
-                        ?.copyWith(
-                          color: Theme.of(dialogContext)
-                              .colorScheme
-                              .onSurfaceVariant,
-                        ),
-                  ),
-                ),
-                const SizedBox(height: Tokens.s12),
-                if (links.isEmpty)
-                  Align(alignment: Alignment.centerLeft, child: Text(s.noLinks))
-                else
-                  for (final link in links)
-                    RadioListTile<int>(
-                      dense: true,
-                      value: link.id.toInt(),
-                      // ignore: deprecated_member_use
-                      groupValue: selected,
-                      // ignore: deprecated_member_use
-                      onChanged: (value) => setDialogState(() {
-                        selected = value;
-                        name.clear();
-                      }),
-                      title: Text(link.name),
-                      subtitle: Text('${link.detailCount}'),
-                    ),
-                const SizedBox(height: Tokens.s8),
-                TextField(
-                  controller: name,
-                  decoration: InputDecoration(labelText: s.newLink),
-                  onChanged: (value) {
-                    if (value.trim().isNotEmpty) {
-                      setDialogState(() => selected = null);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(s.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(s.save),
-            ),
-          ],
-        ),
+      builder: (_) => _BatchAddToLinkDialog(
+        links: links,
+        selectedCount: ids.length,
+        strings: s,
       ),
     );
-    final newName = name.text.trim();
-    name.dispose();
-    if (confirmed != true || !mounted) return;
-    if (newName.isEmpty && selected == null) return;
+    if (result == null || !mounted) return;
+    if (result.newName.isEmpty && result.selectedId == null) return;
     await _runBatch(() async {
-      final linkId = newName.isNotEmpty
-          ? await createDetailLink(bookId: _bookId, name: newName)
-          : selected!;
+      final linkId = result.newName.isNotEmpty
+          ? await createDetailLink(bookId: _bookId, name: result.newName)
+          : result.selectedId!;
       await addDetailsToLink(
         linkId: linkId,
         detailIds: Int64List.fromList(ids),
@@ -1526,16 +1685,42 @@ class _ListPageState extends State<ListPage> {
     });
   }
 
-  /// 批量标记已核对（只改标记，不影响金额）。
-  Future<void> _batchCheck() async {
+  /// 批量标记 / 取消已核对（只改标记，不影响金额；受 WP-02 写门保护）。
+  Future<void> _batchSetChecked(bool checked) async {
+    final s = stringsOf(context);
     final ids = _selected.toList();
     if (ids.isEmpty || _busy) return;
-    await _runBatch(() async {
-      await setDetailsChecked(
-        detailIds: Int64List.fromList(ids),
-        checked: true,
+    if (!checked) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(s.batchUncheck),
+          content: Text(s.batchUncheckConfirm(ids.length)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.confirm),
+            ),
+          ],
+        ),
       );
-    });
+      if (confirmed != true || !mounted) return;
+    }
+    await _runBatch(() async {
+      final setter = widget.setChecked;
+      if (setter != null) {
+        await setter(ids, checked);
+      } else {
+        await setDetailsChecked(
+          detailIds: Int64List.fromList(ids),
+          checked: checked,
+        );
+      }
+    }, successMessage: checked ? null : s.batchUncheckDone(ids.length));
   }
 
   // ==========================================================================
@@ -1554,20 +1739,27 @@ class _ListPageState extends State<ListPage> {
             settings.detailListStyle == ThemeController.detailStyleCompact;
         final override = _overrideCurrency;
         final rootScope = CurrencyScope.maybeOf(context);
-        final screen = Scaffold(
-          appBar: AppBar(
-            title: Text(_title(s)),
-            actions: _batch ? _batchActions(s) : _normalActions(s),
+        final screen = PopScope(
+          canPop: !_batch,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (_batch) _exitBatch();
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(_title(s)),
+              actions: _batch ? _batchActions(s) : _normalActions(s),
+            ),
+            floatingActionButton: _batch
+                ? null
+                : FloatingActionButton(
+                    onPressed: _openCreate,
+                    tooltip: s.fabAdd,
+                    child: const Icon(Icons.add, size: Tokens.iconLg),
+                  ),
+            bottomNavigationBar: _batch ? _batchBar(s) : null,
+            body: _body(s, compact: compact),
           ),
-          floatingActionButton: _batch
-              ? null
-              : FloatingActionButton(
-                  onPressed: _openCreate,
-                  tooltip: s.fabAdd,
-                  child: const Icon(Icons.add, size: Tokens.iconLg),
-                ),
-          bottomNavigationBar: _batch ? _batchBar(s) : null,
-          body: _body(s, compact: compact),
         );
         if (override == null) return screen;
         return CurrencyScope(
@@ -1587,45 +1779,103 @@ class _ListPageState extends State<ListPage> {
       ? s.detailsTitle
       : '${s.detailsTitle} · ${_drill.title}';
 
-  /// 常规态顶栏动作：🔍 搜索 + 🗓 月份选择 + 更多（批量管理）。
-  List<Widget> _normalActions(RstarStrings s) => <Widget>[
-    IconButton(
-      icon: const Icon(Icons.search),
-      tooltip: s.globalSearch,
-      onPressed: _openSearch,
-    ),
-    IconButton(
-      icon: const Icon(Icons.calendar_month_outlined),
-      tooltip: s.monthPickerTitle,
-      onPressed: _pickMonth,
-    ),
-    PopupMenuButton<String>(
-      tooltip: s.moreActions,
-      onSelected: (value) {
-        if (value == _moreBatch) {
+  /// 常规态顶栏动作：🔍 搜索 + 🗓 月份选择 + 批量管理 IconButton（提权，B10）
+  /// + 账户即流水模式下的账户完整动作菜单（B01）。
+  List<Widget> _normalActions(RstarStrings s) {
+    final account = _drillAccount;
+    return <Widget>[
+      IconButton(
+        icon: const Icon(Icons.search),
+        tooltip: s.globalSearch,
+        onPressed: _openSearch,
+      ),
+      if (!_accountAllTime)
+        IconButton(
+          icon: const Icon(Icons.calendar_month_outlined),
+          tooltip: s.monthPickerTitle,
+          onPressed: _pickMonth,
+        ),
+      IconButton(
+        key: const Key('listBatchToggle'),
+        icon: const Icon(Icons.checklist),
+        tooltip: s.batchManage,
+        onPressed: () {
           setState(() {
             _batch = true;
             _selected.clear();
           });
-        }
-      },
-      itemBuilder: (context) => <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          value: _moreBatch,
-          child: Row(
-            children: <Widget>[
-              const Icon(Icons.checklist, size: Tokens.iconMd),
-              const SizedBox(width: Tokens.s12),
-              Text(s.batchManage),
+        },
+      ),
+      if (_drill.accountId > 0)
+        PopupMenuButton<String>(
+          key: const Key('listAccountMenu'),
+          tooltip: s.moreActions,
+          onSelected: _onAccountMenuSelected,
+          itemBuilder: (context) => <PopupMenuEntry<String>>[
+            PopupMenuItem<String>(
+              value: _accMenuAddEntry,
+              child: Text(s.accountAddEntryHere),
+            ),
+            if (account != null) ...<PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: _accMenuEdit,
+                child: Text(s.editAccount),
+              ),
+              PopupMenuItem<String>(
+                value: _accMenuReconcile,
+                child: Text(s.accountReconcile),
+              ),
+              if (account.checked)
+                PopupMenuItem<String>(
+                  value: _accMenuUndoReconcile,
+                  child: Text(s.undoReconcile),
+                ),
+              PopupMenuItem<String>(
+                value: _accMenuToggleChecked,
+                child: Text(
+                  account.checked
+                      ? s.accountMarkUnchecked
+                      : s.accountMarkChecked,
+                ),
+              ),
+              if (account.kind == kCreditCardKind)
+                PopupMenuItem<String>(
+                  value: _accMenuAnnualFee,
+                  child: Text(s.annualFee),
+                ),
             ],
-          ),
+          ],
         ),
-      ],
-    ),
-  ];
+    ];
+  }
 
-  /// 「更多」菜单项：批量管理。
-  static const String _moreBatch = 'batch';
+  static const String _accMenuAddEntry = 'addEntry';
+  static const String _accMenuEdit = 'edit';
+  static const String _accMenuReconcile = 'reconcile';
+  static const String _accMenuUndoReconcile = 'undoReconcile';
+  static const String _accMenuToggleChecked = 'toggleChecked';
+  static const String _accMenuAnnualFee = 'annualFee';
+
+  Future<void> _onAccountMenuSelected(String value) async {
+    final account = _drillAccount;
+    switch (value) {
+      case _accMenuAddEntry:
+        // CreatePage/main.dart 暂未接入 initialAccountId 传参，先按现有 /create 打开。
+        await _openCreate();
+      case _accMenuEdit:
+        if (account != null) await _accountEdit(account);
+      case _accMenuReconcile:
+        if (account != null) await _accountReconcile(account);
+      case _accMenuUndoReconcile:
+        if (account != null) await _accountUndoReconcile(account);
+      case _accMenuToggleChecked:
+        if (account != null) {
+          await _accountSetChecked(account, !account.checked);
+        }
+      case _accMenuAnnualFee:
+        if (account != null) await _accountAnnualFee(account);
+    }
+  }
 
   /// 批量态顶栏动作：全选 / 取消。
   List<Widget> _batchActions(RstarStrings s) {
@@ -1656,7 +1906,14 @@ class _ListPageState extends State<ListPage> {
           Tokens.s32,
         ),
         children: <Widget>[
-          if (_drill.hasWindow) _drillBar(s) else _monthBar(s, month),
+          if (_drill.accountId > 0 && !_drill.hasWindow) ...<Widget>[
+            _accountWindowToggle(s),
+            const SizedBox(height: Tokens.s8),
+          ],
+          if (_drill.hasWindow)
+            _drillBar(s)
+          else if (!_accountAllTime)
+            _monthBar(s, month),
           const SizedBox(height: Tokens.s12),
           if (_overrideLegacyAuditReadOnly ||
               CurrencyScope.legacyAuditReadOnlyOf(context))
@@ -1687,7 +1944,19 @@ class _ListPageState extends State<ListPage> {
                     : null,
               ),
             )
-          else
+          else if (_sort == DetailSort.amount) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.only(bottom: Tokens.s8),
+              child: Text(
+                s.detailSortAmountFlatHint,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            _flatAmountCard(month, compact: compact),
+          ] else
             for (final group in month.days) ...<Widget>[
               _dayCard(group, s, compact: compact),
               // 紧凑样式组间距也收一档（12 → 8）。
@@ -1892,8 +2161,82 @@ class _ListPageState extends State<ListPage> {
     );
   }
 
+  /// 账户即流水窗口切换：本月（默认） / 全部。
+  Widget _accountWindowToggle(RstarStrings s) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        ChoiceChip(
+          key: const Key('accountScopeMonth'),
+          label: Text(s.dateThisMonth),
+          selected: !_accountAllTime,
+          showCheckmark: false,
+          onSelected: (selected) {
+            if (!selected || !_accountAllTime) return;
+            _exitBatch();
+            setState(() => _accountAllTime = false);
+            _reload();
+          },
+        ),
+        const SizedBox(width: Tokens.s8),
+        ChoiceChip(
+          key: const Key('accountScopeAll'),
+          label: Text(s.exportRangeAll),
+          selected: _accountAllTime,
+          showCheckmark: false,
+          onSelected: (selected) {
+            if (!selected || _accountAllTime) return;
+            _exitBatch();
+            setState(() => _accountAllTime = true);
+            _reload();
+          },
+        ),
+      ],
+    );
+  }
+
+  /// 当前窗口全量扁平大额降序卡片（B06；行内显示 MM-dd HH:mm）。
+  Widget _flatAmountCard(MonthDetailDto month, {required bool compact}) {
+    final rows = _flatAmountRows(month);
+    final children = <Widget>[
+      for (var i = 0; i < rows.length; i++) ...<Widget>[
+        if (i > 0)
+          Divider(
+            height: Tokens.dividerThickness,
+            thickness: Tokens.dividerThickness,
+            indent: Tokens.s16,
+            endIndent: Tokens.s16,
+            color: Tokens.hairlineOf(context),
+          ),
+        _detailListRow(rows[i], compact, showDateInTime: true),
+      ],
+    ];
+    if (compact) {
+      return Column(children: children);
+    }
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(children: children),
+    );
+  }
+
+  List<DetailDto> _flatAmountRows(MonthDetailDto month) {
+    final rows = <DetailDto>[for (final group in month.days) ...group.rows];
+    rows.sort((a, b) {
+      final byAmount = b.amountCents.compareTo(a.amountCents);
+      if (byAmount != 0) return byAmount;
+      final byTime = b.timeMs.compareTo(a.timeMs);
+      return byTime != 0 ? byTime : b.id.compareTo(a.id);
+    });
+    return rows;
+  }
+
   /// 单行明细：解析图片路径放在 build 函数体内，避免构造期整月同步解析。
-  Widget _detailListRow(DetailDto detail, bool compact) {
+  Widget _detailListRow(
+    DetailDto detail,
+    bool compact, {
+    bool showDateInTime = false,
+  }) {
     final photos = parsePhotoPaths(detail.imgJson);
     return DetailListRow(
       detail: detail,
@@ -1915,6 +2258,8 @@ class _ListPageState extends State<ListPage> {
           ? null
           : (index) => _openPhotoViewer(detail, photos, index),
       compact: compact,
+      drillAccountId: _drill.accountId,
+      showDateInTime: showDateInTime,
     );
   }
 
@@ -2150,6 +2495,13 @@ class _ListPageState extends State<ListPage> {
                 ),
                 _batchSheetAction(
                   sheetContext,
+                  action: 'uncheck',
+                  icon: Icons.radio_button_unchecked,
+                  title: s.batchUncheck,
+                  enabled: baseEnabled,
+                ),
+                _batchSheetAction(
+                  sheetContext,
                   action: 'date',
                   icon: Icons.event_outlined,
                   title: s.batchChangeDate,
@@ -2226,7 +2578,9 @@ class _ListPageState extends State<ListPage> {
       case 'addToLink':
         await _batchAddToLink();
       case 'check':
-        await _batchCheck();
+        await _batchSetChecked(true);
+      case 'uncheck':
+        await _batchSetChecked(false);
       case 'date':
         await _batchChangeDate();
       case 'category':
@@ -2564,6 +2918,104 @@ class _SplitDialogState extends State<_SplitDialog> {
   }
 }
 
+/// 批量加入关联对话框：自持控制器避免路由退出动画期间访问已释放对象。
+class _BatchAddToLinkDialog extends StatefulWidget {
+  const _BatchAddToLinkDialog({
+    required this.links,
+    required this.selectedCount,
+    required this.strings,
+  });
+
+  final List<DetailLinkDto> links;
+  final int selectedCount;
+  final RstarStrings strings;
+
+  @override
+  State<_BatchAddToLinkDialog> createState() => _BatchAddToLinkDialogState();
+}
+
+class _BatchAddToLinkDialogState extends State<_BatchAddToLinkDialog> {
+  final TextEditingController _name = TextEditingController();
+  int? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.links.isEmpty ? null : widget.links.first.id.toInt();
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return AlertDialog(
+      title: Text(s.linkTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.batchLinkHint(widget.selectedCount),
+                key: const Key('batchLinkHint'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(height: Tokens.s12),
+            if (widget.links.isEmpty)
+              Align(alignment: Alignment.centerLeft, child: Text(s.noLinks))
+            else
+              for (final link in widget.links)
+                RadioListTile<int>(
+                  dense: true,
+                  value: link.id.toInt(),
+                  // ignore: deprecated_member_use
+                  groupValue: _selected,
+                  // ignore: deprecated_member_use
+                  onChanged: (value) => setState(() {
+                    _selected = value;
+                    _name.clear();
+                  }),
+                  title: Text(link.name),
+                  subtitle: Text('${link.detailCount}'),
+                ),
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              controller: _name,
+              decoration: InputDecoration(labelText: s.newLink),
+              onChanged: (value) {
+                if (value.trim().isNotEmpty) {
+                  setState(() => _selected = null);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context)
+                  .pop((selectedId: _selected, newName: _name.text.trim())),
+          child: Text(s.save),
+        ),
+      ],
+    );
+  }
+}
+
 class DetailListRow extends StatelessWidget {
   /// 创建明细行。
   const DetailListRow({
@@ -2579,6 +3031,8 @@ class DetailListRow extends StatelessWidget {
     this.photos,
     this.onPhotoTap,
     this.compact = false,
+    this.drillAccountId = 0,
+    this.showDateInTime = false,
   });
 
   /// 明细数据（bridge DTO，金额为分、时间为毫秒 UTC）。
@@ -2616,6 +3070,12 @@ class DetailListRow extends StatelessWidget {
   /// 紧凑行（「明细列表样式 = 紧凑」时为 true；影响行高与缩略图尺寸）。
   final bool compact;
 
+  /// 当前账户钻取 id（>0 且命中转账目标腿时标示转入方向，A04）。
+  final int drillAccountId;
+
+  /// 是否在行内时间列显示日期 `MM-dd HH:mm`（全量扁平金额排序模式，B06）。
+  final bool showDateInTime;
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -2627,13 +3087,23 @@ class DetailListRow extends StatelessWidget {
     };
 
     // 第二行：时间 · 备注；账户排在金额下方。
-    final meta = <String>[localHhmm(detail.timeMs)];
+    final meta = <String>[
+      showDateInTime ? localMmddHhmm(detail.timeMs) : localHhmm(detail.timeMs),
+    ];
     if (detail.remark.isNotEmpty) {
       meta.add(detail.remark);
     }
 
+    // 转账转入目标腿方向提示（A04 / B01）。
+    final isIncomingTransferLeg =
+        drillAccountId > 0 &&
+        detail.detailType == 2 &&
+        detail.targetAccountId == drillAccountId &&
+        detail.accountId != drillAccountId;
+
     // 状态标记（原版 tv_bx / tv_refund / tv_include）
     final marks = <String>[
+      if (isIncomingTransferLeg) s.transferIncomingLeg,
       if (detail.bxState == 1) s.bxPending,
       if (detail.bxState == 2) s.bxDone,
       if (detail.refundCents > 0) s.markRefund,

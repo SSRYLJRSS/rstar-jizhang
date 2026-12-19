@@ -51,8 +51,11 @@ const int _groupCount = 6;
 /// 分组卡之间的块间距（规格：卡片间距 12dp）。
 const double _groupGap = Tokens.s12;
 
-/// 新建/编辑表单里信用卡类型常量（额度字段仅该类型显示）。
-const int _kindCreditCard = 2;
+/// 信用卡类型常量（额度字段与年费规则仅该类型适用）。
+const int kCreditCardKind = 2;
+
+/// 新建/编辑表单里信用卡类型常量（内部别名）。
+const int _kindCreditCard = kCreditCardKind;
 
 /// 隐藏金额的占位文本（眼睛开启后所有金额统一显示；不改变行高与布局）。
 const String _maskedAmount = '••••';
@@ -80,6 +83,170 @@ Widget _maskText({
 /// 解析金额文本为分；空串/非法返回 null（允许负数，用于对账实际余额等有符号输入）。
 int? _parseCentsText(String raw, {int decimals = 2}) =>
     tryParseAmountText(raw.trim(), decimals: decimals, allowNegative: true);
+
+/// 三态可选字符串转换（A12）：有值传更新值，编辑态清空原非空值传 `clear=true`，否则保持不变。
+(String?, bool) _triStateString(
+  String currentRaw,
+  String? oldRaw,
+  bool isEdit,
+) {
+  final current = currentRaw.trim();
+  if (current.isNotEmpty) return (current, false);
+  if (isEdit && (oldRaw ?? '').trim().isNotEmpty) return (null, true);
+  return (null, false);
+}
+
+/// 本地日历计算今天或未来 3 天内（含跨月）的信用卡账单日 / 还款日提醒。
+///
+/// 使用 UTC 纯日期做差值，避免夏令时切换造成 ±1 小时导致天数偏差。
+String? creditTipForDate(
+  List<AccountRowDto> accounts,
+  DateTime now,
+  RstarStrings s,
+) {
+  final today = DateTime.utc(now.year, now.month, now.day);
+  final daysInMonth = DateTime.utc(now.year, now.month + 1, 0).day;
+  final nextYear = now.month == 12 ? now.year + 1 : now.year;
+  final nextMonth = now.month == 12 ? 1 : now.month + 1;
+  final daysInNextMonth = DateTime.utc(nextYear, nextMonth + 1, 0).day;
+
+  // 当天还款/账单优先于未来 1..3 天提醒。
+  for (final a in accounts) {
+    if (a.kind != _kindCreditCard) continue;
+    if (a.repayDate == now.day) return s.creditRepayToday(a.name);
+    if (a.billingDate == now.day) return s.creditBillToday(a.name);
+  }
+  for (final a in accounts) {
+    if (a.kind != _kindCreditCard || a.repayDate <= 0) continue;
+    final repayDayThisMonth = a.repayDate > daysInMonth
+        ? daysInMonth
+        : a.repayDate;
+    if (repayDayThisMonth > now.day) {
+      final delta = DateTime.utc(
+        now.year,
+        now.month,
+        repayDayThisMonth,
+      ).difference(today).inDays;
+      if (delta >= 1 && delta <= 3) return s.creditRepaySoon(a.name, delta);
+    } else if (a.repayDate < now.day || repayDayThisMonth < now.day) {
+      final repayDayNextMonth = a.repayDate > daysInNextMonth
+          ? daysInNextMonth
+          : a.repayDate;
+      final delta = DateTime.utc(
+        nextYear,
+        nextMonth,
+        repayDayNextMonth,
+      ).difference(today).inDays;
+      if (delta >= 1 && delta <= 3) {
+        return s.creditRepayNextMonthSoon(a.name, delta);
+      }
+    }
+  }
+  return null;
+}
+
+/// 打开对账实际余额输入对话框（自持控制器，非法输入保留原文并报红字）。
+Future<int?> showAccountReconcileDialog(
+  BuildContext context, {
+  required AccountRowDto account,
+}) {
+  return showDialog<int>(
+    context: context,
+    builder: (_) => _ReconcileAccountDialog(account: account),
+  );
+}
+
+/// 打开信用卡年费规则 Sheet（保存/删除后返回 true）。
+Future<bool> showCreditFeeSheet(
+  BuildContext context,
+  AccountRowDto account,
+) async {
+  final saved = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _CreditFeeSheet(account: account),
+  );
+  return saved == true;
+}
+
+/// 对账实际余额对话框：由 State 管理 TextEditingController 生命周期与输入校验。
+class _ReconcileAccountDialog extends StatefulWidget {
+  const _ReconcileAccountDialog({required this.account});
+
+  final AccountRowDto account;
+
+  @override
+  State<_ReconcileAccountDialog> createState() =>
+      _ReconcileAccountDialogState();
+}
+
+class _ReconcileAccountDialogState extends State<_ReconcileAccountDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _error;
+  bool _prefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    _controller.text = moneyInputTextOf(
+      widget.account.balanceCents,
+      currency: currency,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final s = stringsOf(context);
+    final decimals = CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+    final parsed = _parseCentsText(_controller.text, decimals: decimals);
+    if (parsed == null) {
+      setState(() => _error = s.reconcileBalanceInvalid);
+      return;
+    }
+    Navigator.of(context).pop(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final decimals = CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+    return AlertDialog(
+      title: Text(s.accountReconcile),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.numberWithOptions(
+          signed: true,
+          decimal: decimals == 2,
+        ),
+        decoration: InputDecoration(
+          labelText: s.reconcileActualBalance,
+          errorText: _error,
+        ),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(onPressed: _submit, child: Text(s.save)),
+      ],
+    );
+  }
+}
 
 /// 净资产 Hero 的 Key（测试几何断言用）。
 const Key accountsNetCardKey = ValueKey<String>('accounts-net-card');
@@ -343,6 +510,7 @@ class AccountsPageState extends State<AccountsPage> {
       }
       await reload();
     } catch (e) {
+      if (!mounted) return;
       await reload();
       if (mounted) _snack(userError(e, s, fallback: s.msgSaveFailed));
     }
@@ -353,6 +521,7 @@ class AccountsPageState extends State<AccountsPage> {
     final s = stringsOf(context);
     try {
       await undoReconcile(accountId: account.id);
+      if (!mounted) return true;
       await reload();
       if (mounted) _snack(s.undoReconcileDone);
       return true;
@@ -367,6 +536,7 @@ class AccountsPageState extends State<AccountsPage> {
     final s = stringsOf(context);
     try {
       await setAccountChecked(accountId: account.id, checked: checked);
+      if (!mounted) return true;
       await reload();
       return true;
     } catch (e) {
@@ -377,13 +547,8 @@ class AccountsPageState extends State<AccountsPage> {
 
   /// 打开信用卡年费规则 Sheet（保存后重载并返回 true）。
   Future<bool> _openAnnualFee(AccountRowDto account) async {
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _CreditFeeSheet(account: account),
-    );
-    if (saved == true && mounted) {
+    final saved = await showCreditFeeSheet(context, account);
+    if (saved && mounted) {
       await reload();
       return true;
     }
@@ -394,35 +559,7 @@ class AccountsPageState extends State<AccountsPage> {
   Future<bool> _reconcile(AccountRowDto account) async {
     final s = stringsOf(context);
     final currency = CurrencyScope.maybeCurrencyOf(context);
-    final decimals = currency?.decimals ?? 2;
-    final controller = TextEditingController(
-      text: moneyInputTextOf(account.balanceCents, currency: currency),
-    );
-    final actual = await showDialog<int>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.accountReconcile),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
-          decoration: InputDecoration(labelText: s.reconcileActualBalance),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(s.cancel),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext)
-                    .pop(_parseCentsText(controller.text, decimals: decimals)),
-            child: Text(s.save),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
+    final actual = await showAccountReconcileDialog(context, account: account);
     if (!mounted || actual == null) return false;
     try {
       final diff = await reconcileAccountV2(
@@ -430,6 +567,7 @@ class AccountsPageState extends State<AccountsPage> {
         actualBalanceCents: actual,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
+      if (!mounted) return true;
       await reload();
       if (!mounted) return false;
       final sign = diff >= 0 ? '+' : '-';
@@ -442,6 +580,18 @@ class AccountsPageState extends State<AccountsPage> {
       if (mounted) _snack(userError(e, s));
       return false;
     }
+  }
+
+  /// 点击账户行：按 B01 进入账户专属流水页（返回后重载余额）。
+  Future<void> _openAccountLedger(AccountRowDto account) async {
+    await Navigator.of(context).pushNamed(
+      '/list',
+      arguments: <String, Object>{
+        'accountId': account.id,
+        'title': account.name,
+      },
+    );
+    if (mounted) await reload();
   }
 
   void _snack(String message) {
@@ -529,6 +679,7 @@ class AccountsPageState extends State<AccountsPage> {
                     onToggleHide: _toggleHide,
                     onToggleGroup: _toggleGroup,
                     onEditAccount: (account) => _openForm(account),
+                    onOpenAccount: _openAccountLedger,
                     onReorderAccounts: _reorderAccounts,
                   ),
                 ),
@@ -547,19 +698,9 @@ class AccountsPageState extends State<AccountsPage> {
     );
   }
 
-  /// 今天/三天内的信用卡账单日或还款日提示（纯本地日期，无网络）。
-  String? _creditTip(List<AccountRowDto> accounts, RstarStrings s) {
-    final day = DateTime.now().day;
-    for (final a in accounts) {
-      if (a.kind != _kindCreditCard) continue;
-      if (a.repayDate == day) return s.creditRepayToday(a.name);
-      if (a.billingDate == day) return s.creditBillToday(a.name);
-      if (a.repayDate > day && a.repayDate - day <= 3) {
-        return s.creditRepaySoon(a.name, a.repayDate - day);
-      }
-    }
-    return null;
-  }
+  /// 今天/三天内的信用卡账单日或还款日提示（纯本地日期，支持跨月提醒，无网络）。
+  String? _creditTip(List<AccountRowDto> accounts, RstarStrings s) =>
+      creditTipForDate(accounts, DateTime.now(), s);
 
   /// 加载失败态（错误 + 重试）。
   Widget _errorBody(RstarStrings s) => Center(
@@ -591,6 +732,7 @@ class AccountsView extends StatelessWidget {
     required this.onToggleHide,
     required this.onToggleGroup,
     required this.onEditAccount,
+    this.onOpenAccount,
     this.onReorderAccounts,
     this.showHidden = false,
     this.onToggleShowHidden,
@@ -612,8 +754,11 @@ class AccountsView extends StatelessWidget {
   /// 分组折叠切换（参数为分组下标）。
   final ValueChanged<int> onToggleGroup;
 
-  /// 账户行点击（编辑）。
+  /// 账户行点击（编辑回调，缺省未传 [onOpenAccount] 时作为点击动作）。
   final ValueChanged<AccountRowDto> onEditAccount;
+
+  /// 账户行点击（进入账户流水页，B01；为 null 时回退 [onEditAccount]）。
+  final ValueChanged<AccountRowDto>? onOpenAccount;
 
   /// 组内拖动排序回调（参数为该组账户 id 的新顺序；null = 不提供拖动把手）。
   final ValueChanged<List<int>>? onReorderAccounts;
@@ -710,6 +855,7 @@ class AccountsView extends StatelessWidget {
             hideAmount: hideAmount,
             onToggle: () => onToggleGroup(groups[i].index),
             onEditAccount: onEditAccount,
+            onOpenAccount: onOpenAccount,
             onReorderAccounts: onReorderAccounts,
             reorderEnabled: canReorder,
           ),
@@ -812,6 +958,7 @@ class _GroupCard extends StatelessWidget {
     required this.hideAmount,
     required this.onToggle,
     required this.onEditAccount,
+    this.onOpenAccount,
     this.onReorderAccounts,
     this.reorderEnabled = false,
   });
@@ -830,6 +977,9 @@ class _GroupCard extends StatelessWidget {
 
   /// 账户行点击（编辑）。
   final ValueChanged<AccountRowDto> onEditAccount;
+
+  /// 账户行点击（进入账户流水，B01）。
+  final ValueChanged<AccountRowDto>? onOpenAccount;
 
   /// 组内拖动排序回调（null = 不提供把手，保持旧布局）。
   final ValueChanged<List<int>>? onReorderAccounts;
@@ -987,7 +1137,7 @@ class _GroupCard extends StatelessWidget {
       type: MaterialType.transparency,
       child: InkWell(
         key: accountRowKey(a.id),
-        onTap: () => onEditAccount(a),
+        onTap: () => (onOpenAccount ?? onEditAccount)(a),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(
@@ -1356,6 +1506,12 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   /// 名称为空的字段级错误（输入变化后立即清除）。
   String? _nameError;
 
+  /// 最大额度字段级错误（非法格式或负数）。
+  String? _maxLimitError;
+
+  /// 清空共享额度组后在表单内给予即时反馈（弹层下 SnackBar 不可见）。
+  bool _sharedLimitClearedNotice = false;
+
   /// 表单级错误：校验失败与 bridge 失败都固定在页脚上方显示，不走 SnackBar。
   String? _formError;
 
@@ -1383,6 +1539,18 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     if (_nameError != null) setState(() => _nameError = null);
   }
 
+  void _onMaxLimitChanged() {
+    if (_maxLimitError != null) setState(() => _maxLimitError = null);
+  }
+
+  void _onSharedGroupChanged() {
+    if (_sharedLimitClearedNotice && _sharedGroup.text.trim().isNotEmpty) {
+      setState(() => _sharedLimitClearedNotice = false);
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1405,11 +1573,15 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     }
     // 进表单不自动弹键盘：点「初始余额 / 信用额度」行才展开（E1）。
     _name.addListener(_onNameChanged);
+    _maxLimitText.addListener(_onMaxLimitChanged);
+    _sharedGroup.addListener(_onSharedGroupChanged);
   }
 
   @override
   void dispose() {
     _name.removeListener(_onNameChanged);
+    _maxLimitText.removeListener(_onMaxLimitChanged);
+    _sharedGroup.removeListener(_onSharedGroupChanged);
     _name.dispose();
     _cardNum.dispose();
     _sharedGroup.dispose();
@@ -1516,19 +1688,51 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       });
       return;
     }
+    final maxLimitRaw = _maxLimitText.text.trim();
+    var maxLimitCents = 0;
+    if (maxLimitRaw.isNotEmpty) {
+      final parsed = _parseCentsText(maxLimitRaw, decimals: _decimals);
+      if (parsed == null) {
+        setState(() {
+          _maxLimitError = s.amountInputInvalid;
+          _formError = s.amountInputInvalid;
+        });
+        return;
+      }
+      if (parsed < 0) {
+        setState(() {
+          _maxLimitError = s.maxLimitNegativeError;
+          _formError = s.maxLimitNegativeError;
+        });
+        return;
+      }
+      maxLimitCents = parsed;
+    }
     setState(() {
       _saving = true;
       _nameError = null;
+      _maxLimitError = null;
       _formError = null;
     });
     try {
       final e = widget.edit;
-      // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）的 UI 已删除，但仍然原样回传：
-      // bridge 对后两者是无条件覆盖，漏传就会把用户已存的值清零。
-      final cardNumText = _cardNum.text.trim();
+      final isEdit = e != null;
+      // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）仍按三态契约回传（A12）：
+      // 有值传更新值，编辑态清空原非空值传 clear=true，未动过的空值保持 null/false。
+      final (cardNum, clearCardNum) = _triStateString(
+        _cardNum.text,
+        e?.cardNum,
+        isEdit,
+      );
       final existingIcon = (e?.icon ?? '').trim();
       final expireMs = _expireDate?.millisecondsSinceEpoch;
-      final sharedGroupText = _sharedGroup.text.trim();
+      final hasExpire = expireMs != null && expireMs > 0;
+      final hadExpire = isEdit && e.expireDateMs > 0;
+      final (sharedGroup, clearSharedGroup) = _triStateString(
+        _sharedGroup.text,
+        e?.sharedLimitGroup,
+        isEdit,
+      );
       final input = AccountSaveInput(
         id: e?.id ?? 0,
         bookId: widget.bookId,
@@ -1541,16 +1745,15 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         repayDate: _repayDate,
         repayDayType: _repayDayType,
         hideType: _hideType,
-        maxLimitCents:
-            _parseCentsText(_maxLimitText.text, decimals: _decimals) ?? 0,
-        cardNum: cardNumText.isEmpty ? null : cardNumText,
-        clearCardNum: false,
+        maxLimitCents: maxLimitCents,
+        cardNum: cardNum,
+        clearCardNum: clearCardNum,
         icon: existingIcon.isEmpty ? null : existingIcon,
         clearIcon: false,
-        expireDateMs: (expireMs != null && expireMs > 0) ? expireMs : null,
-        clearExpireDateMs: false,
-        sharedLimitGroup: sharedGroupText.isEmpty ? null : sharedGroupText,
-        clearSharedLimitGroup: false,
+        expireDateMs: hasExpire ? expireMs : null,
+        clearExpireDateMs: isEdit && !hasExpire && hadExpire,
+        sharedLimitGroup: sharedGroup,
+        clearSharedLimitGroup: clearSharedGroup,
         billingDayMode: _billingDayMode,
         // 排序由列表拖动维护（ADR-0071）：0 = 新建接队尾 / 编辑保持原值。
         sort: 0,
@@ -1595,7 +1798,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     try {
       await softDeleteAccount(id: e.id);
       if (!mounted) return;
@@ -1902,14 +2105,45 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
             children: <Widget>[
               ListTile(
                 title: Text(s.sharedLimitGroup),
-                subtitle: Text(s.sharedLimitHint),
+                subtitle: Text(
+                  _sharedLimitClearedNotice
+                      ? s.sharedLimitCleared
+                      : s.sharedLimitHint,
+                ),
                 trailing: SizedBox(
                   width: 180,
-                  child: TextField(
-                    controller: _sharedGroup,
-                    textAlign: TextAlign.end,
-                    onTap: _beforeIme,
-                    decoration: cardTrailingInputDecoration(hint: '--'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _sharedGroup,
+                          textAlign: TextAlign.end,
+                          onTap: _beforeIme,
+                          decoration: cardTrailingInputDecoration(hint: '--'),
+                        ),
+                      ),
+                      if (_sharedGroup.text.trim().isNotEmpty)
+                        IconButton(
+                          key: const ValueKey<String>(
+                            'accountForm.clearSharedLimit',
+                          ),
+                          tooltip: s.sharedLimitClear,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: Tokens.s32,
+                            minHeight: Tokens.s32,
+                          ),
+                          icon: const Icon(Icons.clear, size: Tokens.iconSm),
+                          onPressed: () {
+                            setState(() {
+                              _sharedGroup.clear();
+                              _sharedLimitClearedNotice = true;
+                            });
+                          },
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -1922,6 +2156,15 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               ),
               ListTile(
                 title: Text(s.maxLimit),
+                subtitle: _maxLimitError == null
+                    ? null
+                    : Text(
+                        _maxLimitError!,
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: scheme.error,
+                        ),
+                      ),
                 trailing: SizedBox(
                   width: 140,
                   child: TextField(
@@ -1929,6 +2172,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     textAlign: TextAlign.end,
                     onTap: _beforeIme,
                     keyboardType: TextInputType.numberWithOptions(
+                      signed: true,
                       decimal: _decimals == 2,
                     ),
                     decoration: cardTrailingInputDecoration(
@@ -1950,6 +2194,16 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                   '${s.accountExpireDateHint} · '
                   '${_expireDate == null ? s.notSet : '${_expireDate!.year}-${_expireDate!.month.toString().padLeft(2, '0')}-${_expireDate!.day.toString().padLeft(2, '0')}'}',
                 ),
+                trailing: _expireDate == null
+                    ? null
+                    : IconButton(
+                        key: const ValueKey<String>(
+                          'accountForm.clearExpireDate',
+                        ),
+                        tooltip: s.clear,
+                        icon: const Icon(Icons.clear, size: Tokens.iconSm),
+                        onPressed: () => setState(() => _expireDate = null),
+                      ),
                 onTap: _pickExpireDate,
               ),
             ],

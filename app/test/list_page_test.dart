@@ -527,9 +527,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(FloatingActionButton), findsOneWidget);
 
-    await tester.tap(find.byType(PopupMenuButton<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Select entries'));
+    await tester.tap(find.byKey(const Key('listBatchToggle')));
     await tester.pumpAndSettle();
 
     expect(find.byType(FloatingActionButton), findsNothing);
@@ -1020,10 +1018,8 @@ void main() {
       expect(find.byKey(const Key('batchBar')), findsNothing);
       expect(find.byType(FloatingActionButton), findsOneWidget);
 
-      // 「更多 → 批量管理」入口。
-      await tester.tap(find.byType(PopupMenuButton<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select entries'));
+      // 顶栏提权批量入口（B10）。
+      await tester.tap(find.byKey(const Key('listBatchToggle')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('batchBar')), findsOneWidget);
       expect(find.byKey(const Key('batchSummary')), findsOneWidget);
@@ -1134,10 +1130,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 更多 → 批量管理（空选进入）：摘要 0 笔，两按钮禁用，不自动弹层。
-      await tester.tap(find.byType(PopupMenuButton<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select entries'));
+      // 顶栏提权批量入口（空选进入）：摘要 0 笔，两按钮禁用，不自动弹层。
+      await tester.tap(find.byKey(const Key('listBatchToggle')));
       await tester.pumpAndSettle();
       final summary = tester.widget<Text>(
         find.byKey(const Key('batchSummary')),

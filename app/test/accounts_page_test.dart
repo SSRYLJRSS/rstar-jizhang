@@ -519,54 +519,67 @@ void main() {
   });
 
   group('账户页 · 行手势', () {
-    testWidgets('单击账户行进入属性表单', (tester) async {
+    testWidgets('单击账户行进入账户流水路由（B01）', (tester) async {
+      Object? pushedArgs;
+      String? pushedRoute;
       await tester.pumpWidget(
-        _host(
-          AccountsPage(
-            embedded: true,
-            loadSnapshot: () async => const AccountsSnapshot(
-              page: AccountsPageDto(
-                accounts: <AccountRowDto>[
-                  AccountRowDto(
-                    id: 1,
-                    name: 'Cash wallet',
-                    kind: 0,
-                    balanceCents: 10000,
-                    limitCents: 0,
-                    maxLimitCents: 0,
-                    cardNum: '',
-                    icon: '',
-                    expireDateMs: 0,
-                    sharedLimitGroup: '',
-                    billingDayMode: 0,
-                    includeInNet: true,
-                    billingDate: 0,
-                    repayDate: 0,
-                    repayDayType: 0,
-                    hideType: 0,
-                    sort: 0,
-                    currencyId: 0,
-                    checked: false,
-                  ),
-                ],
-                netTotalCents: 10000,
+        MaterialApp(
+          theme: buildLightTheme(),
+          routes: <String, WidgetBuilder>{
+            '/list': (context) {
+              final settings = ModalRoute.of(context)?.settings;
+              pushedRoute = settings?.name;
+              pushedArgs = settings?.arguments;
+              return const Scaffold(body: Text('account-ledger-route'));
+            },
+          },
+          home: Scaffold(
+            body: AccountsPage(
+              embedded: true,
+              loadSnapshot: () async => const AccountsSnapshot(
+                page: AccountsPageDto(
+                  accounts: <AccountRowDto>[
+                    AccountRowDto(
+                      id: 1,
+                      name: 'Cash wallet',
+                      kind: 0,
+                      balanceCents: 10000,
+                      limitCents: 0,
+                      maxLimitCents: 0,
+                      cardNum: '',
+                      icon: '',
+                      expireDateMs: 0,
+                      sharedLimitGroup: '',
+                      billingDayMode: 0,
+                      includeInNet: true,
+                      billingDate: 0,
+                      repayDate: 0,
+                      repayDayType: 0,
+                      hideType: 0,
+                      sort: 0,
+                      currencyId: 0,
+                      checked: false,
+                    ),
+                  ],
+                  netTotalCents: 10000,
+                ),
+                hideAmount: false,
+                collapsed: <int>{},
+                info: AppInfo(
+                  bookId: 1,
+                  bookName: 'Test book',
+                  currencyId: 0,
+                  monthStart: 1,
+                  displayCurrencyCode: 'CNY',
+                  displayCurrencySymbol: '¥',
+                  displayCurrencyDecimals: 2,
+                  currencyAudit: 0,
+                  legacyAuditReadOnly: false,
+                  pendingMigration: false,
+                ),
               ),
-              hideAmount: false,
-              collapsed: <int>{},
-              info: AppInfo(
-                bookId: 1,
-                bookName: 'Test book',
-                currencyId: 0,
-                monthStart: 1,
-                displayCurrencyCode: 'CNY',
-                displayCurrencySymbol: '¥',
-                displayCurrencyDecimals: 2,
-                currencyAudit: 0,
-                legacyAuditReadOnly: false,
-                pendingMigration: false,
-              ),
+              reorderAccounts: (_) async {},
             ),
-            reorderAccounts: (_) async {},
           ),
         ),
       );
@@ -575,50 +588,32 @@ void main() {
       await tester.tap(find.byKey(accountRowKey(1)));
       await tester.pumpAndSettle();
 
-      expect(find.text('Edit account'), findsOneWidget);
+      expect(pushedRoute, '/list');
+      expect(pushedArgs, <String, Object>{
+        'accountId': 1,
+        'title': 'Cash wallet',
+      });
+      expect(find.text('account-ledger-route'), findsOneWidget);
     });
 
     testWidgets('对账 / 核对 / 年费在属性表单里，行长按不再弹菜单', (tester) async {
-      await tester.pumpWidget(
-        _host(
-          AccountsPage(
-            embedded: true,
-            loadSnapshot: () async => AccountsSnapshot(
-              page: AccountsPageDto(
-                accounts: <AccountRowDto>[
-                  _account(
-                    id: 2,
-                    name: 'Card',
-                    kind: 2,
-                    balanceCents: 0,
-                    checked: true,
-                  ),
-                ],
-                netTotalCents: 0,
-              ),
-              hideAmount: false,
-              collapsed: const <int>{},
-              info: const AppInfo(
-                bookId: 1,
-                bookName: 'Test book',
-                currencyId: 0,
-                monthStart: 1,
-                displayCurrencyCode: 'CNY',
-                displayCurrencySymbol: '¥',
-                displayCurrencyDecimals: 2,
-                currencyAudit: 0,
-                legacyAuditReadOnly: false,
-                pendingMigration: false,
-              ),
-            ),
-            reorderAccounts: (_) async {},
+      await _pumpSheet(
+        tester,
+        AccountFormSheet(
+          bookId: 1,
+          edit: _account(
+            id: 2,
+            name: 'Card',
+            kind: 2,
+            balanceCents: 0,
+            checked: true,
           ),
+          onReconcile: () async => true,
+          onUndoReconcile: () async => true,
+          onSetChecked: (_) async => true,
+          onAnnualFee: () async => true,
         ),
       );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(accountRowKey(2)));
-      await tester.pumpAndSettle();
 
       expect(find.text('Edit account'), findsOneWidget);
       expect(
@@ -641,10 +636,38 @@ void main() {
       expect(find.text('Unmark checked'), findsOneWidget);
       expect(find.text('Undo reconciliation'), findsOneWidget);
 
-      // 关闭属性表单后，长按账户行只用于拖动，不再弹动作菜单。
+      // 关闭属性表单后再挂载账户页，确认长按账户行只用于拖动、不再弹动作菜单。
       await tester.tap(find.byIcon(Icons.arrow_back));
       await tester.pumpAndSettle();
-      expect(find.text('Edit account'), findsNothing);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: buildLightTheme(),
+          home: Scaffold(
+            body: AccountsPage(
+              embedded: true,
+              loadSnapshot: () async => AccountsSnapshot(
+                page: AccountsPageDto(
+                  accounts: <AccountRowDto>[
+                    _account(
+                      id: 2,
+                      name: 'Card',
+                      kind: 2,
+                      balanceCents: 0,
+                      checked: true,
+                    ),
+                  ],
+                  netTotalCents: 0,
+                ),
+                hideAmount: false,
+                collapsed: const <int>{},
+              ),
+              reorderAccounts: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
       await tester.longPress(find.byKey(accountRowKey(2)));
       await tester.pumpAndSettle();
