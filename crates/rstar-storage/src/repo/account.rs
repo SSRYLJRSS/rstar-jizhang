@@ -1075,4 +1075,23 @@ mod tests {
             .collect();
         assert_eq!(order, vec![a, b], "原顺序应保持不变");
     }
+
+    #[test]
+    fn replay_balances_skips_zero_sign_borrow_rows() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        let acc = crate::seed::DEFAULT_ACCOUNT_ID;
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id,
+                category_id, loan_role, deleted)
+             VALUES (?1, 3, 0, 1000, 5000, ?2, NULL, NULL, 0)",
+            rusqlite::params![book, acc],
+        )
+        .unwrap();
+        // recalc_balance 与 replay_balances 均必须将无角色无分类的借贷视为 0（不加也不减）
+        let bal = AccountRepo::new(&conn).recalc_balance(acc).unwrap();
+        assert_eq!(bal, 0);
+        let replayed = replay_balances(&conn, Some(book)).unwrap();
+        assert!(replayed >= 1);
+    }
 }

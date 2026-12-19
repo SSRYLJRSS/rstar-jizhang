@@ -1475,4 +1475,51 @@ mod tests {
         assert_eq!(d.cycle_id, None, "purge 周期后明细来源引用应置 NULL");
         assert_eq!(d.from_src, rstar_core::source::CYCLE, "历史账单本身保留");
     }
+
+    #[test]
+    fn engines_and_purge_nest_and_recalc_error_rolls_back() {
+        let conn = seeded_conn();
+        let id = monthly_cycle(&conn, t0());
+        // 外层事务内嵌套调用 run_due_cycles / run_cycles_with_schedule / purge 不得报嵌套事务错
+        {
+            let tx = conn.unchecked_transaction().unwrap();
+            let r1 = run_due_cycles(&tx, t0()).unwrap();
+            assert_eq!(r1.generated, 1);
+            let next = CycleRepo::new(&tx).get(id).unwrap().next_create_ms.unwrap();
+            let r2 = run_cycles_with_schedule(
+                &tx,
+                &[CycleSchedule {
+                    cycle_id: id,
+                    occurrences: vec![next],
+                    next_after_ms: next + 30 * DAY_MS,
+                }],
+                next,
+            )
+            .unwrap();
+            assert_eq!(r2.generated, 1);
+            CycleRepo::new(&tx).purge(id).unwrap();
+            tx.rollback().unwrap();
+        }
+        assert!(CycleRepo::new(&conn).get(id).is_ok());
+
+        // recalc_balance 失败时 run_due_cycles 必须报错回滚（用临时触发器模拟余额重算写失败）
+        conn.execute_batch(
+            "CREATE TRIGGER fail_acc_recalc BEFORE UPDATE OF balance_cents ON accounts
+             BEGIN SELECT RAISE(ABORT, 'simulated recalc failure'); END;",
+        )
+        .unwrap();
+        let err = run_due_cycles(&conn, t0()).unwrap_err();
+        assert!(
+            err.to_string().contains("simulated recalc failure"),
+            "{err}"
+        );
+        let generated_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM details WHERE cycle_id = ?1 AND from_src = 3",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(generated_count, 0, "余额重算失败必须回滚已生成的周期明细");
+    }
 }

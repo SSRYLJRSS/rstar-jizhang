@@ -162,7 +162,7 @@ String fxErrorText(Object e, RstarStrings s) {
     'currency_read_only' => s.fxErrorCurrencyReadOnly,
     'currency_exists' => s.fxErrorCurrencyExists,
     'currency_invalid' => s.fxErrorCurrencyInvalid,
-    'book_not_found' => s.fxErrorBookNotFound,
+    'book_not_found' || 'book_deleted' => s.fxErrorBookNotFound,
     'legacy_audit_pending' => s.fxErrorLegacyAuditPending,
     'invalid_url' => s.fxErrorInvalidUrl,
     'consent_required' => s.fxErrorConsentRequired,

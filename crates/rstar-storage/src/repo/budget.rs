@@ -847,4 +847,46 @@ mod tests {
         let item = repo.get_item(iid).unwrap();
         assert_eq!(item.group_id, None, "purge 组后引用必须解绑");
     }
+
+    #[test]
+    fn stats_detail_count_counts_only_effective_rows_and_purge_group_nests() {
+        let conn = seeded_conn();
+        let insert_row = |dt: i32, amount: i64, is_reimb: i64, bx: i64, is_pre: i64, paid: i64| {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id,
+                    is_reimburse, bx_state, is_pre, paid, deleted)
+                 VALUES (?1, ?2, 0, 1000, ?3, 1, ?4, ?5, ?6, ?7, 0)",
+                rusqlite::params![BOOK, dt, amount, is_reimb, bx, is_pre, paid],
+            )
+            .unwrap();
+        };
+        insert_row(0, 500, 0, 0, 0, 1); // 有效支出 (+1)
+        insert_row(0, 600, 1, 0, 0, 1); // 报销标记排除
+        insert_row(0, 700, 0, 1, 0, 1); // 待报销排除
+        insert_row(0, 800, 0, 0, 1, 0); // 未付预记排除
+        insert_row(1, 900, 0, 0, 0, 1); // 有效收入 (+1)
+        insert_row(2, 100, 0, 0, 0, 1); // 转账不计入 detail_count
+        let stats = BudgetRepo::new(&conn)
+            .stats(BOOK, &BudgetScope::default(), 0, 2000)
+            .unwrap();
+        assert_eq!(stats.detail_count, 2);
+        assert_eq!(stats.expense_cents, 500);
+        assert_eq!(stats.income_cents, 900);
+
+        // purge_group 在外层事务内可嵌套执行且不报 cannot start a transaction
+        let gid = BudgetRepo::new(&conn)
+            .insert_group(&BudgetGroup {
+                book_id: BOOK,
+                name: "嵌套组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        BudgetRepo::new(&tx).purge_group(gid).unwrap();
+        tx.commit().unwrap();
+        assert!(matches!(
+            BudgetRepo::new(&conn).get_group(gid),
+            Err(StorageError::NotFound(_, "budget_groups"))
+        ));
+    }
 }

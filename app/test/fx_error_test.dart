@@ -22,6 +22,7 @@ void main() {
     'currency_exists': (s) => s.fxErrorCurrencyExists,
     'currency_invalid': (s) => s.fxErrorCurrencyInvalid,
     'book_not_found': (s) => s.fxErrorBookNotFound,
+    'book_deleted': (s) => s.fxErrorBookNotFound,
     'legacy_audit_pending': (s) => s.fxErrorLegacyAuditPending,
     'invalid_url': (s) => s.fxErrorInvalidUrl,
     'consent_required': (s) => s.fxErrorConsentRequired,

@@ -2755,4 +2755,61 @@ mod tests {
         });
         assert!(bridged.message.starts_with("FX_ERR:internal:"));
     }
+
+    #[test]
+    fn fx_rejects_fragment_url_and_same_batch_out_of_order_keeps_max_date() {
+        let conn = preset_conn();
+        let frag_err = fx_set_settings_on(
+            &conn,
+            FxSettingsInput {
+                enabled: false,
+                self_host_url: "https://fx.example.com/proxy#frag".into(),
+                source_order: vec!["frankfurter".into()],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fx_code(&frag_err), "invalid_url");
+
+        conn.execute(
+            "UPDATE currencies SET rate_date = '2026-12-01', auto = 1, use = 1, rate_source = 'frankfurter'
+             WHERE code = 'USD'",
+            [],
+        )
+        .unwrap();
+        // 同批乱序：先新日期 2026-12-15 (0.14)，后旧日期 2026-12-10 (0.20) → 缓存必须保留 2026-12-15
+        let out = fx_store_quotes_on(
+            &conn,
+            FxStoreQuotesInput {
+                base_code: "CNY".into(),
+                source: "frankfurter".into(),
+                fetched_ms: 1_700_000_000_000,
+                quotes: vec![
+                    FxQuoteInput {
+                        quote_code: "USD".into(),
+                        rate_date: "2026-12-15".into(),
+                        rate_decimal: "0.14".into(),
+                    },
+                    FxQuoteInput {
+                        quote_code: "USD".into(),
+                        rate_date: "2026-12-10".into(),
+                        rate_decimal: "0.20".into(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert_eq!(out.stored, 2);
+        let (date, rate_x1000): (String, i64) = conn
+            .query_row(
+                "SELECT rate_date, rate_x1000 FROM currencies WHERE code = 'USD'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(date, "2026-12-15");
+        assert!(
+            rate_x1000 > 7000,
+            "应保留新日期汇率而非旧日期，got {rate_x1000}"
+        );
+    }
 }

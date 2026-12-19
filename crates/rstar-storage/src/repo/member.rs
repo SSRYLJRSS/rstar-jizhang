@@ -232,3 +232,31 @@ impl<'a> MemberRepo<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::testutil::seeded_conn;
+
+    #[test]
+    fn insert_and_update_nest_inside_outer_transaction() {
+        let conn = seeded_conn();
+        let tx = conn.unchecked_transaction().unwrap();
+        let repo = MemberRepo::new(&tx);
+        let mid = repo
+            .insert(&Member {
+                book_id: crate::seed::DEFAULT_BOOK_ID,
+                name: "嵌套成员".into(),
+                is_default: true,
+                deleted: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut m = repo.get(mid).unwrap();
+        m.name = "已改名".into();
+        repo.update(&m).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(MemberRepo::new(&conn).get(mid).unwrap().name, "已改名");
+    }
+}

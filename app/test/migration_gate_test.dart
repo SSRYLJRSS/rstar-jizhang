@@ -415,4 +415,26 @@ void main() {
     expect(find.textContaining('io exploded'), findsNothing);
     expect(find.byKey(const Key('startup-error-retry')), findsOneWidget);
   });
+
+  testWidgets('启动错误分流：MIGRATION_ERR:pending 异常进入迁移门不放行 AppShell', (
+    tester,
+  ) async {
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) => throw const BridgeError(
+        message: 'MIGRATION_ERR:pending: database awaits confirmation',
+      ),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    RustLib.initMock(api: api);
+    await tester.pumpWidget(const RstarApp());
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const Key('migration-preview-dialog'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.byKey(const Key('migration-preview-dialog')), findsOneWidget);
+  });
 }

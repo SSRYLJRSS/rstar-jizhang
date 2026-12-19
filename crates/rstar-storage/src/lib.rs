@@ -347,4 +347,34 @@ mod tests {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
     }
+
+    #[test]
+    fn peek_version_validates_wal_checksum_and_ignores_corrupt_frame() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("rstar-peek-wal-{}-{unique}.db", std::process::id()));
+        let wal_path = std::path::PathBuf::from(format!("{}-wal", path.display()));
+        {
+            // 先创建并 checkpoint 一个 user_version=12 的 WAL 库，再保持连接打开写入 user_version=99 帧。
+            let conn = super::open_new(&path).unwrap();
+            conn.execute_batch("PRAGMA user_version = 12; PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+            conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+            // 合法 WAL 校验和帧应被正确读取为 99
+            assert_eq!(super::peek_version(&path).unwrap(), 99);
+            // 破坏 WAL 帧体（不改校验和）：peek_version 必须忽略坏帧回落主库版本 12
+            let mut wal = std::fs::read(&wal_path).unwrap();
+            if wal.len() > 64 {
+                wal[64] ^= 0xFF;
+                std::fs::write(&wal_path, &wal).unwrap();
+                assert_eq!(super::peek_version(&path).unwrap(), 12);
+            }
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 }

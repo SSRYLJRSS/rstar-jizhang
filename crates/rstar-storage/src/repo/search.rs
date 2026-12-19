@@ -532,4 +532,33 @@ mod tests {
         let remarks = SearchRepo::new(&conn).recent_remarks(book, 10).unwrap();
         assert_eq!(remarks, vec!["打车".to_string(), "午餐".to_string()]);
     }
+
+    #[test]
+    fn has_photo_excludes_empty_object_json() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        let put = |img: &str, remark: &str| {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id, img_json, remark, deleted)
+                 VALUES (?1, 0, 0, 1000, 100, 1, ?2, ?3, 0)",
+                rusqlite::params![book, img, remark],
+            )
+            .unwrap();
+        };
+        put("", "empty");
+        put("[]", "empty_arr");
+        put(r#"{"s":[]}"#, "empty_obj");
+        put(r#"{"s":["book_1/a.jpg"]}"#, "real_photo");
+        let (rows, count, _) = SearchRepo::new(&conn)
+            .search_page(&SearchFilter {
+                book_id: book,
+                has_photo: true,
+                limit: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].remark.as_deref(), Some("real_photo"));
+    }
 }

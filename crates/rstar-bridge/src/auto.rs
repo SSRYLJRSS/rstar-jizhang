@@ -6992,6 +6992,188 @@ mod tests {
         assert!(!files_dir.join("rstar-photos").exists());
         std::fs::remove_dir_all(&files_dir).ok();
     }
+
+    #[test]
+    fn wp02_soft_deleted_book_and_category_rejected_in_auto() {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-auto-delbook-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("ledger.db");
+        let conn = rstar_storage::open_new(&db_path).unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        let book2 = rstar_storage::repo::BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "已删自动本".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cfg_repo = ConfigRepo::new(&conn);
+        cfg_repo.set(CONFIG_AUTO_ENABLED, "1").unwrap();
+        cfg_repo.set(CONFIG_AUTO_BOOK, &book2.to_string()).unwrap();
+        cfg_repo.set(CONFIG_AUTO_MODE, "save").unwrap();
+        conn.execute("UPDATE books SET deleted = 1 WHERE id = ?1", [book2])
+            .unwrap();
+
+        let now = 1_700_000_000_000i64;
+        let bill = |amount: i64| DraftBill {
+            kind: BillKind::Expense,
+            amount,
+            category_id: None,
+            account_id: None,
+            target_account_id: None,
+            occurred_at: now,
+            note: "测试".into(),
+            source: "auto:test".into(),
+        };
+        let auto_draft = |amount: i64, ts: i64| AutoDraft {
+            id: 0,
+            pkg: "com.eg.android.AlipayGphone".into(),
+            kind: 0,
+            amount_cents: amount,
+            time_ms: ts,
+            created_ms: ts,
+            account_name: String::new(),
+            target_name: String::new(),
+            category_name: String::new(),
+            note: "测试".into(),
+        };
+        // store_once_with_options：目标账本软删 → 视为不可写 Disabled，零写入
+        let res = store_once_with_options(
+            &db_path,
+            "com.eg.android.AlipayGphone",
+            "page-fp-deleted",
+            &bill(100),
+            None,
+            None,
+            None,
+            None,
+            None,
+            now,
+            Lang::Zh,
+            StoreOptions::legacy(Channel::A11y),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(res, StoreResult::Disabled), "{res:?}");
+        assert_eq!(details_count(&conn), 0);
+
+        // validate_confirm_target / confirm_draft_on：目标账本软删 → 拒绝 CurrencyUnavailable
+        let cfg = auto_config(&conn).unwrap();
+        let draft_id = save_draft(&conn, &auto_draft(200, now)).unwrap();
+        let v_err = validate_confirm_target(&conn, &cfg, draft_id).unwrap_err();
+        assert!(
+            matches!(v_err, ConfirmDraftError::CurrencyUnavailable(_)),
+            "{v_err:?}"
+        );
+        let c_err = confirm_draft_on(
+            &conn,
+            draft_id,
+            0,
+            200,
+            0,
+            rstar_storage::seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now + 10,
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(c_err, ConfirmDraftError::CurrencyUnavailable(_)),
+            "{c_err:?}"
+        );
+
+        // 切回有效默认账本后，已软删分类必须在 confirm_draft_on 被拒绝
+        cfg_repo
+            .set(
+                CONFIG_AUTO_BOOK,
+                &rstar_storage::seed::DEFAULT_BOOK_ID.to_string(),
+            )
+            .unwrap();
+        let cat_id: i64 = conn
+            .query_row(
+                "SELECT id FROM categories WHERE book_id = 1 AND detail_type = 0 LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute("UPDATE categories SET deleted = 1 WHERE id = ?1", [cat_id])
+            .unwrap();
+        let cat_err = confirm_draft_on(
+            &conn,
+            draft_id,
+            0,
+            200,
+            cat_id,
+            rstar_storage::seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now + 20,
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert!(
+            cat_err
+                .to_string()
+                .contains("所选分类不属于当前账本或账单类型"),
+            "{cat_err}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wp03_same_amount_hint_filters_drafts_by_ocr_draft_book() {
+        let conn = seeded();
+        let now = 1_700_000_000_000i64;
+        let book2 = rstar_storage::repo::BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "第二本".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let draft = AutoDraft {
+            id: 0,
+            pkg: "com.eg.android.AlipayGphone".into(),
+            kind: 0,
+            amount_cents: 2345,
+            time_ms: now - 1_000,
+            created_ms: now - 1_000,
+            account_name: String::new(),
+            target_name: String::new(),
+            category_name: String::new(),
+            note: "同额测试".into(),
+        };
+        let d_id = save_draft(&conn, &draft).unwrap();
+        ConfigRepo::new(&conn)
+            .set(&ocr_draft_book_key(d_id), &book2.to_string())
+            .unwrap();
+        let bill = DraftBill {
+            kind: BillKind::Expense,
+            amount: 2345,
+            category_id: None,
+            account_id: None,
+            target_account_id: None,
+            occurred_at: now,
+            note: "同额测试".into(),
+            source: "auto:test".into(),
+        };
+        // 另一账本的同额草稿不应触发当前账本的同额提示
+        assert!(same_amount_hint(&conn, 1, &bill, now, Lang::Zh)
+            .unwrap()
+            .is_none());
+        // 同一账本应正常触发
+        assert!(same_amount_hint(&conn, book2, &bill, now, Lang::Zh)
+            .unwrap()
+            .is_some());
+    }
 }
 
 #[cfg(test)]

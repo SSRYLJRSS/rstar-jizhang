@@ -361,8 +361,35 @@ mod tests {
     #[test]
     fn sheet_rows_handles_single_end_ms_and_i64_min_money() {
         let conn = crate::testutil::seeded_conn();
-        let rows = sheet_rows(&conn, 1, 0, false, 0, 0, 1_700_000_000_000).unwrap();
-        assert!(rows.is_empty());
+        let insert = |ts: i64, amount: i64| {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id, is_pre, deleted)
+                 VALUES (1, 0, 0, ?1, ?2, 1, 0, 0)",
+                rusqlite::params![ts, amount],
+            )
+            .unwrap();
+        };
+        insert(1_000, 100);
+        insert(2_000, 200);
+        insert(3_000, 300);
+
+        // 仅 end_ms > 0（动态占位符 ?5）
+        let only_end = sheet_rows(&conn, 1, 0, false, 0, 2_500, 0).unwrap();
+        assert_eq!(only_end.len(), 2);
+        assert_eq!(only_end[0].1, 100);
+        assert_eq!(only_end[1].1, 200);
+
+        // 仅 start_ms > 0
+        let only_start = sheet_rows(&conn, 1, 0, false, 2_000, 0, 0).unwrap();
+        assert_eq!(only_start.len(), 2);
+        assert_eq!(only_start[0].1, 200);
+        assert_eq!(only_start[1].1, 300);
+
+        // start_ms > 0 且 end_ms > 0
+        let both = sheet_rows(&conn, 1, 0, false, 1_500, 2_500, 0).unwrap();
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].1, 200);
+
         assert_eq!(money(i64::MIN), "-92233720368547758.08");
     }
 }

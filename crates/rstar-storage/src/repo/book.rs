@@ -369,4 +369,54 @@ mod tests {
         // 默认账本不受影响
         assert!(BookRepo::new(&conn).get(DEFAULT_BOOK_ID).is_ok());
     }
+
+    #[test]
+    fn purge_in_tx_cleans_configs_and_nests() {
+        let conn = seeded_conn();
+        let id = BookRepo::new(&conn)
+            .insert(&Book {
+                name: "待清账本".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let s = id.to_string();
+        for (k, v) in [
+            (format!("book_icon_{s}"), "star".to_string()),
+            (format!("create_default_account_{s}"), "1".to_string()),
+            (format!("import_fp:{s}:abc"), "1".to_string()),
+            ("current_book_id".to_string(), s.clone()),
+            ("auto_book_id".to_string(), s.clone()),
+            ("unrelated_key".to_string(), s),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES (?1, ?2)",
+                rusqlite::params![k, v],
+            )
+            .unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("rstar-book-purge-cfg-{}", std::process::id()));
+        let tx = conn.unchecked_transaction().unwrap();
+        BookRepo::new(&tx).purge(id, &dir).unwrap();
+        tx.commit().unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM configs WHERE key <> 'unrelated_key' AND (key LIKE ?1 OR key LIKE ?2 OR value = ?3)",
+                rusqlite::params![
+                    format!("%_{id}"),
+                    format!("import_fp:{id}:%"),
+                    id.to_string(),
+                ],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "删账本后关联 configs 键必须全部清理");
+        let keep: String = conn
+            .query_row(
+                "SELECT value FROM configs WHERE key = 'unrelated_key'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(keep, id.to_string());
+    }
 }

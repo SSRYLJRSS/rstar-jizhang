@@ -1320,4 +1320,17 @@ mod tests {
         let err = repo.reorder_groups(&dup).unwrap_err();
         assert!(matches!(err, StorageError::Invalid(ref m) if m.contains("id 重复")));
     }
+
+    #[test]
+    fn soft_delete_group_nests_inside_outer_transaction() {
+        let conn = seeded_conn();
+        let gid = CategoryRepo::new(&conn)
+            .list_groups(crate::seed::DEFAULT_BOOK_ID, 0)
+            .unwrap()[0]
+            .id;
+        let tx = conn.unchecked_transaction().unwrap();
+        CategoryRepo::new(&tx).soft_delete_group(gid).unwrap();
+        tx.commit().unwrap();
+        assert!(CategoryRepo::new(&conn).get_group(gid).unwrap().deleted);
+    }
 }
