@@ -728,8 +728,8 @@ impl LegacyParsed {
     }
 }
 
-/// 供导入预扫描复用：返回 `(是否空, 条目列表, 是否损坏/含非法条目)`。
-#[cfg_attr(not(feature = "host-import"), allow(dead_code))]
+/// 供历史分析/测试复用的成员 json 预扫描：返回 `(是否空, 条目列表, 是否损坏/含非法条目)`。
+#[allow(dead_code)]
 pub(crate) fn legacy_member_entries(raw: Option<&str>) -> (bool, Vec<Option<(i64, i64)>>, bool) {
     let parsed = parse_legacy_member_json(raw);
     let dirty = parsed.is_dirty();

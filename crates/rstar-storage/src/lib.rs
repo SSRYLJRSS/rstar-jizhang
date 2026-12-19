@@ -4,13 +4,8 @@
 //! - 迁移：[`migrate`]（`PRAGMA user_version` 单版本迁移框架）；
 //! - 仓储：[`repo`]（每聚合一个 Repo，金额 i64 分、时间 i64 毫秒 UTC，ADR-8）；
 //! - 种子：[`seed`]（建账默认数据，移植原 App `c3/h.java` 建账逻辑）。
-//!
-//! ObjectBox 导入器与 CSV 导入导出属 WP-02，另行实现于本 crate。
 
-#[cfg(feature = "host-import")]
-pub mod importer;
-
-/// CSV 导出/导入（WP-10a）：列格式对齐原 App 模板，host + android 均可用。
+/// 备份与恢复。
 pub mod backup;
 /// B1：便携 `.rstar` 容器（WinZip AES-256 ZIP）。
 pub mod backup_package;
@@ -28,11 +23,13 @@ pub mod repo;
 pub mod restore_bundle;
 pub mod schema;
 pub mod seed;
+/// 标准 18 列 CSV/XLSX 统一导入引擎（ADR-0088）。
+pub mod tabular_import;
 pub mod timeutil;
-/// F3-02：六表 XLSX 导出（最小 OOXML，不引额外依赖）。
+/// 标准 18 列单表 XLSX 导出（最小 OOXML，不引额外依赖）。
 pub mod xlsx_export;
-/// 小星记账导入（B1）：只读解析源文件，不写数据库、不碰 bridge。
-pub mod xxjz_import;
+/// 标准 18 列单表 XLSX 导入（基于既有 `zip`，纯 Rust）。
+pub mod xlsx_import;
 
 use rusqlite::Connection;
 

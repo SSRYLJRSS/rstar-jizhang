@@ -26,11 +26,6 @@ anyhow = "1"
 # WP-01：存储层 SQLite（ADR-2 / ADR-0009），bundled 免系统依赖
 rusqlite = { version = "0.37", features = ["bundled"] }
 
-# WP-02：ObjectBox 导入器（ADR-0010），在 rstar-storage 以 host-import feature 门控
-heed = "0.21"
-flatbuffers = "25"
-clap = { version = "4", default-features = false, features = ["std", "derive", "help"] }
-
 # B1（ADR-0039 批准记录）：便携 .rstar = WinZip AES-256 ZIP；
 # sha2 用于条目完整性（流式 SHA-256）。均为用户批准的依赖。
 zip = { version = "=7.4.0", default-features = false, features = ["aes-crypto", "deflate"] }
@@ -45,9 +40,3 @@ unwrap_used = "deny"                 # 非测试代码禁止 unwrap（测试模�
 expect_used = "deny"
 float_arithmetic = "warn"            # 金额禁用浮点，见到就查
 print_stdout = "warn"                # UI 代码禁止 println（xtask 除外）
-
-# I3（ADR-0043）：lmdb-master-sys 0.2.6 的 build.rs 用宿主 cfg 判断 Windows，
-# 交叉编译 Android 时会错误注入 -ladvapi32。仅修正该 build.rs，版本与 API 不变；
-# 详见 vendor/lmdb-master-sys/README-rstar.md。
-[patch.crates-io]
-lmdb-master-sys = { path = "vendor/lmdb-master-sys" }

@@ -508,15 +508,8 @@ void main() {
         en.currencyConvertedSemantics('86.40', 'CNY'),
         'Equivalent to 86.40 CNY',
       );
-      expect(zh.xxjzSheetCountText(1), '1 笔');
-      expect(zh.xxjzSheetCountText(3), '3 笔');
-      expect(en.xxjzSheetCountText(1), '1 entry');
-      expect(en.xxjzSheetCountText(3), '3 entries');
-      expect(zh.xxjzSheetResultLabel, '合计');
-      expect(en.xxjzSheetResultLabel, 'Total');
-      // 旧 key 原样保留。
-      expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
-      expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
+      expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
+      expect(en.importStandardTitle, 'Import standard ledger (CSV / XLSX)');
       // ADR-0083 新 key（中英成对）。
       expect(zh.singleCurrencyNoticeTitle, '提示');
       expect(en.singleCurrencyNoticeTitle, 'Notice');

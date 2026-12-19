@@ -2,11 +2,10 @@
 
 use std::path::PathBuf;
 
-use rusqlite::Connection;
 use rstar_core::{detail_type, source};
 use rstar_storage::backup::{
-    create_v13_safety_copy, inspect_legacy_snapshot, list_snapshots,
-    prepare_confirmed_candidate, restore_prepared_with_safety, V13_SAFETY_PREFIX,
+    create_v13_safety_copy, inspect_legacy_snapshot, list_snapshots, prepare_confirmed_candidate,
+    restore_prepared_with_safety, V13_SAFETY_PREFIX,
 };
 use rstar_storage::backup_package::{write_package, RuleInput};
 use rstar_storage::migrate::{
@@ -16,6 +15,7 @@ use rstar_storage::migrate::{
 use rstar_storage::repo::{AccountRepo, DetailRepo};
 use rstar_storage::restore_bundle::{confirm_restore, inspect_bundle};
 use rstar_storage::{apply_pragmas, open, seed};
+use rusqlite::Connection;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -35,7 +35,11 @@ fn build_v12_refund_collision_db(path: &std::path::Path) {
     assert_eq!(current_version(&conn).unwrap(), 12);
     seed::seed_default_data(&conn).unwrap();
     let acc: i64 = conn
-        .query_row("SELECT id FROM accounts WHERE deleted = 0 ORDER BY id LIMIT 1", [], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM accounts WHERE deleted = 0 ORDER BY id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let (gid, cid): (i64, i64) = conn
         .query_row(
@@ -48,9 +52,9 @@ fn build_v12_refund_collision_db(path: &std::path::Path) {
 
     // 周期 id = 1（与父明细 id = 1 故意同号碰撞）
     conn.execute(
-        "INSERT INTO cycle_bills(id, book_id, name, detail_type, amount_cents, period_kind, next_create_ms, account_id, group_id, category_id, deleted)
-         VALUES (1, 1, '房租', 0, 50000, 2, 1700000000000, ?1, ?2, ?3, 0)",
-        rusqlite::params![acc, gid, cid],
+        "INSERT INTO cycles(id, book_id, account_id, amount_cents, cycle_type, next_create_ms, detail_type, deleted)
+         VALUES (1, 1, ?1, 50000, 2, 1700000000000, 0, 0)",
+        rusqlite::params![acc],
     )
     .unwrap();
     // 周期生成行（from_src = 3, cycle_id = 1）
@@ -176,7 +180,7 @@ fn v10_and_v11_upgrade_through_v12_to_v13() {
         conn.execute_batch(
             "INSERT INTO currencies(id, code, name) VALUES (0,'CNY','人民币');
              INSERT INTO books(id, name) VALUES (1,'b1');
-             INSERT INTO accounts(id, book_id, name, account_type) VALUES (1,1,'现金',0);
+             INSERT INTO accounts(id, book_id, name, type) VALUES (1,1,'现金',0);
              INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, refund_amount_cents)
                  VALUES (1, 1, 0, 0, 1000, 500, 1, 100);
              INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, cycle_id)
@@ -200,13 +204,15 @@ fn v10_and_v11_upgrade_through_v12_to_v13() {
                  VALUES (0,'CNY','人民币','¥',2,0,100000000,'base'),
                         (1,'USD','美元','$',2,0,700000000,'manual');
              INSERT INTO books(id, name, currency_id, currency_audit) VALUES (1,'外币本',1,1);
-             INSERT INTO accounts(id, book_id, name, account_type, currency_id) VALUES (1,1,'美元卡',0,1);",
+             INSERT INTO accounts(id, book_id, name, type, currency_id) VALUES (1,1,'美元卡',0,1);",
         )
         .unwrap();
         migrate(&conn).unwrap();
         assert_eq!(current_version(&conn).unwrap(), 13);
         let audit: i64 = conn
-            .query_row("SELECT currency_audit FROM books WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT currency_audit FROM books WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(audit, 1);
     }
@@ -254,29 +260,51 @@ fn v12_backup_restore_and_rstar_bundle_restore_to_v13() {
         .unwrap()
         .to_string_lossy()
         .starts_with(V13_SAFETY_PREFIX));
-    assert!(list_snapshots(&dir).unwrap().is_empty(), "v13 安全副本不进普通备份列表");
+    assert!(
+        list_snapshots(&dir).unwrap().is_empty(),
+        "v13 安全副本不进普通备份列表"
+    );
     restore_prepared_with_safety(&mut slot, &live_db, &cc.work, &safety, open).unwrap();
     let restored = slot.unwrap();
     assert_eq!(current_version(&restored).unwrap(), 13);
-    assert_eq!(DetailRepo::new(&restored).get(10).unwrap().refund_parent_id, Some(1));
-    assert_eq!(DetailRepo::new(&restored).get(12).unwrap().refund_parent_id, Some(99999));
+    assert_eq!(
+        DetailRepo::new(&restored).get(10).unwrap().refund_parent_id,
+        Some(1)
+    );
+    assert_eq!(
+        DetailRepo::new(&restored).get(12).unwrap().refund_parent_id,
+        Some(99999)
+    );
 
     // 3) .rstar 加密包（v12）预检与确认
     let pkg = dir.join("v12.rstar");
-    write_package(&v12_db, &[], &RuleInput::empty(), &pkg, Some("pw1234"), 1_700_000_000_000)
-        .unwrap();
+    write_package(
+        &v12_db,
+        &[],
+        &RuleInput::empty(),
+        &pkg,
+        Some("pw12345678"),
+        1_700_000_000_000,
+    )
+    .unwrap();
+    let rules_dir = dir.join("rules");
+    std::fs::create_dir_all(&rules_dir).unwrap();
     let b_preview = inspect_bundle(
         &pkg,
-        Some("pw1234"),
+        Some("pw12345678"),
         &dir.join("stage"),
         Some(&restored),
-        None,
+        Some(&rules_dir),
         1_700_000_000_100,
     )
     .unwrap();
     assert!(b_preview.migration_required);
     assert_eq!(b_preview.schema_version, 12);
-    confirm_restore(&b_preview.ticket, b_preview.confirm_token.as_deref().unwrap()).unwrap();
+    confirm_restore(
+        &b_preview.ticket,
+        b_preview.confirm_token.as_deref().unwrap(),
+    )
+    .unwrap();
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -291,8 +319,13 @@ fn future_version_rejected_and_migrate_up_to_range() {
     drop(conn);
     let err = open(&db).unwrap_err().to_string();
     assert!(err.contains("MIGRATION_ERR:future_version:"), "{err}");
-    let err2 = inspect_legacy_snapshot(&db, &dir.join("sb")).unwrap_err().to_string();
-    assert!(err2.contains("MIGRATION_ERR:future_version:") || err2.contains("不支持"), "{err2}");
+    let err2 = inspect_legacy_snapshot(&db, &dir.join("sb"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err2.contains("MIGRATION_ERR:future_version:") || err2.contains("不支持"),
+        "{err2}"
+    );
 
     let mem = Connection::open_in_memory().unwrap();
     migrate_up_to(&mem, 12).unwrap();

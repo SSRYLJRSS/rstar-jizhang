@@ -95,11 +95,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreditFeeDto dco_decode_box_autoadd_credit_fee_dto(dynamic raw);
 
   @protected
-  CsvColumnMappingDto dco_decode_box_autoadd_csv_column_mapping_dto(
-    dynamic raw,
-  );
-
-  @protected
   CurrencyConversionInput dco_decode_box_autoadd_currency_conversion_input(
     dynamic raw,
   );
@@ -209,12 +204,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditFeeProgressDto dco_decode_credit_fee_progress_dto(dynamic raw);
-
-  @protected
-  CsvColumnMappingDto dco_decode_csv_column_mapping_dto(dynamic raw);
-
-  @protected
-  CsvColumnsDto dco_decode_csv_columns_dto(dynamic raw);
 
   @protected
   CsvExportDto dco_decode_csv_export_dto(dynamic raw);
@@ -478,14 +467,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<XxjzBookDto> dco_decode_list_xxjz_book_dto(dynamic raw);
-
-  @protected
-  List<XxjzSheetAccountTotalDto> dco_decode_list_xxjz_sheet_account_total_dto(
-    dynamic raw,
-  );
-
-  @protected
   MemberDto dco_decode_member_dto(dynamic raw);
 
   @protected
@@ -516,9 +497,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationPreviewDto? dco_decode_opt_box_autoadd_migration_preview_dto(
     dynamic raw,
   );
-
-  @protected
-  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   OverridesStatusDto dco_decode_overrides_status_dto(dynamic raw);
@@ -628,27 +606,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
-  XxjzBookDto dco_decode_xxjz_book_dto(dynamic raw);
-
-  @protected
-  XxjzCommitDto dco_decode_xxjz_commit_dto(dynamic raw);
-
-  @protected
-  XxjzPreviewDto dco_decode_xxjz_preview_dto(dynamic raw);
-
-  @protected
-  XxjzSheetAccountTotalDto dco_decode_xxjz_sheet_account_total_dto(dynamic raw);
-
-  @protected
-  XxjzSheetCommitDto dco_decode_xxjz_sheet_commit_dto(dynamic raw);
-
-  @protected
-  XxjzSheetPreviewDto dco_decode_xxjz_sheet_preview_dto(dynamic raw);
-
-  @protected
-  XxjzSheetUndoDto dco_decode_xxjz_sheet_undo_dto(dynamic raw);
-
-  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -732,11 +689,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditFeeDto sse_decode_box_autoadd_credit_fee_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  CsvColumnMappingDto sse_decode_box_autoadd_csv_column_mapping_dto(
     SseDeserializer deserializer,
   );
 
@@ -884,14 +836,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreditFeeProgressDto sse_decode_credit_fee_progress_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  CsvColumnMappingDto sse_decode_csv_column_mapping_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  CsvColumnsDto sse_decode_csv_columns_dto(SseDeserializer deserializer);
 
   @protected
   CsvExportDto sse_decode_csv_export_dto(SseDeserializer deserializer);
@@ -1229,14 +1173,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<XxjzBookDto> sse_decode_list_xxjz_book_dto(SseDeserializer deserializer);
-
-  @protected
-  List<XxjzSheetAccountTotalDto> sse_decode_list_xxjz_sheet_account_total_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   MemberDto sse_decode_member_dto(SseDeserializer deserializer);
 
   @protected
@@ -1275,9 +1211,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationPreviewDto? sse_decode_opt_box_autoadd_migration_preview_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   OverridesStatusDto sse_decode_overrides_status_dto(
@@ -1405,33 +1338,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  XxjzBookDto sse_decode_xxjz_book_dto(SseDeserializer deserializer);
-
-  @protected
-  XxjzCommitDto sse_decode_xxjz_commit_dto(SseDeserializer deserializer);
-
-  @protected
-  XxjzPreviewDto sse_decode_xxjz_preview_dto(SseDeserializer deserializer);
-
-  @protected
-  XxjzSheetAccountTotalDto sse_decode_xxjz_sheet_account_total_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  XxjzSheetCommitDto sse_decode_xxjz_sheet_commit_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  XxjzSheetPreviewDto sse_decode_xxjz_sheet_preview_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  XxjzSheetUndoDto sse_decode_xxjz_sheet_undo_dto(SseDeserializer deserializer);
-
-  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -1536,12 +1442,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_credit_fee_dto(
     CreditFeeDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_csv_column_mapping_dto(
-    CsvColumnMappingDto self,
     SseSerializer serializer,
   );
 
@@ -1736,15 +1636,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     CreditFeeProgressDto self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_csv_column_mapping_dto(
-    CsvColumnMappingDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_csv_columns_dto(CsvColumnsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_csv_export_dto(CsvExportDto self, SseSerializer serializer);
@@ -2200,18 +2091,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_xxjz_book_dto(
-    List<XxjzBookDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_xxjz_sheet_account_total_dto(
-    List<XxjzSheetAccountTotalDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_member_dto(MemberDto self, SseSerializer serializer);
 
   @protected
@@ -2259,12 +2138,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_migration_preview_dto(
     MigrationPreviewDto? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_prim_u_8_strict(
-    Uint8List? self,
     SseSerializer serializer,
   );
 
@@ -2432,42 +2305,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_xxjz_book_dto(XxjzBookDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_xxjz_commit_dto(XxjzCommitDto self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_xxjz_preview_dto(
-    XxjzPreviewDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_xxjz_sheet_account_total_dto(
-    XxjzSheetAccountTotalDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_xxjz_sheet_commit_dto(
-    XxjzSheetCommitDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_xxjz_sheet_preview_dto(
-    XxjzSheetPreviewDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_xxjz_sheet_undo_dto(
-    XxjzSheetUndoDto self,
-    SseSerializer serializer,
-  );
 }
 
 // Section: wire_class

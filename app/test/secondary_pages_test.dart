@@ -758,10 +758,10 @@ void main() {
       await tester.pumpWidget(_app(const ImportExportPage()));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('CSV file exported by this app'), findsOneWidget);
-      expect(find.text('Field mapping (14 columns)'), findsOneWidget);
-      // 未支持的来源只做说明，没有可点击入口
-      expect(find.textContaining('not supported yet'), findsOneWidget);
+      expect(find.text('Import standard ledger (CSV / XLSX)'), findsOneWidget);
+      expect(find.text('Standard columns (18)'), findsOneWidget);
+      // 旧格式/外部账单只做说明，没有可点击入口
+      expect(find.textContaining('Convert WeChat, Alipay'), findsOneWidget);
     });
 
     testWidgets('关于页与占位页在窄屏不横向溢出', (tester) async {

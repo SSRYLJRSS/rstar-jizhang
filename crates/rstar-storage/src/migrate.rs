@@ -459,6 +459,7 @@ pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
 /// 按 `expected.migrated_shape_version` 分派：
 /// - `11`：断言 `user_version == 11`，比对 v11 摘要/删除集合后执行 v12 + v13；
 /// - `12`：断言 `user_version == 12`，比对 v12 零删除摘要后执行 v13。
+///
 /// 不一致返回 [`StorageError::PreviewChanged`] 零 DML。
 pub fn migrate_with_expected(
     conn: &Connection,
@@ -1722,7 +1723,7 @@ mod tests {
         .unwrap();
 
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 12);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
 
         let cny: (String, i64, i64, i64, String, String, i64) = conn
             .query_row(
@@ -2338,7 +2339,7 @@ mod tests {
         assert!(err.contains("MIGRATION_ERR:pending:"), "{err}");
         let conn = crate::open_confirmed_migration(&path).unwrap();
         migrate(&conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 12);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
         assert_eq!(
             scalar_i64(&conn, "SELECT rate_e8 FROM currencies WHERE id = 1"),
@@ -2349,7 +2350,7 @@ mod tests {
         drop(conn);
         // 第二次 open：版本/数据/升级提示都不重复
         let conn = crate::testutil::test_open(&path).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 12);
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
         assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM details"), 1);
         assert_eq!(
             scalar_i64(

@@ -24,7 +24,6 @@ cd <repo-root>
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                 # 以全绿为准；有既有 ignored 用例属正常
-cargo test -p rstar-storage --features host-import  # 含导入器用例，需单独带 feature 跑
 
 # Flutter 检查
 cd app && flutter analyze && flutter test

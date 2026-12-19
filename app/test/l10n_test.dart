@@ -682,9 +682,10 @@ void main() {
       en.reportCompareBooksHint,
       'Choose books to display each on its own basis (not added across books).',
     );
-    // 旧 key 保留（历史兼容）。
-    expect(zh.xxjzSheetCountAmount(2, '8.46'), '2 笔 · 8.46');
-    expect(en.xxjzSheetResultAmount('113.46'), 'Total 113.46');
+    expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
+    expect(en.importStandardTitle, 'Import standard ledger (CSV / XLSX)');
+    expect(zh.importLegacyReadOnlyBatch, '历史归档（只读）');
+    expect(en.importLegacyReadOnlyBatch, 'Legacy archive (read-only)');
   });
   test('C4 版本规则卡文案中英成对，无旧格式残留', () {
     expect(zh.autoRulesVersionGroupTitle, '版本规则');

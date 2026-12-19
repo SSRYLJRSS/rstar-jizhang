@@ -26,7 +26,7 @@ echo "check-source: 基线 $(git rev-parse --short "$base")"
 
 diff_file=$(mktemp)
 trap 'rm -f "$diff_file"' EXIT
-if ! git diff --unified=0 --no-color --no-ext-diff "$base" >"$diff_file"; then
+if ! git diff --unified=0 --no-color --no-ext-diff --no-textconv "$base" >"$diff_file"; then
   echo "check-source: git diff 失败"
   exit 2
 fi

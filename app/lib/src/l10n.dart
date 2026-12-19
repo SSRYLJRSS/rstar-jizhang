@@ -151,6 +151,7 @@ abstract class RstarStrings {
   String get accountLabel; // 账户
   String get fromAccount; // 转出账户
   String get toAccount; // 转入账户
+  String get dateLabel; // 日期
   String get timeLabel; // 时间
   String get remarkHint; // 备注（选填）
   String get keySign; // ±
@@ -1942,26 +1943,26 @@ abstract class RstarStrings {
   /// 批次已撤销。
   String get batchUndone;
 
-  /// CSV 预设导入的不可用提示（预设适配仅覆盖支付宝导出格式，见 [importAlipayTitle]）。
+  /// 旧格式/外部账单转换提示。
   String get importCsvUnsupported;
 
-  /// 支付宝账单导入入口。
-  String get importAlipayTitle;
+  /// 单一标准账单导入入口（CSV / XLSX）。
+  String get importStandardTitle;
 
-  /// 支付宝账单导入说明。
-  String get importAlipayHint;
+  /// 单一标准账单导入说明。
+  String get importStandardHint;
 
-  /// 支付宝导入：账户对不上时使用的兜底账户选择标题。
-  String get importAlipayAccountTitle;
+  /// 18 列标准字段标题。
+  String get importStandardColumnsTitle;
 
-  /// 当前账本没有账户，无法选择兜底账户。
-  String get importAlipayNoAccount;
+  /// 18 列标准字段清单。
+  String get importStandardColumnsBody;
 
-  /// 自定义列映射导入入口。
-  String get importMappedTitle;
+  /// 明确不随标准表往返的字段说明。
+  String get importStandardNotRoundTrippedBody;
 
-  /// 自定义列映射导入说明。
-  String get importMappedHint;
+  /// 历史小星导入批次只读标记。
+  String get importLegacyReadOnlyBatch;
 
   /// 跳过行明细标题。
   String importIssuesTitle(int count);
@@ -1969,29 +1970,8 @@ abstract class RstarStrings {
   /// 单行失败：第 N 行：原因。
   String importIssueLine(int line, String reason);
 
-  /// 将 CSV 行错误稳定键映射为本地化文案；非稳定键原因原样返回。
+  /// 将 CSV/XLSX 行错误稳定键映射为本地化文案；非稳定键原因原样返回。
   String csvRowIssueText(String reason);
-
-  /// 映射字段名。
-  String get csvColType;
-  String get csvColDate;
-  String get csvColGroup;
-  String get csvColCategory;
-  String get csvColAmount;
-  String get csvColAccount;
-  String get csvColAccount2;
-  String get csvColReimburse;
-  String get csvColRemark;
-  String get csvColCurrency;
-  String get csvColBaseAmount;
-  String get csvColOriginalAmount;
-  String get csvColRate;
-
-  /// 必填列未选择。
-  String get msgMappingRequired;
-
-  /// 未使用该列。
-  String get csvColUnused;
 
   /// 导出图片 ZIP。
   String get exportPhotosZip;
@@ -2007,64 +1987,6 @@ abstract class RstarStrings {
 
   /// 导出/导入失败。
   String get importExportFailed;
-
-  // ---- 小星六表导入（B3b） ----
-  /// 入口标题。
-  String get xxjzSheetImportTitle;
-
-  /// 入口说明。
-  String get xxjzSheetImportHint;
-
-  /// 选择 .xls 文件。
-  String get xxjzSheetPickXls;
-
-  /// 选择图片 ZIP（可选）。
-  String get xxjzSheetPickZip;
-
-  /// 未选择 .xls 时的说明。
-  String get xxjzSheetXlsHint;
-
-  /// 未选择图片 ZIP 时的说明。
-  String get xxjzSheetZipHint;
-
-  /// 预检按钮。
-  String get xxjzSheetPreflight;
-
-  /// 预检进行中。
-  String get xxjzSheetPreflighting;
-
-  /// 预览页标题。
-  String get xxjzSheetPreviewTitle;
-
-  /// 账本字段名。
-  String get xxjzSheetBookName;
-
-  /// 同名提示（将新建的账本名）。
-  String xxjzSheetSameName(String name);
-
-  /// 同名空账本复用提示。
-  String xxjzSheetReuseEmptyBook(String name);
-
-  /// 导入页「最近一次导入」汇总（可撤销）。
-  String xxjzSheetLastImportSummary(int count);
-
-  /// 支出。
-  String get xxjzSheetExpense;
-
-  /// 收入。
-  String get xxjzSheetIncome;
-
-  /// 转账。
-  String get xxjzSheetTransfer;
-
-  /// 条数与合计。
-  String xxjzSheetCountAmount(int count, String amount);
-
-  /// 导入行条数文案（不含金额，与数字控件分列）。
-  String xxjzSheetCountText(int count);
-
-  /// 导入结果合计标签（数字单独渲染）。
-  String get xxjzSheetResultLabel;
 
   // ---- 3A-1 只读币种展示（历史键；旧组件已按 ADR-0083 删除，保留避免破坏兼容） ----
 
@@ -2082,102 +2004,6 @@ abstract class RstarStrings {
 
   /// 历史键：外币折算行语义文案（旧组件已删，保留兼容）。
   String currencyConvertedSemantics(String amount, String code);
-
-  /// 图片字段名。
-  String get xxjzSheetImages;
-
-  /// 图片引用/缺图数。
-  String xxjzSheetImageSummary(int refs, int missing);
-
-  /// 未提供图片 ZIP 且源文件没有图片引用。
-  String get xxjzSheetImageNone;
-
-  /// 时间口径。
-  String get xxjzSheetTimeZone;
-
-  /// 缺图警告。
-  String xxjzSheetMissingWarning(int missing);
-
-  /// 缺图时仅导入账务。
-  String get xxjzSheetImportAnyway;
-
-  /// 正常开始导入。
-  String get xxjzSheetStartImport;
-
-  /// 提交进行中。
-  String get xxjzSheetImporting;
-
-  /// 未选择 .xls。
-  String get xxjzSheetNoXls;
-
-  /// 读取文件失败。
-  String get xxjzSheetReadFailed;
-
-  /// 预检失败（通用）。
-  String get xxjzSheetInspectFailed;
-
-  /// 预检失败：文件结构不对。
-  String get xxjzSheetInspectFileWrong;
-
-  /// 预检失败：金额无法识别。
-  String get xxjzSheetInspectAmountWrong;
-
-  /// 预检失败：日期无法识别。
-  String get xxjzSheetInspectDateWrong;
-
-  /// 预检失败：图片包有问题。
-  String get xxjzSheetInspectImageWrong;
-
-  /// 提交失败（通用）。
-  String get xxjzSheetCommitFailed;
-
-  /// 预检票据过期。
-  String get xxjzSheetTicketExpired;
-
-  /// 照片代切换标题。
-  String get xxjzSheetGenerationChangedTitle;
-
-  /// 照片代切换说明。
-  String get xxjzSheetGenerationChanged;
-
-  /// 结果页标题。
-  String get xxjzSheetResultTitle;
-
-  /// 结果页账本字段。
-  String get xxjzSheetResultBook;
-
-  /// 结果页条数。
-  String xxjzSheetResultRows(int count);
-
-  /// 结果页合计。
-  String xxjzSheetResultAmount(String amount);
-
-  /// 结果页图片数。
-  String xxjzSheetResultPhotos(int count);
-
-  /// 结果页缺图数。
-  String xxjzSheetResultMissing(int count);
-
-  /// 打开账本。
-  String get xxjzSheetOpenBook;
-
-  /// 打开账本失败。
-  String get xxjzSheetOpenBookFailed;
-
-  /// 撤销这次导入。
-  String get xxjzSheetUndo;
-
-  /// 撤销确认。
-  String get xxjzSheetUndoConfirm;
-
-  /// 已撤销。
-  String get xxjzSheetUndone;
-
-  /// 撤销失败。
-  String get xxjzSheetUndoFailed;
-
-  /// 账本有本批之外的数据，不能整本撤销。
-  String get xxjzSheetUndoNotAllowed;
 
   // ---- 通用选择器（UI-02） ----
   /// 分类选择器搜索框占位。
@@ -2934,12 +2760,6 @@ abstract class RstarStrings {
 
   /// 导入导出：本应用导出的 CSV 文件（另支持支付宝账单导入）。
   String get importSourceLocalCsv;
-
-  /// 导入导出：字段对应标题。
-  String get csvFieldMappingTitle;
-
-  /// 导入导出：14 列字段名称。
-  String get csvFieldMappingBody;
 
   /// 导入导出：上次导入结果标题。
   String get importResultTitle;
@@ -4000,6 +3820,8 @@ class RstarStringsZh extends RstarStrings {
   String get fromAccount => '转出账户';
   @override
   String get toAccount => '转入账户';
+  @override
+  String get dateLabel => '日期';
   @override
   String get timeLabel => '时间';
   @override
@@ -5885,19 +5707,21 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get batchUndone => '已撤销';
   @override
-  String get importCsvUnsupported => '微信账单暂不支持，请先转换为 CSV';
+  String get importCsvUnsupported => '微信、支付宝、旧版导出等文件请先用转换工具转为 18 列标准单表';
   @override
-  String get importAlipayTitle => '导入支付宝账单';
+  String get importStandardTitle => '导入标准账单（CSV / XLSX）';
   @override
-  String get importAlipayHint => '自动识别支付宝导出的 CSV；跳过不计收支与未成功的交易';
+  String get importStandardHint => '支持 18 列标准单表 CSV 或 XLSX（工作表「账单」）；整单校验通过后入库';
   @override
-  String get importAlipayAccountTitle => '账户对不上时记到';
+  String get importStandardColumnsTitle => '标准表列（18 列）';
   @override
-  String get importAlipayNoAccount => '当前账本没有账户，请先创建账户';
+  String get importStandardColumnsBody =>
+      '类型、日期、大类、小类、金额、账户、对方账户、报销、不计收支、不计预算、收付状态、借贷对方、备注、币种、优惠、手续费、原币金额、汇率x1000';
   @override
-  String get importMappedTitle => '自定义列映射导入';
+  String get importStandardNotRoundTrippedBody =>
+      '不随标准表往返：照片附件（请走 .rstar 备份/图片导出）、退款子单与差额行、系统对账行、组合分组、拆分/合并血缘、明细关联组、核对标记、周期绑定及借贷双币种异额。';
   @override
-  String get importMappedHint => '选择任意 CSV，按表头映射列；逐行报告无法导入的行';
+  String get importLegacyReadOnlyBatch => '历史归档（只读）';
   @override
   String importIssuesTitle(int count) => '跳过行明细（$count）';
   @override
@@ -5935,36 +5759,6 @@ class RstarStringsZh extends RstarStrings {
   }
 
   @override
-  String get csvColType => '类型';
-  @override
-  String get csvColDate => '日期';
-  @override
-  String get csvColGroup => '大类';
-  @override
-  String get csvColCategory => '小类';
-  @override
-  String get csvColAmount => '金额';
-  @override
-  String get csvColAccount => '账户';
-  @override
-  String get csvColAccount2 => '账户2';
-  @override
-  String get csvColReimburse => '报销';
-  @override
-  String get csvColRemark => '备注';
-  @override
-  String get csvColCurrency => '币种';
-  @override
-  String get csvColBaseAmount => '基准金额';
-  @override
-  String get csvColOriginalAmount => '原币金额';
-  @override
-  String get csvColRate => '汇率x1000';
-  @override
-  String get msgMappingRequired => '请选择类型、日期、金额、账户列';
-  @override
-  String get csvColUnused => '未使用';
-  @override
   String get exportPhotosZip => '导出图片 ZIP';
   @override
   String get exportPhotosZipHint => '打包账本照片与 manifest.csv 清单';
@@ -5975,45 +5769,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get importExportFailed => '操作失败';
 
-  // ---- 小星六表导入（B3b） ----
-  @override
-  String get xxjzSheetImportTitle => '从小星导入';
-  @override
-  String get xxjzSheetImportHint => '选择小星导出的 .xls；图片可另选 ZIP（可选）';
-  @override
-  String get xxjzSheetPickXls => '选择 .xls 文件';
-  @override
-  String get xxjzSheetPickZip => '选择图片 ZIP（可选）';
-  @override
-  String get xxjzSheetXlsHint => '小星导出的原始 .xls';
-  @override
-  String get xxjzSheetZipHint => '包含图片文件的 ZIP；可选';
-  @override
-  String get xxjzSheetPreflight => '预检';
-  @override
-  String get xxjzSheetPreflighting => '正在预检…';
-  @override
-  String get xxjzSheetPreviewTitle => '导入预览';
-  @override
-  String get xxjzSheetBookName => '账本';
-  @override
-  String xxjzSheetSameName(String name) => '同名账本已存在，将新建：$name';
-  @override
-  String xxjzSheetReuseEmptyBook(String name) => '同名空账本已存在，将复用：$name';
-  @override
-  String xxjzSheetLastImportSummary(int count) => '最近一次导入：$count 条，可撤销';
-  @override
-  String get xxjzSheetExpense => '支出';
-  @override
-  String get xxjzSheetIncome => '收入';
-  @override
-  String get xxjzSheetTransfer => '转账';
-  @override
-  String xxjzSheetCountAmount(int count, String amount) => '$count 笔 · $amount';
-  @override
-  String xxjzSheetCountText(int count) => '$count 笔';
-  @override
-  String get xxjzSheetResultLabel => '合计';
   @override
   String get currencyLoading => '加载币种…';
   @override
@@ -6025,73 +5780,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String currencyConvertedSemantics(String amount, String code) =>
       '折合 $amount $code';
-  @override
-  String get xxjzSheetImages => '图片';
-  @override
-  String xxjzSheetImageSummary(int refs, int missing) =>
-      '引用 $refs 张，缺图 $missing 张';
-  @override
-  String get xxjzSheetImageNone => '图片 0 张（未提供）';
-  @override
-  String get xxjzSheetTimeZone => '时间口径：按 UTC+8 解释';
-  @override
-  String xxjzSheetMissingWarning(int missing) =>
-      '有 $missing 个图片引用缺失；继续导入时这些行将不带图片。';
-  @override
-  String get xxjzSheetImportAnyway => '仅导入账务';
-  @override
-  String get xxjzSheetStartImport => '开始导入';
-  @override
-  String get xxjzSheetImporting => '正在导入…';
-  @override
-  String get xxjzSheetNoXls => '请先选择 .xls 文件';
-  @override
-  String get xxjzSheetReadFailed => '读取文件失败';
-  @override
-  String get xxjzSheetInspectFailed => '预检失败';
-  @override
-  String get xxjzSheetInspectFileWrong => '文件不是小星的六表格式';
-  @override
-  String get xxjzSheetInspectAmountWrong => '文件中有金额无法识别';
-  @override
-  String get xxjzSheetInspectDateWrong => '文件中有日期无法识别（应为 yyyy-MM-dd HH:mm:ss）';
-  @override
-  String get xxjzSheetInspectImageWrong => '图片 ZIP 无法读取或与图片引用不匹配';
-  @override
-  String get xxjzSheetCommitFailed => '导入失败，请返回重新预检或稍后重试';
-  @override
-  String get xxjzSheetTicketExpired => '预检已过期，请返回重新预检';
-  @override
-  String get xxjzSheetGenerationChangedTitle => '照片存储已切换';
-  @override
-  String get xxjzSheetGenerationChanged => '预检后照片存储已切换，请返回重新预检。';
-  @override
-  String get xxjzSheetResultTitle => '导入完成';
-  @override
-  String get xxjzSheetResultBook => '账本';
-  @override
-  String xxjzSheetResultRows(int count) => '已导入 $count 笔';
-  @override
-  String xxjzSheetResultAmount(String amount) => '合计 $amount';
-  @override
-  String xxjzSheetResultPhotos(int count) => '图片 $count 张';
-  @override
-  String xxjzSheetResultMissing(int count) => '$count 个图片引用已跳过';
-  @override
-  String get xxjzSheetOpenBook => '打开账本';
-  @override
-  String get xxjzSheetOpenBookFailed => '无法切换到导入的账本';
-  @override
-  String get xxjzSheetUndo => '撤销这次导入';
-  @override
-  String get xxjzSheetUndoConfirm => '撤销会删除这次新建的账本、明细与本批照片，无法恢复。';
-  @override
-  String get xxjzSheetUndone => '已撤销这次导入';
-  @override
-  String get xxjzSheetUndoFailed => '撤销失败，请稍后重试';
-  @override
-  String get xxjzSheetUndoNotAllowed => '账本已有本批之外的数据，不能整本撤销';
-
   // ---- 通用选择器（UI-02） ----
   @override
   String get searchCategoryHint => '搜索分类';
@@ -6649,11 +6337,6 @@ class RstarStringsZh extends RstarStrings {
   String get importSourceTitle => '导入来源';
   @override
   String get importSourceLocalCsv => '本应用导出的 CSV 文件';
-  @override
-  String get csvFieldMappingTitle => '字段对应（14 列）';
-  @override
-  String get csvFieldMappingBody =>
-      '类型、日期、大类、小类、金额、账户、账户2、报销、备注、图片、币种、基准金额、原币金额、汇率x1000';
   @override
   String get importResultTitle => '上次导入结果';
   @override
@@ -7488,6 +7171,8 @@ class RstarStringsEn extends RstarStrings {
   String get fromAccount => 'From account';
   @override
   String get toAccount => 'To account';
+  @override
+  String get dateLabel => 'Date';
   @override
   String get timeLabel => 'Time';
   @override
@@ -9512,22 +9197,22 @@ class RstarStringsEn extends RstarStrings {
   String get batchUndone => 'Undone';
   @override
   String get importCsvUnsupported =>
-      'WeChat statements are not supported yet; please convert to CSV first';
+      'Convert WeChat, Alipay, or legacy exports to the 18-column standard table first';
   @override
-  String get importAlipayTitle => 'Import Alipay bill';
+  String get importStandardTitle => 'Import standard ledger (CSV / XLSX)';
   @override
-  String get importAlipayHint =>
-      'Detects Alipay CSV exports; skips transfers and unsuccessful transactions';
+  String get importStandardHint =>
+      '18-column standard CSV or single-sheet XLSX; validated atomically before saving';
   @override
-  String get importAlipayAccountTitle => 'Fallback account';
+  String get importStandardColumnsTitle => 'Standard columns (18)';
   @override
-  String get importAlipayNoAccount =>
-      'This book has no accounts yet. Create one first.';
+  String get importStandardColumnsBody =>
+      'Type, date, group, category, amount, account, target account, reimbursement, exclude from stats, exclude from budget, payment status, loan counterparty, note, currency, discount, fee, original amount, rate x1000';
   @override
-  String get importMappedTitle => 'Import with column mapping';
+  String get importStandardNotRoundTrippedBody =>
+      'Not round-tripped via standard tables: photo attachments (use .rstar backup / photo ZIP), refund child/difference rows, system adjustment rows, combo grouping, split/merge lineage, detail links, checked flag, cycle binding, and dual-currency loan target amount.';
   @override
-  String get importMappedHint =>
-      'Pick any CSV and map its headers; rows that fail are reported individually';
+  String get importLegacyReadOnlyBatch => 'Legacy archive (read-only)';
   @override
   String importIssuesTitle(int count) => 'Skipped rows ($count)';
   @override
@@ -9565,37 +9250,6 @@ class RstarStringsEn extends RstarStrings {
   }
 
   @override
-  String get csvColType => 'Type';
-  @override
-  String get csvColDate => 'Date';
-  @override
-  String get csvColGroup => 'Group';
-  @override
-  String get csvColCategory => 'Category';
-  @override
-  String get csvColAmount => 'Amount';
-  @override
-  String get csvColAccount => 'Account';
-  @override
-  String get csvColAccount2 => 'Account 2';
-  @override
-  String get csvColReimburse => 'Reimbursement';
-  @override
-  String get csvColRemark => 'Note';
-  @override
-  String get csvColCurrency => 'Currency';
-  @override
-  String get csvColBaseAmount => 'Base amount';
-  @override
-  String get csvColOriginalAmount => 'Original amount';
-  @override
-  String get csvColRate => 'Rate x1000';
-  @override
-  String get msgMappingRequired =>
-      'Choose type, date, amount and account columns';
-  @override
-  String get csvColUnused => 'Not used';
-  @override
   String get exportPhotosZip => 'Export photo ZIP';
   @override
   String get exportPhotosZipHint =>
@@ -9608,52 +9262,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get importExportFailed => 'Operation failed';
 
-  // ---- Little Star six-sheet import (B3b) ----
-  @override
-  String get xxjzSheetImportTitle => 'Import from Little Star';
-  @override
-  String get xxjzSheetImportHint =>
-      'Choose the .xls exported by Little Star; the image ZIP is optional';
-  @override
-  String get xxjzSheetPickXls => 'Choose .xls file';
-  @override
-  String get xxjzSheetPickZip => 'Choose image ZIP (optional)';
-  @override
-  String get xxjzSheetXlsHint => 'The original .xls exported by Little Star';
-  @override
-  String get xxjzSheetZipHint => 'ZIP containing the image files; optional';
-  @override
-  String get xxjzSheetPreflight => 'Preview';
-  @override
-  String get xxjzSheetPreflighting => 'Checking file…';
-  @override
-  String get xxjzSheetPreviewTitle => 'Import preview';
-  @override
-  String get xxjzSheetBookName => 'Book';
-  @override
-  String xxjzSheetSameName(String name) =>
-      'A book with this name already exists; a new book will be created: $name';
-  @override
-  String xxjzSheetReuseEmptyBook(String name) =>
-      'An empty book with this name already exists; it will be reused: $name';
-  @override
-  String xxjzSheetLastImportSummary(int count) => count == 1
-      ? 'Latest import: 1 entry, undoable'
-      : 'Latest import: $count entries, undoable';
-  @override
-  String get xxjzSheetExpense => 'Expenses';
-  @override
-  String get xxjzSheetIncome => 'Income';
-  @override
-  String get xxjzSheetTransfer => 'Transfers';
-  @override
-  String xxjzSheetCountAmount(int count, String amount) =>
-      count == 1 ? '1 entry · $amount' : '$count entries · $amount';
-  @override
-  String xxjzSheetCountText(int count) =>
-      count == 1 ? '1 entry' : '$count entries';
-  @override
-  String get xxjzSheetResultLabel => 'Total';
   @override
   String get currencyLoading => 'Loading currency…';
   @override
@@ -9665,86 +9273,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String currencyConvertedSemantics(String amount, String code) =>
       'Equivalent to $amount $code';
-  @override
-  String get xxjzSheetImages => 'Images';
-  @override
-  String xxjzSheetImageSummary(int refs, int missing) =>
-      '$refs references, $missing missing';
-  @override
-  String get xxjzSheetImageNone => 'No images (none provided)';
-  @override
-  String get xxjzSheetTimeZone => 'Times are interpreted as UTC+8';
-  @override
-  String xxjzSheetMissingWarning(int missing) =>
-      '$missing image references are missing. If you continue, those rows will import without images.';
-  @override
-  String get xxjzSheetImportAnyway => 'Import transactions only';
-  @override
-  String get xxjzSheetStartImport => 'Start import';
-  @override
-  String get xxjzSheetImporting => 'Importing…';
-  @override
-  String get xxjzSheetNoXls => 'Choose an .xls file first';
-  @override
-  String get xxjzSheetReadFailed => 'Could not read the file';
-  @override
-  String get xxjzSheetInspectFailed => 'Preview failed.';
-  @override
-  String get xxjzSheetInspectFileWrong =>
-      'The file is not the Little Star six-sheet workbook.';
-  @override
-  String get xxjzSheetInspectAmountWrong =>
-      'An amount in the file could not be read.';
-  @override
-  String get xxjzSheetInspectDateWrong =>
-      'A date in the file could not be read (expected yyyy-MM-dd HH:mm:ss).';
-  @override
-  String get xxjzSheetInspectImageWrong =>
-      'The image ZIP could not be read or does not match the image references.';
-  @override
-  String get xxjzSheetCommitFailed =>
-      'Import failed. Go back and preview again, or try later.';
-  @override
-  String get xxjzSheetTicketExpired =>
-      'The preview has expired. Go back and preview again.';
-  @override
-  String get xxjzSheetGenerationChangedTitle => 'Photo storage changed';
-  @override
-  String get xxjzSheetGenerationChanged =>
-      'The photo generation changed after preview. Go back and preview again.';
-  @override
-  String get xxjzSheetResultTitle => 'Import complete';
-  @override
-  String get xxjzSheetResultBook => 'Book';
-  @override
-  String xxjzSheetResultRows(int count) =>
-      count == 1 ? 'Imported 1 entry' : 'Imported $count entries';
-  @override
-  String xxjzSheetResultAmount(String amount) => 'Total $amount';
-  @override
-  String xxjzSheetResultPhotos(int count) =>
-      count == 1 ? '1 photo' : '$count photos';
-  @override
-  String xxjzSheetResultMissing(int count) => count == 1
-      ? '1 image reference was skipped'
-      : '$count image references were skipped';
-  @override
-  String get xxjzSheetOpenBook => 'Open book';
-  @override
-  String get xxjzSheetOpenBookFailed => 'Could not switch to the imported book';
-  @override
-  String get xxjzSheetUndo => 'Undo this import';
-  @override
-  String get xxjzSheetUndoConfirm =>
-      'This deletes the newly created book, its entries and this batch\'s photos. It cannot be undone.';
-  @override
-  String get xxjzSheetUndone => 'Import undone';
-  @override
-  String get xxjzSheetUndoFailed => 'Undo failed. Try again later.';
-  @override
-  String get xxjzSheetUndoNotAllowed =>
-      'This book has entries outside this import batch, so it cannot be undone as a whole.';
-
   // ---- Shared picker (UI-02) ----
   @override
   String get searchCategoryHint => 'Search categories';
@@ -10338,11 +9866,6 @@ class RstarStringsEn extends RstarStrings {
   String get importSourceTitle => 'Import source';
   @override
   String get importSourceLocalCsv => 'CSV file exported by this app';
-  @override
-  String get csvFieldMappingTitle => 'Field mapping (14 columns)';
-  @override
-  String get csvFieldMappingBody =>
-      'Type, date, group, category, amount, account, account 2, reimbursement, note, image, currency, base amount, original amount, rate x1000';
   @override
   String get importResultTitle => 'Last import result';
   @override

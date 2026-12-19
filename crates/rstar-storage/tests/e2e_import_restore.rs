@@ -1,8 +1,8 @@
-//! 存储层端到端集成测试：导入 → 软删余额、快照金额对账、照片引用清理、
+//! 存储层端到端集成测试：标准导入 → 软删余额、快照金额对账、照片引用清理、
 //! 照片扫描、撤销导入、批量软删后恢复。
 //!
-//! 纯账务用内存库；涉及照片与快照的用真实临时目录文件库。全部为合成数据，
-//! 金额单位一律「分」（`i64`）。
+//! 迁移自原 `xxjz_import` 夹具至标准 18 列 CSV 导入与仓储夹具（ADR-0088），
+//! 完整保留 6 条端到端覆盖。全部为合成数据，金额单位一律「分」（`i64`）。
 
 #![allow(clippy::unwrap_used)]
 
@@ -10,12 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rstar_core::detail_type;
+use rstar_storage::csvio::{import_book_from_str, undo_import_batch, HEADER};
 use rstar_storage::repo::account::replay_balances;
 use rstar_storage::repo::{AccountRepo, BookRepo, Detail, DetailRepo};
-use rstar_storage::xxjz_import::{
-    commit_plan, undo_xxjz_sheet_import, CommitOptions, EntryRow, ImportPlan, ImportSummary,
-    MappedRow, MemberShare, ReimburseState, SOURCE_XLS,
-};
 use rstar_storage::{backup, open, open_memory, open_new, photo_sync, seed};
 use rusqlite::Connection;
 
@@ -26,7 +23,6 @@ const MONTH_START_MS: i64 = 1_793_491_200_000;
 /// 2026-12-01T00:00:00Z（月度聚合窗口终点，右开）。
 const MONTH_END_MS: i64 = 1_796_083_200_000;
 
-/// 建一个带 `CURRENT` 与当前照片代的临时根目录。
 fn make_temp_root(tag: &str) -> PathBuf {
     static SEQ: AtomicUsize = AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -41,57 +37,6 @@ fn make_temp_root(tag: &str) -> PathBuf {
     root
 }
 
-fn make_commit_options(photo_root: &Path) -> CommitOptions {
-    CommitOptions {
-        photo_root: photo_root.to_path_buf(),
-        source_file_name: "合成.xls".to_string(),
-        source_fingerprint: "fp-e2e-test".to_string(),
-        source: SOURCE_XLS.to_string(),
-        now_ms: NOW_MS,
-        expected_photo_generation: None,
-    }
-}
-
-fn make_entry(book: &str, account: &str, amount_cents: i64, row: usize) -> EntryRow {
-    EntryRow {
-        detail_type: detail_type::EXPENSE,
-        source_row: row,
-        book: book.to_string(),
-        time_ms: NOW_MS + row as i64,
-        amount_cents,
-        group: "餐饮".to_string(),
-        category: "午餐".to_string(),
-        account: account.to_string(),
-        currency: "人民币".to_string(),
-        preferential_cents: 0,
-        refund_cents: 0,
-        refund_account: None,
-        not_include: false,
-        budget_exclude: false,
-        shop: None,
-        remark: None,
-        tags: vec![],
-        members: vec![MemberShare {
-            name: "自己".to_string(),
-            amount_cents,
-        }],
-        role_parse_failed: false,
-        reimbursement: ReimburseState::None,
-        images: vec![],
-        link_name: None,
-    }
-}
-
-fn make_plan(book: &str, rows: Vec<MappedRow>) -> ImportPlan {
-    ImportPlan {
-        book_name: book.to_string(),
-        rows,
-        summary: ImportSummary::default(),
-        ..Default::default()
-    }
-}
-
-/// 当前照片代下的 `photos/` 目录（与照片根 `CURRENT` 里的代名一致）。
 fn photos_dir(root: &Path) -> PathBuf {
     root.join("gen-test").join("photos")
 }
@@ -100,7 +45,6 @@ fn book_photos_dir(root: &Path, book_id: i64) -> PathBuf {
     photos_dir(root).join(format!("book_{book_id}"))
 }
 
-/// 某账本下全部明细 id（含软删；按 id 升序）。
 fn detail_ids(conn: &Connection, book_id: i64) -> Vec<i64> {
     let mut stmt = conn
         .prepare("SELECT id FROM details WHERE book_id = ?1 ORDER BY id")
@@ -109,7 +53,6 @@ fn detail_ids(conn: &Connection, book_id: i64) -> Vec<i64> {
     rows.map(|r| r.unwrap()).collect()
 }
 
-/// 递归收集目录下全部文件路径（用于确认没有多出来的孤儿照片）。
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -125,40 +68,34 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// ① 导入 3 条支出 → 软删 1 条 → 现金账户余额只扣剩余两条。
+/// ① 标准导入 3 条支出 → 软删 1 条 → 现金账户余额只扣剩余两条。
 #[test]
 fn import_then_soft_delete_balance_consistent() {
-    let photo_root = make_temp_root("import-del");
     let conn = open_memory().unwrap();
     seed::seed_default_data(&conn).unwrap();
-    let opts = make_commit_options(&photo_root);
 
-    let plan = make_plan(
-        "测试账本",
-        vec![
-            MappedRow::Expense(make_entry("测试账本", "现金", 10_000, 1)),
-            MappedRow::Expense(make_entry("测试账本", "现金", 20_000, 2)),
-            MappedRow::Expense(make_entry("测试账本", "现金", 30_000, 3)),
-        ],
+    let csv = format!(
+        "{HEADER}\r\n\
+支出,2026-01-01 08:00:01,餐饮,早餐,100.00,现金,,,,,,,,CNY,,,,\r\n\
+支出,2026-01-01 08:00:02,餐饮,早餐,200.00,现金,,,,,,,,CNY,,,,\r\n\
+支出,2026-01-01 08:00:03,餐饮,早餐,300.00,现金,,,,,,,,CNY,,,,\r\n"
     );
-    let report = commit_plan(&conn, &plan, None, &opts).unwrap();
+    let report = import_book_from_str(&conn, seed::DEFAULT_BOOK_ID, 0, &csv, NOW_MS).unwrap();
     assert_eq!(report.imported, 3);
-    assert_eq!(report.amount_sum_cents, 60_000);
+    assert_eq!(report.skipped, 0);
 
     let account = AccountRepo::new(&conn)
-        .list_by_book(report.book_id)
+        .list_by_book(seed::DEFAULT_BOOK_ID)
         .unwrap()
         .into_iter()
         .find(|a| a.name == "现金")
         .unwrap();
     assert_eq!(account.opening_balance_cents, 0);
 
-    let ids = detail_ids(&conn, report.book_id);
+    let ids = detail_ids(&conn, seed::DEFAULT_BOOK_ID);
     assert_eq!(ids.len(), 3);
     DetailRepo::new(&conn).soft_delete(ids[0]).unwrap();
 
-    // replay_balances 是硬对账（只读校验），不写回缓存余额；先按软删后的
-    // 明细重算，余额才反映「被软删的 10_000 不计入」。
     let balance = AccountRepo::new(&conn).recalc_balance(account.id).unwrap();
     replay_balances(&conn, None).unwrap();
     assert_eq!(balance, -50_000);
@@ -171,8 +108,6 @@ fn import_then_soft_delete_balance_consistent() {
         )
         .unwrap();
     assert_eq!(stored, -50_000);
-
-    let _ = std::fs::remove_dir_all(&photo_root);
 }
 
 /// ② 备份快照 → 打开快照 → 金额与笔数与活库一致。
@@ -218,20 +153,19 @@ fn snapshot_restore_amount_reconcile() {
     std::fs::remove_dir_all(&work_dir).unwrap();
 }
 
-/// ③ 导入账本含照片引用 → 彻底删除账本 → 引用与磁盘文件均归零。
+/// ③ 账本含照片引用 → 彻底删除账本 → 引用与磁盘文件均归零。
 #[test]
 fn purge_book_photo_refs_zero() {
     let photo_root = make_temp_root("purge");
     let conn = open_memory().unwrap();
     seed::seed_default_data(&conn).unwrap();
-    let opts = make_commit_options(&photo_root);
 
-    let plan = make_plan(
-        "清理账本",
-        vec![MappedRow::Expense(make_entry("清理账本", "现金", 1_500, 1))],
-    );
-    let report = commit_plan(&conn, &plan, None, &opts).unwrap();
-    let book_id = report.book_id;
+    let book_id = BookRepo::new(&conn)
+        .insert(&rstar_storage::repo::Book {
+            name: "清理账本".into(),
+            ..Default::default()
+        })
+        .unwrap();
 
     let dir = book_photos_dir(&photo_root, book_id);
     std::fs::create_dir_all(&dir).unwrap();
@@ -239,9 +173,14 @@ fn purge_book_photo_refs_zero() {
     std::fs::write(&photo, b"fake-photo").unwrap();
 
     conn.execute(
-        "UPDATE details SET img_json = ?1
-         WHERE id = (SELECT id FROM details WHERE book_id = ?2 ORDER BY id LIMIT 1)",
-        rusqlite::params![format!(r#"{{"s":["book_{book_id}/a.jpg"]}}"#), book_id],
+        "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, img_json)
+         VALUES (?1, ?2, ?3, 1500, ?4)",
+        rusqlite::params![
+            book_id,
+            detail_type::EXPENSE,
+            NOW_MS,
+            format!(r#"{{"s":["book_{book_id}/a.jpg"]}}"#),
+        ],
     )
     .unwrap();
 
@@ -288,12 +227,8 @@ fn photo_scan_first_round_no_deletes() {
     assert_eq!(scan.photos.len(), 1);
     assert_eq!(scan.photos[0].key, "book_1/real.jpg");
     assert_eq!(scan.photos[0].ref_count, 1);
-    assert!(
-        !scan.photos[0].missing,
-        "引用的文件存在，不应报缺图（首轮 missing 为空）"
-    );
+    assert!(!scan.photos[0].missing);
 
-    // 反向检查（磁盘有但 DB 无引用）：磁盘上只应有这一个被引用文件。
     let mut files = Vec::new();
     collect_files(&photos_dir(&photo_root), &mut files);
     assert_eq!(files, vec![file]);
@@ -301,60 +236,67 @@ fn photo_scan_first_round_no_deletes() {
     let _ = std::fs::remove_dir_all(&photo_root);
 }
 
-/// ⑤ 导入 → 撤销 → 账本消失、明细分连同本批照片文件一起删除。
-///
-/// 撤销只清理文件名带 `xxjz_<batch>_` 前缀的本批照片，因此这里按该前缀命名
-/// 假文件（普通文件名的照片属于用户其它来源，撤销不应误删）。
+/// ⑤ 标准导入批次撤销后，明细软删且余额回零；历史 `xxjz-*` 批次保持只读不可撤销。
 #[test]
-fn undo_import_book_and_photos_clean() {
-    let photo_root = make_temp_root("undo");
+fn undo_standard_import_and_keep_legacy_xxjz_readonly() {
     let conn = open_memory().unwrap();
     seed::seed_default_data(&conn).unwrap();
-    let opts = make_commit_options(&photo_root);
 
-    let plan = make_plan(
-        "撤销账本",
-        vec![
-            MappedRow::Expense(make_entry("撤销账本", "现金", 1_000, 1)),
-            MappedRow::Expense(make_entry("撤销账本", "现金", 2_000, 2)),
-            MappedRow::Expense(make_entry("撤销账本", "现金", 3_000, 3)),
-        ],
+    let csv = format!(
+        "{HEADER}\r\n\
+支出,2026-01-01 09:00:01,餐饮,早餐,10.00,现金,,,,,,,,CNY,,,,\r\n\
+支出,2026-01-01 09:00:02,餐饮,早餐,20.00,现金,,,,,,,,CNY,,,,\r\n\
+支出,2026-01-01 09:00:03,餐饮,早餐,30.00,现金,,,,,,,,CNY,,,,\r\n"
     );
-    let report = commit_plan(&conn, &plan, None, &opts).unwrap();
-    let book_id = report.book_id;
-    let batch_id = report.batch_id;
+    let report = import_book_from_str(&conn, seed::DEFAULT_BOOK_ID, 0, &csv, NOW_MS).unwrap();
+    assert_eq!(report.imported, 3);
+    assert_eq!(
+        AccountRepo::new(&conn)
+            .recalc_balance(seed::DEFAULT_ACCOUNT_ID)
+            .unwrap(),
+        -6_000
+    );
 
-    let dir = book_photos_dir(&photo_root, book_id);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file_name = format!("xxjz_{batch_id}_imported.jpg");
-    let photo = dir.join(&file_name);
-    std::fs::write(&photo, b"fake-photo").unwrap();
+    let undone = undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, report.batch_id).unwrap();
+    assert_eq!(undone, 3);
+    assert_eq!(
+        AccountRepo::new(&conn)
+            .recalc_balance(seed::DEFAULT_ACCOUNT_ID)
+            .unwrap(),
+        0
+    );
 
+    // 历史 xxjz-* 批次只读保留，不可撤销。
     conn.execute(
-        "UPDATE details SET img_json = ?1
-         WHERE id = (SELECT id FROM details WHERE book_id = ?2 ORDER BY id LIMIT 1)",
+        "INSERT INTO import_batches(book_id, source, file_name, created_ms, total, imported, skipped, status, deleted)
+         VALUES (?1, 'xxjz-xls', 'legacy.xls', ?2, 1, 1, 0, 1, 0)",
+        rusqlite::params![seed::DEFAULT_BOOK_ID, NOW_MS],
+    )
+    .unwrap();
+    let legacy_batch = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id, import_batch_id, deleted)
+         VALUES (?1, 0, 6, ?2, 500, ?3, ?4, 0)",
         rusqlite::params![
-            format!(r#"{{"s":["book_{book_id}/{file_name}"]}}"#),
-            book_id
+            seed::DEFAULT_BOOK_ID,
+            NOW_MS,
+            seed::DEFAULT_ACCOUNT_ID,
+            legacy_batch
         ],
     )
     .unwrap();
-
-    let undo = undo_xxjz_sheet_import(&conn, book_id, batch_id, &photo_root).unwrap();
-    assert!(undo.deleted_details >= 3, "3 条明细均应随账本删除");
-    assert_eq!(undo.deleted_photos, 1, "本批假照片文件应被删除");
-
-    assert!(
-        !BookRepo::new(&conn)
-            .list_all()
-            .unwrap()
-            .iter()
-            .any(|b| b.id == book_id),
-        "撤销后账本必须消失"
-    );
-    assert!(!photo.exists(), "撤销后照片文件必须不存在");
-
-    let _ = std::fs::remove_dir_all(&photo_root);
+    let err = undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, legacy_batch)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("只读"), "{err}");
+    let still_live: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM details WHERE import_batch_id = ?1 AND deleted = 0",
+            [legacy_batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(still_live, 1);
 }
 
 /// ⑥ 批量软删 → 回收站恢复 → 月度支出合计回到删除前。
@@ -392,7 +334,7 @@ fn batch_soft_delete_restore_summary_unchanged() {
     let during = repo
         .month_summary(seed::DEFAULT_BOOK_ID, MONTH_START_MS, MONTH_END_MS)
         .unwrap();
-    assert_eq!(during.expense_cents, 0, "全部软删后月度支出应为 0");
+    assert_eq!(during.expense_cents, 0);
 
     for id in &ids {
         repo.restore(*id).unwrap();

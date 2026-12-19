@@ -1006,7 +1006,7 @@ class _CreatePageState extends State<CreatePage> {
         PopupMenuItem<String>(
           key: const ValueKey<String>('create.timeMenu.date'),
           value: 'date',
-          child: Text(s.csvColDate),
+          child: Text(s.dateLabel),
         ),
         PopupMenuItem<String>(
           key: const ValueKey<String>('create.timeMenu.time'),

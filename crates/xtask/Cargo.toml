@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "rstar-rs 维护工具（ObjectBox 导入 WP-02、LMDB 探针、设备日志）"
+description = "rstar-rs 维护工具（设备日志）"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-# WP-02：import 子命令参数解析（ADR-0010）
-clap.workspace = true
-rstar-storage = { workspace = true, features = ["host-import"] }
 
 # xtask 是命令行工具：允许 println
 [lints.clippy]

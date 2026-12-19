@@ -89,7 +89,7 @@ fn column_exists(conn: &Connection, table: &str, col: &str) -> bool {
 fn v12_fresh_db_clean_schema_and_seed_no_tag_shop_groups() {
     let path = temp_file("fresh");
     let conn = rstar_storage::open_new(&path).unwrap();
-    assert_eq!(current_version(&conn).unwrap(), 12);
+    assert_eq!(current_version(&conn).unwrap(), 13);
     for t in ["tags", "tag_groups", "shops", "shop_groups", "detail_tags"] {
         assert!(!table_exists(&conn, t), "旧表 {t} 应删除");
     }
@@ -349,7 +349,7 @@ fn v12_migration_tx_toctou_preview_changed_no_final_safety_residue() {
     let expected =
         MigrationExpectation::new(11, "snap".into(), cls.logical_state_digest, cls.deleted_ids);
     migrate_candidate_with_expected(&conn, &expected).unwrap();
-    assert_eq!(current_version(&conn).unwrap(), 12);
+    assert_eq!(current_version(&conn).unwrap(), 13);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn v12_migration_idempotent_migrate_noop_temp_cleanup_and_up_to_bounds() {
 }
 
 #[test]
-fn v12_csv_v4_14_columns_roundtrip_and_xlsx_10_headers() {
+fn v12_standard_18_col_csv_and_xlsx_export_headers() {
     let conn = rstar_storage::open_memory().unwrap();
     rstar_storage::seed::seed_default_data(&conn).unwrap();
     rstar_storage::repo::DetailRepo::new(&conn)
@@ -435,11 +435,8 @@ fn v12_csv_v4_14_columns_roundtrip_and_xlsx_10_headers() {
             .unwrap();
     assert_eq!(n, 1);
     let header = csv.lines().next().unwrap().trim_start_matches('\u{feff}');
-    assert_eq!(
-        header,
-        "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000"
-    );
-    assert_eq!(header.split(',').count(), 14);
+    assert_eq!(header, rstar_storage::tabular_import::STANDARD_HEADER_LINE);
+    assert_eq!(header.split(',').count(), 18);
 
     let dir = std::env::temp_dir().join(format!(
         "rstar-s59-xlsx-{}-{}",
@@ -468,67 +465,70 @@ fn v12_csv_v4_14_columns_roundtrip_and_xlsx_10_headers() {
         &mut xml,
     )
     .unwrap();
-    for h in [
-        "日期",
-        "金额",
-        "一级分类",
-        "二级分类",
-        "账户",
-        "对方账户",
-        "备注",
-        "报销",
-        "不计收支",
-        "收付",
-    ] {
-        assert!(xml.contains(h), "XLSX 缺表头 {h}");
+    for h in rstar_storage::tabular_import::STANDARD_HEADERS {
+        assert!(xml.contains(h), "XLSX 缺标准表头 {h}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn v12_csv_legacy_v1_v2_v3_rules_and_mapped_alipay() {
+fn v12_legacy_csv_headers_rejected_and_standard_csv_imported() {
     let conn = rstar_storage::open_memory().unwrap();
     rstar_storage::seed::seed_default_data(&conn).unwrap();
-    let v3 = format!(
-        "{}\r\n支出,2026-11-01 08:00:00,餐饮,午餐,1,现金,,,,,,CNY,,100,100,1000000,2026-11-01,frankfurter\r\n",
-        rstar_storage::csvio::HEADER_V3
-    );
+    let v3 = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源\r\n\
+        支出,2026-11-01 08:00:00,餐饮,午餐,1,现金,,,,,,CNY,,100,100,1000000,2026-11-01,frankfurter\r\n";
     let err = rstar_storage::csvio::import_book_from_str(
         &conn,
         rstar_storage::seed::DEFAULT_BOOK_ID,
         0,
-        &v3,
+        v3,
         0,
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("CSV_ERR:v3_unsupported:"), "{err}");
+    assert!(err.contains("CSV_ERR:invalid_header:"), "{err}");
 
-    let legacy = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家\r\n\
+    let legacy_v1 = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家\r\n\
         支出,2026-11-01 08:00:00,餐饮,午餐,1,现金,,,,,自己,,人民币,\r\n";
     let err = rstar_storage::csvio::import_book_from_str(
         &conn,
         rstar_storage::seed::DEFAULT_BOOK_ID,
         0,
-        legacy,
+        legacy_v1,
         0,
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("CSV_ERR:legacy_removed_columns:"), "{err}");
+    assert!(err.contains("CSV_ERR:invalid_header:"), "{err}");
 
-    // v1 三列全空 → 兼容导入。
-    let legacy_ok = "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家\r\n\
-        支出,2026-11-01 08:00:00,餐饮,午餐,1,现金,,,,,,,人民币,\r\n";
+    let legacy_v4 =
+        "类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000\r\n\
+        支出,2026-11-01 08:00:00,餐饮,午餐,1,现金,,,,,CNY,1,,1000\r\n";
+    let err = rstar_storage::csvio::import_book_from_str(
+        &conn,
+        rstar_storage::seed::DEFAULT_BOOK_ID,
+        0,
+        legacy_v4,
+        0,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("CSV_ERR:invalid_header:"), "{err}");
+
+    let std_csv = format!(
+        "{}\r\n支出,2026-11-01 08:00:00,餐饮,早餐,1.00,现金,,,,,,,,CNY,,,,\r\n",
+        rstar_storage::csvio::HEADER
+    );
     let report = rstar_storage::csvio::import_book_from_str(
         &conn,
         rstar_storage::seed::DEFAULT_BOOK_ID,
         0,
-        legacy_ok,
+        &std_csv,
         0,
     )
     .unwrap();
     assert_eq!(report.imported, 1);
+    assert_eq!(report.skipped, 0);
 }
 
 #[test]
@@ -766,7 +766,7 @@ fn v12_confirm_migration_flow_fk_and_token() {
     conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
     migrate_with_expected(&conn, &expected).unwrap();
     conn.execute_batch("COMMIT;").unwrap();
-    assert_eq!(current_version(&conn).unwrap(), 12);
+    assert_eq!(current_version(&conn).unwrap(), 13);
     let fk: i64 = conn
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .unwrap();
