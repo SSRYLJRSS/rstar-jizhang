@@ -433,6 +433,8 @@ DetailDto _detail({
   int currencyAmountCents = 10000,
   int currencyRateX1000 = 9999,
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   id: id,
   detailType: 0,
   timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
@@ -481,6 +483,8 @@ DetailDto _foreignLoanDetail({
   int counterpartyMemberId = 1,
   String counterpartyMemberName = '自己',
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   id: 5,
   detailType: 3,
   timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,

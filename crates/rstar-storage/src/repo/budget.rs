@@ -495,7 +495,7 @@ impl<'a> BudgetRepo<'a> {
                     d.is_reimburse, d.bx_state, d.is_pre, d.paid
              FROM details d
              WHERE d.book_id = ?1 AND d.time_ms >= ?2 AND d.time_ms < ?3
-               AND d.deleted = 0 AND d.detail_type IN (0, 1) AND d.not_include = 0
+               AND d.deleted = 0 AND d.detail_type IN (0, 1)
                AND d.budget_exclude = 0",
         );
         let mut params: Vec<Value> = vec![
@@ -888,5 +888,28 @@ mod tests {
             BudgetRepo::new(&conn).get_group(gid),
             Err(StorageError::NotFound(_, "budget_groups"))
         ));
+    }
+
+    #[test]
+    fn stats_includes_not_include_rows_in_budget() {
+        let conn = seeded_conn();
+        // 普通支出 500 + 不计收支支出 700 + 不计收支但显式不计预算 900
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id,
+                not_include, budget_exclude, deleted)
+             VALUES (?1, 0, 0, 1000, 500, 1, 0, 0, 0),
+                    (?1, 0, 0, 1001, 700, 1, 1, 0, 0),
+                    (?1, 0, 0, 1002, 900, 1, 1, 1, 0),
+                    (?1, 1, 0, 1003, 400, 1, 1, 0, 0)",
+            [BOOK],
+        )
+        .unwrap();
+        let stats = BudgetRepo::new(&conn)
+            .stats(BOOK, &BudgetScope::default(), 0, 2000)
+            .unwrap();
+        // A02: not_include = 1 仍进入预算统计；budget_exclude = 1 仍排除。
+        assert_eq!(stats.expense_cents, 1_200);
+        assert_eq!(stats.income_cents, 400);
+        assert_eq!(stats.detail_count, 3);
     }
 }

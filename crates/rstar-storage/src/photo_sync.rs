@@ -648,7 +648,7 @@ fn prune_unreferenced_files(
 /// 必须在账本行及其明细**物理删除之后**调用：引用集合按当前库全表扫描
 /// （明细 `img_json` + 成员 `avatar_path`，含软删行），仍被其它账本或回收站
 /// 引用的文件会保留。没有可用 `CURRENT`/目录时不做任何事。返回删除文件数。
-pub(crate) fn remove_unreferenced_book_photos(
+pub fn remove_unreferenced_book_photos(
     conn: &Connection,
     photo_root: &Path,
     book_id: i64,

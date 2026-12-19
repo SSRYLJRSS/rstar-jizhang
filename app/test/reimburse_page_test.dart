@@ -25,6 +25,8 @@ DetailDto _detail({
   String account = 'Cash wallet',
   String currencyNote = '',
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: 0,
@@ -89,7 +91,9 @@ SearchPageDto _donePage(
   rows: rows,
   hasMore: false,
   totalCount: totalCount,
-  totalAmountCents: totalAmount,
+  expenseCents: 0,
+  incomeCents: 0,
+  matchedNetCents: totalAmount,
 );
 
 Widget _app(ReimbursePage page) => MaterialApp(

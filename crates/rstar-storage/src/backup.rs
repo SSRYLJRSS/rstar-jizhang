@@ -732,9 +732,71 @@ fn write_db_swap_journal(
     Ok(())
 }
 
+/// 普通恢复换库日志的解析结果（供救援扫描读取，ADR-0087）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbSwapJournal {
+    /// 日志阶段（`renaming_old` / `installing` / `installed`）
+    pub phase: String,
+    /// `rollback=` 字段（已排除空串与路径穿越）
+    pub rollback: Option<String>,
+    /// `work=` 字段（已排除空串与路径穿越）
+    pub work: Option<String>,
+}
+
+fn is_safe_journal_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && !name.contains("..")
+        && !name.starts_with(".restore-rollback-")
+}
+
+/// 只读解析 `.ledger.db.restore-journal`；不存在或魔数不符返回 `None`。
+pub fn read_db_swap_journal(db_path: &Path) -> Option<DbSwapJournal> {
+    let text = std::fs::read_to_string(db_swap_journal_path(db_path)).ok()?;
+    let mut phase = String::new();
+    let mut rollback = None;
+    let mut work = None;
+    let mut magic_ok = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line == DB_SWAP_JOURNAL_MAGIC {
+            magic_ok = true;
+        } else if let Some(v) = line.strip_prefix("phase=") {
+            phase = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("rollback=") {
+            let trimmed = v.trim();
+            if is_safe_journal_filename(trimmed) {
+                rollback = Some(trimmed.to_string());
+            }
+        } else if let Some(v) = line.strip_prefix("work=") {
+            let trimmed = v.trim();
+            if is_safe_journal_filename(trimmed) {
+                work = Some(trimmed.to_string());
+            }
+        }
+    }
+    magic_ok.then_some(DbSwapJournal {
+        phase,
+        rollback,
+        work,
+    })
+}
+
 /// 清除换库日志（提交完成或已回滚）。
-fn clear_db_swap_journal(db_path: &Path) {
+pub fn clear_db_swap_journal(db_path: &Path) {
     let _ = std::fs::remove_file(db_swap_journal_path(db_path));
+}
+
+/// 清理主库旁的 `-wal` / `-shm` / `-journal` 旁路文件。
+pub fn remove_db_sidecars(db_path: &Path) {
+    remove_sidecars(db_path);
+}
+
+/// 删除文件及其 SQLite 旁路文件。
+pub fn remove_file_with_sidecars(path: &Path) {
+    remove_with_sidecars(path);
 }
 
 /// 是否存在未收敛的普通换库日志（供 `open_db` 写门内二次复验使用）。

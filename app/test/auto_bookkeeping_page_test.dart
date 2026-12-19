@@ -56,6 +56,8 @@ AutoPageData _data({
   List<AutoDraftDto> drafts = const <AutoDraftDto>[],
 }) => AutoPageData(
   settings: AutoSettingsDto(
+    targetBookDeleted: false,
+    targetBookName: '',
     enabled: enabled,
     notify: true,
     bookId: 1,
@@ -171,6 +173,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
     final current = data.settings;
     data = AutoPageData(
       settings: AutoSettingsDto(
+        targetBookDeleted: false,
+        targetBookName: '',
         enabled: enabled,
         notify: notify,
         bookId: bookId,
@@ -331,6 +335,8 @@ class _FakeGateway implements AutoBookkeepingGateway {
 
 /// 已保存明细行（真实页面只用到展示字段）。
 DetailDto _savedDetail({int id = 7, String category = '交通'}) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: 0,

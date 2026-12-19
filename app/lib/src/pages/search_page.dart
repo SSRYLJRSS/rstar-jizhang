@@ -280,7 +280,7 @@ class _SearchPageState extends State<SearchPage> {
       setState(() {
         _results = page.rows;
         _totalCount = page.totalCount;
-        _totalCents = page.totalAmountCents;
+        _totalCents = page.matchedNetCents;
         _hasMore = page.hasMore && page.rows.isNotEmpty;
         _searching = false;
       });
@@ -351,7 +351,7 @@ class _SearchPageState extends State<SearchPage> {
       setState(() {
         _results = appended;
         _totalCount = page.totalCount;
-        _totalCents = page.totalAmountCents;
+        _totalCents = page.matchedNetCents;
         // 空页/没有新增（后端并发变化）时停止，避免原地重复请求
         _hasMore = page.hasMore && page.rows.isNotEmpty;
         _loadingMore = false;

@@ -26,6 +26,8 @@ const AppInfo _info = AppInfo(
 
 DetailDto _detail(int id, {required int timeMs, String name = 'row'}) =>
     DetailDto(
+      bookId: 1,
+      budgetExclude: false,
       comboGroupId: 0,
       id: id,
       detailType: 0,

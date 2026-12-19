@@ -29,6 +29,8 @@ DetailDto _detail({
   bool includeInBudget = true,
 }) {
   return DetailDto(
+    bookId: 1,
+    budgetExclude: false,
     comboGroupId: 0,
     id: id,
     detailType: detailType,

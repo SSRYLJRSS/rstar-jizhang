@@ -41,6 +41,8 @@ DetailDto _detail({
   String categoryName = 'Food',
   String accountName = 'Card',
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: detailType,

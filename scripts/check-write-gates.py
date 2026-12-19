@@ -134,6 +134,10 @@ AUDITED_NON_MATRIX_SQL_FNS: dict[str, str] = {
     "seed_default_book_on": "fresh DB bootstrap helper",
     "cleanup_unreferenced_book_photos": "post-purge photo cleanup",
     "record_explicit_photo_removals": "photo sync tombstone bookkeeping",
+    "restore_recycle_detail_in_tx": "recycle tx helper; caller calls ensure_recycle_target_writable / ensure_book_writable",
+    "purge_recycle_detail_in_tx": "recycle tx helper; caller calls ensure_recycle_target_writable / ensure_book_writable",
+    "restore_recycle_batch_on": "calls expand_batch_recycle_targets which enforces ensure_recycle_target_writable / ensure_book_writable (exempting RECYCLE_TAB_BOOK)",
+    "purge_recycle_batch_on": "calls expand_batch_recycle_targets which enforces ensure_recycle_target_writable / ensure_book_writable (exempting RECYCLE_TAB_BOOK)",
 }
 
 FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+([a-zA-Z0-9_]+)\s*\(")

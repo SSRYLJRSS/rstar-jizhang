@@ -1525,6 +1525,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       final e = widget.edit;
       // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）的 UI 已删除，但仍然原样回传：
       // bridge 对后两者是无条件覆盖，漏传就会把用户已存的值清零。
+      final cardNumText = _cardNum.text.trim();
+      final existingIcon = (e?.icon ?? '').trim();
+      final expireMs = _expireDate?.millisecondsSinceEpoch;
+      final sharedGroupText = _sharedGroup.text.trim();
       final input = AccountSaveInput(
         id: e?.id ?? 0,
         bookId: widget.bookId,
@@ -1539,10 +1543,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         hideType: _hideType,
         maxLimitCents:
             _parseCentsText(_maxLimitText.text, decimals: _decimals) ?? 0,
-        cardNum: _cardNum.text.trim(),
-        icon: e?.icon ?? '',
-        expireDateMs: _expireDate?.millisecondsSinceEpoch ?? 0,
-        sharedLimitGroup: _sharedGroup.text.trim(),
+        cardNum: cardNumText.isEmpty ? null : cardNumText,
+        clearCardNum: false,
+        icon: existingIcon.isEmpty ? null : existingIcon,
+        clearIcon: false,
+        expireDateMs: (expireMs != null && expireMs > 0) ? expireMs : null,
+        clearExpireDateMs: false,
+        sharedLimitGroup: sharedGroupText.isEmpty ? null : sharedGroupText,
+        clearSharedLimitGroup: false,
         billingDayMode: _billingDayMode,
         // 排序由列表拖动维护（ADR-0071）：0 = 新建接队尾 / 编辑保持原值。
         sort: 0,

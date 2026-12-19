@@ -9,6 +9,8 @@ DetailDto _detail({
   int photoCount = 0,
   String imgJson = '',
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   id: id,
   detailType: 0,
   timeMs: 0,

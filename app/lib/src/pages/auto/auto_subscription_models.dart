@@ -10,8 +10,14 @@ import 'strict_json.dart';
 /// 从异常/错误串提取稳定错误码（不把原始长文本当用户文案）。
 String errorCodeOf(Object error) {
   if (error is AutoSubException) return error.code;
-  final raw = error is String ? error : '$error';
-  final trimmed = raw.trim();
+  final raw = error is BridgeError
+      ? error.message
+      : (error is String ? error : '$error');
+  var trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  if (trimmed.startsWith('RULE_ERR:')) {
+    trimmed = trimmed.substring('RULE_ERR:'.length).trim();
+  }
   if (trimmed.isEmpty) return '';
   final first = trimmed.split(RegExp(r'[:：\s]')).first;
   return first.trim();

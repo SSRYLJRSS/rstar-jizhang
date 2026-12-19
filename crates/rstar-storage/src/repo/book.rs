@@ -185,7 +185,7 @@ impl<'a> BookRepo<'a> {
 /// categories → type_groups。
 /// 另有 v6/v7 新增子表：details.link_id → detail_links、details.import_batch_id
 /// （无 FK）、credit_fees.account_id → accounts，漏删会因 FK 失败使整库删除回滚。
-pub(crate) fn purge_in_tx(conn: &Connection, id: i64) -> Result<(), StorageError> {
+pub fn purge_in_tx(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let batch = format!(
         "DELETE FROM detail_members WHERE detail_id IN (SELECT id FROM details WHERE book_id = {id});
          DELETE FROM details WHERE book_id = {id};

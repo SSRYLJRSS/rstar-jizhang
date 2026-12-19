@@ -309,7 +309,9 @@ class FakeFxApi implements RustLibApi {
             rows: const <DetailDto>[],
             hasMore: false,
             totalCount: detailCount,
-            totalAmountCents: 0,
+            expenseCents: 0,
+            incomeCents: 0,
+            matchedNetCents: 0,
           ),
         );
       case #crateApiSaveCurrency:

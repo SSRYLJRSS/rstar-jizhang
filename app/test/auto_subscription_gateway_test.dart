@@ -973,4 +973,33 @@ void main() {
       contains('"updateBaseUrl":"https://example.com/rules.json"'),
     );
   });
+
+  test('A13: BridgeError 带 RULE_ERR: 前缀时正确提取稳定错误码', () async {
+    expect(
+      errorCodeOf(const BridgeError(message: 'RULE_ERR:version_not_advanced')),
+      'version_not_advanced',
+    );
+    expect(
+      errorCodeOf(
+        const BridgeError(message: 'RULE_ERR:id_mismatch: pack id differs'),
+      ),
+      'id_mismatch',
+    );
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => '',
+      listDtos: () async => throw const BridgeError(
+        message: 'RULE_ERR:storage_error: unavailable',
+      ),
+    );
+    expect(
+      () => gateway.listSubscriptions(),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'storage_error',
+        ),
+      ),
+    );
+  });
 }

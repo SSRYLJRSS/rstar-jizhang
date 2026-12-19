@@ -932,7 +932,11 @@ fn service_lang(env: &mut JNIEnv<'_>, thiz: &JObject<'_>) -> Lang {
         let s = jstring_to_string(env, &JString::from(lang));
         Some(Lang::from_tag(&s))
     };
-    try_probe().unwrap_or_default()
+    let fallback = try_probe().unwrap_or_default();
+    if let Some(db_path) = service_db_path(env, thiz) {
+        return crate::auto::app_language_from_db(&db_path, fallback);
+    }
+    fallback
 }
 
 fn jstring_to_string(env: &mut JNIEnv<'_>, s: &JString<'_>) -> String {

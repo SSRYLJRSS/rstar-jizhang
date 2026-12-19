@@ -38,6 +38,8 @@ DetailDto _detail({
   int currencyAmountCents = 0,
   int currencyId = 0,
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   id: 1,
   detailType: detailType,
   timeMs: 0,

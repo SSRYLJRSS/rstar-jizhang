@@ -14,6 +14,8 @@ DetailDto _row({
   required int detailType,
   required int amountCents,
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: detailType,

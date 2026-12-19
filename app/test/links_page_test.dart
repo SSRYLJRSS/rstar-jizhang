@@ -20,6 +20,8 @@ DetailLinkDto _link({int id = 1, String name = 'Trip', int detailCount = 0}) =>
     );
 
 DetailDto _detail({int id = 1}) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: 0,

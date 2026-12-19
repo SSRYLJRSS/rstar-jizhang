@@ -55,6 +55,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BackupRestorePreviewDto dco_decode_backup_restore_preview_dto(dynamic raw);
 
   @protected
+  BatchRecycleInput dco_decode_batch_recycle_input(dynamic raw);
+
+  @protected
+  BatchRecycleReportDto dco_decode_batch_recycle_report_dto(dynamic raw);
+
+  @protected
   BatchUpdateInput dco_decode_batch_update_input(dynamic raw);
 
   @protected
@@ -68,6 +74,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AccountSaveInput dco_decode_box_autoadd_account_save_input(dynamic raw);
+
+  @protected
+  BatchRecycleInput dco_decode_box_autoadd_batch_recycle_input(dynamic raw);
 
   @protected
   BatchUpdateInput dco_decode_box_autoadd_batch_update_input(dynamic raw);
@@ -93,11 +102,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditFeeDto dco_decode_box_autoadd_credit_fee_dto(dynamic raw);
-
-  @protected
-  CurrencyConversionInput dco_decode_box_autoadd_currency_conversion_input(
-    dynamic raw,
-  );
 
   @protected
   CurrencySaveInput dco_decode_box_autoadd_currency_save_input(dynamic raw);
@@ -240,6 +244,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DayGroupDto dco_decode_day_group_dto(dynamic raw);
+
+  @protected
+  DbRescueCandidateDto dco_decode_db_rescue_candidate_dto(dynamic raw);
+
+  @protected
+  DbRescueInfoDto dco_decode_db_rescue_info_dto(dynamic raw);
 
   @protected
   DeletedDetailDto dco_decode_deleted_detail_dto(dynamic raw);
@@ -385,6 +395,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DayGroupDto> dco_decode_list_day_group_dto(dynamic raw);
 
   @protected
+  List<DbRescueCandidateDto> dco_decode_list_db_rescue_candidate_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<DeletedDetailDto> dco_decode_list_deleted_detail_dto(dynamic raw);
 
   @protected
@@ -427,6 +442,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RecycleRowDto> dco_decode_list_recycle_row_dto(dynamic raw);
+
+  @protected
+  List<RecycleTargetRef> dco_decode_list_recycle_target_ref(dynamic raw);
 
   @protected
   List<RefundDto> dco_decode_list_refund_dto(dynamic raw);
@@ -499,6 +517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   OverridesStatusDto dco_decode_overrides_status_dto(dynamic raw);
 
   @protected
@@ -511,13 +532,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PhotoZipDto dco_decode_photo_zip_dto(dynamic raw);
 
   @protected
-  (PlatformInt64, PlatformInt64) dco_decode_record_i_64_i_64(dynamic raw);
-
-  @protected
   RecycleDto dco_decode_recycle_dto(dynamic raw);
 
   @protected
   RecycleRowDto dco_decode_recycle_row_dto(dynamic raw);
+
+  @protected
+  RecycleTargetRef dco_decode_recycle_target_ref(dynamic raw);
 
   @protected
   RefundDto dco_decode_refund_dto(dynamic raw);
@@ -527,6 +548,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReimbursePageDto dco_decode_reimburse_page_dto(dynamic raw);
+
+  @protected
+  RescueVerifyDto dco_decode_rescue_verify_dto(dynamic raw);
 
   @protected
   RstarBackupDto dco_decode_rstar_backup_dto(dynamic raw);
@@ -641,6 +665,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BatchRecycleInput sse_decode_batch_recycle_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BatchRecycleReportDto sse_decode_batch_recycle_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BatchUpdateInput sse_decode_batch_update_input(SseDeserializer deserializer);
 
   @protected
@@ -656,6 +690,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AccountSaveInput sse_decode_box_autoadd_account_save_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BatchRecycleInput sse_decode_box_autoadd_batch_recycle_input(
     SseDeserializer deserializer,
   );
 
@@ -689,11 +728,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditFeeDto sse_decode_box_autoadd_credit_fee_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  CurrencyConversionInput sse_decode_box_autoadd_currency_conversion_input(
     SseDeserializer deserializer,
   );
 
@@ -882,6 +916,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DayGroupDto sse_decode_day_group_dto(SseDeserializer deserializer);
 
   @protected
+  DbRescueCandidateDto sse_decode_db_rescue_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DbRescueInfoDto sse_decode_db_rescue_info_dto(SseDeserializer deserializer);
+
+  @protected
   DeletedDetailDto sse_decode_deleted_detail_dto(SseDeserializer deserializer);
 
   @protected
@@ -1063,6 +1105,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DayGroupDto> sse_decode_list_day_group_dto(SseDeserializer deserializer);
 
   @protected
+  List<DbRescueCandidateDto> sse_decode_list_db_rescue_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DeletedDetailDto> sse_decode_list_deleted_detail_dto(
     SseDeserializer deserializer,
   );
@@ -1117,6 +1164,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RecycleRowDto> sse_decode_list_recycle_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RecycleTargetRef> sse_decode_list_recycle_target_ref(
     SseDeserializer deserializer,
   );
 
@@ -1213,6 +1265,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   OverridesStatusDto sse_decode_overrides_status_dto(
     SseDeserializer deserializer,
   );
@@ -1227,15 +1282,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer);
 
   @protected
-  (PlatformInt64, PlatformInt64) sse_decode_record_i_64_i_64(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RecycleDto sse_decode_recycle_dto(SseDeserializer deserializer);
 
   @protected
   RecycleRowDto sse_decode_recycle_row_dto(SseDeserializer deserializer);
+
+  @protected
+  RecycleTargetRef sse_decode_recycle_target_ref(SseDeserializer deserializer);
 
   @protected
   RefundDto sse_decode_refund_dto(SseDeserializer deserializer);
@@ -1245,6 +1298,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReimbursePageDto sse_decode_reimburse_page_dto(SseDeserializer deserializer);
+
+  @protected
+  RescueVerifyDto sse_decode_rescue_verify_dto(SseDeserializer deserializer);
 
   @protected
   RstarBackupDto sse_decode_rstar_backup_dto(SseDeserializer deserializer);
@@ -1383,6 +1439,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_batch_recycle_input(
+    BatchRecycleInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_batch_recycle_report_dto(
+    BatchRecycleReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_batch_update_input(
     BatchUpdateInput self,
     SseSerializer serializer,
@@ -1403,6 +1471,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_account_save_input(
     AccountSaveInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_batch_recycle_input(
+    BatchRecycleInput self,
     SseSerializer serializer,
   );
 
@@ -1442,12 +1516,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_credit_fee_dto(
     CreditFeeDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_currency_conversion_input(
-    CurrencyConversionInput self,
     SseSerializer serializer,
   );
 
@@ -1695,6 +1763,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_day_group_dto(DayGroupDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_db_rescue_candidate_dto(
+    DbRescueCandidateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_db_rescue_info_dto(
+    DbRescueInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_deleted_detail_dto(
     DeletedDetailDto self,
     SseSerializer serializer,
@@ -1938,6 +2018,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_db_rescue_candidate_dto(
+    List<DbRescueCandidateDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_deleted_detail_dto(
     List<DeletedDetailDto> self,
     SseSerializer serializer,
@@ -2015,6 +2101,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_recycle_row_dto(
     List<RecycleRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_recycle_target_ref(
+    List<RecycleTargetRef> self,
     SseSerializer serializer,
   );
 
@@ -2142,6 +2234,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_prim_i_64_strict(
+    Int64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_overrides_status_dto(
     OverridesStatusDto self,
     SseSerializer serializer,
@@ -2157,16 +2255,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_record_i_64_i_64(
-    (PlatformInt64, PlatformInt64) self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_recycle_dto(RecycleDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_recycle_row_dto(RecycleRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_recycle_target_ref(
+    RecycleTargetRef self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_refund_dto(RefundDto self, SseSerializer serializer);
@@ -2180,6 +2278,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_reimburse_page_dto(
     ReimbursePageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rescue_verify_dto(
+    RescueVerifyDto self,
     SseSerializer serializer,
   );
 

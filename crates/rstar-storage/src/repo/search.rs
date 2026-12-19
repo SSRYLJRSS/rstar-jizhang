@@ -113,6 +113,20 @@ pub struct SearchRepo<'a> {
     conn: &'a Connection,
 }
 
+/// 分页搜索全量合计（A05）：`expense_cents`/`income_cents` 复用 `Detail::regular_stat_delta()`，
+/// `matched_net_cents` 为全部命中行扣退款净额（不排除 `bx_state <> 0` / `not_include`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchPageTotals {
+    /// 全量命中条数
+    pub total_count: i64,
+    /// 普通支出净额合计（分，复用 `regular_stat_delta`）
+    pub expense_cents: i64,
+    /// 普通收入净额合计（分，复用 `regular_stat_delta`）
+    pub income_cents: i64,
+    /// 全部命中行扣退款净额（分；不排除 `bx_state <> 0` / `not_include`）
+    pub matched_net_cents: i64,
+}
+
 impl<'a> SearchRepo<'a> {
     /// 基于连接构造。
     pub fn new(conn: &'a Connection) -> Self {
@@ -121,26 +135,57 @@ impl<'a> SearchRepo<'a> {
 
     /// 执行明细搜索，返回命中行（按 [`SearchFilter::sort`] 排序）。
     pub fn search(&self, f: &SearchFilter) -> Result<Vec<Detail>, StorageError> {
-        Ok(self.search_page(f)?.0)
+        Ok(self.search_page_with_totals(f)?.0)
     }
 
     /// 分页搜索：返回（当前页行, 全量命中数, 全量金额合计）。
     ///
     /// 合计由 SQL 对**全部匹配行**聚合，不是当前页求和（RP-33）。
     pub fn search_page(&self, f: &SearchFilter) -> Result<(Vec<Detail>, i64, i64), StorageError> {
+        let (rows, totals) = self.search_page_with_totals(f)?;
+        Ok((rows, totals.total_count, totals.matched_net_cents))
+    }
+
+    /// 分页搜索（A05 口径）：返回当前页行与全量分项合计。
+    pub fn search_page_with_totals(
+        &self,
+        f: &SearchFilter,
+    ) -> Result<(Vec<Detail>, SearchPageTotals), StorageError> {
         let (where_sql, base_args) = build_where(f);
-        let count_sql = format!(
-            "SELECT COUNT(*), COALESCE(SUM(d.amount_cents), 0)
+        let totals_sql = format!(
+            "SELECT d.detail_type, d.amount_cents, d.refund_amount_cents,
+                    d.not_include, d.bx_state, d.is_pre, d.paid, d.deleted
              FROM details d
              LEFT JOIN categories c ON c.id = d.category_id
              LEFT JOIN type_groups g ON g.id = d.group_id
              {where_sql}"
         );
-        let (total_count, total_amount_cents) = self.conn.query_row(
-            &count_sql,
-            rusqlite::params_from_iter(base_args.clone()),
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let mut totals = SearchPageTotals::default();
+        let mut t_stmt = self.conn.prepare(&totals_sql)?;
+        let t_rows = t_stmt.query_map(rusqlite::params_from_iter(base_args.clone()), |r| {
+            Ok(Detail {
+                detail_type: r.get(0)?,
+                amount_cents: r.get(1)?,
+                refund_amount_cents: r.get(2)?,
+                not_include: r.get(3)?,
+                bx_state: r.get(4)?,
+                is_pre: r.get(5)?,
+                paid: r.get(6)?,
+                deleted: r.get(7)?,
+                ..Default::default()
+            })
+        })?;
+        for row in t_rows {
+            let d = row?;
+            totals.total_count += 1;
+            let (inc, exp) = d.regular_stat_delta();
+            totals.income_cents = totals.income_cents.saturating_add(inc);
+            totals.expense_cents = totals.expense_cents.saturating_add(exp);
+            let net = d
+                .amount_cents
+                .saturating_sub(d.refund_amount_cents.unwrap_or(0));
+            totals.matched_net_cents = totals.matched_net_cents.saturating_add(net);
+        }
 
         let mut sql = format!(
             "SELECT d.* FROM details d
@@ -158,7 +203,7 @@ impl<'a> SearchRepo<'a> {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args), DetailRepo::map)?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        Ok((rows, total_count, total_amount_cents))
+        Ok((rows, totals))
     }
 
     /// 最近使用的备注：非空去重，按最近一次使用时间（`MAX(time_ms)`）倒序。
@@ -235,7 +280,8 @@ fn build_where(f: &SearchFilter) -> (String, Vec<Value>) {
         args.push(Value::Integer(v));
     }
     if let Some(v) = f.account_id {
-        sql.push_str(" AND d.account_id = ?");
+        sql.push_str(" AND (d.account_id = ? OR d.target_account_id = ?)");
+        args.push(Value::Integer(v));
         args.push(Value::Integer(v));
     }
     if let Some(v) = f.currency_id {
@@ -560,5 +606,110 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].remark.as_deref(), Some("real_photo"));
+    }
+
+    #[test]
+    fn account_filter_matches_transfer_target_leg() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        let card = crate::repo::account::AccountRepo::new(&conn)
+            .insert(&crate::repo::account::Account {
+                book_id: book,
+                kind: 1,
+                name: "信用卡A".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        // 普通支出在账户 1，还款转账从账户 1 -> card。
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: book,
+                detail_type: detail_type::EXPENSE,
+                time_ms: 1_000,
+                amount_cents: 500,
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                ..Default::default()
+            })
+            .unwrap();
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: book,
+                detail_type: detail_type::TRANSFER,
+                time_ms: 2_000,
+                amount_cents: 800,
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                target_account_id: Some(card),
+                ..Default::default()
+            })
+            .unwrap();
+        let (rows, totals) = SearchRepo::new(&conn)
+            .search_page_with_totals(&SearchFilter {
+                book_id: book,
+                account_id: Some(card),
+                limit: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].detail_type, detail_type::TRANSFER);
+        assert_eq!(rows[0].target_account_id, Some(card));
+        assert_eq!(totals.total_count, 1);
+        assert_eq!(totals.expense_cents, 0);
+        assert_eq!(totals.income_cents, 0);
+        assert_eq!(totals.matched_net_cents, 800);
+    }
+
+    #[test]
+    fn search_totals_regular_vs_bx_state_matched_net() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        // 普通支出 1000 退 200 -> 净 800
+        // 普通收入 600
+        // 已报销支出(bx_state=2) 500 退 100 -> 净 400（不计入 regular，计入 matched_net）
+        // 不计收支支出(not_include=1) 300（不计入 regular，计入 matched_net）
+        let insert = |dt: i32, amt: i64, ref_amt: Option<i64>, bx: i32, ni: bool| {
+            DetailRepo::new(&conn)
+                .insert(&Detail {
+                    book_id: book,
+                    detail_type: dt,
+                    time_ms: 1_000,
+                    amount_cents: amt,
+                    refund_amount_cents: ref_amt,
+                    account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                    bx_state: bx,
+                    not_include: ni,
+                    ..Default::default()
+                })
+                .unwrap();
+        };
+        insert(detail_type::EXPENSE, 1_000, Some(200), 0, false);
+        insert(detail_type::INCOME, 600, None, 0, false);
+        insert(detail_type::EXPENSE, 500, Some(100), 2, false);
+        insert(detail_type::EXPENSE, 300, None, 0, true);
+
+        let (_, all_totals) = SearchRepo::new(&conn)
+            .search_page_with_totals(&SearchFilter {
+                book_id: book,
+                limit: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(all_totals.total_count, 4);
+        assert_eq!(all_totals.expense_cents, 800);
+        assert_eq!(all_totals.income_cents, 600);
+        assert_eq!(all_totals.matched_net_cents, 800 + 600 + 400 + 300);
+
+        let (_, bx_totals) = SearchRepo::new(&conn)
+            .search_page_with_totals(&SearchFilter {
+                book_id: book,
+                bx_state: Some(2),
+                limit: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(bx_totals.total_count, 1);
+        assert_eq!(bx_totals.expense_cents, 0);
+        assert_eq!(bx_totals.income_cents, 0);
+        assert_eq!(bx_totals.matched_net_cents, 400);
     }
 }

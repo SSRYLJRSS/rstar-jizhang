@@ -578,6 +578,7 @@ pub(crate) fn resolve_detail_amount_for_edit(
 }
 
 /// 连接级 [`crate::api::convert_currency_amount`]。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn convert_currency_amount_on(
     conn: &Connection,
     input: CurrencyConversionInput,
@@ -1190,6 +1191,7 @@ pub(crate) fn fx_clear_manual_rate_on(
 
 // ---------- 汇率查询 ----------
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn normalize_iso_code(raw: &str) -> Result<String, StorageError> {
     let code = raw.trim().to_ascii_uppercase();
     if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -1201,6 +1203,7 @@ fn normalize_iso_code(raw: &str) -> Result<String, StorageError> {
     Ok(code)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn find_currency_for_lookup(
     conn: &Connection,
     normalized_code: &str,
@@ -1247,6 +1250,7 @@ fn find_currency_for_lookup(
 }
 
 /// 查询 from → to 在交易日的汇率（只读；方向 from→to，与换算共用解析优先级）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn fx_lookup_rate_on(
     conn: &Connection,
     from_code: String,

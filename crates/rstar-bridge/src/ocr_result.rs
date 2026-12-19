@@ -108,9 +108,9 @@ pub(crate) fn confirm_error_code(error: &ConfirmError<ConfirmDraftError>) -> i32
         ConfirmError::Core(ConfirmDraftError::BookCurrencyMismatch(_)) => {
             CONFIRM_BOOK_CURRENCY_MISMATCH
         }
-        ConfirmError::Core(ConfirmDraftError::CurrencyUnavailable(_)) => {
-            CONFIRM_CURRENCY_UNAVAILABLE
-        }
+        ConfirmError::Core(
+            ConfirmDraftError::CurrencyUnavailable(_) | ConfirmDraftError::BookDeleted(_),
+        ) => CONFIRM_CURRENCY_UNAVAILABLE,
         ConfirmError::Core(
             ConfirmDraftError::LegacyAuditPending(_) | ConfirmDraftError::Storage(_),
         ) => CONFIRM_FAILED,

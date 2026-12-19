@@ -180,6 +180,8 @@ DetailDto _editDetail({
   int preferentialCents = 0,
   int feeCents = 0,
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: comboGroupId,
   id: 5,
   detailType: 0,
@@ -237,6 +239,8 @@ DetailDto _loanDetail({
   int currencyAmountCents = 0,
   int dueDateMs = 0,
 }) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: 5,
   detailType: 3,

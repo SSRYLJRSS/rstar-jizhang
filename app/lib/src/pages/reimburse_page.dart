@@ -192,7 +192,7 @@ class _ReimbursePageState extends State<ReimbursePage>
         _pendingCount = pending.totalCount;
         _pendingHasMore = pending.hasMore && pending.rows.isNotEmpty;
         _doneRows = done.rows;
-        _doneTotal = done.totalAmountCents;
+        _doneTotal = done.matchedNetCents;
         _doneCount = done.totalCount;
         _doneHasMore = done.hasMore && done.rows.isNotEmpty;
         _loading = false;
@@ -252,7 +252,7 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (!mounted) return;
       setState(() {
         _doneRows = _mergeRows(_doneRows, page.rows);
-        _doneTotal = page.totalAmountCents;
+        _doneTotal = page.matchedNetCents;
         _doneCount = page.totalCount;
         _doneHasMore = page.hasMore && page.rows.isNotEmpty;
         _loadingMoreDone = false;

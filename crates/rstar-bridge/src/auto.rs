@@ -67,6 +67,96 @@ const CONFIG_AMOUNT_COLOR_SWAP: &str = "amount_color_swap";
 
 /// 记账默认账户键（与 Flutter `create_settings_page.dart` 同键；0/空 = 用账本首个账户）。
 const CONFIG_CREATE_DEFAULT_ACCOUNT: &str = "create_default_account";
+/// 旧全局 `create_default_account` 迁至 per-book 动态键的幂等哨兵（A15）。
+pub const CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK: &str = "migrated_default_account_per_book";
+/// 应用语言配置键（`'system'` / `'zh'` / `'en'`，B03）。
+pub const CONFIG_APP_LANGUAGE: &str = "app_language";
+/// 自动记账草稿因目标账本软删而标记为失效的 configs 键前缀（A07）。
+pub const DRAFT_BOOK_DELETED_PREFIX: &str = "auto_draft_book_deleted:";
+
+/// 生成账本级默认记账账户配置键（A15）。
+pub fn default_account_config_key(book_id: i64) -> String {
+    format!("{CONFIG_CREATE_DEFAULT_ACCOUNT}_{book_id}")
+}
+
+/// 读取某账本的默认记账账户配置；缺失或非法返回 `None`（A15）。
+pub fn default_account_for_book(conn: &Connection, book_id: i64) -> Option<i64> {
+    if book_id <= 0 {
+        return None;
+    }
+    ConfigRepo::new(conn)
+        .get_i64(&default_account_config_key(book_id))
+        .ok()
+        .flatten()
+        .filter(|v| *v > 0)
+}
+
+/// 幂等迁移旧全局 `create_default_account` → `create_default_account_<book_id>`（A15）。
+///
+/// - 目标键已存在时绝不覆盖；
+/// - 账户不存在或已软删时仅清理旧键并写哨兵；
+/// - 完成后置位 `migrated_default_account_per_book = 1` 并删除旧键。
+pub fn migrate_default_account_per_book(conn: &Connection) -> Result<(), StorageError> {
+    let repo = ConfigRepo::new(conn);
+    if repo
+        .get(CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK)?
+        .as_deref()
+        == Some("1")
+    {
+        return Ok(());
+    }
+    if let Some(old_acc_id) = repo
+        .get_i64(CONFIG_CREATE_DEFAULT_ACCOUNT)?
+        .filter(|id| *id > 0)
+    {
+        let book_id: Option<i64> = conn
+            .query_row(
+                "SELECT book_id FROM accounts WHERE id = ?1 AND deleted = 0",
+                [old_acc_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(bid) = book_id {
+            let key = default_account_config_key(bid);
+            let existing = repo.get(&key)?;
+            if existing.as_deref().unwrap_or("").trim().is_empty() {
+                repo.set(&key, &old_acc_id.to_string())?;
+            }
+        } else {
+            log::warn!(
+                "default account migration: legacy account id={old_acc_id} missing or deleted"
+            );
+        }
+    }
+    conn.execute(
+        "DELETE FROM configs WHERE key = ?1",
+        [CONFIG_CREATE_DEFAULT_ACCOUNT],
+    )?;
+    repo.set(CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK, "1")?;
+    Ok(())
+}
+
+/// 从连接读取 `configs.app_language` 映射 `Lang`；缺键/`"system"`/非法值回退 `fallback`（B03）。
+pub fn app_language_from_conn(conn: &Connection, fallback: Lang) -> Lang {
+    let raw = ConfigRepo::new(conn)
+        .get(CONFIG_APP_LANGUAGE)
+        .ok()
+        .flatten();
+    match raw.as_deref().map(str::trim) {
+        Some("zh") | Some("zh-CN") | Some("zh-Hans") => Lang::Zh,
+        Some("en") | Some("en-US") => Lang::En,
+        _ => fallback,
+    }
+}
+
+/// 只读打开数据库读取 `configs.app_language`（供 JNI 自动记账面板复用，B03）。
+pub fn app_language_from_db(db_path: &Path, fallback: Lang) -> Lang {
+    let Ok(conn) = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return fallback;
+    };
+    app_language_from_conn(&conn, fallback)
+}
 
 /// 内置支持应用：`(应用 key, 包名列表)`。
 ///
@@ -487,7 +577,10 @@ pub enum ConfirmDraftError {
     /// OCR 草稿的账本或币种与当前目标不一致。
     #[error("FX_ERR:ocr_draft_book_currency_mismatch: {0}")]
     BookCurrencyMismatch(String),
-    /// OCR 草稿侧键缺失/非法、目标账本不存在/已删除，或目标账本主币不可用。
+    /// 目标账本已软删（A07）。
+    #[error("FX_ERR:book_deleted: {0}")]
+    BookDeleted(String),
+    /// OCR 草稿侧键缺失/非法、目标账本不存在，或目标账本主币不可用。
     #[error("FX_ERR:ocr_draft_currency_unavailable: {0}")]
     CurrencyUnavailable(String),
     /// 其它存储/校验错误。
@@ -511,6 +604,9 @@ impl ConfirmDraftError {
             }
             ConfirmDraftError::BookCurrencyMismatch(detail) => {
                 StorageError::Invalid(format!("FX_ERR:ocr_draft_book_currency_mismatch: {detail}"))
+            }
+            ConfirmDraftError::BookDeleted(detail) => {
+                StorageError::Invalid(format!("FX_ERR:book_deleted: {detail}"))
             }
             ConfirmDraftError::CurrencyUnavailable(detail) => {
                 StorageError::Invalid(format!("FX_ERR:ocr_draft_currency_unavailable: {detail}"))
@@ -1451,20 +1547,47 @@ fn store_once_with_options(
         return Ok(StoreResult::Disabled);
     }
     // 写入门禁（与 confirm_draft_on 同一语义）：旧非 RMB 待审计账本只读；
-    // 新非 RMB（audit=0）与已审计确认（audit=2）可写，自动记账不绕过写保护。
-    // 账本被删除时同样按「不可写入」处理，否则每笔事件都报错且永远不消费。
-    let (currency, audit): (i64, i64) = match tx.query_row(
-        "SELECT currency_id, currency_audit FROM books WHERE id = ?1 AND deleted = 0",
+    // 目标账本软删时保留草稿并标示失效状态，供用户在设置重选账本后确认（A07）。
+    let (currency, audit, book_deleted): (i64, i64, bool) = match tx.query_row(
+        "SELECT currency_id, currency_audit, deleted FROM books WHERE id = ?1",
         [cfg.book_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
     ) {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => {
-            log::warn!("自动记账目标账本不存在（可能已删除），按只读丢弃");
+            log::warn!("自动记账目标账本不存在，按只读丢弃");
             return Ok(StoreResult::Disabled);
         }
         Err(e) => return Err(e.into()),
     };
+    if book_deleted {
+        log::warn!("自动记账目标账本已软删，保留草稿并标示失效状态");
+        let app_key = app_key_for_pkg(package).unwrap_or(package);
+        let row_key = order_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|o| format!("{app_key}:{o}"));
+        let draft_id = save_draft_with_row_and_side_keys(
+            &tx,
+            &AutoDraft {
+                id: 0,
+                pkg: package.to_string(),
+                kind: bill_kind_code(draft.kind),
+                amount_cents: draft.amount,
+                time_ms: draft.occurred_at,
+                account_name: account_name.unwrap_or_default().to_string(),
+                target_name: target_name.unwrap_or_default().to_string(),
+                category_name: category_name.unwrap_or_default().to_string(),
+                note: draft.note.clone(),
+                created_ms: now_ms,
+            },
+            row_key.as_deref(),
+            options.draft_side_keys.as_ref(),
+        )?;
+        ConfigRepo::new(&tx).set(&format!("{DRAFT_BOOK_DELETED_PREFIX}{draft_id}"), "1")?;
+        tx.commit()?;
+        return Ok(StoreResult::Drafted { draft_id });
+    }
     if currency != seed::RMB_ID && audit == 1 {
         log::warn!("自动记账目标账本为旧非 RMB 待审计账本，按只读丢弃");
         return Ok(StoreResult::Disabled);
@@ -2282,20 +2405,25 @@ fn validate_confirm_target(
     cfg: &AutoConfig,
     draft_id: i64,
 ) -> Result<(), ConfirmDraftError> {
-    // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
-    let (currency, audit): (i64, i64) = match conn.query_row(
-        "SELECT currency_id, currency_audit FROM books WHERE id = ?1 AND deleted = 0",
+    // 写入门禁：旧非 RMB 待审计账本只读；目标账本软删返 FX_ERR:book_deleted:（A07）。
+    let (currency, audit, book_deleted): (i64, i64, bool) = match conn.query_row(
+        "SELECT currency_id, currency_audit, deleted FROM books WHERE id = ?1",
         [cfg.book_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
     ) {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             return Err(ConfirmDraftError::CurrencyUnavailable(
-                "目标账本不存在或已删除，请在自动记账设置里重新选择账本".into(),
+                "目标账本不存在，请在自动记账设置里重新选择账本".into(),
             ));
         }
         Err(e) => return Err(ConfirmDraftError::from(e)),
     };
+    if book_deleted {
+        return Err(ConfirmDraftError::BookDeleted(
+            "目标账本已删除，请在自动记账设置里重新选择账本".into(),
+        ));
+    }
     if currency != seed::RMB_ID && audit == 1 {
         return Err(ConfirmDraftError::LegacyAuditPending(
             "legacy non-RMB book awaits currency audit".into(),
@@ -2890,7 +3018,7 @@ pub(crate) fn quick_entry_on(
     let account_id = if account_id > 0 {
         account_id
     } else {
-        quick_default_account(conn, &accounts)
+        quick_default_account(conn, book_id, &accounts)
     };
     if kind == detail_type::TRANSFER {
         if target_account_id <= 0 {
@@ -2937,15 +3065,10 @@ pub(crate) fn quick_entry_on(
     .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))
 }
 
-/// 快速记账默认账户：应用「记账默认项」指定且属于该账本时用它，否则账本首个账户。
-///
-/// 与 Flutter `create_page.dart` 的新建账单口径一致；`0` 表示账本没有账户。
-fn quick_default_account(conn: &Connection, accounts: &[Account]) -> i64 {
-    let preferred = ConfigRepo::new(conn)
-        .get_i64(CONFIG_CREATE_DEFAULT_ACCOUNT)
-        .ok()
-        .flatten()
-        .unwrap_or(0);
+/// 快速记账默认账户：按账本动态键 `create_default_account_<bookId>` 读取；
+/// 缺失或不属于该账本时回退该账本首个账户（A15）。
+fn quick_default_account(conn: &Connection, book_id: i64, accounts: &[Account]) -> i64 {
+    let preferred = default_account_for_book(conn, book_id).unwrap_or(0);
     if preferred > 0 && accounts.iter().any(|a| a.id == preferred) {
         preferred
     } else {
@@ -2961,7 +3084,7 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
     let book_id = current_book_id(conn);
     let book = BookRepo::new(conn).get(book_id)?;
     let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
-    let account_id = quick_default_account(conn, &accounts);
+    let account_id = quick_default_account(conn, book_id, &accounts);
     let swap_amount_colors = ConfigRepo::new(conn)
         .get(CONFIG_AMOUNT_COLOR_SWAP)?
         .map(|v| v.trim() == "1")
@@ -5634,7 +5757,10 @@ mod tests {
         let conn = seeded();
         let preferred = insert_account(&conn, seed::DEFAULT_BOOK_ID, "常用卡");
         ConfigRepo::new(&conn)
-            .set(CONFIG_CREATE_DEFAULT_ACCOUNT, &preferred.to_string())
+            .set(
+                &default_account_config_key(rstar_storage::seed::DEFAULT_BOOK_ID),
+                &preferred.to_string(),
+            )
             .unwrap();
         let id = quick_entry_on(
             &conn,
@@ -7043,7 +7169,7 @@ mod tests {
             category_name: String::new(),
             note: "测试".into(),
         };
-        // store_once_with_options：目标账本软删 → 视为不可写 Disabled，零写入
+        // A07: 目标账本软删 → 保留草稿并标示失效状态，不直接入账明细
         let res = store_once_with_options(
             &db_path,
             "com.eg.android.AlipayGphone",
@@ -7060,15 +7186,25 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert!(matches!(res, StoreResult::Disabled), "{res:?}");
+        let drafted_id = match res {
+            StoreResult::Drafted { draft_id } => draft_id,
+            other => panic!("expected Drafted on soft-deleted book, got {other:?}"),
+        };
         assert_eq!(details_count(&conn), 0);
+        assert_eq!(
+            ConfigRepo::new(&conn)
+                .get(&format!("{DRAFT_BOOK_DELETED_PREFIX}{drafted_id}"))
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
 
-        // validate_confirm_target / confirm_draft_on：目标账本软删 → 拒绝 CurrencyUnavailable
+        // validate_confirm_target / confirm_draft_on：目标账本软删 → 稳定 FX_ERR:book_deleted:
         let cfg = auto_config(&conn).unwrap();
         let draft_id = save_draft(&conn, &auto_draft(200, now)).unwrap();
         let v_err = validate_confirm_target(&conn, &cfg, draft_id).unwrap_err();
         assert!(
-            matches!(v_err, ConfirmDraftError::CurrencyUnavailable(_)),
+            matches!(v_err, ConfirmDraftError::BookDeleted(_)),
             "{v_err:?}"
         );
         let c_err = confirm_draft_on(
@@ -7086,9 +7222,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(c_err, ConfirmDraftError::CurrencyUnavailable(_)),
+            matches!(c_err, ConfirmDraftError::BookDeleted(_)),
             "{c_err:?}"
         );
+        assert!(c_err
+            .into_storage_error()
+            .to_string()
+            .contains("FX_ERR:book_deleted:"));
 
         // 切回有效默认账本后，已软删分类必须在 confirm_draft_on 被拒绝
         cfg_repo
@@ -7173,6 +7313,76 @@ mod tests {
         assert!(same_amount_hint(&conn, book2, &bill, now, Lang::Zh)
             .unwrap()
             .is_some());
+    }
+
+    #[test]
+    fn a15_default_account_per_book_migration_is_idempotent_and_no_overwrite() {
+        let conn = seeded();
+        let acc_repo = AccountRepo::new(&conn);
+        let acc1 = acc_repo
+            .insert(&Account {
+                book_id: 1,
+                name: "卡1".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let acc2 = acc_repo
+            .insert(&Account {
+                book_id: 1,
+                name: "卡2".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cfg = ConfigRepo::new(&conn);
+        assert_eq!(default_account_for_book(&conn, 1), None);
+        // 目标键已存在时不覆盖，仅清理旧键并写哨兵
+        cfg.set(CONFIG_CREATE_DEFAULT_ACCOUNT, &acc1.to_string())
+            .unwrap();
+        cfg.set(&default_account_config_key(1), &acc2.to_string())
+            .unwrap();
+        migrate_default_account_per_book(&conn).unwrap();
+        assert_eq!(default_account_for_book(&conn, 1), Some(acc2));
+        assert_eq!(cfg.get(CONFIG_CREATE_DEFAULT_ACCOUNT).unwrap(), None);
+        assert_eq!(
+            cfg.get(CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK)
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+        // 哨兵存在时二次运行完全幂等
+        cfg.set(CONFIG_CREATE_DEFAULT_ACCOUNT, &acc1.to_string())
+            .unwrap();
+        migrate_default_account_per_book(&conn).unwrap();
+        assert_eq!(default_account_for_book(&conn, 1), Some(acc2));
+
+        // 无哨兵且无目标键时迁入对应账本
+        conn.execute(
+            "DELETE FROM configs WHERE key IN (?1, ?2)",
+            [
+                CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK,
+                &default_account_config_key(1),
+            ],
+        )
+        .unwrap();
+        migrate_default_account_per_book(&conn).unwrap();
+        assert_eq!(default_account_for_book(&conn, 1), Some(acc1));
+        assert_eq!(default_account_for_book(&conn, 999), None);
+    }
+
+    #[test]
+    fn b03_app_language_from_conn_maps_values_and_default() {
+        let conn = seeded();
+        assert_eq!(app_language_from_conn(&conn, Lang::Zh), Lang::Zh);
+        assert_eq!(app_language_from_conn(&conn, Lang::En), Lang::En);
+        let cfg = ConfigRepo::new(&conn);
+        cfg.set(CONFIG_APP_LANGUAGE, "en").unwrap();
+        assert_eq!(app_language_from_conn(&conn, Lang::Zh), Lang::En);
+        cfg.set(CONFIG_APP_LANGUAGE, "zh").unwrap();
+        assert_eq!(app_language_from_conn(&conn, Lang::En), Lang::Zh);
+        cfg.set(CONFIG_APP_LANGUAGE, "system").unwrap();
+        assert_eq!(app_language_from_conn(&conn, Lang::En), Lang::En);
+        cfg.set(CONFIG_APP_LANGUAGE, "fr").unwrap();
+        assert_eq!(app_language_from_conn(&conn, Lang::Zh), Lang::Zh);
     }
 }
 

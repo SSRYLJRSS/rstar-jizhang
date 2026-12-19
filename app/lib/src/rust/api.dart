@@ -7,9 +7,42 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `collect_photo_files`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+
+/// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
+Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
+    RustLib.instance.api.crateApiInspectDbRescue(dir: dir);
+
+/// 只读校验救援候选并签发确认令牌（A17 / ADR-0087）。
+Future<RescueVerifyDto> verifyRescueCandidate({
+  required String dir,
+  required String candidateId,
+}) => RustLib.instance.api.crateApiVerifyRescueCandidate(
+  dir: dir,
+  candidateId: candidateId,
+);
+
+/// 在写门内原子提交数据库救援；失败自动还原损坏原现场（A17 / ADR-0087）。
+Future<AppInfo> commitDbRescue({
+  required String dir,
+  required String candidateId,
+  required String confirmToken,
+}) => RustLib.instance.api.crateApiCommitDbRescue(
+  dir: dir,
+  candidateId: candidateId,
+  confirmToken: confirmToken,
+);
+
+/// 清理救援现场：仅在成功恢复确认后或显式二次放弃确认时允许（A17 / ADR-0087）。
+Future<void> discardDbRescueArtifacts({
+  required String dir,
+  required String confirmToken,
+}) => RustLib.instance.api.crateApiDiscardDbRescueArtifacts(
+  dir: dir,
+  confirmToken: confirmToken,
+);
 
 /// 查询迁移预览（仅 pending；v13/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
 Future<MigrationPreviewDto> getMigrationPreview({required String dir}) =>
@@ -31,22 +64,6 @@ Future<AppInfo> confirmMigration({
 Future<AppInfo> openDb({required String dir}) =>
     RustLib.instance.api.crateApiOpenDb(dir: dir);
 
-/// 首页汇总：今日（本地日 0 点起 24h）+ 本账单月。
-///
-/// 时间换算全部在 Rust 侧（`timeutil`）：Dart 只传 `now_ms` 与 `utc_offset_ms`；
-/// `month_start` 为账单月起算日（来自 [`open_db`] 的 `AppInfo.month_start`）。
-Future<HomeSummary> homeSummary({
-  required PlatformInt64 bookId,
-  required PlatformInt64 nowMs,
-  required PlatformInt64 utcOffsetMs,
-  required PlatformInt64 monthStart,
-}) => RustLib.instance.api.crateApiHomeSummary(
-  bookId: bookId,
-  nowMs: nowMs,
-  utcOffsetMs: utcOffsetMs,
-  monthStart: monthStart,
-);
-
 /// 首页汇总（RP-02，显式本地窗口版）：今日与账单月窗口由 Dart 用设备本地
 /// 日历算好（`app/lib/src/calendar.dart`），Rust 只按 `[start, end)` 聚合。
 ///
@@ -66,20 +83,6 @@ Future<HomeSummary> homeSummaryWindow({
   monthEndMs: monthEndMs,
 );
 
-/// 首页「最近明细」：本账单月窗口内未删明细，按时间倒序。
-///
-/// 复用 `list_by_range`（无新增 SQL）；WP-11 仅首页展示，Rust 侧截断前 50 条
-/// （完整月列表属 WP-12 明细页），阈值写死于此并注释，Dart 无需感知。
-Future<List<DetailDto>> listRecent({
-  required PlatformInt64 bookId,
-  required PlatformInt64 startMs,
-  required PlatformInt64 endMs,
-}) => RustLib.instance.api.crateApiListRecent(
-  bookId: bookId,
-  startMs: startMs,
-  endMs: endMs,
-);
-
 /// 只更新一笔明细的图片引用（`details.img_json`）。
 ///
 /// 组合账单的图片挂组根（首片）；传任一分片 id 都写到组根。
@@ -95,51 +98,6 @@ Future<PlatformInt64> setDetailPhotos({
 /// 按主键取明细（WP-12 编辑回填：Dart 据此 prefill 记账页）。
 Future<DetailDto> getDetail({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiGetDetail(id: id);
-
-/// 更新明细（WP-12 编辑流；支出/收入/转账/借贷可编辑，系统行仍拒绝）。
-///
-/// 口径同旧 UI `save_draft` 编辑分支：**先读旧值**再全量 `update`——
-/// - 旧账户 ∪ 新账户（转账双向）逐一重算余额；
-/// - `from_src` 保持原样（手动/自动/导入不因编辑改变）；
-/// - 其余未在参数面的列（报销状态/不计入/商家/图片/分期/周期等）一律保留——
-///   旧 DB 导入行可能带有这些标记，禁止被编辑清空（WP-11「可空 0」约定下
-///   Dart 不回传它们，由本函数从旧值承接）；
-/// - 币种（多币种 Stage 1）：`amount_cents` 为所选币种的原币金额，由服务端按
-///   `local_date` 解析汇率换算账本主币并写完整快照；`currency_id=0` 为账本主币直记。
-Future<void> updateDetail({
-  required PlatformInt64 id,
-  required PlatformInt64 detailType,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required PlatformInt64 accountId,
-  required PlatformInt64 targetAccountId,
-  required PlatformInt64 occurredAtMs,
-  required PlatformInt64 nowMs,
-  required String remark,
-  required PlatformInt64 currencyId,
-  required String localDate,
-}) => RustLib.instance.api.crateApiUpdateDetail(
-  id: id,
-  detailType: detailType,
-  amountCents: amountCents,
-  groupId: groupId,
-  categoryId: categoryId,
-  accountId: accountId,
-  targetAccountId: targetAccountId,
-  occurredAtMs: occurredAtMs,
-  nowMs: nowMs,
-  remark: remark,
-  currencyId: currencyId,
-  localDate: localDate,
-);
-
-/// 软删明细（WP-12 行内删除；调用方 UI 负责两击确认）。
-///
-/// 口径同旧 UI `delete_detail`：先读旧值（软删后取不到关联账户）→ 软删 →
-/// 旧明细关联的全部账户（转账双向）重算余额。
-Future<void> softDeleteDetail({required PlatformInt64 id}) =>
-    RustLib.instance.api.crateApiSoftDeleteDetail(id: id);
 
 /// 批量软删明细（F1-04：列表多选的删除改为单事务）。
 ///
@@ -199,18 +157,6 @@ Future<List<AccountDto>> listAccounts({required PlatformInt64 bookId}) =>
 ///
 /// 月导航：上一月 = 以 `month_start_ms - 1` 为锚，下一月 = 以 `month_end_ms` 为锚
 /// （与旧 UI `list_shift_month` 完全同法）。
-Future<MonthDetailDto> dayGroups({
-  required PlatformInt64 bookId,
-  required PlatformInt64 monthStart,
-  required PlatformInt64 anchorMs,
-  required PlatformInt64 utcOffsetMs,
-}) => RustLib.instance.api.crateApiDayGroups(
-  bookId: bookId,
-  monthStart: monthStart,
-  anchorMs: anchorMs,
-  utcOffsetMs: utcOffsetMs,
-);
-
 /// 月视图明细（RP-02，显式本地窗口版）：`start_ms/end_ms` 与标题年月由 Dart
 /// 用设备本地日历算好，Rust 不再用 UTC 切本地账期。
 ///
@@ -229,35 +175,6 @@ Future<MonthDetailDto> dayGroupsWindow({
   year: year,
   month: month,
   utcOffsetMs: utcOffsetMs,
-);
-
-/// 记一笔支出（WP-11 既有入口，WP-12 起与 income/transfer/loan 共用入库路径）：
-/// `from=MANUAL`，经统一 resolver 按所选币种与交易日换算入账，入库后重算账户余额（口径同旧 UI `save_draft` 新增分支）。
-///
-/// - `amount_cents` 必须为正（金额键盘保证；此处再校验一道）；
-/// - `group_id`/`category_id`/`account_id` 由 Dart 侧选择器给出（0 = 未选）；
-/// - 币种（多币种 Stage 1）：`amount_cents` 为**所选币种的原币金额**，换算在 Rust 侧
-///   按 `local_date` 解析；`currency_id=0` 即账本主币直记。
-Future<PlatformInt64> createExpense({
-  required PlatformInt64 bookId,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required PlatformInt64 accountId,
-  required PlatformInt64 occurredAtMs,
-  required String remark,
-  required PlatformInt64 currencyId,
-  required String localDate,
-}) => RustLib.instance.api.crateApiCreateExpense(
-  bookId: bookId,
-  amountCents: amountCents,
-  groupId: groupId,
-  categoryId: categoryId,
-  accountId: accountId,
-  occurredAtMs: occurredAtMs,
-  remark: remark,
-  currencyId: currencyId,
-  localDate: localDate,
 );
 
 /// 记一笔完整保存（RP-11）：明细、借贷对方、报销与余额重算在同一事务内，
@@ -351,75 +268,6 @@ Future<Int64List> confirmPreDetails({
   required PlatformInt64 nowMs,
 }) => RustLib.instance.api.crateApiConfirmPreDetails(ids: ids, nowMs: nowMs);
 
-/// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
-Future<PlatformInt64> createIncome({
-  required PlatformInt64 bookId,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required PlatformInt64 accountId,
-  required PlatformInt64 occurredAtMs,
-  required String remark,
-  required PlatformInt64 currencyId,
-  required String localDate,
-}) => RustLib.instance.api.crateApiCreateIncome(
-  bookId: bookId,
-  amountCents: amountCents,
-  groupId: groupId,
-  categoryId: categoryId,
-  accountId: accountId,
-  occurredAtMs: occurredAtMs,
-  remark: remark,
-  currencyId: currencyId,
-  localDate: localDate,
-);
-
-/// 记一笔转账（WP-12）：转出 `account_id` → 转入 `target_account_id`（两者必须不同），
-/// 不挂分类（口径同旧 UI `build_draft`：转账 group/category 置空）。
-Future<PlatformInt64> createTransfer({
-  required PlatformInt64 bookId,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 accountId,
-  required PlatformInt64 targetAccountId,
-  required PlatformInt64 occurredAtMs,
-  required String remark,
-  required PlatformInt64 currencyId,
-  required String localDate,
-}) => RustLib.instance.api.crateApiCreateTransfer(
-  bookId: bookId,
-  amountCents: amountCents,
-  accountId: accountId,
-  targetAccountId: targetAccountId,
-  occurredAtMs: occurredAtMs,
-  remark: remark,
-  currencyId: currencyId,
-  localDate: localDate,
-);
-
-/// 记一笔借贷（WP-12）：`detail_type=BORROW`，金额恒正、方向由二级分类名映射
-/// （借入/收款 +、借出/还款 −），必须携带二级分类。
-Future<PlatformInt64> createLoan({
-  required PlatformInt64 bookId,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required PlatformInt64 accountId,
-  required PlatformInt64 occurredAtMs,
-  required String remark,
-  required PlatformInt64 currencyId,
-  required String localDate,
-}) => RustLib.instance.api.crateApiCreateLoan(
-  bookId: bookId,
-  amountCents: amountCents,
-  groupId: groupId,
-  categoryId: categoryId,
-  accountId: accountId,
-  occurredAtMs: occurredAtMs,
-  remark: remark,
-  currencyId: currencyId,
-  localDate: localDate,
-);
-
 /// 账户页数据（列表 + 净资产合计；复用 `AccountRepo::list_by_book`）。
 Future<AccountsPageDto> listAccountsFull({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListAccountsFull(bookId: bookId);
@@ -428,40 +276,6 @@ Future<AccountsPageDto> listAccountsFull({required PlatformInt64 bookId}) =>
 Future<List<SharedLimitDto>> listSharedLimits({
   required PlatformInt64 bookId,
 }) => RustLib.instance.api.crateApiListSharedLimits(bookId: bookId);
-
-/// 新建账户（口径同旧 UI `save_account_form` 新建分支）：
-/// 余额取初始余额、排序接到队尾、币种随当前账本；额度仅信用卡且 > 0 才写入。
-Future<PlatformInt64> insertAccount({
-  required PlatformInt64 bookId,
-  required String name,
-  required PlatformInt64 kind,
-  required PlatformInt64 initialBalanceCents,
-  required PlatformInt64 limitCents,
-  required bool includeInNet,
-}) => RustLib.instance.api.crateApiInsertAccount(
-  bookId: bookId,
-  name: name,
-  kind: kind,
-  initialBalanceCents: initialBalanceCents,
-  limitCents: limitCents,
-  includeInNet: includeInNet,
-);
-
-/// 编辑账户（只改名称/类型/额度/计入净资产；余额保持缓存值且不重算，
-/// 余额由明细驱动——口径同旧 UI `save_account_form` 编辑分支）。
-Future<void> updateAccount({
-  required PlatformInt64 id,
-  required String name,
-  required PlatformInt64 kind,
-  required PlatformInt64 limitCents,
-  required bool includeInNet,
-}) => RustLib.instance.api.crateApiUpdateAccount(
-  id: id,
-  name: name,
-  kind: kind,
-  limitCents: limitCents,
-  includeInNet: includeInNet,
-);
 
 /// 账户完整保存（F2-01）：新增/编辑共用；编辑不改余额（余额由明细驱动）。
 Future<PlatformInt64> saveAccountFull({required AccountSaveInput input}) =>
@@ -534,15 +348,6 @@ Future<void> renameCategory({
   required PlatformInt64 id,
   required String name,
 }) => RustLib.instance.api.crateApiRenameCategory(id: id, name: name);
-
-/// 一级分类上移/下移（整段重编号后逐项 update；口径同旧 UI `move_group`）。
-Future<void> moveGroup({required PlatformInt64 id, required bool up}) =>
-    RustLib.instance.api.crateApiMoveGroup(id: id, up: up);
-
-/// 二级分类上移/下移（`sort` 与 `common_sort` 同步重编号，保证 `ORDER BY common_sort, sort`
-/// 下顺序可见、记账页分类网格同步生效——口径同旧 UI `move_category`）。
-Future<void> moveCategory({required PlatformInt64 id, required bool up}) =>
-    RustLib.instance.api.crateApiMoveCategory(id: id, up: up);
 
 /// 一级分类整批重排（ADR-0072）：按 `group_ids` 的顺序重写同一
 /// `book_id + detail_type` 下全部一级组的 `sort`。
@@ -627,13 +432,6 @@ Future<PlatformInt64> copyTemplatesToBook({
 Future<List<CurrencyDto>> listCurrencies() =>
     RustLib.instance.api.crateApiListCurrencies();
 
-/// 设置币种汇率（×1000 整数；人民币基准币不可改，与 `save_currency` 共用写入 helper）。
-Future<void> setCurrencyRate({
-  required PlatformInt64 id,
-  required PlatformInt64 rateX1000,
-}) =>
-    RustLib.instance.api.crateApiSetCurrencyRate(id: id, rateX1000: rateX1000);
-
 /// 新增/编辑币种（id=0 恒新增；代码忽略大小写唯一；人民币只读）。
 ///
 /// 校验 + 元数据写入 + 手动汇率写入（含镜像 `rate_x1000`）+ sort 保留在同一事务。
@@ -643,14 +441,6 @@ Future<PlatformInt64> saveCurrency({required CurrencySaveInput input}) =>
 /// 软删币种（人民币不可删；被账本/账户/明细引用时拒绝）。
 Future<void> deleteCurrency({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiDeleteCurrency(id: id);
-
-/// 唯一换算入口：先账本门禁，再 0 金额/同币种短路，再按交易日解析汇率。
-///
-/// 旧非 RMB 待审计账本在短路前返回 `legacy_audit_pending`；缺率/3 位小数/
-/// 停用币种/越界均返回稳定 `FX_ERR:<code>` 错误。
-Future<CurrencyConversionDto> convertCurrencyAmount({
-  required CurrencyConversionInput input,
-}) => RustLib.instance.api.crateApiConvertCurrencyAmount(input: input);
 
 /// 读取汇率设置；错误消息以 `FX_ERR:<code>:` 开头。
 Future<FxSettingsDto> fxGetSettings() =>
@@ -697,16 +487,6 @@ Future<void> fxClearManualRate({required PlatformInt64 currencyId}) =>
     RustLib.instance.api.crateApiFxClearManualRate(currencyId: currencyId);
 
 /// 查询 from → to 在交易日的汇率（方向 from→to）；错误消息以 `FX_ERR:<code>:` 开头。
-Future<FxRateDto> fxLookupRate({
-  required String fromCode,
-  required String toCode,
-  required String localDate,
-}) => RustLib.instance.api.crateApiFxLookupRate(
-  fromCode: fromCode,
-  toCode: toCode,
-  localDate: localDate,
-);
-
 /// 合并外部币种目录；错误消息以 `FX_ERR:<code>:` 开头。
 Future<FxCatalogMergeDto> fxMergeCatalog({
   required FxCatalogMergeInput input,
@@ -742,30 +522,6 @@ Future<Int64List> expenseTrendWindows({
   windowEnds: windowEnds,
 );
 
-/// 自然年窗口 `[1/1 00:00Z, 次年 1/1 00:00Z)`（毫秒 UTC）——图表页年视图入参。
-Future<(PlatformInt64, PlatformInt64)> yearWindow({
-  required PlatformInt64 year,
-}) => RustLib.instance.api.crateApiYearWindow(year: year);
-
-/// 账单月窗口 `[起点, 终点)`（毫秒 UTC）——图表页月视图入参 + 上/下月导航锚点。
-///
-/// `anchor_ms` 落在哪个账单月就返回哪个窗口（账单月起算日 `month_start` 可能非 1）；
-/// 日历运算全在 Rust（Dart 不做日历计算，与明细页 `day_groups` 同口径）。
-Future<(PlatformInt64, PlatformInt64)> billingMonthWindow({
-  required PlatformInt64 monthStart,
-  required PlatformInt64 anchorMs,
-}) => RustLib.instance.api.crateApiBillingMonthWindow(
-  monthStart: monthStart,
-  anchorMs: anchorMs,
-);
-
-/// 元文本 → i64 分（至多两位小数；空/非法/负数 → Err）。
-///
-/// 逐字对齐旧 `ui/cycles.rs::parse_yuan_cents`（Dart 侧金额一律走 `AmountInput`
-/// 状态机，本函数用于周期/预算表单的文本兜底路径与单测）。
-Future<PlatformInt64> parseYuanCents({required String text}) =>
-    RustLib.instance.api.crateApiParseYuanCents(text: text);
-
 /// 回收站数据（六档软删对象一次取全；加载失败整页报错，单档失败为空表）。
 Future<RecycleDto> listRecycle({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListRecycle(bookId: bookId);
@@ -781,6 +537,16 @@ Future<void> restoreRecycle({
   required PlatformInt64 id,
 }) => RustLib.instance.api.crateApiRestoreRecycle(tab: tab, id: id);
 
+/// 回收站多 scope 严格 All-or-Nothing 批量恢复（B10 / ADR-0089 §6）。
+Future<BatchRecycleReportDto> restoreRecycleBatch({
+  required BatchRecycleInput input,
+}) => RustLib.instance.api.crateApiRestoreRecycleBatch(input: input);
+
+/// 回收站多 scope 严格 All-or-Nothing 批量彻底删除（B10 / ADR-0089 §6）。
+Future<BatchRecycleReportDto> purgeRecycleBatch({
+  required BatchRecycleInput input,
+}) => RustLib.instance.api.crateApiPurgeRecycleBatch(input: input);
+
 /// 回收站彻底删除（物理 DELETE；调用方 UI 负责两击确认）。
 ///
 /// 口径同旧 `purge_recycle_item`：分类/预算按存在性区分二级/一级、预算/预算组；
@@ -791,16 +557,6 @@ Future<void> purgeRecycle({
 }) => RustLib.instance.api.crateApiPurgeRecycle(tab: tab, id: id);
 
 /// 预算页数据：`anchor_ms` 所在账单月的预算 + 当期已花聚合（口径同旧 ui/budgets.rs）。
-Future<BudgetsPageDto> listBudgets({
-  required PlatformInt64 bookId,
-  required PlatformInt64 monthStartMs,
-  required PlatformInt64 utcOffsetMs,
-}) => RustLib.instance.api.crateApiListBudgets(
-  bookId: bookId,
-  monthStartMs: monthStartMs,
-  utcOffsetMs: utcOffsetMs,
-);
-
 /// 预算页数据（RP-02，显式本地窗口 + 显式月份标签版）。
 ///
 /// `month_text` 为 `YYYY-MM`，由 Dart 从本地账单月窗口起点取得；避免 Rust 用
@@ -815,23 +571,6 @@ Future<BudgetsPageDto> listBudgetsWindow({
   monthStartMs: monthStartMs,
   monthEndMs: monthEndMs,
   monthText: monthText,
-);
-
-/// 新建预算（挂 `month_start_ms` 所在账单月；排序接到队尾——口径同旧 `save_budget_form`）。
-Future<PlatformInt64> insertBudget({
-  required PlatformInt64 bookId,
-  required PlatformInt64 monthStartMs,
-  required PlatformInt64 kind,
-  required PlatformInt64 limitCents,
-  required PlatformInt64 classGroupId,
-  required PlatformInt64 classCategoryId,
-}) => RustLib.instance.api.crateApiInsertBudget(
-  bookId: bookId,
-  monthStartMs: monthStartMs,
-  kind: kind,
-  limitCents: limitCents,
-  classGroupId: classGroupId,
-  classCategoryId: classCategoryId,
 );
 
 /// 新建预算（RP-02：显式 `YYYY-MM`，避免 Rust 用 UTC 反推月份）。
@@ -874,57 +613,6 @@ Future<void> softDeleteBudget({required PlatformInt64 id}) =>
 Future<CyclesPageDto> listCycles({required PlatformInt64 bookId}) =>
     RustLib.instance.api.crateApiListCycles(bookId: bookId);
 
-/// 新建周期账单（模板写 `data_json` v1；`start_ms == next_create_ms`，同旧 UI 构造语义）。
-Future<PlatformInt64> insertCycle({
-  required PlatformInt64 bookId,
-  required String name,
-  required PlatformInt64 detailType,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 period,
-  required PlatformInt64 firstRunMs,
-  required PlatformInt64 accountId,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required String remark,
-}) => RustLib.instance.api.crateApiInsertCycle(
-  bookId: bookId,
-  name: name,
-  detailType: detailType,
-  amountCents: amountCents,
-  period: period,
-  firstRunMs: firstRunMs,
-  accountId: accountId,
-  groupId: groupId,
-  categoryId: categoryId,
-  remark: remark,
-);
-
-/// 编辑周期账单（模板全量重写；`start/next` 重置为 `first_run_ms`、`add_count` 归零
-/// ——编辑即重置执行进度，同旧 UI）。
-Future<void> updateCycle({
-  required PlatformInt64 id,
-  required String name,
-  required PlatformInt64 detailType,
-  required PlatformInt64 amountCents,
-  required PlatformInt64 period,
-  required PlatformInt64 firstRunMs,
-  required PlatformInt64 accountId,
-  required PlatformInt64 groupId,
-  required PlatformInt64 categoryId,
-  required String remark,
-}) => RustLib.instance.api.crateApiUpdateCycle(
-  id: id,
-  name: name,
-  detailType: detailType,
-  amountCents: amountCents,
-  period: period,
-  firstRunMs: firstRunMs,
-  accountId: accountId,
-  groupId: groupId,
-  categoryId: categoryId,
-  remark: remark,
-);
-
 /// 周期账单保存（v2；新建返回新 id，编辑返回原 id）。
 Future<PlatformInt64> saveCycleV2({required CycleSaveInput input}) =>
     RustLib.instance.api.crateApiSaveCycleV2(input: input);
@@ -956,10 +644,6 @@ Future<void> setCycleEnabled({
   required PlatformInt64 id,
   required bool enabled,
 }) => RustLib.instance.api.crateApiSetCycleEnabled(id: id, enabled: enabled);
-
-/// 软删周期账单（调用方 UI 负责两击确认；回收站周期档可恢复）。
-Future<void> softDeleteCycle({required PlatformInt64 id}) =>
-    RustLib.instance.api.crateApiSoftDeleteCycle(id: id);
 
 /// 删除周期账单（可选连带软删它生成的明细并重算余额）。
 ///
@@ -996,13 +680,6 @@ Future<PlatformInt64> executeCycleEarly({
   nextAfterMs: nextAfterMs,
 );
 
-/// 触发周期补跑（storage 引擎，幂等：同一 `next_create_ms` 不重复生成）。
-///
-/// 口径同旧 `run_due_cycles`：调用方（保存周期后 / 进页时）传当前时间即可；
-/// 引擎在事务内「插账单 + 推进 next + 计数」，中断整体回滚。
-Future<CycleRunReportDto> runDueCycles({required PlatformInt64 nowMs}) =>
-    RustLib.instance.api.crateApiRunDueCycles(nowMs: nowMs);
-
 /// 按宿主提供的本地日历序列补跑周期（RP-05；替代 Flutter 侧 `run_due_cycles`）。
 ///
 /// Rust 不猜时区：月/季/年/DST 的推进由 Dart `DateTime` 完成；这里只校验
@@ -1015,10 +692,6 @@ Future<CycleRunReportDto> runCyclesWithSchedule({
   items: items,
   nowMs: nowMs,
 );
-
-/// 待报销列表（仅支出 + `bx_state=1` + 未删；合计在 Rust 侧对全量求和）。
-Future<ReimbursePageDto> listWaitReimburse({required PlatformInt64 bookId}) =>
-    RustLib.instance.api.crateApiListWaitReimburse(bookId: bookId);
 
 /// 待报销分页（RP-33）：全量合计 + 稳定排序 + offset 翻页。
 Future<ReimbursePageDto> listWaitReimbursePage({
@@ -1122,27 +795,7 @@ Future<List<String>> recentRemarks({
   required PlatformInt64 limit,
 }) => RustLib.instance.api.crateApiRecentRemarks(bookId: bookId, limit: limit);
 
-/// 搜索明细（关键词 + 组合过滤 + 分页）。
-///
-/// 关键词：备注 / 分类名 / 组名 / 标签名 / 商家名 模糊匹配；
-/// 以 `>` `>=` `<` `<=` `=` 开头（如 `>100`、`=88.5`、`<=50`）时按金额比较。
-/// 过滤条件见 [`SearchFilterDto`]；排序默认时间倒序（`sort_by_amount` 可切金额排序）。
-Future<List<DetailDto>> searchDetails({
-  required PlatformInt64 bookId,
-  required String keyword,
-  required SearchFilterDto filter,
-  required PlatformInt64 limit,
-  required PlatformInt64 offset,
-}) => RustLib.instance.api.crateApiSearchDetails(
-  bookId: bookId,
-  keyword: keyword,
-  filter: filter,
-  limit: limit,
-  offset: offset,
-);
-
-/// 分页搜索（RP-33）：`offset` 翻页，`hasMore/totalCount/totalAmountCents`
-/// 由 Rust 对全部匹配行计算；排序含 id tie-breaker，翻页不重不漏。
+/// 分页搜索（RP-33 / A05）：`offset` 翻页，全量计数与分项合计由 Rust 对全部匹配行计算。
 Future<SearchPageDto> searchDetailsPage({
   required PlatformInt64 bookId,
   required String keyword,
@@ -1246,9 +899,6 @@ Future<void> autoDiscardDraft({required PlatformInt64 draftId}) =>
 ///
 /// 预览接口固定中文：真实面板由 JNI 调 `panel_json(..., lang)` 跟随系统语言，
 /// 这里只用于开发预览，不参与线上文案。
-Future<String> autoPanelJson({required PlatformInt64 draftId}) =>
-    RustLib.instance.api.crateApiAutoPanelJson(draftId: draftId);
-
 /// 预览悬浮窗（WP-23a2 验收用）：造一条合成草稿，返回草稿 id。
 ///
 /// Dart 拿到 id 后经平台通道 `showPreviewPanel(id)` 让无障碍服务弹面板
@@ -1487,20 +1137,6 @@ Future<void> setDetailsChecked({
 }) => RustLib.instance.api.crateApiSetDetailsChecked(
   detailIds: detailIds,
   checked: checked,
-);
-
-/// 账户对账：把余额校准到实际值，差额落一条系统明细（`from_src=7`）。
-///
-/// 返回差额（实际 − 账面；正 = 少记，负 = 多记）。差额为 0 时不落明细，
-/// 仍会把账户标记为已核对。余额重算与标记在同一事务内。
-Future<PlatformInt64> reconcileAccount({
-  required PlatformInt64 accountId,
-  required PlatformInt64 actualBalanceCents,
-  required PlatformInt64 nowMs,
-}) => RustLib.instance.api.crateApiReconcileAccount(
-  accountId: accountId,
-  actualBalanceCents: actualBalanceCents,
-  nowMs: nowMs,
 );
 
 /// 对账 v2：调整最近一条对账差额（`from_src=7`）而不是不断追加新行。
@@ -1947,17 +1583,29 @@ class AccountSaveInput {
   /// 信用卡最大/共享额度（分；仅信用卡）
   final PlatformInt64 maxLimitCents;
 
-  /// 卡号末四位/掩码（敏感，仅展示用途）
-  final String cardNum;
+  /// 卡号末四位/掩码（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
+  final String? cardNum;
 
-  /// 图标名（空 = 默认）
-  final String icon;
+  /// 是否清空卡号（编辑态；与 `card_num: Some(_)` 互斥；新建态忽略；A12）
+  final bool clearCardNum;
 
-  /// 到期时间（毫秒 UTC；0 = 无）
-  final PlatformInt64 expireDateMs;
+  /// 图标名（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
+  final String? icon;
 
-  /// 共享额度组名（空 = 不共享）
-  final String sharedLimitGroup;
+  /// 是否清空图标名（编辑态；与 `icon: Some(_)` 互斥；新建态忽略；A12）
+  final bool clearIcon;
+
+  /// 到期时间（毫秒 UTC；三态：编辑时 `None`=保持原值，`Some(v>0)`=更新；A12）
+  final PlatformInt64? expireDateMs;
+
+  /// 是否清空到期时间（编辑态；与 `expire_date_ms: Some(_)` 互斥；新建态忽略；A12）
+  final bool clearExpireDateMs;
+
+  /// 共享额度组名（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
+  final String? sharedLimitGroup;
+
+  /// 是否清空共享额度组名（编辑态；与 `shared_limit_group: Some(_)` 互斥；新建态忽略；A12）
+  final bool clearSharedLimitGroup;
 
   /// 账单日归属（0 当天归本期 / 1 归下期）
   final PlatformInt64 billingDayMode;
@@ -1981,10 +1629,14 @@ class AccountSaveInput {
     required this.repayDayType,
     required this.hideType,
     required this.maxLimitCents,
-    required this.cardNum,
-    required this.icon,
-    required this.expireDateMs,
-    required this.sharedLimitGroup,
+    this.cardNum,
+    required this.clearCardNum,
+    this.icon,
+    required this.clearIcon,
+    this.expireDateMs,
+    required this.clearExpireDateMs,
+    this.sharedLimitGroup,
+    required this.clearSharedLimitGroup,
     required this.billingDayMode,
     required this.sort,
     required this.currencyId,
@@ -2008,9 +1660,13 @@ class AccountSaveInput {
       hideType.hashCode ^
       maxLimitCents.hashCode ^
       cardNum.hashCode ^
+      clearCardNum.hashCode ^
       icon.hashCode ^
+      clearIcon.hashCode ^
       expireDateMs.hashCode ^
+      clearExpireDateMs.hashCode ^
       sharedLimitGroup.hashCode ^
+      clearSharedLimitGroup.hashCode ^
       billingDayMode.hashCode ^
       sort.hashCode ^
       currencyId.hashCode;
@@ -2033,9 +1689,13 @@ class AccountSaveInput {
           hideType == other.hideType &&
           maxLimitCents == other.maxLimitCents &&
           cardNum == other.cardNum &&
+          clearCardNum == other.clearCardNum &&
           icon == other.icon &&
+          clearIcon == other.clearIcon &&
           expireDateMs == other.expireDateMs &&
+          clearExpireDateMs == other.clearExpireDateMs &&
           sharedLimitGroup == other.sharedLimitGroup &&
+          clearSharedLimitGroup == other.clearSharedLimitGroup &&
           billingDayMode == other.billingDayMode &&
           sort == other.sort &&
           currencyId == other.currencyId;
@@ -2275,6 +1935,12 @@ class AutoSettingsDto {
   /// 是否「先进草稿待确认」（false = 识别即入库）
   final bool draftMode;
 
+  /// 目标账本是否已软删或不存在（A07）
+  final bool targetBookDeleted;
+
+  /// 目标账本名称（供失效横幅展示；A07）
+  final String targetBookName;
+
   const AutoSettingsDto({
     required this.enabled,
     required this.notify,
@@ -2285,6 +1951,8 @@ class AutoSettingsDto {
     required this.monthCount,
     required this.totalCount,
     required this.draftMode,
+    required this.targetBookDeleted,
+    required this.targetBookName,
   });
 
   @override
@@ -2297,7 +1965,9 @@ class AutoSettingsDto {
       todayCount.hashCode ^
       monthCount.hashCode ^
       totalCount.hashCode ^
-      draftMode.hashCode;
+      draftMode.hashCode ^
+      targetBookDeleted.hashCode ^
+      targetBookName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2312,7 +1982,9 @@ class AutoSettingsDto {
           todayCount == other.todayCount &&
           monthCount == other.monthCount &&
           totalCount == other.totalCount &&
-          draftMode == other.draftMode;
+          draftMode == other.draftMode &&
+          targetBookDeleted == other.targetBookDeleted &&
+          targetBookName == other.targetBookName;
 }
 
 /// 备份文件（Dart 备份页列表行）。
@@ -2477,6 +2149,76 @@ class BackupRestorePreviewDto {
           targetBookCount == other.targetBookCount;
 }
 
+/// 回收站多 scope 原子批量操作输入（B10 / ADR-0089 §6）。
+class BatchRecycleInput {
+  /// 当前账本 id（仅约束 7 个非账本 tab；`RECYCLE_TAB_BOOK(4)` 全局豁免 `book.deleted`）
+  final PlatformInt64 bookId;
+
+  /// `0` = `targets`, `1` = `internal_tabs`, `2` = whole bin
+  final int scope;
+
+  /// `scope = 0` 时指定目标
+  final List<RecycleTargetRef> targets;
+
+  /// `scope = 1` 时指定内部 tab 常量集合（服务端白名单校验）
+  final Int64List internalTabs;
+
+  const BatchRecycleInput({
+    required this.bookId,
+    required this.scope,
+    required this.targets,
+    required this.internalTabs,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      scope.hashCode ^
+      targets.hashCode ^
+      internalTabs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchRecycleInput &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          scope == other.scope &&
+          targets == other.targets &&
+          internalTabs == other.internalTabs;
+}
+
+/// 回收站原子批量操作报告（严格 All-or-Nothing，无 `skipped`；B10 / ADR-0089 §6）。
+class BatchRecycleReportDto {
+  /// 请求处理的条目数
+  final PlatformInt64 requested;
+
+  /// 实际受影响的主条目数
+  final PlatformInt64 affected;
+
+  /// 恢复组合时连带恢复的额外分片数
+  final PlatformInt64 extraComboMembers;
+
+  const BatchRecycleReportDto({
+    required this.requested,
+    required this.affected,
+    required this.extraComboMembers,
+  });
+
+  @override
+  int get hashCode =>
+      requested.hashCode ^ affected.hashCode ^ extraComboMembers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchRecycleReportDto &&
+          runtimeType == other.runtimeType &&
+          requested == other.requested &&
+          affected == other.affected &&
+          extraComboMembers == other.extraComboMembers;
+}
+
 /// 批量修改明细（0/空 = 不修改；分类会同步其一级组）。
 class BatchUpdateInput {
   /// 目标明细
@@ -2494,12 +2236,16 @@ class BatchUpdateInput {
   /// 发生时间（毫秒 UTC；0 = 不改）
   final PlatformInt64 timeMs;
 
+  /// 逐笔发生时间（毫秒 UTC；与 `ids` 等长，保留原时分；B10）
+  final Int64List? timesMs;
+
   const BatchUpdateInput({
     required this.ids,
     required this.groupId,
     required this.categoryId,
     required this.accountId,
     required this.timeMs,
+    this.timesMs,
   });
 
   @override
@@ -2508,7 +2254,8 @@ class BatchUpdateInput {
       groupId.hashCode ^
       categoryId.hashCode ^
       accountId.hashCode ^
-      timeMs.hashCode;
+      timeMs.hashCode ^
+      timesMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2519,7 +2266,8 @@ class BatchUpdateInput {
           groupId == other.groupId &&
           categoryId == other.categoryId &&
           accountId == other.accountId &&
-          timeMs == other.timeMs;
+          timeMs == other.timeMs &&
+          timesMs == other.timesMs;
 }
 
 /// 账本行（账本页卡片：当前账本高亮 + 币种代码/月起算日副标题）。
@@ -3463,6 +3211,9 @@ class ComboSaveInput {
   /// 是否计入收支；`Some` 写每个分片
   final bool? notInclude;
 
+  /// 不计预算；`None` = 编辑保持原值/新建默认 `false`，`Some(v)` = 显式写入（A13）
+  final bool? budgetExclude;
+
   /// 已付/未付；`Some` 写每个分片
   final bool? paid;
 
@@ -3499,6 +3250,7 @@ class ComboSaveInput {
     required this.localDate,
     this.bxState,
     this.notInclude,
+    this.budgetExclude,
     this.paid,
     this.dueDateMs,
     required this.preferentialCents,
@@ -3529,6 +3281,7 @@ class ComboSaveInput {
       localDate.hashCode ^
       bxState.hashCode ^
       notInclude.hashCode ^
+      budgetExclude.hashCode ^
       paid.hashCode ^
       dueDateMs.hashCode ^
       preferentialCents.hashCode ^
@@ -3558,6 +3311,7 @@ class ComboSaveInput {
           localDate == other.localDate &&
           bxState == other.bxState &&
           notInclude == other.notInclude &&
+          budgetExclude == other.budgetExclude &&
           paid == other.paid &&
           dueDateMs == other.dueDateMs &&
           preferentialCents == other.preferentialCents &&
@@ -4628,6 +4382,102 @@ class DayGroupDto {
           rows == other.rows;
 }
 
+/// 数据库救援候选摘要（脱敏：不含绝对路径、备注或金额；A17 / ADR-0087）。
+class DbRescueCandidateDto {
+  /// 服务端会话注册表签发的不透明 ID（严禁路径字符）
+  final String candidateId;
+
+  /// 来源类型（`restore_journal_rollback` / `db_rollback` / `v12_safety` / `v13_safety` / `restore_safety` / `backup_safety`）
+  final String source;
+
+  /// 修改时间（毫秒 UTC）
+  final PlatformInt64 modifiedMs;
+
+  /// 字节大小
+  final PlatformInt64 sizeBytes;
+
+  const DbRescueCandidateDto({
+    required this.candidateId,
+    required this.source,
+    required this.modifiedMs,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      candidateId.hashCode ^
+      source.hashCode ^
+      modifiedMs.hashCode ^
+      sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DbRescueCandidateDto &&
+          runtimeType == other.runtimeType &&
+          candidateId == other.candidateId &&
+          source == other.source &&
+          modifiedMs == other.modifiedMs &&
+          sizeBytes == other.sizeBytes;
+}
+
+/// 数据库救援扫描结果（A17 / ADR-0087）。
+class DbRescueInfoDto {
+  /// 阻塞原因：`corrupt_candidate` / `rollback_incomplete` / `rules_rescue_blocked`
+  final String reason;
+
+  /// 是否存在 `.rollback-incomplete` 标记
+  final bool rollbackIncomplete;
+
+  /// 是否处于规则待救援阻塞态
+  final bool rulesRescueBlocked;
+
+  /// 是否存在 `.ledger.db.restore-journal`
+  final bool hasPendingJournal;
+
+  /// 是否已存在 `quarantine/` 隔离目录
+  final bool quarantinePresent;
+
+  /// 脱敏候选列表（优先序：restore-journal → db_dir → rstar-restore-safety → 备份目录）
+  final List<DbRescueCandidateDto> candidates;
+
+  /// 显式二次确认放弃救援时使用的不透明清理令牌（不可用于提交恢复）
+  final String abandonToken;
+
+  const DbRescueInfoDto({
+    required this.reason,
+    required this.rollbackIncomplete,
+    required this.rulesRescueBlocked,
+    required this.hasPendingJournal,
+    required this.quarantinePresent,
+    required this.candidates,
+    required this.abandonToken,
+  });
+
+  @override
+  int get hashCode =>
+      reason.hashCode ^
+      rollbackIncomplete.hashCode ^
+      rulesRescueBlocked.hashCode ^
+      hasPendingJournal.hashCode ^
+      quarantinePresent.hashCode ^
+      candidates.hashCode ^
+      abandonToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DbRescueInfoDto &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason &&
+          rollbackIncomplete == other.rollbackIncomplete &&
+          rulesRescueBlocked == other.rulesRescueBlocked &&
+          hasPendingJournal == other.hasPendingJournal &&
+          quarantinePresent == other.quarantinePresent &&
+          candidates == other.candidates &&
+          abandonToken == other.abandonToken;
+}
+
 /// 将删除的明细逐条信息。
 class DeletedDetailDto {
   /// 明细 id
@@ -4742,6 +4592,9 @@ class DetailDto {
   /// 明细 id
   final PlatformInt64 id;
 
+  /// 所属账本 id（A08）
+  final PlatformInt64 bookId;
+
   /// 账单类型（0支出/1收入/2转账/3借贷/4系统，见 `rstar_core::detail_type`）
   final PlatformInt64 detailType;
 
@@ -4835,6 +4688,9 @@ class DetailDto {
   /// 是否计入收支（`details.not_include` 取反）
   final bool includeInBudget;
 
+  /// 逐笔不计预算标记（`details.budget_exclude`，A13）
+  final bool budgetExclude;
+
   /// 是否计入普通收支统计（与余额/月报同一口径：排除软删、`not_include`、
   /// `bx_state != 0`、未结算预记；退款子单与转账/借贷不在此列）。
   ///
@@ -4864,6 +4720,7 @@ class DetailDto {
 
   const DetailDto({
     required this.id,
+    required this.bookId,
     required this.detailType,
     required this.timeMs,
     required this.amountCents,
@@ -4894,6 +4751,7 @@ class DetailDto {
     required this.importBatchId,
     required this.feeCents,
     required this.includeInBudget,
+    required this.budgetExclude,
     required this.countsInRegularStats,
     required this.paid,
     required this.dueDateMs,
@@ -4907,6 +4765,7 @@ class DetailDto {
   @override
   int get hashCode =>
       id.hashCode ^
+      bookId.hashCode ^
       detailType.hashCode ^
       timeMs.hashCode ^
       amountCents.hashCode ^
@@ -4937,6 +4796,7 @@ class DetailDto {
       importBatchId.hashCode ^
       feeCents.hashCode ^
       includeInBudget.hashCode ^
+      budgetExclude.hashCode ^
       countsInRegularStats.hashCode ^
       paid.hashCode ^
       dueDateMs.hashCode ^
@@ -4952,6 +4812,7 @@ class DetailDto {
       other is DetailDto &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          bookId == other.bookId &&
           detailType == other.detailType &&
           timeMs == other.timeMs &&
           amountCents == other.amountCents &&
@@ -4982,6 +4843,7 @@ class DetailDto {
           importBatchId == other.importBatchId &&
           feeCents == other.feeCents &&
           includeInBudget == other.includeInBudget &&
+          budgetExclude == other.budgetExclude &&
           countsInRegularStats == other.countsInRegularStats &&
           paid == other.paid &&
           dueDateMs == other.dueDateMs &&
@@ -5095,6 +4957,9 @@ class DetailSaveInput {
   /// 是否计入收支；`None` = 不修改，`Some(false)` = 不计入（RP-31）
   final bool? notInclude;
 
+  /// 不计预算；`None` = 编辑保持原值/新建默认 `false`，`Some(v)` = 显式写入（A13）
+  final bool? budgetExclude;
+
   /// 已付款/已收款；`None` = 不修改（新建时按已付），`Some(false)` = 未付（RP-31）
   final bool? paid;
 
@@ -5133,6 +4998,7 @@ class DetailSaveInput {
     this.counterpartyMemberId,
     this.bxState,
     this.notInclude,
+    this.budgetExclude,
     this.paid,
     this.dueDateMs,
     this.preferentialCents,
@@ -5163,6 +5029,7 @@ class DetailSaveInput {
       counterpartyMemberId.hashCode ^
       bxState.hashCode ^
       notInclude.hashCode ^
+      budgetExclude.hashCode ^
       paid.hashCode ^
       dueDateMs.hashCode ^
       preferentialCents.hashCode ^
@@ -5192,6 +5059,7 @@ class DetailSaveInput {
           counterpartyMemberId == other.counterpartyMemberId &&
           bxState == other.bxState &&
           notInclude == other.notInclude &&
+          budgetExclude == other.budgetExclude &&
           paid == other.paid &&
           dueDateMs == other.dueDateMs &&
           preferentialCents == other.preferentialCents &&
@@ -5539,6 +5407,10 @@ class FxRateLegDto {
           estimated == other.estimated;
 }
 
+/// 唯一换算入口：先账本门禁，再 0 金额/同币种短路，再按交易日解析汇率。
+///
+/// 旧非 RMB 待审计账本在短路前返回 `legacy_audit_pending`；缺率/3 位小数/
+/// 停用币种/越界均返回稳定 `FX_ERR:<code>` 错误。
 /// 汇率设置（字段契约见 ADR-0077）。
 class FxSettingsDto {
   /// 是否开启联网汇率
@@ -6880,6 +6752,28 @@ class RecycleRowDto {
           imported == other.imported;
 }
 
+/// 回收站批量目标引用（B10 / ADR-0089 §6）。
+class RecycleTargetRef {
+  /// 内部页签常量 `RECYCLE_TAB_*`（取值 `0..=7`）
+  final PlatformInt64 tab;
+
+  /// 目标主键 id
+  final PlatformInt64 id;
+
+  const RecycleTargetRef({required this.tab, required this.id});
+
+  @override
+  int get hashCode => tab.hashCode ^ id.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecycleTargetRef &&
+          runtimeType == other.runtimeType &&
+          tab == other.tab &&
+          id == other.id;
+}
+
 /// 一笔退款子单。
 class RefundDto {
   /// 子单 id（系统行）
@@ -7046,6 +6940,87 @@ class ReimbursePageDto {
           totalCents == other.totalCents &&
           hasMore == other.hasMore &&
           totalCount == other.totalCount;
+}
+
+/// 救援候选只读校验结果与提交确认令牌（A17 / ADR-0087）。
+class RescueVerifyDto {
+  /// 对应的不透明候选 ID
+  final String candidateId;
+
+  /// 绑定 `(candidate_id, sha256, size, mtime, target_v13_shape)` 的一次性确认令牌
+  final String confirmToken;
+
+  /// `PRAGMA quick_check` 是否为 `ok`
+  final bool quickCheckOk;
+
+  /// 候选库当前 schema 版本
+  final int schemaVersion;
+
+  /// 恢复后的目标 schema 版本（13）
+  final int targetSchemaVersion;
+
+  /// 换入前是否需沙箱升级至目标版本
+  final bool needsUpgrade;
+
+  /// 账本总数（脱敏计数）
+  final PlatformInt64 booksCount;
+
+  /// 明细总数（脱敏计数）
+  final PlatformInt64 detailsCount;
+
+  /// 字节大小
+  final PlatformInt64 sizeBytes;
+
+  /// 修改时间（毫秒 UTC）
+  final PlatformInt64 modifiedMs;
+
+  /// 文件 SHA-256 前 16 位十六进制
+  final String sha256Prefix;
+
+  const RescueVerifyDto({
+    required this.candidateId,
+    required this.confirmToken,
+    required this.quickCheckOk,
+    required this.schemaVersion,
+    required this.targetSchemaVersion,
+    required this.needsUpgrade,
+    required this.booksCount,
+    required this.detailsCount,
+    required this.sizeBytes,
+    required this.modifiedMs,
+    required this.sha256Prefix,
+  });
+
+  @override
+  int get hashCode =>
+      candidateId.hashCode ^
+      confirmToken.hashCode ^
+      quickCheckOk.hashCode ^
+      schemaVersion.hashCode ^
+      targetSchemaVersion.hashCode ^
+      needsUpgrade.hashCode ^
+      booksCount.hashCode ^
+      detailsCount.hashCode ^
+      sizeBytes.hashCode ^
+      modifiedMs.hashCode ^
+      sha256Prefix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RescueVerifyDto &&
+          runtimeType == other.runtimeType &&
+          candidateId == other.candidateId &&
+          confirmToken == other.confirmToken &&
+          quickCheckOk == other.quickCheckOk &&
+          schemaVersion == other.schemaVersion &&
+          targetSchemaVersion == other.targetSchemaVersion &&
+          needsUpgrade == other.needsUpgrade &&
+          booksCount == other.booksCount &&
+          detailsCount == other.detailsCount &&
+          sizeBytes == other.sizeBytes &&
+          modifiedMs == other.modifiedMs &&
+          sha256Prefix == other.sha256Prefix;
 }
 
 /// `.rstar` 加密备份文件（创建结果）。
@@ -7893,7 +7868,12 @@ class SearchFilterDto {
           sortByAmount == other.sortByAmount;
 }
 
-/// 搜索结果页（RP-33）：合计基于**全量**匹配行，不是当前页求和。
+/// 搜索明细（关键词 + 组合过滤 + 分页）。
+///
+/// 关键词：备注 / 分类名 / 组名 / 标签名 / 商家名 模糊匹配；
+/// 以 `>` `>=` `<` `<=` `=` 开头（如 `>100`、`=88.5`、`<=50`）时按金额比较。
+/// 过滤条件见 [`SearchFilterDto`]；排序默认时间倒序（`sort_by_amount` 可切金额排序）。
+/// 搜索结果页（RP-33 / A05）：合计基于**全量**匹配行，不是当前页求和。
 class SearchPageDto {
   /// 当前页行（已按稳定排序返回）
   final List<DetailDto> rows;
@@ -7904,14 +7884,22 @@ class SearchPageDto {
   /// 全量命中数
   final PlatformInt64 totalCount;
 
-  /// 全量金额合计（基准币分）
-  final PlatformInt64 totalAmountCents;
+  /// 普通支出净额合计（分，复用 `Detail::regular_stat_delta()`；A05）
+  final PlatformInt64 expenseCents;
+
+  /// 普通收入净额合计（分，复用 `Detail::regular_stat_delta()`；A05）
+  final PlatformInt64 incomeCents;
+
+  /// 全部命中行扣退款净额（分；不排除 `bx_state<>0`/`not_include`，供报销页合计；A05）
+  final PlatformInt64 matchedNetCents;
 
   const SearchPageDto({
     required this.rows,
     required this.hasMore,
     required this.totalCount,
-    required this.totalAmountCents,
+    required this.expenseCents,
+    required this.incomeCents,
+    required this.matchedNetCents,
   });
 
   @override
@@ -7919,7 +7907,9 @@ class SearchPageDto {
       rows.hashCode ^
       hasMore.hashCode ^
       totalCount.hashCode ^
-      totalAmountCents.hashCode;
+      expenseCents.hashCode ^
+      incomeCents.hashCode ^
+      matchedNetCents.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -7929,7 +7919,9 @@ class SearchPageDto {
           rows == other.rows &&
           hasMore == other.hasMore &&
           totalCount == other.totalCount &&
-          totalAmountCents == other.totalAmountCents;
+          expenseCents == other.expenseCents &&
+          incomeCents == other.incomeCents &&
+          matchedNetCents == other.matchedNetCents;
 }
 
 /// 共享额度组（同组额度只计一次，已用按组内负余额求和）。

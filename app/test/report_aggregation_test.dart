@@ -23,6 +23,8 @@ DetailDto detail({
   int refundCents = 0,
 }) {
   return DetailDto(
+    bookId: 1,
+    budgetExclude: false,
     comboGroupId: 0,
     id: id,
     detailType: detailType,

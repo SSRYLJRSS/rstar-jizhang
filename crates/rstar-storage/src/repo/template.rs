@@ -50,6 +50,8 @@ pub struct TemplateFields {
     pub target_account_id: i64,
     /// 备注
     pub remark: String,
+    /// 不计预算（A13；旧快照缺省为 `false`）
+    pub budget_exclude: bool,
 }
 
 impl TemplateFields {
@@ -62,7 +64,7 @@ impl TemplateFields {
         format!(
             "{{\"detailType\":{},\"amountCents\":{},\"currencyAmountCents\":{},\
              \"currencyId\":{},\"currencyRateX1000\":{},\"groupId\":{},\"categoryId\":{},\
-             \"accountId\":{},\"targetAccountId\":{},\"remark\":\"{}\"}}",
+             \"accountId\":{},\"targetAccountId\":{},\"remark\":\"{}\",\"budgetExclude\":{}}}",
             self.detail_type,
             self.amount_cents,
             currency_amount,
@@ -73,6 +75,7 @@ impl TemplateFields {
             self.account_id,
             self.target_account_id,
             json_escape(&self.remark),
+            self.budget_exclude,
         )
     }
 
@@ -109,6 +112,7 @@ impl TemplateFields {
                 .or_else(|| json_i64(src, "account2Id"))
                 .unwrap_or(0),
             remark: json_str(src, "remark").unwrap_or_default(),
+            budget_exclude: json_bool(src, "budgetExclude").unwrap_or(false),
         }
     }
 }
@@ -212,6 +216,7 @@ pub fn fields_from_detail(d: &crate::repo::Detail) -> TemplateFields {
         account_id: d.account_id.unwrap_or(0),
         target_account_id: d.target_account_id.unwrap_or(0),
         remark: d.remark.clone().unwrap_or_default(),
+        budget_exclude: d.budget_exclude,
     }
 }
 
@@ -260,6 +265,19 @@ fn json_i64(src: &str, key: &str) -> Option<i64> {
         .find(|c: char| !(c.is_ascii_digit() || c == '-'))
         .unwrap_or(rest.len());
     rest[..end].parse().ok()
+}
+
+/// 读布尔（缺失/非法 → None）。
+fn json_bool(src: &str, key: &str) -> Option<bool> {
+    let idx = value_start(src, key)?;
+    let rest = src[idx..].trim_start();
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// 读字符串（支持 \\" \\\\ \\n \\r \\t \\uXXXX 反转义）。
@@ -312,6 +330,7 @@ mod tests {
             account_id: 33,
             target_account_id: 44,
             remark: "line1\nline2\ttab".into(),
+            budget_exclude: true,
         };
         let json = f.to_json();
         assert_eq!(TemplateFields::from_json(&json), f);

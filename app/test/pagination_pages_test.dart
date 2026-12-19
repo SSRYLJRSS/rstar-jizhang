@@ -12,6 +12,8 @@ import 'package:rstar_flutter/src/pages/search_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 DetailDto _detail(int id, {int amount = 100, String name = 'row'}) => DetailDto(
+  bookId: 1,
+  budgetExclude: false,
   comboGroupId: 0,
   id: id,
   detailType: 0,
@@ -79,7 +81,9 @@ SearchPageDto _searchPage(
   rows: rows,
   hasMore: hasMore,
   totalCount: totalCount,
-  totalAmountCents: totalAmount,
+  expenseCents: 0,
+  incomeCents: 0,
+  matchedNetCents: totalAmount,
 );
 
 ReimbursePageDto _pendingPage(
