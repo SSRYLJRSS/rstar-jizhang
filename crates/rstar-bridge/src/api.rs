@@ -729,8 +729,11 @@ fn live_migration_preview(db_path: &std::path::Path) -> Result<LiveMigrationPrev
             "",
             &target_bind,
         );
-        let expected =
-            rstar_storage::migrate::MigrationExpectation::new(version, digest, logical, deleted);
+        let expected = if version == 12 {
+            rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(digest, logical)
+        } else {
+            rstar_storage::migrate::MigrationExpectation::new(version, digest, logical, deleted)
+        };
         Ok(LiveMigrationPreview {
             preview,
             expected,
@@ -752,8 +755,13 @@ fn migrate_live_db(
     })?;
     let safety = {
         let conn = Connection::open(db_path).map_err(BridgeError::from)?;
-        rstar_storage::backup::create_v12_safety_copy(&conn, dir, now_ms)
-            .map_err(BridgeError::from)?
+        if lp.expected.original_schema_version == 12 {
+            rstar_storage::backup::create_v13_safety_copy(&conn, dir, now_ms)
+                .map_err(BridgeError::from)?
+        } else {
+            rstar_storage::backup::create_v12_safety_copy(&conn, dir, now_ms)
+                .map_err(BridgeError::from)?
+        }
     };
     let result = (|| -> Result<(), StorageError> {
         let conn = rstar_storage::open_confirmed_migration(db_path)?;
@@ -766,6 +774,97 @@ fn migrate_live_db(
         return Err(BridgeError::from(e));
     }
     Ok(())
+}
+
+/// 在写门内二次复验并静默执行 v12 → v13 升级（ADR-0086 §4）。
+///
+/// 返回 `Ok(true)` 表示本次实际执行了迁移；`Ok(false)` 表示并发线程已升至 v13。
+fn silent_upgrade_v12_to_v13_under_write_gate(
+    db_path: &std::path::Path,
+    rules_dir: &std::path::Path,
+    now_ms: i64,
+) -> Result<bool, BridgeError> {
+    let _write_gate = crate::recovery_gate::enter("schema_v13")?;
+    if rstar_storage::backup::has_pending_db_swap_journal(db_path) {
+        return Err(rescue_err(
+            "corrupt_candidate",
+            "检测到未完成的换库日志，已中止 v13 升级，请先完成恢复/救援",
+        ));
+    }
+    if rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir) {
+        return Err(rescue_err(
+            "rollback_incomplete",
+            "规则回滚不完整，已中止 v13 升级，请使用安全副本救援",
+        ));
+    }
+    if crate::subscription::rescue_blocked() {
+        return Err(rescue_err(
+            "rules_rescue_blocked",
+            "规则状态待救援，已中止 v13 升级，请先完成救援",
+        ));
+    }
+    let version = rstar_storage::peek_version(db_path).map_err(BridgeError::from)?;
+    match version {
+        13 => return Ok(false),
+        12 => {}
+        1..=11 => {
+            return Err(migration_err("pending", "数据库待确认迁移，已中止 v13 升级"));
+        }
+        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
+            return Err(BridgeError {
+                message: format!(
+                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
+                    rstar_storage::migrate::SCHEMA_VERSION
+                ),
+            });
+        }
+        v => {
+            return Err(migration_err(
+                "invalid_target",
+                &format!("v13 升级仅接受版本 12，当前 {v}"),
+            ));
+        }
+    }
+    let dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let safety = {
+        let conn = Connection::open(db_path).map_err(BridgeError::from)?;
+        rstar_storage::backup::create_v13_safety_copy(&conn, dir, now_ms)
+            .map_err(BridgeError::from)?
+    };
+    let result = (|| -> Result<(), StorageError> {
+        let conn = rstar_storage::open_confirmed_migration(db_path)?;
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let tx_res = (|| -> Result<(), StorageError> {
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let inner = (|| -> Result<(), StorageError> {
+                rstar_storage::migrate::migrate_v13_in_tx(&conn)?;
+                rstar_storage::backup::validate_open_connection(&conn)?;
+                Ok(())
+            })();
+            match inner {
+                Ok(()) => {
+                    if let Err(e) = conn.execute_batch("COMMIT;") {
+                        let _ = conn.execute_batch("ROLLBACK;");
+                        return Err(e.into());
+                    }
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    Err(e)
+                }
+            }
+        })();
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        tx_res
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&safety);
+        return Err(BridgeError::from(e));
+    }
+    Ok(true)
 }
 
 fn rescue_err(code: &str, msg: &str) -> BridgeError {
@@ -871,12 +970,12 @@ fn install_open_connection(
     Ok(info)
 }
 
-/// 查询迁移预览（仅 pending；v12/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
+/// 查询迁移预览（仅 pending；v13/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
 pub fn get_migration_preview(dir: String) -> Result<MigrationPreviewDto, BridgeError> {
     let db_path = std::path::Path::new(&dir).join("ledger.db");
     let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if !(1..=11).contains(&version) {
-        return Err(migration_err("not_pending", "当前没有待确认的 v12 迁移"));
+    if !(1..=12).contains(&version) {
+        return Err(migration_err("not_pending", "当前没有待确认的迁移"));
     }
     let lp = live_migration_preview(&db_path)?;
     let sc = PendingSidecar {
@@ -894,12 +993,12 @@ pub fn get_migration_preview(dir: String) -> Result<MigrationPreviewDto, BridgeE
     Ok(dto)
 }
 
-/// 确认并执行 v12 迁移（服务端 token + 摘要绑定；失败回滚且删除本次 safety）。
+/// 确认并执行待确认迁移（服务端 token + 摘要绑定；失败回滚且删除本次 safety）。
 pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, BridgeError> {
     let db_path = std::path::Path::new(&dir).join("ledger.db");
     let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if !(1..=11).contains(&version) {
-        return Err(migration_err("not_pending", "当前没有待确认的 v12 迁移"));
+    if !(1..=12).contains(&version) {
+        return Err(migration_err("not_pending", "当前没有待确认的迁移"));
     }
     let _gate = crate::recovery_gate::enter("migration_confirm")?;
     let lp = live_migration_preview(&db_path)?;
@@ -961,8 +1060,8 @@ fn recover_restore_on_open(
 ) -> Result<rstar_storage::restore_bundle::RecoveryOutcome, BridgeError> {
     let open_for_recovery = |p: &std::path::Path| -> Result<Connection, StorageError> {
         let version = rstar_storage::peek_version(p)?;
-        if (1..=11).contains(&version) {
-            // 只读校验旧库完整性与外键，不触发 v12 迁移确认前的任何写入。
+        if (1..=12).contains(&version) {
+            // 只读校验旧库完整性与外键，不触发迁移确认前的任何写入。
             let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
             let conn = Connection::open_with_flags(p, flags)?;
@@ -1180,13 +1279,36 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
             pending_app_info(&path)
         }
-        v if v > 12 => Err(BridgeError {
+        v if v > rstar_storage::migrate::SCHEMA_VERSION => Err(BridgeError {
             message: format!(
                 "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
                 rstar_storage::migrate::SCHEMA_VERSION
             ),
         }),
         12 => {
+            // 先显式释放入口读门，再获取写门并二次复验 version 与 sidecar（ADR-0086 §4）。
+            drop(_recovery);
+            let _upgraded =
+                silent_upgrade_v12_to_v13_under_write_gate(&path, &rules_dir, wall_clock_ms())?;
+            let _ = std::fs::remove_file(sidecar_path(&path));
+            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            if swapped || recovery.recovered {
+                rstar_storage::photo_sync::bump_db_epoch(
+                    &path,
+                    "startup_recovery",
+                    wall_clock_ms(),
+                )
+                .map_err(BridgeError::from)?;
+            }
+            let conn = open_db_file(&path).map_err(BridgeError::from)?;
+            seed_if_empty(&conn).map_err(|e| BridgeError {
+                message: format!("建账种子写入失败: {e}"),
+            })?;
+            let info = install_open_connection(path, conn)?;
+            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
+            Ok(info)
+        }
+        13 => {
             // stale sidecar 清理。
             let _ = std::fs::remove_file(sidecar_path(&path));
             *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -2192,11 +2314,14 @@ fn list_detail_refunds_on(
             let account_id = d.account_id.unwrap_or(0);
             RefundDto {
                 id: d.id,
-                parent_id: d.cycle_id.unwrap_or(parent_id),
+                parent_id: d.refund_parent_id.unwrap_or(parent_id),
                 account_id,
                 account_name: a_repo.get(account_id).map(|a| a.name).unwrap_or_default(),
                 amount_cents: d.amount_cents.abs(),
-                difference_cents: refund_difference_of(conn, d.cycle_id.unwrap_or(parent_id)),
+                difference_cents: refund_difference_of(
+                    conn,
+                    d.refund_parent_id.unwrap_or(parent_id),
+                ),
                 time_ms: d.time_ms,
                 remark: d.remark.unwrap_or_default(),
             }
@@ -2204,11 +2329,11 @@ fn list_detail_refunds_on(
         .collect())
 }
 
-/// 父单退款差额（v6：同父单、`from_src=5`、非系统行的补差明细合计）。
+/// 父单退款差额（v6/v13：同父单、`from_src=5`、`refund_parent_id`、非系统行的补差明细合计）。
 fn refund_difference_of(conn: &Connection, parent_id: i64) -> i64 {
     conn.query_row(
         "SELECT COALESCE(SUM(amount_cents), 0) FROM details
-         WHERE cycle_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
+         WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
         [parent_id],
         |r| r.get(0),
     )
@@ -2217,8 +2342,8 @@ fn refund_difference_of(conn: &Connection, parent_id: i64) -> i64 {
 
 /// 新增 / 编辑退款子单（父单、子单、父单累计与余额同一事务）。
 ///
-/// 口径（原 App `c3/m.java::j` + ADR-0039 D5）：
-/// - 子单 = 系统行（`detail_type=4`、`from=5`），`cycle_id` 指向父单；
+/// 口径（原 App `c3/m.java::j` + ADR-0039 D5 + ADR-0086）：
+/// - 子单 = 系统行（`detail_type=4`、`from=5`），`refund_parent_id` 指向父单；
 /// - 金额带符号：支出退款为正（钱回到账户）、收入退款为负（钱退出去）；
 /// - 父单只累计 `refund_amount_cents`，普通统计用 `amount - refund` 净额；
 /// - 子单不参与普通收支，避免「既冲父单又加子单」的双计。
@@ -2242,7 +2367,7 @@ fn save_detail_refund_on(conn: &Connection, input: RefundSaveInput) -> Result<i6
             return Err(StorageError::Invalid("该明细不是退款子单".into()));
         }
         let parent_id = old
-            .cycle_id
+            .refund_parent_id
             .ok_or_else(|| StorageError::Invalid("退款子单缺少父账单".into()))?;
         (parent_id, Some(old))
     } else {
@@ -2335,17 +2460,17 @@ fn save_detail_refund_on(conn: &Connection, input: RefundSaveInput) -> Result<i6
             currency_rate_x1000: 1000,
             account_id: Some(account_id),
             remark: Some(remark),
-            cycle_id: Some(parent_id),
+            refund_parent_id: Some(parent_id),
             last_update_ms: input.now_ms,
             ..Default::default()
         })?;
         repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
         id
     };
-    // 退款差额（v6）：与原单同类型、`from_src=5`、`cycle_id=父单`，不进入退款累计。
+    // 退款差额（v6/v13）：与原单同类型、`from_src=5`、`refund_parent_id=父单`，不进入退款累计。
     let existing_diff = match tx.query_row(
         "SELECT id FROM details
-         WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = ?2 AND deleted = 0
+         WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = ?2 AND deleted = 0
          LIMIT 1",
         rusqlite::params![parent_id, parent.detail_type],
         |r| r.get::<_, i64>(0),
@@ -2380,7 +2505,7 @@ fn save_detail_refund_on(conn: &Connection, input: RefundSaveInput) -> Result<i6
                 currency_rate_x1000: 1000,
                 account_id: Some(account_id),
                 remark: Some("退款差额".into()),
-                cycle_id: Some(parent_id),
+                refund_parent_id: Some(parent_id),
                 last_update_ms: input.now_ms,
                 ..Default::default()
             })?;
@@ -2426,7 +2551,7 @@ fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageErro
         return Err(StorageError::Invalid("该明细不是退款子单".into()));
     }
     let parent_id = child
-        .cycle_id
+        .refund_parent_id
         .ok_or_else(|| StorageError::Invalid("退款子单缺少父账单".into()))?;
     let parent = repo.get(parent_id)?;
     if parent.deleted {
@@ -2438,7 +2563,7 @@ fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageErro
     {
         let mut stmt = tx.prepare(
             "SELECT account_id FROM details
-             WHERE cycle_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
+             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
         )?;
         let rows = stmt.query_map([parent_id], |r| r.get::<_, Option<i64>>(0))?;
         for r in rows {
@@ -2453,7 +2578,7 @@ fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageErro
     if total_refund == 0 {
         tx.execute(
             "UPDATE details SET deleted = 1
-             WHERE cycle_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
+             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
             [parent_id],
         )?;
     }
@@ -4242,6 +4367,7 @@ fn copy_details_on(conn: &Connection, ids: &[i64], now_ms: i64) -> Result<Vec<i6
         copy.refund_account_id = None;
         copy.refund_amount_cents = None;
         copy.cycle_id = None;
+        copy.refund_parent_id = None;
         let new_id = DetailRepo::new(&tx).insert(&copy)?;
         DetailRepo::new(&tx).set_currency_snapshot(
             new_id,
@@ -5069,6 +5195,7 @@ fn transfer_details_to_book_on(
             copy.refund_account_id = None;
             copy.refund_amount_cents = None;
             copy.cycle_id = None;
+            copy.refund_parent_id = None;
             if is_combo {
                 // combo_group_id 在整组插入后统一回填为新组首行 id。
                 copy.combo_group_id = None;
@@ -11024,55 +11151,63 @@ fn inspect_db_candidate(
         None => (String::new(), String::new(), 0, 0),
     };
     let version = insp.original_schema_version;
-    let (migration_required, preview, preview_digest, token, expected) = if version < 12 {
-        let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
-            message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
-        })?;
-        preview.source_digest = source_digest.clone();
-        let logical = insp.logical_state_digest.clone().unwrap_or_default();
-        let deleted = insp.expected_deleted_ids.clone();
-        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-            "restore_backup",
-            &source_digest,
-            version,
-            &logical,
-            &deleted,
-        );
-        let token = rstar_storage::restore_bundle::confirm_token_for(
-            "restore_backup",
-            &source_digest,
-            version,
-            &logical,
-            &deleted,
-            &target_fp,
-            &target_digest,
-        );
-        let expected = rstar_storage::migrate::MigrationExpectation::new(
-            version,
-            source_digest.clone(),
-            logical,
-            deleted,
-        );
-        let mut preview_dto = preview_dto_from(&preview);
-        preview_dto.preview_digest = preview_digest.clone();
-        preview_dto.confirm_token = token.clone();
-        (
-            true,
-            Some(preview_dto),
-            preview_digest,
-            Some(token),
-            Some(expected),
-        )
-    } else {
-        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-            "restore_backup",
-            &source_digest,
-            version,
-            "",
-            &[],
-        );
-        (false, None, preview_digest, None, None)
-    };
+    let (migration_required, preview, preview_digest, token, expected) =
+        if version < rstar_storage::migrate::SCHEMA_VERSION {
+            let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
+                message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
+            })?;
+            preview.source_digest = source_digest.clone();
+            let logical = insp.logical_state_digest.clone().unwrap_or_default();
+            let deleted = insp.expected_deleted_ids.clone();
+            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+                "restore_backup",
+                &source_digest,
+                version,
+                &logical,
+                &deleted,
+            );
+            let token = rstar_storage::restore_bundle::confirm_token_for(
+                "restore_backup",
+                &source_digest,
+                version,
+                &logical,
+                &deleted,
+                &target_fp,
+                &target_digest,
+            );
+            let expected = if version == 12 {
+                rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(
+                    source_digest.clone(),
+                    logical,
+                )
+            } else {
+                rstar_storage::migrate::MigrationExpectation::new(
+                    version,
+                    source_digest.clone(),
+                    logical,
+                    deleted,
+                )
+            };
+            let mut preview_dto = preview_dto_from(&preview);
+            preview_dto.preview_digest = preview_digest.clone();
+            preview_dto.confirm_token = token.clone();
+            (
+                true,
+                Some(preview_dto),
+                preview_digest,
+                Some(token),
+                Some(expected),
+            )
+        } else {
+            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+                "restore_backup",
+                &source_digest,
+                version,
+                "",
+                &[],
+            );
+            (false, None, preview_digest, None, None)
+        };
     Ok(DbRestoreInspect {
         dto: BackupRestorePreviewDto {
             migration_required,
@@ -11166,8 +11301,8 @@ pub fn restore_backup(
             .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
     };
     let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if (1..=11).contains(&version) {
-        return Err(migration_err("pending", "主库待确认 v12 迁移"));
+    if (1..=12).contains(&version) {
+        return Err(migration_err("pending", "主库待确认迁移"));
     }
     // 计算当前 source/preview/target 摘要与 token（写锁内，无 DML）。
     let insp = {
@@ -11260,10 +11395,11 @@ pub fn restore_backup(
         } else {
             let conn = Connection::open(&candidate.work)?;
             let v = rstar_storage::migrate::current_version(&conn)?;
-            if v != 12 {
-                return Err(StorageError::Invalid(
-                    "MIGRATION_ERR:invalid_target: 候选未处于 v12".into(),
-                ));
+            if v != rstar_storage::migrate::SCHEMA_VERSION {
+                return Err(StorageError::Invalid(format!(
+                    "MIGRATION_ERR:invalid_target: 候选未处于 v{}",
+                    rstar_storage::migrate::SCHEMA_VERSION
+                )));
             }
             rstar_storage::backup::validate_open_connection(&conn)?;
         }
@@ -14300,55 +14436,63 @@ fn inspect_ledger_internal(
         Some((fp, d)) => (fp.to_string(), d.to_string()),
         None => (String::new(), String::new()),
     };
-    let (migration_required, preview, preview_digest, token, expected) = if version < 12 {
-        let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
-            message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
-        })?;
-        preview.source_digest = source_digest.clone();
-        let logical = insp.logical_state_digest.clone().unwrap_or_default();
-        let deleted = insp.expected_deleted_ids.clone();
-        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-            "ledger_restore",
-            &source_digest,
-            version,
-            &logical,
-            &deleted,
-        );
-        let token = rstar_storage::restore_bundle::confirm_token_for(
-            "ledger_restore",
-            &source_digest,
-            version,
-            &logical,
-            &deleted,
-            &target_fp,
-            &target_digest,
-        );
-        let expected = rstar_storage::migrate::MigrationExpectation::new(
-            version,
-            source_digest.clone(),
-            logical,
-            deleted,
-        );
-        let mut preview_dto = preview_dto_from(&preview);
-        preview_dto.preview_digest = preview_digest.clone();
-        preview_dto.confirm_token = token.clone();
-        (
-            true,
-            Some(preview_dto),
-            preview_digest,
-            Some(token),
-            Some(expected),
-        )
-    } else {
-        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-            "ledger_restore",
-            &source_digest,
-            version,
-            "",
-            &[],
-        );
-        (false, None, preview_digest, None, None)
-    };
+    let (migration_required, preview, preview_digest, token, expected) =
+        if version < rstar_storage::migrate::SCHEMA_VERSION {
+            let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
+                message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
+            })?;
+            preview.source_digest = source_digest.clone();
+            let logical = insp.logical_state_digest.clone().unwrap_or_default();
+            let deleted = insp.expected_deleted_ids.clone();
+            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+                "ledger_restore",
+                &source_digest,
+                version,
+                &logical,
+                &deleted,
+            );
+            let token = rstar_storage::restore_bundle::confirm_token_for(
+                "ledger_restore",
+                &source_digest,
+                version,
+                &logical,
+                &deleted,
+                &target_fp,
+                &target_digest,
+            );
+            let expected = if version == 12 {
+                rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(
+                    source_digest.clone(),
+                    logical,
+                )
+            } else {
+                rstar_storage::migrate::MigrationExpectation::new(
+                    version,
+                    source_digest.clone(),
+                    logical,
+                    deleted,
+                )
+            };
+            let mut preview_dto = preview_dto_from(&preview);
+            preview_dto.preview_digest = preview_digest.clone();
+            preview_dto.confirm_token = token.clone();
+            (
+                true,
+                Some(preview_dto),
+                preview_digest,
+                Some(token),
+                Some(expected),
+            )
+        } else {
+            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
+                "ledger_restore",
+                &source_digest,
+                version,
+                "",
+                &[],
+            );
+            (false, None, preview_digest, None, None)
+        };
     Ok(LedgerInspectInternal {
         dto: LedgerRestoreInspectDto {
             migration_required,
@@ -15994,7 +16138,7 @@ mod tests {
         .unwrap();
         let diff: i64 = conn
             .query_row(
-                "SELECT id FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0",
+                "SELECT id FROM details WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = 0",
                 [parent],
                 |r| r.get(0),
             )
@@ -23246,7 +23390,7 @@ mod tests {
         .unwrap();
         let diff: i64 = conn
             .query_row(
-                "SELECT id FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0",
+                "SELECT id FROM details WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = 0",
                 [parent],
                 |r| r.get(0),
             )
@@ -27776,7 +27920,7 @@ mod tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         assert!(rstar_storage::backup::list_snapshots(&dir)
             .unwrap()
             .is_empty());
@@ -27840,7 +27984,7 @@ mod tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         assert!(!rstar_storage::backup::migration_sidecar_path(&db).exists());
         drop(conn);
         let err = get_migration_preview(dir.to_string_lossy().to_string()).unwrap_err();
@@ -27924,7 +28068,7 @@ mod tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         assert_eq!(std::fs::read(&old).unwrap(), before, "原备份不被迁移");
         drop(conn);
         drop(_guard);
@@ -27961,7 +28105,7 @@ mod tests {
         let conn = CONN.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(
             rstar_storage::migrate::current_version(conn.as_ref().unwrap()).unwrap(),
-            12
+            13
         );
         drop(conn);
         drop(_guard);
@@ -28009,7 +28153,7 @@ mod tests {
         let conn = CONN.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(
             rstar_storage::migrate::current_version(conn.as_ref().unwrap()).unwrap(),
-            12
+            13
         );
         drop(conn);
         drop(_guard);
@@ -28027,7 +28171,7 @@ mod tests {
         let info2 = open_db(dir.to_string_lossy().to_string()).unwrap();
         assert_eq!(info.book_id, info2.book_id);
         let conn = Connection::open(&db).unwrap();
-        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 12);
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 13);
         drop(conn);
         drop(_guard);
     }
@@ -28059,7 +28203,7 @@ mod tests {
         let outcome = migrate_with_expected(&conn, &expected).unwrap();
         assert!(outcome.deleted_ids.is_empty());
         conn.execute_batch("COMMIT;").unwrap();
-        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 12);
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 13);
 
         // migrate_v12_in_tx(Some(expected)) 签名可见。
         let conn2 = Connection::open_in_memory().unwrap();
@@ -29341,7 +29485,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         let conn = seeded();
         let acc = cash_account(&conn);
         let (gid, cid) = dining_pair(&conn);
-        // 创建周期 id=1（若未占用）并插入退款子单 cycle_id = cycle_id, from_src = 5
+        // 创建周期 id=1（若未占用）并插入退款子单 refund_parent_id = cycle_id, from_src = 5
         let cycle_id = insert_cycle_on(
             &conn,
             DEFAULT_BOOK_ID,
@@ -29364,7 +29508,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                 time_ms: 1_700_000_000_000,
                 amount_cents: 200,
                 account_id: Some(acc),
-                cycle_id: Some(cycle_id),
+                refund_parent_id: Some(cycle_id),
                 ..Default::default()
             })
             .unwrap();
@@ -29385,11 +29529,14 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         assert_eq!(delete_cycle_v2_on(&conn, cycle_id, true).unwrap(), 1);
         assert!(!DetailRepo::new(&conn).get(refund_id).unwrap().deleted);
         assert!(DetailRepo::new(&conn).get(cyc_detail_id).unwrap().deleted);
-        // 恢复 cycle 后彻底删除，退款子单 cycle_id 仍保持不变
+        // 恢复 cycle 后彻底删除，退款子单 refund_parent_id 仍保持不变
         CycleRepo::new(&conn).restore(cycle_id).unwrap();
         CycleRepo::new(&conn).purge(cycle_id).unwrap();
         assert_eq!(
-            DetailRepo::new(&conn).get(refund_id).unwrap().cycle_id,
+            DetailRepo::new(&conn)
+                .get(refund_id)
+                .unwrap()
+                .refund_parent_id,
             Some(cycle_id)
         );
     }
@@ -29827,7 +29974,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         delete_detail_refund_on(&conn, r1).unwrap();
         let live_diffs: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0 AND deleted = 0",
+                "SELECT COUNT(*) FROM details WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = 0 AND deleted = 0",
                 [parent_id],
                 |r| r.get(0),
             )
@@ -29839,7 +29986,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         delete_detail_refund_on(&conn, r2).unwrap();
         let live_diffs_after: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM details WHERE cycle_id = ?1 AND from_src = 5 AND detail_type = 0 AND deleted = 0",
+                "SELECT COUNT(*) FROM details WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = 0 AND deleted = 0",
                 [parent_id],
                 |r| r.get(0),
             )
@@ -30066,7 +30213,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                     currency_id,
                     currency_rate_x1000: 1000,
                     account_id: Some(acc),
-                    cycle_id: Some(det),
+                    refund_parent_id: Some(det),
                     ..Default::default()
                 })
                 .unwrap();
@@ -30997,5 +31144,120 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             after_live.combo_name, None,
             "剩 1 活分片必须清空 combo_name"
         );
+    }
+
+    #[test]
+    fn wp05_open_db_v12_silent_upgrade_safety_copy_and_idempotent() {
+        let dir = unique_temp_dir("wp05-v12-open");
+        let db = dir.join("ledger.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            rstar_storage::migrate::migrate_up_to(&conn, 12).unwrap();
+            rstar_storage::seed::seed_default_data(&conn).unwrap();
+            let acc: i64 = conn
+                .query_row(
+                    "SELECT id FROM accounts WHERE deleted = 0 ORDER BY id LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, cycle_id)
+                 VALUES (1, 1, 0, 0, 1700000000000, 1000, ?1, NULL),
+                        (10, 1, 4, 5, 1700000001000, 200, ?1, 1),
+                        (11, 1, 4, 5, 1700000002000, 100, ?1, 99999)",
+                [acc],
+            )
+            .unwrap();
+        }
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        let info = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(!info.pending_migration);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(rstar_storage::migrate::current_version(&conn).unwrap(), 13);
+        assert_eq!(
+            DetailRepo::new(&conn).get(10).unwrap().refund_parent_id,
+            Some(1)
+        );
+        assert_eq!(DetailRepo::new(&conn).get(10).unwrap().cycle_id, None);
+        assert_eq!(
+            DetailRepo::new(&conn).get(11).unwrap().refund_parent_id,
+            Some(99999)
+        );
+        drop(conn);
+        let safety_count = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(rstar_storage::backup::V13_SAFETY_PREFIX)
+            })
+            .count();
+        assert_eq!(safety_count, 1);
+        // 二次打开幂等
+        let info2 = open_db(dir.to_string_lossy().to_string()).unwrap();
+        assert!(!info2.pending_migration);
+    }
+
+    #[test]
+    fn wp05_write_gate_rechecks_version_and_sidecars() {
+        let dir = unique_temp_dir("wp05-gate-recheck");
+        let rules_dir = dir.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        let db = dir.join("ledger.db");
+
+        // 1) 已被并发线程升至 v13 → 跳过迁移直接返回 Ok(false)
+        {
+            let conn = Connection::open(&db).unwrap();
+            rstar_storage::migrate::migrate(&conn).unwrap();
+        }
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        assert!(!silent_upgrade_v12_to_v13_under_write_gate(&db, &rules_dir, 1_700_000_000_000)
+            .unwrap());
+        let safety_count = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(rstar_storage::backup::V13_SAFETY_PREFIX)
+            })
+            .count();
+        assert_eq!(safety_count, 0);
+
+        // 2) 回退到 v12 并写入 pending db-swap journal → 中止升级并返回 RESCUE_ERR:
+        let db2 = dir.join("ledger-j.db");
+        {
+            let conn = Connection::open(&db2).unwrap();
+            rstar_storage::migrate::migrate_up_to(&conn, 12).unwrap();
+        }
+        let journal = dir.join(".ledger-j.db.restore-journal");
+        std::fs::write(&journal, "rstar-db-swap-v1\nphase=installed\n").unwrap();
+        let err = silent_upgrade_v12_to_v13_under_write_gate(&db2, &rules_dir, 1_700_000_000_000)
+            .unwrap_err();
+        assert!(
+            err.message.contains("RESCUE_ERR:corrupt_candidate:"),
+            "{}",
+            err.message
+        );
+        assert_eq!(rstar_storage::peek_version(&db2).unwrap(), 12);
+        let _ = std::fs::remove_file(&journal);
+
+        // 3) 写入 .rollback-incomplete sidecar → 中止升级并返回 RESCUE_ERR:rollback_incomplete:
+        rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+            &rules_dir,
+            "test",
+            1_700_000_000_000,
+        )
+        .unwrap();
+        let err2 = silent_upgrade_v12_to_v13_under_write_gate(&db2, &rules_dir, 1_700_000_000_000)
+            .unwrap_err();
+        assert!(
+            err2.message.contains("RESCUE_ERR:rollback_incomplete:"),
+            "{}",
+            err2.message
+        );
+        assert_eq!(rstar_storage::peek_version(&db2).unwrap(), 12);
     }
 }

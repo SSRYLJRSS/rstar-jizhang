@@ -318,7 +318,7 @@ fn inspect_inner(
         )
     };
     let (migration_required, migration_preview, logical_state_digest, expected_deleted_ids) =
-        if schema_version < 12 {
+        if schema_version < i64::from(crate::migrate::SCHEMA_VERSION) {
             if schema_version <= 0 {
                 return Err(StorageError::Invalid(format!(
                     "备份 schema 版本不支持：{schema_version}"
@@ -333,7 +333,7 @@ fn inspect_inner(
                 insp.logical_state_digest.unwrap_or_default(),
                 insp.expected_deleted_ids,
             )
-        } else if schema_version == 12 {
+        } else if schema_version == i64::from(crate::migrate::SCHEMA_VERSION) {
             (false, None, String::new(), Vec::new())
         } else {
             return Err(StorageError::Invalid(format!(
@@ -630,7 +630,7 @@ where
                 target_digest,
                 expires_ms: now_ms + TICKET_TTL_MS,
                 migration_required: false,
-                source_schema_version: 12,
+                source_schema_version: crate::migrate::SCHEMA_VERSION,
                 logical_state_digest: String::new(),
                 expected_deleted_ids: Vec::new(),
                 preview_digest: String::new(),
@@ -732,7 +732,7 @@ where
         let version = crate::migrate::current_version(&conn)?;
         backup::validate_open_connection(&conn)?;
         drop(conn);
-        if version != 12 {
+        if version != crate::migrate::SCHEMA_VERSION {
             let _ = fs::remove_file(&safety);
             return Err(preview_changed());
         }
@@ -761,7 +761,7 @@ where
                 target_digest,
                 expires_ms: now_ms + TICKET_TTL_MS,
                 migration_required: false,
-                source_schema_version: 12,
+                source_schema_version: crate::migrate::SCHEMA_VERSION,
                 logical_state_digest: String::new(),
                 expected_deleted_ids: Vec::new(),
                 preview_digest: String::new(),
@@ -4411,8 +4411,8 @@ mod tests {
             preview
                 .warnings
                 .iter()
-                .any(|w| w.contains("v10") && w.contains("v12")),
-            "v10 包预览应提示迁移 v12：{:?}",
+                .any(|w| w.contains("v10") && w.contains("v13")),
+            "v10 包预览应提示迁移 v13：{:?}",
             preview.warnings
         );
     }

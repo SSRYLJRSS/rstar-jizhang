@@ -165,6 +165,10 @@ pub struct MigrationPreview {
     pub has_changes: bool,
     /// 是否必须弹升级清理公告（与 `has_changes` 同值）
     pub announcement_required: bool,
+    /// v12 → v13 待迁退款子单与差额行数（仅 v12 预览有值）
+    pub refund_rows_count: i64,
+    /// v12 → v13 孤儿/异常退款行数（仅 v12 预览有值，不删除）
+    pub orphan_count: i64,
 }
 
 /// v11 形状分类结果（含逻辑摘要与删除集合，供 expected 比对）。
@@ -1597,6 +1601,8 @@ pub fn classify_v11(conn: &Connection) -> Result<V11Classification, StorageError
         cleanup_items,
         has_changes,
         announcement_required: has_changes,
+        refund_rows_count: 0,
+        orphan_count: 0,
     };
     let logical_state_digest = logical_state_digest_v11(conn)?;
     Ok(V11Classification {

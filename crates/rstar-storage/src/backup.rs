@@ -25,6 +25,8 @@ pub const LEGACY_BACKUP_PREFIX: &str = "xxjz-";
 pub const SAFETY_PREFIX: &str = "rstar-before-restore-";
 /// v12 迁移前安全备份前缀（与恢复安全副本一起排除在备份列表外）。
 pub const V12_SAFETY_PREFIX: &str = "rstar-before-v12-";
+/// v13 迁移前安全备份前缀（ADR-0086；排除在普通备份列表外，供救援流程扫描）。
+pub const V13_SAFETY_PREFIX: &str = "rstar-v13-safety-";
 /// 待确认迁移 sidecar（与主库同目录；pending 状态由 bridge 写入/清理）。
 pub const MIGRATION_SIDECAR_FILE: &str = "rstar-v12-migration-preview.json";
 /// 旧品牌安全副本前缀（不进列表）。
@@ -218,6 +220,15 @@ pub fn create_v12_safety_copy(
     create_safety_copy_with_prefix(conn, dir, V12_SAFETY_PREFIX, now_ms)
 }
 
+/// 生成 v13 迁移前安全备份（`rstar-v13-safety-<时间戳>.db`；不进备份列表）。
+pub fn create_v13_safety_copy(
+    conn: &Connection,
+    dir: &Path,
+    now_ms: i64,
+) -> Result<PathBuf, StorageError> {
+    create_safety_copy_with_prefix(conn, dir, V13_SAFETY_PREFIX, now_ms)
+}
+
 /// 原子安全副本：`VACUUM INTO` 唯一 `.tmp` → 校验 → rename 为最终 `.db`。
 ///
 /// 失败清理本次 `.tmp`，绝不留下半成品最终文件。
@@ -345,7 +356,26 @@ pub fn inspect_legacy_snapshot(
                 Some(cls.logical_state_digest),
                 cls.deleted_ids,
             )
-        } else if original_schema_version > 12 {
+        } else if original_schema_version == 12 {
+            let conn = Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let stats = crate::migrate_v13::inspect_v12_refund_stats(&conn)?;
+            let digest = crate::migrate_v13::v12_logical_state_digest(&conn)?;
+            drop(conn);
+            let preview = crate::legacy_v12::MigrationPreview {
+                source_schema_version: 12,
+                source_digest: file_sha256(snapshot)?,
+                remaining_details_count: detail_count,
+                remaining_amount_sum: amount_sum_cents,
+                source_details_count: detail_count,
+                source_amount_sum: amount_sum_cents,
+                refund_rows_count: stats.refund_rows_count,
+                orphan_count: stats.total_orphan_count(),
+                has_changes: stats.refund_rows_count > 0,
+                announcement_required: false,
+                ..Default::default()
+            };
+            (Some(preview), Some(digest), Vec::new())
+        } else if original_schema_version > SCHEMA_VERSION {
             return Err(StorageError::Invalid(format!(
                 "MIGRATION_ERR:future_version: 备份 schema v{original_schema_version} 高于当前支持"
             )));
@@ -512,6 +542,7 @@ pub fn list_snapshots(dir: &Path) -> Result<Vec<BackupInfo>, StorageError> {
             || !name.ends_with(".db")
             || name.starts_with(SAFETY_PREFIX)
             || name.starts_with(V12_SAFETY_PREFIX)
+            || name.starts_with(V13_SAFETY_PREFIX)
             || name.starts_with(LEGACY_SAFETY_PREFIX)
         {
             continue;
@@ -705,6 +736,11 @@ fn clear_db_swap_journal(db_path: &Path) {
     let _ = std::fs::remove_file(db_swap_journal_path(db_path));
 }
 
+/// 是否存在未收敛的普通换库日志（供 `open_db` 写门内二次复验使用）。
+pub fn has_pending_db_swap_journal(db_path: &Path) -> bool {
+    db_swap_journal_path(db_path).exists()
+}
+
 /// 启动时收敛中断的普通恢复（两次 rename 之间的窗口）。
 ///
 /// 阶段语义：
@@ -717,9 +753,9 @@ fn clear_db_swap_journal(db_path: &Path) {
 ///
 /// 返回是否实际执行了收敛（有自写日志；用于启动后 bump 同步 epoch）。
 pub fn recover_pending_db_swap(db_path: &Path) -> Result<bool, StorageError> {
-    // 旧版本库（1..=11）或存在 pending 迁移 sidecar：不移动/不替换任何文件或日志。
+    // 旧版本库（1..=12）或存在 pending 迁移 sidecar：不移动/不替换任何文件或日志。
     if let Ok(version) = crate::peek_version(db_path) {
-        if (1..=11).contains(&version) {
+        if (1..=12).contains(&version) {
             return Ok(false);
         }
     }
@@ -926,14 +962,14 @@ where
     }
 }
 
-/// 校验已迁移到 v12 的候选副本（不对旧候选调用 `migrate()`）。
+/// 校验已迁移到 v13 的候选副本（不对旧候选调用 `migrate()`）。
 fn verify_candidate_copy(work: &Path) -> Result<(), StorageError> {
     let conn = Connection::open(work)?;
     crate::apply_pragmas(&conn, false)?;
     let version = crate::migrate::current_version(&conn)?;
-    if version != 12 {
+    if version != SCHEMA_VERSION {
         return Err(StorageError::Invalid(format!(
-            "MIGRATION_ERR:invalid_target: 候选 schema v{version} 未迁移到 v12"
+            "MIGRATION_ERR:invalid_target: 候选 schema v{version} 未迁移到 v{SCHEMA_VERSION}"
         )));
     }
     validate_open_connection(&conn)?;
@@ -2120,7 +2156,7 @@ mod tests {
         let before = legacy_detail_rows(&Connection::open(&cand).unwrap());
 
         let conn = restore_into_new_db(&dir, &cand);
-        assert_eq!(crate::migrate::current_version(&conn).unwrap(), 12);
+        assert_eq!(crate::migrate::current_version(&conn).unwrap(), 13);
         // 迁移后旧金额/币种/汇率/软删列逐列不变
         assert_eq!(legacy_detail_rows(&conn), before);
 

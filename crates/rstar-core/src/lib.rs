@@ -41,7 +41,7 @@ pub mod source {
     pub const CYCLE: i32 = 3;
     /// 导入
     pub const IMPORT: i32 = 4;
-    /// 退款系统行（F1-02；原 App `from=5`，`cycle_id` 指向父账单）
+    /// 退款系统行（F1-02；原 App `from=5`，v13 起 `refund_parent_id` 指向父账单）
     pub const REFUND: i32 = 5;
     /// 小星记账六表导入（ADR-0067；与 CSV/支付宝导入区分，便于批次与审计）
     pub const XXJZ_SHEET: i32 = 6;

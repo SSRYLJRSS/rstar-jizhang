@@ -382,7 +382,7 @@ fn v12_migration_failure_rolls_back_original_version_and_fk_restored() {
 fn v12_migration_idempotent_migrate_noop_temp_cleanup_and_up_to_bounds() {
     let conn = v11_fixture();
     migrate(&conn).unwrap();
-    assert_eq!(current_version(&conn).unwrap(), 12);
+    assert_eq!(current_version(&conn).unwrap(), 13);
     migrate(&conn).unwrap();
     migrate(&conn).unwrap();
     conn.execute_batch("CREATE TEMP TABLE keep_me(x INTEGER);")
@@ -395,13 +395,13 @@ fn v12_migration_idempotent_migrate_noop_temp_cleanup_and_up_to_bounds() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(temp_keep, 1, "v12 no-op 不创建/清理 TEMP");
-    conn.pragma_update(None, "user_version", 13).unwrap();
+    assert_eq!(temp_keep, 1, "v13 no-op 不创建/清理 TEMP");
+    conn.pragma_update(None, "user_version", 14).unwrap();
     let err = migrate(&conn).unwrap_err().to_string();
     assert!(err.contains("MIGRATION_ERR:future_version:"), "{err}");
 
     let up = v11_fixture();
-    assert!(migrate_up_to(&up, 12).is_err());
+    assert!(migrate_up_to(&up, 13).is_err());
     assert!(migrate_up_to(&up, -1).is_err());
     assert!(migrate_up_to(&up, 9).is_err());
     assert!(migrate_schema_in_tx(&up, 11, 11).is_err());

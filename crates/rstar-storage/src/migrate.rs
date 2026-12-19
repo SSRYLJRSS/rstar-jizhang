@@ -10,9 +10,13 @@ use crate::seed;
 use crate::StorageError;
 
 pub use crate::migrate_v12::{migrate_v12_in_tx, MigrationExpectation, V12Outcome};
+pub use crate::migrate_v13::{
+    inspect_v12_refund_stats, migrate_v13_in_tx, migrate_v13_in_tx_with_expected,
+    v12_logical_state_digest, V13Outcome, V13Stats,
+};
 
-/// 当前 schema 版本（v12 清理式迁移，ADR-0081）。
-pub const SCHEMA_VERSION: i32 = 12;
+/// 当前 schema 版本（v13 `details.refund_parent_id` 物理拆列，ADR-0086）。
+pub const SCHEMA_VERSION: i32 = 13;
 
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
@@ -397,10 +401,10 @@ fn set_foreign_keys(conn: &Connection, on: bool) {
     });
 }
 
-/// 仅用于临时副本、旧备份/恢复沙箱、新库初始化与测试夹具：把库迁移到最新 v12。
+/// 仅用于临时副本、旧备份/恢复沙箱、新库初始化与测试夹具：把库迁移到最新 v13。
 ///
-/// v12 外层 no-op（不开事务、不碰数据/TEMP/FK）；未来版本拒绝；
-/// 其余版本在单事务内先做前缀到 11 再执行 v12 核心；finally 恢复 FK ON。
+/// v13 外层 no-op（不开事务、不碰数据/TEMP/FK）；未来版本拒绝；
+/// `<= 11` 先前缀到 11 再 v12→v13；`== 12` 直接 v12→v13；finally 恢复 FK ON。
 pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
     let from = current_version(conn)?;
     if from == SCHEMA_VERSION {
@@ -423,7 +427,10 @@ pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
             if from < 11 {
                 migrate_schema_in_tx(conn, from, 11)?;
             }
-            migrate_v12_in_tx(conn, None)?;
+            if from <= 11 {
+                migrate_v12_in_tx(conn, None)?;
+            }
+            migrate_v13_in_tx(conn)?;
             Ok(())
         })();
         match inner {
@@ -449,8 +456,10 @@ pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
 /// 事务内迁移入口：要求调用方已 `BEGIN IMMEDIATE`。
 ///
 /// 不负责目录、不做安全备份、不自开事务/不提交、不碰 `PRAGMA foreign_keys`。
-/// 断言 `user_version == 11`、校验 expected 并在 v11 形状比对摘要/删除集合，
-/// 一致后执行 v12 核心并返回结果；不一致返回 [`StorageError::PreviewChanged`] 零 DML。
+/// 按 `expected.migrated_shape_version` 分派：
+/// - `11`：断言 `user_version == 11`，比对 v11 摘要/删除集合后执行 v12 + v13；
+/// - `12`：断言 `user_version == 12`，比对 v12 零删除摘要后执行 v13。
+/// 不一致返回 [`StorageError::PreviewChanged`] 零 DML。
 pub fn migrate_with_expected(
     conn: &Connection,
     expected: &MigrationExpectation,
@@ -461,22 +470,88 @@ pub fn migrate_with_expected(
         ));
     }
     let version = current_version(conn)?;
-    if version != 11 {
+    match expected.migrated_shape_version {
+        11 => {
+            if version != 11 {
+                return Err(StorageError::PreviewChanged);
+            }
+            let outcome = migrate_v12_in_tx(conn, Some(expected))?;
+            migrate_v13_in_tx(conn)?;
+            Ok(outcome)
+        }
+        12 => {
+            if version != 12 {
+                return Err(StorageError::PreviewChanged);
+            }
+            migrate_v13_in_tx_with_expected(conn, expected)
+        }
+        _ => Err(StorageError::PreviewChanged),
+    }
+}
+
+/// 独立事务把 v12 库带预期校验迁移到 v13（含完整性/外键校验，失败回滚）。
+pub fn migrate_v12_to_v13_with_expected(
+    conn: &Connection,
+    expected: &MigrationExpectation,
+) -> Result<V12Outcome, StorageError> {
+    if expected.original_schema_version != 12 || expected.migrated_shape_version != 12 {
         return Err(StorageError::PreviewChanged);
     }
-    migrate_v12_in_tx(conn, Some(expected))
+    set_foreign_keys(conn, false);
+    let result = (|| -> Result<V12Outcome, StorageError> {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let inner = (|| -> Result<V12Outcome, StorageError> {
+            let from = current_version(conn)?;
+            if from > SCHEMA_VERSION {
+                return Err(StorageError::Invalid(format!(
+                    "MIGRATION_ERR:future_version: user_version {from} 高于当前支持的 {SCHEMA_VERSION}"
+                )));
+            }
+            if from != 12 {
+                return Err(StorageError::PreviewChanged);
+            }
+            let outcome = migrate_v13_in_tx_with_expected(conn, expected)?;
+            crate::migrate_v12::verify_v12_integrity(conn)?;
+            Ok(outcome)
+        })();
+        match inner {
+            Ok(outcome) => {
+                if let Err(e) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(e.into());
+                }
+                Ok(outcome)
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    })();
+    set_foreign_keys(conn, true);
+    result
 }
 
 /// 候选迁移公共 helper（三路旧备份恢复共用）：不负责目录/安全备份/换库。
 ///
 /// 唯一事务顺序：`PRAGMA foreign_keys=OFF`（事务外）→ `BEGIN IMMEDIATE` →
 /// 读 `from` 与 `expected.original_schema_version` 比对（不符 ROLLBACK→PreviewChanged）
-/// → `from < 11` 同事务前缀到 11 → `migrate_with_expected`（v11 形状比对 + 核心）
-/// → `integrity_check`/`foreign_key_check` → COMMIT；任一步失败 ROLLBACK 并恢复 FK ON。
+/// → `from <= 11` 同事务前缀到 11 → `migrate_with_expected`（v12+v13）；
+/// `from == 12` 直接走 `migrate_v12_to_v13_with_expected` →
+/// `integrity_check`/`foreign_key_check` → COMMIT；任一步失败 ROLLBACK 并恢复 FK ON。
 pub fn migrate_candidate_with_expected(
     conn: &Connection,
     expected: &MigrationExpectation,
 ) -> Result<V12Outcome, StorageError> {
+    let cur = current_version(conn)?;
+    if cur > SCHEMA_VERSION {
+        return Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:future_version: user_version {cur} 高于当前支持的 {SCHEMA_VERSION}"
+        )));
+    }
+    if cur == 12 && expected.original_schema_version == 12 {
+        return migrate_v12_to_v13_with_expected(conn, expected);
+    }
     set_foreign_keys(conn, false);
     let result = (|| -> Result<V12Outcome, StorageError> {
         conn.execute_batch("BEGIN IMMEDIATE;")?;
@@ -512,15 +587,15 @@ pub fn migrate_candidate_with_expected(
     result
 }
 
-/// 把库升到指定历史版本（`0..=11`），仅供临时快照/旧备份沙箱生成 v11 形状预览。
+/// 把库升到指定历史版本（`0..=12`），仅供临时快照/旧备份沙箱生成 v11/v12 形状预览。
 ///
-/// `target < 0`、`target > 11` 或 `target < current_version` 返回
+/// `target < 0`、`target > 12` 或 `target < current_version` 返回
 /// `MIGRATION_ERR:invalid_target:`；FK OFF（事务外）→ BEGIN IMMEDIATE → 步进 →
 /// commit/rollback → finally FK ON。
 pub fn migrate_up_to(conn: &Connection, target: i32) -> Result<(), StorageError> {
-    if !(0..=11).contains(&target) {
+    if !(0..=12).contains(&target) {
         return Err(StorageError::Invalid(format!(
-            "MIGRATION_ERR:invalid_target: migrate_up_to 仅支持 0..=11，收到 {target}"
+            "MIGRATION_ERR:invalid_target: migrate_up_to 仅支持 0..=12，收到 {target}"
         )));
     }
     let from = current_version(conn)?;
@@ -535,17 +610,29 @@ pub fn migrate_up_to(conn: &Connection, target: i32) -> Result<(), StorageError>
     set_foreign_keys(conn, false);
     let result = (|| -> Result<(), StorageError> {
         conn.execute_batch("BEGIN IMMEDIATE;")?;
-        let inner = apply_prefix_in_tx(conn, from, target);
+        let inner = (|| -> Result<(), StorageError> {
+            if target <= 11 {
+                apply_prefix_in_tx(conn, from, target)?;
+            } else {
+                if from < 11 {
+                    apply_prefix_in_tx(conn, from, 11)?;
+                }
+                migrate_v12_in_tx(conn, None)?;
+            }
+            Ok(())
+        })();
         match inner {
             Ok(()) => {
                 if let Err(e) = conn.execute_batch("COMMIT;") {
                     let _ = conn.execute_batch("ROLLBACK;");
+                    let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
                     return Err(e.into());
                 }
                 Ok(())
             }
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK;");
+                let _ = crate::migrate_v12::drop_v12_temp_tables(conn);
                 Err(e)
             }
         }
@@ -693,7 +780,7 @@ mod tests {
         // 回填；链尾已到 v12（v9 会按当前口径重设期初，本用例无 not_include/pre，
         // 结果仍为 50000）。这里用 v3 列仍存在保留“至少升到 v3”的含义，再用当前
         // 版本断言锁定链尾。
-        assert_eq!(SCHEMA_VERSION, 12);
+        assert_eq!(SCHEMA_VERSION, 13);
         let v3_cols: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('details')
@@ -2056,7 +2143,7 @@ mod tests {
     #[test]
     fn fresh_v12_schema_matches_expected_columns() {
         let conn = crate::open_memory().unwrap();
-        assert_eq!(SCHEMA_VERSION, 12);
+        assert_eq!(SCHEMA_VERSION, 13);
 
         let cols = |table: &str| -> Vec<String> {
             let mut stmt = conn

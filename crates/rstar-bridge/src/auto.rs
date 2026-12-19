@@ -1431,7 +1431,7 @@ fn store_once_with_options(
         .map_err(|e| StoreError::Storage(StorageError::Invalid(e.message)))?;
     // pending 迁移/未确认旧版本库：拒绝自动记账且不收敛/不写入。
     let version = rstar_storage::peek_version(db_path)?;
-    if (1..=11).contains(&version)
+    if (1..=12).contains(&version)
         || rstar_storage::backup::migration_sidecar_path(db_path).exists()
     {
         return Err(StorageError::Invalid(
@@ -2247,7 +2247,7 @@ pub fn confirm_draft(
     // 持有恢复读门贯穿整个临界区（换库 window 里的短连接会写丢或破坏回滚链）。
     let _gate = crate::recovery_gate::try_read().map_err(|e| StorageError::Invalid(e.message))?;
     let version = rstar_storage::peek_version(db_path)?;
-    if (1..=11).contains(&version)
+    if (1..=12).contains(&version)
         || rstar_storage::backup::migration_sidecar_path(db_path).exists()
     {
         return Err(StorageError::Invalid(

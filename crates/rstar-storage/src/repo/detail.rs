@@ -88,8 +88,10 @@ pub struct Detail {
     pub is_pre: bool,
     /// 期数
     pub installment: Option<i32>,
-    /// 来源周期账单
+    /// 来源周期账单（仅 `from_src = 3` 使用；退款子单/差额行 v13 起用 `refund_parent_id`）
     pub cycle_id: Option<i64>,
+    /// 退款父账单（v13；`from_src = 5` 的退款子单与差额行专用）
+    pub refund_parent_id: Option<i64>,
     /// 借款日（毫秒）
     pub borrow_date: Option<i64>,
     /// 最后更新时间（毫秒）
@@ -216,6 +218,7 @@ impl<'a> DetailRepo<'a> {
             is_pre: row.get("is_pre")?,
             installment: row.get("installment")?,
             cycle_id: row.get("cycle_id")?,
+            refund_parent_id: row.get("refund_parent_id")?,
             borrow_date: row.get("borrow_date")?,
             last_update_ms: row.get("last_update_ms")?,
             deleted: row.get("deleted")?,
@@ -244,12 +247,12 @@ impl<'a> DetailRepo<'a> {
                  account_id, target_account_id, target_amount_cents, loan_role,
                  remark, img_json, refund_account_id, refund_amount_cents,
                  bx_state, is_reimburse, not_include, budget_exclude, paid, due_date_ms, is_pre,
-                 installment, cycle_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
+                 installment, cycle_id, refund_parent_id, borrow_date, last_update_ms, preferential_cents, fee_cents,
                  fee_included, combo_group_id, combo_name, split_parent_id, merged_into_id,
                  import_batch_id, link_id, checked, address, deleted, import_row_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                      ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-                     ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42)",
+                     ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43)",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -278,6 +281,7 @@ impl<'a> DetailRepo<'a> {
                 d.is_pre,
                 d.installment,
                 d.cycle_id,
+                d.refund_parent_id,
                 d.borrow_date,
                 d.last_update_ms,
                 d.preferential_cents,
@@ -338,12 +342,12 @@ impl<'a> DetailRepo<'a> {
              refund_account_id = ?17, refund_amount_cents = ?18,
              bx_state = ?19, is_reimburse = ?20, not_include = ?21, budget_exclude = ?22,
              paid = ?23, due_date_ms = ?24, is_pre = ?25, installment = ?26, cycle_id = ?27,
-             borrow_date = ?28, last_update_ms = ?29, deleted = ?30,
-             preferential_cents = ?31, fee_cents = ?32, fee_included = ?33,
-             combo_group_id = ?34, combo_name = ?35, split_parent_id = ?36,
-             merged_into_id = ?37, import_batch_id = ?38, link_id = ?39,
-             checked = ?40, address = ?41
-             WHERE id = ?42",
+             refund_parent_id = ?28, borrow_date = ?29, last_update_ms = ?30, deleted = ?31,
+             preferential_cents = ?32, fee_cents = ?33, fee_included = ?34,
+             combo_group_id = ?35, combo_name = ?36, split_parent_id = ?37,
+             merged_into_id = ?38, import_batch_id = ?39, link_id = ?40,
+             checked = ?41, address = ?42
+             WHERE id = ?43",
             rusqlite::params![
                 d.book_id,
                 d.detail_type,
@@ -372,6 +376,7 @@ impl<'a> DetailRepo<'a> {
                 d.is_pre,
                 d.installment,
                 d.cycle_id,
+                d.refund_parent_id,
                 d.borrow_date,
                 d.last_update_ms,
                 d.deleted,
@@ -618,12 +623,12 @@ impl<'a> DetailRepo<'a> {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 某父账单下的有效退款子单（F1-02：`detail_type=4`、`from_src=5`、
-    /// `cycle_id=父 id`；按时间正序）。
+    /// 某父账单下的有效退款子单（F1-02 / v13：`detail_type=4`、`from_src=5`、
+    /// `refund_parent_id=父 id`；按时间正序）。
     pub fn list_refunds(&self, parent_id: i64) -> Result<Vec<Detail>, StorageError> {
         let mut stmt = self.conn.prepare(
             "SELECT * FROM details
-             WHERE detail_type = 4 AND from_src = 5 AND cycle_id = ?1 AND deleted = 0
+             WHERE detail_type = 4 AND from_src = 5 AND refund_parent_id = ?1 AND deleted = 0
              ORDER BY time_ms, id",
         )?;
         let rows = stmt.query_map([parent_id], Self::map)?;
@@ -634,7 +639,7 @@ impl<'a> DetailRepo<'a> {
     pub fn refund_sum(&self, parent_id: i64) -> Result<i64, StorageError> {
         let sum = self.conn.query_row(
             "SELECT COALESCE(SUM(ABS(amount_cents)), 0) FROM details
-             WHERE detail_type = 4 AND from_src = 5 AND cycle_id = ?1 AND deleted = 0",
+             WHERE detail_type = 4 AND from_src = 5 AND refund_parent_id = ?1 AND deleted = 0",
             [parent_id],
             |r| r.get(0),
         )?;

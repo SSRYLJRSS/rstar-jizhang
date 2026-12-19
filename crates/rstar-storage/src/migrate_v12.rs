@@ -12,26 +12,26 @@ use rusqlite::Connection;
 use crate::legacy_v12::{
     classify_v11, clean_budget_scope, clean_saved_filters, clean_template_json,
 };
-use crate::repo::{AccountRepo, DetailRepo};
+use crate::repo::AccountRepo;
 use crate::StorageError;
 
 /// 迁移预期（预览/令牌/恢复包来源校验；冻结字段，供 workspace 内 bridge 构造）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MigrationExpectation {
-    /// 预览/令牌对应的原库版本（0..=11；v10/v9 即 10/9）
+    /// 预览/令牌对应的原库版本（0..=12；v10/v9 即 10/9，v12 升 v13 即 12）
     pub original_schema_version: i32,
-    /// 必须 == 11；核心进入断言
+    /// 预览校验形状版本：`11`（v1..v11 经 v11 清理→v12→v13）或 `12`（v12 零删除→v13）
     pub migrated_shape_version: i32,
     /// 预览/恢复包快照文件 sha；仅临时快照/恢复包来源校验
     pub source_snapshot_digest: String,
-    /// v11 形状上的逻辑状态摘要
+    /// v11/v12 形状上的逻辑状态摘要
     pub logical_state_digest: String,
-    /// v11 形状上排序后的删除集合 D
+    /// 形状上排序后的删除集合 D（v12 → v13 恒为空）
     pub expected_deleted_ids: Vec<i64>,
 }
 
 impl MigrationExpectation {
-    /// 构造迁移预期（公开字段的便捷构造器）。
+    /// 构造 v1..v11 → v12 → v13 迁移预期（`migrated_shape_version = 11`）。
     pub fn new(
         original_schema_version: i32,
         source_snapshot_digest: String,
@@ -44,6 +44,17 @@ impl MigrationExpectation {
             source_snapshot_digest,
             logical_state_digest,
             expected_deleted_ids,
+        }
+    }
+
+    /// 构造 v12 → v13 零删除结构升级预期（`migrated_shape_version = 12`）。
+    pub fn new_v12_to_v13(source_snapshot_digest: String, logical_state_digest: String) -> Self {
+        Self {
+            original_schema_version: 12,
+            migrated_shape_version: 12,
+            source_snapshot_digest,
+            logical_state_digest,
+            expected_deleted_ids: Vec::new(),
         }
     }
 }
@@ -317,16 +328,18 @@ pub fn migrate_v12_in_tx(
              );",
     )?;
 
-    // 6) 退款父单缓存：直接调用 DetailRepo::refund_sum
-    {
-        let repo = DetailRepo::new(conn);
-        for parent_id in &refund_parents {
-            let sum = repo.refund_sum(*parent_id)?;
-            conn.execute(
-                "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
-                rusqlite::params![sum, parent_id],
-            )?;
-        }
+    // 6) 退款父单缓存：v12 形状仍用 cycle_id 关联退款子单（v13 才拆到 refund_parent_id）。
+    for parent_id in &refund_parents {
+        let sum: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(ABS(amount_cents)), 0) FROM details
+             WHERE detail_type = 4 AND from_src = 5 AND cycle_id = ?1 AND deleted = 0",
+            [parent_id],
+            |r| r.get(0),
+        )?;
+        conn.execute(
+            "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
+            rusqlite::params![sum, parent_id],
+        )?;
     }
 
     // 7) JSON / auto_maps 清理（结构感知 AST）

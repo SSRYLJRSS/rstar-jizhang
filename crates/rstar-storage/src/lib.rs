@@ -18,6 +18,7 @@ pub mod csvio;
 pub mod legacy_v12;
 pub mod migrate;
 pub mod migrate_v12;
+pub mod migrate_v13;
 /// F3-02：账单图片 ZIP 导出（含 manifest.csv）。
 pub mod photo_export;
 /// 云盘照片增量备份（ADR-0067）：引用扫描、meta、db-epoch 与显式删除日志。
@@ -234,22 +235,22 @@ pub fn peek_version(path: &std::path::Path) -> Result<i32, StorageError> {
 
 /// 安全打开已有文件库（只读版本检查闸门）。
 ///
-/// 仅 `user_version == 12` 时打开并 apply pragmas；`1..=11` 返回
-/// `MIGRATION_ERR:pending:` 且零写入；`> 12` 返回 `MIGRATION_ERR:future_version:`；
+/// 仅 `user_version == 13` 时打开并 apply pragmas；`1..=12` 返回
+/// `MIGRATION_ERR:pending:` 且零写入；`> 13` 返回 `MIGRATION_ERR:future_version:`；
 /// 不存在/空/版本 0 不创建文件、不产生 `-wal`/`-shm`，交给显式 `open_new`。
 /// 新库初始化用 [`open_new`]；已确认迁移用 [`open_confirmed_migration`]。
 pub fn open(path: &std::path::Path) -> Result<Connection, StorageError> {
     let version = peek_version(path)?;
     match version {
-        12 => {
+        13 => {
             let conn = Connection::open(path)?;
             apply_pragmas(&conn, true)?;
             Ok(conn)
         }
-        1..=11 => Err(StorageError::Invalid(format!(
-            "MIGRATION_ERR:pending: 数据库版本 {version}，需先完成 v12 迁移确认"
+        1..=12 => Err(StorageError::Invalid(format!(
+            "MIGRATION_ERR:pending: 数据库版本 {version}，需先完成 v13 迁移"
         ))),
-        v if v > 12 => Err(StorageError::Invalid(format!(
+        v if v > 13 => Err(StorageError::Invalid(format!(
             "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
             migrate::SCHEMA_VERSION
         ))),
@@ -261,7 +262,7 @@ pub fn open(path: &std::path::Path) -> Result<Connection, StorageError> {
 
 /// 显式新库初始化：仅不存在/空库/测试 fresh 使用。
 ///
-/// 创建/打开 → apply pragmas → `migrate()` 包装到 v12；已有版本库拒绝。
+/// 创建/打开 → apply pragmas → `migrate()` 包装到 v13；已有版本库拒绝。
 pub fn open_new(path: &std::path::Path) -> Result<Connection, StorageError> {
     if path.exists() {
         let version = peek_version(path)?;
