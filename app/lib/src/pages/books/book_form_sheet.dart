@@ -125,9 +125,8 @@ class _BookFormSheetState extends State<BookFormSheet> {
   int _currencyId = 0;
 
   /// 最近使用币种 id（轮盘分组）。
+  /// 由 [_rememberRecent] 持久化到 configs，随备份迁移。
   List<int> _recentCurrencyIds = <int>[];
-
-  final GlobalKey _currencyTileKey = GlobalKey();
 
   @override
   void initState() {
@@ -175,13 +174,13 @@ class _BookFormSheetState extends State<BookFormSheet> {
   }
 
   /// 新建账本币种选择：轮盘只列可新选择币种，确定才提交。
+  /// 取消/遮罩/返回得到 null，保持当前选择不变。
   Future<void> _pickCurrency() async {
     final picked = await CurrencyWheelPicker.show(
       context: context,
       currencies: widget.currencies,
       selectedId: _currencyId,
       recentIds: _recentCurrencyIds,
-      anchorKey: _currencyTileKey,
     );
     if (picked == null || !mounted) return;
     await _rememberRecent(picked);
@@ -189,6 +188,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
     setState(() => _currencyId = picked);
   }
 
+  /// 按 id 查币种；未找到返回 null（调用方按基准币兜底）。
   CurrencyDto? _currencyById(int id) {
     for (final c in widget.currencies) {
       if (c.id.toInt() == id) return c;
@@ -209,6 +209,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
     return null;
   }
 
+  /// 币种展示串：有符号时「符号 代码」，否则仅代码。
   String _currencyUnit(CurrencyDto c) =>
       c.symbol.isEmpty ? c.code : '${c.symbol} ${c.code}';
 
@@ -339,7 +340,6 @@ class _BookFormSheetState extends State<BookFormSheet> {
               )
             else
               AppCard(
-                key: _currencyTileKey,
                 padding: EdgeInsets.zero,
                 child: GroupedListTile(
                   key: const ValueKey<String>('bookForm.currency'),

@@ -1,15 +1,14 @@
-// 币种轮盘（多国货币 Stage 1 / C7；ADR-0083 起仅用于新建账本选币）：锚定紧凑弹层，
-// 滚动仅预览，点确定提交。
+// 币种轮盘（多国货币 Stage 1 / C7；ADR-0083 起仅用于新建账本选币）：全宽底部 sheet
+// （专属外壳，复用 Tokens；不复用、不修改 PickerSheet），滚动仅预览，点确定提交。
 //
-// 交互口径（ADR-0077 §7 第 1/10 条）：
+// 交互口径（ADR-0077 轮盘规格，2026-12-19 修订）：
 // - 选项只含可新选择的币种（[isSelectableCurrency]）；停用/3 位/未知小数位不出现；
 // - 分组「常用 / 最近 / 全部（可搜索）」；最近列表由调用方从 configs 读取并持久化；
 // - `ListWheelScrollView.useDelegate`，行高 48dp，竖屏 4 行、横屏或高度不足 3 行；
 // - 滚动只更新预览，点确定才回传；取消/遮罩/返回都返回 null，由调用方保持原币种；
-// - 弹层锚定触发控件（新建账本币种行）附近，不复用全高 PickerSheet。
+// - 全宽外壳只提供拖拽把手、顶圆角、表面色与遮罩；标题与关闭入口只在轮盘内部
+//   标题行保留一份，避免双标题/双关闭。
 library;
-
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -29,8 +28,6 @@ class CurrencyWheelPicker extends StatefulWidget {
     required this.selectedId,
     this.mainCurrencyId = 0,
     this.recentIds = const <int>[],
-    this.anchorRect,
-    this.avoidBottom = 0,
     this.notice,
   });
 
@@ -46,57 +43,38 @@ class CurrencyWheelPicker extends StatefulWidget {
   /// 最近使用币种 id（新到旧）。
   final List<int> recentIds;
 
-  /// 锚点（触发控件）全局矩形；null 时居中定位。
-  final Rect? anchorRect;
-
-  /// 需要让开的底部高度（如键盘/底部栏）；与系统 IME 高度取较大值。
-  final double avoidBottom;
-
   /// 可选轻提示（如非 CNY 主币账本暂不可选 CNY 的已知限制）。
   final String? notice;
 
-  /// 以锚定弹层打开轮盘；返回确认的币种 id，取消/遮罩/返回为 null。
+  /// 以全宽底部 sheet 打开轮盘；返回确认的币种 id，取消/遮罩/返回为 null。
   static Future<int?> show({
     required BuildContext context,
     required List<CurrencyDto> currencies,
     required int selectedId,
     int mainCurrencyId = 0,
     List<int> recentIds = const <int>[],
-    GlobalKey? anchorKey,
-    double avoidBottom = 0,
     String? notice,
   }) {
-    Rect? anchorRect;
-    final box = anchorKey?.currentContext?.findRenderObject();
-    if (box is RenderBox && box.hasSize) {
-      final origin = box.localToGlobal(Offset.zero);
-      anchorRect = origin & box.size;
-    }
-    return showGeneralDialog<int>(
+    return showModalBottomSheet<int>(
       context: context,
-      barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Tokens.transparent,
-      transitionDuration: const Duration(milliseconds: 180),
-      pageBuilder: (BuildContext dialogContext, _, _) => CurrencyWheelPicker(
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      isDismissible: true,
+      enableDrag: true,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
+      builder: (BuildContext sheetContext) => CurrencyWheelPicker(
         currencies: currencies,
         selectedId: selectedId,
         mainCurrencyId: mainCurrencyId,
         recentIds: recentIds,
-        anchorRect: anchorRect,
-        avoidBottom: avoidBottom,
         notice: notice,
       ),
-      transitionBuilder:
-          (
-            BuildContext context,
-            Animation<double> animation,
-            _,
-            Widget? child,
-          ) => FadeTransition(
-            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-            child: child,
-          ),
     );
   }
 
@@ -210,60 +188,52 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final s = stringsOf(context);
-        final scheme = Theme.of(context).colorScheme;
-        final media = MediaQuery.of(context);
-        final screenSize =
-            constraints.hasBoundedWidth && constraints.hasBoundedHeight
-            ? constraints.biggest
-            : media.size;
-        final screenWidth = screenSize.width;
-        final screenHeight = screenSize.height;
-        final avoid = math.max(widget.avoidBottom, media.viewInsets.bottom);
-        final safeTop = media.padding.top;
-        final safeBottom = media.padding.bottom;
-        final maxBottom = screenHeight - avoid - safeBottom - 8;
-        final landscape = screenWidth > screenHeight;
-        final rows = (landscape || screenHeight - avoid < 520) ? 3 : 4;
-        final panelWidth = math.min(screenWidth - 24, 320.0);
-        final minTop = safeTop + 8;
-        final notice = widget.notice ?? '';
-        final estimate =
-            152.0 +
-            (notice.isEmpty ? 0 : 24) +
-            rows * _rowHeight +
-            (_group == _WheelGroup.all ? 40 : 0);
-        final anchor = widget.anchorRect;
-        final left =
-            (anchor == null
-                    ? (screenWidth - panelWidth) / 2
-                    : anchor.left.clamp(
-                        12.0,
-                        math.max(12.0, screenWidth - panelWidth - 12),
-                      ))
-                .toDouble();
-        final maxTop = math.max(minTop, maxBottom - estimate);
-        final top = (anchor == null ? minTop + 40 : anchor.bottom + 8)
-            .clamp(minTop, maxTop)
-            .toDouble();
-        final maxHeight = math.max(120.0, maxBottom - top);
-        final visible = _visible;
-        return Stack(
-          children: <Widget>[
-            Positioned(
-              left: left,
-              top: top,
-              width: panelWidth,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: maxHeight),
-                child: Material(
-                  key: const ValueKey<String>('currencyWheel.panel'),
-                  color: scheme.surfaceContainerLow,
-                  elevation: 6,
-                  borderRadius: Tokens.br16,
-                  clipBehavior: Clip.antiAlias,
+    final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    final media = MediaQuery.of(context);
+    final notice = widget.notice ?? '';
+    final landscape = media.size.width > media.size.height;
+    final rows = (landscape || media.size.height < 520) ? 3 : 4;
+    final visible = _visible;
+    return Padding(
+      // IME 避让：搜索框聚焦时整块上移，配合下方限高与单子滚动。
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: media.size.height * Tokens.sheetMaxHeightRatio,
+        ),
+        child: SizedBox(
+          width: double.infinity,
+          child: Material(
+            key: const ValueKey<String>('currencyWheel.panel'),
+            color: scheme.surfaceContainerLow,
+            clipBehavior: Clip.antiAlias,
+            shape: const RoundedSuperellipseBorder(
+              borderRadius: Tokens.brTop28,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // 拖拽把手：与 PickerSheet 共用令牌保持底部弹层外观一致。
+                Padding(
+                  padding: const EdgeInsets.only(
+                    top: Tokens.s8,
+                    bottom: Tokens.s4,
+                  ),
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey<String>('currencyWheel.handle'),
+                      width: Tokens.sheetHandleWidth,
+                      height: Tokens.sheetHandleHeight,
+                      decoration: BoxDecoration(
+                        color: scheme.outlineVariant,
+                        borderRadius: Tokens.brFull,
+                      ),
+                    ),
+                  ),
+                ),
+                Flexible(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(Tokens.s8),
                     child: Column(
@@ -476,11 +446,11 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ),
     );
   }
 

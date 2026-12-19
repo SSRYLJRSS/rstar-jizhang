@@ -224,6 +224,149 @@ void main() {
     expect(api.insertCalls.single.currencyId, 2);
   });
 
+  Future<void> openWheel(
+    WidgetTester tester, {
+    List<CurrencyDto> currencies = const <CurrencyDto>[_cny, _usd, _jpy, _bhd],
+  }) async {
+    await openSheet(tester, BookFormSheet(currencies: currencies));
+    await tester.tap(find.byKey(const ValueKey<String>('bookForm.currency')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('币种弹层为全宽底部 sheet：单标题、单关闭、顶圆角与拖把手', (WidgetTester tester) async {
+    await openWheel(tester);
+    final panelFinder = find.byKey(
+      const ValueKey<String>('currencyWheel.panel'),
+    );
+    expect(panelFinder, findsOneWidget);
+    expect(
+      find.descendant(of: panelFinder, matching: find.text('选择币种')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.close')),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('取消'), findsOneWidget);
+    expect(tester.getSize(panelFinder).width, 393);
+    final material = tester.widget<Material>(panelFinder);
+    final shape = material.shape as RoundedSuperellipseBorder;
+    expect(shape.borderRadius, Tokens.brTop28);
+    expect(material.color, buildLightTheme().colorScheme.surfaceContainerLow);
+    final handle = find.byKey(const ValueKey<String>('currencyWheel.handle'));
+    expect(handle, findsOneWidget);
+    expect(tester.getSize(handle), const Size(32, 4));
+  });
+
+  testWidgets('关闭 X 不改变原币种', (WidgetTester tester) async {
+    await openWheel(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('currencyWheel.close')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.panel')),
+      findsNothing,
+    );
+    expect(find.text('¥ CNY'), findsOneWidget);
+  });
+
+  testWidgets('点遮罩与系统返回都保持原币种', (WidgetTester tester) async {
+    await openWheel(tester);
+    await tester.tapAt(const Offset(20, 80));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.panel')),
+      findsNothing,
+    );
+    expect(find.text('¥ CNY'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('bookForm.currency')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.panel')),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.panel')),
+      findsNothing,
+    );
+    expect(find.text('¥ CNY'), findsOneWidget);
+  });
+
+  testWidgets('最近分组列出已记录币种并可确认选币', (WidgetTester tester) async {
+    api.configs['fx_recent_currency_ids'] = '4';
+    await openWheel(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('currencyWheel.group.recent')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.item-4')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.item-2')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('currencyWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('JP¥ JPY'), findsOneWidget);
+    expect(api.configs['fx_recent_currency_ids'], '4');
+  });
+
+  testWidgets('无可选币种时显示空态且确定禁用', (WidgetTester tester) async {
+    await openWheel(tester, currencies: const <CurrencyDto>[]);
+    final panelFinder = find.byKey(
+      const ValueKey<String>('currencyWheel.panel'),
+    );
+    expect(
+      find.descendant(of: panelFinder, matching: find.text('选择币种')),
+      findsOneWidget,
+    );
+    expect(find.text('没有可用币种'), findsWidgets);
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('currencyWheel.confirm')),
+    );
+    expect(confirm.onPressed, isNull);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('currencyWheel.cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('currencyWheel.panel')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('分组与候选行暴露按钮/选中无障碍语义', (WidgetTester tester) async {
+    final semantics = tester.ensureSemantics();
+    await openWheel(tester);
+    final commonTab = find.ancestor(
+      of: find.byKey(const ValueKey<String>('currencyWheel.group.common')),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.button == true,
+      ),
+    );
+    expect(commonTab, findsOneWidget);
+    final tabProps = tester.widget<Semantics>(commonTab).properties;
+    expect(tabProps.button, isTrue);
+    expect(tabProps.selected, isTrue);
+    final selectedRow = find.descendant(
+      of: find.byKey(const ValueKey<String>('currencyWheel.item-0')),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.button == true,
+      ),
+    );
+    expect(selectedRow, findsOneWidget);
+    final rowProps = tester.widget<Semantics>(selectedRow).properties;
+    expect(rowProps.label, 'CNY 人民币');
+    expect(rowProps.selected, isTrue);
+    semantics.dispose();
+  });
+
   testWidgets('编辑账本不改币种且保留旧非 RMB 只读提示', (WidgetTester tester) async {
     const legacy = BookDto(
       id: 1,
