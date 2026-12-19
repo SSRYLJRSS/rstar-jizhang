@@ -47,6 +47,16 @@ void main() {
     expect(RstarStrings.fromTag(''), isA<RstarStringsZh>()); // 空 → 默认中文
   });
 
+  test('联网汇率同意文案中英非空并限定只发送币种代码', () {
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(s.fxConsentTitle.trim(), isNotEmpty);
+      expect(s.fxConsentBody.trim(), isNotEmpty);
+      expect(s.fxConsentAgree.trim(), isNotEmpty);
+    }
+    expect(zh.fxConsentBody, contains('仅向汇率源发送所选币种代码'));
+    expect(en.fxConsentBody, contains('only send selected currency codes'));
+  });
+
   test('ADR-0081 新增文案 key 中英非空', () {
     final getters = <String, String Function(RstarStrings)>{
       'detailAddress': (s) => s.detailAddress,

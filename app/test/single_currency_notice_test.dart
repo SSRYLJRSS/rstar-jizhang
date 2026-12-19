@@ -5,8 +5,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/fx/fx_consent.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/upgrade_notice.dart';
+
+import 'support/fx_test_support.dart';
 
 Widget _host(Widget child) => MaterialApp(
   locale: const Locale('zh'),
@@ -269,6 +272,104 @@ void main() {
     await done;
     expect(config[kV11UpgradeNoticeKey], '0');
     expect(config[kSingleCurrencyNoticeKey], '0');
+  });
+
+  testWidgets('三提示串行：v11 → 单币种 → 联网汇率同意，一次只弹一个', (tester) async {
+    final config = <String, String>{kV11UpgradeNoticeKey: '1'};
+    Future<String> readConfig(String key) async => config[key] ?? '';
+    Future<void> writeConfig(String key, String value) async {
+      config[key] = value;
+    }
+
+    var accepted = 0;
+    var settingsWrites = 0;
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (BuildContext context) {
+            ctx = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    final done = () async {
+      await showStartupUpgradeNotices(
+        context: ctx,
+        readConfig: readConfig,
+        writeConfig: writeConfig,
+      );
+      if (!ctx.mounted) return;
+      await showFxConsentIfNeeded(
+        context: ctx,
+        acceptOnly: true,
+        readConfig: readConfig,
+        loadSettings: () async => makeFxSettings(),
+        acceptConsent: () async {
+          accepted += 1;
+          return makeFxSettings(enabled: true, consentVersion: 1);
+        },
+        updateSettings:
+            ({
+              required bool enabled,
+              required String selfHostUrl,
+              required List<String> sourceOrder,
+            }) async {
+              settingsWrites += 1;
+              return makeFxSettings(
+                enabled: enabled,
+                selfHostUrl: selfHostUrl,
+                sourceOrder: sourceOrder,
+              );
+            },
+      );
+    }();
+
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v11-upgrade-notice-dialog')), findsOneWidget);
+    expect(
+      find.byKey(const Key('single-currency-notice-dialog')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const Key('v11-upgrade-notice-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('v11-upgrade-notice-dialog')), findsNothing);
+    expect(
+      find.byKey(const Key('single-currency-notice-dialog')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const Key('single-currency-notice-close')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('single-currency-notice-dialog')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsOneWidget,
+      reason: '联网汇率同意排在升级提示之后',
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentAgree')));
+    await tester.pumpAndSettle();
+    await done;
+    expect(accepted, 1);
+    expect(settingsWrites, 0, reason: '启动同意只调 acceptConsent');
+    expect(config[kV11UpgradeNoticeKey], '0');
+    expect(config[kSingleCurrencyNoticeKey], '0');
+    expect(config.containsKey('fx_consent_version'), isFalse);
   });
 
   testWidgets('弹窗不可点击遮罩关闭', (tester) async {

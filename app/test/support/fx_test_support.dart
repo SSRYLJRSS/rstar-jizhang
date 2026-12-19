@@ -164,6 +164,15 @@ class FakeFxApi implements RustLibApi {
   BridgeError? setManualRateError;
   int listCurrenciesCalls = 0;
   Future<FxSettingsDto> Function(FxSettingsInput input)? onSetSettings;
+
+  /// 模拟 configs 表（`getConfig` 缺键返回空串）。
+  final Map<String, String> config = <String, String>{};
+
+  /// 开启后 `fxAcceptConsent` 按 C1 复合语义派生 enabled（默认关闭以兼容既有用例）。
+  bool deriveEnabledFromConsent = false;
+
+  /// 模拟 `fx_enabled` 是否被显式写为关闭（`"0"`）；null = 缺键。
+  bool? explicitFxEnabledOff;
   FxStoreQuotesDto storeQuotesResult = const FxStoreQuotesDto(
     stored: 1,
     skipped: 0,
@@ -207,6 +216,10 @@ class FakeFxApi implements RustLibApi {
             ),
           );
         }
+        explicitFxEnabledOff = !input.enabled;
+        config['fx_enabled'] = input.enabled ? '1' : '0';
+        config['fx_self_host_url'] = input.selfHostUrl;
+        config['fx_source_order'] = input.sourceOrder.join(',');
         settings = makeFxSettings(
           enabled: input.enabled,
           consentVersion: settings.consentVersion.toInt(),
@@ -230,8 +243,12 @@ class FakeFxApi implements RustLibApi {
             ),
           );
         }
+        config['fx_consent_version'] = '1';
+        final enabled = deriveEnabledFromConsent
+            ? explicitFxEnabledOff != true
+            : settings.enabled;
         settings = makeFxSettings(
-          enabled: settings.enabled,
+          enabled: enabled,
           consentVersion: 1,
           sourceOrder: settings.sourceOrder,
           selfHostUrl: settings.selfHostUrl,
@@ -279,7 +296,13 @@ class FakeFxApi implements RustLibApi {
       case #crateApiListBooks:
         return Future<List<BookDto>>.value(books);
       case #crateApiGetConfig:
-        return Future<String>.value('');
+        final key = invocation.namedArguments[#key] as String;
+        return Future<String>.value(config[key] ?? '');
+      case #crateApiSetConfig:
+        final key = invocation.namedArguments[#key] as String;
+        final value = invocation.namedArguments[#value] as String;
+        config[key] = value;
+        return Future<void>.value();
       case #crateApiSearchDetailsPage:
         return Future<SearchPageDto>.value(
           SearchPageDto(
@@ -302,5 +325,30 @@ class FakeFxApi implements RustLibApi {
       default:
         return super.noSuchMethod(invocation);
     }
+  }
+
+  /// 按 C1 复合规则从 [config] 推导设置（模拟重启后 Rust 读取）。
+  FxSettingsDto deriveSettingsFromConfig() {
+    final consent =
+        int.tryParse((config['fx_consent_version'] ?? '').trim()) ?? 0;
+    final rawEnabled = (config['fx_enabled'] ?? '').trim();
+    final turnedOff = rawEnabled == '0' || rawEnabled.toLowerCase() == 'false';
+    final rawOrder = config['fx_source_order'] ?? '';
+    final order = rawOrder
+        .split(',')
+        .where((String s) => s.trim().isNotEmpty)
+        .toList();
+    return makeFxSettings(
+      enabled: consent == 1 && !turnedOff,
+      consentVersion: consent,
+      sourceOrder: order.isEmpty ? const <String>['frankfurter', 'ecb'] : order,
+      selfHostUrl: config['fx_self_host_url'] ?? '',
+      ttlHours: settings.ttlHours.toInt(),
+      lastSyncMs: settings.lastSyncMs.toInt(),
+      lastSyncOk: settings.lastSyncOk,
+      lastSource: settings.lastSource,
+      lastRateDate: settings.lastRateDate,
+      lastError: settings.lastError,
+    );
   }
 }

@@ -14469,6 +14469,8 @@ mod tests {
         );
         let accepted = fx_accept_consent(1).unwrap();
         assert_eq!(accepted.consent_version, 1);
+        assert!(accepted.enabled, "同意后缺 fx_enabled 键应默认派生开启");
+        assert!(fx_get_settings().unwrap().enabled);
         let saved = fx_set_settings(FxSettingsInput {
             enabled: true,
             self_host_url: String::new(),

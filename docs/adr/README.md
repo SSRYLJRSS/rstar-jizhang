@@ -81,6 +81,7 @@
 | [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界） |
 | [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-18；B1–B4 已实施） |
 | [0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md) | 规则包 v1 冻结与校验收紧、删除第三方 JSON5 专有探针并归并格式错误、`versionName`+`versionCode` 三模式贯通与多版本规则组、作者 Skill/零依赖工具/共享向量唯一源 | 已接受（owner 2026-12-18 批准公共边界） |
+| [0085](ADR-0085-fx-default-on-consent.md) | 联网汇率默认开启与首次隐私同意：`enabled` 复合语义（已同意且未显式关闭）、启动同意/拒绝落盘与保留 URL/顺序、设置页手动开启写回、共享不可绕过弹窗（修订 ADR-0077 §10.4） | 已接受（owner 2026-12-19 确认 Q1 与推荐口径） |
 
 ## 新增 ADR 的最小格式
 

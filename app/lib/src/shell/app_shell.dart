@@ -28,6 +28,8 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
 import '../format.dart';
+import '../fx/fx_consent.dart';
+import '../fx/fx_service.dart' show kFxConsentVersion;
 import '../l10n.dart';
 import '../reminder_planner.dart';
 import '../pages/accounts_page.dart';
@@ -291,15 +293,42 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) await ReminderPlanner.sync(stringsOf(context));
   }
 
-  /// 首次启动依次展示一次性提示（v11 升级提示 → 单币种口径提示），关闭后清除对应标记。
+  /// 首次启动依次展示一次性提示（v11 升级提示 → 单币种口径提示 → 联网汇率隐私同意），
+  /// 关闭后清除对应标记；串行 await 避免叠弹。
   Future<void> _showStartupNotices() async {
     if (!mounted) return;
-    await showStartupUpgradeNotices(
-      context: context,
-      readConfig: (String key) => getConfig(key: key),
-      writeConfig: (String key, String value) =>
-          setConfig(key: key, value: value),
-    );
+    try {
+      await showStartupUpgradeNotices(
+        context: context,
+        readConfig: (String key) => getConfig(key: key),
+        writeConfig: (String key, String value) =>
+            setConfig(key: key, value: value),
+      );
+      if (!mounted) return;
+      await showFxConsentIfNeeded(
+        context: context,
+        acceptOnly: true,
+        readConfig: (String key) => getConfig(key: key),
+        loadSettings: fxGetSettings,
+        acceptConsent: () => fxAcceptConsent(version: kFxConsentVersion),
+        // 启动拒绝只需写 fx_enabled=0 并保留当前 URL/顺序；同意只写 consent，
+        // 由 Rust 读取时自动派生 enabled=true。
+        updateSettings:
+            ({
+              required bool enabled,
+              required String selfHostUrl,
+              required List<String> sourceOrder,
+            }) => fxSetSettings(
+              input: FxSettingsInput(
+                enabled: enabled,
+                selfHostUrl: selfHostUrl,
+                sourceOrder: sourceOrder,
+              ),
+            ),
+      );
+    } catch (_) {
+      // 启动提示失败不阻塞其余启动步骤。
+    }
   }
 
   @override

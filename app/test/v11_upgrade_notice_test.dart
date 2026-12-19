@@ -62,6 +62,46 @@ void main() {
     expect(find.byKey(const Key('v11-upgrade-notice-dialog')), findsNothing);
   });
 
+  testWidgets('启动升级提示不触碰联网汇率同意/开关键', (tester) async {
+    final config = <String, String>{
+      kV11UpgradeNoticeKey: '1',
+      'fx_consent_version': '1',
+      'fx_enabled': '0',
+    };
+    Future<String> readConfig(String key) async => config[key] ?? '';
+    Future<void> writeConfig(String key, String value) async {
+      config[key] = value;
+    }
+
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (BuildContext context) {
+            ctx = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final done = showStartupUpgradeNotices(
+      context: ctx,
+      readConfig: readConfig,
+      writeConfig: writeConfig,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v11-upgrade-notice-close')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('single-currency-notice-close')));
+    await tester.pumpAndSettle();
+    await done;
+
+    expect(config[kV11UpgradeNoticeKey], '0');
+    expect(config[kSingleCurrencyNoticeKey], '0');
+    expect(config['fx_consent_version'], '1');
+    expect(config['fx_enabled'], '0');
+  });
+
   testWidgets('backup_page_shows_upgrade_notice', (tester) async {
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1;

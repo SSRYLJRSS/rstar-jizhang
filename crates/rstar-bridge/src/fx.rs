@@ -3,7 +3,9 @@
 //! 稳定错误码统一通过 [`fx_err`] 构造，公开包装经 [`ensure_fx_error_prefix`]
 //! 去除 `StorageError` 的 Display 前缀，保证 Dart 侧拿到 `FX_ERR:<code>: `。
 //! 换算按 ADR §3.4 的唯一读取优先级执行，交叉汇率经 CNY 有理数合并后一次
-//! half-up；本模块不保存任何浮点金额或汇率。
+//! half-up；本模块不保存任何浮点金额或汇率。联网开关的读取值 `enabled` 是
+//! 「已同意（`fx_consent_version==1`）且未被显式关闭（`fx_enabled` 非
+//! `"0"`/`"false"`）」的复合结果（ADR-0085）：未同意始终关闭，同意后缺键默认开启。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -713,12 +715,19 @@ fn normalize_self_host_url(raw: &str) -> Result<String, StorageError> {
     Ok(trimmed.to_string())
 }
 
-/// 读取汇率设置（缺失配置回落安全默认：关闭、未同意、Frankfurter → ECB）。
+/// 读取汇率设置：`enabled` 为「已同意（consent_version==1）且未显式关闭
+/// （`fx_enabled` 不是 `"0"`/`"false"`）」的复合值，缺键或损坏视为未关闭；
+/// 其余缺失配置回落安全默认（未同意、Frankfurter → ECB）。
 pub(crate) fn fx_get_settings_on(conn: &Connection) -> Result<FxSettingsDto, StorageError> {
     let cfg = ConfigRepo::new(conn);
+    let consent = config_i64_or_zero(&cfg, KEY_FX_CONSENT_VERSION)?.max(0);
+    let turned_off = cfg
+        .get(KEY_FX_ENABLED)?
+        .as_deref()
+        .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
     Ok(FxSettingsDto {
-        enabled: config_flag(&cfg, KEY_FX_ENABLED)?,
-        consent_version: config_i64_or_zero(&cfg, KEY_FX_CONSENT_VERSION)?.max(0),
+        enabled: consent == 1 && !turned_off,
+        consent_version: consent,
         source_order: parse_source_order(cfg.get(KEY_FX_SOURCE_ORDER)?.as_deref()),
         self_host_url: cfg.get(KEY_FX_SELF_HOST_URL)?.unwrap_or_default(),
         ttl_hours: FX_TTL_HOURS,
@@ -745,7 +754,8 @@ pub(crate) fn fx_accept_consent_on(
     fx_get_settings_on(conn)
 }
 
-/// 写入汇率设置：开启联网需已同意（版本 1），URL 非空时必须为合法 HTTPS。
+/// 写入汇率设置：开启联网需已同意（版本 1），URL 非空时必须为合法 HTTPS；
+/// 显式写 `fx_enabled` 为 `"1"`/`"0"`，关闭后再次开启必须重新写过开关。
 pub(crate) fn fx_set_settings_on(
     conn: &Connection,
     input: FxSettingsInput,
@@ -1569,6 +1579,70 @@ mod tests {
         assert_eq!(fallback.consent_version, 0);
         assert_eq!(fallback.last_sync_ms, 0);
         assert!(!fallback.last_sync_ok);
+    }
+
+    #[test]
+    fn fx_enabled_combines_consent_and_explicit_off() {
+        // 全新库：未同意 → 关闭。
+        let fresh = preset_conn();
+        let before = fx_get_settings_on(&fresh).unwrap();
+        assert!(!before.enabled);
+        assert_eq!(before.consent_version, 0);
+
+        // 同意只写 consent，不写 fx_enabled；缺键视为未显式关闭 → 默认开启。
+        let accepted = fx_accept_consent_on(&fresh, 1).unwrap();
+        assert_eq!(accepted.consent_version, 1);
+        assert!(accepted.enabled);
+        assert_eq!(config_value(&fresh, "fx_enabled"), None);
+
+        // 同意后按显式值判定：只有 "0"/"false" 才算关闭，缺键/空串/损坏不视为关闭。
+        for (raw, expect_enabled) in [
+            ("1", true),
+            ("0", false),
+            ("false", false),
+            ("FALSE", false),
+            ("", true),
+            ("maybe", true),
+            ("off", true),
+        ] {
+            let conn = preset_conn();
+            ConfigRepo::new(&conn)
+                .set("fx_consent_version", "1")
+                .unwrap();
+            ConfigRepo::new(&conn).set("fx_enabled", raw).unwrap();
+            let settings = fx_get_settings_on(&conn).unwrap();
+            assert_eq!(settings.enabled, expect_enabled, "fx_enabled={raw:?}");
+        }
+
+        // 先显式关闭再同意：保留显式关闭，accept 不会把开关重新打开。
+        let closed = preset_conn();
+        fx_set_settings_on(
+            &closed,
+            FxSettingsInput {
+                enabled: false,
+                self_host_url: String::new(),
+                source_order: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(config_value(&closed, "fx_enabled").as_deref(), Some("0"));
+        let after_accept = fx_accept_consent_on(&closed, 1).unwrap();
+        assert_eq!(after_accept.consent_version, 1);
+        assert!(!after_accept.enabled);
+
+        // 未同意或 consent 损坏时不开启，即使 fx_enabled 缺键或为真值。
+        for raw in ["", "x", "0", "2"] {
+            let conn = preset_conn();
+            if !raw.is_empty() {
+                ConfigRepo::new(&conn)
+                    .set("fx_consent_version", raw)
+                    .unwrap();
+            }
+            assert!(
+                !fx_get_settings_on(&conn).unwrap().enabled,
+                "consent={raw:?}"
+            );
+        }
     }
 
     #[test]

@@ -340,52 +340,52 @@ class _BooksPageState extends State<BooksPage> {
     }
   }
 
-  /// 开关联网汇率：首次开启先走隐私同意对话框（同意后 `fx_accept_consent`）。
+  /// 开关联网汇率：首次开启先走隐私同意对话框；同意后按设置页路径
+  /// `fx_accept_consent` + `fx_set_settings(enabled=true, 保留当前地址/顺序)`。
   Future<void> _onToggleFxEnabled(bool value) async {
     final current = _fxSettings;
     if (current == null) return;
     final s = stringsOf(context);
     if (value && current.consentVersion.toInt() != kFxConsentVersion) {
-      final agreed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(s.fxConsentTitle),
-          content: Text(s.fxConsentBody),
-          actions: <Widget>[
-            TextButton(
-              key: const ValueKey<String>('fx.consentDecline'),
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              key: const ValueKey<String>('fx.consentAgree'),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(s.fxConsentAgree),
-            ),
-          ],
-        ),
-      );
-      if (agreed != true || !mounted) return;
+      FxSettingsDto? updated;
       try {
         setState(() {
           _fxSaving = true;
           _fxError = null;
         });
-        final accepted = await _fx.acceptConsent();
-        if (!mounted) return;
-        // 同意已由 Rust 落盘；即使后续保存设置失败，本地也保持 consent 状态，
-        // 避免下次开启重复弹同意框。
-        setState(() {
-          _fxSettings = accepted;
-        });
+        updated = await showFxConsentIfNeeded(
+          context: context,
+          acceptOnly: false,
+          readConfig: (String key) => getConfig(key: key),
+          loadSettings: _fx.loadSettings,
+          acceptConsent: _fx.acceptConsent,
+          updateSettings: _fx.updateSettings,
+          currentSettings: current,
+        );
       } catch (e) {
+        if (!mounted) return;
+        // 同意可能已由 Rust 落盘但保存设置失败：同步本地 consent，避免重复弹框。
+        var latest = current;
+        try {
+          latest = await _fx.loadSettings();
+        } catch (_) {
+          // 读取失败保持旧值。
+        }
         if (!mounted) return;
         setState(() {
           _fxSaving = false;
+          _fxSettings = latest;
           _fxError = fxErrorText(e, s);
         });
         return;
       }
+      if (!mounted) return;
+      setState(() {
+        _fxSaving = false;
+        if (updated != null) _fxSettings = updated;
+      });
+      if (updated != null) unawaited(_maybeAutoSync());
+      return;
     }
     if (!mounted) return;
     try {

@@ -381,6 +381,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(s.fxConsentTitle), findsOneWidget);
     expect(find.text(s.fxConsentBody), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsOneWidget,
+      reason: '系统返回键不可关闭同意弹窗',
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsOneWidget,
+      reason: '点击遮罩不可关闭同意弹窗',
+    );
     await tester.tap(find.byKey(const ValueKey<String>('fx.consentDecline')));
     await tester.pumpAndSettle();
     expect(api.acceptConsentVersions, isEmpty);
@@ -398,6 +412,111 @@ void main() {
     expect(input.selfHostUrl, '');
     expect(input.sourceOrder, <String>['frankfurter', 'ecb']);
     expect(api.settings.enabled, isTrue);
+    expect(transport.callCount, 0, reason: 'TTL 内不自动请求');
+  });
+
+  testWidgets('启动首次同意后进入账本页开关 ON；不写 fx_set_settings', (tester) async {
+    api.deriveEnabledFromConsent = true;
+    api.settings = makeFxSettings(
+      enabled: false,
+      consentVersion: 0,
+      selfHostUrl: 'https://fx.example.com/proxy',
+      sourceOrder: const <String>['ecb', 'frankfurter'],
+      lastSyncMs: fixedNow.millisecondsSinceEpoch - 3600 * 1000,
+    );
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (BuildContext context) {
+            ctx = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final flow = showFxConsentIfNeeded(
+      context: ctx,
+      acceptOnly: true,
+      readConfig: (String key) => getConfig(key: key),
+      loadSettings: fxGetSettings,
+      acceptConsent: () => fxAcceptConsent(version: kFxConsentVersion),
+      updateSettings:
+          ({
+            required bool enabled,
+            required String selfHostUrl,
+            required List<String> sourceOrder,
+          }) => fxSetSettings(
+            input: FxSettingsInput(
+              enabled: enabled,
+              selfHostUrl: selfHostUrl,
+              sourceOrder: sourceOrder,
+            ),
+          ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentAgree')));
+    await tester.pumpAndSettle();
+    await flow;
+
+    expect(api.acceptConsentVersions, <int>[1]);
+    expect(api.setSettingsInputs, isEmpty);
+    expect(api.settings.enabled, isTrue);
+    expect(api.settings.selfHostUrl, 'https://fx.example.com/proxy');
+    expect(api.settings.sourceOrder, <String>['ecb', 'frankfurter']);
+
+    await pumpBooks(tester);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('fx.enabledSwitch')),
+          )
+          .value,
+      isTrue,
+    );
+    expect(transport.callCount, 0, reason: 'TTL 内不自动请求');
+  });
+
+  testWidgets('启动拒绝后回设置页手动开启成功：写回 fx_enabled=1 并保留 URL/顺序', (tester) async {
+    // 模拟启动拒绝后的落盘状态：consent 未写、fx_enabled="0"、自定义 URL/顺序保留。
+    api.deriveEnabledFromConsent = true;
+    api.explicitFxEnabledOff = true;
+    api.settings = makeFxSettings(
+      enabled: false,
+      consentVersion: 0,
+      selfHostUrl: 'https://fx.example.com/proxy',
+      sourceOrder: const <String>['ecb', 'frankfurter'],
+      lastSyncMs: fixedNow.millisecondsSinceEpoch - 3600 * 1000,
+    );
+    api.config['fx_enabled'] = '0';
+    api.config['fx_self_host_url'] = 'https://fx.example.com/proxy';
+    api.config['fx_source_order'] = 'ecb,frankfurter';
+
+    await pumpBooks(tester);
+    expect(transport.callCount, 0);
+    await tester.tap(find.byKey(const ValueKey<String>('fx.enabledSwitch')));
+    await tester.pumpAndSettle();
+    expect(find.text(s.fxConsentTitle), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentAgree')));
+    await tester.pumpAndSettle();
+
+    expect(api.acceptConsentVersions, <int>[1]);
+    final input = api.setSettingsInputs.single;
+    expect(input.enabled, isTrue);
+    expect(input.selfHostUrl, 'https://fx.example.com/proxy');
+    expect(input.sourceOrder, <String>['ecb', 'frankfurter']);
+    expect(api.config['fx_enabled'], '1');
+    expect(api.settings.enabled, isTrue);
+    expect(api.settings.selfHostUrl, 'https://fx.example.com/proxy');
+    expect(api.settings.sourceOrder, <String>['ecb', 'frankfurter']);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('fx.enabledSwitch')),
+          )
+          .value,
+      isTrue,
+    );
     expect(transport.callCount, 0, reason: 'TTL 内不自动请求');
   });
 

@@ -199,6 +199,29 @@ void main() {
     expect(api.catalogInputs, isEmpty);
   });
 
+  test('已同意且缺 fx_enabled 键时设置派生 enabled=true，自动同步会请求', () async {
+    // C1 复合语义：consent=1 且无显式关闭 → enabled=true（默认开启）。
+    api.config['fx_consent_version'] = '1';
+    api.settings = api.deriveSettingsFromConfig();
+    expect(api.settings.enabled, isTrue);
+    expect(api.config.containsKey('fx_enabled'), isFalse);
+    final transport = FakeFxTransport((uri, headers) {
+      if (uri.query.contains('base=CNY')) return fxOk(_frankfurterRatesJson);
+      return fxOk(_ecbXml);
+    });
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    final auto = await service.autoSync(
+      settings: api.settings,
+      currencies: api.currencies,
+    );
+    expect(auto.status, FxSyncStatus.success);
+    expect(transport.callCount, 1);
+  });
+
   test('自动同步仅前台且超过 TTL 才请求；手动刷新忽略 TTL', () async {
     final transport = FakeFxTransport((uri, headers) {
       if (uri.query.contains('base=CNY')) return fxOk(_frankfurterRatesJson);

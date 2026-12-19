@@ -6917,7 +6917,7 @@ class RstarStringsZh extends RstarStrings {
   String get fxConsentTitle => '隐私同意';
   @override
   String get fxConsentBody =>
-      '联网汇率仅向汇率源发送所选币种代码，不会上传账本、金额或个人信息。来源：Frankfurter 与欧洲央行（ECB）。';
+      '联网汇率仅向汇率源发送所选币种代码，不会上传账本、金额或个人信息。来源：Frankfurter 与欧洲央行（ECB）。之后可随时在「设置 → 账本管理」里关闭或重新开启。';
   @override
   String get fxConsentAgree => '同意并开启';
   @override
@@ -10626,7 +10626,7 @@ class RstarStringsEn extends RstarStrings {
   String get fxConsentTitle => 'Privacy consent';
   @override
   String get fxConsentBody =>
-      'Online rates only send selected currency codes to the rate source; no ledger data, amounts, or personal information is uploaded. Sources: Frankfurter and the European Central Bank (ECB).';
+      'Online rates only send selected currency codes to the rate source; no ledger data, amounts, or personal information is uploaded. Sources: Frankfurter and the European Central Bank (ECB). You can turn it off or on again anytime in Settings → Books.';
   @override
   String get fxConsentAgree => 'Agree and enable';
   @override

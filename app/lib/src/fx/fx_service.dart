@@ -15,6 +15,9 @@ import 'frankfurter_client.dart';
 import 'fx_json_scanner.dart';
 import 'fx_transport.dart';
 
+// 同意判定/弹窗随服务一并导出（页面只需 import fx_service.dart）。
+export 'fx_consent.dart';
+
 /// 隐私同意版本（与 Rust 侧一致）。
 const int kFxConsentVersion = 1;
 
