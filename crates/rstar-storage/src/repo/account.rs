@@ -131,6 +131,7 @@ fn recalc_sql() -> String {
             FROM details d
             LEFT JOIN categories c ON c.id = d.category_id
             WHERE d.deleted = 0
+              AND d.book_id = accounts.book_id
               AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         ) WHERE accounts.id = ?1 RETURNING balance_cents",

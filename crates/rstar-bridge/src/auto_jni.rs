@@ -977,6 +977,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativePan
         return std::ptr::null_mut();
     };
     let files_dir = service_files_dir(&mut env, &thiz);
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("悬浮窗数据被恢复门拒绝 draft={draft_id}: {}", error.message);
+            return std::ptr::null_mut();
+        }
+    };
     let json = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
         .and_then(|conn| {
@@ -1234,6 +1241,13 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateGroup<'local
         return category_result::STORAGE;
     }
     let name = jstring_to_string(&mut env, &name);
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("面板新建一级分类被恢复门拒绝 book={book_id}: {}", error.message);
+            return category_result::STORAGE;
+        }
+    };
     match rstar_storage::open(std::path::Path::new(&path)) {
         Ok(conn) => match crate::api::insert_group_on(&conn, book_id, i64::from(detail_type), name)
         {
@@ -1269,6 +1283,13 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeCreateCategory<'lo
         return category_result::STORAGE;
     }
     let name = jstring_to_string(&mut env, &name);
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("面板新建二级分类被恢复门拒绝 book={book_id}: {}", error.message);
+            return category_result::STORAGE;
+        }
+    };
     match rstar_storage::open(std::path::Path::new(&path)) {
         Ok(conn) => match crate::api::insert_category_on(&conn, book_id, group_id, name) {
             Ok(id) => id,
@@ -1295,6 +1316,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeDis
 ) {
     let Some(path) = service_db_path(&mut env, &thiz) else {
         return;
+    };
+    let _gate = match crate::recovery_gate::try_read() {
+        Ok(guard) => guard,
+        Err(error) => {
+            log::warn!("悬浮窗丢弃草稿被恢复门拒绝 draft={draft_id}: {}", error.message);
+            return;
+        }
     };
     let r = rstar_storage::open(&path)
         .map_err(|e| e.to_string())

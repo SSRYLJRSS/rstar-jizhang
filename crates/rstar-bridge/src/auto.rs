@@ -1415,11 +1415,9 @@ fn store_once_with_options(
     on_diag: &mut dyn FnMut(&str),
 ) -> Result<StoreResult, StoreError> {
     // 短连接：服务事件频率低，用完即关，规避 rusqlite Connection 跨线程（WP-09 §1）
-    // 恢复临界区内拒绝收敛/开库：此时 rename/装候选还没完成，把进行中的恢复
-    // 当启动收敛会把 rollback 搬回、删掉候选，破坏回滚链。
-    if crate::recovery_gate::is_active() {
-        return Err(StorageError::Invalid("恢复进行中，请稍后".into()).into());
-    }
+    // 持有恢复读门贯穿整个临界区：避免 TOCTOU 窗口内换库/收敛破坏回滚链。
+    let _gate = crate::recovery_gate::try_read()
+        .map_err(|e| StoreError::Storage(StorageError::Invalid(e.message)))?;
     // pending 迁移/未确认旧版本库：拒绝自动记账且不收敛/不写入。
     let version = rstar_storage::peek_version(db_path)?;
     if (1..=11).contains(&version)
@@ -1445,7 +1443,7 @@ fn store_once_with_options(
     // 新非 RMB（audit=0）与已审计确认（audit=2）可写，自动记账不绕过写保护。
     // 账本被删除时同样按「不可写入」处理，否则每笔事件都报错且永远不消费。
     let (currency, audit): (i64, i64) = match tx.query_row(
-        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1 AND deleted = 0",
         [cfg.book_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
@@ -2235,10 +2233,9 @@ pub fn confirm_draft(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, StorageError> {
-    // 恢复临界区内不开库/不收敛（换库 window 里的短连接会写丢或破坏回滚链）。
-    if crate::recovery_gate::is_active() {
-        return Err(StorageError::Invalid("恢复进行中，请稍后".into()));
-    }
+    // 持有恢复读门贯穿整个临界区（换库 window 里的短连接会写丢或破坏回滚链）。
+    let _gate = crate::recovery_gate::try_read()
+        .map_err(|e| StorageError::Invalid(e.message))?;
     let version = rstar_storage::peek_version(db_path)?;
     if (1..=11).contains(&version)
         || rstar_storage::backup::migration_sidecar_path(db_path).exists()
@@ -2277,7 +2274,7 @@ fn validate_confirm_target(
 ) -> Result<(), ConfirmDraftError> {
     // 写入门禁：旧非 RMB 待审计账本只读；新非 RMB 与已审计确认账本可写。
     let (currency, audit): (i64, i64) = match conn.query_row(
-        "SELECT currency_id, currency_audit FROM books WHERE id = ?1",
+        "SELECT currency_id, currency_audit FROM books WHERE id = ?1 AND deleted = 0",
         [cfg.book_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
@@ -2487,8 +2484,8 @@ pub fn confirm_draft_on(
     // 分类：面板显式选择优先；否则按引擎识别的分类名回查（草稿箱「保存」路径）
     let (group_id, category_id, category_name) = if category_id > 0 {
         let c = CategoryRepo::new(&tx).get_category(category_id)?;
-        // 分类也必须属于本账本且与账单类型一致，避免面板回传脏 id 写坏统计。
-        if c.book_id != cfg.book_id || c.detail_type != kind {
+        // 分类也必须未删除、属于本账本且与账单类型一致，避免面板回传脏 id 写坏统计。
+        if c.deleted || c.book_id != cfg.book_id || c.detail_type != kind {
             return Err(StorageError::Invalid("所选分类不属于当前账本或账单类型".into()).into());
         }
         (Some(c.group_id), Some(category_id), c.name)

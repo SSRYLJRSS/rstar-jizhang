@@ -611,7 +611,7 @@ impl<'a> DetailRepo<'a> {
     pub fn list_by_cycle(&self, cycle_id: i64) -> Result<Vec<Detail>, StorageError> {
         let mut stmt = self.conn.prepare(
             "SELECT * FROM details
-             WHERE cycle_id = ?1 AND deleted = 0
+             WHERE cycle_id = ?1 AND from_src = 3 AND deleted = 0
              ORDER BY time_ms, id",
         )?;
         let rows = stmt.query_map([cycle_id], Self::map)?;

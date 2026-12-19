@@ -236,18 +236,28 @@ impl<'a> CycleRepo<'a> {
 
     /// 彻底删除周期账单（物理 DELETE；WP-10b 仅回收站内允许）。
     ///
-    /// 先把 `details.cycle_id` 对本周期账单的来源引用置 NULL（对齐 WP-10a
-    /// purge 解引用惯例）：已生成的历史账单保留，仅断开与已删周期的关联。
+    /// 先把周期生成的历史明细（`from_src = 3`）对本周期的来源引用置 NULL，
+    /// 避免误伤复用 `cycle_id` 的退款子单与差额行（`from_src = 5`）。
     pub fn purge(&self, id: i64) -> Result<(), StorageError> {
-        self.conn.execute(
-            "UPDATE details SET cycle_id = NULL WHERE cycle_id = ?1",
+        let tx = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let c: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        c.execute(
+            "UPDATE details SET cycle_id = NULL WHERE cycle_id = ?1 AND from_src = 3",
             [id],
         )?;
-        let n = self
-            .conn
-            .execute("DELETE FROM cycles WHERE id = ?1", [id])?;
+        let n = c.execute("DELETE FROM cycles WHERE id = ?1", [id])?;
         if n == 0 {
             return Err(not_found(id, "cycles"));
+        }
+        if let Some(t) = tx {
+            t.commit()?;
         }
         Ok(())
     }
@@ -725,8 +735,8 @@ pub fn run_cycles_with_schedule(
             [c.book_id],
             |r| r.get(0),
         )?;
-        // 旧非 RMB 待审计账本只读：周期不自动补写；新非 RMB 与已审计账本可写。
-        if book.currency_id != crate::seed::RMB_ID && audit == 1 {
+        // 已删账本或旧非 RMB 待审计账本只读：周期不自动补写；新非 RMB 与已审计账本可写。
+        if book.deleted || (book.currency_id != crate::seed::RMB_ID && audit == 1) {
             report.skipped_import += 1;
             prepared.push(None);
             continue;
@@ -819,14 +829,14 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
             report.skipped_import += 1;
             continue;
         };
-        let (currency_id, audit) = match b_repo.get(c.book_id) {
+        let (deleted, currency_id, audit) = match b_repo.get(c.book_id) {
             Ok(b) => {
                 let audit: i64 = tx.query_row(
                     "SELECT currency_audit FROM books WHERE id = ?1",
                     [c.book_id],
                     |r| r.get(0),
                 )?;
-                (b.currency_id, audit)
+                (b.deleted, b.currency_id, audit)
             }
             Err(e) => {
                 // 账本不存在（导入外键修复失败的孤儿行）：跳过并记日志
@@ -835,8 +845,8 @@ pub fn run_due_cycles(conn: &Connection, now_ms: i64) -> Result<CycleRunReport, 
                 continue;
             }
         };
-        // 旧非 RMB 待审计账本只读：不自动补写；新非 RMB 与已审计账本可写。
-        if currency_id != crate::seed::RMB_ID && audit == 1 {
+        // 已删账本或旧非 RMB 待审计账本只读：不自动补写；新非 RMB 与已审计账本可写。
+        if deleted || (currency_id != crate::seed::RMB_ID && audit == 1) {
             report.skipped_import += 1;
             continue;
         }

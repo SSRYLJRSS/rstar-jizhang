@@ -338,8 +338,8 @@ fn combine_legs(legs: &[FxRateLegDto]) -> (String, String, bool) {
     }
 }
 
-/// 写入门禁（ADR §8.4）：账本不存在为 `book_not_found`；旧非 RMB 待审计账本
-/// （`currency_id != 0 && currency_audit == 1`）只读返回 `legacy_audit_pending`。
+/// 写入门禁（ADR §8.4）：账本不存在为 `book_not_found`；已软删账本为 `book_deleted`；
+/// 旧非 RMB 待审计账本（`currency_id != 0 && currency_audit == 1`）只读返回 `legacy_audit_pending`。
 ///
 /// CNY 任意 audit、新非 RMB（audit=0）与已审计确认（audit=2）均可写。
 pub(crate) fn ensure_book_writable(conn: &Connection, book_id: i64) -> Result<Book, StorageError> {
@@ -347,6 +347,9 @@ pub(crate) fn ensure_book_writable(conn: &Connection, book_id: i64) -> Result<Bo
         StorageError::NotFound(..) => fx_err("book_not_found", format!("book id={book_id}")),
         other => other,
     })?;
+    if book.deleted {
+        return Err(fx_err("book_deleted", format!("book id={} is deleted", book.id)));
+    }
     let audit = book_currency_audit(conn, book_id)?;
     if book.currency_id != RMB_ID && audit == 1 {
         return Err(fx_err(
