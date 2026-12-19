@@ -31,19 +31,31 @@ abstract final class RefundManageSheet {
     required Future<List<RefundDto>> Function() reload,
     required Future<void> Function(RefundSaveInput input) onSave,
     required Future<void> Function(int id) onDelete,
+    CurrencyInfo? currency,
   }) {
     final s = stringsOf(context);
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final effectiveCurrency =
+        currency ?? CurrencyScope.maybeCurrencyOf(context);
     final scheme = Theme.of(context).colorScheme;
     var list = <RefundDto>[...initial];
 
-    Future<void> refresh(StateSetter setSheetState) async {
-      final next = await reload();
-      setSheetState(() => list = <RefundDto>[...next]);
+    Future<void> refresh(
+      BuildContext sheetContext,
+      StateSetter setSheetState,
+    ) async {
+      try {
+        final next = await reload();
+        if (!sheetContext.mounted) return;
+        setSheetState(() => list = <RefundDto>[...next]);
+      } catch (e) {
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.loadFailed));
+        }
+      }
     }
 
     Future<void> edit(
-      BuildContext context,
+      BuildContext sheetContext,
       StateSetter setSheetState, {
       RefundDto? existing,
     }) async {
@@ -52,34 +64,38 @@ abstract final class RefundManageSheet {
           .fold<int>(0, (sum, r) => sum + r.amountCents);
       final remaining = parentAmountCents - otherTotal;
       final input = await _RefundEditor.show(
-        context: context,
+        context: sheetContext,
         existing: existing,
         remainingCents: remaining,
         accounts: accounts,
         parentId: parentId,
         defaultAccountId: existing?.accountId ?? parentAccountId,
         defaultTimeMs: existing?.timeMs ?? defaultTimeMs,
+        currency: effectiveCurrency,
       );
-      if (input == null) return;
+      if (input == null || !sheetContext.mounted) return;
       try {
         await onSave(input);
-        await refresh(setSheetState);
+        if (!sheetContext.mounted) return;
+        await refresh(sheetContext, setSheetState);
       } catch (e) {
-        if (context.mounted) _snack(context, userError(e, s));
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.refundSaveFailed));
+        }
       }
     }
 
     Future<void> remove(
-      BuildContext context,
+      BuildContext sheetContext,
       StateSetter setSheetState,
       RefundDto r,
     ) async {
       final ok = await showDialog<bool>(
-        context: context,
+        context: sheetContext,
         builder: (dialogContext) => AlertDialog(
           title: Text(s.delete),
           content: Text(
-            '${s.refundTitle} ${moneyTextOf(r.amountCents, currency: currency)}',
+            '${s.refundTitle} ${moneyTextOf(r.amountCents, currency: effectiveCurrency)}',
           ),
           actions: <Widget>[
             TextButton(
@@ -93,12 +109,15 @@ abstract final class RefundManageSheet {
           ],
         ),
       );
-      if (ok != true) return;
+      if (ok != true || !sheetContext.mounted) return;
       try {
         await onDelete(r.id);
-        await refresh(setSheetState);
+        if (!sheetContext.mounted) return;
+        await refresh(sheetContext, setSheetState);
       } catch (e) {
-        if (context.mounted) _snack(context, userError(e, s));
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.refundDeleteFailed));
+        }
       }
     }
 
@@ -106,7 +125,7 @@ abstract final class RefundManageSheet {
       context: context,
       title: s.refundTitle,
       child: StatefulBuilder(
-        builder: (BuildContext context, StateSetter setSheetState) {
+        builder: (BuildContext sheetContext, StateSetter setSheetState) {
           final total = list.fold<int>(0, (sum, r) => sum + r.amountCents);
           final remaining = parentAmountCents - total;
           return Column(
@@ -118,8 +137,8 @@ abstract final class RefundManageSheet {
                   vertical: Tokens.s8,
                 ),
                 child: Text(
-                  '${s.refundedTotal} ${moneyTextOf(total, currency: currency)} · '
-                  '${s.refundable} ${moneyTextOf(remaining, currency: currency)}',
+                  '${s.refundedTotal} ${moneyTextOf(total, currency: effectiveCurrency)} · '
+                  '${s.refundable} ${moneyTextOf(remaining, currency: effectiveCurrency)}',
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     color: scheme.onSurfaceVariant,
@@ -141,10 +160,12 @@ abstract final class RefundManageSheet {
               else
                 for (final r in list)
                   ListTile(
-                    title: Text(moneyTextOf(r.amountCents, currency: currency)),
+                    title: Text(
+                      moneyTextOf(r.amountCents, currency: effectiveCurrency),
+                    ),
                     subtitle: Text(
                       '${_dateText(r.timeMs)} · ${r.accountName}'
-                      '${r.differenceCents > 0 ? ' · ${s.refundDifference} ${moneyTextOf(r.differenceCents, currency: currency)}' : ''}'
+                      '${r.differenceCents > 0 ? ' · ${s.refundDifference} ${moneyTextOf(r.differenceCents, currency: effectiveCurrency)}' : ''}'
                       '${r.remark.isEmpty ? '' : ' · ${r.remark}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -156,23 +177,24 @@ abstract final class RefundManageSheet {
                           icon: const Icon(Icons.edit_outlined),
                           tooltip: s.edit,
                           onPressed: () =>
-                              edit(context, setSheetState, existing: r),
+                              edit(sheetContext, setSheetState, existing: r),
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline),
                           tooltip: s.delete,
-                          onPressed: () => remove(context, setSheetState, r),
+                          onPressed: () =>
+                              remove(sheetContext, setSheetState, r),
                         ),
                       ],
                     ),
-                    onTap: () => edit(context, setSheetState, existing: r),
+                    onTap: () => edit(sheetContext, setSheetState, existing: r),
                   ),
               Padding(
                 padding: const EdgeInsets.all(Tokens.s16),
                 child: OutlinedButton.icon(
                   onPressed: remaining <= 0
                       ? null
-                      : () => edit(context, setSheetState),
+                      : () => edit(sheetContext, setSheetState),
                   icon: const Icon(Icons.add, size: Tokens.iconMd),
                   label: Text(s.addRefund),
                 ),
@@ -206,6 +228,7 @@ class _RefundEditor extends StatefulWidget {
     required this.parentId,
     required this.defaultAccountId,
     required this.defaultTimeMs,
+    this.currency,
   });
 
   final RefundDto? existing;
@@ -214,6 +237,7 @@ class _RefundEditor extends StatefulWidget {
   final int parentId;
   final int defaultAccountId;
   final int defaultTimeMs;
+  final CurrencyInfo? currency;
 
   static Future<RefundSaveInput?> show({
     required BuildContext context,
@@ -223,6 +247,7 @@ class _RefundEditor extends StatefulWidget {
     required int parentId,
     required int defaultAccountId,
     required int defaultTimeMs,
+    CurrencyInfo? currency,
   }) => showDialog<RefundSaveInput>(
     context: context,
     builder: (_) => _RefundEditor(
@@ -232,6 +257,7 @@ class _RefundEditor extends StatefulWidget {
       parentId: parentId,
       defaultAccountId: defaultAccountId,
       defaultTimeMs: defaultTimeMs,
+      currency: currency,
     ),
   );
 
@@ -245,12 +271,15 @@ class _RefundEditorState extends State<_RefundEditor> {
   final TextEditingController _difference = TextEditingController();
   bool _prefilled = false;
 
+  CurrencyInfo? get _effectiveCurrency =>
+      widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_prefilled) return;
     _prefilled = true;
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final currency = _effectiveCurrency;
     _remark.text = widget.existing?.remark ?? '';
     final existing = widget.existing;
     if (existing != null) {
@@ -282,10 +311,7 @@ class _RefundEditorState extends State<_RefundEditor> {
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return null;
-    return tryParseAmountText(
-      t,
-      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
-    );
+    return tryParseAmountText(t, decimals: _effectiveCurrency?.decimals ?? 2);
   }
 
   Future<void> _pickDate() async {

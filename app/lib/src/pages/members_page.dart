@@ -71,13 +71,33 @@ class _MembersPageState extends State<MembersPage> {
   bool _loading = true;
   String? _error;
 
+  /// 按相对路径缓存头像绝对路径解析 Future，避免列表重建时反复异步闪烁。
+  final Map<String, Future<String>> _avatarFutures = <String, Future<String>>{};
+
   @override
   void initState() {
     super.initState();
+    photoPathRevision.addListener(_onPhotoRevisionChanged);
     _load();
   }
 
+  @override
+  void dispose() {
+    photoPathRevision.removeListener(_onPhotoRevisionChanged);
+    _avatarFutures.clear();
+    super.dispose();
+  }
+
+  void _onPhotoRevisionChanged() {
+    if (!mounted) return;
+    setState(_avatarFutures.clear);
+  }
+
   Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final bookId = widget.bookId ?? (await ensureDb()).bookId;
       final loader = widget.loadMembers;
@@ -96,7 +116,7 @@ class _MembersPageState extends State<MembersPage> {
       final s = stringsOf(context);
       setState(() {
         _loading = false;
-        _error = userError(e, s, fallback: s.loadFailed);
+        _error = userError(e, s, fallback: s.memberLoadFailed);
       });
     }
   }
@@ -141,7 +161,7 @@ class _MembersPageState extends State<MembersPage> {
     } catch (e) {
       if (mounted) {
         final s = stringsOf(context);
-        _snack(userError(e, s, fallback: s.msgSaveFailed));
+        _snack(userError(e, s, fallback: s.memberSaveFailed));
       }
     }
   }
@@ -264,10 +284,26 @@ class _MembersPageState extends State<MembersPage> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                ? Center(child: Text(_error!))
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(Tokens.s24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(_error!, textAlign: TextAlign.center),
+                          const SizedBox(height: Tokens.s12),
+                          FilledButton.tonal(
+                            onPressed: _load,
+                            child: Text(s.retry),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
                 : _members.isEmpty
                 ? Center(child: Text(s.membersEmpty))
                 : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 88),
                     itemCount: _members.length,
                     itemBuilder: (context, index) {
                       final member = _members[index];
@@ -317,10 +353,24 @@ class _MembersPageState extends State<MembersPage> {
         child: fallback,
       );
     }
+    final cachedPath = photoAbsolutePathSync(member.avatarPath);
+    if (cachedPath != null) {
+      return GestureDetector(
+        onTap: () => _avatarActions(member),
+        child: CircleAvatar(
+          backgroundImage: FileImage(File(cachedPath)),
+          onBackgroundImageError: (_, _) {},
+        ),
+      );
+    }
+    final future = _avatarFutures.putIfAbsent(
+      member.avatarPath,
+      () => absolutePhotoPath(member.avatarPath),
+    );
     return GestureDetector(
       onTap: () => _avatarActions(member),
       child: FutureBuilder<String>(
-        future: absolutePhotoPath(member.avatarPath),
+        future: future,
         builder: (context, snapshot) {
           final path = snapshot.data;
           if (path == null) return fallback;
@@ -335,6 +385,8 @@ class _MembersPageState extends State<MembersPage> {
 }
 
 /// 新建/编辑成员对话框：自持输入控制器，避免退出动画期间使用已释放控制器。
+///
+/// A15：移除「默认成员」勾选框；新建传 `isDefault: false`，编辑保留原 `isDefault`。
 class _MemberEditDialog extends StatefulWidget {
   const _MemberEditDialog({this.member});
 
@@ -348,12 +400,22 @@ class _MemberEditDialogState extends State<_MemberEditDialog> {
   late final TextEditingController _name = TextEditingController(
     text: widget.member?.name ?? '',
   );
-  late bool _isDefault = widget.member?.isDefault ?? false;
+  late final bool _isDefault = widget.member?.isDefault ?? false;
+  String? _error;
 
   @override
   void dispose() {
     _name.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _name.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _error = stringsOf(context).memberNameEmpty);
+      return;
+    }
+    Navigator.of(context).pop((name: trimmed, isDefault: _isDefault));
   }
 
   @override
@@ -362,22 +424,14 @@ class _MemberEditDialogState extends State<_MemberEditDialog> {
     return AlertDialog(
       title: Text(widget.member == null ? s.addMember : s.editMember),
       content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            TextField(
-              controller: _name,
-              autofocus: true,
-              decoration: InputDecoration(labelText: s.name),
-            ),
-            const SizedBox(height: Tokens.s8),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _isDefault,
-              title: Text(s.defaultMember),
-              onChanged: (bool? v) => setState(() => _isDefault = v ?? false),
-            ),
-          ],
+        child: TextField(
+          controller: _name,
+          autofocus: true,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(labelText: s.name, errorText: _error),
         ),
       ),
       actions: <Widget>[
@@ -385,12 +439,7 @@ class _MemberEditDialogState extends State<_MemberEditDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(s.cancel),
         ),
-        TextButton(
-          onPressed: () =>
-              Navigator.of(context)
-                  .pop((name: _name.text, isDefault: _isDefault)),
-          child: Text(s.save),
-        ),
+        TextButton(onPressed: _submit, child: Text(s.save)),
       ],
     );
   }

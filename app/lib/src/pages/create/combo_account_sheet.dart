@@ -17,11 +17,18 @@ import 'account_picker.dart' show accountKindIcon;
 
 abstract final class ComboAccountSheet {
   /// 打开组合编辑器；取消返回 null。
+  ///
+  /// [onRevertToSingle] 非空时（仅新建态）在底栏提供「改回单账户」；
+  /// [lockedHint] 非空时（编辑已有组合）提示不可切回单账户；
+  /// [currency] 显式指定账本有效币种（跨账本编辑时覆盖全局作用域）。
   static Future<List<ComboPartInput>?> show({
     required BuildContext context,
     required List<AccountDto> accounts,
     required int totalCents,
     required List<ComboPartInput> initial,
+    VoidCallback? onRevertToSingle,
+    String? lockedHint,
+    CurrencyInfo? currency,
   }) {
     return PickerSheet.show<List<ComboPartInput>>(
       context: context,
@@ -30,6 +37,9 @@ abstract final class ComboAccountSheet {
         accounts: accounts,
         totalCents: totalCents,
         initial: initial,
+        onRevertToSingle: onRevertToSingle,
+        lockedHint: lockedHint,
+        currency: currency,
       ),
     );
   }
@@ -40,11 +50,17 @@ class _ComboAccountBody extends StatefulWidget {
     required this.accounts,
     required this.totalCents,
     required this.initial,
+    this.onRevertToSingle,
+    this.lockedHint,
+    this.currency,
   });
 
   final List<AccountDto> accounts;
   final int totalCents;
   final List<ComboPartInput> initial;
+  final VoidCallback? onRevertToSingle;
+  final String? lockedHint;
+  final CurrencyInfo? currency;
 
   @override
   State<_ComboAccountBody> createState() => _ComboAccountBodyState();
@@ -57,6 +73,9 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
   String? _error;
 
   bool _initialTextReady = false;
+
+  CurrencyInfo? get _effectiveCurrency =>
+      widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
 
   @override
   void initState() {
@@ -74,7 +93,7 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
     super.didChangeDependencies();
     if (_initialTextReady) return;
     _initialTextReady = true;
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final currency = _effectiveCurrency;
     for (final a in widget.accounts) {
       for (final p in widget.initial) {
         if (p.accountId.toInt() == a.id && p.amountCents > 0) {
@@ -100,15 +119,12 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
   int? _parseYuan(String raw) {
     final t = raw.trim();
     if (t.isEmpty) return 0;
-    return tryParseAmountText(
-      t,
-      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
-    );
+    return tryParseAmountText(t, decimals: _effectiveCurrency?.decimals ?? 2);
   }
 
   void _splitEvenly() {
     if (widget.accounts.isEmpty) return;
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final currency = _effectiveCurrency;
     final shares = splitEvenlyCents(
       widget.totalCents,
       widget.accounts.length,
@@ -135,6 +151,7 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
       return;
     }
     var sum = 0;
+    final out = <ComboPartInput>[];
     for (final a in widget.accounts) {
       if (!_selected.contains(a.id)) continue;
       final cents = _parseYuan(_controllers[a.id]!.text);
@@ -142,28 +159,27 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
         setState(() => _error = s.msgComboSumMismatch);
         return;
       }
+      // CT-20：每个选中分片金额必须大于 0，禁止提交 0/负分片。
+      if (cents <= 0) {
+        setState(() => _error = s.comboPartAmountMustPositive);
+        return;
+      }
       sum += cents;
+      out.add(
+        ComboPartInput(accountId: a.id, amountCents: cents, targetAccountId: 0),
+      );
     }
     if (sum != widget.totalCents) {
       setState(() => _error = s.msgComboSumMismatch);
       return;
     }
-    final out = <ComboPartInput>[
-      for (final a in widget.accounts)
-        if (_selected.contains(a.id))
-          ComboPartInput(
-            accountId: a.id,
-            amountCents: _parseYuan(_controllers[a.id]!.text) ?? 0,
-            targetAccountId: 0,
-          ),
-    ];
     Navigator.of(context).pop(out);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final currency = _effectiveCurrency;
     final decimals = currency?.decimals ?? 2;
     final scheme = Theme.of(context).colorScheme;
     var sum = 0;
@@ -172,6 +188,8 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
       final cents = _parseYuan(_controllers[a.id]!.text);
       if (cents != null) sum += cents;
     }
+    final lockedHint = widget.lockedHint;
+    final onRevert = widget.onRevertToSingle;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -189,6 +207,23 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
             ),
           ),
         ),
+        if (lockedHint != null && lockedHint.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              0,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: Text(
+              lockedHint,
+              key: const ValueKey<String>('comboSheet.lockedHint'),
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (widget.accounts.isEmpty)
           Padding(
             padding: const EdgeInsets.all(Tokens.s24),
@@ -217,6 +252,7 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
                     } else {
                       _selected.remove(a.id);
                     }
+                    _error = null;
                   }),
                 ),
                 Icon(
@@ -246,7 +282,7 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
                       isDense: true,
                       hintText: decimals == 0 ? '0' : '0.00',
                     ),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _error = null),
                   ),
                 ),
               ],
@@ -265,10 +301,22 @@ class _ComboAccountBodyState extends State<_ComboAccountBody> {
           ),
         Padding(
           padding: const EdgeInsets.all(Tokens.s16),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
             children: <Widget>[
               TextButton(onPressed: _splitEvenly, child: Text(s.splitEvenly)),
-              const Spacer(),
+              if (onRevert != null)
+                TextButton(
+                  key: const ValueKey<String>('comboSheet.revertToSingle'),
+                  onPressed: () {
+                    onRevert();
+                    Navigator.of(context).pop();
+                  },
+                  child: Text(s.comboRevertToSingle),
+                ),
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(s.cancel),

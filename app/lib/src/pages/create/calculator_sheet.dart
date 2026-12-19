@@ -17,7 +17,14 @@ import '../../l10n.dart';
 /// 小计算器：`CalculatorSheet.show(context: ...)` → 结果分值（取消为 null）。
 abstract final class CalculatorSheet {
   /// 打开计算器弹层。
-  static Future<int?> show({required BuildContext context}) {
+  ///
+  /// [initialCents] > 0 时预填当前金额；[currency] 显式指定账本有效币种
+  /// （跨账本编辑时避免沿用全局作用域币种）。
+  static Future<int?> show({
+    required BuildContext context,
+    int initialCents = 0,
+    CurrencyInfo? currency,
+  }) {
     return showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
@@ -28,14 +35,18 @@ abstract final class CalculatorSheet {
         duration: Tokens.sheetDuration,
         curve: Tokens.pageCurve,
       ),
-      builder: (_) => const _CalculatorBody(),
+      builder: (_) =>
+          _CalculatorBody(initialCents: initialCents, currency: currency),
     );
   }
 }
 
 /// 计算器主体（状态全在整数分域内）。
 class _CalculatorBody extends StatefulWidget {
-  const _CalculatorBody();
+  const _CalculatorBody({this.initialCents = 0, this.currency});
+
+  final int initialCents;
+  final CurrencyInfo? currency;
 
   @override
   State<_CalculatorBody> createState() => _CalculatorBodyState();
@@ -56,12 +67,15 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final next = CurrencyScope.maybeCurrencyOf(context);
+    final next = widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
     _currency = next;
     final d = next?.decimals ?? 2;
     if (!_ready) {
       _ready = true;
       _input = AmountInput(decimals: d);
+      if (widget.initialCents > 0) {
+        prefillCents(_input, widget.initialCents, decimals: d);
+      }
       return;
     }
     if (_input.decimals == d) return;
@@ -77,11 +91,12 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
   /// 「=」的结果（非空时展示结果，继续输入则重新开始）。
   int? _result;
 
-  /// 错误提示（如除以 0）。
+  /// 错误提示（如除以 0 / 溢出）。
   String? _error;
 
-  /// i64 上限（金额上限，溢出时饱和）。
-  static const int _i64Max = 9223372036854775807;
+  /// i64 上限（金额上限，溢出时报错误提示）。
+  static final BigInt _i64Max = BigInt.from(9223372036854775807);
+  static final BigInt _i64Min = BigInt.from(-9223372036854775807);
 
   /// 当前展示文本。
   String get _display {
@@ -91,7 +106,8 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
     }
     final op = _op;
     if (op == null) return _input.display;
-    return '${moneyTextOf(_lhs, currency: _currency)} $op ${_input.display}';
+    final rhs = _input.isEmpty ? '' : ' ${_input.display}';
+    return '${moneyTextOf(_lhs, currency: _currency)} $op$rhs';
   }
 
   /// 按数字键。
@@ -102,6 +118,7 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
         // 「=」之后再按数字 = 开始新算式
         _result = null;
         _op = null;
+        _lhs = 0;
         _input.clear();
       }
       _input.pushDigit(d);
@@ -115,26 +132,72 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
       if (_result != null) {
         _result = null;
         _op = null;
+        _lhs = 0;
         _input.clear();
       }
       _input.pushDot();
     });
   }
 
-  /// 按退格。
-  void _pushBack() {
+  /// 按「C」：清空全部操作数、运算符、结果与错误状态。
+  void _clearAll() {
     setState(() {
+      _lhs = 0;
+      _op = null;
+      _result = null;
       _error = null;
-      if (_result != null) {
-        _result = null;
-        _input.clear();
-        return;
-      }
-      _input.pushBackspace();
+      _input.clear();
     });
   }
 
-  /// 按运算符：先结算上一个算式（左结合），再挂起新运算符。
+  /// 按退格：有错误/结果时清状态；有输入时删末位；空输入且挂运算符时撤回运算符。
+  void _pushBack() {
+    setState(() {
+      if (_error != null) {
+        _error = null;
+        return;
+      }
+      if (_result != null) {
+        _result = null;
+        _op = null;
+        _lhs = 0;
+        _input.clear();
+        return;
+      }
+      if (!_input.isEmpty) {
+        _input.pushBackspace();
+        return;
+      }
+      if (_op != null) {
+        final prev = _lhs;
+        _op = null;
+        _lhs = 0;
+        _input.clear();
+        if (prev != 0) {
+          prefillCents(_input, prev.abs(), decimals: _input.decimals);
+          if (prev < 0 && !_input.isEmpty) _input.toggleSign();
+        }
+      }
+    });
+  }
+
+  /// 结算并写入 `_lhs` / `_result`；失败时写 `_error` 并返回 null。
+  int? _evaluate(int a, int b, String op) {
+    final s = stringsOf(context);
+    final outcome = _compute(a, b, op);
+    switch (outcome.error) {
+      case _CalcError.divideByZero:
+        _error = s.calcErrDivideByZero;
+        return null;
+      case _CalcError.overflow:
+        _error = s.calcErrOverflow;
+        return null;
+      case null:
+        return outcome.value;
+    }
+  }
+
+  /// 按运算符：空输入重复按运算符只替换 `_op`（不乘 0 清零），否则先结算再挂起。
   void _pushOperator(String op) {
     setState(() {
       _error = null;
@@ -145,12 +208,13 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
       } else if (_op == null) {
         if (_input.isEmpty) return;
         _lhs = _input.cents;
+      } else if (_input.isEmpty) {
+        // UX-09a：如 `120 × +` 仅替换待执行运算符，不把左操作数与 0 相乘。
+        _op = op;
+        return;
       } else {
-        final computed = _compute(_lhs, _input.cents, _op!);
-        if (computed == null) {
-          _error = stringsOf(context).calculatorDivideByZero;
-          return;
-        }
+        final computed = _evaluate(_lhs, _input.cents, _op!);
+        if (computed == null) return;
         _lhs = computed;
       }
       _op = op;
@@ -158,7 +222,7 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
     });
   }
 
-  /// 按「=」：结算当前算式并展示结果。
+  /// 按「=」：结算当前算式并展示结果；空右操作数直接保留左操作数。
   void _equals() {
     setState(() {
       _error = null;
@@ -167,42 +231,67 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
         _result = _input.cents;
         return;
       }
-      final computed = _compute(_lhs, _input.cents, op);
-      if (computed == null) {
-        _error = stringsOf(context).calculatorDivideByZero;
+      if (_input.isEmpty) {
+        _result = _lhs;
+        _op = null;
         return;
       }
+      final computed = _evaluate(_lhs, _input.cents, op);
+      if (computed == null) return;
       _result = computed;
       _op = null;
       _input.clear();
     });
   }
 
-  /// 整数分四则运算（BigInt 中间量防溢出；除数为 0 返回 null）。
-  int? _compute(int a, int b, String op) {
-    final BigInt x = BigInt.from(a);
-    final BigInt y = BigInt.from(b);
-    switch (op) {
-      case '+':
-        return _clamp(x + y);
-      case '−':
-        return _clamp(x - y);
-      case '×':
-        // 分 × 分 ÷ 100（截断），保持单位仍是分
-        return _clamp((x * y) ~/ BigInt.from(100));
-      case '÷':
-        if (y == BigInt.zero) return null;
-        return _clamp((x * BigInt.from(100)) ~/ y);
-      default:
-        return _clamp(x);
+  /// 「填入金额」：尚未按「=」时先自动求值，再返回正数结果（出错停留本弹层）。
+  void _apply() {
+    if (_result == null) {
+      _equals();
     }
+    if (_error != null) return;
+    final value = _result;
+    if (value == null || value <= 0) {
+      setState(() => _error = stringsOf(context).amountMustBePositive);
+      return;
+    }
+    Navigator.of(context).pop(value);
   }
 
-  /// BigInt → int（超出 i64 上限饱和）。
-  int _clamp(BigInt value) {
-    if (value > BigInt.from(_i64Max)) return _i64Max;
-    if (value < BigInt.from(-_i64Max)) return -_i64Max;
-    return value.toInt();
+  /// 整数分四则运算（BigInt 中间量防溢出；除零或越界显式返回错误码）。
+  ({int? value, _CalcError? error}) _compute(int a, int b, String op) {
+    final BigInt x = BigInt.from(a);
+    final BigInt y = BigInt.from(b);
+    BigInt raw;
+    switch (op) {
+      case '+':
+        raw = x + y;
+      case '−':
+        raw = x - y;
+      case '×':
+        // 分 × 分 ÷ 100（截断），保持单位仍是分（0 位币种同样以 ×100 存储）
+        raw = (x * y) ~/ BigInt.from(100);
+      case '÷':
+        if (y == BigInt.zero) {
+          return (value: null, error: _CalcError.divideByZero);
+        }
+        raw = (x * BigInt.from(100)) ~/ y;
+      default:
+        raw = x;
+    }
+    if (raw > _i64Max || raw < _i64Min) {
+      return (value: null, error: _CalcError.overflow);
+    }
+    return (value: raw.toInt(), error: null);
+  }
+
+  bool get _canApply {
+    final result = _result;
+    if (result != null) return result > 0;
+    if (_op != null) {
+      return _input.isEmpty ? _lhs > 0 : true;
+    }
+    return _input.cents > 0;
   }
 
   @override
@@ -211,8 +300,6 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final display = _display;
-    final result = _result;
-    final applyCents = result == null ? null : (result > 0 ? result : null);
     return Padding(
       padding: const EdgeInsets.only(bottom: Tokens.s8),
       child: ConstrainedBox(
@@ -255,7 +342,7 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
                     textAlign: TextAlign.end,
                     style: TextStyle(
                       fontSize: Tokens.fontLabel,
-                      color: Tokens.warnOf(context),
+                      color: scheme.error,
                     ),
                   ),
                 ],
@@ -290,7 +377,42 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
                 const SizedBox(height: Tokens.s8),
                 SizedBox(
                   height: Tokens.keyHeight,
-                  child: FilledButton(onPressed: _equals, child: Text('=')),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Semantics(
+                          label: s.calcClearKey,
+                          button: true,
+                          child: Tooltip(
+                            message: s.calcClearKey,
+                            child: TextButton(
+                              key: const ValueKey<String>('calculator.clear'),
+                              onPressed: _clearAll,
+                              style: TextButton.styleFrom(
+                                backgroundColor: scheme.surfaceContainerHighest,
+                                foregroundColor: scheme.onSurface,
+                                shape: const RoundedRectangleBorder(
+                                  borderRadius: Tokens.br16,
+                                ),
+                              ),
+                              child: const Text('C'),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: Tokens.s4),
+                      Expanded(
+                        flex: 3,
+                        child: SizedBox(
+                          height: Tokens.keyHeight,
+                          child: FilledButton(
+                            onPressed: _equals,
+                            child: const Text('='),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: Tokens.s12),
                 Row(
@@ -304,9 +426,7 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
                     const SizedBox(width: Tokens.s12),
                     Expanded(
                       child: FilledButton(
-                        onPressed: applyCents == null
-                            ? null
-                            : () => Navigator.of(context).pop(applyCents),
+                        onPressed: _canApply ? _apply : null,
                         child: Text(s.calculatorApply),
                       ),
                     ),
@@ -351,3 +471,6 @@ class _CalculatorBodyState extends State<_CalculatorBody> {
     );
   }
 }
+
+/// 整数分计算错误种类。
+enum _CalcError { divideByZero, overflow }

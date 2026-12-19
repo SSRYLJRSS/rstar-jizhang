@@ -428,12 +428,13 @@ class _FakeSource implements CreateDataSource {
 
 DetailDto _detail({
   int id = 5,
+  int bookId = 1,
   int currencyId = 2,
   int amountCents = 71234,
   int currencyAmountCents = 10000,
   int currencyRateX1000 = 9999,
 }) => DetailDto(
-  bookId: 1,
+  bookId: bookId,
   budgetExclude: false,
   id: id,
   detailType: 0,
@@ -763,7 +764,7 @@ void main() {
   testWidgets('0 位主币账本编辑旧外币明细：先同步小数位再回填主币金额', (WidgetTester tester) async {
     final source = _FakeSource(
       appInfo: _jpyBookInfo,
-      editDetail: _detail(currencyId: 2, amountCents: 12350),
+      editDetail: _detail(bookId: 2, currencyId: 2, amountCents: 12350),
     );
     await _pumpPage(
       tester,

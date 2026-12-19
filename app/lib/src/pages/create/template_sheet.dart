@@ -13,6 +13,7 @@ import '../../currency.dart';
 import '../../design/components/money_text.dart';
 import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
+import '../../format.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
 
@@ -52,35 +53,52 @@ abstract final class TemplatePickerSheet {
       _ => s.kindExpense,
     };
 
-    Future<void> refresh(StateSetter setSheetState) async {
-      final next = await reload();
-      setSheetState(() => list = <TemplateDto>[...next]);
+    Future<void> refresh(
+      BuildContext sheetContext,
+      StateSetter setSheetState,
+    ) async {
+      try {
+        final next = await reload();
+        if (!sheetContext.mounted) return;
+        setSheetState(() => list = <TemplateDto>[...next]);
+      } catch (e) {
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.templateLoadFailed));
+        }
+      }
     }
 
     Future<void> rename(
-      BuildContext context,
+      BuildContext sheetContext,
       StateSetter setSheetState,
       TemplateDto t,
     ) async {
       final name = await _NameDialog.show(
-        context: context,
+        context: sheetContext,
         title: s.templateName,
         initial: t.name,
         cancelLabel: s.cancel,
         saveLabel: s.save,
       );
-      if (name == null || name.isEmpty) return;
-      await onRename(t, name);
-      await refresh(setSheetState);
+      if (name == null || name.isEmpty || !sheetContext.mounted) return;
+      try {
+        await onRename(t, name);
+        if (!sheetContext.mounted) return;
+        await refresh(sheetContext, setSheetState);
+      } catch (e) {
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.msgSaveFailed));
+        }
+      }
     }
 
     Future<void> remove(
-      BuildContext context,
+      BuildContext sheetContext,
       StateSetter setSheetState,
       TemplateDto t,
     ) async {
       final ok = await showDialog<bool>(
-        context: context,
+        context: sheetContext,
         builder: (dialogContext) => AlertDialog(
           title: Text(s.delete),
           content: Text(t.name),
@@ -96,40 +114,50 @@ abstract final class TemplatePickerSheet {
           ],
         ),
       );
-      if (ok != true) return;
-      await onDelete(t.id);
-      await refresh(setSheetState);
+      if (ok != true || !sheetContext.mounted) return;
+      try {
+        await onDelete(t.id);
+        if (!sheetContext.mounted) return;
+        await refresh(sheetContext, setSheetState);
+      } catch (e) {
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.msgDeleteFailed));
+        }
+      }
     }
 
     Future<void> saveCurrent(
-      BuildContext context,
+      BuildContext sheetContext,
       StateSetter setSheetState,
     ) async {
       final name = await _NameDialog.show(
-        context: context,
+        context: sheetContext,
         title: s.templateName,
         initial: '',
         cancelLabel: s.cancel,
         saveLabel: s.save,
       );
-      if (name == null) return;
+      if (name == null || !sheetContext.mounted) return;
       if (name.isEmpty) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(s.msgTemplateNameRequired)));
-        }
+        _snack(sheetContext, s.msgTemplateNameRequired);
         return;
       }
-      await onCreateFromDetail!(name);
-      await refresh(setSheetState);
+      try {
+        await onCreateFromDetail!(name);
+        if (!sheetContext.mounted) return;
+        await refresh(sheetContext, setSheetState);
+      } catch (e) {
+        if (sheetContext.mounted) {
+          _snack(sheetContext, userError(e, s, fallback: s.msgSaveFailed));
+        }
+      }
     }
 
     return PickerSheet.show<TemplateDto>(
       context: context,
       title: s.templates,
       child: StatefulBuilder(
-        builder: (BuildContext context, StateSetter setSheetState) {
+        builder: (BuildContext sheetContext, StateSetter setSheetState) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -148,7 +176,7 @@ abstract final class TemplatePickerSheet {
               else
                 for (final t in list)
                   _templateTile(
-                    context: context,
+                    context: sheetContext,
                     s: s,
                     t: t,
                     mainCurrency: mainCurrency,
@@ -161,7 +189,7 @@ abstract final class TemplatePickerSheet {
                 Padding(
                   padding: const EdgeInsets.all(Tokens.s16),
                   child: OutlinedButton.icon(
-                    onPressed: () => saveCurrent(context, setSheetState),
+                    onPressed: () => saveCurrent(sheetContext, setSheetState),
                     icon: const Icon(Icons.add, size: Tokens.iconMd),
                     label: Text(s.saveAsTemplate),
                   ),
@@ -171,6 +199,12 @@ abstract final class TemplatePickerSheet {
         },
       ),
     );
+  }
+
+  static void _snack(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   static Widget _templateTile({

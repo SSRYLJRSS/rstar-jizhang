@@ -164,45 +164,40 @@ void main() {
     expect(find.text('家人'), findsOneWidget);
   });
 
-  testWidgets('编辑默认成员：标题 editMember，可改默认标记并提交 isDefault', (tester) async {
+  testWidgets('编辑默认成员：标题 editMember，移除默认勾选框并保留原 isDefault（A15）', (
+    tester,
+  ) async {
     final harness = _MemberHarness();
     await _pump(tester, harness);
 
     await tester.tap(find.byIcon(Icons.edit_outlined).first);
     await tester.pumpAndSettle();
     expect(find.text('编辑成员'), findsOneWidget);
-    final checkbox = tester.widget<CheckboxListTile>(
-      find.byType(CheckboxListTile),
-    );
-    expect(checkbox.value, isTrue);
+    expect(find.byType(CheckboxListTile), findsNothing);
 
-    await tester.tap(find.byType(CheckboxListTile));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
-      isFalse,
-    );
+    await tester.enterText(find.byType(TextField), '本人');
     await tester.tap(find.widgetWithText(TextButton, '保存'));
     await tester.pumpAndSettle();
 
-    expect(harness.updates, <(int, String, bool)>[(1, '自己', false)]);
-    expect(find.text('默认成员（自己）'), findsNothing);
+    expect(harness.updates, <(int, String, bool)>[(1, '本人', true)]);
+    expect(find.text('默认成员（自己）'), findsOneWidget);
   });
 
-  testWidgets('新建成员：标题 addMember，可勾选默认并刷新列表', (tester) async {
+  testWidgets('新建成员：标题 addMember，无默认勾选框且默认提交 isDefault=false（A15）', (
+    tester,
+  ) async {
     final harness = _MemberHarness();
     await _pump(tester, harness);
 
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
     expect(find.text('新建成员'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
     await tester.enterText(find.byType(TextField), '朋友');
-    await tester.tap(find.byType(CheckboxListTile));
-    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, '保存'));
     await tester.pumpAndSettle();
 
-    expect(harness.inserts, <(String, bool)>[('朋友', true)]);
+    expect(harness.inserts, <(String, bool)>[('朋友', false)]);
     expect(find.text('朋友'), findsOneWidget);
   });
 

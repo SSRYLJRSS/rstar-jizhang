@@ -13,6 +13,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,8 +37,10 @@ import '../rust/api.dart';
 import 'create/account_picker.dart';
 import 'create_settings_page.dart'
     show
+        createDefaultAccountKeyForBook,
         kCreateCommonCategoryCountKey,
         kCreateCommonRemarksKey,
+        kCreateDefaultAccountKey,
         kCreateResetAmountKey;
 import 'create/attr_chip.dart';
 import 'create/attr_picker_sheets.dart';
@@ -72,8 +76,10 @@ class CreatePage extends StatefulWidget {
     this.dataSource = const BridgeCreateDataSource(),
     this.initialKind,
     this.initialPaid,
+    this.initialAccountId,
     this.categoryCopier,
     this.openCategories,
+    this.deleteDetail,
   });
 
   /// 编辑目标明细 id（null = 新建模式）。
@@ -88,11 +94,17 @@ class CreatePage extends StatefulWidget {
   /// 新建时的初始收付状态（false = 待收/待付预记）；null = 已付。
   final bool? initialPaid;
 
+  /// 新建时的预选付款账户 id（仅当该账户属于当前账本时生效；编辑态忽略）。
+  final int? initialAccountId;
+
   /// 跨账本复制分类（null = 走 bridge；测试注入固定结果）。
   final CategoryCopier? categoryCopier;
 
   /// 打开分类管理页（null = push `/categories`；测试注入以便断言返回后的重载）。
   final Future<void> Function()? openCategories;
+
+  /// 编辑态顶栏删除回调（null = 组合走 `dataSource.deleteCombo`、单笔走 `softDeleteDetails`）。
+  final Future<void> Function(int id)? deleteDetail;
 
   @override
   State<CreatePage> createState() => _CreatePageState();
@@ -113,18 +125,98 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 当前账本有效显示币种（单币种写入口径：金额小数位来自这里）。
   ///
-  /// 回退顺序：根作用域币种 → `AppInfo` 有效显示币种 → CNY；
-  /// 独立测试/无根作用域场景仍按账本自身小数位输入与格式化。
+  /// 跨账本编辑优先使用明细所属账本的币种，避免沿用全局作用域币种（A08）；
+  /// 同账本编辑与新建沿用根作用域币种 → `AppInfo` 有效显示币种 → CNY。
   CurrencyInfo get _selectedCurrency {
+    final editBook = _editBook;
+    if (_isCrossBookEdit && editBook != null) {
+      return displayCurrencyForBookDto(editBook);
+    }
     final scope = _scopeCurrency;
     if (scope != null) return scope;
     final info = _info;
     return info == null ? CurrencyInfo.cny : displayCurrencyForAppInfo(info);
   }
 
-  /// 旧非 RMB 待审计只读（桥侧拒绝写入；页面只读显示 CNY 并提示）。
-  bool get _legacyReadOnly =>
-      _info?.legacyAuditReadOnly ?? _scopeLegacyAuditReadOnly;
+  /// 旧非 RMB 待审计只读（跨账本编辑按所属账本判定，A08）。
+  bool get _legacyReadOnly {
+    final editBook = _editBook;
+    if (_isCrossBookEdit && editBook != null) {
+      return editBook.legacyAuditReadOnly;
+    }
+    return _info?.legacyAuditReadOnly ?? _scopeLegacyAuditReadOnly;
+  }
+
+  /// 当前表单操作的账本 id（编辑态恒为明细所属账本，不切全局账本，A08）。
+  int get _effectiveBookId {
+    final editBookId = _editBookId;
+    if (editBookId != null && editBookId > 0) return editBookId;
+    return _info?.bookId.toInt() ?? 1;
+  }
+
+  /// 当前表单账本名称。
+  String get _effectiveBookName => _editBook?.name ?? _info?.bookName ?? '';
+
+  /// 是否处于跨账本编辑态（明细所属账本 != 当前全局账本）。
+  bool get _isCrossBookEdit =>
+      _isEditing &&
+      _info != null &&
+      _editBookId != null &&
+      _editBookId != _info!.bookId.toInt();
+
+  /// A08 编辑明细所属账本元数据（跨账本编辑时与全局 `_info` 解耦）。
+  int? _editBookId;
+  BookDto? _editBook;
+
+  /// A13 原始 `budget_exclude` 值（编辑单笔或组合时原样回传，防止误清零）。
+  bool? _detailBudgetExclude;
+
+  /// 原始单据的 `detailType`、`bxState`、`preferentialCents`（用于历史脏数据只读提示与保留）。
+  int? _detailOrigDetailType;
+  int _detailOrigBxState = 0;
+  int _detailOrigPrefCents = 0;
+
+  /// B08 / UX-02a：本页期间是否至少成功保存过一次（含「再记」）。
+  bool _savedAny = false;
+
+  /// B05：脏检查基线快照与返回弹窗防重入标记。
+  String? _initialSnapshot;
+  bool _handlingPop = false;
+
+  /// 头像/缩略图路径缓存（避免重建反复异步查路径闪烁）。
+  final Map<String, Future<String>> _photoFutures = <String, Future<String>>{};
+
+  /// 表单当前状态快照（用于 PopScope 脏检查）。
+  String _formSnapshot() {
+    final partsSig = _comboParts == null
+        ? ''
+        : _comboParts!.map((p) => '${p.accountId}:${p.amountCents}').join(',');
+    return [
+      _kind.index,
+      _amount.cents,
+      _selectedGroup ?? 0,
+      _selectedCategory ?? 0,
+      _selectedAccount ?? 0,
+      _selectedTarget ?? 0,
+      _selectedMemberId ?? 0,
+      _occurredMs,
+      _remark,
+      _photos.join('|'),
+      _address,
+      _bxState,
+      _paid,
+      _includeInBudget,
+      _dueDateMs ?? 0,
+      _preferentialCents,
+      _feeCents,
+      partsSig,
+    ].join('\x1f');
+  }
+
+  bool get _isDirty =>
+      !_loading &&
+      _initialSnapshot != null &&
+      _formSnapshot() != _initialSnapshot;
 
   @override
   void didChangeDependencies() {
@@ -302,44 +394,33 @@ class _CreatePageState extends State<CreatePage> {
     final initPaid = widget.initialPaid;
     if (initPaid != null) _paid = initPaid;
     _occurredMs = DateTime.now().millisecondsSinceEpoch;
+    photoPathRevision.addListener(_onPhotoRevisionChanged);
     _bootstrap();
+  }
+
+  @override
+  void dispose() {
+    photoPathRevision.removeListener(_onPhotoRevisionChanged);
+    _photoFutures.clear();
+    super.dispose();
+  }
+
+  void _onPhotoRevisionChanged() {
+    if (!mounted) return;
+    setState(_photoFutures.clear);
   }
 
   // ==========================================================================
   // 数据加载
   // ==========================================================================
 
-  /// 初始化：先开库并取公共字典，再按新建 / 编辑分支加载。
+  /// 初始化：先开库并取账本列表；编辑态先读明细并按所属账本加载上下文（A08，禁调 switchBook）。
   Future<void> _bootstrap() async {
     try {
       final info = await widget.dataSource.openDatabase();
       if (!mounted) return;
       _info = info;
-      // 新建账单的默认类型（设置页可改；编辑/外部指定入口优先）。
-      if (widget.editId == null &&
-          widget.initialKind == null &&
-          widget.dataSource is BridgeCreateDataSource) {
-        final raw = int.tryParse(await getConfig(key: 'create_default_kind'));
-        if (raw != null && raw >= 0 && raw < EntryKind.values.length) {
-          _kind = EntryKind.values[raw];
-        }
-        final reset = await getConfig(key: kCreateResetAmountKey);
-        _resetAmountAfterSave = reset.isEmpty || reset == '1';
-        final count = int.tryParse(
-          await getConfig(key: kCreateCommonCategoryCountKey),
-        );
-        _commonCategoryCount = (count ?? 8).clamp(4, 12);
-        _commonRemarks = _parseConfigRemarks(
-          await getConfig(key: kCreateCommonRemarksKey),
-        );
-      }
-      await _loadDictionaries(info);
-      if (_commonRemarks.isNotEmpty) {
-        _recentRemarks = <String>[
-          ..._recentRemarks,
-          ..._commonRemarks.where((e) => !_recentRemarks.contains(e)),
-        ];
-      }
+      _books = await widget.dataSource.loadBooks();
       if (!mounted) return;
       final editId = widget.editId;
       if (editId != null) {
@@ -350,8 +431,22 @@ class _CreatePageState extends State<CreatePage> {
           _fail(stringsOf(context).msgSaveFailed);
           return;
         }
+        // A08：按 DetailDto.bookId 切换页内上下文，禁止调 switchBook 污染全局账本。
+        final ownerBookId = d.bookId.toInt() > 0
+            ? d.bookId.toInt()
+            : info.bookId.toInt();
+        _editBookId = ownerBookId;
+        _editBook = null;
+        for (final b in _books) {
+          if (b.id.toInt() == ownerBookId) {
+            _editBook = b;
+            break;
+          }
+        }
+        await _loadDictionaries(ownerBookId);
+        if (!mounted) return;
         _applyDetail(d);
-        // 组合账户：回显各分片金额（F1-03）。
+        // 组合账户：回显各分片金额并把总额预填为分片合计（F1-03 / CT-02）。
         if (d.comboGroupId > 0) {
           final parts = await widget.dataSource.loadComboParts(editId);
           if (!mounted) return;
@@ -364,7 +459,15 @@ class _CreatePageState extends State<CreatePage> {
                   targetAccountId: 0,
                 ),
             ];
-            _comboGroupId = d.comboGroupId;
+            _comboGroupId = d.comboGroupId.toInt();
+            final comboTotal = parts.fold<int>(
+              0,
+              (sum, p) => sum + p.amountCents.toInt(),
+            );
+            _syncAmountDecimals();
+            prefillCents(_amount, comboTotal);
+            _parentAmountCents = comboTotal;
+            _detailBudgetExclude = parts.first.budgetExclude;
             // 组合地址/照片只挂在首片：从组根回填，避免编辑非首片时丢图。
             _address = parts.first.address;
             // 防御拷贝：解析结果之外再包一层可增长列表，后续拍照/删图原地改。
@@ -375,12 +478,41 @@ class _CreatePageState extends State<CreatePage> {
           }
         }
         await _reloadSelectors(
-          prefill: (groupId: d.groupId, categoryId: d.categoryId),
+          prefill: (
+            groupId: d.groupId.toInt(),
+            categoryId: d.categoryId.toInt(),
+          ),
         );
       } else {
+        // 新建账单的默认类型（设置页可改；编辑/外部指定入口优先）。
+        if (widget.initialKind == null &&
+            widget.dataSource is BridgeCreateDataSource) {
+          final raw = int.tryParse(await getConfig(key: 'create_default_kind'));
+          if (raw != null && raw >= 0 && raw < EntryKind.values.length) {
+            _kind = EntryKind.values[raw];
+          }
+          final reset = await getConfig(key: kCreateResetAmountKey);
+          _resetAmountAfterSave = reset.isEmpty || reset == '1';
+          final count = int.tryParse(
+            await getConfig(key: kCreateCommonCategoryCountKey),
+          );
+          _commonCategoryCount = (count ?? 8).clamp(4, 12);
+          _commonRemarks = _parseConfigRemarks(
+            await getConfig(key: kCreateCommonRemarksKey),
+          );
+        }
+        await _loadDictionaries(info.bookId.toInt());
+        if (!mounted) return;
+        if (_commonRemarks.isNotEmpty) {
+          _recentRemarks = <String>[
+            ..._recentRemarks,
+            ..._commonRemarks.where((e) => !_recentRemarks.contains(e)),
+          ];
+        }
         await _reloadSelectors();
       }
       if (!mounted) return;
+      _initialSnapshot = _formSnapshot();
       setState(() => _loading = false);
     } catch (e) {
       if (!mounted) return;
@@ -389,15 +521,14 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 账本维度的公共字典（成员 / 常用备注 / 账本列表）。
+  /// 账本维度的公共字典（成员 / 常用备注 / 分类样式）。
   ///
   /// 标签/商家字典不再加载（入口已停用）；成员只服务借贷款「对方」选择器。
-  Future<void> _loadDictionaries(AppInfo info) async {
-    _books = await widget.dataSource.loadBooks();
-    _members = await widget.dataSource.loadMembers(info.bookId);
-    _recentRemarks = await widget.dataSource.loadRecentRemarks(info.bookId);
+  Future<void> _loadDictionaries(int bookId) async {
+    _members = await widget.dataSource.loadMembers(bookId);
+    _recentRemarks = await widget.dataSource.loadRecentRemarks(bookId);
     _catStyles = parseCategoryStyles(
-      await widget.dataSource.loadCategoryStyles(info.bookId),
+      await widget.dataSource.loadCategoryStyles(bookId),
     );
     _syncAmountDecimals();
     // 成员只服务借贷对方选择；新建不预选，借贷有 live 成员时保存前必选。
@@ -408,44 +539,54 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 编辑态：把明细字段回填到表单（金额 / 分类 / 账户 / 时间 / 备注 / 属性）。
   void _applyDetail(DetailDto d) {
-    _kind = switch (d.detailType) {
+    _kind = switch (d.detailType.toInt()) {
       1 => EntryKind.income,
       2 => EntryKind.transfer,
       3 => EntryKind.loan,
       _ => EntryKind.expense,
     };
+    _detailOrigDetailType = d.detailType.toInt();
+    _detailBudgetExclude = d.budgetExclude;
+    _detailOrigBxState = d.bxState.clamp(0, 2).toInt();
+    _detailOrigPrefCents = d.preferentialCents.toInt();
     // 单币种口径：旧外币行也只显示/回填主币金额（保存归一并清空原币快照）。
     _syncAmountDecimals();
-    prefillCents(_amount, d.amountCents);
-    _selectedAccount = d.accountId > 0 ? d.accountId : null;
-    _selectedTarget = d.targetAccountId > 0 ? d.targetAccountId : null;
-    _occurredMs = d.timeMs;
+    prefillCents(_amount, d.amountCents.toInt());
+    _selectedAccount = d.accountId > 0 ? d.accountId.toInt() : null;
+    _selectedTarget = d.targetAccountId > 0 ? d.targetAccountId.toInt() : null;
+    _occurredMs = d.timeMs.toInt();
     _remark = d.remark;
     _photos = List<String>.of(parsePhotoPaths(d.imgJson));
     _address = d.address;
     _bxState = d.bxState.clamp(0, 2).toInt();
+    _bxTouched = false;
     _includeInBudget = d.includeInBudget;
     _paid = d.paid;
-    _dueDateMs = d.dueDateMs > 0 ? d.dueDateMs : null;
-    _parentAmountCents = d.amountCents;
-    _refundCents = d.refundCents;
-    _preferentialCents = d.preferentialCents;
-    _feeCents = d.feeCents;
+    _dueDateMs = d.dueDateMs > 0 ? d.dueDateMs.toInt() : null;
+    _parentAmountCents = d.amountCents.toInt();
+    _refundCents = d.refundCents.toInt();
+    // B09：历史转账的优惠仅在只读提示中展示，不进入可编辑状态。
+    _preferentialCents = _kind == EntryKind.transfer
+        ? 0
+        : d.preferentialCents.toInt();
+    _feeCents = d.feeCents.toInt();
     final cp = d.counterpartyMemberId.toInt();
     _selectedMemberId = cp > 0 ? cp : null;
     _counterpartyName = d.counterpartyMemberName;
     _counterpartyDeleted = d.counterpartyMemberDeleted;
   }
 
-  /// 切换账本：重新加载账本维度字典并清空已选（顶栏「账本名 ▾」）。
+  /// 切换账本：重新加载账本维度字典并清空已选（仅新建态顶栏「账本名 ▾」）。
   Future<void> _switchBook(BookDto book) async {
     final info = _info;
-    if (info == null || info.bookId == book.id) return;
+    if (_isEditing || info == null || info.bookId == book.id) return;
     try {
       final next = await widget.dataSource.switchToBook(book.id);
       syncCurrencySession(next);
       if (!mounted) return;
       _info = next;
+      _books = await widget.dataSource.loadBooks();
+      if (!mounted) return;
       _scopeCurrency = displayCurrencyForAppInfo(next);
       _selectedGroup = null;
       _selectedCategory = null;
@@ -454,9 +595,12 @@ class _CreatePageState extends State<CreatePage> {
       _comboParts = null;
       _comboGroupId = 0;
       _memberTouched = false;
-      await _loadDictionaries(next);
+      await _loadDictionaries(next.bookId.toInt());
       await _reloadSelectors();
-      if (mounted) setState(() {});
+      if (mounted) {
+        _initialSnapshot = _formSnapshot();
+        setState(() {});
+      }
     } catch (e) {
       if (!mounted) return;
       final s = stringsOf(context);
@@ -473,7 +617,8 @@ class _CreatePageState extends State<CreatePage> {
   }) async {
     final info = _info;
     if (info == null) return;
-    final accounts = await widget.dataSource.loadAccounts(info.bookId);
+    final bookId = _effectiveBookId;
+    final accounts = await widget.dataSource.loadAccounts(bookId);
     if (!mounted) return;
     _accounts = accounts;
     // 回填账户已被删除时不再选中（避免脏引用）
@@ -489,16 +634,42 @@ class _CreatePageState extends State<CreatePage> {
     if (_kind == EntryKind.expense || _kind == EntryKind.income) {
       _selectedTarget = null;
     }
-    // 新建态默认选中第一个账户（原版默认「现金」；编辑态不兜底，避免静默换账户）
+    // 新建态优先应用 external initialAccountId（仅限属于当前账本），其次按账本默认账户，最后第一个账户。
     if (_editId == null) {
       if (_selectedAccount == null && accounts.isNotEmpty) {
-        final preferred = widget.dataSource is BridgeCreateDataSource
-            ? int.tryParse(await getConfig(key: 'create_default_account'))
-            : null;
-        _selectedAccount =
-            preferred != null && accounts.any((a) => a.id == preferred)
-            ? preferred
-            : accounts.first.id;
+        final initialAcc = widget.initialAccountId;
+        if (initialAcc != null && accounts.any((a) => a.id == initialAcc)) {
+          _selectedAccount = initialAcc;
+        } else {
+          final perBookKey = createDefaultAccountKeyForBook(bookId);
+          String perBookRaw = '';
+          try {
+            perBookRaw = await widget.dataSource.loadConfig(perBookKey);
+          } catch (_) {
+            perBookRaw = '';
+          }
+          int? preferred = int.tryParse(perBookRaw);
+          if (preferred == null || preferred <= 0) {
+            // A15：兼容未迁键的旧全局值，仅当该账户属于当前账本时沿用。
+            try {
+              final legacy = int.tryParse(
+                await widget.dataSource.loadConfig(kCreateDefaultAccountKey),
+              );
+              if (legacy != null &&
+                  legacy > 0 &&
+                  accounts.any((a) => a.id == legacy)) {
+                preferred = legacy;
+              }
+            } catch (_) {
+              preferred = null;
+            }
+          }
+          if (!mounted) return;
+          _selectedAccount =
+              preferred != null && accounts.any((a) => a.id == preferred)
+              ? preferred
+              : accounts.first.id;
+        }
       }
       if (_kind == EntryKind.transfer &&
           _selectedTarget == null &&
@@ -519,11 +690,8 @@ class _CreatePageState extends State<CreatePage> {
       return;
     }
     final detailType = _detailType;
-    final groups = await widget.dataSource.loadGroups(info.bookId, detailType);
-    final tree = await widget.dataSource.loadCategoryTree(
-      info.bookId,
-      detailType,
-    );
+    final groups = await widget.dataSource.loadGroups(bookId, detailType);
+    final tree = await widget.dataSource.loadCategoryTree(bookId, detailType);
     if (!mounted) return;
     _tree = tree;
     _selectedGroup = groups.isEmpty ? null : groups.first.id;
@@ -598,20 +766,22 @@ class _CreatePageState extends State<CreatePage> {
         _selectedMemberId != null;
     if (leavingLoanWithCounterparty) {
       final s = stringsOf(context);
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          content: Text(s.counterpartyPresent),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(s.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(s.confirm),
-            ),
-          ],
+      final confirmed = await _withSheet(
+        () => showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            content: Text(s.counterpartyPresent),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(s.cancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(s.confirm),
+              ),
+            ],
+          ),
         ),
       );
       if (confirmed != true || !mounted) return;
@@ -619,12 +789,25 @@ class _CreatePageState extends State<CreatePage> {
     // 原版四档各自持有页面状态：切走时记住当前档的分类，切回时还原。
     _kindPicked[_kind] = (_selectedGroup, _selectedCategory);
     final restored = _kindPicked[kind];
+    final clearingBx = _kind == EntryKind.expense && kind != EntryKind.expense;
+    final hadBx = clearingBx && _bxState != 0;
     setState(() {
       _kind = kind;
-      // 组合分片只对当前档位有效：切档后回到单账户，避免把旧分片带进新类型。
-      _comboParts = null;
-      _comboGroupId = 0;
+      // 编辑已有组合时保留分片，禁止通过切档把组合误转为单笔（A09）。
+      if (!(_isEditing && _comboGroupId > 0)) {
+        _comboParts = null;
+        _comboGroupId = 0;
+      }
       _showMoreFields = false;
+      // B09：切到转账档清空优惠残留（保留手续费）。
+      if (kind == EntryKind.transfer) {
+        _preferentialCents = 0;
+      }
+      // 报销收口：从支出切到非支出（收入/转账/借贷）时清空报销状态与修改标记。
+      if (clearingBx) {
+        _bxState = 0;
+        _bxTouched = false;
+      }
       // 对方账户只属于转账/借贷档：切到收/支必须清掉，否则会把上一次
       // 选中的转账目标一起提交成第二个付款账户。
       if (kind == EntryKind.expense || kind == EntryKind.income) {
@@ -641,6 +824,9 @@ class _CreatePageState extends State<CreatePage> {
         _selectedMemberId = null;
       }
     });
+    if (hadBx && mounted) {
+      _toast(stringsOf(context).incomeBxHiddenHint);
+    }
     final cat = restored?.$2 ?? 0;
     await _reloadSelectors(
       prefill: cat > 0 ? (groupId: restored?.$1 ?? 0, categoryId: cat) : null,
@@ -664,7 +850,7 @@ class _CreatePageState extends State<CreatePage> {
     final info = _info;
     if (info == null) return _tree;
     final tree = await widget.dataSource.loadCategoryTree(
-      info.bookId,
+      _effectiveBookId,
       _detailType,
     );
     if (mounted) setState(() => _tree = tree);
@@ -676,6 +862,7 @@ class _CreatePageState extends State<CreatePage> {
     if (_kind == EntryKind.transfer || _tree.isEmpty) return;
     final s = stringsOf(context);
     final info = _info;
+    final bookId = _effectiveBookId;
     final choice = await _withSheet(
       () => CategoryPickerSheet.show(
         context: context,
@@ -690,11 +877,11 @@ class _CreatePageState extends State<CreatePage> {
         onCreateGroup: info == null
             ? null
             : (name) =>
-                  widget.dataSource.insertGroup(info.bookId, _detailType, name),
+                  widget.dataSource.insertGroup(bookId, _detailType, name),
         onCreateCategory: info == null
             ? null
             : (groupId, name) =>
-                  widget.dataSource.insertCategory(info.bookId, groupId, name),
+                  widget.dataSource.insertCategory(bookId, groupId, name),
       ),
     );
     if (choice == null || !mounted) return;
@@ -719,20 +906,27 @@ class _CreatePageState extends State<CreatePage> {
     if (mounted) setState(() {});
   }
 
-  /// 账户选择器（组合模式由 [allowCombo] 开放；选「组合」后进入分账户金额编辑）。
+  /// 账户选择器（组合模式由 [allowCombo] 开放；编辑单笔明细时双向禁转，A09）。
   Future<AccountPick?> _pickAccount(
     String title, {
     bool allowCombo = false,
     String? comboDisabledHint,
   }) async {
+    final s = stringsOf(context);
+    // A09：编辑单笔明细时禁止转为组合账户。
+    final lockSingleToCombo = _isEditing && _comboGroupId == 0 && allowCombo;
+    final effectiveAllowCombo = allowCombo && !lockSingleToCombo;
+    final effectiveHint = lockSingleToCombo
+        ? s.createComboLockedForSingle
+        : comboDisabledHint;
     final picked = await _withSheet(
       () => AccountPickerSheet.show(
         context: context,
         accounts: _accounts,
         selectedId: _selectedAccount ?? 0,
         title: title,
-        allowCombo: allowCombo,
-        comboDisabledHint: comboDisabledHint,
+        allowCombo: effectiveAllowCombo,
+        comboDisabledHint: effectiveHint,
       ),
     );
     if (!mounted || picked == null) return null;
@@ -743,7 +937,7 @@ class _CreatePageState extends State<CreatePage> {
     return picked;
   }
 
-  /// 组合账户分片金额编辑（F1-03）：合计必须等于当前输入金额。
+  /// 组合账户分片金额编辑（F1-03 / A09 / B05）：合计必须等于当前输入金额。
   Future<void> _editCombo() async {
     final s = stringsOf(context);
     final total = _amount.cents;
@@ -751,12 +945,25 @@ class _CreatePageState extends State<CreatePage> {
       setState(() => _amountError = s.msgEnterAmount);
       return;
     }
+    final editingExistingCombo = _isEditing && _comboGroupId > 0;
     final parts = await _withSheet(
       () => ComboAccountSheet.show(
         context: context,
         accounts: _accounts,
         totalCents: total,
         initial: _comboParts ?? const <ComboPartInput>[],
+        currency: _selectedCurrency,
+        lockedHint: editingExistingCombo ? s.createSingleLockedForCombo : null,
+        onRevertToSingle: editingExistingCombo
+            ? null
+            : () {
+                if (!mounted) return;
+                setState(() {
+                  _comboParts = null;
+                  _comboGroupId = 0;
+                  _accountError = null;
+                });
+              },
       ),
     );
     if (!mounted || parts == null || parts.length < 2) return;
@@ -794,8 +1001,9 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _openTemplates() async {
     final info = _info;
     if (info == null) return;
+    final bookId = _effectiveBookId;
     try {
-      final list = await widget.dataSource.loadTemplates(info.bookId);
+      final list = await widget.dataSource.loadTemplates(bookId);
       if (!mounted) return;
       final picked = await _withSheet(
         () => TemplatePickerSheet.show(
@@ -805,7 +1013,7 @@ class _CreatePageState extends State<CreatePage> {
           onDelete: (id) => widget.dataSource.deleteTemplate(id),
           onRename: (t, name) =>
               widget.dataSource.saveTemplate(_templateInput(t, name: name)),
-          reload: () => widget.dataSource.loadTemplates(info.bookId),
+          reload: () => widget.dataSource.loadTemplates(bookId),
           onCreateFromDetail: _editId == null
               ? null
               : (name) =>
@@ -815,7 +1023,10 @@ class _CreatePageState extends State<CreatePage> {
       if (picked == null || !mounted) return;
       await _applyTemplate(picked);
     } catch (e) {
-      if (mounted) _toast(userError(e, stringsOf(context)));
+      if (mounted) {
+        final s = stringsOf(context);
+        _toast(userError(e, s, fallback: s.templateLoadFailed));
+      }
     }
   }
 
@@ -838,11 +1049,16 @@ class _CreatePageState extends State<CreatePage> {
       );
 
   /// 应用模板：只回填表单，明细数与余额不变（保存前取消即无副作用）。
+  ///
+  /// A06：跨账本模板映射项（账户/转入账户/分类）缺失或重名置 0 时给出明确提示，
+  /// 不自动建项、不修改模板 JSON。
   Future<void> _applyTemplate(TemplateDto t) async {
     final info = _info;
     if (info == null) return;
     final mainCurrency = _selectedCurrency;
     final legacy = isLegacyForeignTemplate(t, mainCurrency);
+    final crossBookTemplate =
+        t.bookId.toInt() > 0 && t.bookId.toInt() != _effectiveBookId;
     final kind = switch (t.detailType.toInt()) {
       1 => EntryKind.income,
       2 => EntryKind.transfer,
@@ -852,6 +1068,9 @@ class _CreatePageState extends State<CreatePage> {
     final groupId = t.groupId.toInt();
     final categoryId = t.categoryId.toInt();
     final accountId = t.accountId.toInt();
+    final targetAccountId = t.targetAccountId.toInt();
+    final amountZeroed =
+        legacy || (crossBookTemplate && t.amountCents.toInt() == 0);
     setState(() {
       _kind = kind;
       _comboParts = null;
@@ -863,13 +1082,11 @@ class _CreatePageState extends State<CreatePage> {
       _selectedGroup = groupId > 0 ? groupId : null;
       _selectedCategory = categoryId > 0 ? categoryId : null;
       _selectedAccount = accountId > 0 ? accountId : null;
-      _selectedTarget = t.targetAccountId > 0
-          ? t.targetAccountId.toInt()
-          : null;
+      _selectedTarget = targetAccountId > 0 ? targetAccountId : null;
       _remark = t.remark;
       _syncAmountDecimals();
-      if (legacy) {
-        // 旧外币模板原币金额无法直接当主币金额：不沿用数值，提示重新填写。
+      if (amountZeroed) {
+        // 旧外币或跨账本无法沿用金额的模板：不沿用数值，置 0 并提示重新填写。
         _amount.clear();
       } else {
         prefillCents(_amount, t.amountCents.toInt());
@@ -885,6 +1102,8 @@ class _CreatePageState extends State<CreatePage> {
       _paid = true;
       _includeInBudget = true;
       _dueDateMs = null;
+      _preferentialCents = 0;
+      _feeCents = 0;
       _showMoreFields = false;
       _amountError = null;
       _categoryError = null;
@@ -895,14 +1114,40 @@ class _CreatePageState extends State<CreatePage> {
     });
     await _reloadSelectors(prefill: (groupId: groupId, categoryId: categoryId));
     if (!mounted) return;
-    // 账户/分类被删时不静默换目标：保留空选择并提示重选。
-    if (accountId > 0 &&
-        !_accounts.any((a) => a.id == accountId) &&
-        kind != EntryKind.transfer) {
-      _toast(stringsOf(context).msgSelectAccount);
+    final s = stringsOf(context);
+    // A06：检查跨账本复制后被置 0 或当前账本不存在的映射项。
+    final missingItems = <String>[];
+    final accountMissing =
+        (accountId == 0) ||
+        (accountId > 0 && !_accounts.any((a) => a.id == accountId));
+    if (accountMissing) {
+      missingItems.add(
+        kind == EntryKind.transfer ? s.fromAccount : s.accountLabel,
+      );
     }
-    if (legacy) {
-      _toast(stringsOf(context).legacyForeignTemplateApplied);
+    if (kind == EntryKind.transfer) {
+      final targetMissing =
+          (targetAccountId == 0) ||
+          (targetAccountId > 0 &&
+              !_accounts.any((a) => a.id == targetAccountId));
+      if (targetMissing) {
+        missingItems.add(s.toAccount);
+      }
+    } else {
+      final categoryMissing =
+          (categoryId == 0) ||
+          (categoryId > 0 &&
+              !_tree.any((g) => g.categories.any((c) => c.id == categoryId)));
+      if (categoryMissing) {
+        missingItems.add(s.categoryLabel);
+      }
+    }
+    if (missingItems.isNotEmpty) {
+      _toast(s.templateMappingZeroedHint(missingItems.join('、')));
+    } else if (legacy) {
+      _toast(s.legacyForeignTemplateApplied);
+    } else if (amountZeroed) {
+      _toast(s.templateMappingAmountZeroedHint);
     }
   }
 
@@ -924,6 +1169,7 @@ class _CreatePageState extends State<CreatePage> {
           defaultTimeMs: _occurredMs,
           accounts: _accounts,
           initial: refunds,
+          currency: _selectedCurrency,
           reload: () => widget.dataSource.loadDetailRefunds(editId),
           onSave: (input) => widget.dataSource.saveDetailRefund(input),
           onDelete: (id) => widget.dataSource.deleteDetailRefund(id),
@@ -963,10 +1209,14 @@ class _CreatePageState extends State<CreatePage> {
     setState(() => _remark = text);
   }
 
-  /// 计算器弹层：结果（> 0，整数分）回填金额。
+  /// 计算器弹层：预填当前金额，使用所属账本币种，结果（> 0，整数分）回填金额。
   Future<void> _openCalculator() async {
     final cents = await _withSheet(
-      () => CalculatorSheet.show(context: context),
+      () => CalculatorSheet.show(
+        context: context,
+        initialCents: _amount.cents,
+        currency: _selectedCurrency,
+      ),
     );
     if (cents == null || cents <= 0 || !mounted) return;
     prefillCents(_amount, cents);
@@ -1079,6 +1329,7 @@ class _CreatePageState extends State<CreatePage> {
       context: context,
       title: s.discountLabel,
       initialCents: _preferentialCents,
+      currency: _selectedCurrency,
     );
     if (v == null || !mounted) return;
     setState(() => _preferentialCents = v);
@@ -1091,6 +1342,7 @@ class _CreatePageState extends State<CreatePage> {
       context: context,
       title: s.feeLabel,
       initialCents: _feeCents,
+      currency: _selectedCurrency,
     );
     if (v == null || !mounted) return;
     setState(() => _feeCents = v);
@@ -1102,7 +1354,7 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 保存（新建 / 编辑）：校验 → saveDetailFull（含借贷对方/选项补丁）/ saveCombo。
   ///
-  /// [again] 为 true 表示「再记」：成功后停留本页，清空金额与备注，其余保留（§3.3）。
+  /// [again] 为 true 表示「再记」：成功后清空完整单据级白名单并弹「已保存」Toast（B08）。
   Future<void> _save({required bool again}) async {
     final s = stringsOf(context);
     final info = _info;
@@ -1116,16 +1368,27 @@ class _CreatePageState extends State<CreatePage> {
     final comboParts = _comboParts;
     final isCombo = comboParts != null && comboParts.length >= 2;
     final amountError = cents <= 0 ? s.msgEnterAmount : null;
-    String? accountError = account == null ? s.msgSelectAccount : null;
+    String? accountError = account == null
+        ? (_kind == EntryKind.transfer
+              ? s.msgSelectSourceAccount
+              : s.msgSelectAccount)
+        : null;
     if (isCombo && _kind == EntryKind.loan) {
       accountError ??= s.comboLoanNotAllowed;
     }
     if (isCombo && _kind != EntryKind.loan) {
       var comboSum = 0;
+      var hasNonPositive = false;
       for (final p in comboParts) {
-        comboSum += p.amountCents.toInt();
+        final partCents = p.amountCents.toInt();
+        if (partCents <= 0) hasNonPositive = true;
+        comboSum += partCents;
       }
-      if (comboSum != cents) accountError ??= s.msgComboSumMismatch;
+      if (hasNonPositive) {
+        accountError ??= s.comboPartAmountMustPositive;
+      } else if (comboSum != cents) {
+        accountError ??= s.msgComboSumMismatch;
+      }
     }
     final categoryError =
         _kind != EntryKind.transfer && _selectedCategory == null
@@ -1171,8 +1434,22 @@ class _CreatePageState extends State<CreatePage> {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final remark = _remark.trim();
     final editId = _editId;
+    final targetBookId = _effectiveBookId;
     try {
-      final writeBx = _bxTouched || (editId == null && _bxState != 0);
+      // 报销收口：非支出档（收入/转账/借贷）绝不提交非 0 bxState；
+      // 历史收入带 bx_state != 0 未修改时传 null 保留原值，用户主动清零时传 0。
+      final int? bxPayload;
+      if (_kind == EntryKind.expense) {
+        bxPayload = (_bxTouched || (editId == null && _bxState != 0))
+            ? _bxState
+            : null;
+      } else {
+        bxPayload = (_bxTouched && _bxState == 0) ? 0 : null;
+      }
+      // A13：编辑态原样回传 budgetExclude，防止误清零存量。
+      final bool? budgetExcludePayload = editId != null
+          ? _detailBudgetExclude
+          : null;
       if (isCombo) {
         // 组合账户：一支事务写 N 条普通明细（F1-03）；分摊不参与（ADR-0045 D3）。
         await widget.dataSource.saveCombo(
@@ -1180,7 +1457,7 @@ class _CreatePageState extends State<CreatePage> {
             editGroupId: editId == null
                 ? 0
                 : (_comboGroupId > 0 ? _comboGroupId : editId),
-            bookId: info.bookId,
+            bookId: targetBookId,
             detailType: _detailType,
             totalCents: cents,
             comboName: remark,
@@ -1194,10 +1471,11 @@ class _CreatePageState extends State<CreatePage> {
             remark: remark,
             currencyId: 0,
             localDate: _fullDate(_occurredMs),
-            bxState: writeBx ? _bxState : null,
+            bxState: bxPayload,
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
                 ? !_includeInBudget
                 : null,
+            budgetExclude: budgetExcludePayload,
             paid:
                 _kind == EntryKind.expense ||
                     _kind == EntryKind.income ||
@@ -1205,6 +1483,7 @@ class _CreatePageState extends State<CreatePage> {
                 ? _paid
                 : null,
             dueDateMs: _kind == EntryKind.loan ? (_dueDateMs ?? 0) : null,
+            // B09：转账组合优惠恒为 0。
             preferentialCents:
                 _kind == EntryKind.expense || _kind == EntryKind.income
                 ? _preferentialCents
@@ -1232,7 +1511,7 @@ class _CreatePageState extends State<CreatePage> {
         await widget.dataSource.saveDetail(
           DetailSaveInput(
             editId: editId ?? 0,
-            bookId: info.bookId,
+            bookId: targetBookId,
             detailType: _detailType,
             amountCents: cents,
             groupId: _selectedGroup ?? 0,
@@ -1253,11 +1532,12 @@ class _CreatePageState extends State<CreatePage> {
                       ? (_selectedMemberId ?? 0)
                       : null)
                 : 0, // 非借贷显式清除（Some(0)），借贷带对方切类型由此同步清空
-            bxState: writeBx ? _bxState : null,
+            bxState: bxPayload,
             // RP-31：选项按补丁语义写入；不适用类型传 null，避免误写。
             notInclude: _kind == EntryKind.expense || _kind == EntryKind.income
                 ? !_includeInBudget
                 : null,
+            budgetExclude: budgetExcludePayload,
             paid:
                 _kind == EntryKind.expense ||
                     _kind == EntryKind.income ||
@@ -1265,11 +1545,11 @@ class _CreatePageState extends State<CreatePage> {
                 ? _paid
                 : null,
             dueDateMs: _kind == EntryKind.loan ? (_dueDateMs ?? 0) : null,
-            // ADR-0045：优惠/手续费只记录与展示，不参与金额口径。
+            // ADR-0045 / B09：转账新保存/编辑恒置 0（历史记录不动）。
             preferentialCents:
                 _kind == EntryKind.expense || _kind == EntryKind.income
                 ? _preferentialCents
-                : null,
+                : (_kind == EntryKind.transfer ? 0 : null),
             feeCents:
                 _kind == EntryKind.expense ||
                     _kind == EntryKind.income ||
@@ -1288,17 +1568,34 @@ class _CreatePageState extends State<CreatePage> {
       // 照片同步：记账后 5 分钟去抖，合并连续记账。
       PhotoSyncService.instance.onBookkeepingSaved();
       if (!mounted) return;
+      _savedAny = true;
       if (again && editId == null) {
         setState(() {
           if (_resetAmountAfterSave) _amount.clear();
           _remark = '';
+          // B08：再记清空完整单据级白名单，防止照片/地址/优惠/报销等跨笔污染。
+          _photos = <String>[];
+          _address = '';
+          _preferentialCents = 0;
+          _feeCents = 0;
+          _bxState = 0;
+          _bxTouched = false;
+          _includeInBudget = true;
+          _dueDateMs = null;
+          _paid = true;
+          _selectedMemberId = null;
+          _counterpartyName = '';
+          _counterpartyDeleted = false;
           _memberTouched = false;
           _comboParts = null;
           _comboGroupId = 0;
           _showMoreFields = false;
           _saving = false;
           _saveError = null;
+          _initialSnapshot = _formSnapshot();
         });
+        // B08：仅「再记」保存成功弹「已保存」Toast。
+        _toast(s.entrySavedToast);
       } else {
         Navigator.of(context).pop(true);
       }
@@ -1343,10 +1640,48 @@ class _CreatePageState extends State<CreatePage> {
   // 构建
   // ==========================================================================
 
+  /// B05 / UX-02a：处理系统返回或顶栏返回（脏检查确认丢弃；`_savedAny` 返回 `true` 刷新）。
+  Future<void> _handlePopInvoked(bool didPop, Object? result) async {
+    if (didPop || _handlingPop) return;
+    _handlingPop = true;
+    try {
+      if (!_isDirty) {
+        if (mounted) Navigator.of(context).pop(_savedAny ? true : null);
+        return;
+      }
+      final s = stringsOf(context);
+      final discard = await _withSheet(
+        () => showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(s.createDiscardTitle),
+            content: Text(s.createDiscardBody),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(s.createKeepEditing),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(s.createDiscardAction),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (discard == true && mounted) {
+        Navigator.of(context).pop(_savedAny ? true : null);
+      }
+    } finally {
+      _handlingPop = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    return Scaffold(
+    final crossBook = _isCrossBookEdit;
+    final scaffold = Scaffold(
       appBar: _buildAppBar(s),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -1369,6 +1704,7 @@ class _CreatePageState extends State<CreatePage> {
                     height: Tokens.dividerThickness,
                     thickness: Tokens.dividerThickness,
                   ),
+                  if (crossBook) _crossBookBanner(s),
                   if (_legacyReadOnly) _legacyReadOnlyBanner(s),
                   Expanded(
                     child: SingleChildScrollView(
@@ -1401,6 +1737,15 @@ class _CreatePageState extends State<CreatePage> {
               ),
             ),
     );
+    return PopScope(
+      canPop: !_isDirty && !_savedAny,
+      onPopInvokedWithResult: _handlePopInvoked,
+      child: CurrencyScope(
+        currency: _selectedCurrency,
+        legacyAuditReadOnly: _legacyReadOnly,
+        child: scaffold,
+      ),
+    );
   }
 
   /// 金额 > 0 且未在保存中才允许保存（金额 0/只读时置灰）。
@@ -1421,32 +1766,103 @@ class _CreatePageState extends State<CreatePage> {
     setState(() => _amountError = null);
   }
 
-  /// 复制当前明细为新建（原版 `copy()`）：保留表单内容，清空编辑目标与退款/组合组，
+  /// 复制当前明细为新建（原版 `copy()`）：清空完整单据级残留白名单，
   /// 时间默认改为当前（`copy_save_time=1` 时保留原时间）。
   Future<void> _duplicate() async {
     if (!_isEditing) return;
     var keepTime = false;
     try {
-      keepTime = (await getConfig(key: _copySaveTimeKey)) == '1';
+      keepTime = (await widget.dataSource.loadConfig(_copySaveTimeKey)) == '1';
     } catch (_) {}
     if (!mounted) return;
     final s = stringsOf(context);
     setState(() {
       _detached = true;
       if (!keepTime) _occurredMs = DateTime.now().millisecondsSinceEpoch;
-      // 新记录没有退款子单/原组合组；组合分片保留，保存时新建一组。
+      // B05：复制同样清空完整单据级残留白名单，避免把旧单照片/地址/优惠/报销等带入新单。
+      _photos = <String>[];
+      _address = '';
+      _preferentialCents = 0;
+      _feeCents = 0;
+      _bxState = 0;
+      _bxTouched = false;
+      _includeInBudget = true;
+      _dueDateMs = null;
+      _paid = true;
+      _selectedMemberId = null;
+      _counterpartyName = '';
+      _counterpartyDeleted = false;
+      _memberTouched = false;
+      _comboParts = null;
       _comboGroupId = 0;
+      _showMoreFields = false;
       _parentAmountCents = 0;
       _refundCents = 0;
+      _detailBudgetExclude = null;
+      _detailOrigDetailType = null;
+      _detailOrigBxState = 0;
+      _detailOrigPrefCents = 0;
     });
     _toast(s.duplicateReady);
   }
 
-  /// 顶栏：← 账本名▾（编辑态为「编辑明细」）…… 复制（编辑态）/ 模板。
+  /// UX-07a：编辑态顶栏删除当前明细（有退款阻止；组合整组删除）。
+  Future<void> _confirmDelete() async {
+    final editId = _editId;
+    if (editId == null || _saving) return;
+    final s = stringsOf(context);
+    if (_refundCents > 0) {
+      _toast(s.deleteRefundedParentBlocked);
+      return;
+    }
+    final isCombo = _comboGroupId > 0;
+    final confirmed = await _withSheet(
+      () => showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(s.confirmDelete),
+          content: isCombo ? Text(s.comboDeleteHint) : null,
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(s.delete),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final deleter = widget.deleteDetail;
+      if (deleter != null) {
+        await deleter(editId);
+      } else if (isCombo) {
+        await widget.dataSource.deleteCombo(_comboGroupId);
+      } else {
+        await softDeleteDetails(ids: Int64List.fromList(<int>[editId]));
+      }
+      if (!mounted) return;
+      _savedAny = true;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _saveError = userError(e, s, fallback: s.msgDeleteFailed);
+      });
+    }
+  }
+
+  /// 顶栏：← 账本名▾（编辑态为「编辑明细」）…… 删除/复制（编辑态）/ 模板。
   PreferredSizeWidget _buildAppBar(RstarStrings s) {
     final theme = Theme.of(context);
     final isEdit = _editId != null;
-    final bookName = _info?.bookName ?? '';
+    final bookName = _effectiveBookName;
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
@@ -1475,6 +1891,13 @@ class _CreatePageState extends State<CreatePage> {
               ),
             ),
       actions: <Widget>[
+        if (isEdit)
+          IconButton(
+            key: const ValueKey<String>('create.editDelete'),
+            icon: const Icon(Icons.delete_outline),
+            tooltip: s.editEntryDeleteTooltip,
+            onPressed: _legacyReadOnly || _saving ? null : _confirmDelete,
+          ),
         // 原版顶栏右侧还有「设置」齿轮；v5.2 §3.1 明确移除，设置入口只在抽屉。
         if (isEdit)
           TextButton(onPressed: _duplicate, child: Text(s.duplicateEntry)),
@@ -1486,23 +1909,37 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 卡片主体：金额区 / 分类行 / 常用网格 / 连续表单行 / 时间行 / 可选金额行 / 布尔胶囊行。
   ///
-  /// 优惠/手续费只在支出/收入/转账档出现；借贷档没有这些字段，也不提供「更多」入口。
+  /// 优惠只在支出/收入档显示；转账档隐藏优惠行但保留手续费行（B09）；
+  /// 借贷档没有优惠/手续费，也不提供「更多」入口。
   Widget _buildBody(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     final showCategory = _kind != EntryKind.transfer;
     final showCommon = _kind == EntryKind.expense || _kind == EntryKind.income;
     final isLoan = _kind == EntryKind.loan;
+    final isTransfer = _kind == EntryKind.transfer;
     final showExtraAmounts =
-        _kind == EntryKind.expense ||
-        _kind == EntryKind.income ||
-        _kind == EntryKind.transfer;
+        _kind == EntryKind.expense || _kind == EntryKind.income || isTransfer;
+    final showLegacyTransferPref =
+        isTransfer &&
+        _isEditing &&
+        _detailOrigDetailType == 2 &&
+        _detailOrigPrefCents > 0;
     final showPrefRow =
-        showExtraAmounts && (_preferentialCents > 0 || _showMoreFields);
+        (_kind == EntryKind.expense || _kind == EntryKind.income) &&
+        (_preferentialCents > 0 || _showMoreFields);
     final showFeeRow = showExtraAmounts && (_feeCents > 0 || _showMoreFields);
     final showMoreRow =
         showExtraAmounts &&
         !_showMoreFields &&
-        (_preferentialCents <= 0 || _feeCents <= 0);
+        (isTransfer
+            ? _feeCents <= 0
+            : (_preferentialCents <= 0 || _feeCents <= 0));
+    final showLegacyIncomeBxHint =
+        _kind == EntryKind.income &&
+        _isEditing &&
+        _detailOrigDetailType == 1 &&
+        _detailOrigBxState != 0 &&
+        _bxState != 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1531,7 +1968,8 @@ class _CreatePageState extends State<CreatePage> {
         ] else ...<Widget>[
           _fieldSection(
             _accountRow(s),
-            _kind == EntryKind.transfer ? _targetError : _accountError,
+            // UI-03 / UX-04a：转账档错误槽合并显示转出或转入账户错误，避免静默吞错。
+            isTransfer ? (_accountError ?? _targetError) : _accountError,
             scheme.error,
           ),
           _divider(),
@@ -1545,6 +1983,19 @@ class _CreatePageState extends State<CreatePage> {
         ],
         _divider(),
         _timeRow(s),
+        if (showLegacyTransferPref) ...<Widget>[
+          _divider(),
+          _inlineInfoRow(
+            key: const ValueKey<String>('create.transferLegacyPrefHint'),
+            text: s.transferPreferentialLegacyReadonly,
+          ),
+        ] else if (isTransfer && _showMoreFields) ...<Widget>[
+          _divider(),
+          _inlineInfoRow(
+            key: const ValueKey<String>('create.transferPrefHiddenHint'),
+            text: s.transferPreferentialHiddenHint,
+          ),
+        ],
         if (showPrefRow) ...<Widget>[
           _divider(),
           _amountFieldRow(
@@ -1564,13 +2015,63 @@ class _CreatePageState extends State<CreatePage> {
           ),
         ],
         if (showMoreRow) ...<Widget>[_divider(), _moreRow(s)],
-        if (_kind != EntryKind.transfer) ...<Widget>[
+        if (showLegacyIncomeBxHint) ...<Widget>[
+          _divider(),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s8,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    s.incomeBxLegacyHint,
+                    key: const ValueKey<String>('create.incomeBxLegacyHint'),
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('create.incomeBxClear'),
+                  onPressed: () => setState(() {
+                    _bxState = 0;
+                    _bxTouched = true;
+                  }),
+                  child: Text(s.clear),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (!isTransfer) ...<Widget>[
           _divider(),
           const SizedBox(height: Tokens.s12),
           _attrChipRow2(s),
         ],
         const SizedBox(height: Tokens.s16),
       ],
+    );
+  }
+
+  /// 行内弱提示文本（用于历史转账优惠只读说明等）。
+  Widget _inlineInfoRow({Key? key, required String text}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s8,
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: Tokens.fontCaption,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 
@@ -1648,7 +2149,28 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 旧非 RMB 待审计只读提示条。
+  /// A08：跨账本编辑提示条（显式标识明细所属账本，不切全局账本）。
+  Widget _crossBookBanner(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey<String>('create.crossBookBadge'),
+      width: double.infinity,
+      color: scheme.secondaryContainer,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s8,
+      ),
+      child: Text(
+        s.createCrossBookBadge(_effectiveBookName),
+        style: TextStyle(
+          fontSize: Tokens.fontCaption,
+          color: scheme.onSecondaryContainer,
+        ),
+      ),
+    );
+  }
+
+  /// 旧非 RMB 待审计只读提示条（跨账本只读审计本补专属提示）。
   Widget _legacyReadOnlyBanner(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
@@ -1660,7 +2182,9 @@ class _CreatePageState extends State<CreatePage> {
         vertical: Tokens.s8,
       ),
       child: Text(
-        s.currencyNonRmbReadOnly,
+        _isCrossBookEdit
+            ? s.createCrossBookReadonlyHint
+            : s.currencyNonRmbReadOnly,
         style: TextStyle(
           fontSize: Tokens.fontCaption,
           color: scheme.onErrorContainer,
@@ -1832,9 +2356,9 @@ class _CreatePageState extends State<CreatePage> {
     await _pickCategory();
   }
 
-  /// 默认复制通道：读来源账本分类树，写入当前账本（支出/收入/转账/借贷四档）。
+  /// 默认复制通道：读来源账本分类树，写入当前操作账本（支出/收入/转账/借贷四档）。
   Future<CategoryCopyResult> _bridgeCategoryCopier(int fromBookId) {
-    final toBookId = _info?.bookId ?? 0;
+    final toBookId = _effectiveBookId;
     return copyCategories(
       fromBookId: fromBookId,
       toBookId: toBookId,
@@ -1859,6 +2383,7 @@ class _CreatePageState extends State<CreatePage> {
     final s = stringsOf(context);
     final info = _info;
     if (info == null) return;
+    final currentBookId = _effectiveBookId;
     List<BookDto> books;
     try {
       books = await widget.dataSource.loadBooks();
@@ -1868,23 +2393,25 @@ class _CreatePageState extends State<CreatePage> {
     if (!mounted) return;
     final others = <BookDto>[
       for (final book in books)
-        if (book.id != info.bookId) book,
+        if (book.id != currentBookId) book,
     ];
     if (others.isEmpty) {
       _toast(s.noOtherBooks);
       return;
     }
-    final fromBookId = await showDialog<int>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: Text(s.pickSourceBook),
-        children: <Widget>[
-          for (final book in others)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(dialogContext).pop(book.id),
-              child: Text(book.name),
-            ),
-        ],
+    final fromBookId = await _withSheet(
+      () => showDialog<int>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: Text(s.pickSourceBook),
+          children: <Widget>[
+            for (final book in others)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(dialogContext).pop(book.id),
+                child: Text(book.name),
+              ),
+          ],
+        ),
       ),
     );
     if (fromBookId == null || !mounted) return;
@@ -1904,7 +2431,7 @@ class _CreatePageState extends State<CreatePage> {
       // 只记错误摘要排查，不打印来源/目标分类树（分类名可能是用户敏感数据）。
       debugPrint(diagErrorSummary(e));
       if (!mounted) return;
-      _toast(s.copyCategoriesFailed(info.bookName));
+      _toast(s.copyCategoriesFailed(_effectiveBookName));
     }
   }
 
@@ -2099,134 +2626,170 @@ class _CreatePageState extends State<CreatePage> {
       );
     }
 
+    final isExistingCombo = _isEditing && _comboGroupId > 0;
+    Widget wrapComboHint(Widget child) {
+      if (!isExistingCombo) return child;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          child,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              0,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: Text(
+              s.createSingleLockedForCombo,
+              key: const ValueKey<String>('create.singleLockedForComboHint'),
+              style: TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     switch (_kind) {
       case EntryKind.expense:
-        return Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: () async {
-              if (_comboParts != null) {
-                await _editCombo();
-                return;
-              }
-              final a = await _pickAccount(s.payAccount, allowCombo: true);
-              final picked = a?.account;
-              if (picked != null && mounted) {
-                setState(() {
-                  _selectedAccount = picked.id;
-                  _comboParts = null;
-                  _comboGroupId = 0;
-                  _accountError = null;
-                });
-              }
-            },
-            child: row(
-              Row(
-                children: <Widget>[
-                  label(s.payAccount),
-                  const SizedBox(width: Tokens.s8),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: accountValueOrCombo(_selectedAccount),
+        return wrapComboHint(
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () async {
+                if (_comboParts != null) {
+                  await _editCombo();
+                  return;
+                }
+                final a = await _pickAccount(s.payAccount, allowCombo: true);
+                final picked = a?.account;
+                if (picked != null && mounted) {
+                  setState(() {
+                    _selectedAccount = picked.id;
+                    _comboParts = null;
+                    _comboGroupId = 0;
+                    _accountError = null;
+                  });
+                }
+              },
+              child: row(
+                Row(
+                  children: <Widget>[
+                    label(s.payAccount),
+                    const SizedBox(width: Tokens.s8),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: accountValueOrCombo(_selectedAccount),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         );
       case EntryKind.income:
-        return Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: () async {
-              if (_comboParts != null) {
-                await _editCombo();
-                return;
-              }
-              final a = await _pickAccount(s.receiveAccount, allowCombo: true);
-              final picked = a?.account;
-              if (picked != null && mounted) {
-                setState(() {
-                  _selectedAccount = picked.id;
-                  _comboParts = null;
-                  _comboGroupId = 0;
-                  _accountError = null;
-                });
-              }
-            },
-            child: row(
-              Row(
-                children: <Widget>[
-                  label(s.receiveAccount),
-                  const SizedBox(width: Tokens.s8),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: accountValueOrCombo(_selectedAccount),
+        return wrapComboHint(
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () async {
+                if (_comboParts != null) {
+                  await _editCombo();
+                  return;
+                }
+                final a = await _pickAccount(
+                  s.receiveAccount,
+                  allowCombo: true,
+                );
+                final picked = a?.account;
+                if (picked != null && mounted) {
+                  setState(() {
+                    _selectedAccount = picked.id;
+                    _comboParts = null;
+                    _comboGroupId = 0;
+                    _accountError = null;
+                  });
+                }
+              },
+              child: row(
+                Row(
+                  children: <Widget>[
+                    label(s.receiveAccount),
+                    const SizedBox(width: Tokens.s8),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: accountValueOrCombo(_selectedAccount),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         );
       case EntryKind.transfer:
-        return row(
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: InkWell(
-                  onTap: () async {
-                    if (_comboParts != null) {
-                      await _editCombo();
-                      return;
-                    }
-                    final a = await _pickAccount(
-                      s.fromAccount,
-                      allowCombo: true,
-                    );
-                    final picked = a?.account;
-                    if (picked != null && mounted) {
-                      setState(() {
-                        _selectedAccount = picked.id;
-                        _comboParts = null;
-                        _comboGroupId = 0;
-                        _accountError = null;
-                      });
-                    }
-                  },
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: accountValueOrCombo(_selectedAccount),
+        return wrapComboHint(
+          row(
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: InkWell(
+                    onTap: () async {
+                      if (_comboParts != null) {
+                        await _editCombo();
+                        return;
+                      }
+                      final a = await _pickAccount(
+                        s.fromAccount,
+                        allowCombo: true,
+                      );
+                      final picked = a?.account;
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _selectedAccount = picked.id;
+                          _comboParts = null;
+                          _comboGroupId = 0;
+                          _accountError = null;
+                        });
+                      }
+                    },
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: accountValueOrCombo(_selectedAccount),
+                    ),
                   ),
                 ),
-              ),
-              Icon(
-                Icons.swap_horiz,
-                size: Tokens.iconMd,
-                color: scheme.onSurfaceVariant,
-              ),
-              Expanded(
-                child: InkWell(
-                  onTap: () async {
-                    final a = await _pickAccount(s.toAccount);
-                    final picked = a?.account;
-                    if (picked != null && mounted) {
-                      setState(() {
-                        _selectedTarget = picked.id;
-                        _targetError = null;
-                      });
-                    }
-                  },
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: accountValue(_selectedTarget),
+                Icon(
+                  Icons.swap_horiz,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () async {
+                      final a = await _pickAccount(s.toAccount);
+                      final picked = a?.account;
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _selectedTarget = picked.id;
+                          _targetError = null;
+                        });
+                      }
+                    },
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: accountValue(_selectedTarget),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       case EntryKind.loan:
@@ -2325,7 +2888,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 借贷「还款日」表单行（真实修改 occurred 之外的 due_date_ms）。
+  /// 借贷「还款日」表单行（真实修改 occurred 之外的 due_date_ms，支持一键清除）。
   Widget _dueDateRow(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     final due = _dueDateMs;
@@ -2366,6 +2929,13 @@ class _CreatePageState extends State<CreatePage> {
                     ),
                   ),
                 ),
+                if (due != null)
+                  IconButton(
+                    key: const ValueKey<String>('create.clearDueDate'),
+                    icon: const Icon(Icons.close, size: Tokens.iconMd),
+                    tooltip: s.loanDueDateClear,
+                    onPressed: () => setState(() => _dueDateMs = null),
+                  ),
                 Icon(
                   Icons.chevron_right,
                   size: Tokens.iconMd,
@@ -2477,7 +3047,8 @@ class _CreatePageState extends State<CreatePage> {
                       ),
                     ),
                     IconButton(
-                      tooltip: s.addPhoto,
+                      key: const ValueKey<String>('create.locateButton'),
+                      tooltip: s.locateTooltip,
                       icon: _locating
                           ? const SizedBox(
                               width: 18,
@@ -2493,7 +3064,7 @@ class _CreatePageState extends State<CreatePage> {
                         Icons.add_a_photo_outlined,
                         size: Tokens.iconMd,
                       ),
-                      onPressed: () => _choosePhotoSource(),
+                      onPressed: _choosePhotoSource,
                     ),
                   ],
                 ),
@@ -2511,63 +3082,29 @@ class _CreatePageState extends State<CreatePage> {
               separatorBuilder: (_, _) => const SizedBox(width: Tokens.s8),
               itemBuilder: (context, index) {
                 final path = _photos[index];
+                final syncPath = photoAbsolutePathSync(path);
+                if (syncPath != null) {
+                  return _buildPhotoThumb(
+                    s: s,
+                    scheme: scheme,
+                    relative: path,
+                    file: syncPath,
+                    index: index,
+                  );
+                }
+                final future = _photoFutures.putIfAbsent(
+                  path,
+                  () => absolutePhotoPath(path),
+                );
                 return FutureBuilder<String>(
-                  future: absolutePhotoPath(path),
-                  builder: (context, snapshot) {
-                    final file = snapshot.data;
-                    return Stack(
-                      children: <Widget>[
-                        GestureDetector(
-                          onTap: file == null
-                              ? null
-                              : () => _previewPhoto(path, file, index),
-                          onLongPress: () => _photoActions(index),
-                          child: ClipRRect(
-                            borderRadius: Tokens.br8,
-                            child: file == null
-                                ? Container(
-                                    width: 72,
-                                    color: scheme.surfaceContainerHigh,
-                                  )
-                                : Image.file(
-                                    File(file),
-                                    width: 72,
-                                    height: 72,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Container(
-                                      width: 72,
-                                      height: 72,
-                                      color: scheme.surfaceContainerHigh,
-                                      child: const Icon(
-                                        Icons.broken_image_outlined,
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: InkWell(
-                            onTap: () =>
-                                setState(() => _photos.removeAt(index)),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: scheme.scrim.withValues(alpha: 0.6),
-                                shape: BoxShape.circle,
-                              ),
-                              padding: const EdgeInsets.all(2),
-                              child: const Icon(
-                                Icons.close,
-                                size: 14,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+                  future: future,
+                  builder: (context, snapshot) => _buildPhotoThumb(
+                    s: s,
+                    scheme: scheme,
+                    relative: path,
+                    file: snapshot.data,
+                    index: index,
+                  ),
                 );
               },
             ),
@@ -2576,9 +3113,66 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
+  /// 单个 72×72 缩略图（同步路径优先 + 固定 72dp 缺失占位，避免闪烁塌陷）。
+  Widget _buildPhotoThumb({
+    required RstarStrings s,
+    required ColorScheme scheme,
+    required String relative,
+    required String? file,
+    required int index,
+  }) {
+    Widget placeholder() => Container(
+      width: 72,
+      height: 72,
+      color: scheme.surfaceContainerHigh,
+      alignment: Alignment.center,
+      child: Tooltip(
+        message: s.photoMissingPlaceholder,
+        child: const Icon(Icons.broken_image_outlined),
+      ),
+    );
+    return Stack(
+      children: <Widget>[
+        GestureDetector(
+          onTap: file == null
+              ? null
+              : () => _previewPhoto(relative, file, index),
+          onLongPress: () => _photoActions(index),
+          child: ClipRRect(
+            borderRadius: Tokens.br8,
+            child: file == null
+                ? placeholder()
+                : Image.file(
+                    File(file),
+                    width: 72,
+                    height: 72,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => placeholder(),
+                  ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: InkWell(
+            onTap: () => setState(() => _photos.removeAt(index)),
+            child: Container(
+              decoration: BoxDecoration(
+                color: scheme.scrim.withValues(alpha: 0.6),
+                shape: BoxShape.circle,
+              ),
+              padding: const EdgeInsets.all(2),
+              child: const Icon(Icons.close, size: 14, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 选择照片来源（相册 / 相机）。
   Future<void> _choosePhotoSource() async {
-    final camera = await showPhotoSourceSheet(context);
+    final camera = await _withSheet(() => showPhotoSourceSheet(context));
     if (camera == null || !mounted) return;
     await _addPhoto(camera: camera);
   }
@@ -2587,7 +3181,10 @@ class _CreatePageState extends State<CreatePage> {
     final info = _info;
     if (info == null) return;
     try {
-      final path = await pickAndStorePhoto(bookId: info.bookId, camera: camera);
+      final path = await pickAndStorePhoto(
+        bookId: _effectiveBookId,
+        camera: camera,
+      );
       if (path != null && mounted) setState(() => _photos.add(path));
     } catch (e) {
       if (mounted) _toast(userError(e, stringsOf(context)));
@@ -2598,31 +3195,33 @@ class _CreatePageState extends State<CreatePage> {
   /// 照片长按操作：左移 / 右移 / 删除（顺序即保存进 `img_json` 的顺序）。
   Future<void> _photoActions(int index) async {
     final s = stringsOf(context);
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              enabled: index > 0,
-              leading: const Icon(Icons.arrow_back),
-              title: Text(s.moveUp),
-              onTap: () => Navigator.of(sheetContext).pop('left'),
-            ),
-            ListTile(
-              enabled: index < _photos.length - 1,
-              leading: const Icon(Icons.arrow_forward),
-              title: Text(s.moveDown),
-              onTap: () => Navigator.of(sheetContext).pop('right'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(s.delete),
-              onTap: () => Navigator.of(sheetContext).pop('delete'),
-            ),
-          ],
+    final action = await _withSheet(
+      () => showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ListTile(
+                enabled: index > 0,
+                leading: const Icon(Icons.arrow_back),
+                title: Text(s.moveUp),
+                onTap: () => Navigator.of(sheetContext).pop('left'),
+              ),
+              ListTile(
+                enabled: index < _photos.length - 1,
+                leading: const Icon(Icons.arrow_forward),
+                title: Text(s.moveDown),
+                onTap: () => Navigator.of(sheetContext).pop('right'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: Text(s.delete),
+                onTap: () => Navigator.of(sheetContext).pop('delete'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2644,128 +3243,111 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _previewPhoto(String relative, String path, int index) async {
     final s = stringsOf(context);
     final overlayStyle = TextButton.styleFrom(foregroundColor: Colors.white);
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(Tokens.s16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Flexible(
-              child: InteractiveViewer(
-                maxScale: 5,
-                child: Image.file(
-                  File(path),
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Padding(
-                    padding: EdgeInsets.all(Tokens.s24),
-                    child: Icon(
-                      Icons.broken_image_outlined,
-                      color: Colors.white,
-                      size: Tokens.iconLg,
+    await _withSheet(
+      () => showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          backgroundColor: Colors.black,
+          insetPadding: const EdgeInsets.all(Tokens.s16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: InteractiveViewer(
+                  maxScale: 5,
+                  child: Image.file(
+                    File(path),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Padding(
+                      padding: EdgeInsets.all(Tokens.s24),
+                      child: Icon(
+                        Icons.broken_image_outlined,
+                        color: Colors.white,
+                        size: Tokens.iconLg,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            Wrap(
-              alignment: WrapAlignment.end,
-              children: <Widget>[
-                for (final (label, aspect) in <(String, double)>[
-                  ('1:1', 1),
-                  ('4:3', 4 / 3),
-                  ('16:9', 16 / 9),
-                ])
-                  TextButton(
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: <Widget>[
+                  for (final (label, aspect) in <(String, double)>[
+                    ('1:1', 1),
+                    ('4:3', 4 / 3),
+                    ('16:9', 16 / 9),
+                  ])
+                    TextButton(
+                      style: overlayStyle,
+                      onPressed: () async {
+                        final cropped = await cropStoredPhoto(relative, aspect);
+                        if (!dialogContext.mounted) return;
+                        if (cropped == null) {
+                          ScaffoldMessenger.of(dialogContext)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(content: Text(s.msgSaveFailed)),
+                            );
+                          return;
+                        }
+                        if (mounted) {
+                          setState(() => _photos[index] = cropped);
+                        }
+                        Navigator.of(dialogContext).pop();
+                      },
+                      child: Text('${s.cropPhoto} $label'),
+                    ),
+                  TextButton.icon(
                     style: overlayStyle,
                     onPressed: () async {
-                      final cropped = await cropStoredPhoto(relative, aspect);
-                      if (!dialogContext.mounted) return;
-                      if (cropped == null) {
+                      final ok = await PlatformChannel.shareFile(
+                        path,
+                        mime: _photoMimeOf(path),
+                      );
+                      if (!ok && dialogContext.mounted) {
                         ScaffoldMessenger.of(dialogContext)
                           ..hideCurrentSnackBar()
                           ..showSnackBar(
-                            SnackBar(content: Text(s.msgSaveFailed)),
+                            SnackBar(content: Text(s.msgShareFailed)),
                           );
-                        return;
                       }
-                      if (mounted) {
-                        setState(() => _photos[index] = cropped);
-                      }
-                      Navigator.of(dialogContext).pop();
                     },
-                    child: Text('${s.cropPhoto} $label'),
+                    icon: const Icon(Icons.share_outlined),
+                    label: Text(s.sharePhoto),
                   ),
-                TextButton.icon(
-                  style: overlayStyle,
-                  onPressed: () async {
-                    final ok = await PlatformChannel.shareFile(
-                      path,
-                      mime: _photoMimeOf(path),
-                    );
-                    if (!ok && dialogContext.mounted) {
-                      ScaffoldMessenger.of(dialogContext)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          SnackBar(content: Text(s.msgShareFailed)),
-                        );
-                    }
-                  },
-                  icon: const Icon(Icons.share_outlined),
-                  label: Text(s.sharePhoto),
-                ),
-                TextButton(
-                  style: overlayStyle,
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text(s.close),
-                ),
-              ],
-            ),
-          ],
+                  TextButton(
+                    style: overlayStyle,
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: Text(s.close),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  /// 编辑地址文本。
+  /// 编辑地址文本（使用自持控制器的 StatefulWidget 弹窗，避免退场动画期间误 dispose）。
   Future<void> _openAddress() async {
-    final s = stringsOf(context);
-    final controller = TextEditingController(text: _address);
-    final text = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.detailAddress),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 200,
-          decoration: InputDecoration(labelText: s.detailAddress),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(s.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(s.save),
-          ),
-        ],
-      ),
+    final text = await _withSheet(
+      () => _AddressDialog.show(context: context, initial: _address),
     );
-    controller.dispose();
     if (text == null || !mounted) return;
     setState(() => _address = text.trim());
   }
 
-  /// 取当前位置（经纬度文本）；无权限/服务关闭时提示，不伪造地址。
+  /// 取当前位置（经纬度文本）；无权限/服务关闭或系统异常时明确提示，不吞错不伪造。
   Future<void> _fillLocation() async {
     final s = stringsOf(context);
     setState(() => _locating = true);
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        throw s.msgLocationDisabled;
+        if (!mounted) return;
+        setState(() => _locating = false);
+        _toast(s.msgLocationDisabled);
+        return;
       }
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -2773,7 +3355,10 @@ class _CreatePageState extends State<CreatePage> {
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        throw s.msgLocationDenied;
+        if (!mounted) return;
+        setState(() => _locating = false);
+        _toast(s.msgLocationDenied);
+        return;
       }
       final pos = await Geolocator.getCurrentPosition();
       if (!mounted) return;
@@ -2785,7 +3370,7 @@ class _CreatePageState extends State<CreatePage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _locating = false);
-      _toast(userError(e, stringsOf(context)));
+      _toast(userError(e, s, fallback: s.locationFailed));
     }
   }
 
@@ -2907,7 +3492,7 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 时间行显示值：今天/日期 + 星期 + 补零时间（口径与旧日期/时间胶囊一致）。
+  /// 时间行显示值：今天/跨年 yyyy-MM-dd/当年 MM-dd + 星期 + 补零时间。
   String _occurredLabel(RstarStrings s) {
     final t = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
     final now = DateTime.now();
@@ -2916,6 +3501,8 @@ class _CreatePageState extends State<CreatePage> {
     final weekday = s.weekday(t.weekday - 1);
     final dateLabel = isToday
         ? '${s.todayMarker} $weekday'
+        : t.year != now.year
+        ? '${t.year}-${two(t.month)}-${two(t.day)} $weekday'
         : '${two(t.month)}-${two(t.day)} $weekday';
     return '$dateLabel ${two(t.hour)}:${two(t.minute)}';
   }
@@ -2999,9 +3586,10 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 布尔/枚举属性胶囊行：付款态（支出/收入/借贷）+ 报销态/计入收支（支出/收入）。
+  /// 布尔/枚举属性胶囊行：付款态（支出/收入/借贷）+ 报销态（仅支出）+ 计入收支（支出/收入）。
   ///
-  /// 优惠/手续费改由独立金额行承载；转账档没有布尔胶囊。
+  /// 优惠/手续费改由独立金额行承载；转账档没有布尔胶囊；
+  /// 非支出档（收入/转账/借贷）隐藏报销胶囊（历史带报销收入由只读提示条单独处理）。
   Widget _attrChipRow2(RstarStrings s) {
     if (_kind == EntryKind.transfer) return const SizedBox.shrink();
     final paidLabel = switch (_kind) {
@@ -3012,8 +3600,7 @@ class _CreatePageState extends State<CreatePage> {
     return AttrChipRow(
       children: <Widget>[
         AttrChip(label: paidLabel, onTap: () => setState(() => _paid = !_paid)),
-        if (_kind == EntryKind.expense ||
-            _kind == EntryKind.income) ...<Widget>[
+        if (_kind == EntryKind.expense)
           AttrChip(
             label: switch (_bxState) {
               1 => s.bxPending,
@@ -3027,13 +3614,13 @@ class _CreatePageState extends State<CreatePage> {
               _bxTouched = true;
             }),
           ),
+        if (_kind == EntryKind.expense || _kind == EntryKind.income)
           AttrChip(
             label: _includeInBudget
                 ? s.includeInBudgetLabel
                 : s.excludeFromBudget,
             onTap: () => setState(() => _includeInBudget = !_includeInBudget),
           ),
-        ],
       ],
     );
   }
@@ -3045,20 +3632,84 @@ class _CreatePageState extends State<CreatePage> {
   }
 }
 
-/// 金额输入对话框（优惠/手续费；返回分，null = 取消）。
+/// 地址编辑对话框（UI-09：自持控制器，route 退场后再 dispose）。
+class _AddressDialog extends StatefulWidget {
+  const _AddressDialog({required this.initial});
+
+  final String initial;
+
+  static Future<String?> show({
+    required BuildContext context,
+    required String initial,
+  }) => showDialog<String>(
+    context: context,
+    builder: (_) => _AddressDialog(initial: initial),
+  );
+
+  @override
+  State<_AddressDialog> createState() => _AddressDialogState();
+}
+
+class _AddressDialogState extends State<_AddressDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(s.detailAddress),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 200,
+        decoration: InputDecoration(labelText: s.detailAddress),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(s.save),
+        ),
+      ],
+    );
+  }
+}
+
+/// 金额输入对话框（优惠/手续费；返回分，null = 取消；非法/负数保留输入并报红）。
 class _AmountDialog extends StatefulWidget {
-  const _AmountDialog({required this.title, required this.initialCents});
+  const _AmountDialog({
+    required this.title,
+    required this.initialCents,
+    this.currency,
+  });
 
   final String title;
   final int initialCents;
+  final CurrencyInfo? currency;
 
   static Future<int?> show({
     required BuildContext context,
     required String title,
     required int initialCents,
+    CurrencyInfo? currency,
   }) => showDialog<int>(
     context: context,
-    builder: (_) => _AmountDialog(title: title, initialCents: initialCents),
+    builder: (_) => _AmountDialog(
+      title: title,
+      initialCents: initialCents,
+      currency: currency,
+    ),
   );
 
   @override
@@ -3068,6 +3719,10 @@ class _AmountDialog extends StatefulWidget {
 class _AmountDialogState extends State<_AmountDialog> {
   final TextEditingController _controller = TextEditingController();
   bool _prefilled = false;
+  String? _error;
+
+  CurrencyInfo? get _effectiveCurrency =>
+      widget.currency ?? CurrencyScope.maybeCurrencyOf(context);
 
   @override
   void didChangeDependencies() {
@@ -3077,7 +3732,7 @@ class _AmountDialogState extends State<_AmountDialog> {
     if (widget.initialCents > 0) {
       _controller.text = moneyInputTextOf(
         widget.initialCents,
-        currency: CurrencyScope.maybeCurrencyOf(context),
+        currency: _effectiveCurrency,
       );
     }
   }
@@ -3088,37 +3743,54 @@ class _AmountDialogState extends State<_AmountDialog> {
     super.dispose();
   }
 
-  int? _parseYuan(String raw) {
-    final t = raw.trim();
-    if (t.isEmpty) return 0;
-    return tryParseAmountText(
-      t,
-      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
+  void _submit() {
+    final s = stringsOf(context);
+    final raw = _controller.text.trim();
+    if (raw.isEmpty) {
+      Navigator.of(context).pop(0);
+      return;
+    }
+    if (raw.startsWith('-')) {
+      setState(() => _error = s.amountMustBePositive);
+      return;
+    }
+    final parsed = tryParseAmountText(
+      raw,
+      decimals: _effectiveCurrency?.decimals ?? 2,
     );
+    if (parsed == null) {
+      setState(() => _error = s.amountInputInvalid);
+      return;
+    }
+    if (parsed < 0) {
+      setState(() => _error = s.amountMustBePositive);
+      return;
+    }
+    Navigator.of(context).pop(parsed);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final currency = CurrencyScope.maybeCurrencyOf(context);
-    final decimals = currency?.decimals ?? 2;
+    final decimals = _effectiveCurrency?.decimals ?? 2;
     return AlertDialog(
       title: Text(widget.title),
       content: TextField(
         controller: _controller,
         autofocus: true,
         keyboardType: TextInputType.numberWithOptions(decimal: decimals == 2),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(errorText: _error),
       ),
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(s.cancel),
         ),
-        TextButton(
-          onPressed: () =>
-              Navigator.of(context).pop(_parseYuan(_controller.text)),
-          child: Text(s.save),
-        ),
+        TextButton(onPressed: _submit, child: Text(s.save)),
       ],
     );
   }

@@ -13,14 +13,19 @@ import '../design/components/card_input.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 
 /// 新建账单默认类型键。
 const String kCreateDefaultKindKey = 'create_default_kind';
 
-/// 新建账单默认账户键（0/空 = 自动第一个）。
+/// 新建账单默认账户旧全局键（A15：保留用于迁移回退与动态键前缀）。
 const String kCreateDefaultAccountKey = 'create_default_account';
+
+/// 按账本隔离的默认账户配置键（A15：`create_default_account_<bookId>`）。
+String createDefaultAccountKeyForBook(int bookId) =>
+    '${kCreateDefaultAccountKey}_$bookId';
 
 /// 「再记一笔」时是否清空金额（1/空 = 是）。
 const String kCreateResetAmountKey = 'create_reset_amount';
@@ -34,7 +39,25 @@ const String kCreateCommonCategoryCountKey = 'create_common_category_count';
 /// 记账默认项页。
 class CreateSettingsPage extends StatefulWidget {
   /// 创建页面。
-  const CreateSettingsPage({super.key});
+  const CreateSettingsPage({
+    super.key,
+    this.bookId,
+    this.loadAccounts,
+    this.loadConfig,
+    this.saveConfig,
+  });
+
+  /// 预置账本 id（测试注入；null = 启动时 `ensureDb()`）。
+  final int? bookId;
+
+  /// 加载账本账户（测试注入；null = `listAccountsFull`）。
+  final Future<List<AccountRowDto>> Function(int bookId)? loadAccounts;
+
+  /// 读取配置（测试注入；null = `getConfig`）。
+  final Future<String> Function(String key)? loadConfig;
+
+  /// 写入配置（测试注入；null = `setConfig`）。
+  final Future<void> Function(String key, String value)? saveConfig;
 
   @override
   State<CreateSettingsPage> createState() => _CreateSettingsPageState();
@@ -42,13 +65,21 @@ class CreateSettingsPage extends StatefulWidget {
 
 class _CreateSettingsPageState extends State<CreateSettingsPage> {
   List<AccountRowDto> _accounts = const <AccountRowDto>[];
+  int _bookId = 1;
   int _kind = 0;
   int _accountId = 0;
   bool _resetAmount = true;
   int _commonCount = 8;
   List<String> _remarks = <String>[];
   bool _loading = true;
+  String? _loadError;
   final TextEditingController _remarkCtrl = TextEditingController();
+
+  Future<String> _getCfg(String key) =>
+      widget.loadConfig?.call(key) ?? getConfig(key: key);
+
+  Future<void> _setCfg(String key, String value) =>
+      widget.saveConfig?.call(key, value) ?? setConfig(key: key, value: value);
 
   @override
   void initState() {
@@ -63,30 +94,59 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
   }
 
   Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
-      final info = await ensureDb();
-      final page = await listAccountsFull(bookId: info.bookId);
-      final kind = int.tryParse(await getConfig(key: kCreateDefaultKindKey));
-      final account = int.tryParse(
-        await getConfig(key: kCreateDefaultAccountKey),
-      );
-      final reset = await getConfig(key: kCreateResetAmountKey);
-      final count = int.tryParse(
-        await getConfig(key: kCreateCommonCategoryCountKey),
-      );
-      final remarksRaw = await getConfig(key: kCreateCommonRemarksKey);
+      final bookId = widget.bookId ?? (await ensureDb()).bookId.toInt();
+      final accounts = widget.loadAccounts != null
+          ? await widget.loadAccounts!(bookId)
+          : (await listAccountsFull(bookId: bookId)).accounts;
+      final kind = int.tryParse(await _getCfg(kCreateDefaultKindKey));
+      final perBookKey = createDefaultAccountKeyForBook(bookId);
+      final perBookRaw = await _getCfg(perBookKey);
+      int? account;
+      if (perBookRaw.isNotEmpty) {
+        account = int.tryParse(perBookRaw);
+      } else {
+        // A15：兼容尚未运行迁移的旧全局键，仅当该账户属于当前账本时沿用并迁键。
+        final legacy = int.tryParse(await _getCfg(kCreateDefaultAccountKey));
+        if (legacy != null &&
+            legacy > 0 &&
+            accounts.any((a) => a.id.toInt() == legacy)) {
+          account = legacy;
+          await _setCfg(perBookKey, '$legacy');
+        }
+      }
+      final validAccount =
+          account != null &&
+              account > 0 &&
+              accounts.any((a) => a.id.toInt() == account)
+          ? account
+          : 0;
+      final reset = await _getCfg(kCreateResetAmountKey);
+      final count = int.tryParse(await _getCfg(kCreateCommonCategoryCountKey));
+      final remarksRaw = await _getCfg(kCreateCommonRemarksKey);
       if (!mounted) return;
       setState(() {
-        _accounts = page.accounts;
+        _bookId = bookId;
+        _accounts = accounts;
         _kind = (kind ?? 0).clamp(0, 3);
-        _accountId = account ?? 0;
+        _accountId = validAccount;
         _resetAmount = reset.isEmpty || reset == '1';
         _commonCount = (count ?? 8).clamp(4, 12);
         _remarks = _parseRemarks(remarksRaw);
         _loading = false;
+        _loadError = null;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      final s = stringsOf(context);
+      setState(() {
+        _loading = false;
+        _loadError = userError(e, s, fallback: s.defaultAccountLoadFailed);
+      });
     }
   }
 
@@ -107,44 +167,103 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
     return <String>[];
   }
 
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _saveKind(int value) async {
+    final prev = _kind;
     setState(() => _kind = value);
-    await setConfig(key: kCreateDefaultKindKey, value: '$value');
+    try {
+      await _setCfg(kCreateDefaultKindKey, '$value');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _kind = prev);
+      final s = stringsOf(context);
+      _snack(userError(e, s, fallback: s.msgSaveFailed));
+    }
   }
 
   Future<void> _saveAccount(int value) async {
+    final prev = _accountId;
     setState(() => _accountId = value);
-    await setConfig(key: kCreateDefaultAccountKey, value: '$value');
+    try {
+      await _setCfg(createDefaultAccountKeyForBook(_bookId), '$value');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _accountId = prev);
+      final s = stringsOf(context);
+      _snack(userError(e, s, fallback: s.defaultAccountSaveFailed));
+    }
   }
 
   Future<void> _saveReset(bool value) async {
+    final prev = _resetAmount;
     setState(() => _resetAmount = value);
-    await setConfig(key: kCreateResetAmountKey, value: value ? '1' : '0');
+    try {
+      await _setCfg(kCreateResetAmountKey, value ? '1' : '0');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _resetAmount = prev);
+      final s = stringsOf(context);
+      _snack(userError(e, s, fallback: s.msgSaveFailed));
+    }
   }
 
   Future<void> _saveCommonCount(int value) async {
+    final prev = _commonCount;
     final count = value.clamp(4, 12);
     setState(() => _commonCount = count);
-    await setConfig(key: kCreateCommonCategoryCountKey, value: '$count');
+    try {
+      await _setCfg(kCreateCommonCategoryCountKey, '$count');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _commonCount = prev);
+      final s = stringsOf(context);
+      _snack(userError(e, s, fallback: s.msgSaveFailed));
+    }
   }
 
-  Future<void> _persistRemarks() async {
-    await setConfig(key: kCreateCommonRemarksKey, value: jsonEncode(_remarks));
+  Future<bool> _persistRemarks(List<String> next) async {
+    try {
+      await _setCfg(kCreateCommonRemarksKey, jsonEncode(next));
+      return true;
+    } catch (e) {
+      if (mounted) {
+        final s = stringsOf(context);
+        _snack(userError(e, s, fallback: s.msgSaveFailed));
+      }
+      return false;
+    }
   }
 
   Future<void> _addRemark() async {
     final text = _remarkCtrl.text.trim();
     if (text.isEmpty || _remarks.contains(text)) return;
+    final prev = _remarks;
+    final next = <String>[..._remarks, text];
     setState(() {
-      _remarks = <String>[..._remarks, text];
+      _remarks = next;
       _remarkCtrl.clear();
     });
-    await _persistRemarks();
+    if (!await _persistRemarks(next) && mounted) {
+      setState(() {
+        _remarks = prev;
+        _remarkCtrl.text = text;
+      });
+    }
   }
 
   Future<void> _removeRemark(String text) async {
-    setState(() => _remarks = _remarks.where((e) => e != text).toList());
-    await _persistRemarks();
+    final prev = _remarks;
+    final next = _remarks.where((e) => e != text).toList();
+    setState(() => _remarks = next);
+    if (!await _persistRemarks(next) && mounted) {
+      setState(() => _remarks = prev);
+    }
   }
 
   @override
@@ -155,6 +274,24 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
       appBar: AppBar(title: Text(s.createDefaultsTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(Tokens.s24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      _loadError!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: Tokens.s12),
+                    FilledButton.tonal(onPressed: _load, child: Text(s.retry)),
+                  ],
+                ),
+              ),
+            )
           : ListView(
               padding: const EdgeInsets.fromLTRB(
                 Tokens.s16,
@@ -179,6 +316,16 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                   ),
                 ),
                 SectionHeader(s.defaultAccount),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Tokens.s8),
+                  child: Text(
+                    s.defaultAccountPerBookHint,
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
                 AppCard(
                   padding: EdgeInsets.zero,
                   child: RadioGroup<int>(

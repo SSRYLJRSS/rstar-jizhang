@@ -1190,13 +1190,17 @@ void main() {
     expect(find.text('新增退款'), findsOneWidget);
 
     // 删除已有退款（先取消一次，验证不写库；再确认）。
-    await tester.tap(find.byIcon(Icons.delete_outline));
+    final refundDeleteBtn = find.descendant(
+      of: find.byType(ListTile),
+      matching: find.byIcon(Icons.delete_outline),
+    );
+    await tester.tap(refundDeleteBtn);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, '取消').last);
     await tester.pumpAndSettle();
     expect(source.deletedRefundIds, isEmpty);
 
-    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.tap(refundDeleteBtn);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, '删除').last);
     await tester.pumpAndSettle();
@@ -1466,7 +1470,13 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '-1');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
-    // 行仍在树上且保持未设态（无负号、无金额），才是拒绝负数的有效证据。
+    // WP-10 / UI-13：非法/负数输入保留在弹窗内并显示红字 errorText，不静默关窗清零。
+    expect(find.text('金额须大于 0'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('-1'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.pumpAndSettle();
+    // 取消后行仍在树上且保持未设态（无负号、无金额）。
     expect(find.text('优惠'), findsOneWidget);
     expect(find.textContaining('优惠 -'), findsNothing);
     expect(find.textContaining('优惠 '), findsNothing);
@@ -1597,17 +1607,17 @@ void main() {
     expect(find.text('优惠'), findsOneWidget);
     expect(find.text('手续费'), findsOneWidget);
 
-    // 收入：已收款替代表述，报销/计入收支保持，展开态切档后复位。
+    // 收入：已收款替代表述，计入收支保持，隐藏报销胶囊（WP-10），展开态切档后复位。
     await _tapVisible(tester, find.text('收入'));
     expect(find.text('时间'), findsOneWidget);
     expect(find.text('已收款'), findsOneWidget);
     expect(find.text('已付款'), findsNothing);
-    expect(find.text('非报销'), findsOneWidget);
+    expect(find.text('非报销'), findsNothing);
     expect(find.text('计入收支和预算'), findsOneWidget);
     expect(find.text('更多'), findsOneWidget);
     expect(find.text('优惠'), findsNothing);
 
-    // 转账：无任何布尔胶囊，时间行与优惠/手续费/更多入口保留。
+    // 转账：无任何布尔胶囊，时间行与手续费/更多入口保留，隐藏优惠行（B09）。
     await _tapVisible(tester, find.text('转账'));
     expect(find.text('时间'), findsOneWidget);
     expect(find.text('已收款'), findsNothing);
@@ -1618,7 +1628,7 @@ void main() {
     expect(find.text('计入收支和预算'), findsNothing);
     expect(find.text('更多'), findsOneWidget);
     await _tapVisible(tester, find.text('更多'));
-    expect(find.text('优惠'), findsOneWidget);
+    expect(find.text('优惠'), findsNothing);
     expect(find.text('手续费'), findsOneWidget);
 
     // 借贷：仅付款态胶囊 + 时间行；无报销/计入收支/优惠/手续费/更多。
