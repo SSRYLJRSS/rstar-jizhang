@@ -260,6 +260,17 @@ def main() -> int:
         else:
             failures.append(f"UNKNOWN_RULE: {fn_name}: {rule}")
 
+    # Verify B10 batch recycle handlers delegate expansion & write-gating to expand_batch_recycle_targets.
+    for batch_fn in ("restore_recycle_batch_on", "purge_recycle_batch_on"):
+        if batch_fn not in fns:
+            failures.append(f"MISSING_HELPER: {batch_fn}")
+        else:
+            b_start, b_end, b_body = fns[batch_fn]
+            if "expand_batch_recycle_targets" not in b_body:
+                failures.append(
+                    f"BAD_BATCH_RECYCLE_GATE: {batch_fn} ({API_PATH}:{b_start}-{b_end}) must call expand_batch_recycle_targets"
+                )
+
     # Verify ensure_recycle_target_writable exempts RECYCLE_TAB_BOOK and gates all other tabs.
     if "ensure_recycle_target_writable" in fns:
         r_start, r_end, r_body = fns["ensure_recycle_target_writable"]

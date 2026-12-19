@@ -108,6 +108,8 @@ pub(crate) fn confirm_error_code(error: &ConfirmError<ConfirmDraftError>) -> i32
         ConfirmError::Core(ConfirmDraftError::BookCurrencyMismatch(_)) => {
             CONFIRM_BOOK_CURRENCY_MISMATCH
         }
+        // 沿用既有码 3（ADR-0079 兼容）：不新增 JNI 错误码，调用方如需区分软删账本与币种不可用，
+        // 通过 bridge 错误消息前缀 FX_ERR:book_deleted: vs FX_ERR:ocr_draft_currency_unavailable: 识别。
         ConfirmError::Core(
             ConfirmDraftError::CurrencyUnavailable(_) | ConfirmDraftError::BookDeleted(_),
         ) => CONFIRM_CURRENCY_UNAVAILABLE,

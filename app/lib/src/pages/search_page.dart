@@ -9,8 +9,8 @@
 // 口径：
 // - 输入 300ms 防抖 → `searchDetailsPage(keyword, filter, limit, offset)`（Rust 侧 SQL，
 //   含金额表达式解析）；滚动到底继续取下一页，合计/命中数始终取全量（RP-33）；
-// - 全量笔数与单一金额合计只读 `SearchPageDto.totalCount/totalAmountCents`，
-//   不累加当前页，也不拆成接口没有的收入/支出/结余三分量；
+// - 全量笔数与金额统计只读 `SearchPageDto.totalCount`、`expenseCents`、`incomeCents`、
+//   `matchedNetCents`，不累加当前页；
 // - 金额表达式（`>100` / `=88.5` / `<=50`）原样透传，Dart 不解析；
 // - 高级筛选结果由 [SearchFilterPage] 回传（过滤器 + 账本），本页不造 SQL。
 library;

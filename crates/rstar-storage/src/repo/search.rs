@@ -113,8 +113,9 @@ pub struct SearchRepo<'a> {
     conn: &'a Connection,
 }
 
-/// 分页搜索全量合计（A05）：`expense_cents`/`income_cents` 复用 `Detail::regular_stat_delta()`，
-/// `matched_net_cents` 为全部命中行扣退款净额（不排除 `bx_state <> 0` / `not_include`）。
+/// 分页搜索全量合计（A05）：`expense_cents`/`income_cents` 与 `Detail::regular_stat_delta()` 同口径，
+/// `matched_net_cents` 为全部非系统/非退款来源命中行（`detail_type IN (0,1,2,3) AND from_src <> 5`）
+/// 扣退款净额（不排除 `bx_state <> 0` / `not_include`；退款子单与差额行贡献 0 防双计）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SearchPageTotals {
     /// 全量命中条数
@@ -146,46 +147,54 @@ impl<'a> SearchRepo<'a> {
         Ok((rows, totals.total_count, totals.matched_net_cents))
     }
 
-    /// 分页搜索（A05 口径）：返回当前页行与全量分项合计。
+    /// 分页搜索（A05 口径）：单条 SQL 聚合全量分项合计并返回当前页行。
     pub fn search_page_with_totals(
         &self,
         f: &SearchFilter,
     ) -> Result<(Vec<Detail>, SearchPageTotals), StorageError> {
         let (where_sql, base_args) = build_where(f);
+        // 与 Detail::regular_stat_delta() 完全一致：排除 deleted / not_include / bx_state!=0 /
+        // 未结算预记(is_pre=1 AND paid=0)；matched_net_cents 不排除 bx_state/not_include，
+        // 但将退款子单/系统行/差额行(detail_type=4 OR from_src=5)贡献置 0 防父子双计。
         let totals_sql = format!(
-            "SELECT d.detail_type, d.amount_cents, d.refund_amount_cents,
-                    d.not_include, d.bx_state, d.is_pre, d.paid, d.deleted
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(CASE
+                    WHEN d.deleted = 0 AND d.not_include = 0 AND d.bx_state = 0
+                         AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
+                         AND d.detail_type = 1
+                    THEN d.amount_cents - COALESCE(d.refund_amount_cents, 0)
+                    ELSE 0
+                END), 0),
+                COALESCE(SUM(CASE
+                    WHEN d.deleted = 0 AND d.not_include = 0 AND d.bx_state = 0
+                         AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
+                         AND d.detail_type = 0
+                    THEN d.amount_cents - COALESCE(d.refund_amount_cents, 0)
+                    ELSE 0
+                END), 0),
+                COALESCE(SUM(CASE
+                    WHEN d.detail_type IN (0, 1, 2, 3) AND d.from_src <> 5
+                    THEN d.amount_cents - COALESCE(d.refund_amount_cents, 0)
+                    ELSE 0
+                END), 0)
              FROM details d
              LEFT JOIN categories c ON c.id = d.category_id
              LEFT JOIN type_groups g ON g.id = d.group_id
              {where_sql}"
         );
-        let mut totals = SearchPageTotals::default();
-        let mut t_stmt = self.conn.prepare(&totals_sql)?;
-        let t_rows = t_stmt.query_map(rusqlite::params_from_iter(base_args.clone()), |r| {
-            Ok(Detail {
-                detail_type: r.get(0)?,
-                amount_cents: r.get(1)?,
-                refund_amount_cents: r.get(2)?,
-                not_include: r.get(3)?,
-                bx_state: r.get(4)?,
-                is_pre: r.get(5)?,
-                paid: r.get(6)?,
-                deleted: r.get(7)?,
-                ..Default::default()
-            })
-        })?;
-        for row in t_rows {
-            let d = row?;
-            totals.total_count += 1;
-            let (inc, exp) = d.regular_stat_delta();
-            totals.income_cents = totals.income_cents.saturating_add(inc);
-            totals.expense_cents = totals.expense_cents.saturating_add(exp);
-            let net = d
-                .amount_cents
-                .saturating_sub(d.refund_amount_cents.unwrap_or(0));
-            totals.matched_net_cents = totals.matched_net_cents.saturating_add(net);
-        }
+        let totals = self.conn.query_row(
+            &totals_sql,
+            rusqlite::params_from_iter(base_args.clone()),
+            |r| {
+                Ok(SearchPageTotals {
+                    total_count: r.get(0)?,
+                    income_cents: r.get(1)?,
+                    expense_cents: r.get(2)?,
+                    matched_net_cents: r.get(3)?,
+                })
+            },
+        )?;
 
         let mut sql = format!(
             "SELECT d.* FROM details d
@@ -711,5 +720,66 @@ mod tests {
         assert_eq!(bx_totals.expense_cents, 0);
         assert_eq!(bx_totals.income_cents, 0);
         assert_eq!(bx_totals.matched_net_cents, 400);
+    }
+
+    #[test]
+    fn search_page_with_totals_excludes_refund_child_and_diff_from_matched_net() {
+        let conn = seeded_conn();
+        let book = crate::seed::DEFAULT_BOOK_ID;
+        let repo = DetailRepo::new(&conn);
+        // 父单 1000 退 300 -> 净额 700
+        let parent_id = repo
+            .insert(&Detail {
+                book_id: book,
+                detail_type: detail_type::EXPENSE,
+                from_src: 0,
+                time_ms: 1_000,
+                amount_cents: 1_000,
+                refund_amount_cents: Some(300),
+                account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+                bx_state: 2,
+                ..Default::default()
+            })
+            .unwrap();
+        // 退款子单 (detail_type = SYSTEM, from_src = 5)
+        repo.insert(&Detail {
+            book_id: book,
+            detail_type: detail_type::SYSTEM,
+            from_src: 5,
+            refund_parent_id: Some(parent_id),
+            time_ms: 1_001,
+            amount_cents: 250,
+            account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+            bx_state: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        // 退款差额行 (detail_type = EXPENSE, from_src = 5)
+        repo.insert(&Detail {
+            book_id: book,
+            detail_type: detail_type::EXPENSE,
+            from_src: 5,
+            refund_parent_id: Some(parent_id),
+            time_ms: 1_002,
+            amount_cents: 50,
+            account_id: Some(crate::seed::DEFAULT_ACCOUNT_ID),
+            bx_state: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        let (rows, totals) = SearchRepo::new(&conn)
+            .search_page_with_totals(&SearchFilter {
+                book_id: book,
+                hide_system: false,
+                bx_state: Some(2),
+                limit: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(totals.total_count, 3);
+        assert_eq!(totals.expense_cents, 0);
+        assert_eq!(totals.income_cents, 0);
+        assert_eq!(totals.matched_net_cents, 700, "退款子单与差额行不得双计");
     }
 }

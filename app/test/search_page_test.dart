@@ -1,7 +1,7 @@
 // UI-05 回归：搜索页全量合计与提示态、筛选页金额区间校验。
 //
 // 依据 docs/ui-migration-v5/02-page-specs.md §4.2 / 04-work-packages.md UI-05：
-// - 搜索页只展示接口给出的 totalCount/totalAmountCents（当前页不得冒充全量）；
+// - 搜索页只展示接口给出的 totalCount / expenseCents / incomeCents / matchedNetCents（当前页不得冒充全量）；
 // - 占位文案「搜索金额、分类、备注」，无教学段落；最近搜索为空时整组隐藏；
 // - 无结果提供「清除筛选」；
 // - 筛选页最低金额高于最高金额时行内报错并禁用应用，主按钮显示真实「查看 N 笔」。

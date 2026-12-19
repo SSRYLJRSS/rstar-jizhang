@@ -210,6 +210,41 @@ void main() {
     expect(await File(file.path).exists(), isFalse);
   });
 
+  test('writeAppOverride 收到 BridgeError(RULE_ERR:...) 时回滚覆盖文件并透传错误', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-rule-err-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    await File(file.path).writeAsString('# orig\n[meta]\nschema = 1\n');
+    final oldBytes = await File(file.path).readAsBytes();
+
+    final failing = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async =>
+          throw const BridgeError(message: 'RULE_ERR: invalid override'),
+      catalogLoader: () async => _catalog(const <RuleAppDto>[]),
+    );
+    await expectLater(
+      failing.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsA(
+        isA<BridgeError>().having(
+          (e) => e.message,
+          'message',
+          startsWith('RULE_ERR:'),
+        ),
+      ),
+    );
+    expect(await File(file.path).readAsBytes(), oldBytes);
+  });
+
   test('writeAppOverride 写入本身失败不调用失效/读回', () async {
     final dir = await Directory.systemTemp.createTemp('rstar-gw-err-');
     addTearDown(() async {

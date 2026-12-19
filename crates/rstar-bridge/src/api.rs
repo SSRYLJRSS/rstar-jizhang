@@ -152,25 +152,25 @@ pub(crate) fn wall_clock_ms() -> i64 {
 
 /// 事务提交后记录「移除且全表引用归零」的照片键。
 ///
-/// 只由显式的解绑/彻底删除入口调用。**不得**改成按扫描差异生成墓碑：
-/// 恢复旧库或索引丢失后，扫描差异会把未同步的旧照片误判成删除。
-fn record_explicit_photo_removals(
+/// 收集显式解绑/彻底删除产生、且在 `conn` 上已无任何引用（含软删）的照片墓碑操作。
+/// 调用方若处于事务内，应先收集、待外层提交后再调用 `append_delete_ops`，以免回滚后残留墓碑。
+fn collect_photo_removal_ops(
     conn: &Connection,
     previous_img_json: Option<&str>,
     current_img_json: Option<&str>,
     source: rstar_storage::photo_sync::DeleteSource,
     detail_id: i64,
     now_ms: i64,
-) -> Result<(), StorageError> {
+) -> Result<Vec<rstar_storage::photo_sync::DeleteOp>, StorageError> {
     let previous = rstar_storage::photo_sync::keys_in_img_json(previous_img_json);
     let current = rstar_storage::photo_sync::keys_in_img_json(current_img_json);
     let removed: Vec<String> = previous.difference(&current).cloned().collect();
     if removed.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // 含 `deleted=1` 的软删/回收站行仍算引用：只有全表归零才允许删云端。
     let refs = rstar_storage::photo_sync::referenced_keys(conn)?;
-    let ops: Vec<rstar_storage::photo_sync::DeleteOp> = removed
+    let ops = removed
         .into_iter()
         .filter(|key| refs.get(key).copied().unwrap_or(0) == 0)
         .map(|key| rstar_storage::photo_sync::DeleteOp {
@@ -181,6 +181,30 @@ fn record_explicit_photo_removals(
             detail_id,
         })
         .collect();
+    Ok(ops)
+}
+
+/// 只由显式的解绑/彻底删除入口调用。**不得**改成按扫描差异生成墓碑：
+/// 恢复旧库或索引丢失后，扫描差异会把未同步的旧照片误判成删除。
+fn record_explicit_photo_removals(
+    conn: &Connection,
+    previous_img_json: Option<&str>,
+    current_img_json: Option<&str>,
+    source: rstar_storage::photo_sync::DeleteSource,
+    detail_id: i64,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    let ops = collect_photo_removal_ops(
+        conn,
+        previous_img_json,
+        current_img_json,
+        source,
+        detail_id,
+        now_ms,
+    )?;
+    if ops.is_empty() {
+        return Ok(());
+    }
     let Some(db_path) = photo_sync_db_path() else {
         return Ok(());
     };
@@ -226,7 +250,7 @@ pub struct HomeSummary {
     pub month_income_cents: i64,
     /// 本账单月转出（分，不计收支）
     pub month_transfer_cents: i64,
-    /// 本账单月起点（毫秒 UTC）——供 Dart 回调 [`list_recent`] 展示「最近明细」
+    /// 本账单月起点（毫秒 UTC）——供 Dart 回调 `day_groups_window` 展示「最近明细」
     pub month_start_ms: i64,
     /// 本账单月终点（毫秒 UTC，左闭右开）
     pub month_end_ms: i64,
@@ -963,7 +987,7 @@ pub(crate) fn install_rescued_connection(
 pub struct DbRescueCandidateDto {
     /// 服务端会话注册表签发的不透明 ID（严禁路径字符）
     pub candidate_id: String,
-    /// 来源类型（`restore_journal_rollback` / `db_rollback` / `v12_safety` / `v13_safety` / `restore_safety` / `backup_safety`）
+    /// 来源类型（`restore_journal_rollback` / `restore_journal_work` / `db_rollback` / `v12_safety` / `v13_safety` / `restore_safety` / `backup_safety`）
     pub source: String,
     /// 修改时间（毫秒 UTC）
     pub modified_ms: i64,
@@ -5440,7 +5464,7 @@ pub struct BatchUpdateInput {
     pub account_id: i64,
     /// 发生时间（毫秒 UTC；0 = 不改）
     pub time_ms: i64,
-    /// 逐笔发生时间（毫秒 UTC；与 `ids` 等长，保留原时分；B10）
+    /// 逐笔发生时间（毫秒 UTC；与 `ids` 等长，保留原时分；任一项 `<= 0` 则整批拒绝；B10）
     pub times_ms: Option<Vec<i64>>,
 }
 
@@ -5464,6 +5488,9 @@ fn update_details_batch_on(
             return Err(StorageError::Invalid(
                 "批量日期数组长度与选中明细数量不一致".into(),
             ));
+        }
+        if times.iter().any(|&t| t <= 0) {
+            return Err(StorageError::Invalid("批量日期数组含非法时间值".into()));
         }
     }
     let tx = conn.unchecked_transaction()?;
@@ -5537,10 +5564,8 @@ fn update_details_batch_on(
         }
         if let Some(ref times) = input.times_ms {
             let t = times[idx];
-            if t > 0 {
-                d.time_ms = t;
-                d.last_update_ms = d.last_update_ms.max(t);
-            }
+            d.time_ms = t;
+            d.last_update_ms = d.last_update_ms.max(t);
         } else if input.time_ms > 0 {
             d.time_ms = input.time_ms;
             d.last_update_ms = d.last_update_ms.max(input.time_ms);
@@ -6236,19 +6261,19 @@ pub struct AccountSaveInput {
     pub max_limit_cents: i64,
     /// 卡号末四位/掩码（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
     pub card_num: Option<String>,
-    /// 是否清空卡号（编辑态；与 `card_num: Some(_)` 互斥；新建态忽略；A12）
+    /// 是否清空卡号（与 `card_num: Some(_)` 互斥，新建或编辑态同时出现均按冲突拒绝；仅 `card_num: None` 时新建态忽略；A12）
     pub clear_card_num: bool,
     /// 图标名（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
     pub icon: Option<String>,
-    /// 是否清空图标名（编辑态；与 `icon: Some(_)` 互斥；新建态忽略；A12）
+    /// 是否清空图标名（与 `icon: Some(_)` 互斥，新建或编辑态同时出现均按冲突拒绝；仅 `icon: None` 时新建态忽略；A12）
     pub clear_icon: bool,
     /// 到期时间（毫秒 UTC；三态：编辑时 `None`=保持原值，`Some(v>0)`=更新；A12）
     pub expire_date_ms: Option<i64>,
-    /// 是否清空到期时间（编辑态；与 `expire_date_ms: Some(_)` 互斥；新建态忽略；A12）
+    /// 是否清空到期时间（与 `expire_date_ms: Some(_)` 互斥，新建或编辑态同时出现均按冲突拒绝；仅 `expire_date_ms: None` 时新建态忽略；A12）
     pub clear_expire_date_ms: bool,
     /// 共享额度组名（三态：编辑时 `None`=保持原值，`Some(v)`=更新；A12）
     pub shared_limit_group: Option<String>,
-    /// 是否清空共享额度组名（编辑态；与 `shared_limit_group: Some(_)` 互斥；新建态忽略；A12）
+    /// 是否清空共享额度组名（与 `shared_limit_group: Some(_)` 互斥，新建或编辑态同时出现均按冲突拒绝；仅 `shared_limit_group: None` 时新建态忽略；A12）
     pub clear_shared_limit_group: bool,
     /// 账单日归属（0 当天归本期 / 1 归下期）
     pub billing_day_mode: i64,
@@ -7036,7 +7061,8 @@ fn update_book_icon_on(conn: &Connection, book_id: i64, icon: String) -> Result<
     repo.update(&b)
 }
 
-/// 把来源账本的模板复制到目标账本（模板名与字段快照原样复制），返回复制条数。
+/// 把来源账本的模板复制到目标账本（按「同类型 + 存活 + 名称唯一」映射账户/分类组/二级分类，
+/// 缺失或重名置 0，不自动建项，保留 `budget_exclude`；A06），返回复制条数。
 pub fn copy_templates_to_book(
     source_book_id: i64,
     target_book_id: i64,
@@ -7890,7 +7916,7 @@ fn billing_month_window(month_start: i64, anchor_ms: i64) -> Result<(i64, i64), 
 // WP-14：功能页组（回收站 / 预算 / 周期账单 / 报销 / 币种换算）
 //
 // 全部为 storage 现有能力的薄封装（禁新增 SQL）；聚合口径逐条对齐旧 egui 版：
-// - 预算已花 = 旧 ui/budgets.rs::spent_cents（not_include 剔除、只计支出、按绑定档位过滤）；
+// - 预算已花 = `BudgetRepo::stats`（包含 `not_include`，排除 `budget_exclude`、`is_reimburse`、报销中/已报销、未付预记，只计支出，按绑定档位过滤；A02）；
 // - 回收站六类 = 旧 ui/recycle.rs（明细/账户/分类/账本/预算/周期，restore/purge 同语义）；
 // - 周期 = 旧 ui/cycles.rs（模板 data_json v1、导入历史行判定、补跑走 storage 引擎）；
 // - 报销 = 旧 ui/reimburse.rs（待报销 = 仅支出 + bx_state=1；状态机 0→1→2→0）。
@@ -8422,6 +8448,10 @@ fn restore_recycle_detail_in_tx(tx: &Connection, id: i64) -> Result<(Vec<i64>, i
             .refund_parent_id
             .ok_or_else(|| StorageError::Invalid("退款子单缺少父单引用".into()))?;
         let mut parent = repo.get(parent_id)?;
+        if parent.book_id != old.book_id {
+            return Err(StorageError::Invalid("退款父单与子单不属于同一账本".into()));
+        }
+        fx::ensure_book_writable(tx, parent.book_id)?;
         if parent.deleted {
             return Err(StorageError::Invalid(
                 "退款父单仍在回收站，请先恢复父单".into(),
@@ -8451,11 +8481,8 @@ fn restore_recycle_detail_in_tx(tx: &Connection, id: i64) -> Result<(Vec<i64>, i
             accounts.push(acc.unwrap_or(0));
             accounts.push(target.unwrap_or(0));
         }
-        let total_refund: i64 = repo
-            .list_refunds(parent_id)?
-            .into_iter()
-            .map(|r| r.amount_cents)
-            .sum();
+        // 使用 SUM(ABS(amount_cents))，与 save/delete 同口径（收入退款子单金额为负）
+        let total_refund = repo.refund_sum(parent_id)?;
         parent.refund_amount_cents = (total_refund > 0).then_some(total_refund);
         repo.update(&parent)?;
         recalc_accounts_checked(tx, &accounts)?;
@@ -8594,15 +8621,19 @@ fn expand_batch_recycle_targets(
     conn: &Connection,
     input: &BatchRecycleInput,
     is_purge: bool,
-) -> Result<Vec<RecycleTargetRef>, StorageError> {
+) -> Result<(i64, Vec<RecycleTargetRef>), StorageError> {
     match input.scope {
         0 => {
             if input.targets.is_empty() {
                 return Err(StorageError::Invalid("未选择回收站条目".into()));
             }
+            let mut seen = std::collections::HashSet::with_capacity(input.targets.len());
             for t in &input.targets {
                 if !(0..=7).contains(&t.tab) {
                     return Err(StorageError::Invalid(format!("未知回收站分档: {}", t.tab)));
+                }
+                if !seen.insert((t.tab, t.id)) {
+                    return Err(StorageError::Invalid("回收站批量目标含重复项".into()));
                 }
                 if t.tab != RECYCLE_TAB_BOOK {
                     let actual_book = recycle_target_book_id(conn, t.tab, t.id)?;
@@ -8613,7 +8644,67 @@ fn expand_batch_recycle_targets(
                 ensure_recycle_target_writable(conn, t.tab, t.id)?;
                 ensure_recycle_row_deleted(conn, t.tab, t.id)?;
             }
-            Ok(input.targets.clone())
+            let requested = i64::try_from(input.targets.len()).unwrap_or(0);
+            let order: &[i64] = if is_purge {
+                &RECYCLE_PURGE_ORDER
+            } else {
+                &RECYCLE_RESTORE_ORDER
+            };
+            let tab_rank = |tab: i64| order.iter().position(|&o| o == tab).unwrap_or(order.len());
+            if is_purge {
+                let mut sorted = input.targets.clone();
+                sorted.sort_by_key(|t| (tab_rank(t.tab), t.id));
+                return Ok((requested, sorted));
+            }
+            // scope=0 恢复：确定性拓扑归一化，消除输入顺序依赖。
+            // 退款差额行同批含对应退款子单时归并由子单联动恢复；单独出现则在展开阶段即拒绝。
+            let d_repo = DetailRepo::new(conn);
+            let mut detail_map = std::collections::HashMap::new();
+            let mut refund_child_parents = std::collections::HashSet::new();
+            for t in &input.targets {
+                if t.tab == RECYCLE_TAB_DETAIL {
+                    let d = d_repo.get(t.id)?;
+                    if d.from_src == source::REFUND && d.detail_type == detail_type::SYSTEM {
+                        if let Some(pid) = d.refund_parent_id {
+                            refund_child_parents.insert(pid);
+                        }
+                    }
+                    detail_map.insert(t.id, d);
+                }
+            }
+            let mut normalized = Vec::with_capacity(input.targets.len());
+            for t in &input.targets {
+                if t.tab == RECYCLE_TAB_DETAIL {
+                    let d = &detail_map[&t.id];
+                    if d.from_src == source::REFUND && d.detail_type != detail_type::SYSTEM {
+                        let linked = d
+                            .refund_parent_id
+                            .is_some_and(|pid| refund_child_parents.contains(&pid));
+                        if !linked {
+                            return Err(StorageError::Invalid(
+                                "退款差额行不能单独恢复，请恢复对应的退款子单".into(),
+                            ));
+                        }
+                        continue;
+                    }
+                }
+                normalized.push(t.clone());
+            }
+            // 明细内非退款/父单/组合行先于退款子单，保证 [child, parent] 与 [parent, child] 一致。
+            normalized.sort_by_key(|t| {
+                let sub_rank = if t.tab == RECYCLE_TAB_DETAIL {
+                    let d = &detail_map[&t.id];
+                    if d.from_src == source::REFUND && d.detail_type == detail_type::SYSTEM {
+                        1usize
+                    } else {
+                        0usize
+                    }
+                } else {
+                    0usize
+                };
+                (tab_rank(t.tab), sub_rank, t.id)
+            });
+            Ok((requested, normalized))
         }
         1 => {
             let valid_tabs = validate_scope1_internal_tabs(&input.internal_tabs)?;
@@ -8634,7 +8725,8 @@ fn expand_batch_recycle_targets(
                     out.push(RecycleTargetRef { tab, id });
                 }
             }
-            Ok(out)
+            let requested = i64::try_from(out.len()).unwrap_or(0);
+            Ok((requested, out))
         }
         2 => {
             let order: &[i64] = if is_purge {
@@ -8660,7 +8752,8 @@ fn expand_batch_recycle_targets(
                     }
                 }
             }
-            Ok(out)
+            let requested = i64::try_from(out.len()).unwrap_or(0);
+            Ok((requested, out))
         }
         other => Err(StorageError::Invalid(format!(
             "非法回收站批量范围: {other}"
@@ -8680,8 +8773,21 @@ fn restore_recycle_batch_on(
     input: &BatchRecycleInput,
 ) -> Result<BatchRecycleReportDto, StorageError> {
     let tx = conn.unchecked_transaction()?;
-    let targets = expand_batch_recycle_targets(&tx, input, false)?;
-    let requested = i64::try_from(targets.len()).unwrap_or(0);
+    let (requested, targets) = expand_batch_recycle_targets(&tx, input, false)?;
+    let explicit_details: std::collections::HashSet<i64> = if input.scope == 0 {
+        input
+            .targets
+            .iter()
+            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
+            .map(|t| t.id)
+            .collect()
+    } else {
+        targets
+            .iter()
+            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
+            .map(|t| t.id)
+            .collect()
+    };
     let mut affected = 0i64;
     let mut extra_combo_members = 0i64;
     let mut already_restored_details = std::collections::HashSet::new();
@@ -8692,12 +8798,22 @@ fn restore_recycle_batch_on(
                 if already_restored_details.contains(&t.id) {
                     continue;
                 }
-                let (restored_ids, extra) = restore_recycle_detail_in_tx(&tx, t.id)?;
+                let is_combo = DetailRepo::new(&tx).get(t.id)?.combo_group_id.is_some();
+                let (restored_ids, _) = restore_recycle_detail_in_tx(&tx, t.id)?;
+                let mut explicit_hit = 0i64;
+                let mut non_explicit_hit = 0i64;
                 for rid in restored_ids {
                     already_restored_details.insert(rid);
+                    if explicit_details.contains(&rid) {
+                        explicit_hit += 1;
+                    } else {
+                        non_explicit_hit += 1;
+                    }
                 }
-                affected += 1;
-                extra_combo_members += extra;
+                affected += explicit_hit;
+                if is_combo {
+                    extra_combo_members += non_explicit_hit;
+                }
             }
             RECYCLE_TAB_ACCOUNT => {
                 AccountRepo::new(&tx).restore(t.id)?;
@@ -8749,63 +8865,86 @@ fn purge_recycle_batch_on(
     input: &BatchRecycleInput,
     photo_root: &std::path::Path,
 ) -> Result<BatchRecycleReportDto, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let targets = expand_batch_recycle_targets(&tx, input, true)?;
-    let requested = i64::try_from(targets.len()).unwrap_or(0);
-    let mut affected = 0i64;
-    let mut detail_photos_to_record: Vec<(i64, Option<String>)> = Vec::new();
-    let mut purged_books: Vec<i64> = Vec::new();
+    let (requested, targets, all_photo_ops, purged_books, affected) = {
+        let tx = conn.unchecked_transaction()?;
+        let (requested, targets) = expand_batch_recycle_targets(&tx, input, true)?;
+        let now = wall_clock_ms();
+        let mut affected = 0i64;
+        let mut all_photo_ops: Vec<rstar_storage::photo_sync::DeleteOp> = Vec::new();
+        let mut purged_books: Vec<i64> = Vec::new();
 
-    for t in targets {
-        match t.tab {
-            RECYCLE_TAB_DETAIL => {
-                let prev = purge_recycle_detail_in_tx(&tx, t.id)?;
-                detail_photos_to_record.push((t.id, prev));
-                affected += 1;
+        for t in &targets {
+            #[cfg(test)]
+            if TEST_PURGE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
+                return Err(StorageError::Invalid(format!(
+                    "injected purge failure at tab {}",
+                    t.tab
+                )));
             }
-            RECYCLE_TAB_ACCOUNT => {
-                AccountRepo::new(&tx).purge(t.id)?;
-                affected += 1;
+            match t.tab {
+                RECYCLE_TAB_DETAIL => {
+                    let prev = purge_recycle_detail_in_tx(&tx, t.id)?;
+                    let ops = collect_photo_removal_ops(
+                        &tx,
+                        prev.as_deref(),
+                        None,
+                        rstar_storage::photo_sync::DeleteSource::Purge,
+                        t.id,
+                        now,
+                    )?;
+                    all_photo_ops.extend(ops);
+                    affected += 1;
+                }
+                RECYCLE_TAB_ACCOUNT => {
+                    AccountRepo::new(&tx).purge(t.id)?;
+                    affected += 1;
+                }
+                RECYCLE_TAB_GROUP => {
+                    CategoryRepo::new(&tx).purge_group(t.id)?;
+                    affected += 1;
+                }
+                RECYCLE_TAB_CATEGORY => {
+                    CategoryRepo::new(&tx).purge_category(t.id)?;
+                    affected += 1;
+                }
+                RECYCLE_TAB_BOOK => {
+                    rstar_storage::repo::book::purge_in_tx(&tx, t.id)?;
+                    purged_books.push(t.id);
+                    affected += 1;
+                }
+                RECYCLE_TAB_BUDGET_GROUP => {
+                    BudgetRepo::new(&tx).purge_group(t.id)?;
+                    affected += 1;
+                }
+                RECYCLE_TAB_BUDGET => {
+                    BudgetRepo::new(&tx).purge_budget(t.id)?;
+                    affected += 1;
+                }
+                RECYCLE_TAB_CYCLE => {
+                    CycleRepo::new(&tx).purge(t.id)?;
+                    affected += 1;
+                }
+                other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
             }
-            RECYCLE_TAB_GROUP => {
-                CategoryRepo::new(&tx).purge_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CATEGORY => {
-                CategoryRepo::new(&tx).purge_category(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BOOK => {
-                rstar_storage::repo::book::purge_in_tx(&tx, t.id)?;
-                purged_books.push(t.id);
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET_GROUP => {
-                BudgetRepo::new(&tx).purge_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET => {
-                BudgetRepo::new(&tx).purge_budget(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CYCLE => {
-                CycleRepo::new(&tx).purge(t.id)?;
-                affected += 1;
-            }
-            other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
         }
-    }
-    tx.commit()?;
-    let now = wall_clock_ms();
-    for (detail_id, prev) in detail_photos_to_record {
-        record_explicit_photo_removals(
-            conn,
-            prev.as_deref(),
-            None,
-            rstar_storage::photo_sync::DeleteSource::Purge,
-            detail_id,
-            now,
-        )?;
+        tx.commit()?;
+        (
+            requested,
+            targets.len(),
+            all_photo_ops,
+            purged_books,
+            affected,
+        )
+    };
+    let _ = targets;
+    // 边车墓碑文件无法纳入 SQLite 事务：只在 commit 成功后一次性写入；
+    // 若边车追加失败，仅记错误日志，绝不把已提交的 DB 彻底删除回报为失败。
+    if !all_photo_ops.is_empty() {
+        if let Some(db_path) = photo_sync_db_path() {
+            if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &all_photo_ops) {
+                log::error!("批量彻底删除提交后追加照片墓碑失败: {e}");
+            }
+        }
     }
     for book_id in purged_books {
         rstar_storage::photo_sync::remove_unreferenced_book_photos(conn, photo_root, book_id)?;
@@ -8815,6 +8954,11 @@ fn purge_recycle_batch_on(
         affected,
         extra_combo_members: 0,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PURGE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
 /// 连接级 [`restore_recycle`]。
@@ -8859,15 +9003,23 @@ fn purge_recycle_on(
         RECYCLE_TAB_DETAIL => {
             let tx = conn.unchecked_transaction()?;
             let previous_img = purge_recycle_detail_in_tx(&tx, id)?;
-            tx.commit()?;
-            record_explicit_photo_removals(
-                conn,
+            let ops = collect_photo_removal_ops(
+                &tx,
                 previous_img.as_deref(),
                 None,
                 rstar_storage::photo_sync::DeleteSource::Purge,
                 id,
                 wall_clock_ms(),
             )?;
+            tx.commit()?;
+            // 边车墓碑文件无法纳入 SQLite 事务：提交后失败仅记日志，不回滚/误报失败。
+            if !ops.is_empty() {
+                if let Some(db_path) = photo_sync_db_path() {
+                    if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &ops) {
+                        log::error!("彻底删除提交后追加照片墓碑失败 detail_id={id}: {e}");
+                    }
+                }
+            }
             Ok(())
         }
         RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).purge(id),
@@ -10842,6 +10994,10 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
             ));
         }
     }
+    let preserved_budget_exclude = existing
+        .as_ref()
+        .map(|t| rstar_storage::repo::fields_from_json(&t.detail_json).budget_exclude)
+        .unwrap_or(false);
     let fields = rstar_storage::repo::TemplateFields {
         detail_type: input.detail_type as i32,
         // 外部旧调用保存外币模板时保留所选币种原币金额；UI 新模板与提取模板固定
@@ -10855,7 +11011,7 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
         account_id: input.account_id,
         target_account_id: input.target_account_id,
         remark: input.remark,
-        budget_exclude: false,
+        budget_exclude: preserved_budget_exclude,
     };
     if let Some(mut t) = existing {
         // 模板不跨账本移动：编辑只改内容。

@@ -71,8 +71,6 @@ const CONFIG_CREATE_DEFAULT_ACCOUNT: &str = "create_default_account";
 pub const CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK: &str = "migrated_default_account_per_book";
 /// 应用语言配置键（`'system'` / `'zh'` / `'en'`，B03）。
 pub const CONFIG_APP_LANGUAGE: &str = "app_language";
-/// 自动记账草稿因目标账本软删而标记为失效的 configs 键前缀（A07）。
-pub const DRAFT_BOOK_DELETED_PREFIX: &str = "auto_draft_book_deleted:";
 
 /// 生成账本级默认记账账户配置键（A15）。
 pub fn default_account_config_key(book_id: i64) -> String {
@@ -95,9 +93,18 @@ pub fn default_account_for_book(conn: &Connection, book_id: i64) -> Option<i64> 
 ///
 /// - 目标键已存在时绝不覆盖；
 /// - 账户不存在或已软删时仅清理旧键并写哨兵；
-/// - 完成后置位 `migrated_default_account_per_book = 1` 并删除旧键。
+/// - 单事务内完成写入、旧键清理与置位 `migrated_default_account_per_book = 1`。
 pub fn migrate_default_account_per_book(conn: &Connection) -> Result<(), StorageError> {
-    let repo = ConfigRepo::new(conn);
+    let tx = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction()?)
+    } else {
+        None
+    };
+    let c: &Connection = match &tx {
+        Some(t) => t,
+        None => conn,
+    };
+    let repo = ConfigRepo::new(c);
     if repo
         .get(CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK)?
         .as_deref()
@@ -109,7 +116,7 @@ pub fn migrate_default_account_per_book(conn: &Connection) -> Result<(), Storage
         .get_i64(CONFIG_CREATE_DEFAULT_ACCOUNT)?
         .filter(|id| *id > 0)
     {
-        let book_id: Option<i64> = conn
+        let book_id: Option<i64> = c
             .query_row(
                 "SELECT book_id FROM accounts WHERE id = ?1 AND deleted = 0",
                 [old_acc_id],
@@ -128,11 +135,14 @@ pub fn migrate_default_account_per_book(conn: &Connection) -> Result<(), Storage
             );
         }
     }
-    conn.execute(
+    c.execute(
         "DELETE FROM configs WHERE key = ?1",
         [CONFIG_CREATE_DEFAULT_ACCOUNT],
     )?;
     repo.set(CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK, "1")?;
+    if let Some(t) = tx {
+        t.commit()?;
+    }
     Ok(())
 }
 
@@ -1547,7 +1557,8 @@ fn store_once_with_options(
         return Ok(StoreResult::Disabled);
     }
     // 写入门禁（与 confirm_draft_on 同一语义）：旧非 RMB 待审计账本只读；
-    // 目标账本软删时保留草稿并标示失效状态，供用户在设置重选账本后确认（A07）。
+    // 目标账本软删时保留草稿（仍走去重/认领/修剪与 OCR 侧键绑定），
+    // 以 AutoSettingsDto.target_book_deleted/name 与 confirm_draft_on 的 FX_ERR:book_deleted: 作为唯一失效信号（A07）。
     let (currency, audit, book_deleted): (i64, i64, bool) = match tx.query_row(
         "SELECT currency_id, currency_audit, deleted FROM books WHERE id = ?1",
         [cfg.book_id],
@@ -1560,68 +1571,45 @@ fn store_once_with_options(
         }
         Err(e) => return Err(e.into()),
     };
-    if book_deleted {
-        log::warn!("自动记账目标账本已软删，保留草稿并标示失效状态");
-        let app_key = app_key_for_pkg(package).unwrap_or(package);
-        let row_key = order_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|o| format!("{app_key}:{o}"));
-        let draft_id = save_draft_with_row_and_side_keys(
-            &tx,
-            &AutoDraft {
-                id: 0,
-                pkg: package.to_string(),
-                kind: bill_kind_code(draft.kind),
-                amount_cents: draft.amount,
-                time_ms: draft.occurred_at,
-                account_name: account_name.unwrap_or_default().to_string(),
-                target_name: target_name.unwrap_or_default().to_string(),
-                category_name: category_name.unwrap_or_default().to_string(),
-                note: draft.note.clone(),
-                created_ms: now_ms,
-            },
-            row_key.as_deref(),
-            options.draft_side_keys.as_ref(),
-        )?;
-        ConfigRepo::new(&tx).set(&format!("{DRAFT_BOOK_DELETED_PREFIX}{draft_id}"), "1")?;
-        tx.commit()?;
-        return Ok(StoreResult::Drafted { draft_id });
-    }
-    if currency != seed::RMB_ID && audit == 1 {
+    if !book_deleted && currency != seed::RMB_ID && audit == 1 {
         log::warn!("自动记账目标账本为旧非 RMB 待审计账本，按只读丢弃");
         return Ok(StoreResult::Disabled);
     }
-    // OCR 解析币种一致性：必须在 C6 写门通过之后、任何写入之前比较（含 maybe_prune）。
-    if let Some(parsed) = parsed_currency.map(|s| s.trim().to_ascii_uppercase()) {
-        if !rstar_autoparse::ocr::is_iso_currency_code(&parsed) {
-            on_diag("auto_ocr reason=CurrencyAmbiguous result=StorageError");
-            return Err(StoreError::Storage(StorageError::Invalid(
-                "invalid parsed currency".into(),
-            )));
-        }
-        let book_code = match lookup_book_currency_code(&tx, cfg.book_id) {
-            Ok(Some(code)) => code,
-            Ok(None) => {
-                log::warn!("自动记账目标账本主币缺失或非法 book={}", cfg.book_id);
-                on_diag("auto_ocr reason=book_currency_invalid");
-                return Err(StoreError::Storage(StorageError::Invalid(
-                    "book_currency_invalid".into(),
-                )));
-            }
-            Err(e) => {
-                log::warn!("自动记账目标账本主币查询失败 book={}: {e}", cfg.book_id);
-                on_diag("auto_ocr reason=book_currency_invalid");
-                return Err(StoreError::Storage(e));
-            }
-        };
-        if parsed != book_code {
-            on_diag("auto_ocr reason=CurrencyMismatch");
-            return Err(StoreError::CurrencyMismatch);
-        }
-    }
+    // 软删目标账本也要先绑定 OCR 侧键 book_id，防止写成 "0" 导致恢复后永久无法确认（A07）。
     if let Some(keys) = options.draft_side_keys.as_mut() {
         keys.book_id = cfg.book_id;
+    }
+    // OCR 解析币种一致性：必须在 C6 写门通过之后、任何写入之前比较（含 maybe_prune）。
+    if !book_deleted {
+        if let Some(parsed) = parsed_currency.map(|s| s.trim().to_ascii_uppercase()) {
+            if !rstar_autoparse::ocr::is_iso_currency_code(&parsed) {
+                on_diag("auto_ocr reason=CurrencyAmbiguous result=StorageError");
+                return Err(StoreError::Storage(StorageError::Invalid(
+                    "invalid parsed currency".into(),
+                )));
+            }
+            let book_code = match lookup_book_currency_code(&tx, cfg.book_id) {
+                Ok(Some(code)) => code,
+                Ok(None) => {
+                    log::warn!("自动记账目标账本主币缺失或非法 book={}", cfg.book_id);
+                    on_diag("auto_ocr reason=book_currency_invalid");
+                    return Err(StoreError::Storage(StorageError::Invalid(
+                        "book_currency_invalid".into(),
+                    )));
+                }
+                Err(e) => {
+                    log::warn!("自动记账目标账本主币查询失败 book={}: {e}", cfg.book_id);
+                    on_diag("auto_ocr reason=book_currency_invalid");
+                    return Err(StoreError::Storage(e));
+                }
+            };
+            if parsed != book_code {
+                on_diag("auto_ocr reason=CurrencyMismatch");
+                return Err(StoreError::CurrencyMismatch);
+            }
+        }
+    } else {
+        log::warn!("自动记账目标账本已软删，保留草稿并走去重/修剪");
     }
     let target = AutoTarget {
         book_id: cfg.book_id,
@@ -1747,9 +1735,9 @@ fn store_once_with_options(
         }
     };
     // WP-23a2：默认「进草稿待确认」——不直接入库，交给悬浮窗/草稿箱确认；
-    // 低置信度 OCR 即使处于 save 模式也强制走草稿。
+    // 低置信度 OCR 或目标账本已软删（A07）即使处于 save 模式也强制走草稿。
     let mode = ConfigRepo::new(&tx).get(CONFIG_AUTO_MODE)?;
-    if mode.as_deref() != Some("save") || options.force_draft {
+    if book_deleted || mode.as_deref() != Some("save") || options.force_draft {
         let draft_id = save_draft_with_row_and_side_keys(
             &tx,
             &AutoDraft {
@@ -7191,13 +7179,29 @@ mod tests {
             other => panic!("expected Drafted on soft-deleted book, got {other:?}"),
         };
         assert_eq!(details_count(&conn), 0);
-        assert_eq!(
-            ConfigRepo::new(&conn)
-                .get(&format!("{DRAFT_BOOK_DELETED_PREFIX}{drafted_id}"))
-                .unwrap()
-                .as_deref(),
-            Some("1")
-        );
+        assert!(list_drafts(&conn)
+            .unwrap()
+            .iter()
+            .any(|d| d.id == drafted_id));
+        // 同事件重放不得重复建草稿（A07）
+        let dup_res = store_once_with_options(
+            &db_path,
+            "com.eg.android.AlipayGphone",
+            "page-fp-deleted",
+            &bill(100),
+            None,
+            None,
+            None,
+            None,
+            None,
+            now + 1_000,
+            Lang::Zh,
+            StoreOptions::legacy(Channel::A11y),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(dup_res, StoreResult::Duplicate), "{dup_res:?}");
+        assert_eq!(list_drafts(&conn).unwrap().len(), 1);
 
         // validate_confirm_target / confirm_draft_on：目标账本软删 → 稳定 FX_ERR:book_deleted:
         let cfg = auto_config(&conn).unwrap();
@@ -7266,6 +7270,193 @@ mod tests {
                 .contains("所选分类不属于当前账本或账单类型"),
             "{cat_err}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wp07_soft_deleted_target_ocr_draft_keeps_book_key_and_prunes() {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar_wp07_ocr_soft_del_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("ledger.db");
+        let conn = rstar_storage::open_new(&db_path).unwrap();
+        rstar_storage::seed::seed_default_data(&conn).unwrap();
+        let now = 1_700_000_000_000i64;
+        let book2 = rstar_storage::repo::BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "软删OCR本".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let acc2 = rstar_storage::repo::AccountRepo::new(&conn)
+            .insert(&rstar_storage::repo::Account {
+                book_id: book2,
+                name: "OCR账户".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let cfg_repo = ConfigRepo::new(&conn);
+        cfg_repo.set(CONFIG_AUTO_ENABLED, "1").unwrap();
+        cfg_repo.set(CONFIG_AUTO_BOOK, &book2.to_string()).unwrap();
+        cfg_repo.set(CONFIG_AUTO_MODE, "save").unwrap();
+        conn.execute("UPDATE books SET deleted = 1 WHERE id = ?1", [book2])
+            .unwrap();
+
+        let ocr_opts = StoreOptions {
+            channel: Channel::Ocr,
+            force_draft: false,
+            event_identity: Some("ocr:soft-del-1".into()),
+            redact_diag_names: true,
+            draft_side_keys: Some(DraftSideKeys {
+                currency: "CNY".into(),
+                book_id: 0, // 由 store_once_with_options 按 cfg.book_id 修正
+            }),
+        };
+        let bill = |amt: i64, note: &str| DraftBill {
+            kind: BillKind::Expense,
+            amount: amt,
+            category_id: None,
+            account_id: None,
+            target_account_id: None,
+            occurred_at: now,
+            note: note.into(),
+            source: "auto:test".into(),
+        };
+        let res = store_once_with_options(
+            &db_path,
+            "com.eg.android.AlipayGphone",
+            "page-ocr-soft-del-1",
+            &bill(1500, "软删OCR草稿"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            now,
+            Lang::Zh,
+            ocr_opts,
+            &mut |_| {},
+        )
+        .unwrap();
+        let draft_id = match res {
+            StoreResult::Drafted { draft_id } => draft_id,
+            other => panic!("expected Drafted, got {other:?}"),
+        };
+        let stored_book = cfg_repo.get(&ocr_draft_book_key(draft_id)).unwrap();
+        assert_eq!(stored_book.as_deref(), Some(book2.to_string().as_str()));
+
+        // 目标账本仍软删时确认必须返回稳定 FX_ERR:book_deleted:
+        let err = confirm_draft_on(
+            &conn,
+            draft_id,
+            0,
+            1500,
+            0,
+            acc2,
+            0,
+            "软删OCR草稿",
+            None,
+            now + 5,
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert!(err
+            .into_storage_error()
+            .to_string()
+            .contains("FX_ERR:book_deleted:"));
+
+        // 恢复目标账本后该草稿可以正常确认（book_id 不再为 0）
+        conn.execute("UPDATE books SET deleted = 0 WHERE id = ?1", [book2])
+            .unwrap();
+        let saved = confirm_draft_on(
+            &conn,
+            draft_id,
+            0,
+            1500,
+            0,
+            acc2,
+            0,
+            "软删OCR草稿",
+            None,
+            now + 10,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(saved, StoreResult::Stored { .. }), "{saved:?}");
+        // 确认后不得残留无消费者的 auto_draft_book_deleted 死键
+        assert!(cfg_repo
+            .get(&format!("auto_draft_book_deleted_{draft_id}"))
+            .unwrap()
+            .is_none());
+
+        // 验证软删目标下走 maybe_prune（预填超量草稿后触发修剪间隔，再重放重复事件）
+        conn.execute("UPDATE books SET deleted = 1 WHERE id = ?1", [book2])
+            .unwrap();
+        for i in 0..(DRAFT_MAX + 5) {
+            save_draft(
+                &conn,
+                &AutoDraft {
+                    id: 0,
+                    pkg: "com.eg.android.AlipayGphone".into(),
+                    kind: 0,
+                    amount_cents: 100 + i as i64,
+                    time_ms: now + 100 + i as i64,
+                    created_ms: now + 100 + i as i64,
+                    account_name: String::new(),
+                    target_name: String::new(),
+                    category_name: String::new(),
+                    note: format!("prune-{i}"),
+                },
+            )
+            .unwrap();
+        }
+        let prune_ts_1 =
+            LAST_PRUNE_MS.load(Ordering::Relaxed).max(now) + PRUNE_INTERVAL_MS + 10_000;
+        let after_prune = store_once_with_options(
+            &db_path,
+            "com.eg.android.AlipayGphone",
+            "prune-trigger-fp",
+            &bill(999, "prune-trigger"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            prune_ts_1,
+            Lang::Zh,
+            StoreOptions::legacy(Channel::A11y),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(after_prune, StoreResult::Drafted { .. }));
+        // 重放同一事件并跨过下一修剪窗口：返回 Duplicate 且总量被修剪到 DRAFT_MAX
+        let prune_ts_2 =
+            LAST_PRUNE_MS.load(Ordering::Relaxed).max(prune_ts_1) + PRUNE_INTERVAL_MS + 20_000;
+        let after_dup = store_once_with_options(
+            &db_path,
+            "com.eg.android.AlipayGphone",
+            "prune-trigger-fp",
+            &bill(999, "prune-trigger"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            prune_ts_2,
+            Lang::Zh,
+            StoreOptions::legacy(Channel::A11y),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(after_dup, StoreResult::Duplicate), "{after_dup:?}");
+        // maybe_prune 在事务内先将 1005 条裁至 DRAFT_MAX 再插入新草稿（1001）；
+        // 随后 Duplicate 提前返回不提交事务，因此结果保持为 DRAFT_MAX + 1（远小于 1005 且未倍增）。
+        assert_eq!(list_drafts(&conn).unwrap().len(), DRAFT_MAX + 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 
