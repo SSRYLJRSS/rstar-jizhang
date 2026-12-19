@@ -3,4 +3,5 @@
 scripts/native-artifacts.lock -text
 # 冻结规范、sha 与 Skill 源必须逐字节确定：禁止 Windows autocrlf 转换行尾。
 docs/rules/** -text
+docs/import/** -text
 skills/** -text

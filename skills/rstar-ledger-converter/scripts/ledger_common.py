@@ -1,0 +1,1216 @@
+# Shared validation, CSV/XLSX IO, and spec-checksum logic for Rstar standard-ledger-v1.
+#
+# Pure Python 3.8+ standard library. Zero network, zero subprocess, zero float.
+# All monetary amounts and exchange rates use exact Decimal / integer math.
+# All validation errors are strictly desensitized: no remark text, amount value,
+# account/category/member name, or absolute file path is ever included.
+
+import csv
+import datetime
+import decimal
+from decimal import Decimal
+import hashlib
+import io
+import os
+import posixpath
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+
+SPEC_FILENAME = "standard-ledger-v1.md"
+SPEC_SHA_FILENAME = "standard-ledger-v1.sha256"
+
+STANDARD_HEADERS = (
+    "类型",
+    "日期",
+    "大类",
+    "小类",
+    "金额",
+    "账户",
+    "对方账户",
+    "报销",
+    "不计收支",
+    "不计预算",
+    "收付状态",
+    "借贷对方",
+    "备注",
+    "币种",
+    "优惠",
+    "手续费",
+    "原币金额",
+    "汇率x1000",
+)
+
+STANDARD_SHEET_NAME = "账单"
+
+LEGACY_CSV_V1_HEADER = (
+    "类型", "日期", "大类", "小类", "金额", "账户", "账户2",
+    "报销", "备注", "图片", "角色", "标签", "币种", "商家",
+)
+LEGACY_CSV_V2_HEADER = (
+    "类型", "日期", "大类", "小类", "金额", "账户", "账户2",
+    "报销", "备注", "图片", "角色", "标签", "币种", "商家",
+    "基准金额", "原币金额", "汇率x1000",
+)
+LEGACY_CSV_V3_HEADER = (
+    "类型", "日期", "大类", "小类", "金额", "账户", "账户2",
+    "报销", "备注", "图片", "角色", "标签", "币种代码", "商家",
+    "基准金额", "原币金额", "汇率e8", "汇率日期", "汇率来源",
+)
+LEGACY_CSV_V4_HEADER = (
+    "类型", "日期", "大类", "小类", "金额", "账户", "账户2",
+    "报销", "备注", "图片", "币种", "基准金额", "原币金额", "汇率x1000",
+)
+LEGACY_SIX_SHEET_NAMES = frozenset(("支出", "收入", "转账", "借贷", "应付", "应收"))
+LEGACY_XXJZ_SHEET_NAMES = frozenset(("支出", "收入", "转账", "借贷", "应付款", "应收款"))
+
+# Exact numeric bounds matching ADR-0077 & ADR-0088.
+MAX_CONVERT_AMOUNT_CENTS = 10_000_000_000_000  # 1e13
+MAX_RATE_X1000 = 10_000_000  # 1e7
+MAX_RATE_E8 = 1_000_000_000_000  # 1e12
+DEFAULT_MAX_ERRORS = 200
+
+# Security limits matching ADR-0088 §4.3.
+MAX_XML_BYTES = 16 * 1024 * 1024  # 16 MiB per XML entry
+MAX_TOTAL_XML_BYTES = 64 * 1024 * 1024  # 64 MiB total XML entries
+MAX_CSV_BYTES = 64 * 1024 * 1024  # 64 MiB CSV file cap
+MAX_XLSX_ZIP_BYTES = 64 * 1024 * 1024  # 64 MiB compressed XLSX file cap
+MAX_DATA_ROWS = 50_000
+MAX_COLS_SCAN = 256
+MAX_ROW_NUM = 1_000_000
+
+VALID_TYPES = {
+    "支出": (0, False),
+    "应付款": (0, True),
+    "收入": (1, False),
+    "应收款": (1, True),
+    "转账": (2, False),
+    "借贷": (3, False),
+}
+VALID_REIMBURSE = ("", "待报销", "已报销")
+VALID_BOOL_YES = ("", "是")
+VALID_PAID = ("", "未付", "已付")
+
+# Built-in ISO currency decimals for standalone validation without --ledger-context.
+# Mirrors supported 0/2-decimal currencies; 3-decimal currencies are explicitly rejected.
+SUPPORTED_ISO_DECIMALS = {
+    "CNY": 2,
+    "USD": 2,
+    "EUR": 2,
+    "GBP": 2,
+    "HKD": 2,
+    "TWD": 2,
+    "MOP": 2,
+    "SGD": 2,
+    "AUD": 2,
+    "CAD": 2,
+    "CHF": 2,
+    "NZD": 2,
+    "THB": 2,
+    "MYR": 2,
+    "PHP": 2,
+    "IDR": 2,
+    "INR": 2,
+    "RUB": 2,
+    "BRL": 2,
+    "MXN": 2,
+    "SEK": 2,
+    "NOK": 2,
+    "DKK": 2,
+    "PLN": 2,
+    "TRY": 2,
+    "ZAR": 2,
+    "AED": 2,
+    "SAR": 2,
+    "JPY": 0,
+    "KRW": 0,
+    "VND": 0,
+}
+
+# Known Chinese currency name aliases -> ISO code (fallback when ISO code not used).
+ISO_NAME_ALIASES = {
+    "人民币": "CNY",
+    "美元": "USD",
+    "欧元": "EUR",
+    "英镑": "GBP",
+    "港币": "HKD",
+    "港元": "HKD",
+    "新台币": "TWD",
+    "台币": "TWD",
+    "澳门元": "MOP",
+    "新加坡元": "SGD",
+    "澳元": "AUD",
+    "澳大利亚元": "AUD",
+    "加元": "CAD",
+    "加拿大元": "CAD",
+    "瑞士法郎": "CHF",
+    "新西兰元": "NZD",
+    "泰铢": "THB",
+    "马来西亚林吉特": "MYR",
+    "林吉特": "MYR",
+    "菲律宾比索": "PHP",
+    "印尼盾": "IDR",
+    "印度卢比": "INR",
+    "卢布": "RUB",
+    "巴西雷亚尔": "BRL",
+    "墨西哥比索": "MXN",
+    "瑞典克朗": "SEK",
+    "挪威克朗": "NOK",
+    "丹麦克朗": "DKK",
+    "波兰兹罗提": "PLN",
+    "土耳其里拉": "TRY",
+    "南非兰特": "ZAR",
+    "阿联酋迪拉姆": "AED",
+    "沙特里亚尔": "SAR",
+    "日元": "JPY",
+    "韩元": "KRW",
+    "越南盾": "VND",
+}
+
+UNSUPPORTED_3_DECIMAL_ISO = frozenset(
+    ("KWD", "BHD", "OMR", "JOD", "TND", "LYD", "IQD")
+)
+
+_DATETIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$")
+_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_UINT_RE = re.compile(r"^[0-9]+$")
+_CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
+_DTD_ENTITY_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_ZIP_DATE = (2020, 1, 1, 0, 0, 0)
+
+
+class LedgerIOError(Exception):
+    """Sanitized IO/container error with stable ASCII code."""
+
+    def __init__(self, code, detail):
+        Exception.__init__(self, detail)
+        self.code = code
+        self.detail = detail
+
+
+def make_issue(code, row, column, detail):
+    return {
+        "code": code,
+        "row": row,
+        "column": column,
+        "detail": detail,
+    }
+
+
+def verify_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only spec bytes against '<64-hex>  standard-ledger-v1.md'.
+
+    Never normalizes CRLF to LF; returns the verified hex digest or None.
+    """
+    if b"\r" in md_bytes:
+        return None
+    if "\r" in sha_text:
+        return None
+    lines = [line for line in sha_text.split("\n") if line != ""]
+    if len(lines) != 1:
+        return None
+    match = re.match(r"^([0-9a-f]{64})  (.+)$", lines[0])
+    if not match:
+        return None
+    expected, filename = match.group(1), match.group(2)
+    if filename != SPEC_FILENAME:
+        return None
+    actual = hashlib.sha256(md_bytes).hexdigest()
+    if actual != expected:
+        return None
+    return actual
+
+
+# ---------------------------------------------------------------------------
+# Strict Decimal & Date Parsing
+# ---------------------------------------------------------------------------
+
+
+def parse_decimal_cents(raw, decimals):
+    """Parse non-negative decimal string strictly into integer x100 minor units.
+
+    Returns (cents, None) on success, or (None, error_code) on failure.
+    Never uses binary float.
+    """
+    text = raw.strip()
+    if text == "":
+        return None, "amount_empty"
+    if decimals not in (0, 2):
+        return None, "currency_decimals_unsupported"
+    if not _DECIMAL_RE.match(text):
+        return None, "amount_invalid"
+    try:
+        dec = Decimal(text)
+    except decimal.InvalidOperation:
+        return None, "amount_invalid"
+    if dec < 0:
+        return None, "amount_invalid"
+    if "." in text:
+        frac = text.split(".", 1)[1]
+        if decimals == 0:
+            if any(ch != "0" for ch in frac):
+                return None, "amount_invalid_decimals"
+        elif len(frac) > 2:
+            if any(ch != "0" for ch in frac[2:]):
+                return None, "amount_invalid_decimals"
+    # Multiply by 100 using exact Decimal arithmetic (all currencies store x100 minor units).
+    scaled = dec * Decimal(100)
+    if scaled != scaled.to_integral_value():
+        return None, "amount_invalid_decimals"
+    cents = int(scaled)
+    if cents < 0 or cents > MAX_CONVERT_AMOUNT_CENTS:
+        return None, "amount_overflow"
+    return cents, None
+
+
+def parse_rate_x1000(raw):
+    """Parse ASCII non-negative integer rate_x1000 in [0, MAX_RATE_X1000]."""
+    text = raw.strip()
+    if text == "" or not _UINT_RE.match(text):
+        return None, "rate_invalid"
+    val = int(text, 10)
+    if val < 0 or val > MAX_RATE_X1000:
+        return None, "rate_invalid"
+    return val, None
+
+
+def round_div_half_up_pos(numer, denom):
+    """Exact half-up integer division for positive integers."""
+    return (numer * 2 + denom) // (denom * 2)
+
+
+def validate_local_datetime(raw):
+    """Validate 'YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DD HH:MM' calendar date/time."""
+    text = raw.strip()
+    match = _DATETIME_RE.match(text)
+    if not match:
+        return False
+    year = int(match.group(1), 10)
+    month = int(match.group(2), 10)
+    day = int(match.group(3), 10)
+    hour = int(match.group(4), 10)
+    minute = int(match.group(5), 10)
+    second = int(match.group(6), 10) if match.group(6) is not None else 0
+    if hour > 23 or minute > 59 or second > 59:
+        return False
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Currency Registry & Ledger Context
+# ---------------------------------------------------------------------------
+
+
+def _default_currency_info(code_or_name):
+    token = code_or_name.strip()
+    upper = token.upper()
+    if upper in UNSUPPORTED_3_DECIMAL_ISO:
+        return None, "currency_decimals_unsupported"
+    if upper in SUPPORTED_ISO_DECIMALS:
+        return {"code": upper, "decimals": SUPPORTED_ISO_DECIMALS[upper], "enabled": True, "decimals_unknown": False}, None
+    alias_code = ISO_NAME_ALIASES.get(token)
+    if alias_code is not None:
+        return {"code": alias_code, "decimals": SUPPORTED_ISO_DECIMALS[alias_code], "enabled": True, "decimals_unknown": False}, None
+    return None, "currency_unknown"
+
+
+def _resolve_currency(raw, ledger_ctx):
+    token = raw.strip()
+    if ledger_ctx is None or not ledger_ctx.get("currencies_map"):
+        return _default_currency_info(token)
+    cmap = ledger_ctx["currencies_by_code"]
+    nmap = ledger_ctx["currencies_by_name"]
+    upper = token.upper()
+    entry = cmap.get(upper)
+    if entry is None:
+        entry = nmap.get(token)
+    if entry is None:
+        if upper in UNSUPPORTED_3_DECIMAL_ISO:
+            return None, "currency_decimals_unsupported"
+        return None, "currency_unknown"
+    if not entry.get("enabled", True):
+        return None, "currency_disabled"
+    if entry.get("decimals_unknown", False):
+        return None, "currency_decimals_unsupported"
+    if entry.get("decimals") not in (0, 2):
+        return None, "currency_decimals_unsupported"
+    return entry, None
+
+
+def normalize_ledger_context(raw_ctx, book_base_override=None, book_decimals_override=None):
+    """Build normalized validation context from optional JSON dict and CLI overrides."""
+    if raw_ctx is None:
+        base_code = (book_base_override or "CNY").strip().upper()
+        if book_decimals_override is not None:
+            if book_decimals_override not in (0, 2):
+                raise LedgerIOError("invalid_option", "book decimals must be 0 or 2")
+            base_decimals = book_decimals_override
+        elif base_code in SUPPORTED_ISO_DECIMALS:
+            base_decimals = SUPPORTED_ISO_DECIMALS[base_code]
+        elif base_code in UNSUPPORTED_3_DECIMAL_ISO:
+            raise LedgerIOError("currency_decimals_unsupported", "base currency decimals unsupported")
+        else:
+            raise LedgerIOError("currency_unknown", "unknown base currency code")
+        return {
+            "strict_refs": False,
+            "base_code": base_code,
+            "base_decimals": base_decimals,
+            "currencies_map": False,
+            "currencies_by_code": {},
+            "currencies_by_name": {},
+            "accounts": {},
+            "groups_by_type": {},
+            "categories_by_type_group": {},
+            "members": {},
+        }
+
+    if not isinstance(raw_ctx, dict):
+        raise LedgerIOError("invalid_context", "ledger context must be a JSON object")
+
+    currencies_by_code = {}
+    currencies_by_name = {}
+    raw_currencies = raw_ctx.get("currencies")
+    has_currencies = isinstance(raw_currencies, list)
+    if has_currencies:
+        for item in raw_currencies:
+            if not isinstance(item, dict):
+                raise LedgerIOError("invalid_context", "currency entry must be an object")
+            code = str(item.get("code", "")).strip().upper()
+            if not code:
+                raise LedgerIOError("invalid_context", "currency entry missing code")
+            decimals = item.get("decimals")
+            if not isinstance(decimals, int) or isinstance(decimals, bool):
+                raise LedgerIOError("invalid_context", "currency decimals must be integer")
+            entry = {
+                "code": code,
+                "name": str(item.get("name", "")).strip(),
+                "decimals": decimals,
+                "enabled": bool(item.get("enabled", True)),
+                "decimals_unknown": bool(item.get("decimals_unknown", False)),
+            }
+            currencies_by_code[code] = entry
+            if entry["name"]:
+                currencies_by_name[entry["name"]] = entry
+
+    base_code = (book_base_override or str(raw_ctx.get("base_currency", "CNY"))).strip().upper()
+    if book_decimals_override is not None:
+        base_decimals = book_decimals_override
+    elif has_currencies and base_code in currencies_by_code:
+        base_decimals = currencies_by_code[base_code]["decimals"]
+    elif base_code in SUPPORTED_ISO_DECIMALS:
+        base_decimals = SUPPORTED_ISO_DECIMALS[base_code]
+    else:
+        raise LedgerIOError("currency_unknown", "unknown base currency code")
+    if base_decimals not in (0, 2):
+        raise LedgerIOError("currency_decimals_unsupported", "base currency decimals unsupported")
+
+    def _count_map(items):
+        counts = {}
+        if isinstance(items, list):
+            for name in items:
+                if isinstance(name, str):
+                    key = name.strip()
+                    if key:
+                        counts[key] = counts.get(key, 0) + 1
+        return counts
+
+    accounts = _count_map(raw_ctx.get("accounts"))
+    members = _count_map(raw_ctx.get("members"))
+
+    # groups: { "支出": { "餐饮": ["咖啡", "正餐"] }, ... } or { "支出": ["餐饮", ...] }
+    groups_by_type = {}
+    categories_by_type_group = {}
+    raw_groups = raw_ctx.get("groups")
+    if isinstance(raw_groups, dict):
+        for type_name, group_spec in raw_groups.items():
+            if type_name not in VALID_TYPES:
+                continue
+            detail_type = VALID_TYPES[type_name][0]
+            g_counts = groups_by_type.setdefault(detail_type, {})
+            if isinstance(group_spec, list):
+                for g_name in group_spec:
+                    if isinstance(g_name, str) and g_name.strip():
+                        key = g_name.strip()
+                        g_counts[key] = g_counts.get(key, 0) + 1
+            elif isinstance(group_spec, dict):
+                for g_name, cats in group_spec.items():
+                    if not isinstance(g_name, str) or not g_name.strip():
+                        continue
+                    g_key = g_name.strip()
+                    g_counts[g_key] = g_counts.get(g_key, 0) + 1
+                    c_counts = categories_by_type_group.setdefault((detail_type, g_key), {})
+                    if isinstance(cats, list):
+                        for cat in cats:
+                            if isinstance(cat, str) and cat.strip():
+                                c_key = cat.strip()
+                                c_counts[c_key] = c_counts.get(c_key, 0) + 1
+
+    return {
+        "strict_refs": True,
+        "base_code": base_code,
+        "base_decimals": base_decimals,
+        "currencies_map": has_currencies,
+        "currencies_by_code": currencies_by_code,
+        "currencies_by_name": currencies_by_name,
+        "accounts": accounts,
+        "has_accounts": "accounts" in raw_ctx,
+        "groups_by_type": groups_by_type,
+        "categories_by_type_group": categories_by_type_group,
+        "has_groups": "groups" in raw_ctx,
+        "members": members,
+        "has_members": "members" in raw_ctx,
+    }
+
+
+# ---------------------------------------------------------------------------
+# CSV Reading & Writing
+# ---------------------------------------------------------------------------
+
+
+def read_csv_bytes(data):
+    """Read standard CSV bytes into (headers_tuple, list_of_(row_num, cells_list))."""
+    if len(data) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
+    if b"\x00" in data:
+        raise LedgerIOError("invalid_char", "CSV contains forbidden NUL byte")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise LedgerIOError("invalid_utf8", "CSV is not valid UTF-8")
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
+    header = None
+    rows = []
+    record_num = 0
+    try:
+        for row in reader:
+            record_num += 1
+            if not row or all(cell == "" for cell in row):
+                continue
+            if header is None:
+                header = tuple(cell.strip() for cell in row)
+                continue
+            rows.append((record_num, list(row)))
+            if len(rows) > MAX_DATA_ROWS:
+                raise LedgerIOError("too_many_rows", "CSV exceeds 50000 data row limit")
+    except csv.Error:
+        raise LedgerIOError("invalid_csv", "malformed CSV quoting or structure")
+    if header is None:
+        raise LedgerIOError("empty_file", "CSV has no header row")
+    return header, rows
+
+
+def write_csv_bytes(header, rows, include_bom=True):
+    """Serialize rows to RFC 4180 UTF-8 CSV bytes with LF line endings."""
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
+    writer.writerow(header)
+    for row in rows:
+        for cell in row:
+            if "\x00" in cell:
+                raise LedgerIOError("invalid_char", "cell contains forbidden NUL byte")
+        writer.writerow(row)
+    encoded = buf.getvalue().encode("utf-8")
+    return (b"\xef\xbb\xbf" + encoded) if include_bom else encoded
+
+
+# ---------------------------------------------------------------------------
+# Safe XLSX Reading & Writing (Pure Stdlib OOXML)
+# ---------------------------------------------------------------------------
+
+
+def _local_tag(tag):
+    if "}" in tag:
+        return tag.split("}", 1)[1]
+    return tag
+
+
+def _col_index_from_letters(letters):
+    idx = 0
+    for ch in letters.upper():
+        code = ord(ch)
+        if code < ord("A") or code > ord("Z"):
+            return -1
+        idx = idx * 26 + (code - ord("A") + 1)
+    return idx - 1
+
+
+def _col_letters(index):
+    n = index + 1
+    out = []
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out.append(chr(ord("A") + rem))
+    return "".join(reversed(out))
+
+
+def _check_safe_zip_name(name):
+    if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+        raise LedgerIOError("unsafe_zip_path", "XLSX archive contains unsafe entry path")
+
+
+def _read_zip_xml_bounded(archive, entry_name, budget):
+    _check_safe_zip_name(entry_name)
+    try:
+        info = archive.getinfo(entry_name)
+    except KeyError:
+        return None
+    if info.file_size > MAX_XML_BYTES:
+        raise LedgerIOError("xml_entry_too_large", "XLSX XML entry exceeds 16 MiB limit")
+    with archive.open(info, "r") as stream:
+        data = stream.read(MAX_XML_BYTES + 1)
+    if len(data) > MAX_XML_BYTES:
+        raise LedgerIOError("xml_entry_too_large", "XLSX XML entry exceeds 16 MiB limit")
+    budget[0] += len(data)
+    if budget[0] > MAX_TOTAL_XML_BYTES:
+        raise LedgerIOError("xlsx_too_large", "XLSX total uncompressed XML exceeds limit")
+    # Reject external/internal DTD and ENTITY declarations before parsing.
+    if _DTD_ENTITY_RE.search(data):
+        raise LedgerIOError("xml_dtd_forbidden", "XLSX XML contains forbidden DTD or ENTITY declaration")
+    try:
+        decoded = data.decode("utf-8")
+    except UnicodeDecodeError:
+        # Check UTF-16 DTD/ENTITY if someone encoded XML in UTF-16.
+        try:
+            decoded_u16 = data.decode("utf-16")
+        except UnicodeDecodeError:
+            raise LedgerIOError("invalid_utf8", "XLSX XML is not valid UTF-8")
+        if re.search(r"<!(?:DOCTYPE|ENTITY)\b", decoded_u16, re.IGNORECASE):
+            raise LedgerIOError("xml_dtd_forbidden", "XLSX XML contains forbidden DTD or ENTITY declaration")
+        decoded = decoded_u16
+    try:
+        return ET.fromstring(decoded)
+    except ET.ParseError:
+        raise LedgerIOError("invalid_xml", "XLSX contains malformed XML")
+
+
+def _resolve_target_path(base_dir, target):
+    if target.startswith("/"):
+        return target.lstrip("/")
+    return posixpath.normpath(posixpath.join(base_dir, target))
+
+
+def _load_shared_strings(archive, budget):
+    root = _read_zip_xml_bounded(archive, "xl/sharedStrings.xml", budget)
+    if root is None:
+        return []
+    strings = []
+    for elem in root:
+        if _local_tag(elem.tag) != "si":
+            continue
+        parts = []
+        for sub in elem.iter():
+            if _local_tag(sub.tag) == "t" and sub.text is not None:
+                parts.append(sub.text)
+        strings.append("".join(parts))
+    return strings
+
+
+def _extract_cell_text(cell_elem, shared_strings):
+    cell_type = cell_elem.attrib.get("t", "")
+    if cell_type == "inlineStr":
+        parts = []
+        for sub in cell_elem.iter():
+            if _local_tag(sub.tag) == "t" and sub.text is not None:
+                parts.append(sub.text)
+        return "".join(parts)
+    if cell_type == "s":
+        for sub in cell_elem:
+            if _local_tag(sub.tag) == "v" and sub.text is not None:
+                raw_idx = sub.text.strip()
+                if not _UINT_RE.match(raw_idx):
+                    raise LedgerIOError("invalid_xlsx", "invalid shared string index")
+                idx = int(raw_idx, 10)
+                if idx >= len(shared_strings):
+                    raise LedgerIOError("invalid_xlsx", "shared string index out of range")
+                return shared_strings[idx]
+        return ""
+    if cell_type == "b":
+        for sub in cell_elem:
+            if _local_tag(sub.tag) == "v" and sub.text is not None:
+                return "TRUE" if sub.text.strip() == "1" else "FALSE"
+        return ""
+    if cell_type == "str":
+        for sub in cell_elem:
+            if _local_tag(sub.tag) == "v" and sub.text is not None:
+                return sub.text
+        return ""
+    # Numeric / default cell: keep exact decimal text, never cast to float.
+    for sub in cell_elem:
+        if _local_tag(sub.tag) == "v" and sub.text is not None:
+            return sub.text
+    return ""
+
+
+def _parse_workbook_sheets(archive, budget):
+    wb_root = _read_zip_xml_bounded(archive, "xl/workbook.xml", budget)
+    if wb_root is None:
+        raise LedgerIOError("invalid_xlsx", "missing xl/workbook.xml")
+    rels_root = _read_zip_xml_bounded(archive, "xl/_rels/workbook.xml.rels", budget)
+    if rels_root is None:
+        raise LedgerIOError("invalid_xlsx", "missing xl/_rels/workbook.xml.rels")
+
+    rel_map = {}
+    for elem in rels_root:
+        if _local_tag(elem.tag) != "Relationship":
+            continue
+        rid = elem.attrib.get("Id", "")
+        target = elem.attrib.get("Target", "")
+        if rid and target:
+            rel_map[rid] = _resolve_target_path("xl", target)
+
+    sheets = []
+    for elem in wb_root.iter():
+        if _local_tag(elem.tag) != "sheet":
+            continue
+        name = elem.attrib.get("name", "")
+        rid = None
+        for attr_key, attr_val in elem.attrib.items():
+            if attr_key.endswith("}id") or attr_key == "r:id" or attr_key == "id":
+                if attr_val in rel_map:
+                    rid = attr_val
+                    break
+        if rid is None:
+            continue
+        sheets.append((name, rel_map[rid]))
+    if not sheets:
+        raise LedgerIOError("invalid_xlsx", "workbook contains no worksheets")
+    return sheets
+
+
+def read_xlsx_bytes(data):
+    """Read standard XLSX bytes into (sheet_name, headers_tuple, rows, legacy_flag).
+
+    legacy_flag is True when workbook looks like legacy 6-sheet export without '账单'.
+    """
+    if len(data) > MAX_XLSX_ZIP_BYTES:
+        raise LedgerIOError("file_too_large", "XLSX file exceeds maximum size limit")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data), "r")
+    except zipfile.BadZipFile:
+        raise LedgerIOError("invalid_xlsx", "input is not a valid XLSX zip archive")
+    with zf as archive:
+        for info in archive.infolist():
+            _check_safe_zip_name(info.filename)
+        budget = [0]
+        sheets = _parse_workbook_sheets(archive, budget)
+        sheet_names = [item[0] for item in sheets]
+
+        chosen = None
+        for name, target in sheets:
+            if name == STANDARD_SHEET_NAME:
+                chosen = (name, target)
+                break
+        if chosen is None:
+            name_set = set(sheet_names)
+            if (
+                len(name_set) >= 2
+                and (name_set.issubset(LEGACY_SIX_SHEET_NAMES) or name_set.issubset(LEGACY_XXJZ_SHEET_NAMES))
+            ):
+                return sheet_names[0], (), [], True
+            chosen = sheets[0]
+
+        shared_strings = _load_shared_strings(archive, budget)
+        sheet_root = _read_zip_xml_bounded(archive, chosen[1], budget)
+        if sheet_root is None:
+            raise LedgerIOError("invalid_xlsx", "selected worksheet XML is missing")
+
+        header = None
+        rows = []
+        last_row_num = 0
+        for elem in sheet_root.iter():
+            if _local_tag(elem.tag) != "row":
+                continue
+            r_attr = elem.attrib.get("r", "")
+            if r_attr and _UINT_RE.match(r_attr):
+                row_num = int(r_attr, 10)
+            else:
+                row_num = last_row_num + 1
+            if row_num <= 0 or row_num > MAX_ROW_NUM:
+                raise LedgerIOError("invalid_xlsx", "worksheet row number out of bounds")
+            last_row_num = row_num
+
+            row_map = {}
+            max_col = -1
+            next_col = 0
+            for c_elem in elem:
+                if _local_tag(c_elem.tag) != "c":
+                    continue
+                ref = c_elem.attrib.get("r", "")
+                if ref:
+                    match = _CELL_REF_RE.match(ref)
+                    if not match:
+                        raise LedgerIOError("invalid_xlsx", "invalid cell reference")
+                    col_idx = _col_index_from_letters(match.group(1))
+                else:
+                    col_idx = next_col
+                if col_idx < 0 or col_idx >= MAX_COLS_SCAN:
+                    raise LedgerIOError("invalid_xlsx", "worksheet column index out of bounds")
+                next_col = col_idx + 1
+                text = _extract_cell_text(c_elem, shared_strings)
+                if "\x00" in text:
+                    raise LedgerIOError("invalid_char", "XLSX cell contains forbidden NUL byte")
+                row_map[col_idx] = text
+                if col_idx > max_col:
+                    max_col = col_idx
+
+            if max_col < 0:
+                continue
+            row_width = max_col + 1
+            if header is not None and row_width < len(header):
+                # OOXML omits trailing empty cells; pad up to header width.
+                row_width = len(header)
+            cells = [row_map.get(i, "") for i in range(row_width)]
+            if all(cell == "" for cell in cells):
+                continue
+            if header is None:
+                header = tuple(cell.strip() for cell in cells)
+                continue
+            rows.append((row_num, cells))
+            if len(rows) > MAX_DATA_ROWS:
+                raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
+
+        if header is None:
+            raise LedgerIOError("empty_file", "XLSX worksheet has no header row")
+        return chosen[0], header, rows, False
+
+
+def _xml_escape_text(value):
+    if _XML_ILLEGAL_CTRL_RE.search(value):
+        raise LedgerIOError("invalid_char", "cell contains forbidden XML control character")
+    return (
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("\r", "&#13;")
+    )
+
+
+def _inline_cell_xml(col_idx, row_num, value):
+    return (
+        '<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>'
+        % (_col_letters(col_idx), row_num, _xml_escape_text(value))
+    )
+
+
+def write_xlsx_bytes(header, rows, sheet_name=STANDARD_SHEET_NAME):
+    """Write minimal valid OOXML XLSX bytes using inlineStr for lossless round-trip."""
+    if len(rows) > MAX_DATA_ROWS:
+        raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
+
+    sheet_parts = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>',
+        '<row r="1">',
+    ]
+    for ci, h in enumerate(header):
+        sheet_parts.append(_inline_cell_xml(ci, 1, h))
+    sheet_parts.append("</row>")
+
+    for ri, row in enumerate(rows):
+        rnum = ri + 2
+        sheet_parts.append('<row r="%d">' % rnum)
+        for ci, value in enumerate(row):
+            if value != "":
+                sheet_parts.append(_inline_cell_xml(ci, rnum, value))
+        sheet_parts.append("</row>")
+    sheet_parts.append("</sheetData></worksheet>")
+    sheet_xml = "".join(sheet_parts).encode("utf-8")
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    ).encode("utf-8")
+
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+
+    wb_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="%s" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>" % _xml_escape_text(sheet_name)
+    ).encode("utf-8")
+
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        entries = (
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", root_rels),
+            ("xl/workbook.xml", wb_xml),
+            ("xl/_rels/workbook.xml.rels", wb_rels),
+            ("xl/worksheets/sheet1.xml", sheet_xml),
+        )
+        for name, body in entries:
+            info = zipfile.ZipInfo(name, date_time=_ZIP_DATE)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, body)
+    return out.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Header & Row Validation (Exact 18-column standard-ledger-v1)
+# ---------------------------------------------------------------------------
+
+
+def _detect_legacy_header(header):
+    if header == LEGACY_CSV_V4_HEADER:
+        return "legacy_csv_v4_header", "legacy Rstar CSV v4 header (14 cols); convert with skill first"
+    if header == LEGACY_CSV_V1_HEADER:
+        return "legacy_csv_v1_header", "legacy CSV v1 header (14 cols); convert with skill first"
+    if header == LEGACY_CSV_V2_HEADER:
+        return "legacy_csv_v2_header", "legacy CSV v2 header (17 cols); convert with skill first"
+    if header == LEGACY_CSV_V3_HEADER:
+        return "legacy_csv_v3_header", "legacy CSV v3 header (19 cols); convert with skill first"
+    return None, None
+
+
+def validate_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
+    """Validate parsed header + rows against standard-ledger-v1.
+
+    Returns dict: {"ok": bool, "rows": int, "total_errors": int, "truncated": bool, "errors": [...]}
+    """
+    errors = []
+
+    def add_err(code, row_num, col_name, detail):
+        errors.append(make_issue(code, row_num, col_name, detail))
+
+    if header != STANDARD_HEADERS:
+        legacy_code, legacy_detail = _detect_legacy_header(header)
+        if legacy_code is not None:
+            add_err(legacy_code, 1, None, legacy_detail)
+        else:
+            add_err(
+                "invalid_header",
+                1,
+                None,
+                "header must match the exact 18 standard columns",
+            )
+        return {
+            "ok": False,
+            "rows": len(rows),
+            "total_errors": len(errors),
+            "truncated": False,
+            "errors": errors,
+        }
+
+    base_code = ledger_ctx["base_code"]
+    base_decimals = ledger_ctx["base_decimals"]
+    strict_refs = ledger_ctx["strict_refs"]
+
+    for row_num, raw_cells in rows:
+        if len(raw_cells) != len(STANDARD_HEADERS):
+            add_err(
+                "column_count_mismatch",
+                row_num,
+                None,
+                "expected 18 columns, got %d" % len(raw_cells),
+            )
+            continue
+
+        cells = [c if i == 12 else c.strip() for i, c in enumerate(raw_cells)]
+        row_type = cells[0]
+        dt_str = cells[1]
+        group_name = cells[2]
+        cat_name = cells[3]
+        amount_str = cells[4]
+        account_name = cells[5]
+        target_account_name = cells[6]
+        bx_str = cells[7]
+        not_include_str = cells[8]
+        budget_exclude_str = cells[9]
+        paid_str = cells[10]
+        loan_member = cells[11]
+        remark = cells[12]
+        currency_str = cells[13]
+        pref_str = cells[14]
+        fee_str = cells[15]
+        orig_str = cells[16]
+        rate_str = cells[17]
+
+        # 1) 类型
+        type_info = VALID_TYPES.get(row_type)
+        if type_info is None:
+            add_err("invalid_type", row_num, "类型", "unsupported transaction type token")
+            continue
+        detail_type, is_pre = type_info
+
+        # 2) 日期
+        if not validate_local_datetime(dt_str):
+            add_err("invalid_date", row_num, "日期", "expected valid YYYY-MM-DD HH:MM(:SS)")
+
+        # 3) 大类 / 4) 小类
+        if detail_type == 2:  # 转账
+            if group_name != "":
+                add_err("group_not_allowed", row_num, "大类", "transfer row must leave group empty")
+            if cat_name != "":
+                add_err("category_not_allowed", row_num, "小类", "transfer row must leave category empty")
+        else:
+            if group_name == "":
+                add_err("group_required", row_num, "大类", "group is required for non-transfer row")
+            elif strict_refs and ledger_ctx.get("has_groups"):
+                g_counts = ledger_ctx["groups_by_type"].get(detail_type, {})
+                cnt = g_counts.get(group_name, 0)
+                if cnt == 0:
+                    add_err("group_missing", row_num, "大类", "group does not exist in target book for this type")
+                elif cnt > 1:
+                    add_err("group_ambiguous", row_num, "大类", "group name is duplicated in target book")
+
+            if cat_name != "":
+                if group_name == "":
+                    add_err("category_without_group", row_num, "小类", "category requires non-empty group")
+                elif strict_refs and ledger_ctx.get("has_groups"):
+                    g_counts = ledger_ctx["groups_by_type"].get(detail_type, {})
+                    if g_counts.get(group_name, 0) == 1:
+                        c_counts = ledger_ctx["categories_by_type_group"].get((detail_type, group_name), {})
+                        ccnt = c_counts.get(cat_name, 0)
+                        if ccnt == 0:
+                            add_err("category_missing", row_num, "小类", "category does not exist under this group")
+                        elif ccnt > 1:
+                            add_err("category_ambiguous", row_num, "小类", "category name is duplicated under this group")
+
+        # 5) 金额 (authoritative book base amount_cents)
+        base_cents, base_err = parse_decimal_cents(amount_str, base_decimals)
+        if base_err is not None:
+            add_err(base_err, row_num, "金额", "invalid or out-of-range base currency amount")
+
+        # 6) 账户
+        if account_name == "":
+            add_err("account_required", row_num, "账户", "account is required")
+        elif strict_refs and ledger_ctx.get("has_accounts"):
+            acnt = ledger_ctx["accounts"].get(account_name, 0)
+            if acnt == 0:
+                add_err("account_missing", row_num, "账户", "account does not exist in target book")
+            elif acnt > 1:
+                add_err("account_ambiguous", row_num, "账户", "account name is duplicated in target book")
+
+        # 7) 对方账户
+        if detail_type == 2:  # 转账
+            if target_account_name == "":
+                add_err("target_account_required", row_num, "对方账户", "transfer row requires target account")
+            elif account_name != "" and target_account_name == account_name:
+                add_err("target_account_same", row_num, "对方账户", "transfer target account must differ from account")
+            elif strict_refs and ledger_ctx.get("has_accounts"):
+                tcnt = ledger_ctx["accounts"].get(target_account_name, 0)
+                if tcnt == 0:
+                    add_err("target_account_missing", row_num, "对方账户", "target account does not exist in target book")
+                elif tcnt > 1:
+                    add_err("target_account_ambiguous", row_num, "对方账户", "target account name is duplicated in target book")
+        elif detail_type == 3:  # 借贷
+            if target_account_name != "" and strict_refs and ledger_ctx.get("has_accounts"):
+                tcnt = ledger_ctx["accounts"].get(target_account_name, 0)
+                if tcnt == 0:
+                    add_err("target_account_missing", row_num, "对方账户", "target account does not exist in target book")
+                elif tcnt > 1:
+                    add_err("target_account_ambiguous", row_num, "对方账户", "target account name is duplicated in target book")
+        else:
+            if target_account_name != "":
+                add_err("target_account_not_allowed", row_num, "对方账户", "target account must be empty for this type")
+
+        # 8) 报销 (compat: allow on 支出/收入/应付款/应收款, forbid on 转账/借贷)
+        if bx_str not in VALID_REIMBURSE:
+            add_err("invalid_reimburse", row_num, "报销", "expected empty, pending, or done token")
+        elif bx_str != "" and detail_type in (2, 3):
+            add_err("reimburse_not_allowed", row_num, "报销", "transfer and loan rows cannot set reimburse state")
+
+        # 9) 不计收支
+        if not_include_str not in VALID_BOOL_YES:
+            add_err("invalid_flag", row_num, "不计收支", "expected empty or yes token")
+
+        # 10) 不计预算
+        if budget_exclude_str not in VALID_BOOL_YES:
+            add_err("invalid_flag", row_num, "不计预算", "expected empty or yes token")
+
+        # 11) 收付状态 (only 应付款/应收款)
+        if paid_str not in VALID_PAID:
+            add_err("invalid_paid_state", row_num, "收付状态", "expected empty, unpaid, or paid token")
+        elif paid_str != "" and not is_pre:
+            add_err("paid_state_not_allowed", row_num, "收付状态", "paid state is only allowed on payable/receivable rows")
+
+        # 12) 借贷对方 (only 借贷)
+        if loan_member != "":
+            if detail_type != 3:
+                add_err("loan_member_not_allowed", row_num, "借贷对方", "counterparty member is only allowed on loan rows")
+            elif strict_refs and ledger_ctx.get("has_members"):
+                mcnt = ledger_ctx["members"].get(loan_member, 0)
+                if mcnt == 0:
+                    add_err("member_missing", row_num, "借贷对方", "member does not exist in target book")
+                elif mcnt > 1:
+                    add_err("member_ambiguous", row_num, "借贷对方", "member name is duplicated in target book")
+
+        # 13) 备注
+        if "\x00" in remark:
+            add_err("invalid_char", row_num, "备注", "remark contains forbidden NUL character")
+
+        # 15) 优惠 (only 支出/收入/应付款/应收款)
+        if pref_str != "":
+            if detail_type in (2, 3):
+                add_err("preferential_not_allowed", row_num, "优惠", "preferential is not allowed on transfer/loan rows")
+            else:
+                _p_cents, p_err = parse_decimal_cents(pref_str, base_decimals)
+                if p_err is not None:
+                    add_err(p_err, row_num, "优惠", "invalid or out-of-range preferential amount")
+
+        # 16) 手续费 (only 支出/转账/应付款)
+        if fee_str != "":
+            if detail_type not in (0, 2):
+                add_err("fee_not_allowed", row_num, "手续费", "fee is only allowed on expense, payable, or transfer rows")
+            else:
+                _f_cents, f_err = parse_decimal_cents(fee_str, base_decimals)
+                if f_err is not None:
+                    add_err(f_err, row_num, "手续费", "invalid or out-of-range fee amount")
+
+        # 14) 币种 / 17) 原币金额 / 18) 汇率x1000
+        resolved_cur = None
+        cur_ok = True
+        if currency_str != "":
+            resolved_cur, cur_err = _resolve_currency(currency_str, ledger_ctx)
+            if cur_err is not None:
+                add_err(cur_err, row_num, "币种", "currency is unknown, disabled, or has unsupported decimals")
+                cur_ok = False
+
+        is_snapshot = (
+            (resolved_cur is not None and resolved_cur["code"] != base_code)
+            or orig_str != ""
+            or rate_str != ""
+        )
+
+        if not is_snapshot:
+            # Normal row: cols 17 & 18 are guaranteed empty here.
+            continue
+
+        # Foreign currency snapshot validation (ADR-0077 §12 / ADR-0088 §2 col 18).
+        if not cur_ok:
+            continue
+        if resolved_cur is None or resolved_cur["code"] == base_code:
+            add_err(
+                "foreign_row_invalid",
+                row_num,
+                "币种",
+                "snapshot row requires a non-base currency code",
+            )
+            continue
+        if orig_str == "":
+            add_err("orig_amount_required", row_num, "原币金额", "snapshot row requires original currency amount")
+        if rate_str == "":
+            add_err("rate_required", row_num, "汇率x1000", "snapshot row requires rate_x1000 integer")
+        if orig_str == "" or rate_str == "":
+            continue
+
+        orig_cents, orig_err = parse_decimal_cents(orig_str, resolved_cur["decimals"])
+        if orig_err is not None:
+            add_err(orig_err, row_num, "原币金额", "invalid or out-of-range original currency amount")
+        rate_x1000, rate_err = parse_rate_x1000(rate_str)
+        if rate_err is not None:
+            add_err(rate_err, row_num, "汇率x1000", "rate_x1000 must be an integer in 0..10000000")
+
+        if orig_err is not None or rate_err is not None or base_cents is None:
+            continue
+
+        if orig_cents == 0:
+            if base_cents != 0:
+                add_err(
+                    "foreign_row_invalid",
+                    row_num,
+                    "金额",
+                    "base amount must be zero when original currency amount is zero",
+                )
+            else:
+                rate_e8 = rate_x1000 * 100_000 if rate_x1000 > 0 else 100_000_000
+                if not (1 <= rate_e8 <= MAX_RATE_E8):
+                    add_err("rate_invalid", row_num, "汇率x1000", "derived rate_e8 out of bounds")
+        elif base_cents == 0:
+            add_err(
+                "rate_underflow",
+                row_num,
+                "汇率x1000",
+                "original amount is positive while base amount is zero",
+            )
+        else:
+            diff_milli = abs(base_cents * 1000 - orig_cents * rate_x1000)
+            tol_cents = 100 if base_decimals == 0 else 1
+            lhs = diff_milli * 1_000_000
+            rhs = orig_cents * 500_005 + tol_cents * 1_000_000_000
+            if lhs > rhs:
+                add_err(
+                    "rate_mismatch",
+                    row_num,
+                    "汇率x1000",
+                    "base amount, original amount, and rate_x1000 exceed tolerance",
+                )
+            else:
+                rate_e8 = round_div_half_up_pos(base_cents * 100_000_000, orig_cents)
+                if not (1 <= rate_e8 <= MAX_RATE_E8):
+                    add_err("rate_mismatch", row_num, "汇率x1000", "derived rate_e8 out of bounds")
+
+    total_errors = len(errors)
+    truncated = max_errors > 0 and total_errors > max_errors
+    out_errors = errors[:max_errors] if truncated else errors
+    return {
+        "ok": total_errors == 0,
+        "rows": len(rows),
+        "total_errors": total_errors,
+        "truncated": truncated,
+        "errors": out_errors,
+    }
+
+
+def detect_format(path):
+    lower = path.lower()
+    if lower.endswith(".csv"):
+        return "csv"
+    if lower.endswith(".xlsx"):
+        return "xlsx"
+    return None
+
+
+def read_tabular_file(path):
+    """Read a CSV or XLSX file strictly read-only into (fmt, header, rows, legacy_flag)."""
+    fmt = detect_format(path)
+    if fmt is None:
+        raise LedgerIOError("unsupported_extension", "input must be a .csv or .xlsx file")
+    if not os.path.isfile(path):
+        raise LedgerIOError("file_not_found", "input file does not exist")
+    try:
+        cap = MAX_CSV_BYTES if fmt == "csv" else MAX_XLSX_ZIP_BYTES
+        with open(path, "rb") as handle:
+            data = handle.read(cap + 1)
+    except OSError:
+        raise LedgerIOError("file_unreadable", "input file cannot be read")
+    if len(data) > cap:
+        raise LedgerIOError("file_too_large", "input file exceeds maximum size limit")
+    if fmt == "csv":
+        header, rows = read_csv_bytes(data)
+        return "csv", header, rows, False
+    _sheet_name, header, rows, legacy_flag = read_xlsx_bytes(data)
+    return "xlsx", header, rows, legacy_flag

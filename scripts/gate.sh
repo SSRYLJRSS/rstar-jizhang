@@ -149,6 +149,10 @@ step "check-rule-skill" \
   "bash scripts/check-rule-skill.sh" \
   bash scripts/check-rule-skill.sh
 
+step "check-import-skill" \
+  "bash scripts/check-import-skill.sh" \
+  bash scripts/check-import-skill.sh
+
 restore_lock
 
 if [ "$fail" -eq 0 ]; then
