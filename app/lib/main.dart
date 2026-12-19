@@ -128,9 +128,7 @@ class _RstarAppState extends State<RstarApp> {
       });
     } catch (e) {
       unawaited(
-        PlatformChannel.writeDiagLog(
-          'startup_gate err=${diagErrorSummary(e)}',
-        ),
+        PlatformChannel.writeDiagLog('startup_gate err=${diagErrorSummary(e)}'),
       );
       if (!mounted) return;
       final msg = e is BridgeError ? e.message : '$e';
@@ -380,11 +378,7 @@ class _StartupErrorPage extends StatelessWidget {
         s.migrationErrFutureVersion,
         false,
       ),
-      _ => (
-        const Key('startup-error-retry-page'),
-        s.startupOpenFailed,
-        true,
-      ),
+      _ => (const Key('startup-error-retry-page'), s.startupOpenFailed, true),
     };
     return PopScope(
       canPop: false,

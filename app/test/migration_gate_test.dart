@@ -362,7 +362,10 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    expect(find.byKey(const Key('startup-rescue-blocked-page')), findsOneWidget);
+    expect(
+      find.byKey(const Key('startup-rescue-blocked-page')),
+      findsOneWidget,
+    );
     expect(find.text(zh.startupRescueBlocked), findsOneWidget);
     expect(find.textContaining('bad candidate'), findsNothing);
 

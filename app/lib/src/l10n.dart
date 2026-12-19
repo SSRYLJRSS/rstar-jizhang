@@ -8276,7 +8276,8 @@ class RstarStringsEn extends RstarStrings {
   String get startupRescueBlocked =>
       'Incomplete recovery or a corrupted database file was detected; opening is blocked to preserve local data';
   @override
-  String get startupOpenFailed => 'Failed to open the database. Please try again.';
+  String get startupOpenFailed =>
+      'Failed to open the database. Please try again.';
   @override
   String get csvLegacyRemovedColumns =>
       'The legacy role/tag/shop CSV columns contain data and are no longer supported';
