@@ -18,9 +18,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
-import 'package:rstar_flutter/src/pages/create/attr_chip.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -1216,15 +1216,16 @@ void main() {
     await _pumpPage(tester, source);
 
     await _enterAmount(tester, '12');
+    // 未设置时隐藏，底部「更多」行展开为未设置态。
+    expect(find.text('优惠'), findsNothing);
+    expect(find.text('手续费'), findsNothing);
+    await _tapVisible(tester, find.text('更多'));
     await _tapVisible(tester, find.text('优惠'));
     await tester.enterText(find.byType(TextField).first, '1');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
     expect(find.text('优惠 1.00'), findsOneWidget);
 
-    // 带单位的优惠标签变宽后，横向 chip 行需左滑才能露出「手续费」。
-    await tester.drag(find.byType(AttrChipRow).last, const Offset(-240, 0));
-    await tester.pumpAndSettle();
     await _tapVisible(tester, find.text('手续费'));
     await tester.enterText(find.byType(TextField).first, '0.5');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
@@ -1450,15 +1451,234 @@ void main() {
     final source = _FakeCreateDataSource(editDetail: _editDetail());
     await _pumpPage(tester, source, editId: 5);
 
+    // 未设时行隐藏；先证明隐藏口径，再经「更多」展开证明行已上树。
+    expect(find.text('优惠'), findsNothing);
+    expect(find.text('手续费'), findsNothing);
+    await _tapVisible(tester, find.text('更多'));
+    expect(find.text('优惠'), findsOneWidget);
+    expect(find.text('手续费'), findsOneWidget);
     await _tapVisible(tester, find.text('优惠'));
+    expect(find.byType(KeyPad), findsNothing);
     await tester.enterText(find.byType(TextField).first, '-1');
     await tester.tap(find.widgetWithText(TextButton, '保存').last);
     await tester.pumpAndSettle();
+    // 行仍在树上且保持未设态（无负号、无金额），才是拒绝负数的有效证据。
     expect(find.text('优惠'), findsOneWidget);
     expect(find.textContaining('优惠 -'), findsNothing);
+    expect(find.textContaining('优惠 '), findsNothing);
+    expect(find.byType(KeyPad), findsOneWidget);
 
     await _tapVisible(tester, find.text('确认'));
     expect(source.lastSave?.preferentialCents, 0);
+  });
+
+  testWidgets('时间行显示原日期时间值，日期/时间菜单分别打开选择器并保存', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _editDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.text('时间'), findsOneWidget);
+    expect(find.text('12-01 周二 12:30'), findsOneWidget);
+
+    // 点行弹日期/时间二选一菜单；弹层打开期间自绘键盘让位。
+    await _tapVisible(tester, find.text('时间'));
+    expect(find.byType(KeyPad), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('create.timeMenu.date')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('create.timeMenu.time')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.timeMenu.date')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(find.byType(KeyPad), findsNothing);
+    await tester.tap(find.text('15'));
+    await tester.pump();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('12-15 周二 12:30'), findsOneWidget);
+    expect(find.byType(KeyPad), findsOneWidget);
+
+    // 再走「时间」入口，用文本输入模式改为上午 11:45。
+    await _tapVisible(tester, find.text('时间'));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.timeMenu.time')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+      of: find.byType(TimePickerDialog),
+      matching: find.byType(TextField),
+    );
+    expect(fields, findsNWidgets(2));
+    await tester.enterText(fields.at(0), '11');
+    await tester.enterText(fields.at(1), '45');
+    await tester.tap(find.text('上午'), warnIfMissed: false);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('12-15 周二 11:45'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    expect(
+      source.lastSave?.occurredAtMs,
+      DateTime(2026, 12, 15, 11, 45).millisecondsSinceEpoch,
+    );
+  });
+
+  testWidgets('新建态时间行默认今天并通过时间菜单改时分保存', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('时间'));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.timeMenu.time')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+      of: find.byType(TimePickerDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), '09');
+    await tester.enterText(fields.at(1), '05');
+    await tester.tap(find.text('上午'), warnIfMissed: false);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+
+    final now = DateTime.now();
+    final weekday = const <String>[
+      '周一',
+      '周二',
+      '周三',
+      '周四',
+      '周五',
+      '周六',
+      '周日',
+    ][now.weekday - 1];
+    expect(find.text('今天 $weekday 09:05'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    final saved = source.lastSave;
+    expect(saved, isNotNull);
+    final dt = DateTime.fromMillisecondsSinceEpoch(saved!.occurredAtMs);
+    expect(dt.hour, 9);
+    expect(dt.minute, 5);
+    expect(dt.year, now.year);
+    expect(dt.month, now.month);
+    expect(dt.day, now.day);
+  });
+
+  testWidgets('四档属性可见性矩阵与「更多」展开/再记折叠', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    // 支出：时间行 + 付款/报销/计入收支胶囊 + 更多入口；优惠/手续费默认隐藏。
+    expect(find.text('时间'), findsOneWidget);
+    expect(find.text('已付款'), findsOneWidget);
+    expect(find.text('非报销'), findsOneWidget);
+    expect(find.text('计入收支和预算'), findsOneWidget);
+    expect(find.text('更多'), findsOneWidget);
+    expect(find.text('优惠'), findsNothing);
+    expect(find.text('手续费'), findsNothing);
+    await _tapVisible(tester, find.text('更多'));
+    expect(find.text('优惠'), findsOneWidget);
+    expect(find.text('手续费'), findsOneWidget);
+
+    // 收入：已收款替代表述，报销/计入收支保持，展开态切档后复位。
+    await _tapVisible(tester, find.text('收入'));
+    expect(find.text('时间'), findsOneWidget);
+    expect(find.text('已收款'), findsOneWidget);
+    expect(find.text('已付款'), findsNothing);
+    expect(find.text('非报销'), findsOneWidget);
+    expect(find.text('计入收支和预算'), findsOneWidget);
+    expect(find.text('更多'), findsOneWidget);
+    expect(find.text('优惠'), findsNothing);
+
+    // 转账：无任何布尔胶囊，时间行与优惠/手续费/更多入口保留。
+    await _tapVisible(tester, find.text('转账'));
+    expect(find.text('时间'), findsOneWidget);
+    expect(find.text('已收款'), findsNothing);
+    expect(find.text('未收款'), findsNothing);
+    expect(find.text('已付款'), findsNothing);
+    expect(find.text('未付款'), findsNothing);
+    expect(find.text('非报销'), findsNothing);
+    expect(find.text('计入收支和预算'), findsNothing);
+    expect(find.text('更多'), findsOneWidget);
+    await _tapVisible(tester, find.text('更多'));
+    expect(find.text('优惠'), findsOneWidget);
+    expect(find.text('手续费'), findsOneWidget);
+
+    // 借贷：仅付款态胶囊 + 时间行；无报销/计入收支/优惠/手续费/更多。
+    await _tapVisible(tester, find.text('借贷'));
+    expect(find.text('时间'), findsOneWidget);
+    expect(find.text('已付款'), findsOneWidget);
+    expect(find.text('非报销'), findsNothing);
+    expect(find.text('计入收支和预算'), findsNothing);
+    expect(find.text('更多'), findsNothing);
+    expect(find.text('优惠'), findsNothing);
+    expect(find.text('手续费'), findsNothing);
+
+    // 「更多」展开态在「再记」后折叠回默认干净态。
+    await _tapVisible(tester, find.text('支出'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('更多'));
+    expect(find.text('优惠'), findsOneWidget);
+    await _tapVisible(tester, find.text('再记'));
+    expect(find.text('优惠'), findsNothing);
+    expect(find.text('手续费'), findsNothing);
+    expect(find.text('更多'), findsOneWidget);
+  });
+
+  testWidgets('还款日行打开日期选择器时隐藏自绘键盘', (tester) async {
+    final source = _FakeCreateDataSource(editDetail: _loanDetail());
+    await _pumpPage(tester, source, editId: 5);
+
+    expect(find.byType(KeyPad), findsOneWidget);
+    await _tapVisible(tester, find.text('还款日'));
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(find.byType(KeyPad), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(KeyPad), findsOneWidget);
+  });
+
+  testWidgets('320dp 与 1.5 倍字体下新行不溢出、时间值不截断且确认可达', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(
+        amountCents: 1234,
+        preferentialCents: 123456,
+        feeCents: 50,
+      ),
+    );
+    await tester.pumpWidget(_host(CreatePage(editId: 5, dataSource: source)));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final timeText = find.text('12-01 周二 12:30');
+    expect(timeText, findsOneWidget);
+    expect(
+      tester.widget<Text>(timeText).overflow,
+      isNot(TextOverflow.ellipsis),
+    );
+    expect(
+      find.ancestor(of: timeText, matching: find.byType(FittedBox)),
+      findsOneWidget,
+    );
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave, isNotNull);
   });
 
   testWidgets('小数位 0↔2 切换后重建金额缓冲并保持键位规则', (tester) async {

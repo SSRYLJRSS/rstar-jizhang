@@ -279,6 +279,9 @@ class _CreatePageState extends State<CreatePage> {
   int _preferentialCents = 0;
   int _feeCents = 0;
 
+  /// 「更多」是否已展开（未设置的优惠/手续费行在展开后出现；保存/再记后折叠）。
+  bool _showMoreFields = false;
+
   /// 组合账户分片（F1-03；null = 普通单账户）。编辑组合时的组根 id。
   List<ComboPartInput>? _comboParts;
   int _comboGroupId = 0;
@@ -621,6 +624,7 @@ class _CreatePageState extends State<CreatePage> {
       // 组合分片只对当前档位有效：切档后回到单账户，避免把旧分片带进新类型。
       _comboParts = null;
       _comboGroupId = 0;
+      _showMoreFields = false;
       // 对方账户只属于转账/借贷档：切到收/支必须清掉，否则会把上一次
       // 选中的转账目标一起提交成第二个付款账户。
       if (kind == EntryKind.expense || kind == EntryKind.income) {
@@ -881,6 +885,7 @@ class _CreatePageState extends State<CreatePage> {
       _paid = true;
       _includeInBudget = true;
       _dueDateMs = null;
+      _showMoreFields = false;
       _amountError = null;
       _categoryError = null;
       _accountError = null;
@@ -966,6 +971,50 @@ class _CreatePageState extends State<CreatePage> {
     if (cents == null || cents <= 0 || !mounted) return;
     prefillCents(_amount, cents);
     setState(() => _amountError = null);
+  }
+
+  /// 时间行：先弹日期/时间二选一菜单，再用页面 context 打开对应选择器。
+  ///
+  /// 选择器必须用页面自身 context，避免菜单路由 context 关闭后归属错位。
+  Future<void> _pickOccurred(BuildContext anchorContext) async {
+    final choice = await _showDateTimeMenu(anchorContext);
+    if (choice == null || !mounted) return;
+    if (choice == 'date') {
+      await _pickDate();
+    } else if (choice == 'time') {
+      await _pickTime();
+    }
+  }
+
+  Future<String?> _showDateTimeMenu(BuildContext anchorContext) async {
+    final s = stringsOf(context);
+    final box = anchorContext.findRenderObject();
+    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || overlay is! RenderBox) return null;
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final bottomLeft = box.localToGlobal(
+      box.size.bottomLeft(Offset.zero),
+      ancestor: overlay,
+    );
+    return showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(topLeft.dx, bottomLeft.dy, box.size.width, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          key: const ValueKey<String>('create.timeMenu.date'),
+          value: 'date',
+          child: Text(s.csvColDate),
+        ),
+        PopupMenuItem<String>(
+          key: const ValueKey<String>('create.timeMenu.time'),
+          value: 'time',
+          child: Text(s.timeLabel),
+        ),
+      ],
+    );
   }
 
   /// 日期选择（Material 日历；保留原时间）。
@@ -1246,6 +1295,7 @@ class _CreatePageState extends State<CreatePage> {
           _memberTouched = false;
           _comboParts = null;
           _comboGroupId = 0;
+          _showMoreFields = false;
           _saving = false;
           _saveError = null;
         });
@@ -1434,14 +1484,25 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 卡片主体：金额区 / 分类行 / 常用网格 / 连续表单行 / 两行 chips。
+  /// 卡片主体：金额区 / 分类行 / 常用网格 / 连续表单行 / 时间行 / 可选金额行 / 布尔胶囊行。
   ///
-  /// v5.2 §3.1：金额左对齐、账户/备注/对方/还款日使用连续表单行，不套多层卡片。
+  /// 优惠/手续费只在支出/收入/转账档出现；借贷档没有这些字段，也不提供「更多」入口。
   Widget _buildBody(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     final showCategory = _kind != EntryKind.transfer;
     final showCommon = _kind == EntryKind.expense || _kind == EntryKind.income;
     final isLoan = _kind == EntryKind.loan;
+    final showExtraAmounts =
+        _kind == EntryKind.expense ||
+        _kind == EntryKind.income ||
+        _kind == EntryKind.transfer;
+    final showPrefRow =
+        showExtraAmounts && (_preferentialCents > 0 || _showMoreFields);
+    final showFeeRow = showExtraAmounts && (_feeCents > 0 || _showMoreFields);
+    final showMoreRow =
+        showExtraAmounts &&
+        !_showMoreFields &&
+        (_preferentialCents <= 0 || _feeCents <= 0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1483,10 +1544,31 @@ class _CreatePageState extends State<CreatePage> {
           ],
         ],
         _divider(),
-        const SizedBox(height: Tokens.s12),
-        _attrChipRow1(s),
-        const SizedBox(height: Tokens.s8),
-        _attrChipRow2(s),
+        _timeRow(s),
+        if (showPrefRow) ...<Widget>[
+          _divider(),
+          _amountFieldRow(
+            text: _preferentialCents > 0
+                ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _selectedCurrency)}'
+                : s.discountLabel,
+            onTap: () => _withSheet(_pickPreferential),
+          ),
+        ],
+        if (showFeeRow) ...<Widget>[
+          _divider(),
+          _amountFieldRow(
+            text: _feeCents > 0
+                ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _selectedCurrency)}'
+                : s.feeLabel,
+            onTap: () => _withSheet(_pickFee),
+          ),
+        ],
+        if (showMoreRow) ...<Widget>[_divider(), _moreRow(s)],
+        if (_kind != EntryKind.transfer) ...<Widget>[
+          _divider(),
+          const SizedBox(height: Tokens.s12),
+          _attrChipRow2(s),
+        ],
         const SizedBox(height: Tokens.s16),
       ],
     );
@@ -2250,7 +2332,7 @@ class _CreatePageState extends State<CreatePage> {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: _pickDueDate,
+        onTap: () => _withSheet(_pickDueDate),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
           child: Padding(
@@ -2766,10 +2848,67 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 属性 chips 第一行：日期 / 时间。
+  /// 时间行：合并显示原日期与时间值；点开日期/时间二选一菜单。
   ///
-  /// 成员分摊、标签、商家 chip 已停用；借贷「对方」保留在表单行。
-  Widget _attrChipRow1(RstarStrings s) {
+  /// 值用 FittedBox 缩放兜底，窄屏/大字体下也不省略时间。
+  Widget _timeRow(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: Builder(
+        builder: (BuildContext rowContext) => InkWell(
+          key: const ValueKey<String>('create.timeRow'),
+          onTap: () => _withSheet(() => _pickOccurred(rowContext)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s16,
+                vertical: Tokens.s8,
+              ),
+              child: Row(
+                children: <Widget>[
+                  Text(
+                    s.timeLabel,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: Tokens.s8),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          _occurredLabel(s),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: Tokens.fontBody,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right,
+                    size: Tokens.iconMd,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 时间行显示值：今天/日期 + 星期 + 补零时间（口径与旧日期/时间胶囊一致）。
+  String _occurredLabel(RstarStrings s) {
     final t = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
     final now = DateTime.now();
     final isToday =
@@ -2778,16 +2917,91 @@ class _CreatePageState extends State<CreatePage> {
     final dateLabel = isToday
         ? '${s.todayMarker} $weekday'
         : '${two(t.month)}-${two(t.day)} $weekday';
-    final chips = <Widget>[
-      AttrChip(label: dateLabel, onTap: _pickDate),
-      AttrChip(label: '${two(t.hour)}:${two(t.minute)}', onTap: _pickTime),
-    ];
-    return AttrChipRow(children: chips);
+    return '$dateLabel ${two(t.hour)}:${two(t.minute)}';
   }
 
-  /// 属性 chips 第二行：付款态（支出/收入/借贷）+ 报销态/计入收支（支出/收入）。
+  /// 优惠/手续费金额行：单个 Text 承载完整可读串（如「优惠 1,234.56」）。
+  Widget _amountFieldRow({required String text, required VoidCallback onTap}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s8,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 「更多」行：展开未设置的优惠/手续费行；只在有这两项的档位出现。
+  Widget _moreRow(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: const ValueKey<String>('create.moreActions'),
+        onTap: () => setState(() => _showMoreFields = true),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s8,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    s.moreActions,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.expand_more,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 布尔/枚举属性胶囊行：付款态（支出/收入/借贷）+ 报销态/计入收支（支出/收入）。
   ///
-  /// 退款/优惠/手续费都有编辑器：退款走 [RefundManageSheet]，优惠/手续费走金额对话框。
+  /// 优惠/手续费改由独立金额行承载；转账档没有布尔胶囊。
   Widget _attrChipRow2(RstarStrings s) {
     if (_kind == EntryKind.transfer) return const SizedBox.shrink();
     final paidLabel = switch (_kind) {
@@ -2818,24 +3032,6 @@ class _CreatePageState extends State<CreatePage> {
                 ? s.includeInBudgetLabel
                 : s.excludeFromBudget,
             onTap: () => setState(() => _includeInBudget = !_includeInBudget),
-          ),
-        ],
-        if (_kind == EntryKind.expense ||
-            _kind == EntryKind.income ||
-            _kind == EntryKind.transfer) ...<Widget>[
-          AttrChip(
-            label: _preferentialCents > 0
-                ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _selectedCurrency)}'
-                : s.discountLabel,
-            highlighted: _preferentialCents > 0,
-            onTap: _pickPreferential,
-          ),
-          AttrChip(
-            label: _feeCents > 0
-                ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _selectedCurrency)}'
-                : s.feeLabel,
-            highlighted: _feeCents > 0,
-            onTap: _pickFee,
           ),
         ],
       ],
