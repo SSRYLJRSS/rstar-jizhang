@@ -331,7 +331,7 @@ pub struct CycleTemplate {
     pub remark: Option<String>,
 }
 
-/// 把模板编码成 data_json（最小 JSON 转义，语义同 importer 的 json_escape）。
+/// 把模板编码成 data_json（最小 JSON 转义）。
 pub fn encode_template(t: &CycleTemplate) -> String {
     let esc = |s: &str| -> String {
         let mut out = String::with_capacity(s.len() + 2);

@@ -543,7 +543,6 @@ fn cell(row: &[String], idx: usize) -> &str {
 }
 
 fn validate_row(
-    line: i64,
     row: &[String],
     cache: &LookupCache,
     book_id: i64,
@@ -809,7 +808,6 @@ fn validate_row(
         )
     };
 
-    let _ = line;
     Ok(PreparedRow {
         detail: Detail {
             book_id,
@@ -906,6 +904,30 @@ fn validate_fx_snapshot(
     Ok(e8)
 }
 
+/// 仅当指纹指向本账本仍存活（`deleted = 0 AND status = 1`）的批次时才视为重复（ADR-0049）。
+/// 若历史指纹指向已撤销/已删除/不存在的批次，则忽略 stale 记录并允许重导。
+fn find_active_import_batch(
+    conn: &Connection,
+    book_id: i64,
+    fp_key: &str,
+) -> Result<Option<i64>, StorageError> {
+    let Some(prev) = ConfigRepo::new(conn).get(fp_key)? else {
+        return Ok(None);
+    };
+    let Ok(batch_id) = prev.trim().parse::<i64>() else {
+        return Ok(None);
+    };
+    let active: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM import_batches
+             WHERE id = ?1 AND book_id = ?2 AND deleted = 0 AND status = 1",
+            rusqlite::params![batch_id, book_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(active)
+}
+
 /// 标准 CSV / XLSX 共用入库引擎：全单先校验 → 零错后单事务入库 + 余额重算 + 指纹。
 pub fn commit_rows(
     conn: &Connection,
@@ -921,17 +943,25 @@ pub fn commit_rows(
         )));
     }
 
+    // 空数据行（仅表头）：不写入空批次与指纹，避免产生无法撤销的空批次。
+    if rows.is_empty() {
+        return Ok(ImportReport {
+            total: 0,
+            imported: 0,
+            skipped: 0,
+            batch_id: 0,
+            issues: Vec::new(),
+        });
+    }
+
     let digest = sha256_hex(source_bytes);
     let fp_key = fingerprint_key(book_id, &digest);
     if !opts.allow_duplicate {
-        if let Some(prev) = ConfigRepo::new(conn).get(&fp_key)? {
-            let trimmed = prev.trim();
-            if !trimmed.is_empty() {
-                return Err(StorageError::Invalid(format!(
-                    "{}duplicate: 文件已于批次 #{trimmed} 导入，如需重复导入请允许重复",
-                    opts.err_prefix
-                )));
-            }
+        if let Some(prev_batch_id) = find_active_import_batch(conn, book_id, &fp_key)? {
+            return Err(StorageError::Invalid(format!(
+                "{}duplicate: 文件已于批次 #{prev_batch_id} 导入，如需重复导入请允许重复",
+                opts.err_prefix
+            )));
         }
     }
 
@@ -942,7 +972,7 @@ pub fn commit_rows(
     let mut error_count = 0usize;
 
     for (line, row) in &rows {
-        match validate_row(*line, row, &cache, book_id, opts) {
+        match validate_row(row, &cache, book_id, opts) {
             Ok(p) => prepared.push(p),
             Err((code, reason)) => {
                 push_issue(&mut issues, &mut error_count, *line, code, reason);

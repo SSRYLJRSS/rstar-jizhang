@@ -13,7 +13,7 @@ use rstar_storage::migrate::{
     migrate_v12_to_v13_with_expected, migrate_v13_in_tx, MigrationExpectation, SCHEMA_VERSION,
 };
 use rstar_storage::repo::{AccountRepo, DetailRepo};
-use rstar_storage::restore_bundle::{confirm_restore, inspect_bundle};
+use rstar_storage::restore_bundle::{commit_restore, confirm_restore, inspect_bundle};
 use rstar_storage::{apply_pragmas, open, seed};
 use rusqlite::Connection;
 
@@ -276,7 +276,7 @@ fn v12_backup_restore_and_rstar_bundle_restore_to_v13() {
         Some(99999)
     );
 
-    // 3) .rstar 加密包（v12）预检与确认
+    // 3) .rstar 加密包（v12）预检、确认并真正提交恢复至 v13（B1 回归）
     let pkg = dir.join("v12.rstar");
     write_package(
         &v12_db,
@@ -289,10 +289,14 @@ fn v12_backup_restore_and_rstar_bundle_restore_to_v13() {
     .unwrap();
     let rules_dir = dir.join("rules");
     std::fs::create_dir_all(&rules_dir).unwrap();
+    let stage_dir = dir.join("stage");
+    let photo_dir = dir.join("photos");
+    let safety_dir = dir.join("safety");
+    std::fs::create_dir_all(&safety_dir).unwrap();
     let b_preview = inspect_bundle(
         &pkg,
         Some("pw12345678"),
-        &dir.join("stage"),
+        &stage_dir,
         Some(&restored),
         Some(&rules_dir),
         1_700_000_000_100,
@@ -305,7 +309,136 @@ fn v12_backup_restore_and_rstar_bundle_restore_to_v13() {
         b_preview.confirm_token.as_deref().unwrap(),
     )
     .unwrap();
+    let mut bundle_slot = Some(restored);
+    let attempt = commit_restore(
+        &mut bundle_slot,
+        &live_db,
+        &photo_dir,
+        Some(&rules_dir),
+        &safety_dir,
+        &b_preview.ticket,
+        1_700_000_000_200,
+        open,
+    );
+    let outcome = attempt.result.unwrap();
+    assert!(outcome.safety_copy.is_some());
+    let committed = bundle_slot.unwrap();
+    assert_eq!(current_version(&committed).unwrap(), 13);
+    let repo = DetailRepo::new(&committed);
+    assert_eq!(repo.get(2).unwrap().cycle_id, Some(1));
+    assert_eq!(repo.get(2).unwrap().refund_parent_id, None);
+    assert_eq!(repo.get(10).unwrap().refund_parent_id, Some(1));
+    assert_eq!(repo.get(10).unwrap().cycle_id, None);
+    assert_eq!(repo.get(11).unwrap().refund_parent_id, Some(1));
+    assert_eq!(repo.get(11).unwrap().cycle_id, None);
+    assert_eq!(repo.get(12).unwrap().refund_parent_id, Some(99999));
+    assert_eq!(repo.get(13).unwrap().refund_parent_id, None);
+    // staging 应已清理
+    let remaining_stage = std::fs::read_dir(&stage_dir)
+        .map(|it| it.count())
+        .unwrap_or(0);
+    assert_eq!(remaining_stage, 0, "commit_restore 后应清理 staging 目录");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v12_rstar_bundle_commit_restore_no_refund_and_with_refund_cases() {
+    let dir = temp_dir("rstar-v12-cases");
+    for (case_name, insert_refund) in [("no-refund", false), ("with-refund", true)] {
+        let case_dir = dir.join(case_name);
+        std::fs::create_dir_all(&case_dir).unwrap();
+        let src_db = case_dir.join("src.db");
+        {
+            let conn = Connection::open(&src_db).unwrap();
+            apply_pragmas(&conn, false).unwrap();
+            migrate_up_to(&conn, 12).unwrap();
+            seed::seed_default_data(&conn).unwrap();
+            let acc: i64 = conn
+                .query_row(
+                    "SELECT id FROM accounts WHERE deleted = 0 ORDER BY id LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let (gid, cid): (i64, i64) = conn
+                .query_row(
+                    "SELECT g.id, c.id FROM type_groups g JOIN categories c ON c.group_id = g.id
+                     WHERE g.detail_type = 0 LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, group_id, category_id, refund_amount_cents, deleted)
+                 VALUES (1, 1, 0, 0, 1700000000000, 1000, ?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![acc, gid, cid, if insert_refund { 250 } else { 0 }],
+            )
+            .unwrap();
+            if insert_refund {
+                conn.execute(
+                    "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, cycle_id, remark, deleted)
+                     VALUES (10, 1, ?1, ?2, 1700000001000, 250, ?3, 1, '退款子单', 0)",
+                    rusqlite::params![detail_type::SYSTEM, source::REFUND, acc],
+                )
+                .unwrap();
+            }
+            AccountRepo::new(&conn).recalc_balance(acc).unwrap();
+        }
+        let pkg = case_dir.join("case.rstar");
+        write_package(
+            &src_db,
+            &[],
+            &RuleInput::empty(),
+            &pkg,
+            Some("pw12345678"),
+            1_700_000_000_000,
+        )
+        .unwrap();
+        let live_db = case_dir.join("ledger.db");
+        let live = rstar_storage::open_new(&live_db).unwrap();
+        seed::seed_default_data(&live).unwrap();
+        let rules_dir = case_dir.join("rules");
+        let stage_dir = case_dir.join("stage");
+        let photo_dir = case_dir.join("photos");
+        let safety_dir = case_dir.join("safety");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::create_dir_all(&safety_dir).unwrap();
+        let prev = inspect_bundle(
+            &pkg,
+            Some("pw12345678"),
+            &stage_dir,
+            Some(&live),
+            Some(&rules_dir),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert!(prev.migration_required);
+        assert_eq!(prev.schema_version, 12);
+        confirm_restore(&prev.ticket, prev.confirm_token.as_deref().unwrap()).unwrap();
+        let mut slot = Some(live);
+        let attempt = commit_restore(
+            &mut slot,
+            &live_db,
+            &photo_dir,
+            Some(&rules_dir),
+            &safety_dir,
+            &prev.ticket,
+            1_700_000_000_200,
+            open,
+        );
+        let outcome = attempt.result.unwrap();
+        assert!(outcome.safety_copy.is_some());
+        let after = slot.unwrap();
+        assert_eq!(current_version(&after).unwrap(), 13);
+        if insert_refund {
+            assert_eq!(
+                DetailRepo::new(&after).get(10).unwrap().refund_parent_id,
+                Some(1)
+            );
+            assert_eq!(DetailRepo::new(&after).get(10).unwrap().cycle_id, None);
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

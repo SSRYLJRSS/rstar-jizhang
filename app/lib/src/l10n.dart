@@ -587,7 +587,7 @@ abstract class RstarStrings {
   /// 卡有效期提醒开关。
   String get remindExpiry;
 
-  /// XLSX 六表导出。
+  /// 标准 18 列单表 XLSX 导出。
   String get exportXlsxTitle;
 
   /// XLSX 导出说明。
@@ -1918,9 +1918,6 @@ abstract class RstarStrings {
   String get importCsvTitle;
   String get ioTabImport;
   String get ioTabExport;
-
-  /// 导入说明。
-  String get importCsvHint;
 
   /// 导入报告（N 笔成功 / M 行跳过）。
   String importCsvReport(int inserted, int skipped);
@@ -4289,9 +4286,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get remindExpiry => '卡有效期提醒';
   @override
-  String get exportXlsxTitle => '导出 XLSX 六表';
+  String get exportXlsxTitle => '导出标准 XLSX';
   @override
-  String get exportXlsxHint => '支出 / 收入 / 转账 / 借贷 / 应付 / 应收，按 Excel 打开';
+  String get exportXlsxHint => '18 列标准单表（工作表：账单），可直接重新导入或用 Excel 打开';
   @override
   String get helpTitle => '帮助';
   @override
@@ -4309,7 +4306,7 @@ class RstarStringsZh extends RstarStrings {
   String get helpImportTitle => '导入与导出';
   @override
   String get helpImportBody =>
-      'CSV 支持本应用 14 列模板；XLSX 导出六张表。微信/支付宝账单需先整理列映射，当前不做自动识别。';
+      'CSV 与 XLSX 均使用 18 列标准单表（XLSX 工作表名「账单」），可无损导出并重新导入。微信、支付宝及旧版 14 列/六表文件请先使用转换工具转换为标准 18 列格式后再导入。';
   @override
   String get createDefaultsTitle => '记账默认项';
   @override
@@ -5690,8 +5687,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get ioTabExport => '导出';
   @override
-  String get importCsvHint => '支持本应用导出的 14 列 CSV（可先在电脑上编辑）';
-  @override
   String importCsvReport(int inserted, int skipped) =>
       '导入成功 $inserted 笔，跳过 $skipped 行';
   @override
@@ -5729,6 +5724,74 @@ class RstarStringsZh extends RstarStrings {
   @override
   String csvRowIssueText(String reason) {
     switch (reason) {
+      // 标准 18 列导入错误码（tabular_import.rs）
+      case 'column_count':
+        return '列数不正确（必须为 18 列）';
+      case 'type_invalid':
+        return '类型无效（仅支持支出/收入/转账/借贷/应付款/应收款）';
+      case 'date_invalid':
+        return '日期格式无效（需 YYYY-MM-DD HH:MM 或 YYYY-MM-DD HH:MM:SS）';
+      case 'group_required':
+        return '缺少大类';
+      case 'group_ambiguous':
+        return '大类存在重名，无法唯一匹配';
+      case 'group_not_found':
+        return '未找到对应大类（不会自动新建）';
+      case 'category_not_allowed':
+        return '该类型不支持填写小类';
+      case 'category_ambiguous':
+        return '小类存在重名，无法唯一匹配';
+      case 'category_not_found':
+        return '未找到对应小类（不会自动新建）';
+      case 'account_required':
+        return '缺少账户';
+      case 'account_ambiguous':
+        return '账户存在重名，无法唯一匹配';
+      case 'account_not_found':
+        return '未找到对应账户（不会自动新建）';
+      case 'target_account_required':
+        return '转账缺少对方账户';
+      case 'target_account_ambiguous':
+        return '对方账户存在重名，无法唯一匹配';
+      case 'target_account_not_found':
+        return '未找到对应对方账户（不会自动新建）';
+      case 'target_account_same':
+        return '转账账户与对方账户不能相同';
+      case 'target_account_not_allowed':
+        return '该类型不支持填写对方账户';
+      case 'bx_invalid':
+        return '报销状态无效（仅支持 0/1/2 或对应文案）';
+      case 'bx_not_allowed':
+        return '该类型不支持报销状态';
+      case 'not_include_invalid':
+        return '不计收支标记无效';
+      case 'budget_exclude_invalid':
+        return '不计预算标记无效';
+      case 'paid_invalid':
+        return '收付状态无效';
+      case 'paid_not_allowed':
+        return '该类型不支持收付状态';
+      case 'member_ambiguous':
+        return '借贷对方成员存在重名，无法唯一匹配';
+      case 'member_not_found':
+        return '未找到对应借贷对方成员（不会自动新建）';
+      case 'member_not_allowed':
+        return '该类型不支持填写借贷对方';
+      case 'remark_invalid':
+        return '备注超出长度限制或含非法字符';
+      case 'preferential_invalid':
+        return '优惠金额无效或超出范围';
+      case 'preferential_not_allowed':
+        return '该类型不支持填写优惠金额';
+      case 'fee_invalid':
+        return '手续费无效或超出范围';
+      case 'fee_not_allowed':
+        return '该类型不支持填写手续费';
+      case 'currency_ambiguous':
+        return '币种代码或名称在当前库存在重名';
+      case 'foreign_row_invalid':
+        return '外币快照行或普通行币种列不完整/不一致';
+      // 币种/金额/汇率稳定码（标准导入与历史兼容共用）
       case 'csv_currency_unknown':
         return '未知币种';
       case 'csv_currency_disabled':
@@ -7666,10 +7729,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get remindExpiry => 'Card expiry reminder';
   @override
-  String get exportXlsxTitle => 'Export XLSX workbook';
+  String get exportXlsxTitle => 'Export standard XLSX';
   @override
   String get exportXlsxHint =>
-      'Expense / income / transfer / loan / payable / receivable sheets';
+      '18-column single-sheet standard workbook (sheet: 账单)';
   @override
   String get helpTitle => 'Help';
   @override
@@ -7689,7 +7752,7 @@ class RstarStringsEn extends RstarStrings {
   String get helpImportTitle => 'Import and export';
   @override
   String get helpImportBody =>
-      'CSV uses this app 14-column template; XLSX exports six sheets. WeChat/Alipay presets need verified column mapping.';
+      'Both CSV and XLSX use the 18-column standard single-sheet format (XLSX sheet: 账单) for export and re-import. Convert WeChat, Alipay, or legacy 14-column / six-sheet files with the conversion skill first.';
   @override
   String get createDefaultsTitle => 'Entry defaults';
   @override
@@ -9178,8 +9241,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get ioTabExport => 'Export';
   @override
-  String get importCsvHint => 'Supports the 14-column CSV exported by this app';
-  @override
   String importCsvReport(int inserted, int skipped) =>
       'Imported $inserted entries, skipped $skipped rows';
   @override
@@ -9220,6 +9281,74 @@ class RstarStringsEn extends RstarStrings {
   @override
   String csvRowIssueText(String reason) {
     switch (reason) {
+      // Standard 18-column import error codes (tabular_import.rs)
+      case 'column_count':
+        return 'Invalid column count (expected 18 columns)';
+      case 'type_invalid':
+        return 'Invalid entry type (expected expense, income, transfer, loan, payable, or receivable)';
+      case 'date_invalid':
+        return 'Invalid date format (expected YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS)';
+      case 'group_required':
+        return 'Category group is required';
+      case 'group_ambiguous':
+        return 'Category group name is ambiguous';
+      case 'group_not_found':
+        return 'Category group not found (will not auto-create)';
+      case 'category_not_allowed':
+        return 'Subcategory is not allowed for this type';
+      case 'category_ambiguous':
+        return 'Subcategory name is ambiguous';
+      case 'category_not_found':
+        return 'Subcategory not found (will not auto-create)';
+      case 'account_required':
+        return 'Account is required';
+      case 'account_ambiguous':
+        return 'Account name is ambiguous';
+      case 'account_not_found':
+        return 'Account not found (will not auto-create)';
+      case 'target_account_required':
+        return 'Target account is required for transfers';
+      case 'target_account_ambiguous':
+        return 'Target account name is ambiguous';
+      case 'target_account_not_found':
+        return 'Target account not found (will not auto-create)';
+      case 'target_account_same':
+        return 'Transfer source and target accounts must differ';
+      case 'target_account_not_allowed':
+        return 'Target account is not allowed for this type';
+      case 'bx_invalid':
+        return 'Invalid reimbursement state';
+      case 'bx_not_allowed':
+        return 'Reimbursement state is not allowed for this type';
+      case 'not_include_invalid':
+        return 'Invalid exclude-from-stats flag';
+      case 'budget_exclude_invalid':
+        return 'Invalid exclude-from-budget flag';
+      case 'paid_invalid':
+        return 'Invalid payment status';
+      case 'paid_not_allowed':
+        return 'Payment status is not allowed for this type';
+      case 'member_ambiguous':
+        return 'Counterparty member name is ambiguous';
+      case 'member_not_found':
+        return 'Counterparty member not found (will not auto-create)';
+      case 'member_not_allowed':
+        return 'Counterparty member is not allowed for this type';
+      case 'remark_invalid':
+        return 'Note exceeds length limit or contains invalid characters';
+      case 'preferential_invalid':
+        return 'Discount amount is invalid or out of range';
+      case 'preferential_not_allowed':
+        return 'Discount amount is not allowed for this type';
+      case 'fee_invalid':
+        return 'Fee amount is invalid or out of range';
+      case 'fee_not_allowed':
+        return 'Fee amount is not allowed for this type';
+      case 'currency_ambiguous':
+        return 'Currency code or name is ambiguous in this database';
+      case 'foreign_row_invalid':
+        return 'Currency snapshot or base currency columns are incomplete or inconsistent';
+      // Currency/amount/rate codes (standard import and legacy compatibility)
       case 'csv_currency_unknown':
         return 'Unknown currency';
       case 'csv_currency_disabled':

@@ -24,6 +24,12 @@ use crate::StorageError;
 /// 单 XML 条目解压字节上限（16 MiB）。
 pub const MAX_XML_BYTES: usize = 16 * 1024 * 1024;
 
+/// 累计解压 XML 字节上限（48 MiB），防止多 XML 条目累加超内存。
+pub const MAX_TOTAL_XML_BYTES: usize = 48 * 1024 * 1024;
+
+/// 输入 XLSX 文件原始字节上限（64 MiB）。
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// ZIP 文件最大条目数防护（防止巨量空条目攻击）。
 const MAX_ZIP_ENTRIES: usize = 256;
 
@@ -42,6 +48,13 @@ pub fn import_xlsx_path(
     now_ms: i64,
     allow_duplicate: bool,
 ) -> Result<ImportReport, StorageError> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| StorageError::Invalid(format!("{ERR_PREFIX_XLSX}io: 读取 XLSX 失败: {e}")))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_PREFIX_XLSX}size_limit: XLSX 文件超过 64 MiB 安全上限"
+        )));
+    }
     let bytes = std::fs::read(path)
         .map_err(|e| StorageError::Invalid(format!("{ERR_PREFIX_XLSX}io: 读取 XLSX 失败: {e}")))?;
     let file_name = path
@@ -97,12 +110,19 @@ pub fn parse_standard_xlsx_bytes(bytes: &[u8]) -> Result<ParsedTable, StorageErr
         }
     }
 
-    let workbook_xml = read_entry_xml(&mut archive, "xl/workbook.xml")?.ok_or_else(|| {
-        StorageError::Invalid(format!(
-            "{ERR_PREFIX_XLSX}invalid_xlsx: 缺少 xl/workbook.xml"
-        ))
-    })?;
-    let rels_xml = read_entry_xml(&mut archive, "xl/_rels/workbook.xml.rels")?.unwrap_or_default();
+    let mut total_xml_bytes = 0usize;
+    let workbook_xml = read_entry_xml(&mut archive, "xl/workbook.xml", &mut total_xml_bytes)?
+        .ok_or_else(|| {
+            StorageError::Invalid(format!(
+                "{ERR_PREFIX_XLSX}invalid_xlsx: 缺少 xl/workbook.xml"
+            ))
+        })?;
+    let rels_xml = read_entry_xml(
+        &mut archive,
+        "xl/_rels/workbook.xml.rels",
+        &mut total_xml_bytes,
+    )?
+    .unwrap_or_default();
     let rel_targets = parse_rels(&rels_xml);
     let sheets = parse_workbook_sheets(&workbook_xml, &rel_targets);
     if sheets.is_empty() {
@@ -127,18 +147,20 @@ pub fn parse_standard_xlsx_bytes(bytes: &[u8]) -> Result<ParsedTable, StorageErr
         sheets[0].1.clone()
     };
 
-    let shared_strings =
-        if let Some(sst_xml) = read_entry_xml(&mut archive, "xl/sharedStrings.xml")? {
-            parse_shared_strings(&sst_xml)?
-        } else {
-            Vec::new()
-        };
+    let shared_strings = if let Some(sst_xml) =
+        read_entry_xml(&mut archive, "xl/sharedStrings.xml", &mut total_xml_bytes)?
+    {
+        parse_shared_strings(&sst_xml)?
+    } else {
+        Vec::new()
+    };
 
-    let sheet_xml = read_entry_xml(&mut archive, &chosen_target)?.ok_or_else(|| {
-        StorageError::Invalid(format!(
-            "{ERR_PREFIX_XLSX}invalid_xlsx: 找不到目标工作表 XML"
-        ))
-    })?;
+    let sheet_xml = read_entry_xml(&mut archive, &chosen_target, &mut total_xml_bytes)?
+        .ok_or_else(|| {
+            StorageError::Invalid(format!(
+                "{ERR_PREFIX_XLSX}invalid_xlsx: 找不到目标工作表 XML"
+            ))
+        })?;
     parse_worksheet_rows(&sheet_xml, &shared_strings)
 }
 
@@ -160,6 +182,7 @@ fn is_safe_zip_path(name: &str) -> bool {
 fn read_entry_xml(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     name: &str,
+    total_xml_bytes: &mut usize,
 ) -> Result<Option<String>, StorageError> {
     let entry = match archive.by_name(name) {
         Ok(f) => f,
@@ -178,6 +201,12 @@ fn read_entry_xml(
     if buf.len() > MAX_XML_BYTES {
         return Err(StorageError::Invalid(format!(
             "{ERR_PREFIX_XLSX}size_limit: XML 条目超过 16 MiB 安全上限"
+        )));
+    }
+    *total_xml_bytes = total_xml_bytes.saturating_add(buf.len());
+    if *total_xml_bytes > MAX_TOTAL_XML_BYTES {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_PREFIX_XLSX}size_limit: XML 累计解压体积超过 48 MiB 安全上限"
         )));
     }
     let text = String::from_utf8(buf).map_err(|_| {

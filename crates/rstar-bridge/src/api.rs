@@ -760,15 +760,17 @@ fn migrate_live_db(
     Ok(())
 }
 
-/// 在写门内二次复验并静默执行 v12 → v13 升级（ADR-0086 §4）。
+/// 写门内公共复验（v12 静默升级与 1..=11 零变更静默升级共用，ADR-0086）。
 ///
-/// 返回 `Ok(true)` 表示本次实际执行了迁移；`Ok(false)` 表示并发线程已升至 v13。
-fn silent_upgrade_v12_to_v13_under_write_gate(
+/// 在已持有 `recovery_gate::enter("schema_v13")` 的前提下，依次检查：
+/// 1) 无 pending db-swap journal；
+/// 2) 无 `.rollback-incomplete` sidecar；
+/// 3) 无 `rescue_blocked` 状态；
+/// 4) 重新 `peek_version`，返回当前最新 schema 版本号。
+fn recheck_schema_v13_guards(
     db_path: &std::path::Path,
     rules_dir: &std::path::Path,
-    now_ms: i64,
-) -> Result<bool, BridgeError> {
-    let _write_gate = crate::recovery_gate::enter("schema_v13")?;
+) -> Result<i32, BridgeError> {
     if rstar_storage::backup::has_pending_db_swap_journal(db_path) {
         return Err(rescue_err(
             "corrupt_candidate",
@@ -787,31 +789,11 @@ fn silent_upgrade_v12_to_v13_under_write_gate(
             "规则状态待救援，已中止 v13 升级，请先完成救援",
         ));
     }
-    let version = rstar_storage::peek_version(db_path).map_err(BridgeError::from)?;
-    match version {
-        13 => return Ok(false),
-        12 => {}
-        1..=11 => {
-            return Err(migration_err(
-                "pending",
-                "数据库待确认迁移，已中止 v13 升级",
-            ));
-        }
-        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
-            return Err(BridgeError {
-                message: format!(
-                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
-                    rstar_storage::migrate::SCHEMA_VERSION
-                ),
-            });
-        }
-        v => {
-            return Err(migration_err(
-                "invalid_target",
-                &format!("v13 升级仅接受版本 12，当前 {v}"),
-            ));
-        }
-    }
+    rstar_storage::peek_version(db_path).map_err(BridgeError::from)
+}
+
+/// 在已持有写门的前提下执行 v12 → v13 单事务结构升级并生成 safety copy。
+fn run_v12_to_v13_upgrade_body(db_path: &std::path::Path, now_ms: i64) -> Result<(), BridgeError> {
     let dir = db_path.parent().ok_or_else(|| BridgeError {
         message: "主库路径缺少父目录".into(),
     })?;
@@ -851,7 +833,99 @@ fn silent_upgrade_v12_to_v13_under_write_gate(
         let _ = std::fs::remove_file(&safety);
         return Err(BridgeError::from(e));
     }
-    Ok(true)
+    Ok(())
+}
+
+/// 进入写门、二次复验并静默执行 v12 → v13 升级，返回写门守卫供调用方持有至连接安装完成。
+fn silent_upgrade_v12_to_v13_holding_guard(
+    db_path: &std::path::Path,
+    rules_dir: &std::path::Path,
+    now_ms: i64,
+) -> Result<(crate::recovery_gate::RecoveryGuard, bool), BridgeError> {
+    let write_gate = crate::recovery_gate::enter("schema_v13")?;
+    let version = recheck_schema_v13_guards(db_path, rules_dir)?;
+    match version {
+        13 => return Ok((write_gate, false)),
+        12 => {}
+        1..=11 => {
+            return Err(migration_err(
+                "pending",
+                "数据库待确认迁移，已中止 v13 升级",
+            ));
+        }
+        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
+            return Err(BridgeError {
+                message: format!(
+                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
+                    rstar_storage::migrate::SCHEMA_VERSION
+                ),
+            });
+        }
+        v => {
+            return Err(migration_err(
+                "invalid_target",
+                &format!("v13 升级仅接受版本 12，当前 {v}"),
+            ));
+        }
+    }
+    run_v12_to_v13_upgrade_body(db_path, now_ms)?;
+    Ok((write_gate, true))
+}
+
+/// 在写门内二次复验并静默执行 v12 → v13 升级（测试及短作用域复用）。
+///
+/// 返回 `Ok(true)` 表示本次实际执行了迁移；`Ok(false)` 表示并发线程已升至 v13。
+#[cfg(test)]
+fn silent_upgrade_v12_to_v13_under_write_gate(
+    db_path: &std::path::Path,
+    rules_dir: &std::path::Path,
+    now_ms: i64,
+) -> Result<bool, BridgeError> {
+    let (_guard, upgraded) = silent_upgrade_v12_to_v13_holding_guard(db_path, rules_dir, now_ms)?;
+    Ok(upgraded)
+}
+
+/// 进入写门、二次复验并静默执行 1..=11 零变更升级（或接续并发到达的 v12 升级）。
+///
+/// 返回写门守卫供 `open_db` 持有至连接安装与快照重建完成。
+fn silent_upgrade_zero_change_holding_guard(
+    db_path: &std::path::Path,
+    rules_dir: &std::path::Path,
+    now_ms: i64,
+) -> Result<crate::recovery_gate::RecoveryGuard, BridgeError> {
+    let write_gate = crate::recovery_gate::enter("schema_v13")?;
+    let version = recheck_schema_v13_guards(db_path, rules_dir)?;
+    match version {
+        13 => {}
+        12 => {
+            run_v12_to_v13_upgrade_body(db_path, now_ms)?;
+        }
+        1..=11 => {
+            let lp_now = live_migration_preview(db_path)?;
+            if lp_now.preview.has_changes || lp_now.preview.announcement_required {
+                return Err(migration_err(
+                    "pending",
+                    "数据库在迁移前发生变化，需用户确认后迁移",
+                ));
+            }
+            migrate_live_db(db_path, &lp_now, now_ms)?;
+        }
+        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
+            return Err(BridgeError {
+                message: format!(
+                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
+                    rstar_storage::migrate::SCHEMA_VERSION
+                ),
+            });
+        }
+        v => {
+            return Err(migration_err(
+                "invalid_target",
+                &format!("零变更升级仅接受版本 1..=12，当前 {v}"),
+            ));
+        }
+    }
+    Ok(write_gate)
 }
 
 fn rescue_err(code: &str, msg: &str) -> BridgeError {
@@ -1209,9 +1283,12 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
         1..=11 => {
             let lp = live_migration_preview(&path)?;
             if !lp.preview.has_changes && !lp.preview.announcement_required {
-                // 先释放入口读门再拿写门执行静默迁移，绝不自锁。
+                // 先释放入口读门再拿写门并二次复验（绝不自锁；写门持有至连接安装与快照重建完成）。
                 drop(_recovery);
-                let _write_gate = crate::recovery_gate::enter("migration_silent")?;
+                let _write_gate =
+                    silent_upgrade_zero_change_holding_guard(&path, &rules_dir, wall_clock_ms())?;
+                let _ = std::fs::remove_file(sidecar_path(&path));
+                *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 if swapped || recovery.recovered {
                     rstar_storage::photo_sync::bump_db_epoch(
                         &path,
@@ -1220,8 +1297,6 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
                     )
                     .map_err(BridgeError::from)?;
                 }
-                migrate_live_db(&path, &lp, wall_clock_ms())?;
-                let _ = std::fs::remove_file(sidecar_path(&path));
                 let conn = open_db_file(&path).map_err(BridgeError::from)?;
                 seed_if_empty(&conn).map_err(|e| BridgeError {
                     message: format!("建账种子写入失败: {e}"),
@@ -1273,10 +1348,10 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             ),
         }),
         12 => {
-            // 先显式释放入口读门，再获取写门并二次复验 version 与 sidecar（ADR-0086 §4）。
+            // 先显式释放入口读门，再获取写门并二次复验；写门持有至连接安装与快照重建完成。
             drop(_recovery);
-            let _upgraded =
-                silent_upgrade_v12_to_v13_under_write_gate(&path, &rules_dir, wall_clock_ms())?;
+            let (_write_gate, _upgraded) =
+                silent_upgrade_v12_to_v13_holding_guard(&path, &rules_dir, wall_clock_ms())?;
             let _ = std::fs::remove_file(sidecar_path(&path));
             *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
             if swapped || recovery.recovered {
@@ -23896,9 +23971,14 @@ mod tests {
         assert_eq!(xlsx_report.imported, 1);
         assert_eq!(xlsx_report.skipped, 0);
 
-        // 撤销 XLSX 批次
+        // 撤销 XLSX 批次后，默认 allow_duplicate=false 应允许重新导入（B2 回归）
         assert_eq!(undo_import_batch(xlsx_report.batch_id).unwrap(), 1);
-        // 重复导入 CSV 默认被拒
+        let xlsx_reimport =
+            import_xlsx(exported.path.clone(), now_ms + 1500, tz, Some(false)).unwrap();
+        assert_eq!(xlsx_reimport.total, 1);
+        assert_eq!(xlsx_reimport.imported, 1);
+        assert_eq!(xlsx_reimport.skipped, 0);
+        // 仍存活的 CSV 批次默认被拒；撤销后再重导成功
         let dup = import_csv(
             csv_path.to_string_lossy().to_string(),
             now_ms + 2000,
@@ -23911,6 +23991,15 @@ mod tests {
             "{}",
             dup.message
         );
+        assert_eq!(undo_import_batch(report.batch_id).unwrap(), 1);
+        let csv_reimport = import_csv(
+            csv_path.to_string_lossy().to_string(),
+            now_ms + 2500,
+            tz,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(csv_reimport.imported, 1);
     }
 
     // ---- C6（多国货币 Stage 1）：统一 resolver / 写入门禁 / 全写入口快照 ----
@@ -29851,5 +29940,155 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             err2.message
         );
         assert_eq!(rstar_storage::peek_version(&db2).unwrap(), 12);
+    }
+
+    #[test]
+    fn wp05_zero_change_write_gate_rechecks_version_and_sidecars() {
+        let dir = unique_temp_dir("wp05-zero-change-gate");
+        let rules_dir = dir.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+
+        // 1) 已并发升至 v13 → 跳过迁移，且写门守卫在返回后仍保持活跃直到 drop
+        let db13 = dir.join("ledger13.db");
+        {
+            let conn = Connection::open(&db13).unwrap();
+            rstar_storage::migrate::migrate(&conn).unwrap();
+        }
+        {
+            let guard =
+                silent_upgrade_zero_change_holding_guard(&db13, &rules_dir, 1_700_000_000_000)
+                    .unwrap();
+            assert!(crate::recovery_gate::is_active());
+            drop(guard);
+        }
+        assert!(!crate::recovery_gate::is_active());
+
+        // 2) pending db-swap journal → 中止迁移
+        let db11 = dir.join("ledger11.db");
+        {
+            let conn = Connection::open(&db11).unwrap();
+            rstar_storage::migrate::migrate_up_to(&conn, 11).unwrap();
+            conn.execute_batch(
+                "INSERT INTO currencies(id, code, name, symbol, decimals, decimals_unknown, rate_e8, rate_source)
+                     VALUES (0,'CNY','人民币','¥',2,0,100000000,'base');
+                 INSERT INTO books(id, name, currency_id) VALUES (1,'默认账本',0);
+                 INSERT INTO accounts(id, book_id, name, type, currency_id) VALUES (1,1,'现金',0,0);",
+            )
+            .unwrap();
+        }
+        let journal = dir.join(".ledger11.db.restore-journal");
+        std::fs::write(&journal, "rstar-db-swap-v1\nphase=installed\n").unwrap();
+        let err = silent_upgrade_zero_change_holding_guard(&db11, &rules_dir, 1_700_000_000_000)
+            .err()
+            .expect("pending journal must abort zero-change upgrade");
+        assert!(
+            err.message.contains("RESCUE_ERR:corrupt_candidate:"),
+            "{}",
+            err.message
+        );
+        assert_eq!(rstar_storage::peek_version(&db11).unwrap(), 11);
+        let _ = std::fs::remove_file(&journal);
+
+        // 3) .rollback-incomplete sidecar → 中止迁移
+        rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+            &rules_dir,
+            "test",
+            1_700_000_000_000,
+        )
+        .unwrap();
+        let err2 = silent_upgrade_zero_change_holding_guard(&db11, &rules_dir, 1_700_000_000_000)
+            .err()
+            .expect("rollback marker must abort zero-change upgrade");
+        assert!(
+            err2.message.contains("RESCUE_ERR:rollback_incomplete:"),
+            "{}",
+            err2.message
+        );
+        assert_eq!(rstar_storage::peek_version(&db11).unwrap(), 11);
+        let _ = std::fs::remove_file(rules_dir.join(".rollback-incomplete"));
+
+        // 4) 干净 v11 零变更库 → 静默升级至 v13 并持有写门
+        {
+            let guard =
+                silent_upgrade_zero_change_holding_guard(&db11, &rules_dir, 1_700_000_000_000)
+                    .unwrap();
+            assert!(crate::recovery_gate::is_active());
+            assert_eq!(rstar_storage::peek_version(&db11).unwrap(), 13);
+            drop(guard);
+        }
+        assert!(!crate::recovery_gate::is_active());
+    }
+
+    #[test]
+    fn wp05_bridge_v12_rstar_confirm_and_commit_restore() {
+        let dir = unique_temp_dir("wp05-bridge-rstar-v12");
+        let _guard = bridge_guard_with_dir(dir.clone());
+        let src_db = dir.join("v12-src.db");
+        {
+            let conn = Connection::open(&src_db).unwrap();
+            rstar_storage::apply_pragmas(&conn, false).unwrap();
+            rstar_storage::migrate::migrate_up_to(&conn, 12).unwrap();
+            rstar_storage::seed::seed_default_data(&conn).unwrap();
+            let acc = rstar_storage::seed::DEFAULT_ACCOUNT_ID;
+            let (gid, cid): (i64, i64) = conn
+                .query_row(
+                    "SELECT g.id, c.id FROM type_groups g JOIN categories c ON c.group_id = g.id
+                     WHERE g.detail_type = 0 LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, group_id, category_id, refund_amount_cents, deleted)
+                 VALUES (1, 1, 0, 0, 1700000000000, 1000, ?1, ?2, ?3, 300, 0)",
+                rusqlite::params![acc, gid, cid],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, cycle_id, remark, deleted)
+                 VALUES (10, 1, ?1, ?2, 1700000001000, 300, ?3, 1, '退款子单', 0)",
+                rusqlite::params![rstar_core::detail_type::SYSTEM, rstar_core::source::REFUND, acc],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, from_src, time_ms, amount_cents, account_id, cycle_id, remark, deleted)
+                 VALUES (11, 1, ?1, ?2, 1700000002000, 50, ?3, 99999, '孤儿', 0)",
+                rusqlite::params![rstar_core::detail_type::SYSTEM, rstar_core::source::REFUND, acc],
+            )
+            .unwrap();
+        }
+        let pkg = dir.join("v12-bridge.rstar");
+        rstar_storage::backup_package::write_package(
+            &src_db,
+            &[],
+            &rstar_storage::backup_package::RuleInput::empty(),
+            &pkg,
+            Some("pw12345678"),
+            1_700_000_000_000,
+        )
+        .unwrap();
+
+        let prev = inspect_rstar_backup(
+            pkg.to_string_lossy().to_string(),
+            Some("pw12345678".to_string()),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert!(prev.migration_required);
+        assert_eq!(prev.schema_version, 12);
+        confirm_rstar_restore(prev.ticket.clone(), prev.confirm_token.unwrap()).unwrap();
+        let info = commit_rstar_restore(prev.ticket, 1_700_000_000_200).unwrap();
+        assert_eq!(info.book_id, DEFAULT_BOOK_ID);
+
+        with_conn(|conn| {
+            assert_eq!(rstar_storage::migrate::current_version(conn)?, 13);
+            let repo = rstar_storage::repo::DetailRepo::new(conn);
+            assert_eq!(repo.get(10)?.refund_parent_id, Some(1));
+            assert_eq!(repo.get(10)?.cycle_id, None);
+            assert_eq!(repo.get(11)?.refund_parent_id, Some(99999));
+            Ok(())
+        })
+        .unwrap();
     }
 }

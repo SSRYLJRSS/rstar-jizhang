@@ -268,11 +268,11 @@ pub fn create_safety_copy_with_prefix(
 pub struct LegacySnapshotInspect {
     /// 原快照 schema 版本
     pub original_schema_version: i32,
-    /// 迁移预览（仅 `<12` 存在）
+    /// 迁移预览（`< SCHEMA_VERSION` 时存在；v1..v11 为清理形状，v12 为零删除结构升级）
     pub migration_preview: Option<crate::legacy_v12::MigrationPreview>,
-    /// v11 形状逻辑状态摘要（仅 `<12` 存在）
+    /// v11/v12 形状上的逻辑状态摘要（`< SCHEMA_VERSION` 时存在）
     pub logical_state_digest: Option<String>,
-    /// 排序后的删除集合 D（仅 `<12` 存在）
+    /// 排序后的删除集合 D（`< SCHEMA_VERSION` 时存在；v12 恒为空）
     pub expected_deleted_ids: Vec<i64>,
     /// 原快照未删明细数
     pub detail_count: i64,
@@ -284,7 +284,8 @@ pub struct LegacySnapshotInspect {
     pub current_book_id: i64,
 }
 
-/// 在独立沙箱副本上预检旧快照：`<12` 时仅在沙箱 `migrate_up_to(11)` 并分类。
+/// 在独立沙箱副本上预检旧快照：`< 12` 在沙箱 `migrate_up_to(11)` 并分类，
+/// `== 12` 生成零删除结构升级预览与退款/孤儿统计。
 ///
 /// 原文件只读；沙箱目录由调用方创建/清理。
 pub fn inspect_legacy_snapshot(

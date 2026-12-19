@@ -726,4 +726,28 @@ void main() {
     expect(zh.autoRulesVersionGroupExcludeCodes('150'), '排除版本码 150');
     expect(en.autoRulesVersionGroupExcludeCodes('150'), 'Exclude codes 150');
   });
+
+  test('导出与帮助文案已切换至 18 列标准单表，无旧 14 列/六表残留', () {
+    const zh = RstarStringsZh();
+    const en = RstarStringsEn();
+    for (final text in <String>[
+      zh.exportXlsxTitle,
+      zh.exportXlsxHint,
+      en.exportXlsxTitle,
+      en.exportXlsxHint,
+    ]) {
+      expect(text, isNot(contains('六表')));
+      expect(text, isNot(contains('六张表')));
+      expect(text, isNot(contains('six sheets')));
+      expect(text, isNot(contains('14 列')));
+      expect(text, isNot(contains('14-column')));
+    }
+    expect(zh.exportXlsxTitle, contains('标准'));
+    expect(zh.exportXlsxHint, contains('18 列'));
+    expect(zh.exportXlsxHint, contains('账单'));
+    expect(en.exportXlsxHint, contains('18-column'));
+    expect(zh.helpImportBody, contains('18 列'));
+    expect(zh.helpImportBody, contains('账单'));
+    expect(en.helpImportBody, contains('18-column'));
+  });
 }

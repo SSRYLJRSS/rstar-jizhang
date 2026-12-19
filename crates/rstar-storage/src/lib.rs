@@ -9,6 +9,7 @@
 pub mod backup;
 /// B1：便携 `.rstar` 容器（WinZip AES-256 ZIP）。
 pub mod backup_package;
+/// 标准 18 列 CSV 导入导出与导入批次撤销。
 pub mod csvio;
 pub mod legacy_v12;
 pub mod migrate;

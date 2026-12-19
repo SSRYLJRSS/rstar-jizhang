@@ -340,6 +340,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _retry = null;
     });
     String? pickedPath;
+    var pickedCacheCopy = false;
     try {
       final picked = await PlatformChannel.pickFile();
       if (!mounted || picked.cancelled) return;
@@ -349,6 +350,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
         return;
       }
       pickedPath = path;
+      pickedCacheCopy = picked.cacheCopy;
       final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
       if (mounted) {
         setState(() {
@@ -371,7 +373,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
       final tmp = pickedPath;
-      if (tmp != null) {
+      if (tmp != null && pickedCacheCopy) {
         try {
           final f = File(tmp);
           if (await f.exists()) await f.delete();
@@ -727,7 +729,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 ),
               ),
             const SizedBox(height: Tokens.s8),
-          ] else
+          ] else if (report.skipped > 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 Tokens.s16,

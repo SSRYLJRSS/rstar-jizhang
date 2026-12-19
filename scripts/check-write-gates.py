@@ -132,9 +132,6 @@ AUDITED_NON_MATRIX_SQL_FNS: dict[str, str] = {
     "reconcile_account_v2_on": "calls fx::ensure_book_writable",
     "reconcile_account_on": "calls fx::ensure_book_writable",
     "seed_default_book_on": "fresh DB bootstrap helper",
-    "xxjz_commit_inner": "legacy xxjz importer (scheduled for removal in WP-06)",
-    "commit_xxjz_sheet_import_inner": "legacy xxjz sheet importer (scheduled for removal in WP-06)",
-    "undo_xxjz_sheet_import_on": "legacy xxjz sheet undo (scheduled for removal in WP-06)",
     "cleanup_unreferenced_book_photos": "post-purge photo cleanup",
     "record_explicit_photo_removals": "photo sync tombstone bookkeeping",
 }

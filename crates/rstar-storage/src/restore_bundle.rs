@@ -122,9 +122,9 @@ pub struct RestorePreview {
     pub target_book_count: i64,
     /// 提示（旧 schema、无照片等）
     pub warnings: Vec<String>,
-    /// 是否需要 v12 迁移确认
+    /// 是否需要旧版本迁移确认（`< SCHEMA_VERSION`）
     pub migration_required: bool,
-    /// v12 迁移预览（仅旧 schema）
+    /// 迁移预览（`< SCHEMA_VERSION` 时存在；v1..v11 为清理形状，v12 为零删除结构升级）
     pub migration_preview: Option<crate::legacy_v12::MigrationPreview>,
     /// 迁移确认令牌（仅 migration_required）
     pub confirm_token: Option<String>,
@@ -1010,12 +1010,19 @@ where
         None
     };
     if entry.migration_required {
-        let expected = crate::migrate::MigrationExpectation::new(
-            entry.source_schema_version,
-            entry.db_digest.clone(),
-            entry.logical_state_digest.clone(),
-            entry.expected_deleted_ids.clone(),
-        );
+        let expected = if entry.source_schema_version == 12 {
+            crate::migrate::MigrationExpectation::new_v12_to_v13(
+                entry.db_digest.clone(),
+                entry.logical_state_digest.clone(),
+            )
+        } else {
+            crate::migrate::MigrationExpectation::new(
+                entry.source_schema_version,
+                entry.db_digest.clone(),
+                entry.logical_state_digest.clone(),
+                entry.expected_deleted_ids.clone(),
+            )
+        };
         remove_sidecars(&staged_db);
         let result = (|| -> Result<(), StorageError> {
             let conn = Connection::open(&staged_db)?;
@@ -1025,12 +1032,11 @@ where
             Ok(())
         })();
         if let Err(e) = result {
-            let _ = e;
             if let Some(p) = safety_copy.as_ref() {
                 let _ = fs::remove_file(p);
             }
             let _ = fs::remove_dir_all(&entry.staging);
-            return attempt_err(preview_changed(), pre_outcome);
+            return attempt_err(e, pre_outcome);
         }
     }
     let mut safety_photos = None;
@@ -3330,7 +3336,7 @@ pub fn target_digests(conn: &Connection) -> Result<(String, String), StorageErro
     Ok((target_fingerprint(conn)?, target_digest(conn)?))
 }
 
-/// 预览摘要（hex）：绑定操作、来源摘要、版本、v11 逻辑摘要与删除集合。
+/// 预览摘要（hex）：绑定操作、来源摘要、版本、逻辑状态摘要与删除集合。
 pub fn preview_digest_for(
     op: &str,
     source_digest: &str,
