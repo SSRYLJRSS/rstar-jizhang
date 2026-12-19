@@ -14709,7 +14709,6 @@ mod tests {
         conn
     }
 
-    #[path = "../../wp07_tests.rs"]
     mod wp07_tests;
 
     #[test]
