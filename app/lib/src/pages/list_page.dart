@@ -707,9 +707,18 @@ class _ListPageState extends State<ListPage> {
   }
 
   /// 点行 / 新建：进记一笔编辑页，返回 true（改过）则重载。
-  Future<void> _openCreate([int? editId]) async {
+  Future<void> _openCreate([int? editId]) => _openCreateWith(editId: editId);
+
+  /// 进记一笔页（支持按账户预选 `initialAccountId`；普通入口保持传 int/null）。
+  Future<void> _openCreateWith({int? editId, int? initialAccountId}) async {
+    final Object? args = initialAccountId != null
+        ? <String, Object?>{
+            'editId': ?editId,
+            'initialAccountId': initialAccountId,
+          }
+        : editId;
     final saved = await Navigator.of(context)
-        .pushNamed('/create', arguments: editId);
+        .pushNamed('/create', arguments: args);
     if (saved == true && mounted) await _reload();
   }
 
@@ -1866,8 +1875,9 @@ class _ListPageState extends State<ListPage> {
     final account = _drillAccount;
     switch (value) {
       case _accMenuAddEntry:
-        // CreatePage/main.dart 暂未接入 initialAccountId 传参，先按现有 /create 打开。
-        await _openCreate();
+        await _openCreateWith(
+          initialAccountId: account?.id ?? _drill.accountId,
+        );
       case _accMenuEdit:
         if (account != null) await _accountEdit(account);
       case _accMenuReconcile:

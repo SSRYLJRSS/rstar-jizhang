@@ -18,7 +18,7 @@ AppBar：☰  账本名▾ …………  ⊕新建账户
 ```
 
 - 点账户行 → 进入账户专属明细流水页（通过 `/list` 路由 `arguments` Map 传 `accountId` 与 `title`；`ListDrillFilter.fromRoute` 解析器另兼容查询串，但当前 `main.dart` 未配置 `onGenerateRoute`，生产端 `pushNamed('/list?accountId=...')` 不可达）；默认浏览本月，可切换「本月 / 全部」；命中来源腿 `accountId` 与转账转入目标腿 `targetAccountId`（转入目标腿标注「转入」方向）。
-- 账户专属明细流水页顶栏 `⋮` 菜单保留原账户全部操作：按此账户记一笔（当前仍按既有 `/create` 打开，预选 `initialAccountId` 路由待后续集成收口）、编辑账户、对账、撤销对账（已核对时显示）、标记/取消核对、信用卡年费规则/进度（信用卡时显示）。
+- 账户专属明细流水页顶栏 `⋮` 菜单保留原账户全部操作：按此账户记一笔（经 `/create` 路由传 `{'initialAccountId': account.id}` 预选当前账户）、编辑账户、对账、撤销对账（已核对时显示）、标记/取消核对、信用卡年费规则/进度（信用卡时显示）。
 - 点组头 → 折叠/展开（状态本地保存）；可拖动时长按账户行约 300ms 组内排序。
 - 信用卡还款日提醒基于本地日历（UTC 纯日期差值）支持跨月倒计时（如月末 30 号提示次月 2 号还款），并对短月月末按当月天数钳位（如 4/30 对应 31 号、平年 2/28 与闰年 2/29 对应 30/31 号均当天提醒）。
 - 账户编辑表单对接三态 `AccountSaveInput`：当前仅 `sharedLimitGroup` 与 `expireDateMs` 提供 UI 清空入口并显式传 `clear*=true`；`cardNum` 无输入/清空 UI，保留三态字段并按原值回传（生产路径 `clearCardNum` 恒 false）；`maxLimit` 禁止负数并报红字；对账弹窗自持控制器并在非法输入时保留原文与错误提示。

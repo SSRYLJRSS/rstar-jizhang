@@ -7,6 +7,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/main.dart' show parseCreateRouteArgs;
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
@@ -265,6 +266,165 @@ void main() {
       expect(find.text('Undo reconciliation'), findsOneWidget);
       expect(find.text('Unmark checked'), findsOneWidget);
       expect(find.text('Annual fee'), findsOneWidget);
+    });
+
+    test(
+      'parseCreateRouteArgs 兼容 int editId 与 Map{editId, initialAccountId}',
+      () {
+        expect(parseCreateRouteArgs(42), (editId: 42, initialAccountId: null));
+        expect(parseCreateRouteArgs(<String, Object?>{'editId': 9}), (
+          editId: 9,
+          initialAccountId: null,
+        ));
+        expect(parseCreateRouteArgs(<String, Object?>{'initialAccountId': 3}), (
+          editId: null,
+          initialAccountId: 3,
+        ));
+        expect(
+          parseCreateRouteArgs(<String, Object?>{
+            'editId': 9,
+            'initialAccountId': 3,
+          }),
+          (editId: 9, initialAccountId: 3),
+        );
+        expect(parseCreateRouteArgs(null), (
+          editId: null,
+          initialAccountId: null,
+        ));
+        expect(parseCreateRouteArgs('bad'), (
+          editId: null,
+          initialAccountId: null,
+        ));
+        expect(parseCreateRouteArgs(<String, Object?>{}), (
+          editId: null,
+          initialAccountId: null,
+        ));
+        expect(
+          parseCreateRouteArgs(<String, Object?>{
+            'editId': 'x',
+            'initialAccountId': 'y',
+          }),
+          (editId: null, initialAccountId: null),
+        );
+      },
+    );
+
+    testWidgets('账户菜单「按此账户记一笔」向 /create 传 initialAccountId 并返回刷新', (
+      tester,
+    ) async {
+      final pushedCreateArgs = <Object?>[];
+      var monthLoads = 0;
+      final day1 = DateTime(2026, 3, 10, 9, 30).millisecondsSinceEpoch;
+      final creditCard = _acc(id: 2, name: 'Visa', kind: 2, checked: true);
+      final expense = _det(
+        id: 10,
+        detailType: 0,
+        amountCents: 3000,
+        timeMs: day1,
+        accountId: 2,
+        categoryName: 'Lunch',
+        accountName: 'Visa',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+          theme: buildLightTheme(),
+          onGenerateRoute: (settings) {
+            if (settings.name == '/create') {
+              pushedCreateArgs.add(settings.arguments);
+              final parsed = parseCreateRouteArgs(settings.arguments);
+              return MaterialPageRoute<bool>(
+                settings: settings,
+                builder: (ctx) => Scaffold(
+                  body: Column(
+                    children: <Widget>[
+                      Text(
+                        'create:edit=${parsed.editId},acc=${parsed.initialAccountId}',
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: const Text('mock-save'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return MaterialPageRoute<void>(
+              settings: const RouteSettings(
+                name: '/list',
+                arguments: <String, Object>{'accountId': 2, 'title': 'Visa'},
+              ),
+              builder: (_) => ListPage(
+                initialInfo: _testInfo,
+                loadAccountRows: (_) async => <AccountRowDto>[creditCard],
+                loadMonth:
+                    ({
+                      required int bookId,
+                      required int startMs,
+                      required int endMs,
+                      required int year,
+                      required int month,
+                      required int utcOffsetMs,
+                    }) async {
+                      monthLoads++;
+                      return MonthDetailDto(
+                        year: year,
+                        month: month,
+                        monthStartMs: startMs,
+                        monthEndMs: endMs,
+                        expenseCents: 3000,
+                        incomeCents: 0,
+                        transferCents: 0,
+                        days: <DayGroupDto>[
+                          DayGroupDto(
+                            year: 2026,
+                            month: 3,
+                            day: 10,
+                            weekdayIndex: 2,
+                            expenseCents: 3000,
+                            incomeCents: 0,
+                            rows: <DetailDto>[expense],
+                          ),
+                        ],
+                      );
+                    },
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(monthLoads, 1);
+
+      // 账户菜单 → 按此账户记一笔 → 传 Map{initialAccountId: 2} 且保存返回触发重载。
+      await tester.tap(find.byKey(const Key('listAccountMenu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add entry for account'));
+      await tester.pumpAndSettle();
+      expect(pushedCreateArgs.last, <String, Object?>{'initialAccountId': 2});
+      expect(find.text('create:edit=null,acc=2'), findsOneWidget);
+      await tester.tap(find.text('mock-save'));
+      await tester.pumpAndSettle();
+      expect(monthLoads, 2);
+
+      // 点明细行仍传 int editId（向后兼容）。
+      await tester.tap(find.text('Lunch'));
+      await tester.pumpAndSettle();
+      expect(pushedCreateArgs.last, 10);
+      expect(find.text('create:edit=10,acc=null'), findsOneWidget);
+      await tester.tap(find.text('mock-save'));
+      await tester.pumpAndSettle();
+      expect(monthLoads, 3);
+
+      // 点 FAB 仍传 null。
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(pushedCreateArgs.last, isNull);
+      expect(find.text('create:edit=null,acc=null'), findsOneWidget);
     });
   });
 

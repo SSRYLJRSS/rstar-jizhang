@@ -64,6 +64,26 @@ import 'src/theme_controller.dart';
 import 'src/update/update_flow.dart';
 import 'src/update/update_prompt_host.dart';
 
+/// `/create` 路由解析后的参数（兼容旧 `int` editId 与新 Map 传参）。
+typedef CreateRouteArgs = ({int? editId, int? initialAccountId});
+
+/// 解析 `/create` 路由参数：`int` 视为编辑明细 id；`Map` 读取可选 `editId` 与
+/// `initialAccountId`；其余情况返回两者均为 null。
+CreateRouteArgs parseCreateRouteArgs(Object? arguments) {
+  if (arguments is int) {
+    return (editId: arguments, initialAccountId: null);
+  }
+  if (arguments is Map) {
+    final editId = arguments['editId'];
+    final initialAccountId = arguments['initialAccountId'];
+    return (
+      editId: editId is int ? editId : null,
+      initialAccountId: initialAccountId is int ? initialAccountId : null,
+    );
+  }
+  return (editId: null, initialAccountId: null);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 初始化 FRB（加载 librstar_bridge.so，stem 由 codegen 生成）
@@ -380,10 +400,16 @@ class _RstarAppState extends State<RstarApp> {
           routes: {
             // '/' = 应用外壳（WP-17 / ADR-0017 D1）：抽屉 + 顶栏 + 三 Tab + FAB
             '/': (ctx) => const UpdatePromptHost(child: AppShell()),
-            // 记一笔：新建 / 编辑双模式，arguments = 明细 id（可空）
-            '/create': (ctx) => CreatePage(
-              editId: ModalRoute.of(ctx)?.settings.arguments as int?,
-            ),
+            // /create：新建/编辑；arguments 可为明细 id(int) 或 Map{editId, initialAccountId}
+            '/create': (ctx) {
+              final args = parseCreateRouteArgs(
+                ModalRoute.of(ctx)?.settings.arguments,
+              );
+              return CreatePage(
+                editId: args.editId,
+                initialAccountId: args.initialAccountId,
+              );
+            },
             '/list': (ctx) => const ListPage(),
             // 日历：账单月网格 + 支出热力 + 当日明细（F1-07）
             '/calendar': (ctx) => const CalendarPage(),
