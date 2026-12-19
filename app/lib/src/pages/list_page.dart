@@ -1,21 +1,27 @@
-// 明细列表页（WP-19 重写）：规格 `docs/ui-spec/05-spec-list-search.md` §1。
+// 明细列表页（WP-19 重写；WP-11a 升级账户即流水、全量扁平金额排序与批量 UX）：
+// 规格 `docs/ui-spec/05-spec-list-search.md` §1。
 //
 // 结构：
-//   AppBar      ← 明细 …………… 🔍（/search）  🗓（月份选择）  ⋮（更多 → 批量管理）；
+//   AppBar      ← 明细（账户流水模式显示「明细 · 账户名」）…… 🔍（/search）
+//                 🗓（按月时显示月份选择）  ☑（批量管理直接入口）
+//                 ⋮（仅账户流水模式：按此账户记一笔/编辑/对账/撤销对账/核对/年费）；
 //                 批量态换成「全选 / 取消」
-//   月份条      ‹ 2026-11 ›（点月份标题弹选择器）；报表/日钻取时改为显式窗口条
+//   期间条      账户流水非显式窗口态显示「本月 / 全部」切换；
+//               按月时显示 ‹ 2026-11 ›（点月份标题弹选择器），显式窗口钻取时改为窗口条
 //   Header 卡   收入 / 支出 / 结余 三列 StatTile + 「明细 … 排序：时间/金额」
-//   日分组卡    DayGroupCard（日期头 + 收/支合计）+ DetailRow 行
+//   列表主体    时间档为日分组卡 DayGroupCard（日期头 + 收/支合计）+ DetailRow 行；
+//               金额档为当前窗口全量扁平卡（大额降序，行内显示 MM-dd HH:mm）
 //   空态        EmptyState「本月还没有记录」/ 钻取态「当前条件下没有记录」
 //
 // 钻取（03-data-contracts §5）：路由参数 bookId/startMs/endMs/title/detailType/
 // groupId/categoryId/accountId/emptyDimension 为纯 Dart 参数；显式
-// startMs/endMs 必须原样进 `dayGroupsWindow`，不按账单月反推（ADR-0081 后仅三维）。
+// startMs/endMs 必须原样进 `dayGroupsWindow`，不按账单月反推（ADR-0081 后仅三维）；
+// `accountId` 同时匹配来源腿与转账转入目标腿（目标腿标注「转入」方向，A04）。
 //
 // 纪律：
 // - 窗口由 Dart `calendar.dart` 按本地时区算好，bridge 只按显式区间分组/合计；
 // - 金额一律 int 分，支出红 / 收入绿（Tokens）；时间一律毫秒 UTC（ADR-8）；
-// - 排序只在 Dart 侧做（不动 Rust，WP-19 任务书 §1）；
+// - 排序只在 Dart 侧做（不动 Rust）；
 // - 视觉只用 design/tokens.dart 与 design/components/（页面内无颜色/圆角/字号字面量）。
 library;
 

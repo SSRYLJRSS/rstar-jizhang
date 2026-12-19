@@ -269,20 +269,73 @@ void main() {
   });
 
   group('A12 + 账户页纯 Bug', () {
-    test('跨月还款日提醒（12月30日提醒次月2日 / 平年2月28日提醒3月2日）', () {
+    test('跨月还款日与短月月末钳位提醒（含当天、未来 3 天及账单日）', () {
       const s = RstarStringsEn();
-      final card = _acc(id: 1, name: 'CMB', kind: 2, repayDate: 2);
+      final card2 = _acc(id: 1, name: 'CMB', kind: 2, repayDate: 2);
       expect(
-        creditTipForDate(<AccountRowDto>[card], DateTime(2026, 12, 30), s),
+        creditTipForDate(<AccountRowDto>[card2], DateTime(2026, 12, 30), s),
         s.creditRepayNextMonthSoon('CMB', 3),
       );
       expect(
-        creditTipForDate(<AccountRowDto>[card], DateTime(2026, 2, 28), s),
+        creditTipForDate(<AccountRowDto>[card2], DateTime(2026, 2, 28), s),
         s.creditRepayNextMonthSoon('CMB', 2),
       );
       expect(
-        creditTipForDate(<AccountRowDto>[card], DateTime(2026, 3, 2), s),
+        creditTipForDate(<AccountRowDto>[card2], DateTime(2028, 2, 29), s),
+        s.creditRepayNextMonthSoon('CMB', 2),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card2], DateTime(2026, 3, 2), s),
         s.creditRepayToday('CMB'),
+      );
+
+      // 短月月末钳位：当天提醒（4/30<-31、平年 2/28<-30/31、闰年 2/29<-30/31）。
+      final card30 = _acc(id: 2, name: 'C30', kind: 2, repayDate: 30);
+      final card31 = _acc(id: 3, name: 'C31', kind: 2, repayDate: 31);
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2026, 4, 30), s),
+        s.creditRepayToday('C31'),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card30], DateTime(2026, 2, 28), s),
+        s.creditRepayToday('C30'),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2026, 2, 28), s),
+        s.creditRepayToday('C31'),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card30], DateTime(2028, 2, 29), s),
+        s.creditRepayToday('C30'),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2028, 2, 29), s),
+        s.creditRepayToday('C31'),
+      );
+
+      // 短月月末未来 1..3 天提醒同样按钳位有效日计算。
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2026, 4, 28), s),
+        s.creditRepaySoon('C31', 2),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2026, 2, 26), s),
+        s.creditRepaySoon('C31', 2),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[card31], DateTime(2028, 2, 26), s),
+        s.creditRepaySoon('C31', 3),
+      );
+
+      // billingDate 短月月末钳位当天提醒。
+      final billCard = _acc(id: 4, name: 'B31', kind: 2, billingDate: 31);
+      expect(
+        creditTipForDate(<AccountRowDto>[billCard], DateTime(2026, 4, 30), s),
+        s.creditBillToday('B31'),
+      );
+      expect(
+        creditTipForDate(<AccountRowDto>[billCard], DateTime(2026, 2, 28), s),
+        s.creditBillToday('B31'),
       );
     });
 

@@ -96,7 +96,7 @@ int? _parseCentsText(String raw, {int decimals = 2}) =>
   return (null, false);
 }
 
-/// 本地日历计算今天或未来 3 天内（含跨月）的信用卡账单日 / 还款日提醒。
+/// 本地日历计算今天或未来 3 天内（含跨月及短月月末钳位）的信用卡账单日 / 还款日提醒。
 ///
 /// 使用 UTC 纯日期做差值，避免夏令时切换造成 ±1 小时导致天数偏差。
 String? creditTipForDate(
@@ -110,17 +110,22 @@ String? creditTipForDate(
   final nextMonth = now.month == 12 ? 1 : now.month + 1;
   final daysInNextMonth = DateTime.utc(nextYear, nextMonth + 1, 0).day;
 
-  // 当天还款/账单优先于未来 1..3 天提醒。
+  int clampDay(int dayOfMonth, int maxDays) =>
+      dayOfMonth > maxDays ? maxDays : dayOfMonth;
+
+  // 当天还款/账单（按当月天数钳位后的有效日）优先于未来 1..3 天提醒。
   for (final a in accounts) {
     if (a.kind != _kindCreditCard) continue;
-    if (a.repayDate == now.day) return s.creditRepayToday(a.name);
-    if (a.billingDate == now.day) return s.creditBillToday(a.name);
+    if (a.repayDate > 0 && clampDay(a.repayDate, daysInMonth) == now.day) {
+      return s.creditRepayToday(a.name);
+    }
+    if (a.billingDate > 0 && clampDay(a.billingDate, daysInMonth) == now.day) {
+      return s.creditBillToday(a.name);
+    }
   }
   for (final a in accounts) {
     if (a.kind != _kindCreditCard || a.repayDate <= 0) continue;
-    final repayDayThisMonth = a.repayDate > daysInMonth
-        ? daysInMonth
-        : a.repayDate;
+    final repayDayThisMonth = clampDay(a.repayDate, daysInMonth);
     if (repayDayThisMonth > now.day) {
       final delta = DateTime.utc(
         now.year,
@@ -128,10 +133,8 @@ String? creditTipForDate(
         repayDayThisMonth,
       ).difference(today).inDays;
       if (delta >= 1 && delta <= 3) return s.creditRepaySoon(a.name, delta);
-    } else if (a.repayDate < now.day || repayDayThisMonth < now.day) {
-      final repayDayNextMonth = a.repayDate > daysInNextMonth
-          ? daysInNextMonth
-          : a.repayDate;
+    } else if (repayDayThisMonth < now.day) {
+      final repayDayNextMonth = clampDay(a.repayDate, daysInNextMonth);
       final delta = DateTime.utc(
         nextYear,
         nextMonth,
@@ -1717,8 +1720,8 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     try {
       final e = widget.edit;
       final isEdit = e != null;
-      // 三个隐藏状态（卡号 / 账单日归属 / 还款日类型）仍按三态契约回传（A12）：
-      // 有值传更新值，编辑态清空原非空值传 clear=true，未动过的空值保持 null/false。
+      // 三个隐藏状态无 UI：`cardNum` 为三态字段（无清空入口，保持原值回传）；
+      // `billingDayMode` / `repayDayType` 为普通整型（无 clear 字段，按原值回传）。
       final (cardNum, clearCardNum) = _triStateString(
         _cardNum.text,
         e?.cardNum,
