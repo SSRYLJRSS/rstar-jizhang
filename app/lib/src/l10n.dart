@@ -3601,6 +3601,635 @@ abstract class RstarStrings {
 
   /// 订阅错误：通用兜底。
   String get autoSubErrorGeneric;
+
+  // ---- Batch 3 预登记文案（3-Pre：WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b） ----
+
+  // -- WP-09：数据库救援页（A17）与首页截断提示（UX-03） --
+  /// 救援页标题。
+  String get rescuePageTitle;
+
+  /// 救援页副标题说明。
+  String get rescueSubtitle;
+
+  /// 阻塞原因：损坏候选或未完成换库。
+  String get rescueReasonCorruptCandidate;
+
+  /// 阻塞原因：回滚未完成标记。
+  String get rescueReasonRollbackIncomplete;
+
+  /// 阻塞原因：规则状态待救援。
+  String get rescueReasonRulesBlocked;
+
+  /// 存在未完成恢复日志的提示。
+  String get rescueJournalPendingNotice;
+
+  /// 已存在隔离目录的提示。
+  String get rescueQuarantinePresentNotice;
+
+  /// 候选脱敏展示提示（不含绝对路径）。
+  String get rescuePrivacyRedactedHint;
+
+  /// 救援步骤：校验。
+  String get rescueStepVerify;
+
+  /// 救援步骤：预览计数与摘要。
+  String get rescueStepPreview;
+
+  /// 救援步骤：二次确认恢复。
+  String get rescueStepConfirm;
+
+  /// 救援步骤：清理损坏现场。
+  String get rescueStepCleanup;
+
+  /// 可用候选列表标题。
+  String get rescueCandidatesTitle;
+
+  /// 候选列表空态。
+  String get rescueCandidatesEmpty;
+
+  /// 候选来源：恢复日志回滚副本。
+  String get rescueSourceJournalRollback;
+
+  /// 候选来源：恢复日志工作副本。
+  String get rescueSourceJournalWork;
+
+  /// 候选来源：数据库回滚副本。
+  String get rescueSourceDbRollback;
+
+  /// 候选来源：v12 升级安全副本。
+  String get rescueSourceV12Safety;
+
+  /// 候选来源：v13 升级安全副本。
+  String get rescueSourceV13Safety;
+
+  /// 候选来源：恢复前安全副本。
+  String get rescueSourceRestoreSafety;
+
+  /// 候选来源：备份安全副本。
+  String get rescueSourceBackupSafety;
+
+  /// 候选来源：未知或兜底。
+  String get rescueSourceUnknown;
+
+  /// 候选元数据摘要（大小与修改时间，脱敏）。
+  String rescueCandidateMeta(String size, String modified);
+
+  /// 触发候选只读校验按钮。
+  String get rescueVerifyAction;
+
+  /// 正在校验候选副本提示。
+  String get rescueVerifying;
+
+  /// 候选校验失败提示。
+  String get rescueVerifyFailed;
+
+  /// 校验预览区标题。
+  String get rescuePreviewTitle;
+
+  /// quick_check 完整性通过。
+  String get rescuePreviewQuickCheckOk;
+
+  /// quick_check 完整性未通过。
+  String get rescuePreviewQuickCheckFailed;
+
+  /// 候选 schema 版本摘要。
+  String rescuePreviewSchema(int version);
+
+  /// 候选需在沙箱升级至目标版本提示。
+  String rescuePreviewUpgradeRequired(int from, int to);
+
+  /// 候选账本与明细脱敏计数。
+  String rescuePreviewCounts(int books, int details);
+
+  /// 候选 SHA-256 前缀指纹。
+  String rescuePreviewFingerprint(String prefix);
+
+  /// 二次确认恢复弹窗标题。
+  String get rescueRestoreConfirmTitle;
+
+  /// 二次确认恢复弹窗正文。
+  String get rescueRestoreConfirmBody;
+
+  /// 执行恢复按钮。
+  String get rescueRestoreAction;
+
+  /// 正在恢复提示。
+  String get rescueRestoring;
+
+  /// 恢复成功提示。
+  String get rescueRestoreDone;
+
+  /// 恢复失败提示。
+  String get rescueRestoreFailed;
+
+  /// 恢复完成后进入账本按钮。
+  String get rescueContinueToApp;
+
+  /// 清理损坏现场标题。
+  String get rescueCleanupTitle;
+
+  /// 清理或保留现场说明。
+  String get rescueCleanupHint;
+
+  /// 清理损坏现场按钮。
+  String get rescueCleanupAction;
+
+  /// 取消清理并保留现场按钮。
+  String get rescueCleanupKeepAction;
+
+  /// 确认清理弹窗标题。
+  String get rescueCleanupConfirmTitle;
+
+  /// 确认清理弹窗正文。
+  String get rescueCleanupConfirmBody;
+
+  /// 清理成功提示。
+  String get rescueCleanupDone;
+
+  /// 已保留现场提示。
+  String get rescueCleanupKept;
+
+  /// 清理失败提示。
+  String get rescueCleanupFailed;
+
+  /// 放弃救援并清理现场按钮。
+  String get rescueAbandonAction;
+
+  /// 确认放弃救援弹窗标题。
+  String get rescueAbandonConfirmTitle;
+
+  /// 确认放弃救援弹窗正文。
+  String get rescueAbandonConfirmBody;
+
+  /// 规则恢复阻塞指引标题。
+  String get rescueRulesGuideTitle;
+
+  /// 规则恢复阻塞指引正文。
+  String get rescueRulesGuideBody;
+
+  /// 正在扫描救援信息提示。
+  String get rescueLoading;
+
+  /// 扫描救援信息失败提示。
+  String get rescueLoadFailed;
+
+  /// RESCUE_ERR:corrupt_candidate 文案。
+  String get rescueErrCorruptCandidate;
+
+  /// RESCUE_ERR:rollback_incomplete 文案。
+  String get rescueErrRollbackIncomplete;
+
+  /// RESCUE_ERR:rules_rescue_blocked 文案。
+  String get rescueErrRulesBlocked;
+
+  /// 救援页普通 IO 错误兜底。
+  String get rescueErrGenericIo;
+
+  /// 首页截断日剩余笔数提示（UX-03）。
+  String homeDayMoreEntries(int count);
+
+  // -- WP-10：记一笔全链条、模板、退款、成员与计算器 --
+  /// 跨账本编辑顶部账本提示（A08）。
+  String createCrossBookBadge(String name);
+
+  /// 跨账本只读审计本提示（A08）。
+  String get createCrossBookReadonlyHint;
+
+  /// 编辑单笔明细禁用组合账户提示（A09）。
+  String get createComboLockedForSingle;
+
+  /// 编辑已有组合禁用单账户切换提示（A09）。
+  String get createSingleLockedForCombo;
+
+  /// 新建态组合底栏改回单账户按钮（A09）。
+  String get comboRevertToSingle;
+
+  /// 组合分片金额须大于 0 校验。
+  String get comboPartAmountMustPositive;
+
+  /// 模板项目在当前账本缺失或重名置空提示（A06）。
+  String templateMappingZeroedHint(String missing);
+
+  /// 模板金额无法沿用置 0 提示（A06）。
+  String get templateMappingAmountZeroedHint;
+
+  /// 默认账户按账本独立保存说明（A15）。
+  String get defaultAccountPerBookHint;
+
+  /// 加载默认账户设置失败提示。
+  String get defaultAccountLoadFailed;
+
+  /// 保存默认账户设置失败提示。
+  String get defaultAccountSaveFailed;
+
+  /// 离开记一笔未保存丢弃确认标题（B05）。
+  String get createDiscardTitle;
+
+  /// 离开记一笔未保存丢弃确认正文（B05）。
+  String get createDiscardBody;
+
+  /// 继续编辑按钮（B05）。
+  String get createKeepEditing;
+
+  /// 放弃更改按钮（B05）。
+  String get createDiscardAction;
+
+  /// 再记保存成功 Toast（B08）。
+  String get entrySavedToast;
+
+  /// 转账隐藏优惠行说明（B09）。
+  String get transferPreferentialHiddenHint;
+
+  /// 历史带优惠转账只读说明（B09）。
+  String get transferPreferentialLegacyReadonly;
+
+  /// 非支出档隐藏报销提示。
+  String get incomeBxHiddenHint;
+
+  /// 历史收入带报销状态编辑说明。
+  String get incomeBxLegacyHint;
+
+  /// 借贷还款日清除按钮。
+  String get loanDueDateClear;
+
+  /// 转账错误槽：请选择转出账户。
+  String get msgSelectSourceAccount;
+
+  /// 计算器除零错误。
+  String get calcErrDivideByZero;
+
+  /// 计算器表达式非法错误。
+  String get calcErrInvalidExpression;
+
+  /// 计算器结果越界错误。
+  String get calcErrOverflow;
+
+  /// 计算器清空键无障碍标签（C）。
+  String get calcClearKey;
+
+  /// 金额弹窗非法输入报错。
+  String get amountInputInvalid;
+
+  /// 金额须大于 0 报错。
+  String get amountMustBePositive;
+
+  /// 定位按钮 tooltip。
+  String get locateTooltip;
+
+  /// 定位失败提示。
+  String get locationFailed;
+
+  /// 照片缺失占位提示。
+  String get photoMissingPlaceholder;
+
+  /// 编辑态顶栏删除按钮 tooltip。
+  String get editEntryDeleteTooltip;
+
+  /// 成员名称不能为空报错。
+  String get memberNameEmpty;
+
+  /// 保存成员失败提示。
+  String get memberSaveFailed;
+
+  /// 加载成员失败提示。
+  String get memberLoadFailed;
+
+  /// 加载模板失败提示。
+  String get templateLoadFailed;
+
+  /// 保存退款失败提示。
+  String get refundSaveFailed;
+
+  /// 撤销退款失败提示。
+  String get refundDeleteFailed;
+
+  // -- WP-11a：账户即流水、明细批量与回收站 6 档原子批量 --
+  /// 账户页入口：查看明细（B01）。
+  String get accountViewEntries;
+
+  /// 账户页入口：按此账户记一笔（B01）。
+  String get accountAddEntryHere;
+
+  /// 转账转入目标腿方向标识（A04）。
+  String get transferIncomingLeg;
+
+  /// 信用卡跨月还款日倒计时提醒。
+  String creditRepayNextMonthSoon(String name, int days);
+
+  /// 清空共享额度组按钮（A12）。
+  String get sharedLimitClear;
+
+  /// 已清空共享额度组提示（A12）。
+  String get sharedLimitCleared;
+
+  /// 共享/信用额度禁止负数报错。
+  String get maxLimitNegativeError;
+
+  /// 对账实际余额格式非法报错。
+  String get reconcileBalanceInvalid;
+
+  /// 明细按全量金额降序排列提示（B06）。
+  String get detailSortAmountFlatHint;
+
+  /// 批量取消核对动作（B10）。
+  String get batchUncheck;
+
+  /// 批量取消核对确认文案。
+  String batchUncheckConfirm(int count);
+
+  /// 批量取消核对成功 Toast。
+  String batchUncheckDone(int count);
+
+  /// 批量改日期保留原时分说明（B10）。
+  String get batchChangeDateKeepTimeHint;
+
+  /// 批量改日期成功 Toast。
+  String batchChangeDateDone(int count);
+
+  /// 通用批量处理成功 Toast。
+  String batchOperationDone(int count);
+
+  /// 批量更新关联组失败提示。
+  String get batchLinkUpdateFailed;
+
+  /// 加载明细列表失败提示。
+  String get listQueryFailed;
+
+  /// 回收站分类页签说明（含大类与小类）。
+  String get recycleTabCategoriesDesc;
+
+  /// 回收站预算页签说明（含预算组与预算项）。
+  String get recycleTabBudgetsDesc;
+
+  /// 回收站批量恢复（scope = 0）。
+  String get recycleBatchRestore;
+
+  /// 回收站批量彻底删除（scope = 0）。
+  String get recycleBatchPurge;
+
+  /// 回收站清空当前页签（scope = 1）。
+  String get recycleClearCurrentTab;
+
+  /// 回收站清空全回收站（scope = 2）。
+  String get recycleClearAll;
+
+  /// 清空当前页签确认标题。
+  String recycleClearTabConfirmTitle(String tab);
+
+  /// 清空当前页签确认正文。
+  String recycleClearTabConfirmBody(String tab, int count);
+
+  /// 清空全回收站二次确认标题。
+  String get recycleClearAllConfirmTitle;
+
+  /// 清空全回收站二次确认正文（含当前账本回收项与全局已删账本）。
+  String recycleClearAllConfirmBody(int bookItems, int deletedBooks);
+
+  /// 批量恢复成功（含连带组合分片数）。
+  String recycleBatchRestored(int affected, int extra);
+
+  /// 批量恢复成功（无连带分片）。
+  String recycleBatchRestoredSimple(int affected);
+
+  /// 批量彻底删除成功。
+  String recycleBatchPurged(int affected);
+
+  /// 整批失败已全部回滚提示（All-or-Nothing）。
+  String recycleBatchFailedAllRolledBack(String reason);
+
+  /// 组合账单整组恢复提示。
+  String get recycleComboRestoreHint;
+
+  /// 退款父单仍在回收站提示（A11）。
+  String get recycleRefundParentDeletedHint;
+
+  /// 回收站单项/批量彻底删除通用确认标题。
+  String get recycleActionPurgeConfirmTitle;
+
+  // -- WP-11b：搜索净收支、筛选芯片条与报销 --
+  /// 搜索结果净支出标注（A05）。
+  String get searchCountedExpense;
+
+  /// 搜索结果净收入标注（A05）。
+  String get searchCountedIncome;
+
+  /// 筛选芯片条目标账本前缀。
+  String filterBookChipPrefix(String name);
+
+  /// 筛选芯片单项移除无障碍标签。
+  String removeFilterChipTooltip(String label);
+
+  /// 高级筛选日期倒挂报错。
+  String get dateRangeInvalid;
+
+  /// 清除分类筛选单项按钮。
+  String get clearCategoryFilter;
+
+  /// 清除账户筛选单项按钮。
+  String get clearAccountFilter;
+
+  /// 搜索结果批量删除确认。
+  String searchBatchDeleteConfirm(int count);
+
+  /// 搜索结果批量删除成功提示。
+  String searchBatchDeleteDone(int count);
+
+  /// 常用筛选跨账本错误。
+  String get savedFilterBookMismatch;
+
+  /// 加载常用筛选失败提示。
+  String get savedFilterLoadFailed;
+
+  /// 筛选页加载账本列表失败提示。
+  String get filterBooksLoadFailed;
+
+  /// 报销页已报销净额标注（bx_state=2，A05）。
+  String get bxDoneNetHint;
+
+  /// 报销页待报销净额标注（A05）。
+  String get bxPendingNetHint;
+
+  /// 更新报销状态失败提示。
+  String get bxUpdateFailed;
+
+  /// 加载报销记录失败提示。
+  String get bxLoadFailed;
+
+  // -- WP-12a：日历休班、节假日隐私（A16）、周期与提醒权限 --
+  /// 日历格法定休息日后缀（calendar_page:643 `' 休'`）。
+  String get calendarDayRestSuffix;
+
+  /// 日历格调休工作日后缀（calendar_page:643 `' 班'`）。
+  String get calendarDayWorkSuffix;
+
+  /// 日历页补记 FAB tooltip。
+  String get calendarAddEntry;
+
+  /// 日历明细加载失败提示。
+  String get calendarLoadFailed;
+
+  /// 节假日联网开关标题（A16）。
+  String get holidayOnlineTitle;
+
+  /// 节假日联网开关副标题（关闭仅用缓存零外联）。
+  String get holidayOnlineSubtitle;
+
+  /// 节假日联网关闭时状态说明。
+  String get holidayOnlineOffHint;
+
+  /// 节假日联网同意弹窗标题。
+  String get holidayOnlineConsentTitle;
+
+  /// 节假日联网同意弹窗正文（含请求域名与用途）。
+  String get holidayOnlineConsentBody;
+
+  /// 节假日联网同意并开启按钮。
+  String get holidayOnlineConsentAgree;
+
+  /// 周期页缺节假日缓存暂停横幅（A16，唯一归属 CyclesPage）。
+  String cycleHolidaySkippedBanner(String years);
+
+  /// 缺缓存横幅操作按钮。
+  String get cycleHolidaySkippedAction;
+
+  /// 节假日缓存恢复后补跑完成提示。
+  String cycleHolidayBackfillDone(int count);
+
+  /// 存量脏周期一键对齐按钮（A10）。
+  String get cycleAlignAction;
+
+  /// 一键对齐保持历史说明（A10）。
+  String get cycleAlignKeepHistoryHint;
+
+  /// 一键对齐成功提示。
+  String cycleAlignDone(int count);
+
+  /// 闪电提前执行确认标题（B10）。
+  String get cycleRunNowConfirmTitle;
+
+  /// 闪电提前执行确认正文（B10）。
+  String cycleRunNowConfirmBody(String name);
+
+  /// 闪电提前执行确认按钮。
+  String get cycleRunNowConfirmAction;
+
+  /// 周期表单校验：名称为空。
+  String get cycleNameRequired;
+
+  /// 周期表单校验：金额须大于 0。
+  String get cycleAmountMustPositive;
+
+  /// 周期表单校验：间隔天数非法。
+  String get cycleCustomDaysInvalid;
+
+  /// 周期表单校验：结束日期早于开始日期。
+  String get cycleEndDateBeforeStart;
+
+  /// 周期表单校验：分期期数非法。
+  String get cycleInstallmentPeriodsInvalid;
+
+  /// 提醒通知权限标题。
+  String get reminderNotifPermTitle;
+
+  /// 提醒通知权限申请说明。
+  String get reminderNotifPermRationale;
+
+  /// 提醒通知权限被拒提示。
+  String get reminderNotifPermDenied;
+
+  /// 跳转系统设置开启权限按钮。
+  String get reminderGoSettings;
+
+  /// 删除自定义提醒确认标题（B10）。
+  String get reminderCustomDeleteTitle;
+
+  /// 删除自定义提醒确认正文（B10）。
+  String reminderCustomDeleteBody(String name);
+
+  /// 加载提醒状态失败提示。
+  String get reminderLoadFailed;
+
+  /// 保存提醒失败提示。
+  String get reminderSaveFailed;
+
+  // -- WP-12b：预算、分类、首页迁移（B07）、导出备份（A14）与自动记账（A07/B10） --
+  /// 月度预算翻月：上一月。
+  String get budgetPrevMonth;
+
+  /// 月度预算翻月：下一月。
+  String get budgetNextMonth;
+
+  /// 编辑预算组操作。
+  String get budgetGroupEdit;
+
+  /// 删除预算组操作。
+  String get budgetGroupDelete;
+
+  /// 删除预算组确认正文。
+  String budgetGroupDeleteConfirm(String name);
+
+  /// 预算组名称不能为空校验。
+  String get budgetGroupNameRequired;
+
+  /// 预算金额须大于 0 校验。
+  String get budgetAmountMustPositive;
+
+  /// 预算自定义周期天数非法校验。
+  String get budgetCustomDaysInvalid;
+
+  /// 加载预算详情失败提示。
+  String get budgetLoadFailed;
+
+  /// 账本名称不能为空校验。
+  String get bookNameRequired;
+
+  /// 账本月起算日非法校验。
+  String get bookMonthStartInvalid;
+
+  /// 重命名一级分类大类操作。
+  String get categoryGroupRename;
+
+  /// 分类大类名称不能为空校验。
+  String get categoryGroupNameRequired;
+
+  /// 加载分类失败提示。
+  String get categoryLoadFailed;
+
+  /// 首页快捷入口升级迁移一次性提示（B07）。
+  String get homeQuickMigratedHint;
+
+  /// 首页快捷入口数量上限说明。
+  String homeQuickMaxHint(int max);
+
+  /// 首页快捷入口已达上限提示。
+  String homeQuickLimitReached(int max);
+
+  /// 导出「本月」副标题（本地起止日期，A14）。
+  String exportRangeMonthSubtitle(String start, String end);
+
+  /// 备份恢复取消提示。
+  String get backupRestoreCancelled;
+
+  /// SAF 另存备份失败提示。
+  String get backupSaveFailed;
+
+  /// 自动记账目标账本已软删横幅（A07）。
+  String get autoTargetBookDeletedBanner;
+
+  /// 自动记账重新选择目标账本按钮（A07）。
+  String get autoTargetBookReselect;
+
+  /// 自动记账草稿丢弃确认标题（B10）。
+  String get autoDraftDiscardTitle;
+
+  /// 自动记账草稿丢弃确认正文（B10）。
+  String get autoDraftDiscardBody;
+
+  /// 自动记账草稿丢弃确认按钮（B10）。
+  String get autoDraftDiscardAction;
+
+  /// 自动记账草稿编辑并确认按钮（B10）。
+  String get autoDraftEditAndConfirm;
 }
 
 /// 中文文案（默认：目标用户与原 App 均为中文）。
@@ -7013,6 +7642,449 @@ class RstarStringsZh extends RstarStrings {
   String get autoSubErrorNotFound => '订阅不存在';
   @override
   String get autoSubErrorGeneric => '操作失败，请重试';
+
+  // ---- Batch 3 预登记文案（3-Pre：WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b） ----
+
+  // -- WP-09：数据库救援页（A17）与首页截断提示（UX-03） --
+  @override
+  String get rescuePageTitle => '数据库救援';
+  @override
+  String get rescueSubtitle => '检测到启动异常，已暂停进入账本以保护现有数据';
+  @override
+  String get rescueReasonCorruptCandidate => '检测到未完成的换库或损坏的数据文件，请选择安全副本校验后恢复';
+  @override
+  String get rescueReasonRollbackIncomplete =>
+      '检测到回滚未完成标记（.rollback-incomplete），请勿直接覆盖数据并选择安全副本救援';
+  @override
+  String get rescueReasonRulesBlocked => '自动记账规则状态处于待救援阻塞态，请先完成规则与数据救援';
+  @override
+  String get rescueJournalPendingNotice => '检测到未完成的恢复日志，已优先列出日志指向的候选副本';
+  @override
+  String get rescueQuarantinePresentNotice => '已存在隔离目录，恢复时将保留现有隔离内容';
+  @override
+  String get rescuePrivacyRedactedHint => '出于隐私与安全考虑，仅展示脱敏元数据与指纹，不显示本机绝对路径';
+  @override
+  String get rescueStepVerify => '校验';
+  @override
+  String get rescueStepPreview => '预览';
+  @override
+  String get rescueStepConfirm => '确认恢复';
+  @override
+  String get rescueStepCleanup => '清理现场';
+  @override
+  String get rescueCandidatesTitle => '可用安全副本';
+  @override
+  String get rescueCandidatesEmpty => '未找到可用的安全副本，请保留现场并从外部备份恢复';
+  @override
+  String get rescueSourceJournalRollback => '恢复日志回滚副本';
+  @override
+  String get rescueSourceJournalWork => '恢复日志工作副本';
+  @override
+  String get rescueSourceDbRollback => '数据库回滚副本';
+  @override
+  String get rescueSourceV12Safety => 'v12 升级安全副本';
+  @override
+  String get rescueSourceV13Safety => 'v13 升级安全副本';
+  @override
+  String get rescueSourceRestoreSafety => '恢复前安全副本';
+  @override
+  String get rescueSourceBackupSafety => '备份安全副本';
+  @override
+  String get rescueSourceUnknown => '其他安全副本';
+  @override
+  String rescueCandidateMeta(String size, String modified) =>
+      '大小 $size · 修改于 $modified';
+  @override
+  String get rescueVerifyAction => '校验此副本';
+  @override
+  String get rescueVerifying => '正在只读校验候选副本…';
+  @override
+  String get rescueVerifyFailed => '候选副本校验未通过';
+  @override
+  String get rescuePreviewTitle => '校验结果与摘要';
+  @override
+  String get rescuePreviewQuickCheckOk => '完整性检查（quick_check）：通过';
+  @override
+  String get rescuePreviewQuickCheckFailed => '完整性检查（quick_check）：未通过';
+  @override
+  String rescuePreviewSchema(int version) => '当前结构版本：v$version';
+  @override
+  String rescuePreviewUpgradeRequired(int from, int to) =>
+      '换入前将自动从 v$from 安全升级至 v$to';
+  @override
+  String rescuePreviewCounts(int books, int details) =>
+      '账本 $books 个 · 明细 $details 笔';
+  @override
+  String rescuePreviewFingerprint(String prefix) => 'SHA-256 指纹：$prefix';
+  @override
+  String get rescueRestoreConfirmTitle => '确认恢复此副本';
+  @override
+  String get rescueRestoreConfirmBody => '将把当前异常库隔离保留，并换入已校验的安全副本。确定继续？';
+  @override
+  String get rescueRestoreAction => '确认恢复';
+  @override
+  String get rescueRestoring => '正在隔离原库并恢复安全副本…';
+  @override
+  String get rescueRestoreDone => '安全副本已恢复，点击继续进入账本';
+  @override
+  String get rescueRestoreFailed => '恢复失败，已尝试保留原现场';
+  @override
+  String get rescueContinueToApp => '进入账本';
+  @override
+  String get rescueCleanupTitle => '清理损坏现场';
+  @override
+  String get rescueCleanupHint => '恢复已成功。你可以清理隔离的损坏现场，或取消并暂留以备排查';
+  @override
+  String get rescueCleanupAction => '清理现场';
+  @override
+  String get rescueCleanupKeepAction => '取消并保留';
+  @override
+  String get rescueCleanupConfirmTitle => '确认清理损坏现场';
+  @override
+  String get rescueCleanupConfirmBody => '清理后已隔离的损坏文件将无法再用于排查或回滚，确定继续？';
+  @override
+  String get rescueCleanupDone => '已清理损坏现场';
+  @override
+  String get rescueCleanupKept => '已保留现场文件';
+  @override
+  String get rescueCleanupFailed => '清理失败，现场文件仍已保留';
+  @override
+  String get rescueAbandonAction => '放弃救援并清理现场';
+  @override
+  String get rescueAbandonConfirmTitle => '确认放弃救援';
+  @override
+  String get rescueAbandonConfirmBody => '此操作会清除阻塞标记与隔离文件，请确认已备份重要数据或无须继续恢复';
+  @override
+  String get rescueRulesGuideTitle => '规则恢复阻塞指引';
+  @override
+  String get rescueRulesGuideBody => '检测到自动记账规则与订阅处于回滚未完成状态，完成数据检查前已禁止自动写入';
+  @override
+  String get rescueLoading => '正在扫描可用安全副本…';
+  @override
+  String get rescueLoadFailed => '扫描救援信息失败';
+  @override
+  String get rescueErrCorruptCandidate => '候选副本损坏或校验未通过';
+  @override
+  String get rescueErrRollbackIncomplete => '回滚未完成，已停止写入以保护现场';
+  @override
+  String get rescueErrRulesBlocked => '规则状态待救援，请先完成救援流程';
+  @override
+  String get rescueErrGenericIo => '读取或写入本地文件失败，请检查存储空间后重试';
+  @override
+  String homeDayMoreEntries(int count) => '本天还有 $count 笔';
+
+  // -- WP-10：记一笔全链条、模板、退款、成员与计算器 --
+  @override
+  String createCrossBookBadge(String name) => '正在编辑「$name」中的明细';
+  @override
+  String get createCrossBookReadonlyHint => '该明细所属账本处于只读审计状态，仅可查看';
+  @override
+  String get createComboLockedForSingle => '编辑单笔明细时不支持转为组合账户';
+  @override
+  String get createSingleLockedForCombo => '编辑组合账单时不支持切回单账户';
+  @override
+  String get comboRevertToSingle => '改回单账户';
+  @override
+  String get comboPartAmountMustPositive => '每个分片账户金额须大于 0';
+  @override
+  String templateMappingZeroedHint(String missing) =>
+      '模板中以下项目在当前账本缺失或重名，已置空：$missing';
+  @override
+  String get templateMappingAmountZeroedHint => '模板金额无法沿用至当前账本，已置为 0，请重新确认';
+  @override
+  String get defaultAccountPerBookHint => '默认账户按当前账本单独保存，切换账本互不影响';
+  @override
+  String get defaultAccountLoadFailed => '加载默认账户设置失败';
+  @override
+  String get defaultAccountSaveFailed => '保存默认账户设置失败';
+  @override
+  String get createDiscardTitle => '放弃未保存的更改？';
+  @override
+  String get createDiscardBody => '当前编辑内容尚未保存，离开后将丢失这些改动';
+  @override
+  String get createKeepEditing => '继续编辑';
+  @override
+  String get createDiscardAction => '放弃更改';
+  @override
+  String get entrySavedToast => '已保存';
+  @override
+  String get transferPreferentialHiddenHint => '转账不支持优惠，已隐藏优惠项（手续费仍保留）';
+  @override
+  String get transferPreferentialLegacyReadonly =>
+      '历史转账包含优惠金额，重新保存后优惠将清零，统计保留原记录';
+  @override
+  String get incomeBxHiddenHint => '仅支出支持报销，切换档位已清空报销标记';
+  @override
+  String get incomeBxLegacyHint => '历史收入包含报销状态，未修改时将保留原值，也可手动清空';
+  @override
+  String get loanDueDateClear => '清除还款日';
+  @override
+  String get msgSelectSourceAccount => '请选择转出账户';
+  @override
+  String get calcErrDivideByZero => '不能除以 0';
+  @override
+  String get calcErrInvalidExpression => '计算表达式无效';
+  @override
+  String get calcErrOverflow => '计算结果超出范围';
+  @override
+  String get calcClearKey => '清除';
+  @override
+  String get amountInputInvalid => '请输入有效金额';
+  @override
+  String get amountMustBePositive => '金额须大于 0';
+  @override
+  String get locateTooltip => '获取当前位置';
+  @override
+  String get locationFailed => '获取位置失败，请检查定位权限';
+  @override
+  String get photoMissingPlaceholder => '照片不可用';
+  @override
+  String get editEntryDeleteTooltip => '删除此明细';
+  @override
+  String get memberNameEmpty => '请输入成员名称';
+  @override
+  String get memberSaveFailed => '保存成员失败，请重试';
+  @override
+  String get memberLoadFailed => '加载成员失败，请重试';
+  @override
+  String get templateLoadFailed => '加载模板失败，请重试';
+  @override
+  String get refundSaveFailed => '保存退款失败，请重试';
+  @override
+  String get refundDeleteFailed => '撤销退款失败，请重试';
+
+  // -- WP-11a：账户即流水、明细批量与回收站 6 档原子批量 --
+  @override
+  String get accountViewEntries => '查看明细';
+  @override
+  String get accountAddEntryHere => '按此账户记一笔';
+  @override
+  String get transferIncomingLeg => '转入';
+  @override
+  String creditRepayNextMonthSoon(String name, int days) =>
+      '$name 跨月还款日还有 $days 天';
+  @override
+  String get sharedLimitClear => '清空共享额度组';
+  @override
+  String get sharedLimitCleared => '已清空共享额度组';
+  @override
+  String get maxLimitNegativeError => '额度不能为负数';
+  @override
+  String get reconcileBalanceInvalid => '请输入有效的实际余额';
+  @override
+  String get detailSortAmountFlatHint => '当前按窗口内全量金额降序排列';
+  @override
+  String get batchUncheck => '取消核对';
+  @override
+  String batchUncheckConfirm(int count) => '取消所选 $count 笔明细的核对标记？';
+  @override
+  String batchUncheckDone(int count) => '已取消 $count 笔核对';
+  @override
+  String get batchChangeDateKeepTimeHint => '仅修改日期，保留每笔原有时间（时:分）';
+  @override
+  String batchChangeDateDone(int count) => '已更新 $count 笔日期';
+  @override
+  String batchOperationDone(int count) => '已处理 $count 笔';
+  @override
+  String get batchLinkUpdateFailed => '更新关联组失败，请重试';
+  @override
+  String get listQueryFailed => '加载明细失败，请重试';
+  @override
+  String get recycleTabCategoriesDesc => '含一级大类与二级小类';
+  @override
+  String get recycleTabBudgetsDesc => '含预算组与预算项';
+  @override
+  String get recycleBatchRestore => '批量恢复';
+  @override
+  String get recycleBatchPurge => '批量彻底删除';
+  @override
+  String get recycleClearCurrentTab => '清空当前页签';
+  @override
+  String get recycleClearAll => '清空全回收站';
+  @override
+  String recycleClearTabConfirmTitle(String tab) => '确认清空「$tab」？';
+  @override
+  String recycleClearTabConfirmBody(String tab, int count) =>
+      '将彻底删除当前账本「$tab」中的 $count 项，操作不可恢复';
+  @override
+  String get recycleClearAllConfirmTitle => '确认清空全回收站？';
+  @override
+  String recycleClearAllConfirmBody(int bookItems, int deletedBooks) =>
+      '将彻底删除当前账本全部 $bookItems 项回收内容，以及全局 $deletedBooks 个已删除账本。此操作不可恢复！';
+  @override
+  String recycleBatchRestored(int affected, int extra) =>
+      '已恢复 $affected 项（含连带组合分片 $extra 项）';
+  @override
+  String recycleBatchRestoredSimple(int affected) => '已恢复 $affected 项';
+  @override
+  String recycleBatchPurged(int affected) => '已彻底删除 $affected 项';
+  @override
+  String recycleBatchFailedAllRolledBack(String reason) =>
+      '整批操作失败，已全部回滚且未改动任何数据：$reason';
+  @override
+  String get recycleComboRestoreHint => '该明细属于组合账单，将整组一并恢复';
+  @override
+  String get recycleRefundParentDeletedHint => '原支出单仍在回收站，请先恢复原支出单再恢复此退款记录';
+  @override
+  String get recycleActionPurgeConfirmTitle => '确认彻底删除？';
+
+  // -- WP-11b：搜索净收支、筛选芯片条与报销 --
+  @override
+  String get searchCountedExpense => '计入支出';
+  @override
+  String get searchCountedIncome => '计入收入';
+  @override
+  String filterBookChipPrefix(String name) => '账本：$name';
+  @override
+  String removeFilterChipTooltip(String label) => '移除筛选：$label';
+  @override
+  String get dateRangeInvalid => '起始日期不能晚于截止日期';
+  @override
+  String get clearCategoryFilter => '清除分类筛选';
+  @override
+  String get clearAccountFilter => '清除账户筛选';
+  @override
+  String searchBatchDeleteConfirm(int count) => '删除选中的 $count 笔搜索结果？删除后可在回收站找回';
+  @override
+  String searchBatchDeleteDone(int count) => '已删除 $count 笔明细';
+  @override
+  String get savedFilterBookMismatch => '该常用筛选属于其他账本，请先切换账本或删除';
+  @override
+  String get savedFilterLoadFailed => '加载常用筛选失败，请重试';
+  @override
+  String get filterBooksLoadFailed => '加载账本列表失败，请重试';
+  @override
+  String get bxDoneNetHint => '已报销净额（已扣退款）';
+  @override
+  String get bxPendingNetHint => '待报销净额（已扣退款）';
+  @override
+  String get bxUpdateFailed => '更新报销状态失败，请重试';
+  @override
+  String get bxLoadFailed => '加载报销记录失败，请重试';
+
+  // -- WP-12a：日历休班、节假日隐私（A16）、周期与提醒权限 --
+  @override
+  String get calendarDayRestSuffix => ' 休';
+  @override
+  String get calendarDayWorkSuffix => ' 班';
+  @override
+  String get calendarAddEntry => '补记一笔';
+  @override
+  String get calendarLoadFailed => '加载日历明细失败，请重试';
+  @override
+  String get holidayOnlineTitle => '节假日数据联网';
+  @override
+  String get holidayOnlineSubtitle => '关闭时仅使用本机缓存，不发起任何网络请求';
+  @override
+  String get holidayOnlineOffHint => '已关闭联网：仅使用已缓存的年度节假日数据，零外联';
+  @override
+  String get holidayOnlineConsentTitle => '开启节假日数据联网？';
+  @override
+  String get holidayOnlineConsentBody =>
+      '开启后将向 timor.tech 请求公开年度节假日安排（仅发送年份，不含任何账单或个人数据），用于法定工作日周期与日历休班标记。可随时关闭。';
+  @override
+  String get holidayOnlineConsentAgree => '同意并开启';
+  @override
+  String cycleHolidaySkippedBanner(String years) =>
+      '法定工作日周期因缺少 $years 年度节假日缓存已暂停，点击开启或查看';
+  @override
+  String get cycleHolidaySkippedAction => '开启或查看';
+  @override
+  String cycleHolidayBackfillDone(int count) => '节假日缓存已恢复，已补跑 $count 笔到期周期';
+  @override
+  String get cycleAlignAction => '一键对齐';
+  @override
+  String get cycleAlignKeepHistoryHint => '仅重新对齐下次执行日期，保留已执行次数与全部历史明细';
+  @override
+  String cycleAlignDone(int count) => '已对齐 $count 条周期计划';
+  @override
+  String get cycleRunNowConfirmTitle => '提前执行周期？';
+  @override
+  String cycleRunNowConfirmBody(String name) =>
+      '将立即生成一笔「$name」对应的账单并推进下次执行日期，确定继续？';
+  @override
+  String get cycleRunNowConfirmAction => '立即执行';
+  @override
+  String get cycleNameRequired => '请输入周期名称';
+  @override
+  String get cycleAmountMustPositive => '每期金额须大于 0';
+  @override
+  String get cycleCustomDaysInvalid => '间隔天数须为 1 至 3650 的整数';
+  @override
+  String get cycleEndDateBeforeStart => '结束日期不能早于开始日期';
+  @override
+  String get cycleInstallmentPeriodsInvalid => '分期期数须为正整数';
+  @override
+  String get reminderNotifPermTitle => '通知权限';
+  @override
+  String get reminderNotifPermRationale => '开启通知权限后，才能按时发送每日记账、还款与自定义提醒';
+  @override
+  String get reminderNotifPermDenied => '通知权限已被拒绝，提醒将无法弹出，请前往系统设置开启';
+  @override
+  String get reminderGoSettings => '去设置开启';
+  @override
+  String get reminderCustomDeleteTitle => '删除自定义提醒？';
+  @override
+  String reminderCustomDeleteBody(String name) => '确定删除提醒「$name」？删除后将不再触发';
+  @override
+  String get reminderLoadFailed => '加载提醒状态失败，请重试';
+  @override
+  String get reminderSaveFailed => '保存提醒失败，请重试';
+
+  // -- WP-12b：预算、分类、首页迁移（B07）、导出备份（A14）与自动记账（A07/B10） --
+  @override
+  String get budgetPrevMonth => '上个月';
+  @override
+  String get budgetNextMonth => '下个月';
+  @override
+  String get budgetGroupEdit => '编辑预算组';
+  @override
+  String get budgetGroupDelete => '删除预算组';
+  @override
+  String budgetGroupDeleteConfirm(String name) => '确定删除预算组「$name」？组内预算项将变为未分组';
+  @override
+  String get budgetGroupNameRequired => '请输入预算组名称';
+  @override
+  String get budgetAmountMustPositive => '预算金额须大于 0';
+  @override
+  String get budgetCustomDaysInvalid => '预算周期天数须为正整数';
+  @override
+  String get budgetLoadFailed => '加载预算详情失败，请重试';
+  @override
+  String get bookNameRequired => '请输入账本名称';
+  @override
+  String get bookMonthStartInvalid => '每月起始日须在 1 到 28 之间';
+  @override
+  String get categoryGroupRename => '重命名大类';
+  @override
+  String get categoryGroupNameRequired => '请输入大类名称';
+  @override
+  String get categoryLoadFailed => '加载分类失败，请重试';
+  @override
+  String get homeQuickMigratedHint => '首页快捷入口已升级，原设置入口可从左上角抽屉进入，也可在自定义首页加回';
+  @override
+  String homeQuickMaxHint(int max) => '最多显示 $max 个快捷入口';
+  @override
+  String homeQuickLimitReached(int max) => '已达 $max 个上限，请先移除一个快捷入口';
+  @override
+  String exportRangeMonthSubtitle(String start, String end) =>
+      '当前账单月：$start 至 $end';
+  @override
+  String get backupRestoreCancelled => '已取消恢复';
+  @override
+  String get backupSaveFailed => '另存备份失败，请重试';
+  @override
+  String get autoTargetBookDeletedBanner => '当前默认入账账本已被删除，请在重新选择前暂停自动记账入库';
+  @override
+  String get autoTargetBookReselect => '重新选择账本';
+  @override
+  String get autoDraftDiscardTitle => '丢弃此草稿？';
+  @override
+  String get autoDraftDiscardBody => '丢弃后该条自动记账草稿将被删除且无法恢复';
+  @override
+  String get autoDraftDiscardAction => '丢弃';
+  @override
+  String get autoDraftEditAndConfirm => '编辑并确认';
 }
 
 /// 英文文案。
@@ -10663,4 +11735,512 @@ class RstarStringsEn extends RstarStrings {
   String get autoSubErrorNotFound => 'Subscription not found';
   @override
   String get autoSubErrorGeneric => 'Operation failed; please retry';
+
+  // ---- Batch 3 pre-registered keys (3-Pre: WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b) ----
+
+  // -- WP-09: Database rescue page (A17) & home truncated day hint (UX-03) --
+  @override
+  String get rescuePageTitle => 'Database rescue';
+  @override
+  String get rescueSubtitle =>
+      'Startup issue detected; ledger access is paused to protect your data';
+  @override
+  String get rescueReasonCorruptCandidate =>
+      'An incomplete database swap or damaged file was detected; verify a safe copy before restoring';
+  @override
+  String get rescueReasonRollbackIncomplete =>
+      'An incomplete rollback marker (.rollback-incomplete) was detected; do not overwrite data and restore from a safe copy';
+  @override
+  String get rescueReasonRulesBlocked =>
+      'Auto-bookkeeping rules are blocked pending rescue; complete rule and data rescue first';
+  @override
+  String get rescueJournalPendingNotice =>
+      'Pending restore journal detected; candidates referenced by it are listed first';
+  @override
+  String get rescueQuarantinePresentNotice =>
+      'An existing quarantine folder was detected and will be preserved during restore';
+  @override
+  String get rescuePrivacyRedactedHint =>
+      'Only redacted metadata and fingerprints are shown; absolute paths are hidden for privacy';
+  @override
+  String get rescueStepVerify => 'Verify';
+  @override
+  String get rescueStepPreview => 'Preview';
+  @override
+  String get rescueStepConfirm => 'Confirm';
+  @override
+  String get rescueStepCleanup => 'Cleanup';
+  @override
+  String get rescueCandidatesTitle => 'Available safe copies';
+  @override
+  String get rescueCandidatesEmpty =>
+      'No safe copies found; keep the current state intact and restore from an external backup';
+  @override
+  String get rescueSourceJournalRollback => 'Restore journal rollback copy';
+  @override
+  String get rescueSourceJournalWork => 'Restore journal work copy';
+  @override
+  String get rescueSourceDbRollback => 'Database rollback copy';
+  @override
+  String get rescueSourceV12Safety => 'v12 upgrade safety copy';
+  @override
+  String get rescueSourceV13Safety => 'v13 upgrade safety copy';
+  @override
+  String get rescueSourceRestoreSafety => 'Pre-restore safety copy';
+  @override
+  String get rescueSourceBackupSafety => 'Backup safety copy';
+  @override
+  String get rescueSourceUnknown => 'Other safety copy';
+  @override
+  String rescueCandidateMeta(String size, String modified) =>
+      'Size $size · Modified $modified';
+  @override
+  String get rescueVerifyAction => 'Verify copy';
+  @override
+  String get rescueVerifying => 'Verifying candidate copy (read-only)…';
+  @override
+  String get rescueVerifyFailed => 'Candidate verification failed';
+  @override
+  String get rescuePreviewTitle => 'Verification summary';
+  @override
+  String get rescuePreviewQuickCheckOk =>
+      'Integrity check (quick_check): Passed';
+  @override
+  String get rescuePreviewQuickCheckFailed =>
+      'Integrity check (quick_check): Failed';
+  @override
+  String rescuePreviewSchema(int version) => 'Current schema: v$version';
+  @override
+  String rescuePreviewUpgradeRequired(int from, int to) =>
+      'Will safely upgrade from v$from to v$to before swapping in';
+  @override
+  String rescuePreviewCounts(int books, int details) =>
+      '$books books · $details entries';
+  @override
+  String rescuePreviewFingerprint(String prefix) =>
+      'SHA-256 fingerprint: $prefix';
+  @override
+  String get rescueRestoreConfirmTitle => 'Confirm restore';
+  @override
+  String get rescueRestoreConfirmBody =>
+      'The damaged database will be quarantined and replaced with the verified safe copy. Continue?';
+  @override
+  String get rescueRestoreAction => 'Restore now';
+  @override
+  String get rescueRestoring =>
+      'Quarantining original files and restoring safe copy…';
+  @override
+  String get rescueRestoreDone =>
+      'Safe copy restored; continue to open your ledger';
+  @override
+  String get rescueRestoreFailed =>
+      'Restore failed; original state was kept where possible';
+  @override
+  String get rescueContinueToApp => 'Open ledger';
+  @override
+  String get rescueCleanupTitle => 'Clean up damaged files';
+  @override
+  String get rescueCleanupHint =>
+      'Restore succeeded. You may clean up the quarantined damaged files, or cancel to keep them for troubleshooting';
+  @override
+  String get rescueCleanupAction => 'Clean up';
+  @override
+  String get rescueCleanupKeepAction => 'Keep for now';
+  @override
+  String get rescueCleanupConfirmTitle => 'Confirm cleanup';
+  @override
+  String get rescueCleanupConfirmBody =>
+      'Quarantined damaged files will be permanently removed and cannot be used for troubleshooting. Continue?';
+  @override
+  String get rescueCleanupDone => 'Damaged files cleaned up';
+  @override
+  String get rescueCleanupKept => 'Current files were kept';
+  @override
+  String get rescueCleanupFailed => 'Cleanup failed; files were kept intact';
+  @override
+  String get rescueAbandonAction => 'Abandon rescue and clean up';
+  @override
+  String get rescueAbandonConfirmTitle => 'Confirm abandoning rescue';
+  @override
+  String get rescueAbandonConfirmBody =>
+      'This removes blocking markers and quarantined files; ensure important data is backed up before continuing';
+  @override
+  String get rescueRulesGuideTitle => 'Rule rescue guidance';
+  @override
+  String get rescueRulesGuideBody =>
+      'Auto-bookkeeping rules and subscriptions are in an incomplete rollback state; automatic writes are paused until resolved';
+  @override
+  String get rescueLoading => 'Scanning for safe copies…';
+  @override
+  String get rescueLoadFailed => 'Failed to scan rescue information';
+  @override
+  String get rescueErrCorruptCandidate =>
+      'Candidate copy is damaged or failed verification';
+  @override
+  String get rescueErrRollbackIncomplete =>
+      'Rollback is incomplete; writes are paused to protect data';
+  @override
+  String get rescueErrRulesBlocked =>
+      'Rules are blocked pending rescue; finish rescue first';
+  @override
+  String get rescueErrGenericIo =>
+      'Local file read/write failed; check storage space and retry';
+  @override
+  String homeDayMoreEntries(int count) => '$count more on this day';
+
+  // -- WP-10: Create entry, template, refund, members & calculator --
+  @override
+  String createCrossBookBadge(String name) => 'Editing entry in "$name"';
+  @override
+  String get createCrossBookReadonlyHint =>
+      'This entry belongs to a read-only audit book and cannot be edited';
+  @override
+  String get createComboLockedForSingle =>
+      'Cannot convert an existing single entry to a split-account entry';
+  @override
+  String get createSingleLockedForCombo =>
+      'Cannot switch an existing split-account entry back to a single account';
+  @override
+  String get comboRevertToSingle => 'Switch to single account';
+  @override
+  String get comboPartAmountMustPositive =>
+      'Each split account amount must be greater than 0';
+  @override
+  String templateMappingZeroedHint(String missing) =>
+      'Missing or duplicate template items in this book were cleared: $missing';
+  @override
+  String get templateMappingAmountZeroedHint =>
+      'Template amount could not be applied to this book and was reset to 0';
+  @override
+  String get defaultAccountPerBookHint =>
+      'Default account is saved separately for each book';
+  @override
+  String get defaultAccountLoadFailed =>
+      'Failed to load default account setting';
+  @override
+  String get defaultAccountSaveFailed =>
+      'Failed to save default account setting';
+  @override
+  String get createDiscardTitle => 'Discard unsaved changes?';
+  @override
+  String get createDiscardBody =>
+      'Your changes have not been saved and will be lost if you leave';
+  @override
+  String get createKeepEditing => 'Keep editing';
+  @override
+  String get createDiscardAction => 'Discard';
+  @override
+  String get entrySavedToast => 'Saved';
+  @override
+  String get transferPreferentialHiddenHint =>
+      'Discounts are not supported for transfers and are hidden (fees remain available)';
+  @override
+  String get transferPreferentialLegacyReadonly =>
+      'This legacy transfer has a discount; saving again clears it while keeping historical stats';
+  @override
+  String get incomeBxHiddenHint =>
+      'Only expenses support reimbursement; the flag was cleared on tab switch';
+  @override
+  String get incomeBxLegacyHint =>
+      'This legacy income has a reimbursement flag; leaving it unchanged preserves it, or you can clear it';
+  @override
+  String get loanDueDateClear => 'Clear due date';
+  @override
+  String get msgSelectSourceAccount => 'Select the source account';
+  @override
+  String get calcErrDivideByZero => 'Cannot divide by zero';
+  @override
+  String get calcErrInvalidExpression => 'Invalid expression';
+  @override
+  String get calcErrOverflow => 'Result is out of range';
+  @override
+  String get calcClearKey => 'Clear';
+  @override
+  String get amountInputInvalid => 'Enter a valid amount';
+  @override
+  String get amountMustBePositive => 'Amount must be greater than 0';
+  @override
+  String get locateTooltip => 'Get current location';
+  @override
+  String get locationFailed =>
+      'Failed to get location; check location permission';
+  @override
+  String get photoMissingPlaceholder => 'Photo unavailable';
+  @override
+  String get editEntryDeleteTooltip => 'Delete this entry';
+  @override
+  String get memberNameEmpty => 'Enter a member name';
+  @override
+  String get memberSaveFailed => 'Failed to save member; please retry';
+  @override
+  String get memberLoadFailed => 'Failed to load members; please retry';
+  @override
+  String get templateLoadFailed => 'Failed to load templates; please retry';
+  @override
+  String get refundSaveFailed => 'Failed to save refund; please retry';
+  @override
+  String get refundDeleteFailed => 'Failed to undo refund; please retry';
+
+  // -- WP-11a: Account ledger, batch details & 6-tab atomic recycle bin --
+  @override
+  String get accountViewEntries => 'View entries';
+  @override
+  String get accountAddEntryHere => 'Add entry for account';
+  @override
+  String get transferIncomingLeg => 'Incoming';
+  @override
+  String creditRepayNextMonthSoon(String name, int days) =>
+      '$name payment due in $days days (next month)';
+  @override
+  String get sharedLimitClear => 'Clear shared limit group';
+  @override
+  String get sharedLimitCleared => 'Shared limit group cleared';
+  @override
+  String get maxLimitNegativeError => 'Limit cannot be negative';
+  @override
+  String get reconcileBalanceInvalid => 'Enter a valid actual balance';
+  @override
+  String get detailSortAmountFlatHint =>
+      'Sorted by amount (descending) across the current window';
+  @override
+  String get batchUncheck => 'Uncheck';
+  @override
+  String batchUncheckConfirm(int count) =>
+      'Remove the checked mark from $count selected entries?';
+  @override
+  String batchUncheckDone(int count) => 'Unchecked $count entries';
+  @override
+  String get batchChangeDateKeepTimeHint =>
+      'Only the date changes; each entry keeps its original time';
+  @override
+  String batchChangeDateDone(int count) => 'Updated date for $count entries';
+  @override
+  String batchOperationDone(int count) => 'Updated $count entries';
+  @override
+  String get batchLinkUpdateFailed =>
+      'Failed to update link group; please retry';
+  @override
+  String get listQueryFailed => 'Failed to load entries; please retry';
+  @override
+  String get recycleTabCategoriesDesc => 'Includes groups and subcategories';
+  @override
+  String get recycleTabBudgetsDesc => 'Includes budget groups and items';
+  @override
+  String get recycleBatchRestore => 'Restore selected';
+  @override
+  String get recycleBatchPurge => 'Permanently delete selected';
+  @override
+  String get recycleClearCurrentTab => 'Clear current tab';
+  @override
+  String get recycleClearAll => 'Empty entire recycle bin';
+  @override
+  String recycleClearTabConfirmTitle(String tab) => 'Clear "$tab"?';
+  @override
+  String recycleClearTabConfirmBody(String tab, int count) =>
+      'Permanently delete $count items in "$tab" for the current book. This cannot be undone';
+  @override
+  String get recycleClearAllConfirmTitle => 'Empty entire recycle bin?';
+  @override
+  String recycleClearAllConfirmBody(int bookItems, int deletedBooks) =>
+      'Permanently delete all $bookItems recycled items in the current book and $deletedBooks deleted books globally. This cannot be undone!';
+  @override
+  String recycleBatchRestored(int affected, int extra) =>
+      'Restored $affected items (including $extra linked split parts)';
+  @override
+  String recycleBatchRestoredSimple(int affected) => 'Restored $affected items';
+  @override
+  String recycleBatchPurged(int affected) =>
+      'Permanently deleted $affected items';
+  @override
+  String recycleBatchFailedAllRolledBack(String reason) =>
+      'Batch operation failed; everything was rolled back with no changes: $reason';
+  @override
+  String get recycleComboRestoreHint =>
+      'This entry belongs to a split-account group; the entire group will be restored';
+  @override
+  String get recycleRefundParentDeletedHint =>
+      'The original expense is still in the recycle bin; restore it before restoring this refund';
+  @override
+  String get recycleActionPurgeConfirmTitle => 'Permanently delete?';
+
+  // -- WP-11b: Search net totals, filter chips & reimbursement --
+  @override
+  String get searchCountedExpense => 'Counted expense';
+  @override
+  String get searchCountedIncome => 'Counted income';
+  @override
+  String filterBookChipPrefix(String name) => 'Book: $name';
+  @override
+  String removeFilterChipTooltip(String label) => 'Remove filter: $label';
+  @override
+  String get dateRangeInvalid => 'Start date cannot be after end date';
+  @override
+  String get clearCategoryFilter => 'Clear category filter';
+  @override
+  String get clearAccountFilter => 'Clear account filter';
+  @override
+  String searchBatchDeleteConfirm(int count) =>
+      'Delete $count selected search results? You can restore them from the recycle bin';
+  @override
+  String searchBatchDeleteDone(int count) => 'Deleted $count entries';
+  @override
+  String get savedFilterBookMismatch =>
+      'This saved filter belongs to another book; switch books or delete it';
+  @override
+  String get savedFilterLoadFailed =>
+      'Failed to load saved filters; please retry';
+  @override
+  String get filterBooksLoadFailed => 'Failed to load books; please retry';
+  @override
+  String get bxDoneNetHint => 'Reimbursed net (after refunds)';
+  @override
+  String get bxPendingNetHint => 'Pending net (after refunds)';
+  @override
+  String get bxUpdateFailed =>
+      'Failed to update reimbursement status; please retry';
+  @override
+  String get bxLoadFailed =>
+      'Failed to load reimbursement entries; please retry';
+
+  // -- WP-12a: Calendar holiday badges, privacy (A16), cycles & reminders --
+  @override
+  String get calendarDayRestSuffix => ' Rest';
+  @override
+  String get calendarDayWorkSuffix => ' Work';
+  @override
+  String get calendarAddEntry => 'Add entry for this day';
+  @override
+  String get calendarLoadFailed =>
+      'Failed to load calendar entries; please retry';
+  @override
+  String get holidayOnlineTitle => 'Online holiday data';
+  @override
+  String get holidayOnlineSubtitle =>
+      'Uses local cache only with no network requests when off';
+  @override
+  String get holidayOnlineOffHint =>
+      'Offline mode: uses cached holiday data only, with no network access';
+  @override
+  String get holidayOnlineConsentTitle => 'Enable online holiday data?';
+  @override
+  String get holidayOnlineConsentBody =>
+      'When enabled, Rstar fetches public yearly holiday schedules from timor.tech (sending only the year, no ledger or personal data) for workday cycles and calendar badges. You can turn this off anytime.';
+  @override
+  String get holidayOnlineConsentAgree => 'Agree & enable';
+  @override
+  String cycleHolidaySkippedBanner(String years) =>
+      'Legal-workday cycles are paused because holiday cache for $years is missing; tap to enable or review';
+  @override
+  String get cycleHolidaySkippedAction => 'Enable or review';
+  @override
+  String cycleHolidayBackfillDone(int count) =>
+      'Holiday cache restored; backfilled $count due cycle entries';
+  @override
+  String get cycleAlignAction => 'Align schedule';
+  @override
+  String get cycleAlignKeepHistoryHint =>
+      'Only recalculates the next run date; keeps run count and all historical entries';
+  @override
+  String cycleAlignDone(int count) => 'Aligned $count cycle schedules';
+  @override
+  String get cycleRunNowConfirmTitle => 'Run cycle now?';
+  @override
+  String cycleRunNowConfirmBody(String name) =>
+      'Creates one entry for "$name" immediately and advances its next run date. Continue?';
+  @override
+  String get cycleRunNowConfirmAction => 'Run now';
+  @override
+  String get cycleNameRequired => 'Enter a cycle name';
+  @override
+  String get cycleAmountMustPositive => 'Cycle amount must be greater than 0';
+  @override
+  String get cycleCustomDaysInvalid =>
+      'Interval must be an integer between 1 and 3650';
+  @override
+  String get cycleEndDateBeforeStart => 'End date cannot be before start date';
+  @override
+  String get cycleInstallmentPeriodsInvalid =>
+      'Installment count must be a positive integer';
+  @override
+  String get reminderNotifPermTitle => 'Notification permission';
+  @override
+  String get reminderNotifPermRationale =>
+      'Allow notifications to receive daily bookkeeping, repayment, and custom reminders on time';
+  @override
+  String get reminderNotifPermDenied =>
+      'Notification permission denied; reminders cannot appear. Enable it in system settings';
+  @override
+  String get reminderGoSettings => 'Open settings';
+  @override
+  String get reminderCustomDeleteTitle => 'Delete custom reminder?';
+  @override
+  String reminderCustomDeleteBody(String name) =>
+      'Delete reminder "$name"? It will no longer trigger';
+  @override
+  String get reminderLoadFailed =>
+      'Failed to load reminder status; please retry';
+  @override
+  String get reminderSaveFailed => 'Failed to save reminder; please retry';
+
+  // -- WP-12b: Budgets, categories, home migration (B07), export/backup (A14) & auto drafts (A07/B10) --
+  @override
+  String get budgetPrevMonth => 'Previous month';
+  @override
+  String get budgetNextMonth => 'Next month';
+  @override
+  String get budgetGroupEdit => 'Edit budget group';
+  @override
+  String get budgetGroupDelete => 'Delete budget group';
+  @override
+  String budgetGroupDeleteConfirm(String name) =>
+      'Delete budget group "$name"? Items inside will become ungrouped';
+  @override
+  String get budgetGroupNameRequired => 'Enter a budget group name';
+  @override
+  String get budgetAmountMustPositive => 'Budget amount must be greater than 0';
+  @override
+  String get budgetCustomDaysInvalid =>
+      'Budget period days must be a positive integer';
+  @override
+  String get budgetLoadFailed => 'Failed to load budget details; please retry';
+  @override
+  String get bookNameRequired => 'Enter a book name';
+  @override
+  String get bookMonthStartInvalid =>
+      'Billing month start day must be between 1 and 28';
+  @override
+  String get categoryGroupRename => 'Rename group';
+  @override
+  String get categoryGroupNameRequired => 'Enter a group name';
+  @override
+  String get categoryLoadFailed => 'Failed to load categories; please retry';
+  @override
+  String get homeQuickMigratedHint =>
+      'Home shortcuts have been updated. Settings is in the top-left drawer, and you can add it back in Home settings';
+  @override
+  String homeQuickMaxHint(int max) => 'Up to $max shortcuts can be shown';
+  @override
+  String homeQuickLimitReached(int max) =>
+      'Limit of $max reached; remove a shortcut first';
+  @override
+  String exportRangeMonthSubtitle(String start, String end) =>
+      'Current billing month: $start to $end';
+  @override
+  String get backupRestoreCancelled => 'Restore cancelled';
+  @override
+  String get backupSaveFailed => 'Failed to save backup; please retry';
+  @override
+  String get autoTargetBookDeletedBanner =>
+      'The default target book has been deleted; select a new book to resume auto-bookkeeping writes';
+  @override
+  String get autoTargetBookReselect => 'Select another book';
+  @override
+  String get autoDraftDiscardTitle => 'Discard this draft?';
+  @override
+  String get autoDraftDiscardBody =>
+      'This auto-bookkeeping draft will be deleted and cannot be recovered';
+  @override
+  String get autoDraftDiscardAction => 'Discard';
+  @override
+  String get autoDraftEditAndConfirm => 'Edit & confirm';
 }
