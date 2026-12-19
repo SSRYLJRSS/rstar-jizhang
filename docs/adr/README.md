@@ -7,8 +7,8 @@
 | 编号 | 决策 | 状态 |
 |---|---|---|
 | [0009](ADR-0009-rusqlite.md) | 存储层用 rusqlite 0.37（bundled），单文件 `ledger.db` | 生效 |
-| [0010](ADR-0010-importer-deps.md) | ObjectBox 导入器依赖 heed / flatbuffers / clap（host-only） | 生效 |
-| [0011](ADR-0011-objectbox-lmdb.md) | ObjectBox LMDB 磁盘格式实测结论（解码依据） | 生效 |
+| [0010](ADR-0010-importer-deps.md) | ObjectBox 导入器依赖 heed / flatbuffers / clap（host-only） | 拟被 ADR-0088 取代（草案，待 M-GATE） |
+| [0011](ADR-0011-objectbox-lmdb.md) | ObjectBox LMDB 磁盘格式实测结论（解码依据） | 拟被 ADR-0088 取代（草案，待 M-GATE） |
 | [0012](ADR-0012-eframe-android.md) | eframe/egui + NativeActivity 集成与 JNI 选型 | 被 ADR-0064 取代（代码已删除） |
 | [0013](ADR-0013-ime-result.md) | IME/中文输入验证结果 | 生效 |
 | [0014](ADR-0014-wp05-ui-host-preview.md) | 旧 UI 宿主预览与平台门控 | 被 ADR-0064 取代（代码已删除） |
@@ -29,24 +29,24 @@
 | [0029](ADR-0029-auto-event-identity.md) | 自动记账事件身份与草稿确认幂等 | 接受 |
 | [0030](ADR-0030-validated-backup-restore.md) | 可校验、可回滚的备份恢复 | 接受 |
 | [0031](ADR-0031-non-rmb-ledger-gate.md) | 非人民币账本设计门与只读止血 | 提议（长期方案待定；短期止血已实施） |
-| [0032](ADR-0032-cycle-host-calendar.md) | 周期账单由宿主展开本地日历序列 | 接受 |
+| [0032](ADR-0032-cycle-host-calendar.md) | 周期账单由宿主展开本地日历序列 | 接受（2026-12-19 局部修订草案 · A10） |
 | [0033](ADR-0033-detail-options-persistence.md) | 记一笔选项真实持久化（paid / 还款日 / 不计入） | 接受 |
 | [0034](ADR-0034-budget-total-and-chart-drilldown.md) | 预算总额口径与图表明细下钻 | 接受 |
 | [0035](ADR-0035-pagination-and-member-shares.md) | 分页全量合计与成员分摊一致性 | 接受 |
-| [0036](ADR-0036-release-entry-gating.md) | release 隐藏未完成入口与版本信息单一来源 | 接受 |
+| [0036](ADR-0036-release-entry-gating.md) | release 隐藏未完成入口与版本信息单一来源 | 接受（2026-12-19 局部修订草案 · B04） |
 | [0037](ADR-0037-ui-v5-visual-migration.md) | v5.2 全项目 UI 视觉与选择器迁移 | 已接受 |
 | [0038](ADR-0038-auto-bookkeeping-threading.md) | 自动记账主线程只采集，解析/入库串行后台 | 生效 |
 | [0039](ADR-0039-s0-field-and-legacy-contract.md) | S0 字段与存量兼容决策（借贷角色/双边金额/统计口径） | 已批准（D1/D4 仅隔离副本先行） |
 | [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器）；明文包条款由 0050 部分取代 |
-| [0041](ADR-0041-import-preflight-candidate-publish.md) | 小星导入：冻结预检 / 同盘候选 / 硬对账 / 原子发布 | 已实施（I2 宿主组件） |
+| [0041](ADR-0041-import-preflight-candidate-publish.md) | 小星导入：冻结预检 / 同盘候选 / 硬对账 / 原子发布 | 拟被 ADR-0088 取代（通用备份恢复由 `backup.rs` / ADR-0087 承接） |
 | [0042](ADR-0042-bundle-restore-generations.md) | `.rstar` 整组恢复：照片代 + 持久日志 + 启动收敛 | 已实施（B2 storage 组件） |
-| [0043](ADR-0043-xxjz-lch-device-import.md) | 小星 `.lch` 设备内导入：用户口令 + LMDB 构建补丁 | 已实施（I3）；口令决策被 0044 取代 |
-| [0044](ADR-0044-xxjz-legacy-password-compat.md) | 小星旧版导出包兼容解密（空口令 = 内置固定口令） | 已实施 |
-| [0045](ADR-0045-f1-f2-extension-fields.md) | F1/F2 扩展：优惠/手续费/组合账户/账户表单字段 | 已批准，分步实施 |
+| [0043](ADR-0043-xxjz-lch-device-import.md) | 小星 `.lch` 设备内导入：用户口令 + LMDB 构建补丁 | 拟被 ADR-0088 取代（草案，待 M-GATE） |
+| [0044](ADR-0044-xxjz-legacy-password-compat.md) | 小星旧版导出包兼容解密（空口令 = 内置固定口令） | 拟被 ADR-0088 取代（草案，待 M-GATE） |
+| [0045](ADR-0045-f1-f2-extension-fields.md) | F1/F2 扩展：优惠/手续费/组合账户/账户表单字段 | 已批准，分步实施（2026-12-19 局部修订草案 · A01/A09/B05/B09） |
 | [0046](ADR-0046-receivable-payable-pre.md) | 应收应付（预记）与部分确认 | 已实施 |
-| [0047](ADR-0047-v6-additive-fields.md) | v6 只加不删：关联/对账/预算转移/年费/颜色地址/照片/农历/提醒 | 已实施 |
+| [0047](ADR-0047-v6-additive-fields.md) | v6 只加不删：关联/对账/预算转移/年费/颜色地址/照片/农历/提醒 | 已实施（2026-12-19 局部修订草案 · D6/D8 A16） |
 | [0048](ADR-0048-v7-budget-cycle-detail-completion.md) | v7 只加不删：预算范围/拆分合并/导入批次/共享额度 | 已批准，实施中 |
-| [0049](ADR-0049-import-duplicate-detection.md) | CSV 重复导入识别：账本 + 文件摘要 + 列映射 | 已实施 |
+| [0049](ADR-0049-import-duplicate-detection.md) | CSV 重复导入识别：账本 + 文件摘要 + 列映射 | 已实施（2026-12-19 局部修订草案 · 移除映射列身份） |
 | [0050](ADR-0050-rstar-optional-encryption.md) | `.rstar` 可选加密：v1 加密兼容 + v2 明文；照片代与云上传格式 | 已批准 |
 | [0051](ADR-0051-detail-shop-persistence.md) | 记一笔商家字段接入保存事务（additive `shop_id`） | 已批准 |
 | [0052](ADR-0052-report-title-and-presets.md) | 报表顶栏、个人/商家预设与命名视图 | 已批准 |
@@ -57,14 +57,14 @@
 | [0057](ADR-0057-accessibility-keepalive.md) | 无障碍服务保活：自身前台服务（C2） | 已批准 |
 | [0058](ADR-0058-auto-rules-overlay.md) | 自动记账规则增量覆盖层（C3） | 已批准 |
 | [0059](ADR-0059-notification-listener-fallback.md) | 通知监听兜底（C4） | 已批准 |
-| [0060](ADR-0060-alipay-bill-import.md) | 支付宝账单 CSV 预设导入与行级订单号去重（schema v8） | 已批准 |
+| [0060](ADR-0060-alipay-bill-import.md) | 支付宝账单 CSV 预设导入与行级订单号去重（schema v8） | 拟被 ADR-0088 取代（保留 `import_row_key` 索引供自动记账） |
 | [0061](ADR-0061-v9-balance-reconciliation.md) | schema v9：余额口径统一与 `paid NULL` 语义修正 | 已批准 |
 | [0062](ADR-0062-category-purge-budget-cascade.md) | 分类彻底删除级联删除绑定预算 | 已批准 |
 | [0063](ADR-0063-cross-app-payment-dedupe.md) | 跨 App 付款去重边界：同额提示优先，不自动删账 | 部分实施 |
 | [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
 | [0065](ADR-0065-jni-auto-result-codes.md) | JNI 自动记账返回结果码（未识别/入账/草稿/判重/禁用/转账跳过） | 接受 |
 | [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准 |
-| [0067](ADR-0067-xxjz-sheet-import.md) | 小星记账六表导入：`from_src=6`、只新建账本、batch+book 撤销、UTC+8、照片前缀 | 已批准 |
+| [0067](ADR-0067-xxjz-sheet-import.md) | 小星记账六表导入：`from_src=6`、只新建账本、batch+book 撤销、UTC+8、照片前缀 | 局部拟被 ADR-0088 取代（仅六表导入；照片云同步保持有效） |
 | [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1–4 已实施，真机/真账号验收待授权） |
 | [0069](ADR-0069-notification-entry-split.md) | 通知栏总开关与自动记账拆分：关入口卡片消失、五态卡片、持久暂停、磁贴已取消（关开关提示省电白名单）、28dp 图标、`auto_prefs` 排除系统备份 | 已批准 |
 | [0070](ADR-0070-backup-password-keystore.md) | 备份密码持久化：Android Keystore 包裹 + SharedPreferences 密文；自动备份加密、包含加密包 | 已批准（实现已落地，真机验收待授权） |
@@ -74,14 +74,18 @@
 | [0074](ADR-0074-update-checkpoints.md) | 更新检查点：09:00/16:00 本地检查、漏检补最近一个、失败不推进、F6 详情失败仍提示、根级弹窗与自动开关 | 已批准（已实施） |
 | [0075](ADR-0075-cross-book-transfer-v2.md) | 跨账本转移 v2：自动建字典、组合整组随迁、照片复制（缺失跳过）、`TRANSFER_ERR:<code>:` 错误前缀与只读组合预览接口 | 已批准（Rust 侧已实施） |
 | [0076](ADR-0076-member-tag-shop-retirement-plan-b.md) | 成员/标签/商家入口停用（方案 B）：隐藏 UI、停写默认分摊、真实分摊转移谓词、退款删除守卫与错误映射 | 已实施（owner 2026-12-15 拍板） |
-| [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施） |
+| [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（Stage 1 已实施；2026-12-19 §12 局部修订草案互引 ADR-0088） |
 | [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施） |
 | [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘） |
-| [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（SCOPE59，ADR-0080 留 Stage 3） |
+| [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（2026-12-19 §9.1/§12/§13 局部修订草案，待 M-GATE） |
 | [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界） |
-| [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-18；B1–B4 已实施） |
+| [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-19 §3/§7.3/§8 局部修订草案，待 M-GATE） |
 | [0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md) | 规则包 v1 冻结与校验收紧、删除第三方 JSON5 专有探针并归并格式错误、`versionName`+`versionCode` 三模式贯通与多版本规则组、作者 Skill/零依赖工具/共享向量唯一源 | 已接受（owner 2026-12-18 批准公共边界） |
 | [0085](ADR-0085-fx-default-on-consent.md) | 联网汇率默认开启与首次隐私同意：`enabled` 复合语义（已同意且未显式关闭）、启动同意/拒绝落盘与保留 URL/顺序、设置页手动开启写回、共享不可绕过弹窗（修订 ADR-0077 §10.4） | 已接受（owner 2026-12-19 确认 Q1 与推荐口径） |
+| [0086](ADR-0086-schema-v13-refund-parent-id.md) | schema v13 物理拆列 `details.refund_parent_id`（无自引用 FK、孤儿保留、`MigrationExpectation` v12→v13、全仓版本门与读门→写门锁序） | 提议（草案，待 owner 书面批准 M-GATE） |
+| [0087](ADR-0087-db-rescue-contract.md) | 数据库损坏候选与恢复阻塞人工救援契约（真实 `.ledger.db.rollback-*`、排除 `.restore-rollback-*`、`RESCUE_ERR:`、4 救援 API 与失败回滚） | 提议（草案，待 owner 书面批准 M-GATE） |
+| [0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) | 删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约（Q1 方案 A、`ImportReportDto.total`、历史 `xxjz-*` 只读保留、`test-floor` 例外、Conversion Skill 隐私边界） | 提议（Q1 已定；全文草案待 owner 书面批准 M-GATE） |
+| [0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md) | Bridge 契约清理、错误前缀注册表（8 前缀）、`AccountSaveInput` 显式三态、29 个零调用 API 删除、9 规则 API `BridgeError`、回收站多 scope All-or-Nothing 批量 API | 提议（草案，待 owner 书面批准 M-GATE） |
 
 ## 新增 ADR 的最小格式
 

@@ -44,7 +44,7 @@
 8. **订单号强身份**：页面/通知能拿到交易单号时，跨通道互斥键同样并入单号
    （同额不同单号直接放行，单号缺失才退回 12 秒窗口），并写 `details.import_row_key =
    {app}:{order}`（支付宝与 CSV 导入同为 `alipay:{交易号}`），与
-   [ADR-0060](ADR-0060-alipay-bill-import.md) 的唯一索引共用；冲突按重复/幂等处理，
+   [ADR-0060](ADR-0060-alipay-bill-import.md) 的唯一索引共用（注：支付宝 CSV 预设导入拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代，本 `import_row_key` 唯一索引保留供自动记账使用）；冲突按重复/幂等处理，
    不产生第二笔。取单号时先找「交易单号/交易订单号/交易号」，再退到「商户单号/
    订单编号」：同页两类标签并存时，CSV 写的是交易号，先取商户单号会对不上。
    草稿模式下订单号暂存 `configs.auto_draft_row:<id>`，确认时落到明细。

@@ -1,6 +1,6 @@
 # ADR-0044：小星旧版导出包的兼容解密
 
-- 状态：**已实施**（2026-12-02，用户明确批准“兼容解密”）
+- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后于 WP-06 移除 `.lch` 兼容解密与 `legacy_key.rs`；原状态：已实施，2026-12-02）
 - 相关：ADR-0043（I3 设备内导入）、`01-source-import.md` I3
 - 实施：`crates/rstar-storage/src/importer/legacy_key.rs`、
   `crates/rstar-storage/src/importer/session.rs`

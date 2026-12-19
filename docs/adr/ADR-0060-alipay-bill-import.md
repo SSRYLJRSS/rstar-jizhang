@@ -1,6 +1,6 @@
 # ADR-0060：支付宝账单 CSV 预设导入与行级订单号去重
 
-- 状态：已批准（2026-12-08 用户确认 P0→P1→P2 执行顺序）
+- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后于 WP-06 移除支付宝 CSV 预设导入，改为由离线 Conversion Skill 转换；注：`details.import_row_key` 列与唯一索引保留供自动记账订单号去重使用，见 [ADR-0029](ADR-0029-auto-event-identity.md)；原状态：已批准，2026-12-08）
 - 相关：`rstar-storage::csvio`、`rstar-bridge::api::import_alipay_csv`、
   `import_export_page.dart`、schema v8
 - 前置：[ADR-0049](ADR-0049-import-duplicate-detection.md)（文件级重复识别）

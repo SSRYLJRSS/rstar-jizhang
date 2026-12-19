@@ -1,6 +1,6 @@
 # ADR-0041：小星导入的预检 / 候选 / 原子发布
 
-- 状态：**已实施 I2（宿主组件）**（2026-12-02）
+- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后生效；其中通用备份恢复与原子换库安全保障由 `crates/rstar-storage/src/backup.rs` 与 [ADR-0087](ADR-0087-db-rescue-contract.md) 承接；原状态：已实施 I2 宿主组件）
 - 相关：`01-source-import.md` I2、ADR-0019、ADR-0030、ADR-0039
 - 实施：`crates/rstar-storage/src/importer/pipeline.rs`；
   `crates/xtask/src/main.rs::cmd_import`

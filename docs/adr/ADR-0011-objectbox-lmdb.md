@@ -1,7 +1,7 @@
 # ADR-0011：ObjectBox data.mdb 磁盘格式实测结论（WP-02 解码依据）
 
 - 日期：2026-11-28
-- 状态：已实施（解码层 `crates/xxjz-storage/src/importer/`，全部结论在真实账本**副本**上以字节级证据验证）
+- 状态：**拟被 [ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) 取代**（Superseded by ADR-0088 草案，待 owner 书面批准 M-GATE 后于 WP-06 随 `crates/rstar-storage/src/importer/` 整目录删除；原状态：已实施，仅作历史格式考古留存）
 - 背景：WP-02 要求把小星记账 ObjectBox 库（LMDB + FlatBuffers）导入 WP-01 SQLite schema。
   调研报告 objectbox-schema.json 提供 46 实体的 entity_id 与 property id 表，但**不含类型信息**，
   且有 4 个属性缺失（见 §6）。本文记录全部实测格式结论，供后续工作包复查。

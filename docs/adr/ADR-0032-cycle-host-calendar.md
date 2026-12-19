@@ -1,7 +1,7 @@
 # ADR-0032：周期账单由宿主展开本地日历序列
 
-- 状态：接受（2026-11-30）
-- 相关：RP-05 / B4 / B5
+- 状态：接受（2026-11-30）；2026-12-19 局部修订草案（A10，待 owner 书面批准 M-GATE）
+- 相关：RP-05 / B4 / B5 / A10 / [ADR-0086](ADR-0086-schema-v13-refund-parent-id.md)
 
 ## 背景
 
@@ -30,6 +30,12 @@ UTC offset」成立：Android 设备的本地时区与 DST 由系统决定，UTC
    `next_at` 中，下次进页继续追赶（Dart 端同样以 120 为上限）。
 5. **旧入口保留**：`run_due_cycles` 仍供旧 egui/测试使用（固定 offset 语义），
    Flutter 新路径不再调用它。
+   *(注：按 [ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md) 草案，零调用导出 `run_due_cycles` 拟于 WP-07 从 FRB 公共面移除。)*
+6. **工作日首期预对齐与存量脏周期修复（2026-12-19 修订草案 · A10 / CT-06，待 M-GATE 批准）**：
+   - 新建或调度参数变更保存时，宿主（Flutter，复用 `cycles.dart` 对齐 helper）预对齐 `first_run_ms`（跨年时同时读取目标年与次年节假日缓存）；
+   - `planDueCycleRow` 过滤 `row.isError`，补齐 `[startYear..=now.year]` 且节假日键统一为 `YYYY-MM-DD`；
+   - 存量脏周期「一键对齐」保持 `add_count` 与全部已生成历史明细不动，仅修正后续 `next_create_ms`（不重置、不删历史）；
+   - 法定工作日（`workday == 2`）且当年节假日缓存不可用时的跳过与提示规则见 [ADR-0047](ADR-0047-v6-additive-fields.md) D8 修订注记（A16）。
 
 ## 后果
 
