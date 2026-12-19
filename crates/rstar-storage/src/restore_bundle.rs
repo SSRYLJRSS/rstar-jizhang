@@ -1134,6 +1134,10 @@ where
 
     // 迁移/确认/安全副本/候选校验均通过后、实际换库前写同步 epoch。
     if let Err(e) = crate::photo_sync::bump_db_epoch(db_path, entry.epoch_reason, now_ms) {
+        cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+        if let Some(p) = prepared_rules.as_ref() {
+            cleanup_rules_prepared_dirs(p);
+        }
         return attempt_err(e, pre_outcome);
     }
     // 3) 交换库并重开复验；rollback 保留到照片切换/复验之后。
@@ -1148,6 +1152,7 @@ where
             if let Some(p) = prepared_rules.as_ref() {
                 cleanup_rules_prepared_dirs(p);
             }
+            restore_connection(slot, db_path, reopen);
             return attempt_err(
                 StorageError::Invalid(format!("准备替换主库失败: {e}")),
                 pre_outcome,
@@ -5535,5 +5540,50 @@ mod tests {
         // v1 不支持 rules_root=None 之外的 rules_swap=1；rules_swap=0 时 rules_root None 可用
         let rec_none = recover_pending_restore_status(&db2, &photos2, None, reopen).unwrap();
         assert_eq!(rec_none.rules_outcome, RulesRestoreOutcome::NotApplicable);
+    }
+
+    #[test]
+    fn wp01_first_rename_failure_restores_connection_slot() {
+        let dir = TempDir::new("wp01_rename_fail");
+        let (db, photos, safety, mut slot) = setup_a(dir.path());
+        let b_db = dir.path().join("b.db");
+        make_db(&b_db, 9, 2500, 0);
+        let pkg = build_package(dir.path(), &b_db, &[("a.png", b"AAA")]);
+        let preview = inspect_bundle(
+            &pkg,
+            Some(PW),
+            &dir.path().join("stage"),
+            slot.as_ref(),
+            Some(&dir.path().join("rules")),
+            1_700_000_600_000,
+        )
+        .unwrap();
+        let op_id = short(&preview.ticket);
+        let rollback = dir.path().join(format!(".ledger.db.rollback-{op_id}"));
+        fs::create_dir_all(rollback.join("blocker")).unwrap();
+
+        let err = commit_restore(
+            &mut slot,
+            &db,
+            &photos,
+            Some(&dir.path().join("rules")),
+            &safety,
+            &preview.ticket,
+            1_700_000_700_000,
+            reopen,
+        )
+        .result
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("准备替换主库失败"),
+            "unexpected error: {err}"
+        );
+        assert!(slot.is_some(), "第一次 rename 失败后必须恢复全局连接槽");
+        let books: i64 = slot
+            .as_ref()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(books, 1, "恢复后的连接槽必须可读可用");
     }
 }

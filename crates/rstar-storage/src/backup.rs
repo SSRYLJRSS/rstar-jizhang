@@ -764,15 +764,19 @@ pub fn recover_pending_db_swap(db_path: &Path) -> Result<bool, StorageError> {
         .map(|m| m.is_file() && m.len() > 0)
         .unwrap_or(false);
 
-    let mut keep_new = matches!(phase.as_str(), "installing" | "installed") && db_ready;
+    let keep_new = matches!(phase.as_str(), "installing" | "installed") && db_ready;
     if keep_new {
-        // 提交后、复验前崩溃：候选可能不完整，复验失败就回落旧库。
+        // 提交后、复验前崩溃：候选损坏时保留主库、回滚库、临时候选与恢复日志，
+        // 绝不销毁现场或自动改名覆盖，交由救援流程显式处理。
         let usable = Connection::open(db_path)
             .ok()
             .map(|conn| validate_open_connection(&conn).is_ok())
             .unwrap_or(false);
         if !usable {
-            keep_new = false;
+            return Err(StorageError::Invalid(
+                "RESCUE_ERR:corrupt_candidate: 换库候选校验失败，已保留现场与回滚库，请进入救援流程"
+                    .into(),
+            ));
         }
     }
     if !keep_new {
@@ -1322,6 +1326,42 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains("rollback-"))
             .collect();
         assert!(leftovers.is_empty(), "回滚文件应被清理");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 损坏候选落位时必须保留主库、回滚库、临时候选与换库日志，并返回 RESCUE_ERR:corrupt_candidate:。
+    #[test]
+    fn recover_db_swap_preserves_rollback_on_corrupt_candidate() {
+        let dir = temp_dir("swap_corrupt_cand");
+        let db = dir.join("ledger.db");
+        let rollback = dir.join(".ledger.db.rollback-corrupt");
+        let work = dir.join(".ledger.db.work-corrupt");
+        marker_db(&rollback, "old_intact");
+        marker_db(&work, "work_cand");
+        std::fs::write(&db, b"not a valid sqlite database file").unwrap();
+        write_db_swap_journal(&db, "installing", &rollback, &work).unwrap();
+        let journal = db_swap_journal_path(&db);
+
+        let err = recover_pending_db_swap(&db).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("RESCUE_ERR:corrupt_candidate:"),
+            "unexpected error: {msg}"
+        );
+        assert!(db.exists(), "损坏主库现场应保留");
+        assert!(rollback.exists(), "唯一回滚库绝不能被删除");
+        assert!(work.exists(), "临时候选应保留");
+        assert!(journal.exists(), "换库日志应保留");
+        assert_eq!(
+            read_marker(&rollback).as_deref(),
+            Some("old_intact"),
+            "回滚库内容必须完好且未被自动改名覆盖"
+        );
+        assert_eq!(
+            std::fs::read(&db).unwrap(),
+            b"not a valid sqlite database file"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

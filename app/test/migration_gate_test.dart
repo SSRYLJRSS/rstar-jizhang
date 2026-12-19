@@ -300,4 +300,116 @@ void main() {
     expect(find.byType(MaterialApp), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('确认直接透传首屏 token，preview_changed 后刷新预览需二次确认', (tester) async {
+    var callIdx = 0;
+    final sentTokens = <String>[];
+    final api = _GateApi(
+      preview: _preview(confirmToken: 'token-v1'),
+      openDb: (dir, call) => _appInfo(pending: call == 0),
+      onConfirm: (dir, token) async {
+        sentTokens.add(token);
+        callIdx++;
+        if (callIdx == 1) {
+          throw const BridgeError(
+            message: 'MIGRATION_ERR:preview_changed: changed',
+          );
+        }
+        return _appInfo(pending: false);
+      },
+    );
+    await pumpGate(tester, api);
+    expect(api.previewCalls, 1);
+
+    // 修改服务端将返回的新预览，确认首次点击仍传首屏 token-v1，不重拉预览覆盖 sidecar。
+    api.preview = _preview(confirmToken: 'token-v2');
+    await tester.tap(find.byKey(const Key('migration-preview-confirm')));
+    await pumpUntil(
+      tester,
+      () => find.text(zh.migrationErrPreviewChanged).evaluate().isNotEmpty,
+    );
+    expect(sentTokens, <String>['token-v1']);
+    expect(api.previewCalls, 2);
+
+    await tester.tap(find.byKey(const Key('migration-preview-confirm')));
+    await pumpUntil(
+      tester,
+      () =>
+          api.confirmCalls == 2 &&
+          find.byKey(const Key('migration-preview-dialog')).evaluate().isEmpty,
+    );
+    expect(sentTokens, <String>['token-v1', 'token-v2']);
+  });
+
+  testWidgets('启动错误分流：RESCUE_ERR 阻塞并支持重试', (tester) async {
+    var calls = 0;
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) {
+        calls++;
+        throw const BridgeError(
+          message: 'RESCUE_ERR:corrupt_candidate: bad candidate',
+        );
+      },
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    RustLib.initMock(api: api);
+    await tester.pumpWidget(const RstarApp());
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const Key('startup-rescue-blocked-page'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.byKey(const Key('startup-rescue-blocked-page')), findsOneWidget);
+    expect(find.text(zh.startupRescueBlocked), findsOneWidget);
+    expect(find.textContaining('bad candidate'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('startup-error-retry')));
+    await pumpUntil(tester, () => calls >= 2);
+    expect(calls, greaterThanOrEqualTo(2));
+  });
+
+  testWidgets('启动错误分流：future_version 只读不可重试', (tester) async {
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) => throw const BridgeError(
+        message: 'MIGRATION_ERR:future_version: db v99',
+      ),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    RustLib.initMock(api: api);
+    await tester.pumpWidget(const RstarApp());
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const Key('startup-future-version-page'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.text(zh.migrationErrFutureVersion), findsOneWidget);
+    expect(find.byKey(const Key('startup-error-retry')), findsNothing);
+    expect(find.byKey(const Key('startup-error-quit')), findsOneWidget);
+  });
+
+  testWidgets('启动错误分流：普通异常显示可重试启动错误页', (tester) async {
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) => throw Exception('io exploded'),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    RustLib.initMock(api: api);
+    await tester.pumpWidget(const RstarApp());
+    await pumpUntil(
+      tester,
+      () => find
+          .byKey(const Key('startup-error-retry-page'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.text(zh.startupOpenFailed), findsOneWidget);
+    expect(find.textContaining('io exploded'), findsNothing);
+    expect(find.byKey(const Key('startup-error-retry')), findsOneWidget);
+  });
 }

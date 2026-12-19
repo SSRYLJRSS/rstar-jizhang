@@ -768,12 +768,69 @@ fn migrate_live_db(
     Ok(())
 }
 
+fn rescue_err(code: &str, msg: &str) -> BridgeError {
+    BridgeError {
+        message: format!("RESCUE_ERR:{code}: {msg}"),
+    }
+}
+
 fn pending_app_info(db_path: &std::path::Path) -> Result<AppInfo, BridgeError> {
     let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(BridgeError::from)?;
-    let mut info = app_info_of(&conn).map_err(BridgeError::from)?;
-    info.pending_migration = true;
-    Ok(info)
+    // 仅查询 v1~v10 稳定列，避免旧库缺少 v11+ 列（如 currency_audit）导致升级门崩溃。
+    let saved_id = conn
+        .query_row(
+            "SELECT value FROM configs WHERE key = ?1",
+            [CONFIG_CURRENT_BOOK],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok());
+    let read_book = |id: i64| {
+        conn.query_row(
+            "SELECT id, name, currency_id, month_start FROM books WHERE id = ?1 AND deleted = 0",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .ok()
+    };
+    let book = saved_id
+        .and_then(read_book)
+        .or_else(|| {
+            conn.query_row(
+                "SELECT id, name, currency_id, month_start FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .ok()
+        })
+        .unwrap_or((DEFAULT_BOOK_ID, String::new(), 0, 1));
+    Ok(AppInfo {
+        book_id: book.0,
+        book_name: book.1,
+        currency_id: book.2,
+        month_start: book.3.max(1),
+        display_currency_code: "CNY".into(),
+        display_currency_symbol: "¥".into(),
+        display_currency_decimals: 2,
+        currency_audit: 0,
+        legacy_audit_read_only: false,
+        pending_migration: true,
+    })
 }
 
 fn install_open_connection(
@@ -886,7 +943,8 @@ fn recover_restore_on_open(
     db_path: &std::path::Path,
     photo_root: &std::path::Path,
     rules_dir: &std::path::Path,
-    rescue_pending_before: bool,
+    marker_present_before: bool,
+    rules_blocked_before: bool,
 ) -> Result<rstar_storage::restore_bundle::RecoveryOutcome, BridgeError> {
     match rstar_storage::restore_bundle::recover_pending_restore_status(
         db_path,
@@ -895,37 +953,47 @@ fn recover_restore_on_open(
         open_db_file,
     ) {
         Ok(outcome) => {
-            if outcome.rescue_blocked
-                || rescue_pending_before
-                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
-                || crate::subscription::rescue_blocked()
-            {
+            let marker_now = outcome.rescue_blocked
+                || marker_present_before
+                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir);
+            let rules_blocked_now = rules_blocked_before || crate::subscription::rescue_blocked();
+            if marker_now || rules_blocked_now {
                 crate::subscription::mark_rescue_blocked(rules_dir);
-                return Err(BridgeError {
-                    message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入"
-                        .into(),
-                });
+                let code = if marker_now {
+                    "rollback_incomplete"
+                } else {
+                    "rules_rescue_blocked"
+                };
+                return Err(rescue_err(
+                    code,
+                    "规则回滚不完整，请使用安全副本救援并停止写入",
+                ));
             }
             Ok(outcome)
         }
         Err(e) => {
             let msg = e.to_string();
-            if rescue_pending_before
-                || crate::subscription::rescue_blocked()
+            let marker_related = marker_present_before
                 || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
                 || msg.contains("rollback_incomplete")
-                || msg.contains("rules_")
-            {
+                || msg.contains("rules_");
+            let rules_blocked_now = rules_blocked_before || crate::subscription::rescue_blocked();
+            if marker_related || rules_blocked_now {
                 crate::subscription::mark_rescue_blocked(rules_dir);
                 let _ = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
                     rules_dir,
                     "open_db",
                     wall_clock_ms(),
                 );
+                if msg.contains("RESCUE_ERR:") {
+                    return Err(BridgeError { message: msg });
+                }
                 let message = if msg.contains("rollback_incomplete") {
-                    msg
+                    format!("RESCUE_ERR:{msg}")
+                } else if marker_related {
+                    format!("RESCUE_ERR:rollback_incomplete: {msg}")
                 } else {
-                    format!("rollback_incomplete: {msg}")
+                    format!("RESCUE_ERR:rules_rescue_blocked: {msg}")
                 };
                 return Err(BridgeError { message });
             }
@@ -945,13 +1013,18 @@ fn rebuild_snapshot_after_recovery(
     ) {
         return Ok(());
     }
-    if crate::subscription::rescue_blocked()
-        || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
-    {
+    let marker_now = rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir);
+    if marker_now || crate::subscription::rescue_blocked() {
         crate::subscription::mark_rescue_blocked(rules_dir);
-        return Err(BridgeError {
-            message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入".into(),
-        });
+        let code = if marker_now {
+            "rollback_incomplete"
+        } else {
+            "rules_rescue_blocked"
+        };
+        return Err(rescue_err(
+            code,
+            "规则回滚不完整，请使用安全副本救援并停止写入",
+        ));
     }
     if let Err(e) = crate::subscription::reload_subscriptions_locked(rules_dir) {
         crate::subscription::invalidate_for_recovery(rules_dir, "rebuild");
@@ -972,8 +1045,10 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
     let rules_dir = dir_path.join("rules");
     // ADR-0082：启动时同步待救援标记（只置位；见标记则失效并移出旧快照，不扫描残 live）。
     crate::subscription::sync_marker_on_open_db(&rules_dir);
-    let rescue_pending = crate::subscription::rescue_blocked()
-        || rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
+    let marker_present =
+        rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
+    let rules_blocked = crate::subscription::rescue_blocked();
+    let rescue_pending = marker_present || rules_blocked;
     let path = dir_path.join("ledger.db");
     let pending_now = PENDING_MIGRATION
         .lock()
@@ -1005,6 +1080,13 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             }
         }
     }
+    // 启动收敛必须先于 peek_version：换库空窗崩溃后主库可能暂时缺席或处于损坏态，
+    // 先收敛再分派版本，避免误走 open_new 覆盖/报错。
+    let swapped =
+        rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
+    let photo_root = dir_path.join("rstar-photos");
+    let recovery =
+        recover_restore_on_open(&path, &photo_root, &rules_dir, marker_present, rules_blocked)?;
     let version = rstar_storage::peek_version(&path).map_err(BridgeError::from)?;
     match version {
         1..=11 => {
@@ -1050,13 +1132,9 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             ),
         }),
         12 => {
-            // stale sidecar 清理；仅 v12 路径做文件级收敛。
+            // stale sidecar 清理。
             let _ = std::fs::remove_file(sidecar_path(&path));
             *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            let swapped =
-                rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
-            let photo_root = dir_path.join("rstar-photos");
-            let recovery = recover_restore_on_open(&path, &photo_root, &rules_dir, rescue_pending)?;
             if swapped || recovery.recovered {
                 rstar_storage::photo_sync::bump_db_epoch(
                     &path,
@@ -1074,11 +1152,6 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
             Ok(info)
         }
         _ => {
-            // 新库/空库：启动收敛先于初始化。
-            let swapped =
-                rstar_storage::backup::recover_pending_db_swap(&path).map_err(BridgeError::from)?;
-            let photo_root = dir_path.join("rstar-photos");
-            let recovery = recover_restore_on_open(&path, &photo_root, &rules_dir, rescue_pending)?;
             if swapped || recovery.recovered {
                 rstar_storage::photo_sync::bump_db_epoch(
                     &path,
@@ -28369,5 +28442,99 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             assert!(!live2.join("ledger.db").exists());
             assert!(rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules2));
         }
+    }
+
+    #[test]
+    fn wp01_open_db_v10_pending_app_info_without_v11_columns() {
+        let root = unique_temp_dir("wp01-v10-pending");
+        let db = root.join("ledger.db");
+        std::fs::create_dir_all(&root).unwrap();
+        {
+            let conn = Connection::open(&db).unwrap();
+            rstar_storage::apply_pragmas(&conn, false).unwrap();
+            rstar_storage::migrate::migrate_up_to(&conn, 10).unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                 INSERT INTO currencies(id, code, name, rate_x1000) VALUES (0,'CNY','人民币',1000);
+                 INSERT INTO books(id, name, currency_id, month_start) VALUES (1,'旧版v10账本',0,15);
+                 INSERT INTO accounts(id, book_id, name, balance_cents) VALUES (1,1,'现金',0);
+                 INSERT INTO tags(id, book_id, name) VALUES (9,1,'旧标签');
+                 INSERT INTO type_groups(id, book_id, detail_type, name) VALUES (10,1,0,'餐饮');
+                 INSERT INTO categories(id, book_id, detail_type, group_id, name) VALUES (100,1,0,10,'午餐');
+                 INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, account_id)
+                    VALUES (50,1,0,1700000000000,1234,1);
+                 INSERT INTO detail_tags(detail_id, tag_id) VALUES (50,9);
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+        }
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        let info = open_db(root.to_string_lossy().to_string()).unwrap();
+        assert!(info.pending_migration);
+        assert_eq!(info.book_id, 1);
+        assert_eq!(info.book_name, "旧版v10账本");
+        assert_eq!(info.month_start, 15);
+        assert_eq!(info.display_currency_code, "CNY");
+        assert_eq!(info.display_currency_symbol, "¥");
+        assert_eq!(info.display_currency_decimals, 2);
+        assert!(!info.legacy_audit_read_only);
+    }
+
+    #[test]
+    fn wp01_open_db_converges_mid_swap_before_peek_version() {
+        let root = unique_temp_dir("wp01-mid-swap");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("ledger.db");
+        let rollback = root.join(".ledger.db.rollback-wp01");
+        let work = root.join(".ledger.db.work-wp01");
+        {
+            let conn = rstar_storage::open_new(&rollback).unwrap();
+            rstar_storage::seed::seed_default_data(&conn).unwrap();
+        }
+        let journal = root.join(".ledger.db.restore-journal");
+        std::fs::write(
+            &journal,
+            "rstar-db-swap-v1\nphase=renaming_old\nrollback=.ledger.db.rollback-wp01\nwork=.ledger.db.work-wp01\n",
+        )
+        .unwrap();
+        assert!(!db.exists());
+        assert!(!work.exists());
+
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        let info = open_db(root.to_string_lossy().to_string()).unwrap();
+        assert!(!info.pending_migration);
+        assert!(db.exists());
+        assert!(!rollback.exists());
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn wp01_open_db_returns_stable_rescue_prefixes() {
+        let root = unique_temp_dir("wp01-rescue-prefix");
+        let rules_dir = root.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        crate::subscription::mark_rescue_blocked(&rules_dir);
+        let err = open_db(root.to_string_lossy().to_string()).unwrap_err();
+        assert!(
+            err.message.contains("RESCUE_ERR:rules_rescue_blocked:"),
+            "expected rules_rescue_blocked prefix, got: {}",
+            err.message
+        );
+        rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+            &rules_dir,
+            "wp01",
+            1_700_000_000_000,
+        )
+        .unwrap();
+        let err2 = open_db(root.to_string_lossy().to_string()).unwrap_err();
+        assert!(
+            err2.message.contains("RESCUE_ERR:rollback_incomplete:"),
+            "expected rollback_incomplete prefix, got: {}",
+            err2.message
+        );
     }
 }

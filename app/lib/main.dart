@@ -22,7 +22,11 @@ import 'src/format.dart';
 import 'src/l10n.dart';
 import 'src/migration_preview_dialog.dart';
 import 'src/rust/api.dart'
-    show MigrationPreviewDto, confirmMigration, getMigrationPreview;
+    show
+        BridgeError,
+        MigrationPreviewDto,
+        confirmMigration,
+        getMigrationPreview;
 import 'src/design/design_gallery_page.dart';
 import 'src/design/theme.dart';
 import 'src/pages/accounts_page.dart';
@@ -79,6 +83,9 @@ class RstarApp extends StatefulWidget {
   State<RstarApp> createState() => _RstarAppState();
 }
 
+/// 启动闸门错误分类：绝不静默放行 `AppShell`。
+enum _GateErrorKind { none, rescue, futureVersion, other }
+
 class _RstarAppState extends State<RstarApp> {
   /// Android 12+ 系统主色（ARGB）；null = 未取到/低版本。
   int? _systemAccent;
@@ -88,6 +95,9 @@ class _RstarAppState extends State<RstarApp> {
 
   /// 是否处于 v12 待确认迁移状态。
   bool _pendingMigration = false;
+
+  /// 启动闸门错误类别。
+  _GateErrorKind _gateError = _GateErrorKind.none;
 
   /// 待确认迁移的数据目录。
   String? _dbDir;
@@ -103,7 +113,7 @@ class _RstarAppState extends State<RstarApp> {
     _checkMigrationGate();
   }
 
-  /// 启动前先打开数据库（或确认为 pending）：pending 时不构建路由/AppShell。
+  /// 启动前先打开数据库（或确认为 pending）：pending/错误态均不构建 AppShell。
   Future<void> _checkMigrationGate() async {
     try {
       final info = await ensureDb();
@@ -112,36 +122,66 @@ class _RstarAppState extends State<RstarApp> {
       setState(() {
         _gateChecked = true;
         _pendingMigration = info.pendingMigration;
+        _gateError = _GateErrorKind.none;
         _dbDir = currentDbDir;
         _pendingCurrency = info.pendingMigration ? pendingCurrency : null;
       });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _gateChecked = true;
-        _pendingMigration = false;
-        _pendingCurrency = null;
-      });
-    }
-  }
-
-  Future<void> _onMigrationConfirmed() async {
-    final dir = _dbDir;
-    if (dir == null) return;
-    // 不使用 State.context 取文案：它位于 MaterialApp 之上、没有 Localizations；
-    // 原始错误原样抛出，由 MigrationPreviewDialog 在自己的 context 里本地化。
-    final MigrationPreviewDto preview;
-    try {
-      preview = await getMigrationPreview(dir: dir);
     } catch (e) {
       unawaited(
         PlatformChannel.writeDiagLog(
-          'migration_confirm stage=preview err=${diagErrorSummary(e)}',
+          'startup_gate err=${diagErrorSummary(e)}',
         ),
       );
-      rethrow;
+      if (!mounted) return;
+      final msg = e is BridgeError ? e.message : '$e';
+      if (msg.contains('MIGRATION_ERR:pending:')) {
+        setState(() {
+          _gateChecked = true;
+          _pendingMigration = true;
+          _gateError = _GateErrorKind.none;
+          _dbDir = currentDbDir;
+          _pendingCurrency = null;
+        });
+      } else if (msg.contains('RESCUE_ERR:')) {
+        setState(() {
+          _gateChecked = true;
+          _pendingMigration = false;
+          _gateError = _GateErrorKind.rescue;
+          _pendingCurrency = null;
+        });
+      } else if (msg.contains('MIGRATION_ERR:future_version:')) {
+        setState(() {
+          _gateChecked = true;
+          _pendingMigration = false;
+          _gateError = _GateErrorKind.futureVersion;
+          _pendingCurrency = null;
+        });
+      } else {
+        setState(() {
+          _gateChecked = true;
+          _pendingMigration = false;
+          _gateError = _GateErrorKind.other;
+          _pendingCurrency = null;
+        });
+      }
     }
-    final token = preview.confirmToken;
+  }
+
+  Future<void> _retryStartupGate() async {
+    if (!mounted) return;
+    setState(() {
+      _gateChecked = false;
+      _gateError = _GateErrorKind.none;
+    });
+    await _checkMigrationGate();
+  }
+
+  Future<void> _onMigrationConfirmed(String token) async {
+    final dir = _dbDir;
+    if (dir == null) return;
+    // 直接透传首屏展示给用户的 preview.confirmToken，禁止在此重新拉取预览
+    // 覆盖 sidecar（否则会架空 TOCTOU 防护）。
+    // 原始错误原样抛出，由 MigrationPreviewDialog 在自己的 context 里本地化。
     if (token.isEmpty) {
       unawaited(
         PlatformChannel.writeDiagLog('migration_confirm stage=token err=empty'),
@@ -164,7 +204,10 @@ class _RstarAppState extends State<RstarApp> {
       rethrow;
     }
     if (!mounted) return;
-    setState(() => _pendingMigration = false);
+    setState(() {
+      _pendingMigration = false;
+      _gateError = _GateErrorKind.none;
+    });
   }
 
   @override
@@ -228,6 +271,13 @@ class _RstarAppState extends State<RstarApp> {
                 onConfirm: _onMigrationConfirmed,
                 onQuit: () => SystemNavigator.pop(),
                 currency: _pendingCurrency,
+              );
+            }
+            if (_gateError != _GateErrorKind.none) {
+              return _StartupErrorPage(
+                kind: _gateError,
+                onRetry: _retryStartupGate,
+                onQuit: () => SystemNavigator.pop(),
               );
             }
             return ValueListenableBuilder<CurrencySession>(
@@ -305,6 +355,76 @@ class _RstarAppState extends State<RstarApp> {
   }
 }
 
+class _StartupErrorPage extends StatelessWidget {
+  const _StartupErrorPage({
+    required this.kind,
+    required this.onRetry,
+    required this.onQuit,
+  });
+
+  final _GateErrorKind kind;
+  final Future<void> Function() onRetry;
+  final VoidCallback onQuit;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final (key, message, canRetry) = switch (kind) {
+      _GateErrorKind.rescue => (
+        const Key('startup-rescue-blocked-page'),
+        s.startupRescueBlocked,
+        true,
+      ),
+      _GateErrorKind.futureVersion => (
+        const Key('startup-future-version-page'),
+        s.migrationErrFutureVersion,
+        false,
+      ),
+      _ => (
+        const Key('startup-error-retry-page'),
+        s.startupOpenFailed,
+        true,
+      ),
+    };
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        key: key,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(message, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: <Widget>[
+                    if (canRetry)
+                      FilledButton(
+                        key: const Key('startup-error-retry'),
+                        onPressed: onRetry,
+                        child: Text(s.retry),
+                      ),
+                    TextButton(
+                      key: const Key('startup-error-quit'),
+                      onPressed: onQuit,
+                      child: Text(s.migrationDialogExit),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 根级 pending 迁移阻塞页：只加载预览并展示阻塞对话框，不构建 AppShell。
 class _MigrationGatePage extends StatefulWidget {
   const _MigrationGatePage({
@@ -315,7 +435,7 @@ class _MigrationGatePage extends StatefulWidget {
   });
 
   final String? dir;
-  final Future<void> Function() onConfirm;
+  final Future<void> Function(String confirmToken) onConfirm;
   final VoidCallback onQuit;
 
   /// 待确认库的有效显示币种（null 时按作用域/两位兜底）。
@@ -351,6 +471,29 @@ class _MigrationGatePageState extends State<_MigrationGatePage> {
     }
   }
 
+  Future<void> _handleConfirm() async {
+    final preview = _preview;
+    if (preview == null) return;
+    try {
+      await widget.onConfirm(preview.confirmToken);
+    } catch (e) {
+      final msg = e is BridgeError ? e.message : '$e';
+      if (msg.contains('MIGRATION_ERR:preview_changed:')) {
+        // 预览已变化：重新拉取并刷新界面，要求用户基于最新预览二次确认。
+        final dir = widget.dir;
+        if (dir != null) {
+          try {
+            final refreshed = await getMigrationPreview(dir: dir);
+            if (mounted) setState(() => _preview = refreshed);
+          } catch (_) {
+            // 保留原错误交由对话框提示。
+          }
+        }
+      }
+      rethrow;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -363,7 +506,7 @@ class _MigrationGatePageState extends State<_MigrationGatePage> {
               ? MigrationPreviewDialog(
                   preview: preview,
                   currency: widget.currency,
-                  onConfirm: widget.onConfirm,
+                  onConfirm: _handleConfirm,
                   onCancel: () async => widget.onQuit(),
                 )
               : Column(

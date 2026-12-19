@@ -775,6 +775,8 @@ abstract class RstarStrings {
   String get migrationErrFutureVersion;
   String get migrationErrInvalidTarget;
   String get migrationErrGeneric;
+  String get startupRescueBlocked;
+  String get startupOpenFailed;
   String get csvLegacyRemovedColumns;
   String get csvV3Unsupported;
   String get csvErrGeneric;
@@ -4741,6 +4743,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get migrationErrGeneric => '数据升级失败，请重试';
   @override
+  String get startupRescueBlocked => '检测到未完成的恢复或损坏的数据文件，已停止打开以保护现场';
+  @override
+  String get startupOpenFailed => '打开数据库失败，请重试';
+  @override
   String get csvLegacyRemovedColumns => '旧版 CSV 的角色/标签/商家列包含数据，当前版本不再支持';
   @override
   String get csvV3Unsupported => '当前版本不支持 CSV v3，请用当前版本重新导出后再导入';
@@ -8266,6 +8272,11 @@ class RstarStringsEn extends RstarStrings {
       'This upgrade operation is not available';
   @override
   String get migrationErrGeneric => 'Data upgrade failed, please retry';
+  @override
+  String get startupRescueBlocked =>
+      'Incomplete recovery or a corrupted database file was detected; opening is blocked to preserve local data';
+  @override
+  String get startupOpenFailed => 'Failed to open the database. Please try again.';
   @override
   String get csvLegacyRemovedColumns =>
       'The legacy role/tag/shop CSV columns contain data and are no longer supported';
