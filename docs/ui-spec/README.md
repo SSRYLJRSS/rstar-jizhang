@@ -28,9 +28,9 @@ Material 默认件直出——用户评价「毛坯房」，且功能面相对�
 | [02-design-language.md](02-design-language.md) | 原版视觉实测（颜色/尺寸/组件）+ 新语言定调（极简·苹果·M3 Expressive） |
 | [03-spec-shell-home.md](03-spec-shell-home.md) | 应用外壳 + 首页 1:1 规格 |
 | [04-spec-create.md](04-spec-create.md) | 记一笔（四档 + 全部 chips + 选择器 + 键盘） |
-| [05-spec-list-search.md](05-spec-list-search.md) | 明细列表 / 明细详情 / 全局搜索与高级筛选 |
+| [05-spec-list-search.md](05-spec-list-search.md) | 明细列表（含账户流水、批量与排序）/ 搜索、筛选与保存筛选 / 报销页（当前实现基准） |
 | [06-spec-account-report.md](06-spec-account-report.md) | 账户 Tab / 资产报表 / 报表 Tab |
-| [07-spec-settings-admin.md](07-spec-settings-admin.md) | 设置 8 页 + 账本/分类/标签/角色/商家管理 + 预算/周期/报销/回收站/备份（注：导入导出段按已生效的 [ADR-0088](../adr/ADR-0088-standard-tabular-import-and-legacy-removal.md) 于 WP-06 更新） |
+| [07-spec-settings-admin.md](07-spec-settings-admin.md) | 设置 / 账本与分类 / 关联与成员 / 预算 / 周期与日历 / 报销 / 回收站 / 备份 / 导入导出 / 自动记账（当前实现基准，含 ADR-0088 标准表） |
 | [08-gap-analysis.md](08-gap-analysis.md) | 原版 ↔ Rust 后端 ↔ 当前 Flutter 三列差距表（含缺失功能清单） |
 | [screens.json](screens.json) | 机读屏幕清单，子代理直接消费 |
 | [../adr/ADR-0017-ui-language.md](../adr/ADR-0017-ui-language.md) | 历史 UI 语言与设计系统决策 |
