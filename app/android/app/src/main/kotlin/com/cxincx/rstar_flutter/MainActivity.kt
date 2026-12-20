@@ -192,6 +192,11 @@ class MainActivity : FlutterActivity() {
                     }
                     // Android 12+ 动态取色：读取系统 accent1 的 500 档（ADR-0054）。
                     "dynamicAccentColor" -> result.success(dynamicAccentColor())
+                    // B03：Android 13+ 应用级语言（平台 LocaleManager，不引 AppCompat）。
+                    "setApplicationLanguage" -> {
+                        val language = call.argument<String>("language") ?: ""
+                        result.success(setApplicationLanguage(language))
+                    }
                     // 内置阿里云盘应用凭据（构建期从 local.properties / CI 注入 resValue）。
                     "alipanCredentials" -> {
                         try {
@@ -518,6 +523,37 @@ class MainActivity : FlutterActivity() {
             if (id == 0) null else resources.getColor(id, theme)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * B03：Android 13+ 通过平台 `android.app.LocaleManager` 设置应用级语言，
+     * 让原生通知/无障碍资源跟随 `configs.app_language`。
+     *
+     * `system` 写空 LocaleList 清除应用级覆盖；`zh`/`en` 写对应语言标签。
+     * Android <13 或系统不支持时返回 false（原生通知跟随系统语言，不假装成功）。
+     * 不使用 AppCompatDelegate：本类保持纯 FlutterActivity，零新增依赖。
+     */
+    private fun setApplicationLanguage(language: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val tag = when (language) {
+            "system" -> null
+            "zh" -> "zh"
+            "en" -> "en"
+            else -> return false
+        }
+        return try {
+            val manager = getSystemService(android.app.LocaleManager::class.java)
+                ?: return false
+            manager.applicationLocales =
+                if (tag == null) {
+                    android.os.LocaleList.getEmptyLocaleList()
+                } else {
+                    android.os.LocaleList.forLanguageTags(tag)
+                }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

@@ -17,6 +17,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 关联页数据加载器（null = bridge；测试可注入）。
 typedef LinksLoader = Future<List<DetailLinkDto>> Function();
@@ -201,128 +202,130 @@ class _LinksPageState extends State<LinksPage> {
         icon: const Icon(Icons.add),
         label: Text(s.newLink),
       ),
-      body: _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text('${s.loadFailed}: $_error'),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton(onPressed: _reload, child: Text(s.retry)),
-                  ],
-                ),
-              ),
-            )
-          : _links == null
-          ? const Center(child: CircularProgressIndicator())
-          : _links!.isEmpty
-          ? ListView(
-              key: const Key('linksEmptyGuide'),
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s12,
-                Tokens.s16,
-                Tokens.s32,
-              ),
-              children: <Widget>[
-                _LinksIntroBanner(text: s.linksIntro),
-                EmptyState(
-                  message: s.noLinks,
-                  illustration: Icon(
-                    Icons.link,
-                    size: Tokens.iconEmpty,
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
-                AppCard(
-                  padding: const EdgeInsets.all(Tokens.s16),
+      body: ResponsiveBody(
+        child: _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Text(s.linksStep1, style: theme.textTheme.bodyMedium),
-                      const SizedBox(height: Tokens.s8),
-                      Text(s.linksStep2, style: theme.textTheme.bodyMedium),
-                      const SizedBox(height: Tokens.s8),
-                      Text(s.linksStep3, style: theme.textTheme.bodyMedium),
+                      Text('${s.loadFailed}: $_error'),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(onPressed: _reload, child: Text(s.retry)),
                     ],
                   ),
                 ),
-                const SizedBox(height: Tokens.s16),
-                Center(
-                  child: FilledButton.icon(
-                    key: const Key('linksGoDetails'),
-                    onPressed: _goToDetails,
-                    icon: const Icon(Icons.receipt_long_outlined),
-                    label: Text(s.goToDetails),
-                  ),
+              )
+            : _links == null
+            ? const Center(child: CircularProgressIndicator())
+            : _links!.isEmpty
+            ? ListView(
+                key: const Key('linksEmptyGuide'),
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s12,
+                  Tokens.s16,
+                  Tokens.s32,
                 ),
-              ],
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s12,
-                Tokens.s16,
-                Tokens.s32 * 2,
-              ),
-              itemCount: _links!.length + 1,
-              itemBuilder: (_, index) {
-                if (index == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: Tokens.s12),
-                    child: _LinksIntroBanner(text: s.linksIntro),
-                  );
-                }
-                final link = _links![index - 1];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: Tokens.s12),
-                  child: AppCard(
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.link),
-                      title: Text(link.name),
-                      subtitle: Text('${link.detailCount}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          MoneyText(
-                            link.expenseCents - link.incomeCents,
-                            size: MoneySize.label,
-                            kind: link.incomeCents > link.expenseCents
-                                ? MoneyKind.income
-                                : MoneyKind.expense,
-                          ),
-                          PopupMenuButton<String>(
-                            tooltip: s.moreActions,
-                            onSelected: (value) {
-                              switch (value) {
-                                case 'rename':
-                                  _rename(link);
-                                case 'delete':
-                                  _delete(link);
-                              }
-                            },
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'rename',
-                                child: Text(s.rename),
-                              ),
-                              PopupMenuItem<String>(
-                                value: 'delete',
-                                child: Text(s.delete),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      onTap: () => _openDetails(link),
+                children: <Widget>[
+                  _LinksIntroBanner(text: s.linksIntro),
+                  EmptyState(
+                    message: s.noLinks,
+                    illustration: Icon(
+                      Icons.link,
+                      size: Tokens.iconEmpty,
+                      color: theme.colorScheme.outline,
                     ),
                   ),
-                );
-              },
-            ),
+                  AppCard(
+                    padding: const EdgeInsets.all(Tokens.s16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(s.linksStep1, style: theme.textTheme.bodyMedium),
+                        const SizedBox(height: Tokens.s8),
+                        Text(s.linksStep2, style: theme.textTheme.bodyMedium),
+                        const SizedBox(height: Tokens.s8),
+                        Text(s.linksStep3, style: theme.textTheme.bodyMedium),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s16),
+                  Center(
+                    child: FilledButton.icon(
+                      key: const Key('linksGoDetails'),
+                      onPressed: _goToDetails,
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      label: Text(s.goToDetails),
+                    ),
+                  ),
+                ],
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s12,
+                  Tokens.s16,
+                  Tokens.s32 * 2,
+                ),
+                itemCount: _links!.length + 1,
+                itemBuilder: (_, index) {
+                  if (index == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: Tokens.s12),
+                      child: _LinksIntroBanner(text: s.linksIntro),
+                    );
+                  }
+                  final link = _links![index - 1];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: Tokens.s12),
+                    child: AppCard(
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.link),
+                        title: Text(link.name),
+                        subtitle: Text('${link.detailCount}'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            MoneyText(
+                              link.expenseCents - link.incomeCents,
+                              size: MoneySize.label,
+                              kind: link.incomeCents > link.expenseCents
+                                  ? MoneyKind.income
+                                  : MoneyKind.expense,
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: s.moreActions,
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'rename':
+                                    _rename(link);
+                                  case 'delete':
+                                    _delete(link);
+                                }
+                              },
+                              itemBuilder: (_) => <PopupMenuEntry<String>>[
+                                PopupMenuItem<String>(
+                                  value: 'rename',
+                                  child: Text(s.rename),
+                                ),
+                                PopupMenuItem<String>(
+                                  value: 'delete',
+                                  child: Text(s.delete),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        onTap: () => _openDetails(link),
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
     );
   }
 }

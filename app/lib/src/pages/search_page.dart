@@ -40,6 +40,7 @@ import '../saved_filter_store.dart';
 import '../search_history_store.dart';
 import 'list_page.dart' show DetailDeleteLoader, DetailListRow;
 import 'search_filter_page.dart';
+import '../design/components/responsive_body.dart';
 
 /// 单页条数（bridge `search_details_page` 的 limit；滚动到底继续取下一页）。
 const int _searchPageSize = 200;
@@ -900,7 +901,7 @@ class _SearchPageState extends State<SearchPage> {
                 ],
         ),
         bottomNavigationBar: _batch ? _batchBar(s) : null,
-        body: _body(s),
+        body: ResponsiveBody(child: _body(s)),
       ),
     );
   }

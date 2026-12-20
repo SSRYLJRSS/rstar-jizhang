@@ -14,6 +14,7 @@ import '../format.dart';
 import '../home_prefs.dart';
 import '../home_quick.dart';
 import '../l10n.dart';
+import '../design/components/responsive_body.dart';
 
 /// 首页设置页。
 class HomeSettingsPage extends StatefulWidget {
@@ -108,263 +109,265 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.homeSettingsTitle)),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      '${s.loadFailed}: $_error',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton(onPressed: _load, child: Text(s.retry)),
-                  ],
-                ),
-              ),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s8,
-                Tokens.s16,
-                Tokens.s32,
-              ),
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: Tokens.s8),
-                  child: Text(
-                    s.homeSettingsHint,
-                    style: TextStyle(
-                      fontSize: Tokens.fontLabel,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                SectionHeader(s.homeDisplaySection),
-                AppCard(
-                  padding: EdgeInsets.zero,
+      body: ResponsiveBody(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      GroupedListTile(
-                        icon: Icons.savings_outlined,
-                        title: s.homeShowBudget,
-                        trailing: Switch(
-                          value: _prefs.showBudget,
-                          onChanged: (value) =>
-                              _apply(_prefs.copyWith(showBudget: value)),
-                        ),
-                        onTap: () => _apply(
-                          _prefs.copyWith(showBudget: !_prefs.showBudget),
-                        ),
+                      Text(
+                        '${s.loadFailed}: $_error',
+                        textAlign: TextAlign.center,
                       ),
-                      _divider(context),
-                      GroupedListTile(
-                        icon: Icons.history,
-                        title: s.homeRecentDays,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IconButton(
-                              tooltip: s.stepDown,
-                              onPressed: _prefs.recentDays > 1
-                                  ? () => _apply(
-                                      _prefs.copyWith(
-                                        recentDays: _prefs.recentDays - 1,
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(Icons.remove),
-                            ),
-                            Text(
-                              '${_prefs.recentDays}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            IconButton(
-                              tooltip: s.stepUp,
-                              onPressed: _prefs.recentDays < 5
-                                  ? () => _apply(
-                                      _prefs.copyWith(
-                                        recentDays: _prefs.recentDays + 1,
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _divider(context),
-                      GroupedListTile(
-                        icon: Icons.format_list_numbered,
-                        title: s.homeRecentLimit,
-                        subtitle: s.homeRecentLimitHint,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IconButton(
-                              tooltip: s.stepDown,
-                              onPressed: _prefs.recentLimit > 1
-                                  ? () => _apply(
-                                      _prefs.copyWith(
-                                        recentLimit: _prefs.recentLimit - 1,
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(Icons.remove),
-                            ),
-                            Text(
-                              '${_prefs.recentLimit}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            IconButton(
-                              tooltip: s.stepUp,
-                              onPressed: _prefs.recentLimit < 50
-                                  ? () => _apply(
-                                      _prefs.copyWith(
-                                        recentLimit: _prefs.recentLimit + 1,
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
-                        ),
-                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(onPressed: _load, child: Text(s.retry)),
                     ],
                   ),
                 ),
-                SectionHeader(s.homeCardOrder),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: ReorderableListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    buildDefaultDragHandles: false,
-                    itemCount: _prefs.cardOrder.length,
-                    onReorderItem: (oldIndex, newIndex) {
-                      final order = <String>[..._prefs.cardOrder];
-                      final item = order.removeAt(oldIndex);
-                      order.insert(newIndex, item);
-                      _apply(_prefs.copyWith(cardOrder: order));
-                    },
-                    itemBuilder: (ctx, i) => KeyedSubtree(
-                      key: ValueKey<String>('card-${_prefs.cardOrder[i]}'),
-                      child: Column(
-                        children: <Widget>[
-                          if (i > 0) _divider(context),
-                          GroupedListTile(
-                            icon: _blockIcon(_prefs.cardOrder[i]),
-                            title: _blockLabel(s, _prefs.cardOrder[i]),
-                            trailing: ReorderableDelayedDragStartListener(
-                              index: i,
-                              child: const Padding(
-                                padding: EdgeInsets.all(Tokens.s12),
-                                child: Icon(Icons.drag_handle),
-                              ),
-                            ),
-                          ),
-                        ],
+              )
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s8,
+                  Tokens.s16,
+                  Tokens.s32,
+                ),
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Tokens.s8),
+                    child: Text(
+                      s.homeSettingsHint,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
-                ),
-                SectionHeader(
-                  s.homeQuickEntries,
-                  trailing: Text(
-                    s.homeQuickMaxHint(kHomeQuickMax),
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: <Widget>[
-                      ReorderableListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        buildDefaultDragHandles: false,
-                        itemCount: _prefs.quickEntries.length,
-                        onReorderItem: (oldIndex, newIndex) {
-                          final entries = <String>[..._prefs.quickEntries];
-                          final item = entries.removeAt(oldIndex);
-                          entries.insert(newIndex, item);
-                          _apply(_prefs.copyWith(quickEntries: entries));
-                        },
-                        itemBuilder: (ctx, i) => KeyedSubtree(
-                          key: ValueKey<String>(
-                            'quick-${_prefs.quickEntries[i]}',
+                  SectionHeader(s.homeDisplaySection),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: <Widget>[
+                        GroupedListTile(
+                          icon: Icons.savings_outlined,
+                          title: s.homeShowBudget,
+                          trailing: Switch(
+                            value: _prefs.showBudget,
+                            onChanged: (value) =>
+                                _apply(_prefs.copyWith(showBudget: value)),
                           ),
-                          child: Column(
+                          onTap: () => _apply(
+                            _prefs.copyWith(showBudget: !_prefs.showBudget),
+                          ),
+                        ),
+                        _divider(context),
+                        GroupedListTile(
+                          icon: Icons.history,
+                          title: s.homeRecentDays,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
-                              if (i > 0) _divider(context),
-                              GroupedListTile(
-                                icon: homeQuickIcon(_prefs.quickEntries[i]),
-                                title: homeQuickLabel(
-                                  s,
-                                  _prefs.quickEntries[i],
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    IconButton(
-                                      // 这里是从首页快捷入口隐藏（非删除），
-                                      // 工具提示用「关闭」避免误导。
-                                      tooltip: s.close,
-                                      onPressed: () => _toggleQuick(
-                                        _prefs.quickEntries[i],
-                                        false,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.visibility_off_outlined,
-                                      ),
-                                    ),
-                                    ReorderableDelayedDragStartListener(
-                                      index: i,
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(Tokens.s12),
-                                        child: Icon(Icons.drag_handle),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              IconButton(
+                                tooltip: s.stepDown,
+                                onPressed: _prefs.recentDays > 1
+                                    ? () => _apply(
+                                        _prefs.copyWith(
+                                          recentDays: _prefs.recentDays - 1,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.remove),
+                              ),
+                              Text(
+                                '${_prefs.recentDays}',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              IconButton(
+                                tooltip: s.stepUp,
+                                onPressed: _prefs.recentDays < 5
+                                    ? () => _apply(
+                                        _prefs.copyWith(
+                                          recentDays: _prefs.recentDays + 1,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.add),
                               ),
                             ],
                           ),
                         ),
+                        _divider(context),
+                        GroupedListTile(
+                          icon: Icons.format_list_numbered,
+                          title: s.homeRecentLimit,
+                          subtitle: s.homeRecentLimitHint,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              IconButton(
+                                tooltip: s.stepDown,
+                                onPressed: _prefs.recentLimit > 1
+                                    ? () => _apply(
+                                        _prefs.copyWith(
+                                          recentLimit: _prefs.recentLimit - 1,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.remove),
+                              ),
+                              Text(
+                                '${_prefs.recentLimit}',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              IconButton(
+                                tooltip: s.stepUp,
+                                onPressed: _prefs.recentLimit < 50
+                                    ? () => _apply(
+                                        _prefs.copyWith(
+                                          recentLimit: _prefs.recentLimit + 1,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.add),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SectionHeader(s.homeCardOrder),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: ReorderableListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      buildDefaultDragHandles: false,
+                      itemCount: _prefs.cardOrder.length,
+                      onReorderItem: (oldIndex, newIndex) {
+                        final order = <String>[..._prefs.cardOrder];
+                        final item = order.removeAt(oldIndex);
+                        order.insert(newIndex, item);
+                        _apply(_prefs.copyWith(cardOrder: order));
+                      },
+                      itemBuilder: (ctx, i) => KeyedSubtree(
+                        key: ValueKey<String>('card-${_prefs.cardOrder[i]}'),
+                        child: Column(
+                          children: <Widget>[
+                            if (i > 0) _divider(context),
+                            GroupedListTile(
+                              icon: _blockIcon(_prefs.cardOrder[i]),
+                              title: _blockLabel(s, _prefs.cardOrder[i]),
+                              trailing: ReorderableDelayedDragStartListener(
+                                index: i,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(Tokens.s12),
+                                  child: Icon(Icons.drag_handle),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      if (_prefs.quickEntries.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(Tokens.s16),
-                          child: Text(
-                            s.homeQuickEmpty,
-                            style: TextStyle(
-                              fontSize: Tokens.fontLabel,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
+                    ),
+                  ),
+                  SectionHeader(
+                    s.homeQuickEntries,
+                    trailing: Text(
+                      s.homeQuickMaxHint(kHomeQuickMax),
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: <Widget>[
+                        ReorderableListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          buildDefaultDragHandles: false,
+                          itemCount: _prefs.quickEntries.length,
+                          onReorderItem: (oldIndex, newIndex) {
+                            final entries = <String>[..._prefs.quickEntries];
+                            final item = entries.removeAt(oldIndex);
+                            entries.insert(newIndex, item);
+                            _apply(_prefs.copyWith(quickEntries: entries));
+                          },
+                          itemBuilder: (ctx, i) => KeyedSubtree(
+                            key: ValueKey<String>(
+                              'quick-${_prefs.quickEntries[i]}',
+                            ),
+                            child: Column(
+                              children: <Widget>[
+                                if (i > 0) _divider(context),
+                                GroupedListTile(
+                                  icon: homeQuickIcon(_prefs.quickEntries[i]),
+                                  title: homeQuickLabel(
+                                    s,
+                                    _prefs.quickEntries[i],
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      IconButton(
+                                        // 这里是从首页快捷入口隐藏（非删除），
+                                        // 工具提示用「关闭」避免误导。
+                                        tooltip: s.close,
+                                        onPressed: () => _toggleQuick(
+                                          _prefs.quickEntries[i],
+                                          false,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.visibility_off_outlined,
+                                        ),
+                                      ),
+                                      ReorderableDelayedDragStartListener(
+                                        index: i,
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(Tokens.s12),
+                                          child: Icon(Icons.drag_handle),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      ..._hiddenQuickChips(s),
-                    ],
+                        if (_prefs.quickEntries.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(Tokens.s16),
+                            child: Text(
+                              s.homeQuickEmpty,
+                              style: TextStyle(
+                                fontSize: Tokens.fontLabel,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ..._hiddenQuickChips(s),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: Tokens.s16),
-                OutlinedButton.icon(
-                  onPressed: () => _apply(const HomePrefs()),
-                  icon: const Icon(Icons.restart_alt),
-                  label: Text(s.reset),
-                ),
-              ],
-            ),
+                  const SizedBox(height: Tokens.s16),
+                  OutlinedButton.icon(
+                    onPressed: () => _apply(const HomePrefs()),
+                    icon: const Icon(Icons.restart_alt),
+                    label: Text(s.reset),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 

@@ -40,6 +40,7 @@ import '../migration_preview_dialog.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 String _restoreErrorText(Object e, RstarStrings s) => userError(e, s);
 
@@ -1297,13 +1298,15 @@ class _BackupPageState extends State<BackupPage> {
     if (_loading && snap == null) {
       return Scaffold(
         appBar: AppBar(title: Text(s.drawerBackup)),
-        body: const Center(child: CircularProgressIndicator()),
+        body: ResponsiveBody(
+          child: const Center(child: CircularProgressIndicator()),
+        ),
       );
     }
     if (snap == null) {
       return Scaffold(
         appBar: AppBar(title: Text(s.drawerBackup)),
-        body: _errorBody(s, _error ?? s.loadFailed),
+        body: ResponsiveBody(child: _errorBody(s, _error ?? s.loadFailed)),
       );
     }
     final neutral = theme.colorScheme.onSurfaceVariant;
@@ -1315,224 +1318,228 @@ class _BackupPageState extends State<BackupPage> {
               : s.backupPasswordNotSet);
     return Scaffold(
       appBar: AppBar(title: Text(s.drawerBackup)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s32,
-        ),
-        children: <Widget>[
-          // 升级不可逆说明常驻（ADR-0077）：升级前先备份、旧版拒收新备份、回滚丢新写入。
-          AppCard(
-            key: const Key('backup-upgrade-notice'),
-            padding: const EdgeInsets.all(Tokens.s16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Icon(Icons.info_outline, size: Tokens.iconMd, color: neutral),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Text(
-                    s.backupUpgradeNotice,
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s8,
+            Tokens.s16,
+            Tokens.s32,
+          ),
+          children: <Widget>[
+            // 升级不可逆说明常驻（ADR-0077）：升级前先备份、旧版拒收新备份、回滚丢新写入。
+            AppCard(
+              key: const Key('backup-upgrade-notice'),
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Icon(Icons.info_outline, size: Tokens.iconMd, color: neutral),
+                  const SizedBox(width: Tokens.s8),
+                  Expanded(
+                    child: Text(
+                      s.backupUpgradeNotice,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: neutral,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Tokens.s8),
+            // 刷新失败但已有数据：保留旧数据，失败原因单独标出并可重试
+            if (_error != null) ...<Widget>[
+              _errorBanner(s, _error!),
+              const SizedBox(height: Tokens.s8),
+            ],
+            AppCard(
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(s.backupLocalTitle, style: theme.textTheme.titleMedium),
+                  const SizedBox(height: Tokens.s4),
+                  Text(
+                    s.backupLocalHint,
                     style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                   ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: Tokens.s8),
-          // 刷新失败但已有数据：保留旧数据，失败原因单独标出并可重试
-          if (_error != null) ...<Widget>[
-            _errorBanner(s, _error!),
-            const SizedBox(height: Tokens.s8),
-          ],
-          AppCard(
-            padding: const EdgeInsets.all(Tokens.s16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(s.backupLocalTitle, style: theme.textTheme.titleMedium),
-                const SizedBox(height: Tokens.s4),
-                Text(
-                  s.backupLocalHint,
-                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                ),
-                const SizedBox(height: Tokens.s8),
-                SelectableText(
-                  snap.dir,
-                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                ),
-                const SizedBox(height: Tokens.s8),
-                GroupedListTile(
-                  key: const Key('backup-password-row'),
-                  icon: Icons.lock_outline,
-                  iconColor: neutral,
-                  padding: EdgeInsets.zero,
-                  title: s.backupPasswordTitle,
-                  subtitle: passwordSubtitle,
-                  trailing: snap.hasPassword
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            TextButton(
-                              key: const Key('backup-password-action'),
-                              onPressed: _busy ? null : _viewPassword,
-                              child: Text(s.backupPasswordViewAction),
-                            ),
-                            PopupMenuButton<String>(
-                              key: const Key('backup-password-clear'),
-                              enabled: !_busy,
-                              onSelected: (value) {
-                                if (value == 'clear') _clearPassword();
-                              },
-                              itemBuilder: (ctx) => <PopupMenuEntry<String>>[
-                                PopupMenuItem<String>(
-                                  value: 'clear',
-                                  child: Text(s.backupPasswordClearAction),
-                                ),
-                              ],
-                            ),
-                          ],
-                        )
-                      : TextButton(
-                          key: const Key('backup-password-action'),
-                          onPressed: _busy ? null : _setPassword,
-                          child: Text(s.backupPasswordSetAction),
-                        ),
-                ),
-                const SizedBox(height: Tokens.s8),
-                Wrap(
-                  spacing: Tokens.s12,
-                  runSpacing: Tokens.s8,
-                  children: <Widget>[
-                    _backupNowButton(s),
-                    OutlinedButton(
-                      onPressed: _busy ? null : _restoreFromFile,
-                      child: Text(s.backupFromFile),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Tokens.s8),
-                Text(
-                  snap.lastMs > 0
-                      ? '${s.backupLastAt}：${localMmddHhmm(snap.lastMs)}'
-                      : s.backupNever,
-                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                ),
-                const SizedBox(height: Tokens.s4),
-                Text(
-                  s.backupFromFileHint,
-                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                ),
-                if (snap.lastError.isNotEmpty &&
-                    !isTransientBackupError(snap.lastError)) ...<Widget>[
-                  const SizedBox(height: Tokens.s12),
-                  _lastErrorRow(s, snap.lastError),
-                ],
-              ],
-            ),
-          ),
-          SectionHeader(s.backupAutoTitle),
-          AppCard(
-            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-            child: Column(
-              children: <Widget>[
-                GroupedListTile(
-                  icon: Icons.schedule_outlined,
-                  iconColor: neutral,
-                  title: s.backupAutoTitle,
-                  subtitle: s.backupAutoEncryptedHint,
-                  trailing: Switch(value: snap.auto, onChanged: _setAuto),
-                ),
-                GroupedListTile(
-                  icon: Icons.timer_outlined,
-                  iconColor: neutral,
-                  title: s.backupFreqTitle,
-                  trailing: _valueWithChevron(
-                    theme,
-                    _freqLabel(s, snap.intervalHours),
+                  const SizedBox(height: Tokens.s8),
+                  SelectableText(
+                    snap.dir,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                   ),
-                  onTap: _pickInterval,
-                ),
-                GroupedListTile(
-                  icon: Icons.inventory_2_outlined,
-                  iconColor: neutral,
-                  title: s.backupKeep,
-                  trailing: _valueWithChevron(theme, '${snap.keep}'),
-                  onTap: _pickKeep,
-                ),
-              ],
-            ),
-          ),
-          SectionHeader(s.backupCloudTitle),
-          AppCard(
-            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-            child: GroupedListTile(
-              key: const Key('backup-cloud-entry'),
-              icon: Icons.cloud_outlined,
-              iconColor: neutral,
-              title: s.backupCloudTitle,
-              subtitle: _cloudEntrySubtitle(s),
-              showChevron: true,
-              onTap: () async {
-                await Navigator.of(context).pushNamed('/cloud');
-                await _refreshAll();
-              },
-            ),
-          ),
-          SectionHeader(s.backupListTitle),
-          if (records.isEmpty)
-            _cloudLoading
-                ? AppCard(
-                    padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-                    child: GroupedListTile(
-                      icon: Icons.cloud_outlined,
-                      iconColor: neutral,
-                      title: s.backupListTitle,
-                      subtitle: s.cloudReading,
-                    ),
-                  )
-                : AppCard(
+                  const SizedBox(height: Tokens.s8),
+                  GroupedListTile(
+                    key: const Key('backup-password-row'),
+                    icon: Icons.lock_outline,
+                    iconColor: neutral,
                     padding: EdgeInsets.zero,
-                    child: EmptyState(
-                      compact: true,
-                      message: s.backupEmpty,
-                      illustration: Icon(
-                        Icons.save_outlined,
-                        size: Tokens.iconEmpty / 2,
-                        color: theme.colorScheme.outline,
+                    title: s.backupPasswordTitle,
+                    subtitle: passwordSubtitle,
+                    trailing: snap.hasPassword
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              TextButton(
+                                key: const Key('backup-password-action'),
+                                onPressed: _busy ? null : _viewPassword,
+                                child: Text(s.backupPasswordViewAction),
+                              ),
+                              PopupMenuButton<String>(
+                                key: const Key('backup-password-clear'),
+                                enabled: !_busy,
+                                onSelected: (value) {
+                                  if (value == 'clear') _clearPassword();
+                                },
+                                itemBuilder: (ctx) => <PopupMenuEntry<String>>[
+                                  PopupMenuItem<String>(
+                                    value: 'clear',
+                                    child: Text(s.backupPasswordClearAction),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          )
+                        : TextButton(
+                            key: const Key('backup-password-action'),
+                            onPressed: _busy ? null : _setPassword,
+                            child: Text(s.backupPasswordSetAction),
+                          ),
+                  ),
+                  const SizedBox(height: Tokens.s8),
+                  Wrap(
+                    spacing: Tokens.s12,
+                    runSpacing: Tokens.s8,
+                    children: <Widget>[
+                      _backupNowButton(s),
+                      OutlinedButton(
+                        onPressed: _busy ? null : _restoreFromFile,
+                        child: Text(s.backupFromFile),
                       ),
-                      action: _backupNowButton(s, compact: true),
-                    ),
-                  )
-          else
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-              child: Column(
-                children: <Widget>[
-                  for (var i = 0; i < records.length; i++) ...<Widget>[
-                    if (i > 0)
-                      const Divider(
-                        height: 1,
-                        indent: Tokens.s16,
-                        endIndent: Tokens.s16,
-                      ),
-                    _recordTile(s, records[i], isLatest: i == 0),
+                    ],
+                  ),
+                  const SizedBox(height: Tokens.s8),
+                  Text(
+                    snap.lastMs > 0
+                        ? '${s.backupLastAt}：${localMmddHhmm(snap.lastMs)}'
+                        : s.backupNever,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                  Text(
+                    s.backupFromFileHint,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                  if (snap.lastError.isNotEmpty &&
+                      !isTransientBackupError(snap.lastError)) ...<Widget>[
+                    const SizedBox(height: Tokens.s12),
+                    _lastErrorRow(s, snap.lastError),
                   ],
                 ],
               ),
             ),
-          if (_cloudError != null) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            _errorCard(s, '${s.backupCloudTitle}：$_cloudError', _loadCloud),
-          ],
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.all(Tokens.s24),
-              child: Center(child: CircularProgressIndicator()),
+            SectionHeader(s.backupAutoTitle),
+            AppCard(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+              child: Column(
+                children: <Widget>[
+                  GroupedListTile(
+                    icon: Icons.schedule_outlined,
+                    iconColor: neutral,
+                    title: s.backupAutoTitle,
+                    subtitle: s.backupAutoEncryptedHint,
+                    trailing: Switch(value: snap.auto, onChanged: _setAuto),
+                  ),
+                  GroupedListTile(
+                    icon: Icons.timer_outlined,
+                    iconColor: neutral,
+                    title: s.backupFreqTitle,
+                    trailing: _valueWithChevron(
+                      theme,
+                      _freqLabel(s, snap.intervalHours),
+                    ),
+                    onTap: _pickInterval,
+                  ),
+                  GroupedListTile(
+                    icon: Icons.inventory_2_outlined,
+                    iconColor: neutral,
+                    title: s.backupKeep,
+                    trailing: _valueWithChevron(theme, '${snap.keep}'),
+                    onTap: _pickKeep,
+                  ),
+                ],
+              ),
             ),
-        ],
+            SectionHeader(s.backupCloudTitle),
+            AppCard(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+              child: GroupedListTile(
+                key: const Key('backup-cloud-entry'),
+                icon: Icons.cloud_outlined,
+                iconColor: neutral,
+                title: s.backupCloudTitle,
+                subtitle: _cloudEntrySubtitle(s),
+                showChevron: true,
+                onTap: () async {
+                  await Navigator.of(context).pushNamed('/cloud');
+                  await _refreshAll();
+                },
+              ),
+            ),
+            SectionHeader(s.backupListTitle),
+            if (records.isEmpty)
+              _cloudLoading
+                  ? AppCard(
+                      padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+                      child: GroupedListTile(
+                        icon: Icons.cloud_outlined,
+                        iconColor: neutral,
+                        title: s.backupListTitle,
+                        subtitle: s.cloudReading,
+                      ),
+                    )
+                  : AppCard(
+                      padding: EdgeInsets.zero,
+                      child: EmptyState(
+                        compact: true,
+                        message: s.backupEmpty,
+                        illustration: Icon(
+                          Icons.save_outlined,
+                          size: Tokens.iconEmpty / 2,
+                          color: theme.colorScheme.outline,
+                        ),
+                        action: _backupNowButton(s, compact: true),
+                      ),
+                    )
+            else
+              AppCard(
+                padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+                child: Column(
+                  children: <Widget>[
+                    for (var i = 0; i < records.length; i++) ...<Widget>[
+                      if (i > 0)
+                        const Divider(
+                          height: 1,
+                          indent: Tokens.s16,
+                          endIndent: Tokens.s16,
+                        ),
+                      _recordTile(s, records[i], isLatest: i == 0),
+                    ],
+                  ],
+                ),
+              ),
+            if (_cloudError != null) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              _errorCard(s, '${s.backupCloudTitle}：$_cloudError', _loadCloud),
+            ],
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.all(Tokens.s24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+          ],
+        ),
       ),
     );
   }

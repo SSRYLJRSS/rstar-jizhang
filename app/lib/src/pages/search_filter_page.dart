@@ -36,6 +36,7 @@ import '../saved_filter_store.dart';
 import 'create/account_picker.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/category_picker.dart';
+import '../design/components/responsive_body.dart';
 
 /// 高级筛选页的字典数据（分类树 / 账户 / 账本；币种字段保留兼容测试夹具，页面不使用）。
 ///
@@ -797,7 +798,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
           ),
         ),
       ),
-      body: _body(s),
+      body: ResponsiveBody(child: _body(s)),
     );
   }
 

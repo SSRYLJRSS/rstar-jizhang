@@ -530,7 +530,7 @@ void main() {
       expect(zh.legacyForeignTemplateApplied, '旧外币模板的金额不再沿用，请按当前账本金额重新填写');
       expect(
         en.legacyForeignTemplateApplied,
-        'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.',
+        'Amount from a legacy foreign-currency template was not applied; enter it in the current book currency.',
       );
       expect(zh.reportCompareMixedCurrencyNotice, '所选账本口径不同，数字不可直接比较');
       expect(zh.reportCompareMixedCurrencyNotice, isNot(contains('币种')));

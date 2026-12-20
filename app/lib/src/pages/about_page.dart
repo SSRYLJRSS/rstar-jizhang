@@ -21,6 +21,7 @@ import '../platform/channel.dart';
 import '../update/update_checker.dart';
 import '../update/update_dialogs.dart';
 import '../update/update_flow.dart';
+import '../design/components/responsive_body.dart';
 
 /// 版本信息读取函数（测试可注入）。
 typedef AppVersionLoader = Future<AppVersion?> Function();
@@ -254,135 +255,141 @@ class _AboutPageState extends State<AboutPage> {
     final neutral = theme.colorScheme.onSurfaceVariant;
     return Scaffold(
       appBar: AppBar(title: Text(s.settingsAboutTitle)),
-      body: ListView(
-        padding: const EdgeInsets.all(Tokens.s16),
-        children: <Widget>[
-          AppCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                ClipRRect(
-                  borderRadius: Tokens.br12,
-                  child: Image.asset(
-                    'assets/brand/app_icon.png',
-                    width: 56,
-                    height: 56,
-                    // 图标是静态品牌资源，命中缓存后不重复解码
-                    cacheWidth: 112,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(width: Tokens.s16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(s.appName, style: theme.textTheme.headlineSmall),
-                      const SizedBox(height: Tokens.s4),
-                      Text(
-                        _versionText(s, version),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: Tokens.s16),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: <Widget>[
-                _row(s.aboutVersionName, version?.versionName ?? '—'),
-                _divider(),
-                _row(
-                  s.aboutVersionCode,
-                  version?.versionCode.toString() ?? '—',
-                ),
-                _divider(),
-                _row(s.aboutPackageName, version?.packageName ?? '—'),
-              ],
-            ),
-          ),
-          const SizedBox(height: Tokens.s8),
-          ValueListenableBuilder<bool>(
-            valueListenable: widget.autoCheck ?? UpdateFlow.instance.autoCheck,
-            builder: (BuildContext context, bool enabled, _) => AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.all(Tokens.s16),
+          children: <Widget>[
+            AppCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  ValueListenableBuilder<UpdateResult?>(
-                    valueListenable:
-                        widget.updateResult ?? UpdateFlow.instance.result,
-                    builder:
-                        (BuildContext context, UpdateResult? external, _) =>
-                            GroupedListTile(
-                              icon: Icons.system_update_alt,
-                              iconColor: neutral,
-                              title: s.updateCheckTitle,
-                              subtitle: _updateSubtitle(
-                                s,
-                                _lastResult ?? external,
-                              ),
-                              showChevron: true,
-                              onTap: _checkingUpdate ? null : _checkForUpdate,
-                            ),
+                  ClipRRect(
+                    borderRadius: Tokens.br12,
+                    child: Image.asset(
+                      'assets/brand/app_icon.png',
+                      width: 56,
+                      height: 56,
+                      // 图标是静态品牌资源，命中缓存后不重复解码
+                      cacheWidth: 112,
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                  _divider(),
-                  SwitchListTile(
-                    title: Text(s.updateAutoCheckTitle),
-                    subtitle: Text(s.updateAutoCheckSubtitle),
-                    value: enabled,
-                    onChanged: _setAutoCheck,
+                  const SizedBox(width: Tokens.s16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(s.appName, style: theme.textTheme.headlineSmall),
+                        const SizedBox(height: Tokens.s4),
+                        Text(
+                          _versionText(s, version),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: Tokens.s8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
-            child: Text(
-              s.updateAutoCheckBoundary,
-              style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+            const SizedBox(height: Tokens.s16),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  _row(s.aboutVersionName, version?.versionName ?? '—'),
+                  _divider(),
+                  _row(
+                    s.aboutVersionCode,
+                    version?.versionCode.toString() ?? '—',
+                  ),
+                  _divider(),
+                  _row(s.aboutPackageName, version?.packageName ?? '—'),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: Tokens.s24),
-          SectionHeader(s.aboutPrivacyTitle),
-          const SizedBox(height: Tokens.s8),
-          AppCard(
-            child: Text(s.aboutPrivacyBody, style: theme.textTheme.bodyMedium),
-          ),
-          const SizedBox(height: Tokens.s24),
-          SectionHeader(s.aboutLicenses),
-          const SizedBox(height: Tokens.s8),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: <Widget>[
-                GroupedListTile(
-                  icon: Icons.description_outlined,
-                  iconColor: neutral,
-                  title: s.aboutLicenses,
-                  subtitle: s.aboutLicensesHint,
-                  showChevron: true,
-                  onTap: () => _openLicenses(version),
+            const SizedBox(height: Tokens.s8),
+            ValueListenableBuilder<bool>(
+              valueListenable:
+                  widget.autoCheck ?? UpdateFlow.instance.autoCheck,
+              builder: (BuildContext context, bool enabled, _) => AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: <Widget>[
+                    ValueListenableBuilder<UpdateResult?>(
+                      valueListenable:
+                          widget.updateResult ?? UpdateFlow.instance.result,
+                      builder:
+                          (BuildContext context, UpdateResult? external, _) =>
+                              GroupedListTile(
+                                icon: Icons.system_update_alt,
+                                iconColor: neutral,
+                                title: s.updateCheckTitle,
+                                subtitle: _updateSubtitle(
+                                  s,
+                                  _lastResult ?? external,
+                                ),
+                                showChevron: true,
+                                onTap: _checkingUpdate ? null : _checkForUpdate,
+                              ),
+                    ),
+                    _divider(),
+                    SwitchListTile(
+                      title: Text(s.updateAutoCheckTitle),
+                      subtitle: Text(s.updateAutoCheckSubtitle),
+                      value: enabled,
+                      onChanged: _setAutoCheck,
+                    ),
+                  ],
                 ),
-                _divider(),
-                GroupedListTile(
-                  icon: Icons.image_outlined,
-                  iconColor: neutral,
-                  title: s.aboutMaterialIcons,
-                  showChevron: true,
-                  onTap: _showMaterialIconsLicense,
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: Tokens.s8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+              child: Text(
+                s.updateAutoCheckBoundary,
+                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+              ),
+            ),
+            const SizedBox(height: Tokens.s24),
+            SectionHeader(s.aboutPrivacyTitle),
+            const SizedBox(height: Tokens.s8),
+            AppCard(
+              child: Text(
+                s.aboutPrivacyBody,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            const SizedBox(height: Tokens.s24),
+            SectionHeader(s.aboutLicenses),
+            const SizedBox(height: Tokens.s8),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  GroupedListTile(
+                    icon: Icons.description_outlined,
+                    iconColor: neutral,
+                    title: s.aboutLicenses,
+                    subtitle: s.aboutLicensesHint,
+                    showChevron: true,
+                    onTap: () => _openLicenses(version),
+                  ),
+                  _divider(),
+                  GroupedListTile(
+                    icon: Icons.image_outlined,
+                    iconColor: neutral,
+                    title: s.aboutMaterialIcons,
+                    showChevron: true,
+                    onTap: _showMaterialIconsLicense,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

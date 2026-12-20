@@ -35,6 +35,7 @@ import 'charts/report_data.dart';
 import 'charts/report_models.dart';
 import 'charts/report_period_bar.dart';
 import 'charts/report_preferences.dart';
+import '../design/components/responsive_body.dart';
 
 /// 支出构成展示顺序（与 PillTabs 下标一致；ADR-0081 后仅三维）。
 const List<ReportDimension> _dimensionOrder = <ReportDimension>[
@@ -886,7 +887,7 @@ class ChartsPageState extends State<ChartsPage> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final body = _buildBody(s);
-    if (widget.embedded) return body;
+    if (widget.embedded) return ResponsiveBody(child: body);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -924,7 +925,7 @@ class ChartsPageState extends State<ChartsPage> {
           ),
         ),
       ),
-      body: body,
+      body: ResponsiveBody(child: body),
     );
   }
 
@@ -2003,19 +2004,38 @@ class ChartsPageState extends State<ChartsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  s.reportCompareBooks,
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              TextButton(
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final title = Text(
+                s.reportCompareBooks,
+                style: theme.textTheme.titleMedium,
+              );
+              final button = TextButton(
                 onPressed: _compareLoading ? null : _openCompareBooks,
-                child: Text(s.reportCompareChoose),
-              ),
-            ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(s.reportCompareChoose),
+                ),
+              );
+              final stacked =
+                  MediaQuery.textScalerOf(context).scale(10) > 14 ||
+                  constraints.maxWidth < 360;
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    title,
+                    Align(alignment: Alignment.centerRight, child: button),
+                  ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(child: title),
+                  button,
+                ],
+              );
+            },
           ),
           Text(
             s.reportCompareBooksHint,
@@ -2307,22 +2327,41 @@ class ChartsPageState extends State<ChartsPage> {
     final page = _accounts;
     if (page == null || page.accounts.isEmpty) {
       return AppCard(
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                s.reportNoAccounts,
-                style: TextStyle(
-                  fontSize: Tokens.fontBody,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final hint = Text(
+              s.reportNoAccounts,
+              style: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
-            ),
-            TextButton(
+            );
+            final button = TextButton(
               onPressed: () => _openRoute('/accounts'),
-              child: Text(s.reportOpenAccounts),
-            ),
-          ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(s.reportOpenAccounts),
+              ),
+            );
+            final stacked =
+                MediaQuery.textScalerOf(context).scale(10) > 14 ||
+                constraints.maxWidth < 360;
+            if (stacked) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  hint,
+                  Align(alignment: Alignment.centerRight, child: button),
+                ],
+              );
+            }
+            return Row(
+              children: <Widget>[
+                Expanded(child: hint),
+                button,
+              ],
+            );
+          },
         ),
       );
     }
@@ -2351,11 +2390,17 @@ class ChartsPageState extends State<ChartsPage> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              Text(
-                s.reportOpenAccounts,
-                style: TextStyle(
-                  fontSize: Tokens.fontLabel,
-                  color: Theme.of(context).colorScheme.primary,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    s.reportOpenAccounts,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: Tokens.s4),

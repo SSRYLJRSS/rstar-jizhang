@@ -14,6 +14,7 @@ import '../format.dart';
 import '../l10n.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 新建/编辑成员回调（生产走 bridge；测试注入合成数据）。
 typedef MemberSaveCallback = Future<void> Function({
@@ -265,91 +266,93 @@ class _MembersPageState extends State<MembersPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.manageMembers)),
-      body: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s8,
-              Tokens.s16,
-              Tokens.s4,
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                s.membersPageHint,
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+      body: ResponsiveBody(
+        child: Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s4,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  s.membersPageHint,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(Tokens.s24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(_error!, textAlign: TextAlign.center),
-                          const SizedBox(height: Tokens.s12),
-                          FilledButton.tonal(
-                            onPressed: _load,
-                            child: Text(s.retry),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : _members.isEmpty
-                ? Center(child: Text(s.membersEmpty))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(
-                      Tokens.s16,
-                      Tokens.s4,
-                      Tokens.s16,
-                      88,
-                    ),
-                    itemCount: _members.length,
-                    itemBuilder: (context, index) {
-                      final member = _members[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: Tokens.s8),
-                        child: AppCard(
-                          padding: EdgeInsets.zero,
-                          child: ListTile(
-                            leading: _avatar(member),
-                            title: Text(member.name),
-                            subtitle: member.isDefault
-                                ? Text(s.defaultMember)
-                                : null,
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                IconButton(
-                                  icon: const Icon(Icons.edit_outlined),
-                                  tooltip: s.edit,
-                                  onPressed: () => _edit(member),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: s.delete,
-                                  onPressed: () => _delete(member),
-                                ),
-                              ],
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(Tokens.s24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: Tokens.s12),
+                            FilledButton.tonal(
+                              onPressed: _load,
+                              child: Text(s.retry),
                             ),
-                            onTap: () => _edit(member),
-                          ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                      ),
+                    )
+                  : _members.isEmpty
+                  ? Center(child: Text(s.membersEmpty))
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(
+                        Tokens.s16,
+                        Tokens.s4,
+                        Tokens.s16,
+                        88,
+                      ),
+                      itemCount: _members.length,
+                      itemBuilder: (context, index) {
+                        final member = _members[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: Tokens.s8),
+                          child: AppCard(
+                            padding: EdgeInsets.zero,
+                            child: ListTile(
+                              leading: _avatar(member),
+                              title: Text(member.name),
+                              subtitle: member.isDefault
+                                  ? Text(s.defaultMember)
+                                  : null,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_outlined),
+                                    tooltip: s.edit,
+                                    onPressed: () => _edit(member),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline),
+                                    tooltip: s.delete,
+                                    onPressed: () => _delete(member),
+                                  ),
+                                ],
+                              ),
+                              onTap: () => _edit(member),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _edit,

@@ -81,6 +81,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   bool _writable = false;
   bool _saving = false;
 
+  /// 当前大图是否处于放大态（>1.0x）；放大时锁住 PageView 防止误翻页。
+  bool _zoomed = false;
+
   @override
   void initState() {
     super.initState();
@@ -187,9 +190,15 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                         child: PageView.builder(
                           key: ObjectKey(_controller),
                           controller: _controller,
+                          // 缩放态锁 PageView：放大/平移图片时不得误翻页。
+                          physics: _zoomed
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
                           itemCount: _photos.length,
-                          onPageChanged: (value) =>
-                              setState(() => _index = value),
+                          onPageChanged: (value) => setState(() {
+                            _index = value;
+                            _zoomed = false;
+                          }),
                           itemBuilder: (context, index) =>
                               _viewerImage(context, index),
                         ),
@@ -206,6 +215,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   }
 
   /// 大图：保持比例完整显示；缺失/损坏显示破图占位，不抛错。
+  ///
+  /// 有效图片包在 [InteractiveViewer]（1.0–4.0x）里：双指缩放/拖动平移，
+  /// 双击在 1.0x 与 2.5x 间切换；缩放态通过 [_setZoomed] 锁住 PageView。
   Widget _viewerImage(BuildContext context, int index) {
     final scheme = Theme.of(context).colorScheme;
     final path = photoAbsolutePathSync(_photos[index]);
@@ -218,20 +230,30 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
         ),
       );
     }
-    return Image.file(
-      File(path),
-      key: photoViewerImageKey(index),
-      fit: BoxFit.contain,
-      cacheWidth: _viewerDecodeWidthOf(context),
-      gaplessPlayback: true,
-      errorBuilder: (context, error, stack) => Center(
-        child: Icon(
-          Icons.broken_image_outlined,
-          size: Tokens.iconXl,
-          color: scheme.onSurfaceVariant,
+    return _ZoomablePhoto(
+      key: ValueKey<String>('photo-viewer-zoom-host-$index'),
+      interactiveKey: photoViewerZoomKey(index),
+      onZoomChanged: _setZoomed,
+      child: Image.file(
+        File(path),
+        key: photoViewerImageKey(index),
+        fit: BoxFit.contain,
+        cacheWidth: _viewerDecodeWidthOf(context),
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => Center(
+          child: Icon(
+            Icons.broken_image_outlined,
+            size: Tokens.iconXl,
+            color: scheme.onSurfaceVariant,
+          ),
         ),
       ),
     );
+  }
+
+  void _setZoomed(bool zoomed) {
+    if (!mounted || _zoomed == zoomed) return;
+    setState(() => _zoomed = zoomed);
   }
 
   /// 大图解码宽度：按屏宽物理像素取整，避免原图直接进缓存。
@@ -566,6 +588,91 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       'png' => 'image/png',
       _ => 'image/*',
     };
+  }
+}
+
+/// 查看页测试用键：第 [index] 张大图的缩放容器。
+Key photoViewerZoomKey(int index) =>
+    ValueKey<String>('photo-viewer-zoom-$index');
+
+/// 单张大图：InteractiveViewer（1.0–4.0x）+ 双击 1.0x/2.5x 切换。
+class _ZoomablePhoto extends StatefulWidget {
+  const _ZoomablePhoto({
+    super.key,
+    required this.interactiveKey,
+    required this.child,
+    required this.onZoomChanged,
+  });
+
+  /// InteractiveViewer 测试键。
+  final Key interactiveKey;
+
+  /// 图片内容。
+  final Widget child;
+
+  /// 缩放态变化回调（true = 放大中）。
+  final ValueChanged<bool> onZoomChanged;
+
+  @override
+  State<_ZoomablePhoto> createState() => _ZoomablePhotoState();
+}
+
+class _ZoomablePhotoState extends State<_ZoomablePhoto> {
+  static const double _doubleTapScale = 2.5;
+
+  final TransformationController _controller = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+  bool _zoomed = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onDoubleTapDown(TapDownDetails details) {
+    _doubleTapDetails = details;
+  }
+
+  void _toggleDoubleTap() {
+    final current = _controller.value.getMaxScaleOnAxis();
+    if (current > 1.01) {
+      _controller.value = Matrix4.identity();
+    } else {
+      final position = _doubleTapDetails?.localPosition ?? Offset.zero;
+      _controller.value = Matrix4.identity()
+        ..translateByDouble(position.dx, position.dy, 0, 1)
+        ..scaleByDouble(_doubleTapScale, _doubleTapScale, 1, 1)
+        ..translateByDouble(-position.dx, -position.dy, 0, 1);
+    }
+    _syncZoom();
+  }
+
+  void _syncZoom() {
+    final zoomed = _controller.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed == _zoomed) return;
+    setState(() => _zoomed = zoomed);
+    widget.onZoomChanged(zoomed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTapDown: _onDoubleTapDown,
+      onDoubleTap: _toggleDoubleTap,
+      child: InteractiveViewer(
+        key: widget.interactiveKey,
+        transformationController: _controller,
+        minScale: 1.0,
+        maxScale: 4.0,
+        panEnabled: true,
+        scaleEnabled: true,
+        onInteractionUpdate: (_) => _syncZoom(),
+        onInteractionEnd: (_) => _syncZoom(),
+        child: widget.child,
+      ),
+    );
   }
 }
 

@@ -375,18 +375,24 @@ class _KeyState extends State<_Key> {
           child: Center(
             child: icon != null
                 ? Icon(icon, size: Tokens.keyIcon, color: foreground)
-                : Text(
-                    widget.label ?? '',
-                    maxLines: 1,
-                    // 键盘键不随「字体大小」缩放（WP-21c）：键高固定 56dp，
-                    // 放大文字会撑破自绘键盘网格。
-                    textScaler: TextScaler.noScaling,
-                    style: TextStyle(
-                      fontSize: widget.size,
-                      fontWeight: widget.primary
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: foreground,
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        widget.label ?? '',
+                        maxLines: 1,
+                        // 键盘键不随「字体大小」缩放（WP-21c）：键高固定 56dp，
+                        // 放大文字会撑破自绘键盘网格。
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          fontSize: widget.size,
+                          fontWeight: widget.primary
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: foreground,
+                        ),
+                      ),
                     ),
                   ),
           ),

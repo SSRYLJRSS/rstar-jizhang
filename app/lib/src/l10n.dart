@@ -7,8 +7,8 @@ library;
 // 仅供 stringsOf(BuildContext) 使用（Flutter 3.50+ 组件入口为 material_ui 包）
 import 'package:material_ui/material_ui.dart' show BuildContext, Localizations;
 
-/// 按 Material 本地化 locale 取文案表（App 当前固定 zh，WP-11 沿袭；
-/// 改跟随系统时本函数无需变化）。
+/// 按 Material 本地化 locale 取文案表（根 `MaterialApp` 已由设置页
+/// `configs.app_language` 或系统语言解析出 zh / en）。
 RstarStrings stringsOf(BuildContext context) =>
     RstarStrings.fromTag(Localizations.localeOf(context).languageCode);
 
@@ -4230,6 +4230,37 @@ abstract class RstarStrings {
 
   /// 自动记账草稿编辑并确认按钮（B10）。
   String get autoDraftEditAndConfirm;
+  // ---- WP-15 B03：应用语言选择与英文审校补充 ----
+  /// 设置页「语言」入口标题。
+  String get settingsLanguageTitle;
+
+  /// 语言选项：跟随系统。
+  String get languageOptionSystem;
+
+  /// 语言选项：中文。
+  String get languageOptionChinese;
+
+  /// 语言选项：英文。
+  String get languageOptionEnglish;
+
+  /// 语言选择说明（含 Android 13 原生通知语言边界）。
+  String get settingsLanguageHint;
+
+  /// 按 `configs.app_language` 取值映射选项标签（未知值按跟随系统）。
+  String appLanguageLabel(String value) => switch (value) {
+    'zh' => languageOptionChinese,
+    'en' => languageOptionEnglish,
+    _ => languageOptionSystem,
+  };
+
+  /// 图表坐标轴金额刻度（数值缩量，不是币种单位）。
+  String chartAxisAmount(int yuan);
+
+  /// 自定义周期预算周期文案（如「自定义 7 天」/「Custom · 7 days」）。
+  String budgetPeriodCustomDays(String base, int days);
+
+  /// 应收应付确认金额行（含合计）。
+  String preConfirmAmountWithTotal(String amount, String total);
 }
 
 /// 中文文案（默认：目标用户与原 App 均为中文）。
@@ -8085,6 +8116,26 @@ class RstarStringsZh extends RstarStrings {
   String get autoDraftDiscardAction => '丢弃';
   @override
   String get autoDraftEditAndConfirm => '编辑并确认';
+  // ---- WP-15 B03：应用语言选择与英文审校补充 ----
+  @override
+  String get settingsLanguageTitle => '语言';
+  @override
+  String get languageOptionSystem => '跟随系统';
+  @override
+  String get languageOptionChinese => '简体中文';
+  @override
+  String get languageOptionEnglish => '英文';
+  @override
+  String get settingsLanguageHint =>
+      'Android 13 及以上会同步系统通知与无障碍语言；更低版本原生通知跟随系统语言，应用界面与悬浮面板跟随此处选择。';
+  @override
+  String chartAxisAmount(int yuan) =>
+      yuan.abs() >= 10000 ? '${(yuan / 10000).toStringAsFixed(1)}万' : '$yuan';
+  @override
+  String budgetPeriodCustomDays(String base, int days) => '$base $days 天';
+  @override
+  String preConfirmAmountWithTotal(String amount, String total) =>
+      '$amount（$total）';
 }
 
 /// 英文文案。
@@ -8139,7 +8190,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get quickCycle => 'Cycles';
   @override
-  String get quickReimburse => 'Reimburse';
+  String get quickReimburse => 'Reimbursement';
   @override
   String get quickReceivable => 'Receivables';
   @override
@@ -8274,12 +8325,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get emptyHome => 'No data yet. Add your first entry~';
   @override
-  String recycleHasItems(int count) => 'Recycle bin has $count item(s)';
+  String recycleHasItems(int count) =>
+      count == 1 ? 'Recycle bin has 1 item' : 'Recycle bin has $count items';
 
   @override
   String get createTitle => 'New entry';
   @override
-  String get editTitle => 'Edit detail';
+  String get editTitle => 'Edit entry';
   @override
   String get duplicateEntry => 'Duplicate';
   @override
@@ -8637,15 +8689,15 @@ class RstarStringsEn extends RstarStrings {
   String get batchSameTypeRequired =>
       'Select entries of the same type (expense or income)';
   @override
-  String get noCategoriesYet => 'This ledger has no categories yet';
+  String get noCategoriesYet => 'This book has no categories yet';
   @override
   String get goCreateCategories => 'Create categories';
   @override
   String get copyCategories => 'Copy categories';
   @override
-  String get pickSourceBook => 'Choose source ledger';
+  String get pickSourceBook => 'Choose source book';
   @override
-  String get noOtherBooks => 'No other ledger to copy from';
+  String get noOtherBooks => 'No other book to copy from';
   @override
   String copyCategoriesDone(int groups, int categories) =>
       'Copied $groups groups and $categories categories';
@@ -8654,7 +8706,7 @@ class RstarStringsEn extends RstarStrings {
       'Skipped $skipped duplicate or blank categories';
   @override
   String copyCategoriesFailed(String bookName) =>
-      'Category copy did not finish; categories already written are kept. You can retry; if it keeps failing, check the diagnostic log (target ledger: $bookName)';
+      'Category copy did not finish; categories already written are kept. You can retry; if it keeps failing, check the diagnostic log (target book: $bookName)';
   @override
   String get copyToBook => 'Copy to another book';
   @override
@@ -8804,7 +8856,7 @@ class RstarStringsEn extends RstarStrings {
   String get exportXlsxTitle => 'Export standard XLSX';
   @override
   String get exportXlsxHint =>
-      '18-column single-sheet standard workbook (sheet: 账单)';
+      '18-column single-sheet standard workbook (fixed Chinese sheet name; keep it unchanged)';
   @override
   String get helpTitle => 'Help';
   @override
@@ -8824,18 +8876,18 @@ class RstarStringsEn extends RstarStrings {
   String get helpImportTitle => 'Import and export';
   @override
   String get helpImportBody =>
-      'Both CSV and XLSX use the 18-column standard single-sheet format (XLSX sheet: 账单) for export and re-import. Convert WeChat, Alipay, or legacy 14-column / six-sheet files with the conversion skill first.';
+      'Both CSV and XLSX use the 18-column standard single-sheet format (the XLSX sheet name is fixed in Chinese; keep it unchanged) for export and re-import. Convert WeChat, Alipay, or legacy 14-column / six-sheet files with the conversion skill first.';
   @override
   String get createDefaultsTitle => 'Entry defaults';
   @override
   String get createResetAmount => 'Clear amount on "Save & add another"';
   @override
-  String get commonRemarks => 'Common remarks';
+  String get commonRemarks => 'Common notes';
   @override
   String get commonRemarksHint =>
-      'These remarks appear in the remark sheet together with recent ones.';
+      'These notes appear in the note sheet together with recent ones.';
   @override
-  String get addRemark => 'Add remark';
+  String get addRemark => 'Add note';
   @override
   String get defaultKind => 'Default entry type';
   @override
@@ -8969,9 +9021,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get calculatorDivideByZero => 'Cannot divide by 0';
   @override
-  String get recentRemarkTitle => 'Recent notes';
+  String get recentRemarkTitle => 'Common notes';
   @override
-  String get noRecentRemark => 'No recent notes';
+  String get noRecentRemark => 'No common notes';
   @override
   String get templates => 'Templates';
   @override
@@ -9029,7 +9081,7 @@ class RstarStringsEn extends RstarStrings {
       'Legacy foreign-currency template; save it again';
   @override
   String get legacyForeignTemplateApplied =>
-      'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.';
+      'Amount from a legacy foreign-currency template was not applied; enter it in the current book currency.';
   @override
   String get membersEmpty =>
       'No members yet; add one to use as a loan counterparty';
@@ -9115,7 +9167,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get migrationDialogTitle => 'Confirm data upgrade';
   @override
-  String get migrationDialogDeletedTitle => 'Records to be deleted';
+  String get migrationDialogDeletedTitle => 'Entries to be deleted';
   @override
   String get migrationDialogCleanupTitle => 'Data to be cleaned up';
   @override
@@ -9134,16 +9186,15 @@ class RstarStringsEn extends RstarStrings {
   String get migrationV12Title => 'Confirm data upgrade';
   @override
   String get migrationV12Intro =>
-      'This upgrade cannot be undone, and older app versions cannot open the data. No bill detail records will be deleted; only legacy feature links and settings are cleaned up, and existing entries stay unchanged.';
+      'This upgrade cannot be undone, and older app versions cannot open the data. No entries will be deleted; only legacy feature links and settings are cleaned up, and existing entries stay unchanged.';
   @override
   String migrationV12IntroWithDelete(int count) =>
-      'This upgrade cannot be undone, and older app versions cannot open the data. $count bill detail records will be deleted and cannot be recovered; other changes only clean legacy feature links without deleting entries.';
+      'This upgrade cannot be undone, and older app versions cannot open the data. $count ${count == 1 ? 'entry' : 'entries'} will be deleted and cannot be recovered; other changes only clean legacy feature links without deleting entries.';
   @override
-  String get migrationV12NoDeleteHeadline =>
-      'No bill detail records will be deleted';
+  String get migrationV12NoDeleteHeadline => 'No entries will be deleted';
   @override
   String migrationV12DeletedTitle(int count) =>
-      '$count bill detail records will be deleted';
+      count == 1 ? '1 entry will be deleted' : '$count entries will be deleted';
   @override
   String get migrationV12DeletedHint =>
       'Take screenshots or export first if you want to keep them; deletion cannot be undone (legacy member split records are no longer supported; photo files are kept).';
@@ -9152,13 +9203,13 @@ class RstarStringsEn extends RstarStrings {
       'Legacy feature links to be cleaned';
   @override
   String get migrationV12CleanupNoDeleteNote =>
-      'The following only cleans legacy feature links and settings; no bill detail records will be deleted.';
+      'The following only cleans legacy feature links and settings; no entries will be deleted.';
   @override
   String get migrationV12CleanupKeepTitle =>
-      'Other link cleanup (no bill details deleted)';
+      'Other link cleanup (no entries deleted)';
   @override
   String get migrationV12CleanupKeepNote =>
-      'These link cleanups do not delete any bill details.';
+      'These link cleanups do not delete any entries.';
   @override
   String get migrationV12ShareSummaryMembers => 'Member split';
   @override
@@ -9418,7 +9469,7 @@ class RstarStringsEn extends RstarStrings {
   String get filterCurrency => 'Currency';
   @override
   String get filterAmountRangeNote =>
-      'Amount range uses the ledger display currency; the currency filter still matches each entry by its original currency.';
+      'Amount range uses the book display currency; the currency filter still matches each entry by its original currency.';
   @override
   String get filterBx => 'Reimbursement';
   @override
@@ -9484,11 +9535,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get currencyLocked => 'Currency cannot be changed after creation';
   @override
-  String get currencyRmbOnly =>
-      'Only CNY ledgers are supported in this version';
+  String get currencyRmbOnly => 'Only CNY books are supported in this version';
   @override
   String get currencyNonRmbReadOnly =>
-      'This legacy non-CNY ledger is pending currency audit. It is read-only and displayed in CNY.';
+      'This legacy non-CNY book is pending currency audit. It is read-only and displayed in CNY.';
   @override
   String get deleteBook => 'Delete book';
   @override
@@ -9811,9 +9861,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get themeSectionData => 'Data display';
   @override
-  String get themeDetailStyle => 'Detail list style';
+  String get themeDetailStyle => 'Entry list style';
   @override
-  String get themeDetailStyleHint => 'Choose how detail rows look';
+  String get themeDetailStyleHint => 'Choose how entry rows look';
   @override
   String get themeDetailStyleCard => 'Cards';
   @override
@@ -10144,7 +10194,7 @@ class RstarStringsEn extends RstarStrings {
       'Clears local sign-in data; cloud backups are not deleted';
   @override
   String get cloudLogoutConfirmBody =>
-      'This clears the Alipan sign-in saved on this device. Cloud backups are '
+      'This clears the Aliyun Drive sign-in saved on this device. Cloud backups are '
       'not deleted. You will need to sign in again next time.';
   @override
   String get cloudLogoutConfirm => 'Sign out';
@@ -10545,7 +10595,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoServiceOpenDetail => 'Open accessibility service details';
   @override
-  String get autoStatsTitle => 'Auto-bookkeeping stats';
+  String get autoStatsTitle => 'Auto bookkeeping stats';
   @override
   String autoDraftCount(int count) =>
       count == 1 ? '1 pending draft' : '$count pending drafts';
@@ -10914,7 +10964,7 @@ class RstarStringsEn extends RstarStrings {
   String get backupLastErrorTitle => 'Last backup failed';
   @override
   String backupDetailCount(int count) =>
-      count == 1 ? '1 record' : '$count records';
+      count == 1 ? '1 entry' : '$count entries';
   @override
   String get backupFileInvalid => 'File unavailable';
   @override
@@ -11031,7 +11081,7 @@ class RstarStringsEn extends RstarStrings {
     int photos,
     String size,
   ) =>
-      'Ledger "$name"\n$details entries · $photos photos · $size\nThis replaces the local ledger and photos and rebuilds the sync index.';
+      'Book "$name"\n$details entries · $photos photos · $size\nThis replaces the local ledger and photos and rebuilds the sync index.';
   @override
   String get photoRestoreMissingTitle => 'Photos missing in cloud';
   @override
@@ -11174,7 +11224,7 @@ class RstarStringsEn extends RstarStrings {
   String get counterparty => 'Counterparty';
 
   @override
-  String get settingsSectionLedger => 'Ledgers & entry';
+  String get settingsSectionLedger => 'Books & bookkeeping';
   @override
   String get settingsSectionReport => 'Reports';
   @override
@@ -11267,10 +11317,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get fxErrorCurrencyInvalid => 'Currency details are invalid.';
   @override
-  String get fxErrorBookNotFound => 'The ledger does not exist or was deleted.';
+  String get fxErrorBookNotFound => 'The book does not exist or was deleted.';
   @override
   String get fxErrorLegacyAuditPending =>
-      'This legacy non-CNY ledger is read-only pending currency audit.';
+      'This legacy non-CNY book is read-only pending currency audit.';
   @override
   String get fxErrorInvalidUrl =>
       'Invalid self-host URL: use an HTTPS base address without query or fragment.';
@@ -11423,9 +11473,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSystemStatusTitle => 'System access & diagnostics';
   @override
-  String get autoRulesEntry => 'Auto-bookkeeping rules';
+  String get autoRulesEntry => 'Auto bookkeeping rules';
   @override
-  String get autoRulesTitle => 'Auto-bookkeeping rules';
+  String get autoRulesTitle => 'Auto bookkeeping rules';
   @override
   String get autoRulesTabApps => 'Apps';
   @override
@@ -11441,7 +11491,7 @@ class RstarStringsEn extends RstarStrings {
       '$total scenes · $enabled enabled';
   @override
   String get autoRulesAppDisabledSuffix =>
-      ' · Disabled on auto-bookkeeping page';
+      ' · Disabled on auto bookkeeping page';
   @override
   String get autoRulesInstalledCheckFailed =>
       'Could not detect installed apps. Please retry.';
@@ -11462,7 +11512,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesScenesTitle => 'Scenes';
   @override
-  String get autoRulesAppDisabledHint => 'Disabled on auto-bookkeeping page';
+  String get autoRulesAppDisabledHint => 'Disabled on auto bookkeeping page';
   @override
   String get autoRulesGoEnable => 'Enable';
   @override
@@ -11752,7 +11802,7 @@ class RstarStringsEn extends RstarStrings {
       'An incomplete rollback marker (.rollback-incomplete) was detected; do not overwrite data and restore from a safe copy';
   @override
   String get rescueReasonRulesBlocked =>
-      'Auto-bookkeeping rules are blocked pending rescue; complete rule and data rescue first';
+      'Auto bookkeeping rules are blocked pending rescue; complete rule and data rescue first';
   @override
   String get rescueJournalPendingNotice =>
       'Pending restore journal detected; candidates referenced by it are listed first';
@@ -11868,7 +11918,7 @@ class RstarStringsEn extends RstarStrings {
   String get rescueRulesGuideTitle => 'Rule rescue guidance';
   @override
   String get rescueRulesGuideBody =>
-      'Auto-bookkeeping rules and subscriptions are in an incomplete rollback state; automatic writes are paused until resolved';
+      'Auto bookkeeping rules and subscriptions are in an incomplete rollback state; automatic writes are paused until resolved';
   @override
   String get rescueLoading => 'Scanning for safe copies…';
   @override
@@ -12231,16 +12281,37 @@ class RstarStringsEn extends RstarStrings {
   String get backupSaveFailed => 'Failed to save backup; please retry';
   @override
   String get autoTargetBookDeletedBanner =>
-      'The default target book has been deleted; select a new book to resume auto-bookkeeping writes';
+      'The default target book has been deleted; select a new book to resume auto bookkeeping writes';
   @override
   String get autoTargetBookReselect => 'Select another book';
   @override
   String get autoDraftDiscardTitle => 'Discard this draft?';
   @override
   String get autoDraftDiscardBody =>
-      'This auto-bookkeeping draft will be deleted and cannot be recovered';
+      'This auto bookkeeping draft will be deleted and cannot be recovered';
   @override
   String get autoDraftDiscardAction => 'Discard';
   @override
   String get autoDraftEditAndConfirm => 'Edit & confirm';
+  // ---- WP-15 B03：应用语言选择与英文审校补充 ----
+  @override
+  String get settingsLanguageTitle => 'Language';
+  @override
+  String get languageOptionSystem => 'Follow system';
+  @override
+  String get languageOptionChinese => 'Chinese (Simplified)';
+  @override
+  String get languageOptionEnglish => 'English';
+  @override
+  String get settingsLanguageHint =>
+      'On Android 13 and later, system notifications and accessibility labels follow this choice; on earlier versions native notifications follow the system language, while the app UI and floating panel follow this choice.';
+  @override
+  String chartAxisAmount(int yuan) =>
+      yuan.abs() >= 10000 ? '${(yuan / 1000).toStringAsFixed(1)}k' : '$yuan';
+  @override
+  String budgetPeriodCustomDays(String base, int days) =>
+      '$base · $days ${days == 1 ? 'day' : 'days'}';
+  @override
+  String preConfirmAmountWithTotal(String amount, String total) =>
+      '$amount ($total)';
 }

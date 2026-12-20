@@ -26,6 +26,7 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// A14 导出「本月」账单月窗口（显式按账本 `monthStart` 计算）。
 TimeWindow exportBillingMonthWindow(DateTime now, int monthStart) =>
@@ -544,165 +545,172 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final report = _importReport;
     return Scaffold(
       appBar: AppBar(title: Text(s.drawerImportExport)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s32,
-        ),
-        children: <Widget>[
-          if (_busy) _runningCard(s),
-          if (_error != null) ...<Widget>[
-            _errorCard(s, _error!),
-            const SizedBox(height: Tokens.s8),
-          ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s8,
-              0,
-              Tokens.s8,
-              Tokens.s8,
-            ),
-            child: SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: <ButtonSegment<bool>>[
-                ButtonSegment<bool>(
-                  value: false,
-                  label: Text(s.ioTabImport),
-                  icon: const Icon(Icons.download_outlined),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  label: Text(s.ioTabExport),
-                  icon: const Icon(Icons.upload_outlined),
-                ),
-              ],
-              selected: <bool>{_showExport},
-              onSelectionChanged: (v) => setState(() => _showExport = v.first),
-            ),
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s8,
+            Tokens.s16,
+            Tokens.s32,
           ),
-          if (!_showExport) ...<Widget>[
-            SectionHeader(s.importSourceTitle),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-              child: Column(
-                children: <Widget>[
-                  GroupedListTile(
-                    icon: Icons.table_view_outlined,
-                    iconColor: neutral,
-                    title: s.importStandardTitle,
-                    subtitle: s.importStandardHint,
-                    showChevron: true,
-                    onTap: _busy ? null : _importStandard,
+          children: <Widget>[
+            if (_busy) _runningCard(s),
+            if (_error != null) ...<Widget>[
+              _errorCard(s, _error!),
+              const SizedBox(height: Tokens.s8),
+            ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s8,
+                0,
+                Tokens.s8,
+                Tokens.s8,
+              ),
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: <ButtonSegment<bool>>[
+                  ButtonSegment<bool>(
+                    value: false,
+                    label: Text(s.ioTabImport),
+                    icon: const Icon(Icons.download_outlined),
                   ),
-                  _divider(),
-                  GroupedListTile(
-                    icon: Icons.info_outline,
-                    iconColor: neutral,
-                    title: s.importCsvUnsupported,
-                    onTap: null,
+                  ButtonSegment<bool>(
+                    value: true,
+                    label: Text(s.ioTabExport),
+                    icon: const Icon(Icons.upload_outlined),
                   ),
                 ],
+                selected: <bool>{_showExport},
+                onSelectionChanged: (v) =>
+                    setState(() => _showExport = v.first),
               ),
             ),
-            SectionHeader(s.importStandardColumnsTitle),
-            AppCard(
-              child: Text(
-                s.importStandardColumnsBody,
-                style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
-              ),
-            ),
-            const SizedBox(height: Tokens.s8),
-            AppCard(
-              child: Text(
-                s.importStandardNotRoundTrippedBody,
-                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-              ),
-            ),
-          ],
-          if (_showExport) ...<Widget>[
-            SectionHeader(s.exportCsvTitle),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-              child: Column(
-                children: <Widget>[
-                  GroupedListTile(
-                    icon: Icons.upload_file_outlined,
-                    iconColor: neutral,
-                    title: s.exportCsvTitle,
-                    subtitle: s.exportCsvHint,
-                    showChevron: true,
-                    onTap: _busy ? null : _exportCsv,
-                  ),
-                  _divider(),
-                  GroupedListTile(
-                    icon: Icons.table_chart_outlined,
-                    iconColor: neutral,
-                    title: s.exportXlsxTitle,
-                    subtitle: s.exportXlsxHint,
-                    showChevron: true,
-                    onTap: _busy ? null : _exportXlsx,
-                  ),
-                  _divider(),
-                  GroupedListTile(
-                    icon: Icons.photo_library_outlined,
-                    iconColor: neutral,
-                    title: s.exportPhotosZip,
-                    subtitle: s.exportPhotosZipHint,
-                    showChevron: true,
-                    onTap: _busy ? null : _exportPhotos,
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (report != null) ...<Widget>[
-            SectionHeader(s.importResultTitle),
-            _importResultCard(s, report),
-          ],
-          if (_batches.isNotEmpty) ...<Widget>[
-            SectionHeader(s.importBatches),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: <Widget>[
-                  for (var i = 0; i < _batches.length; i++) ...<Widget>[
-                    if (i > 0) _divider(),
-                    Builder(
-                      builder: (_) {
-                        final batch = _batches[i];
-                        final legacyReadOnly = batch.source.startsWith('xxjz-');
-                        final title = batch.fileName.isEmpty
-                            ? batch.source
-                            : batch.fileName;
-                        final statusNote = legacyReadOnly
-                            ? ' · ${s.importLegacyReadOnlyBatch}'
-                            : (batch.status == 2 ? ' · ${s.batchUndone}' : '');
-                        return GroupedListTile(
-                          icon: Icons.inventory_2_outlined,
-                          iconColor: neutral,
-                          title: title,
-                          subtitle:
-                              '${s.importCsvReport(batch.imported, batch.skipped)}'
-                              '$statusNote',
-                          trailing: (!legacyReadOnly && batch.status == 1)
-                              ? TextButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _undoBatch(batch),
-                                  child: Text(s.undoImport),
-                                )
-                              : null,
-                        );
-                      },
+            if (!_showExport) ...<Widget>[
+              SectionHeader(s.importSourceTitle),
+              AppCard(
+                padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+                child: Column(
+                  children: <Widget>[
+                    GroupedListTile(
+                      icon: Icons.table_view_outlined,
+                      iconColor: neutral,
+                      title: s.importStandardTitle,
+                      subtitle: s.importStandardHint,
+                      showChevron: true,
+                      onTap: _busy ? null : _importStandard,
+                    ),
+                    _divider(),
+                    GroupedListTile(
+                      icon: Icons.info_outline,
+                      iconColor: neutral,
+                      title: s.importCsvUnsupported,
+                      onTap: null,
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
+              SectionHeader(s.importStandardColumnsTitle),
+              AppCard(
+                child: Text(
+                  s.importStandardColumnsBody,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+                ),
+              ),
+              const SizedBox(height: Tokens.s8),
+              AppCard(
+                child: Text(
+                  s.importStandardNotRoundTrippedBody,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                ),
+              ),
+            ],
+            if (_showExport) ...<Widget>[
+              SectionHeader(s.exportCsvTitle),
+              AppCard(
+                padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+                child: Column(
+                  children: <Widget>[
+                    GroupedListTile(
+                      icon: Icons.upload_file_outlined,
+                      iconColor: neutral,
+                      title: s.exportCsvTitle,
+                      subtitle: s.exportCsvHint,
+                      showChevron: true,
+                      onTap: _busy ? null : _exportCsv,
+                    ),
+                    _divider(),
+                    GroupedListTile(
+                      icon: Icons.table_chart_outlined,
+                      iconColor: neutral,
+                      title: s.exportXlsxTitle,
+                      subtitle: s.exportXlsxHint,
+                      showChevron: true,
+                      onTap: _busy ? null : _exportXlsx,
+                    ),
+                    _divider(),
+                    GroupedListTile(
+                      icon: Icons.photo_library_outlined,
+                      iconColor: neutral,
+                      title: s.exportPhotosZip,
+                      subtitle: s.exportPhotosZipHint,
+                      showChevron: true,
+                      onTap: _busy ? null : _exportPhotos,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (report != null) ...<Widget>[
+              SectionHeader(s.importResultTitle),
+              _importResultCard(s, report),
+            ],
+            if (_batches.isNotEmpty) ...<Widget>[
+              SectionHeader(s.importBatches),
+              AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: <Widget>[
+                    for (var i = 0; i < _batches.length; i++) ...<Widget>[
+                      if (i > 0) _divider(),
+                      Builder(
+                        builder: (_) {
+                          final batch = _batches[i];
+                          final legacyReadOnly = batch.source.startsWith(
+                            'xxjz-',
+                          );
+                          final title = batch.fileName.isEmpty
+                              ? batch.source
+                              : batch.fileName;
+                          final statusNote = legacyReadOnly
+                              ? ' · ${s.importLegacyReadOnlyBatch}'
+                              : (batch.status == 2
+                                    ? ' · ${s.batchUndone}'
+                                    : '');
+                          return GroupedListTile(
+                            icon: Icons.inventory_2_outlined,
+                            iconColor: neutral,
+                            title: title,
+                            subtitle:
+                                '${s.importCsvReport(batch.imported, batch.skipped)}'
+                                '$statusNote',
+                            trailing: (!legacyReadOnly && batch.status == 1)
+                                ? TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _undoBatch(batch),
+                                    child: Text(s.undoImport),
+                                  )
+                                : null,
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

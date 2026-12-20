@@ -24,6 +24,7 @@ import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
 import 'create_page.dart';
+import '../design/components/responsive_body.dart';
 
 /// 应收/应付读取（null = bridge `list_pre_details`）。
 typedef PreLoader = Future<List<DetailDto>> Function(
@@ -294,98 +295,142 @@ class _ReceivablePageState extends State<ReceivablePage> {
         tooltip: s.fabAdd,
         child: const Icon(Icons.add),
       ),
-      body: RefreshIndicator(
-        onRefresh: _reload,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s16,
-            Tokens.s8,
-            Tokens.s16,
-            Tokens.s32,
-          ),
-          children: <Widget>[
-            PillTabs(
-              items: <String>[s.preReceiveTab, s.prePayTab],
-              selectedIndex: _tab,
-              onChanged: _switchTab,
+      body: ResponsiveBody(
+        child: RefreshIndicator(
+          onRefresh: _reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s8,
+              Tokens.s16,
+              Tokens.s32,
             ),
-            const SizedBox(height: Tokens.s12),
-            AppCard(
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      s.prePendingTotal,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  MoneyText(
-                    total,
-                    kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
-                    size: MoneySize.title,
-                  ),
-                ],
+            children: <Widget>[
+              PillTabs(
+                items: <String>[s.preReceiveTab, s.prePayTab],
+                selectedIndex: _tab,
+                onChanged: _switchTab,
               ),
-            ),
-            const SizedBox(height: Tokens.s8),
-            if (!_loading && _error == null && _rows.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+              const SizedBox(height: Tokens.s12),
+              AppCard(
                 child: Row(
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        _selected.isEmpty
-                            ? s.batchConfirm
-                            : s.selectedCount(_selected.length),
+                        s.prePendingTotal,
                         style: TextStyle(
                           fontSize: Tokens.fontLabel,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
-                    TextButton(onPressed: _selectAll, child: Text(s.selectAll)),
-                    const SizedBox(width: Tokens.s4),
-                    FilledButton.tonal(
-                      onPressed: _selected.isEmpty ? null : _batchConfirm,
-                      child: Text(s.batchConfirm),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: MoneyText(
+                          total,
+                          kind: _tab == 0
+                              ? MoneyKind.income
+                              : MoneyKind.expense,
+                          size: MoneySize.title,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-            const SizedBox(height: Tokens.s12),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(Tokens.s32),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  children: <Widget>[
-                    Text(
-                      '${s.loadFailed}: $_error',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton(onPressed: _reload, child: Text(s.retry)),
-                  ],
+              const SizedBox(height: Tokens.s8),
+              if (!_loading && _error == null && _rows.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  child: LayoutBuilder(
+                    builder:
+                        (BuildContext context, BoxConstraints constraints) {
+                          final status = Text(
+                            _selected.isEmpty
+                                ? s.batchConfirm
+                                : s.selectedCount(_selected.length),
+                            style: TextStyle(
+                              fontSize: Tokens.fontLabel,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          );
+                          final selectAll = TextButton(
+                            onPressed: _selectAll,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(s.selectAll),
+                            ),
+                          );
+                          final batch = FilledButton.tonal(
+                            onPressed: _selected.isEmpty ? null : _batchConfirm,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(s.batchConfirm),
+                            ),
+                          );
+                          final stacked =
+                              MediaQuery.textScalerOf(context).scale(10) > 14 ||
+                              constraints.maxWidth < 360;
+                          if (stacked) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                status,
+                                const SizedBox(height: Tokens.s4),
+                                Wrap(
+                                  spacing: Tokens.s8,
+                                  runSpacing: Tokens.s4,
+                                  alignment: WrapAlignment.end,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: <Widget>[selectAll, batch],
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: <Widget>[
+                              Expanded(child: status),
+                              selectAll,
+                              const SizedBox(width: Tokens.s4),
+                              batch,
+                            ],
+                          );
+                        },
+                  ),
                 ),
-              )
-            else if (_rows.isEmpty)
-              EmptyState(
-                message: _tab == 0 ? s.preEmptyReceive : s.preEmptyPay,
-                compact: true,
-              )
-            else
-              for (final group in _groupByDay(_rows))
-                _dayGroup(group.$1, group.$2, s),
-          ],
+              const SizedBox(height: Tokens.s12),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(Tokens.s32),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
+                  child: Column(
+                    children: <Widget>[
+                      Text(
+                        '${s.loadFailed}: $_error',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(onPressed: _reload, child: Text(s.retry)),
+                    ],
+                  ),
+                )
+              else if (_rows.isEmpty)
+                EmptyState(
+                  message: _tab == 0 ? s.preEmptyReceive : s.preEmptyPay,
+                  compact: true,
+                )
+              else
+                for (final group in _groupByDay(_rows))
+                  _dayGroup(group.$1, group.$2, s),
+            ],
+          ),
         ),
       ),
     );
@@ -433,14 +478,20 @@ class _ReceivablePageState extends State<ReceivablePage> {
                     ),
                   ),
                 ),
-                Text(
-                  moneyTextOf(
-                    sum,
-                    currency: CurrencyScope.maybeCurrencyOf(context),
-                  ),
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      moneyTextOf(
+                        sum,
+                        currency: CurrencyScope.maybeCurrencyOf(context),
+                      ),
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -516,10 +567,16 @@ class _ReceivablePageState extends State<ReceivablePage> {
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                MoneyText(
-                  row.amountCents,
-                  kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
-                  size: MoneySize.body,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: MoneyText(
+                      row.amountCents,
+                      kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
+                      size: MoneySize.body,
+                    ),
+                  ),
                 ),
                 IconButton(
                   tooltip: s.delete,
@@ -588,7 +645,10 @@ class _ConfirmAmountDialogState extends State<_ConfirmAmountDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            '${s.preConfirmAmount}（${s.totalLabel} ${moneyTextOf(widget.amountCents, currency: currency)}）',
+            s.preConfirmAmountWithTotal(
+              s.preConfirmAmount,
+              '${s.totalLabel} ${moneyTextOf(widget.amountCents, currency: currency)}',
+            ),
             style: TextStyle(fontSize: Tokens.fontLabel),
           ),
           const SizedBox(height: Tokens.s8),

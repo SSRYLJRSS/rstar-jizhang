@@ -51,6 +51,7 @@ import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
+import '../design/components/responsive_body.dart';
 import 'accounts_page.dart'
     show
         AccountFormSheet,
@@ -1769,7 +1770,7 @@ class _ListPageState extends State<ListPage> {
                     child: const Icon(Icons.add, size: Tokens.iconLg),
                   ),
             bottomNavigationBar: _batch ? _batchBar(s) : null,
-            body: _body(s, compact: compact),
+            body: ResponsiveBody(child: _body(s, compact: compact)),
           ),
         );
         if (override == null) return screen;
@@ -2137,18 +2138,21 @@ class _ListPageState extends State<ListPage> {
         padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            '${s.sortLabel}: $label',
-            style: TextStyle(
-              fontSize: Tokens.fontLabel,
-              fontWeight: FontWeight.w500,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '${s.sortLabel}: $label',
+              style: TextStyle(
+                fontSize: Tokens.fontLabel,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
-          const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-        ],
+            const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+          ],
+        ),
       ),
     );
   }

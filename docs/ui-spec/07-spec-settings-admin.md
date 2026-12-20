@@ -18,6 +18,7 @@
 | 账本与记账 | 记账默认项 | 默认账单类型 | `/create-settings` |
 | 报表 | 自定义报表 | 选择报表卡片与默认视图 | `/report-custom` |
 | 通用 | 主题与显示 | 界面外观、功能显示等选项 | `ThemeSettingsPage` |
+| 通用 | 语言 | 跟随系统 / 简体中文 / 英文（副标题显示当前选择） | 底部弹层选择，写 `configs.app_language` |
 | 通用 | 通知与提醒 | 记账提醒、还款提醒 | `/reminder` |
 | 通用 | 节假日数据联网（开关卡片） | 关闭态：「已关闭联网：仅使用已缓存的年度节假日数据，零外联」；开启态：「关闭时仅使用本机缓存，不发起任何网络请求」 | 开关，详见 §1.10 |
 | 通用 | 关于 | 应用信息与隐私说明（有新版本/上次检查结果时显示更新摘要） | `AboutPage` |
@@ -37,6 +38,8 @@
 > 原版设想中的「金额字体」「底部导航栏开关」当前未在页面提供，不视为已实现入口。
 
 **字体大小口径（B02）**：configs 键为 `font_scale_mode`，取值 `system`（默认，跟随系统，根级 `MediaQuery.withClampedTextScaling` 钳制 0.85–2.0）/ `fixed_small`（独立 `TextScaler.linear(0.9)`）/ `fixed_large`（独立 `TextScaler.linear(1.15)`）。固定档直接替换系统 `textScaler`，绝不与系统无障碍倍率相乘叠加（系统 2.0x 下仍为 0.9x / 1.15x）。旧键 `font_scale`（`small`/`standard`/`large`）仅在新键缺失或为空时迁移一次：`small → fixed_small`、`large → fixed_large`，`standard`/非法/缺失 → `system`；迁移先写新键再立即清空旧键，运行时不再读取旧键，重复迁移不会覆盖已有新键。页面可随时一键切回「跟随系统」。
+
+**应用语言口径（B03）**：设置首屏「通用」分组内「语言」入口打开底部弹层选择 `system`（跟随系统，默认）/ `zh`（简体中文）/ `en`（英文），写入 `configs.app_language` 并由 `ThemeController` 广播根 `MaterialApp` 即时生效，离开再返回或重启后保持；非法配置值回落 `system`。`system` 按系统首选语言解析 `zh` / `en`，不支持语言回退中文。Android 13+（API 33，`Build.VERSION_CODES.TIRAMISU`）经平台通道 `setApplicationLanguage` 调用 `android.app.LocaleManager.setApplicationLocales` 同步原生通知/无障碍资源语言（`system` 清空应用级覆盖）；Android 13 以下不引入 AppCompat，原生侧安全返回 `false`，此时原生通知跟随系统语言，Flutter 界面与 Rust 悬浮面板（WP-07 读取同一 `configs.app_language`）仍跟随此处选择。弹层底部如实说明该版本边界。`app/android/app/src/main/res/values-en/strings.xml` 提供英文原生资源，键集与 `values/strings.xml` 一致。
 
 ### 1.3 记账设置：记账默认项（`/create-settings`）
 

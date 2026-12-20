@@ -17,6 +17,7 @@ import 'auto_rules_gateway.dart';
 import 'auto_rules_overrides_file.dart';
 import 'auto_scene_names.dart';
 import 'auto_subscription_models.dart';
+import '../../design/components/responsive_body.dart';
 
 /// 应用规则详情页。
 class AutoRuleDetailPage extends StatefulWidget {
@@ -180,42 +181,46 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     final locale = Localizations.localeOf(context).languageCode;
     return Scaffold(
       appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s32,
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s8,
+            Tokens.s16,
+            Tokens.s32,
+          ),
+          children: <Widget>[
+            if (_overridesWarning != null) ...<Widget>[
+              _warningCard(
+                context,
+                s.autoRulesOverridesWarning(_overridesWarning!),
+                key: const ValueKey<String>(
+                  'auto_rules_overrides_warning_card',
+                ),
+              ),
+              const SizedBox(height: Tokens.s12),
+            ],
+            if (widget.installed?.installed != true) ...<Widget>[
+              _notInstalledChip(context, s),
+              const SizedBox(height: Tokens.s12),
+            ],
+            if (_autoDisabled) ...<Widget>[
+              _autoDisabledCard(context, s),
+              const SizedBox(height: Tokens.s12),
+            ],
+            _ignoreVersionCard(context, s),
+            if (_showVersionGroupCard) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              _versionGroupCard(context, s),
+            ],
+            const SizedBox(height: Tokens.s12),
+            SectionHeader(s.autoRulesScenesTitle),
+            for (final scene in _app.scenes) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              _sceneCard(context, s, locale, scene),
+            ],
+          ],
         ),
-        children: <Widget>[
-          if (_overridesWarning != null) ...<Widget>[
-            _warningCard(
-              context,
-              s.autoRulesOverridesWarning(_overridesWarning!),
-              key: const ValueKey<String>('auto_rules_overrides_warning_card'),
-            ),
-            const SizedBox(height: Tokens.s12),
-          ],
-          if (widget.installed?.installed != true) ...<Widget>[
-            _notInstalledChip(context, s),
-            const SizedBox(height: Tokens.s12),
-          ],
-          if (_autoDisabled) ...<Widget>[
-            _autoDisabledCard(context, s),
-            const SizedBox(height: Tokens.s12),
-          ],
-          _ignoreVersionCard(context, s),
-          if (_showVersionGroupCard) ...<Widget>[
-            const SizedBox(height: Tokens.s12),
-            _versionGroupCard(context, s),
-          ],
-          const SizedBox(height: Tokens.s12),
-          SectionHeader(s.autoRulesScenesTitle),
-          for (final scene in _app.scenes) ...<Widget>[
-            const SizedBox(height: Tokens.s12),
-            _sceneCard(context, s, locale, scene),
-          ],
-        ],
       ),
     );
   }

@@ -81,7 +81,12 @@ void main() {
     expect(find.text(version.name), findsOneWidget);
     expect(find.text('${version.code}'), findsOneWidget);
     expect(find.text('com.cxincx.rstar_flutter'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Privacy & data'), 120);
     expect(find.text('Privacy & data'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('stays in this app'),
+      120,
+    );
     expect(find.textContaining('stays in this app'), findsOneWidget);
   });
 

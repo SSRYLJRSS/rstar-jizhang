@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../currency.dart';
 import '../../design/components/money_text.dart';
 import '../../design/tokens.dart';
+import '../../l10n.dart';
 import 'report_models.dart';
 import 'report_preferences.dart';
 
@@ -36,17 +37,11 @@ Color _bucketColor(ReportBucket bucket, ColorScheme scheme) {
   return Tokens.categoryColor(bucket.isEmpty ? 0 : bucket.id);
 }
 
-/// 坐标轴刻度数值：cents 为账本主币 1/100 主单位，`万` 只是数值缩量而非币种单位；
-/// 0/2 位小数账本的刻度数值一致（tooltip/文本按作用域币种 decimals 格式化）。
-String _axisAmount(double cents) {
-  final yuan = (cents / 100).round();
-  final abs = yuan.abs();
-  if (abs >= 10000) {
-    final text = (yuan / 10000).toStringAsFixed(1);
-    return '$text万';
-  }
-  return '$yuan';
-}
+/// 坐标轴刻度数值：cents 为账本主币 1/100 主单位，缩量单位由 l10n 决定
+/// （不是币种单位）；0/2 位小数账本的刻度数值一致（tooltip/文本按作用域币种
+/// decimals 格式化）。
+String _axisAmount(double cents, RstarStrings s) =>
+    s.chartAxisAmount((cents / 100).round());
 
 TextStyle _axisStyle(BuildContext context) => TextStyle(
   fontSize: Tokens.fontCaption,
@@ -130,7 +125,7 @@ class ReportTrendChart extends StatelessWidget {
           getTitlesWidget: (value, meta) => Padding(
             padding: const EdgeInsets.only(right: Tokens.s4),
             child: Text(
-              _axisAmount(value),
+              _axisAmount(value, stringsOf(context)),
               maxLines: 1,
               style: _axisStyle(context),
             ),
@@ -343,7 +338,7 @@ class ReportCompareChart extends StatelessWidget {
                 getTitlesWidget: (value, meta) => Padding(
                   padding: const EdgeInsets.only(right: Tokens.s4),
                   child: Text(
-                    _axisAmount(value),
+                    _axisAmount(value, stringsOf(context)),
                     maxLines: 1,
                     style: _axisStyle(context),
                   ),

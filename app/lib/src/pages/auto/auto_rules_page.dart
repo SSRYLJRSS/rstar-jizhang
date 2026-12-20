@@ -20,6 +20,7 @@ import 'auto_rules_gateway.dart';
 import 'auto_scene_names.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_page.dart';
+import '../../design/components/responsive_body.dart';
 
 /// 自动记账规则管理页。
 class AutoRulesPage extends StatefulWidget {
@@ -200,16 +201,18 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.autoRulesTitle)),
-      body: IndexedStack(
-        index: _tab,
-        children: <Widget>[
-          _buildAppsTab(context, s),
-          AutoSubscriptionTab(
-            gateway: _subscriptionGateway,
-            onImported: _onImported,
-            onChanged: _onSubscriptionsChanged,
-          ),
-        ],
+      body: ResponsiveBody(
+        child: IndexedStack(
+          index: _tab,
+          children: <Widget>[
+            _buildAppsTab(context, s),
+            AutoSubscriptionTab(
+              gateway: _subscriptionGateway,
+              onImported: _onImported,
+              onChanged: _onSubscriptionsChanged,
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,

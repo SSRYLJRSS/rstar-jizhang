@@ -44,6 +44,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 账户分组数（现金 / 储蓄 / 信用 / 投资 / 借贷 / 其他，规格 §1）。
 const int _groupCount = 6;
@@ -693,10 +694,10 @@ class AccountsPageState extends State<AccountsPage> {
               ),
             ],
           );
-    if (widget.embedded) return body;
+    if (widget.embedded) return ResponsiveBody(child: body);
     return Scaffold(
       appBar: AppBar(title: Text(s.entryAccounts)),
-      body: body,
+      body: ResponsiveBody(child: body),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openForm(),
         tooltip: s.newAccount,

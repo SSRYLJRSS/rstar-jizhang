@@ -16,6 +16,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 新建账单默认类型键。
 const String kCreateDefaultKindKey = 'create_default_kind';
@@ -272,192 +273,235 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text(s.createDefaultsTitle)),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _loadError != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      _loadError!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton.tonal(onPressed: _load, child: Text(s.retry)),
-                  ],
-                ),
-              ),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s8,
-                Tokens.s16,
-                Tokens.s32,
-              ),
-              children: <Widget>[
-                SectionHeader(s.defaultKind),
-                AppCard(
-                  padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: <ButtonSegment<int>>[
-                      ButtonSegment<int>(value: 0, label: Text(s.kindExpense)),
-                      ButtonSegment<int>(value: 1, label: Text(s.kindIncome)),
-                      ButtonSegment<int>(value: 2, label: Text(s.kindTransfer)),
-                      ButtonSegment<int>(value: 3, label: Text(s.kindLoan)),
+      body: ResponsiveBody(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _loadError!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton.tonal(
+                        onPressed: _load,
+                        child: Text(s.retry),
+                      ),
                     ],
-                    selected: <int>{_kind},
-                    onSelectionChanged: (values) => _saveKind(values.first),
                   ),
                 ),
-                SectionHeader(s.defaultAccount),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: Tokens.s8),
-                  child: Text(
-                    s.defaultAccountPerBookHint,
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: scheme.onSurfaceVariant,
+              )
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s8,
+                  Tokens.s16,
+                  Tokens.s32,
+                ),
+                children: <Widget>[
+                  SectionHeader(s.defaultKind),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      segments: <ButtonSegment<int>>[
+                        ButtonSegment<int>(
+                          value: 0,
+                          label: Text(s.kindExpense),
+                        ),
+                        ButtonSegment<int>(value: 1, label: Text(s.kindIncome)),
+                        ButtonSegment<int>(
+                          value: 2,
+                          label: Text(s.kindTransfer),
+                        ),
+                        ButtonSegment<int>(value: 3, label: Text(s.kindLoan)),
+                      ],
+                      selected: <int>{_kind},
+                      onSelectionChanged: (values) => _saveKind(values.first),
                     ),
                   ),
-                ),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: RadioGroup<int>(
-                    groupValue: _accountId,
-                    onChanged: (value) => _saveAccount(value ?? 0),
-                    child: Column(
-                      children: <Widget>[
-                        RadioListTile<int>(
-                          value: 0,
-                          title: Text(s.autoFirstAccount),
-                        ),
-                        for (final a in _accounts)
+                  SectionHeader(s.defaultAccount),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Tokens.s8),
+                    child: Text(
+                      s.defaultAccountPerBookHint,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: RadioGroup<int>(
+                      groupValue: _accountId,
+                      onChanged: (value) => _saveAccount(value ?? 0),
+                      child: Column(
+                        children: <Widget>[
                           RadioListTile<int>(
-                            value: a.id.toInt(),
-                            title: Text(a.name),
-                            subtitle: Text(
-                              moneyTextOf(
-                                a.balanceCents.toInt(),
-                                currency: CurrencyScope.maybeCurrencyOf(
-                                  context,
+                            value: 0,
+                            title: Text(s.autoFirstAccount),
+                          ),
+                          for (final a in _accounts)
+                            RadioListTile<int>(
+                              value: a.id.toInt(),
+                              title: Text(a.name),
+                              subtitle: Text(
+                                moneyTextOf(
+                                  a.balanceCents.toInt(),
+                                  currency: CurrencyScope.maybeCurrencyOf(
+                                    context,
+                                  ),
+                                ),
+                                style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
                                 ),
                               ),
-                              style: TextStyle(color: scheme.onSurfaceVariant),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: Tokens.s8),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: GroupedListTile(
+                      icon: Icons.restart_alt,
+                      title: s.createResetAmount,
+                      trailing: Switch(
+                        value: _resetAmount,
+                        onChanged: _saveReset,
+                      ),
+                      onTap: () => _saveReset(!_resetAmount),
+                    ),
+                  ),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: GroupedListTile(
+                      icon: Icons.grid_view_outlined,
+                      title: s.commonCategoryCount,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          IconButton(
+                            tooltip: s.stepDown,
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed: _commonCount > 4
+                                ? () => _saveCommonCount(_commonCount - 1)
+                                : null,
+                          ),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 96),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                s.commonCategoryCountValue(_commonCount),
+                                style: TextStyle(
+                                  fontSize: Tokens.fontLabel,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: Tokens.s8),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: GroupedListTile(
-                    icon: Icons.restart_alt,
-                    title: s.createResetAmount,
-                    trailing: Switch(
-                      value: _resetAmount,
-                      onChanged: _saveReset,
-                    ),
-                    onTap: () => _saveReset(!_resetAmount),
-                  ),
-                ),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: GroupedListTile(
-                    icon: Icons.grid_view_outlined,
-                    title: s.commonCategoryCount,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        IconButton(
-                          tooltip: s.stepDown,
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: _commonCount > 4
-                              ? () => _saveCommonCount(_commonCount - 1)
-                              : null,
-                        ),
-                        Text(
-                          s.commonCategoryCountValue(_commonCount),
-                          style: TextStyle(
-                            fontSize: Tokens.fontLabel,
-                            color: scheme.onSurfaceVariant,
+                          IconButton(
+                            tooltip: s.stepUp,
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed: _commonCount < 12
+                                ? () => _saveCommonCount(_commonCount + 1)
+                                : null,
                           ),
-                        ),
-                        IconButton(
-                          tooltip: s.stepUp,
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed: _commonCount < 12
-                              ? () => _saveCommonCount(_commonCount + 1)
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                SectionHeader(s.commonRemarks),
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          Tokens.s16,
-                          Tokens.s12,
-                          Tokens.s16,
-                          Tokens.s4,
-                        ),
-                        child: Text(
-                          s.commonRemarksHint,
-                          style: TextStyle(
-                            fontSize: Tokens.fontCaption,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
+                        ],
                       ),
-                      Padding(
-                        padding: const EdgeInsets.all(Tokens.s12),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: TextField(
+                    ),
+                  ),
+                  SectionHeader(s.commonRemarks),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            Tokens.s16,
+                            Tokens.s12,
+                            Tokens.s16,
+                            Tokens.s4,
+                          ),
+                          child: Text(
+                            s.commonRemarksHint,
+                            style: TextStyle(
+                              fontSize: Tokens.fontCaption,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(Tokens.s12),
+                          child: Builder(
+                            builder: (BuildContext context) {
+                              final field = TextField(
                                 controller: _remarkCtrl,
                                 textInputAction: TextInputAction.done,
                                 onSubmitted: (_) => _addRemark(),
                                 decoration: cardInputDecoration(
                                   label: s.addRemark,
                                 ).copyWith(isDense: true),
-                              ),
-                            ),
-                            const SizedBox(width: Tokens.s8),
-                            FilledButton(
-                              onPressed: _addRemark,
-                              child: Text(s.addRemark),
-                            ),
-                          ],
-                        ),
-                      ),
-                      for (final remark in _remarks)
-                        ListTile(
-                          title: Text(remark),
-                          trailing: IconButton(
-                            tooltip: s.delete,
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _removeRemark(remark),
+                              );
+                              final button = FilledButton(
+                                onPressed: _addRemark,
+                                child: Text(s.addRemark),
+                              );
+                              // 窄屏大字号下英文按钮文字较宽，横排会挤压输入框并溢出；
+                              // 此时改为上下排布，保证输入框与按钮都完整可见。
+                              final stacked =
+                                  MediaQuery.textScalerOf(context).scale(10) >
+                                      14 ||
+                                  MediaQuery.sizeOf(context).width < 360;
+                              if (stacked) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    field,
+                                    const SizedBox(height: Tokens.s8),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: button,
+                                    ),
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: <Widget>[
+                                  Expanded(child: field),
+                                  const SizedBox(width: Tokens.s8),
+                                  button,
+                                ],
+                              );
+                            },
                           ),
                         ),
-                    ],
+                        for (final remark in _remarks)
+                          ListTile(
+                            title: Text(remark),
+                            trailing: IconButton(
+                              tooltip: s.delete,
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () => _removeRemark(remark),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 }

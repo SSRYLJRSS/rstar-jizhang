@@ -402,7 +402,7 @@ class _BudgetItemCard extends StatelessWidget {
   String _periodText(RstarStrings s, BudgetItemDto item) {
     final base = s.budgetPeriodName(item.periodType.toInt());
     if (item.periodType.toInt() == kBudgetPeriodCustom) {
-      return '$base ${item.periodNum} 天';
+      return s.budgetPeriodCustomDays(base, item.periodNum.toInt());
     }
     return base;
   }

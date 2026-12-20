@@ -45,6 +45,7 @@ import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
+import '../design/components/responsive_body.dart';
 
 /// 旧版样式暂存键（仅迁移用；迁移完成后清空）。
 const String categoryStyleKey = 'category_styles';
@@ -420,43 +421,45 @@ class _CategoriesPageState extends State<CategoriesPage> {
           ),
         ],
       ),
-      body: _error != null
-          ? _errorBody(s)
-          : Column(
-              children: <Widget>[
-                _searchRow(s),
-                Padding(
-                  padding: const EdgeInsets.only(top: Tokens.s8),
-                  child: PillTabs(
-                    items: <String>[
-                      s.kindExpense,
-                      s.kindIncome,
-                      s.kindTransfer,
-                      s.kindLoan,
-                      s.typeSystem,
-                    ],
-                    selectedIndex: _typeIndex,
-                    onChanged: (index) {
-                      if (index == _typeIndex) return;
-                      setState(() {
-                        _typeIndex = index;
-                        _tree = <CategoryGroupTreeDto>[];
-                        _selectedGroupId = null;
-                        _loading = true;
-                      });
-                      _reload();
-                    },
+      body: ResponsiveBody(
+        child: _error != null
+            ? _errorBody(s)
+            : Column(
+                children: <Widget>[
+                  _searchRow(s),
+                  Padding(
+                    padding: const EdgeInsets.only(top: Tokens.s8),
+                    child: PillTabs(
+                      items: <String>[
+                        s.kindExpense,
+                        s.kindIncome,
+                        s.kindTransfer,
+                        s.kindLoan,
+                        s.typeSystem,
+                      ],
+                      selectedIndex: _typeIndex,
+                      onChanged: (index) {
+                        if (index == _typeIndex) return;
+                        setState(() {
+                          _typeIndex = index;
+                          _tree = <CategoryGroupTreeDto>[];
+                          _selectedGroupId = null;
+                          _loading = true;
+                        });
+                        _reload();
+                      },
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _query.trim().isNotEmpty
-                      ? _searchResults(s)
-                      : _panes(s),
-                ),
-              ],
-            ),
+                  Expanded(
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _query.trim().isNotEmpty
+                        ? _searchResults(s)
+                        : _panes(s),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 

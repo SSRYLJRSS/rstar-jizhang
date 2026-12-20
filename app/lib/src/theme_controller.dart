@@ -8,8 +8,8 @@
 // 3. 不引入任何本地存储依赖（红线：禁 shared_preferences）。
 //
 // 说明：`settings` 是 `ValueNotifier` 子类，首个监听者挂载（`main.dart` 的
-// ValueListenableBuilder）时触发一次 [load]——这样 `main.dart` 只需把 `themeMode`
-// 换成监听即可，无需在 `main()` 里多写一次异步启动代码（本包对 main.dart 只允许两处小改）。
+// ValueListenableBuilder）时触发一次 [load]——这样 `main()` 里无需额外插入异步
+// 启动读取，根 MaterialApp 监听同一份快照即可切换主题、字体缩放与应用语言。
 library;
 
 import 'dart:async';
@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint;
 import 'package:material_ui/material_ui.dart' show TextScaler, ThemeMode;
 
 import 'db.dart';
+import 'platform/channel.dart';
 import 'rust/api.dart';
 
 /// 主题与显示设置快照（不可变；字段与 `configs` 键一一对应）。
@@ -31,7 +32,8 @@ import 'rust/api.dart';
 /// - [fontScaleMode]：`system` 默认跟随系统（clamped 0.85–2.0）/ `fixed_small`（0.9）/
 ///   `fixed_large`（1.15）；固定档独立替换 `TextScaler.linear`，绝不与系统缩放相乘；
 /// - [dynamicTheme]/[amountFont]/[navOrder]/[bottomNavVisible]/[hideSystemBill]：
-///   bridge 未预置常量，键名按原版字段命名，见各键注释。
+///   bridge 未预置常量，键名按原版字段命名，见各键注释；
+/// - [appLanguage]：`system` 默认跟随系统（不支持语言回退中文）/ `zh` / `en`。
 class ThemeSettings {
   /// 创建设置快照（默认值与「原版首次安装」一致）。
   const ThemeSettings({
@@ -45,6 +47,7 @@ class ThemeSettings {
     this.detailListStyle = ThemeController.detailStyleCard,
     this.hideSystemBill = false,
     this.seedColor = 0,
+    this.appLanguage = ThemeController.appLanguageSystem,
   });
 
   /// 深色模式：跟随系统 / 浅色 / 深色。
@@ -80,6 +83,9 @@ class ThemeSettings {
   /// 自选主题色（ARGB；0 = 默认品牌蓝）。
   final int seedColor;
 
+  /// 应用语言（`system` / `zh` / `en`）。
+  final String appLanguage;
+
   /// 固定档文本缩放比；`null` 表示跟随系统（按系统缩放钳制 0.85–2.0）。
   double? get fixedFontScale => switch (fontScaleMode) {
     ThemeController.fontScaleModeFixedSmall =>
@@ -114,6 +120,7 @@ class ThemeSettings {
     String? detailListStyle,
     bool? hideSystemBill,
     int? seedColor,
+    String? appLanguage,
   }) {
     return ThemeSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -126,6 +133,7 @@ class ThemeSettings {
       detailListStyle: detailListStyle ?? this.detailListStyle,
       hideSystemBill: hideSystemBill ?? this.hideSystemBill,
       seedColor: seedColor ?? this.seedColor,
+      appLanguage: appLanguage ?? this.appLanguage,
     );
   }
 }
@@ -185,6 +193,25 @@ class ThemeController {
 
   /// 自选主题色（ARGB 十进制；空/0 = 默认品牌蓝）。
   static const String keyThemeSeed = 'theme_seed_color';
+
+  /// 应用语言配置键（与 Rust `auto::CONFIG_APP_LANGUAGE` 同键，B03）。
+  static const String keyAppLanguage = 'app_language';
+
+  /// 应用语言：跟随系统（默认）。
+  static const String appLanguageSystem = 'system';
+
+  /// 应用语言：中文。
+  static const String appLanguageZh = 'zh';
+
+  /// 应用语言：英文。
+  static const String appLanguageEn = 'en';
+
+  /// 应用语言合法取值。
+  static const List<String> appLanguageOptions = <String>[
+    appLanguageSystem,
+    appLanguageZh,
+    appLanguageEn,
+  ];
 
   // ---- 取值常量 ----
 
@@ -369,6 +396,20 @@ class ThemeController {
     (ThemeSettings t) => t.copyWith(seedColor: value),
   );
 
+  /// 应用语言（`system`/`zh`/`en`）：落库、广播并同步原生语言。
+  ///
+  /// 配置键 `app_language` 同时被 Rust 悬浮面板读取；Android 13+ 经平台通道
+  /// 调用 `LocaleManager` 同步原生通知/无障碍资源语言，低版本返回 false 忽略。
+  Future<void> setAppLanguage(String value) async {
+    final normalized = _parseEnum(value, appLanguageOptions, appLanguageSystem);
+    await _persist(
+      keyAppLanguage,
+      normalized,
+      (ThemeSettings t) => t.copyWith(appLanguage: normalized),
+    );
+    unawaited(PlatformChannel.setApplicationLanguage(normalized));
+  }
+
   /// 解析 `theme_mode` 字符串（未知值回落跟随系统）。
   static ThemeMode parseThemeMode(String raw) => switch (raw) {
     'light' => ThemeMode.light,
@@ -411,8 +452,14 @@ class ThemeController {
       final listStyle = await getConfig(key: keyDetailListStyle);
       final hideSystem = await getConfig(key: keyHideSystemBill);
       final seedRaw = int.tryParse(await getConfig(key: keyThemeSeed)) ?? 0;
+      final appLanguageRaw = await getConfig(key: keyAppLanguage);
 
       final defaults = const ThemeSettings();
+      final appLanguage = _parseEnum(
+        appLanguageRaw,
+        appLanguageOptions,
+        appLanguageSystem,
+      );
       settings.value = ThemeSettings(
         themeMode: parseThemeMode(mode),
         dynamicTheme: _parseBit(dynamicTheme, defaults.dynamicTheme),
@@ -432,7 +479,11 @@ class ThemeController {
         ], defaults.detailListStyle),
         hideSystemBill: _parseBit(hideSystem, defaults.hideSystemBill),
         seedColor: seedRaw,
+        appLanguage: appLanguage,
       );
+      // 启动读取后同步原生语言：Android 13+ 应用级 LocaleManager 覆盖，
+      // system 清空覆盖；低版本原生通知跟随系统语言。
+      unawaited(PlatformChannel.setApplicationLanguage(appLanguage));
     } catch (error) {
       // 读失败不阻塞启动：沿用默认值（跟随系统 + 默认展示项），下次进设置页可重试。
       debugPrint('ThemeController.load failed: $error');

@@ -53,6 +53,7 @@ import 'create/create_tabs.dart';
 import 'create/remark_sheet.dart';
 import 'create/refund_sheet.dart';
 import 'create/template_sheet.dart';
+import '../design/components/responsive_body.dart';
 
 /// 记账类型四档（对照旧 UI EntryKind；顺序即页签顺序）。
 enum EntryKind { expense, income, transfer, loan }
@@ -1734,11 +1735,13 @@ class _CreatePageState extends State<CreatePage> {
                   if (crossBook) _crossBookBanner(s),
                   if (_legacyReadOnly) _legacyReadOnlyBanner(s),
                   Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(Tokens.s16),
-                      child: AppCard(
-                        padding: EdgeInsets.zero,
-                        child: _buildBody(s),
+                    child: ResponsiveBody(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(Tokens.s16),
+                        child: AppCard(
+                          padding: EdgeInsets.zero,
+                          child: _buildBody(s),
+                        ),
                       ),
                     ),
                   ),
@@ -2760,7 +2763,7 @@ class _CreatePageState extends State<CreatePage> {
               child: row(
                 Row(
                   children: <Widget>[
-                    label(s.payAccount),
+                    Flexible(child: label(s.payAccount)),
                     const SizedBox(width: Tokens.s8),
                     Expanded(
                       child: Align(
@@ -2801,7 +2804,7 @@ class _CreatePageState extends State<CreatePage> {
               child: row(
                 Row(
                   children: <Widget>[
-                    label(s.receiveAccount),
+                    Flexible(child: label(s.receiveAccount)),
                     const SizedBox(width: Tokens.s8),
                     Expanded(
                       child: Align(
@@ -2900,7 +2903,7 @@ class _CreatePageState extends State<CreatePage> {
             child: row(
               Row(
                 children: <Widget>[
-                  label(s.accountLabel),
+                  Flexible(child: label(s.accountLabel)),
                   const SizedBox(width: Tokens.s8),
                   Expanded(
                     child: Align(
@@ -2933,11 +2936,13 @@ class _CreatePageState extends State<CreatePage> {
             ),
             child: Row(
               children: <Widget>[
-                Text(
-                  s.counterparty,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
+                Flexible(
+                  child: Text(
+                    s.counterparty,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurface,
+                    ),
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
@@ -2987,11 +2992,13 @@ class _CreatePageState extends State<CreatePage> {
             ),
             child: Row(
               children: <Widget>[
-                Text(
-                  s.dueDate,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
+                Flexible(
+                  child: Text(
+                    s.dueDate,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurface,
+                    ),
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),

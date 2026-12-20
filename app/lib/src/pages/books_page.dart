@@ -42,6 +42,7 @@ import '../fx/fx_transport.dart' show FxException;
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'books/book_form_sheet.dart';
+import '../design/components/responsive_body.dart';
 
 /// 账本管理页。
 class BooksPage extends StatefulWidget {
@@ -621,62 +622,64 @@ class _BooksPageState extends State<BooksPage> {
           ),
         ],
       ),
-      body: _error != null
-          ? _errorBody(s)
-          : RefreshIndicator(
-              onRefresh: _reload,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Tokens.s16,
-                  vertical: Tokens.s8,
-                ),
-                children: <Widget>[
-                  if (_books.isEmpty)
-                    AppCard(
-                      child: Center(
-                        child: Text(
-                          s.emptyList,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+      body: ResponsiveBody(
+        child: _error != null
+            ? _errorBody(s)
+            : RefreshIndicator(
+                onRefresh: _reload,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Tokens.s16,
+                    vertical: Tokens.s8,
+                  ),
+                  children: <Widget>[
+                    if (_books.isEmpty)
+                      AppCard(
+                        child: Center(
+                          child: Text(
+                            s.emptyList,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
                         ),
+                      )
+                    else
+                      _bookGrid(s),
+                    SectionHeader(
+                      s.currency,
+                      trailing: IconButton(
+                        tooltip: s.addCurrency,
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed: () => _openCurrencyForm(),
                       ),
-                    )
-                  else
-                    _bookGrid(s),
-                  SectionHeader(
-                    s.currency,
-                    trailing: IconButton(
-                      tooltip: s.addCurrency,
-                      icon: const Icon(Icons.add_circle_outline),
-                      onPressed: () => _openCurrencyForm(),
                     ),
-                  ),
-                  AppCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        for (
-                          var i = 0;
-                          i < _currencies.length;
-                          i++
-                        ) ...<Widget>[
-                          if (i > 0) _divider(),
-                          _currencyTile(_currencies[i], s),
+                    AppCard(
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: <Widget>[
+                          for (
+                            var i = 0;
+                            i < _currencies.length;
+                            i++
+                          ) ...<Widget>[
+                            if (i > 0) _divider(),
+                            _currencyTile(_currencies[i], s),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  SectionHeader(s.fxSettingsTitle),
-                  _fxSettingsCard(s),
-                  const SizedBox(height: Tokens.s32),
-                ],
+                    SectionHeader(s.fxSettingsTitle),
+                    _fxSettingsCard(s),
+                    const SizedBox(height: Tokens.s32),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -889,6 +892,7 @@ class _BooksPageState extends State<BooksPage> {
           // 多币种行在窄屏 / 2.0x 下允许副标题完整换行，不再被固定两行裁掉。
           subtitle: '${metaParts.join(' · ')}\n${rateParts.join(' · ')}',
           subtitleMaxLines: 6,
+          trailingMaxWidthFactor: 0.4,
           onTap: base ? null : () => _openCurrencyForm(c),
           trailing: base
               ? Text(
@@ -1028,6 +1032,7 @@ class _BooksPageState extends State<BooksPage> {
             icon: Icons.schedule,
             title: s.fxLastSync,
             subtitle: lastSyncText,
+            trailingMaxWidthFactor: 0.4,
             trailing: outdated
                 ? Text(
                     s.fxRateExpired,

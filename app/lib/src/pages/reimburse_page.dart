@@ -26,6 +26,7 @@ import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
+import '../design/components/responsive_body.dart';
 
 /// 单页条数（待报销 / 已报销两个页签共用；滚动到底继续取下一页）。
 const int _reimbursePageSize = 200;
@@ -357,29 +358,31 @@ class _ReimbursePageState extends State<ReimbursePage>
           ],
         ),
       ),
-      body: _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      '${s.loadFailed}: $_error',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton(onPressed: _reload, child: Text(s.retry)),
-                  ],
+      body: ResponsiveBody(
+        child: _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        '${s.loadFailed}: $_error',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(onPressed: _reload, child: Text(s.retry)),
+                    ],
+                  ),
                 ),
+              )
+            : _loading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                controller: _tabs,
+                children: <Widget>[_pendingTab(s), _doneTab(s)],
               ),
-            )
-          : _loading
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabs,
-              children: <Widget>[_pendingTab(s), _doneTab(s)],
-            ),
+      ),
     );
   }
 
@@ -637,10 +640,12 @@ class _ReimbursePageState extends State<ReimbursePage>
             ],
           ),
           const SizedBox(height: Tokens.s8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              TextButton.icon(
+          Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
                 style: TextButton.styleFrom(
                   minimumSize: const Size(0, Tokens.touchTarget),
                   padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
@@ -655,7 +660,7 @@ class _ReimbursePageState extends State<ReimbursePage>
                   style: const TextStyle(fontSize: Tokens.fontLabel),
                 ),
               ),
-            ],
+            ),
           ),
         ],
       ),

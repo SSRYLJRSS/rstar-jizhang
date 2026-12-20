@@ -32,6 +32,7 @@ import 'auto/auto_diagnostics_page.dart';
 import 'auto/auto_rules_gateway.dart';
 import 'auto/auto_rules_page.dart';
 import 'auto/auto_subscription_gateway.dart';
+import '../design/components/responsive_body.dart';
 
 /// 编辑并确认草稿后的结果。
 typedef AutoDraftEditedValues = ({
@@ -664,57 +665,59 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     if (data == null) {
       return Scaffold(
         appBar: AppBar(title: Text(s.autoTitle)),
-        body: _loadBody(context, s),
+        body: ResponsiveBody(child: _loadBody(context, s)),
       );
     }
     final settings = data.settings;
     return Scaffold(
       appBar: AppBar(title: Text(s.autoTitle)),
-      body: AutoBookkeepingView(
-        settings: settings,
-        apps: _effectiveApps(data),
-        drafts: data.drafts,
-        saved: data.saved,
-        books: data.books,
-        accounts: data.accounts,
-        accessibilityEnabled:
-            _accessibilityOverride ?? data.accessibilityEnabled,
-        notificationListenerEnabled:
-            _notificationListenerOverride ?? data.notificationListenerEnabled,
-        notificationListenerConnected:
-            _notificationConnectedOverride ??
-            data.notificationListenerConnected,
-        entryEnabled: _entryOverride ?? data.entryEnabled,
-        paused: _pausedOverride ?? data.paused,
-        notificationPermissionGranted:
-            _notificationPermissionOverride ??
-            data.notificationPermissionGranted,
-        keepaliveChannelEnabled: data.keepaliveChannelEnabled,
-        enabled: _enabledOverride ?? settings.enabled,
-        draftMode: _draftModeOverride ?? settings.draftMode,
-        notify: _notifyOverride ?? settings.notify,
-        nonRmbBook: _isNonRmbBook(data, settings.bookId.toInt()),
-        busy: _busy,
-        error: _actionError ?? _loadError,
-        onToggleEntry: _toggleEntry,
-        onToggleEnabled: _toggleEnabled,
-        onTogglePaused: _togglePaused,
-        onToggleDraftMode: _toggleDraftMode,
-        onToggleNotify: _toggleNotify,
-        onToggleApp: _toggleApp,
-        onOpenAccessibility: _openAccessibility,
-        onOpenNotificationSettings: _openNotificationSettings,
-        onOpenDiagnostics: _openDiagnostics,
-        onOpenNotificationListener: _openNotificationListener,
-        onRefresh: _refresh,
-        onPreview: _preview,
-        onPickBook: _pickBook,
-        onPickAccount: _pickAccount,
-        onConfirmDraft: _confirmDraft,
-        onDiscardDraft: _discardDraft,
-        onEditAndConfirmDraft: _editAndConfirmDraft,
-        onOpenSaved: _openSaved,
-        onOpenRules: _openRules,
+      body: ResponsiveBody(
+        child: AutoBookkeepingView(
+          settings: settings,
+          apps: _effectiveApps(data),
+          drafts: data.drafts,
+          saved: data.saved,
+          books: data.books,
+          accounts: data.accounts,
+          accessibilityEnabled:
+              _accessibilityOverride ?? data.accessibilityEnabled,
+          notificationListenerEnabled:
+              _notificationListenerOverride ?? data.notificationListenerEnabled,
+          notificationListenerConnected:
+              _notificationConnectedOverride ??
+              data.notificationListenerConnected,
+          entryEnabled: _entryOverride ?? data.entryEnabled,
+          paused: _pausedOverride ?? data.paused,
+          notificationPermissionGranted:
+              _notificationPermissionOverride ??
+              data.notificationPermissionGranted,
+          keepaliveChannelEnabled: data.keepaliveChannelEnabled,
+          enabled: _enabledOverride ?? settings.enabled,
+          draftMode: _draftModeOverride ?? settings.draftMode,
+          notify: _notifyOverride ?? settings.notify,
+          nonRmbBook: _isNonRmbBook(data, settings.bookId.toInt()),
+          busy: _busy,
+          error: _actionError ?? _loadError,
+          onToggleEntry: _toggleEntry,
+          onToggleEnabled: _toggleEnabled,
+          onTogglePaused: _togglePaused,
+          onToggleDraftMode: _toggleDraftMode,
+          onToggleNotify: _toggleNotify,
+          onToggleApp: _toggleApp,
+          onOpenAccessibility: _openAccessibility,
+          onOpenNotificationSettings: _openNotificationSettings,
+          onOpenDiagnostics: _openDiagnostics,
+          onOpenNotificationListener: _openNotificationListener,
+          onRefresh: _refresh,
+          onPreview: _preview,
+          onPickBook: _pickBook,
+          onPickAccount: _pickAccount,
+          onConfirmDraft: _confirmDraft,
+          onDiscardDraft: _discardDraft,
+          onEditAndConfirmDraft: _editAndConfirmDraft,
+          onOpenSaved: _openSaved,
+          onOpenRules: _openRules,
+        ),
       ),
     );
   }

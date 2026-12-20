@@ -22,6 +22,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../theme_controller.dart';
+import '../design/components/responsive_body.dart';
 
 /// 色盘圆点底色：默认项固定品牌蓝常量，不读取当前主题 `primary`，
 /// 避免已选种子色反过来改写「默认」色点的视觉身份。
@@ -59,166 +60,168 @@ class ThemeSettingsPage extends StatelessWidget {
     return Scaffold(
       // 二级页统一紧凑标题栏；一级设置总页才保留正文大标题。
       appBar: AppBar(title: Text(s.settingsThemeTitle)),
-      body: ValueListenableBuilder<ThemeSettings>(
-        valueListenable: _ctrl.settings,
-        builder: (BuildContext context, ThemeSettings settings, Widget? _) {
-          final scheme = Theme.of(context).colorScheme;
-          final iconColor = scheme.onSurfaceVariant;
-          final valueStyle = Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: scheme.onSurfaceVariant);
+      body: ResponsiveBody(
+        child: ValueListenableBuilder<ThemeSettings>(
+          valueListenable: _ctrl.settings,
+          builder: (BuildContext context, ThemeSettings settings, Widget? _) {
+            final scheme = Theme.of(context).colorScheme;
+            final iconColor = scheme.onSurfaceVariant;
+            final valueStyle = Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: scheme.onSurfaceVariant);
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              Tokens.s8,
-              Tokens.s16,
-              Tokens.s32,
-            ),
-            children: <Widget>[
-              // ---- 主题外观 ----
-              SectionHeader(s.themeSectionAppearance),
-              _card(<Widget>[
-                GroupedListTile(
-                  icon: Icons.auto_awesome_outlined,
-                  iconColor: iconColor,
-                  title: s.themeDynamic,
-                  subtitle: s.themeDynamicHint,
-                  trailing: Switch(
-                    value: settings.dynamicTheme,
-                    onChanged: (bool value) =>
-                        _save(context, () => _ctrl.setDynamicTheme(value)),
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s32,
+              ),
+              children: <Widget>[
+                // ---- 主题外观 ----
+                SectionHeader(s.themeSectionAppearance),
+                _card(<Widget>[
+                  GroupedListTile(
+                    icon: Icons.auto_awesome_outlined,
+                    iconColor: iconColor,
+                    title: s.themeDynamic,
+                    subtitle: s.themeDynamicHint,
+                    trailing: Switch(
+                      value: settings.dynamicTheme,
+                      onChanged: (bool value) =>
+                          _save(context, () => _ctrl.setDynamicTheme(value)),
+                    ),
+                    onTap: () => _save(
+                      context,
+                      () => _ctrl.setDynamicTheme(!settings.dynamicTheme),
+                    ),
                   ),
-                  onTap: () => _save(
-                    context,
-                    () => _ctrl.setDynamicTheme(!settings.dynamicTheme),
+                  _valueRow(
+                    icon: Icons.dark_mode_outlined,
+                    iconColor: iconColor,
+                    title: s.themeDarkMode,
+                    value: _themeModeLabel(s, settings.themeMode),
+                    valueStyle: valueStyle,
+                    onTap: () => _pickThemeMode(context, s, settings.themeMode),
                   ),
-                ),
-                _valueRow(
-                  icon: Icons.dark_mode_outlined,
-                  iconColor: iconColor,
-                  title: s.themeDarkMode,
-                  value: _themeModeLabel(s, settings.themeMode),
-                  valueStyle: valueStyle,
-                  onTap: () => _pickThemeMode(context, s, settings.themeMode),
-                ),
-                _valueRow(
-                  icon: Icons.color_lens_outlined,
-                  iconColor: iconColor,
-                  title: s.themeSeed,
-                  value: settings.seedColor == 0
-                      ? s.themeSeedDefault
-                      : '#${settings.seedColor.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
-                  valueStyle: valueStyle,
-                  onTap: () => _pickSeedColor(context, s, settings.seedColor),
-                ),
-                _valueRow(
-                  icon: Icons.palette_outlined,
-                  iconColor: iconColor,
-                  title: s.themeAmountColor,
-                  value: settings.amountColorSwap
-                      ? s.themeAmountColorSwapShort
-                      : s.themeAmountColorDefaultShort,
-                  valueStyle: valueStyle,
-                  onTap: () =>
-                      _pickAmountColor(context, s, settings.amountColorSwap),
-                ),
-                _valueRow(
-                  icon: Icons.format_size,
-                  iconColor: iconColor,
-                  title: s.themeFontSize,
-                  value: _fontScaleModeLabel(s, settings.fontScaleMode),
-                  valueStyle: valueStyle,
-                  onTap: () =>
-                      _pickFontScaleMode(context, s, settings.fontScaleMode),
-                ),
-              ]),
+                  _valueRow(
+                    icon: Icons.color_lens_outlined,
+                    iconColor: iconColor,
+                    title: s.themeSeed,
+                    value: settings.seedColor == 0
+                        ? s.themeSeedDefault
+                        : '#${settings.seedColor.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+                    valueStyle: valueStyle,
+                    onTap: () => _pickSeedColor(context, s, settings.seedColor),
+                  ),
+                  _valueRow(
+                    icon: Icons.palette_outlined,
+                    iconColor: iconColor,
+                    title: s.themeAmountColor,
+                    value: settings.amountColorSwap
+                        ? s.themeAmountColorSwapShort
+                        : s.themeAmountColorDefaultShort,
+                    valueStyle: valueStyle,
+                    onTap: () =>
+                        _pickAmountColor(context, s, settings.amountColorSwap),
+                  ),
+                  _valueRow(
+                    icon: Icons.format_size,
+                    iconColor: iconColor,
+                    title: s.themeFontSize,
+                    value: _fontScaleModeLabel(s, settings.fontScaleMode),
+                    valueStyle: valueStyle,
+                    onTap: () =>
+                        _pickFontScaleMode(context, s, settings.fontScaleMode),
+                  ),
+                ]),
 
-              // ---- 首页导航 ----
-              SectionHeader(s.themeSectionHomeNav),
-              _card(<Widget>[
-                _valueRow(
-                  icon: Icons.dashboard_customize_outlined,
-                  iconColor: iconColor,
-                  title: s.themeCustomHome,
-                  value: null,
-                  valueStyle: valueStyle,
-                  onTap: () =>
-                      Navigator.of(context).pushNamed('/home-settings'),
-                ),
-                ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  itemCount: 3,
-                  onReorderItem: (oldIndex, newIndex) {
-                    final order = ThemeController.parseNavOrder(
-                      settings.navOrder,
-                    );
-                    final item = order.removeAt(oldIndex);
-                    order.insert(newIndex, item);
-                    _save(context, () => _ctrl.setNavOrder(order.join(',')));
-                  },
-                  itemBuilder: (ctx, i) {
-                    final order = ThemeController.parseNavOrder(
-                      settings.navOrder,
-                    );
-                    final key = order[i];
-                    final label = switch (key) {
-                      'home' => s.tabHome,
-                      'account' => s.tabAccount,
-                      _ => s.tabReport,
-                    };
-                    return KeyedSubtree(
-                      key: ValueKey<String>('nav-$key'),
-                      child: GroupedListTile(
-                        icon: Icons.reorder,
-                        iconColor: iconColor,
-                        title: label,
-                        trailing: ReorderableDelayedDragStartListener(
-                          index: i,
-                          child: const Padding(
-                            padding: EdgeInsets.all(Tokens.s12),
-                            child: Icon(Icons.drag_handle),
+                // ---- 首页导航 ----
+                SectionHeader(s.themeSectionHomeNav),
+                _card(<Widget>[
+                  _valueRow(
+                    icon: Icons.dashboard_customize_outlined,
+                    iconColor: iconColor,
+                    title: s.themeCustomHome,
+                    value: null,
+                    valueStyle: valueStyle,
+                    onTap: () =>
+                        Navigator.of(context).pushNamed('/home-settings'),
+                  ),
+                  ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: 3,
+                    onReorderItem: (oldIndex, newIndex) {
+                      final order = ThemeController.parseNavOrder(
+                        settings.navOrder,
+                      );
+                      final item = order.removeAt(oldIndex);
+                      order.insert(newIndex, item);
+                      _save(context, () => _ctrl.setNavOrder(order.join(',')));
+                    },
+                    itemBuilder: (ctx, i) {
+                      final order = ThemeController.parseNavOrder(
+                        settings.navOrder,
+                      );
+                      final key = order[i];
+                      final label = switch (key) {
+                        'home' => s.tabHome,
+                        'account' => s.tabAccount,
+                        _ => s.tabReport,
+                      };
+                      return KeyedSubtree(
+                        key: ValueKey<String>('nav-$key'),
+                        child: GroupedListTile(
+                          icon: Icons.reorder,
+                          iconColor: iconColor,
+                          title: label,
+                          trailing: ReorderableDelayedDragStartListener(
+                            index: i,
+                            child: const Padding(
+                              padding: EdgeInsets.all(Tokens.s12),
+                              child: Icon(Icons.drag_handle),
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ]),
+                      );
+                    },
+                  ),
+                ]),
 
-              // ---- 数据展示 ----
-              SectionHeader(s.themeSectionData),
-              _card(<Widget>[
-                _valueRow(
-                  icon: Icons.view_list_outlined,
-                  iconColor: iconColor,
-                  title: s.themeDetailStyle,
-                  subtitle: s.themeDetailStyleHint,
-                  value: _detailStyleLabel(s, settings.detailListStyle),
-                  valueStyle: valueStyle,
-                  onTap: () =>
-                      _pickDetailStyle(context, s, settings.detailListStyle),
-                ),
-                GroupedListTile(
-                  icon: Icons.visibility_off_outlined,
-                  iconColor: iconColor,
-                  title: s.themeHideSystem,
-                  subtitle: s.themeHideSystemHint,
-                  trailing: Switch(
-                    value: settings.hideSystemBill,
-                    onChanged: (bool value) =>
-                        _save(context, () => _ctrl.setHideSystemBill(value)),
+                // ---- 数据展示 ----
+                SectionHeader(s.themeSectionData),
+                _card(<Widget>[
+                  _valueRow(
+                    icon: Icons.view_list_outlined,
+                    iconColor: iconColor,
+                    title: s.themeDetailStyle,
+                    subtitle: s.themeDetailStyleHint,
+                    value: _detailStyleLabel(s, settings.detailListStyle),
+                    valueStyle: valueStyle,
+                    onTap: () =>
+                        _pickDetailStyle(context, s, settings.detailListStyle),
                   ),
-                  onTap: () => _save(
-                    context,
-                    () => _ctrl.setHideSystemBill(!settings.hideSystemBill),
+                  GroupedListTile(
+                    icon: Icons.visibility_off_outlined,
+                    iconColor: iconColor,
+                    title: s.themeHideSystem,
+                    subtitle: s.themeHideSystemHint,
+                    trailing: Switch(
+                      value: settings.hideSystemBill,
+                      onChanged: (bool value) =>
+                          _save(context, () => _ctrl.setHideSystemBill(value)),
+                    ),
+                    onTap: () => _save(
+                      context,
+                      () => _ctrl.setHideSystemBill(!settings.hideSystemBill),
+                    ),
                   ),
-                ),
-              ]),
-            ],
-          );
-        },
+                ]),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

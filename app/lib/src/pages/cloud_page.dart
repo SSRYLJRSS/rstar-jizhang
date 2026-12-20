@@ -39,6 +39,7 @@ import 'widgets/paired_restore_section.dart';
 import 'widgets/photo_sync_card.dart';
 import 'widgets/upload_settings_card.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 云盘页数据快照（生产由 token/网络 + 本地目录组装；测试注入合成数据）。
 class CloudSnapshot {
@@ -805,132 +806,143 @@ class _CloudPageState extends State<CloudPage> {
     if (_loading && snap == null) {
       return Scaffold(
         appBar: AppBar(title: Text(s.backupCloudTitle)),
-        body: const Center(child: CircularProgressIndicator()),
+        body: ResponsiveBody(
+          child: const Center(child: CircularProgressIndicator()),
+        ),
       );
     }
     if (snap == null) {
       return Scaffold(
         appBar: AppBar(title: Text(s.backupCloudTitle)),
-        body: _errorBody(s, _error ?? s.loadFailed),
+        body: ResponsiveBody(child: _errorBody(s, _error ?? s.loadFailed)),
       );
     }
     final neutral = theme.colorScheme.onSurfaceVariant;
     final latest = _latestCloudLine(s, snap);
     return Scaffold(
       appBar: AppBar(title: Text(s.backupCloudTitle)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s32,
-        ),
-        children: <Widget>[
-          if (_error != null) ...<Widget>[
-            _errorCard(s, _error!),
-            const SizedBox(height: Tokens.s8),
-          ],
-          SectionHeader(s.cloudAccountTitle),
-          CloudAccountCard(
-            connected: snap.connected,
-            configured: snap.configured,
-            needsReauth: snap.needsReauth,
-            busy: _busy,
-            onConnect: _connect,
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s8,
+            Tokens.s16,
+            Tokens.s32,
           ),
-          if (snap.connected) ...<Widget>[
-            SectionHeader(s.backupCloudTitle),
-            AppCard(
-              padding: const EdgeInsets.all(Tokens.s16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(s.cloudLatestTitle, style: theme.textTheme.titleMedium),
-                  const SizedBox(height: Tokens.s4),
-                  Text(
-                    latest ?? s.backupCloudEmpty,
-                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                  ),
-                  if (snap.lastError.isNotEmpty) ...<Widget>[
+          children: <Widget>[
+            if (_error != null) ...<Widget>[
+              _errorCard(s, _error!),
+              const SizedBox(height: Tokens.s8),
+            ],
+            SectionHeader(s.cloudAccountTitle),
+            CloudAccountCard(
+              connected: snap.connected,
+              configured: snap.configured,
+              needsReauth: snap.needsReauth,
+              busy: _busy,
+              onConnect: _connect,
+            ),
+            if (snap.connected) ...<Widget>[
+              SectionHeader(s.backupCloudTitle),
+              AppCard(
+                padding: const EdgeInsets.all(Tokens.s16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      s.cloudLatestTitle,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      latest ?? s.backupCloudEmpty,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: neutral,
+                      ),
+                    ),
+                    if (snap.lastError.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: Tokens.s8),
+                      Text(
+                        snap.lastError,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ],
+                    if (snap.cloudListError.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: Tokens.s8),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '${s.loadFailed}：${snap.cloudListError}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.error,
+                              ),
+                            ),
+                          ),
+                          TextButton(onPressed: _reload, child: Text(s.retry)),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: Tokens.s12),
+                    FilledButton.tonal(
+                      onPressed: _busy ? null : _uploadLatest,
+                      child: Text(s.cloudUploadLatest),
+                    ),
                     const SizedBox(height: Tokens.s8),
                     Text(
-                      snap.lastError,
+                      s.cloudUploadLatestHint,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.error,
+                        color: neutral,
                       ),
                     ),
                   ],
-                  if (snap.cloudListError.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: Tokens.s8),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '${s.loadFailed}：${snap.cloudListError}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.error,
-                            ),
-                          ),
-                        ),
-                        TextButton(onPressed: _reload, child: Text(s.retry)),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: Tokens.s12),
-                  FilledButton.tonal(
-                    onPressed: _busy ? null : _uploadLatest,
-                    child: Text(s.cloudUploadLatest),
-                  ),
-                  const SizedBox(height: Tokens.s8),
-                  Text(
-                    s.cloudUploadLatestHint,
-                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                  ),
-                ],
+                ),
               ),
-            ),
-            SectionHeader(s.backupCloudAuto),
-            UploadSettingsCard(
-              auto: snap.auto,
-              uploadMode: snap.uploadMode,
-              keep: snap.keep,
-              includeBundle: snap.includeBundle,
-              hasPassword: snap.hasPassword,
-              latestBundleMs: snap.latestBundleMs,
-              enabled: !_busy,
-              onAutoChanged: _setAuto,
-              onPickUploadMode: _pickUploadMode,
-              onPickKeep: _pickKeep,
-              onIncludeBundleChanged: _setIncludeBundle,
-            ),
-            SectionHeader(s.photoSyncTitle),
-            PhotoSyncCard(
-              status: _syncStatus,
-              actionsEnabled: !_busy && !_restoring,
-              onToggle: _togglePhotoSync,
-              onSyncNow: _syncPhotosNow,
-            ),
-            SectionHeader(s.photoRestoreTitle),
-            PairedRestoreSection(
-              restoring: _restoring,
-              restoringName: _restoringName,
-              progress: _restoreProgress,
-              loading: _restoreLoading,
-              error: _restoreError,
-              candidates: _restoreCandidates,
-              actionsEnabled: !_busy && !_restoring,
-              onRestore: _restorePaired,
-              onRetry: _loadRestoreCandidates,
-            ),
-            const SizedBox(height: Tokens.s8),
-            CloudLogoutTile(busy: _busy, onLogout: _logout),
+              SectionHeader(s.backupCloudAuto),
+              UploadSettingsCard(
+                auto: snap.auto,
+                uploadMode: snap.uploadMode,
+                keep: snap.keep,
+                includeBundle: snap.includeBundle,
+                hasPassword: snap.hasPassword,
+                latestBundleMs: snap.latestBundleMs,
+                enabled: !_busy,
+                onAutoChanged: _setAuto,
+                onPickUploadMode: _pickUploadMode,
+                onPickKeep: _pickKeep,
+                onIncludeBundleChanged: _setIncludeBundle,
+              ),
+              SectionHeader(s.photoSyncTitle),
+              PhotoSyncCard(
+                status: _syncStatus,
+                actionsEnabled: !_busy && !_restoring,
+                onToggle: _togglePhotoSync,
+                onSyncNow: _syncPhotosNow,
+              ),
+              SectionHeader(s.photoRestoreTitle),
+              PairedRestoreSection(
+                restoring: _restoring,
+                restoringName: _restoringName,
+                progress: _restoreProgress,
+                loading: _restoreLoading,
+                error: _restoreError,
+                candidates: _restoreCandidates,
+                actionsEnabled: !_busy && !_restoring,
+                onRestore: _restorePaired,
+                onRetry: _loadRestoreCandidates,
+              ),
+              const SizedBox(height: Tokens.s8),
+              CloudLogoutTile(busy: _busy, onLogout: _logout),
+            ],
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.all(Tokens.s24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
           ],
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.all(Tokens.s24),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-        ],
+        ),
       ),
     );
   }

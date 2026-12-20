@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/main.dart';
 import 'package:rstar_flutter/src/amount.dart';
 
+import 'support/l10n_test_harness.dart';
+
 void main() {
   group('formatCents（分 → 元文案，对齐 rstar-android/src/amount.rs）', () {
     test('基本样例', () {
@@ -25,6 +27,8 @@ void main() {
   });
 
   testWidgets('RstarApp 装配：Material 3 根组件可构建（未触发 Rust 调用前不崩）', (tester) async {
+    setTestPlatformLocale(kTestLocaleZh);
+    addTearDown(clearTestPlatformLocale);
     // 只构建应用骨架；HomePage 首帧为加载态（open_db 未完成前无 Rust 调用断言）
     await tester.pumpWidget(const RstarApp());
     expect(find.byType(MaterialApp), findsOneWidget);

@@ -38,6 +38,7 @@ import '../l10n.dart';
 import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 今日卡高 60dp（规格 §2 ③）。
 const double _todayCardHeight = 60;
@@ -457,31 +458,34 @@ class HomePageState extends State<HomePage> {
     if (_loading || snapshot == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    return RefreshIndicator(
-      onRefresh: reload,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s12,
-          Tokens.s16,
-          Tokens.s32,
+    return ResponsiveBody(
+      child: RefreshIndicator(
+        onRefresh: reload,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s12,
+            Tokens.s16,
+            Tokens.s32,
+          ),
+          children: <Widget>[
+            // ① 本月结余 Hero
+            _heroBlock(s, snapshot.summary),
+            const SizedBox(height: Tokens.s12),
+            // ② 条件提示卡
+            ..._hintBlocks(s, snapshot),
+            // ③ 今日卡
+            //    今天有流水时日期头由日分组卡承担，今天没流水时才单独显示一条。
+            if (!_hasTodayGroup(snapshot.month))
+              _todayCard(s, snapshot.summary),
+            const SizedBox(height: Tokens.s12),
+            // ④⑤⑥ 最近记录 / 预算 / 快捷入口：顺序与开关来自首页设置。
+            ..._homeBlocks(s, snapshot),
+            // 底部留白：避免「记一笔」FAB 压住快捷入口（56 + 16）
+            const SizedBox(height: Tokens.fabSize + Tokens.s16),
+          ],
         ),
-        children: <Widget>[
-          // ① 本月结余 Hero
-          _heroBlock(s, snapshot.summary),
-          const SizedBox(height: Tokens.s12),
-          // ② 条件提示卡
-          ..._hintBlocks(s, snapshot),
-          // ③ 今日卡
-          //    今天有流水时日期头由日分组卡承担，今天没流水时才单独显示一条。
-          if (!_hasTodayGroup(snapshot.month)) _todayCard(s, snapshot.summary),
-          const SizedBox(height: Tokens.s12),
-          // ④⑤⑥ 最近记录 / 预算 / 快捷入口：顺序与开关来自首页设置。
-          ..._homeBlocks(s, snapshot),
-          // 底部留白：避免「记一笔」FAB 压住快捷入口（56 + 16）
-          const SizedBox(height: Tokens.fabSize + Tokens.s16),
-        ],
       ),
     );
   }
@@ -985,11 +989,14 @@ class HomePageState extends State<HomePage> {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              Text(
-                s.homeSetBudget,
-                style: TextStyle(
-                  fontSize: Tokens.fontLabel,
-                  color: scheme.primary,
+              Flexible(
+                child: Text(
+                  s.homeSetBudget,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    color: scheme.primary,
+                  ),
                 ),
               ),
               const SizedBox(width: Tokens.s4),
@@ -1211,9 +1218,15 @@ class HomePageState extends State<HomePage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(fontSize: Tokens.fontLabel, color: scheme.primary),
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: Tokens.fontLabel,
+                color: scheme.primary,
+              ),
+            ),
           ),
           const SizedBox(width: Tokens.s4),
           Icon(Icons.chevron_right, size: Tokens.iconSm, color: scheme.primary),

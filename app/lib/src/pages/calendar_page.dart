@@ -31,6 +31,7 @@ import '../l10n.dart';
 import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 农历/节气短标签：节气当天显示节气名，农历初一显示月名，其余显示农历日。
 String lunarLabelOf(DateTime day) {
@@ -366,30 +367,32 @@ class _CalendarPageState extends State<CalendarPage> {
               onPressed: _openAddEntry,
               child: const Icon(Icons.add),
             ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: Tokens.s12),
-                    FilledButton(
-                      onPressed: () => _reload(),
-                      child: Text(s.retry),
-                    ),
-                  ],
+      body: ResponsiveBody(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(
+                        onPressed: () => _reload(),
+                        child: Text(s.retry),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            )
-          : _content(s),
+              )
+            : _content(s),
+      ),
     );
   }
 

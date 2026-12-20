@@ -131,6 +131,25 @@ class PlatformChannel {
     }
   }
 
+  /// 同步 Android 13+ 应用级语言（B03，`android.app.LocaleManager`）。
+  ///
+  /// [language] 为 `system`（清空应用级覆盖）/ `zh` / `en`；原生侧同步通知与
+  /// 无障碍资源语言。Android <13 或平台不可用时原生返回 false，调用方忽略；
+  /// 此时原生通知跟随系统语言，Flutter UI 与 Rust 悬浮面板仍跟随配置。
+  static Future<bool> setApplicationLanguage(String language) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'setApplicationLanguage',
+            <String, Object?>{'language': language},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 构建期内置的阿里云盘应用凭据（未配置时返回空表）。
   static Future<Map<String, String>> alipanCredentials() async {
     try {

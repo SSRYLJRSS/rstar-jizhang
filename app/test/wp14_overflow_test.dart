@@ -1,4 +1,4 @@
-// WP-14 UI-07：320dp × 640dp + 系统字体 2.0x 下核心页面/组件零 RenderFlex 溢出回归。
+// WP-14 UI-07 + WP-15 B03：320dp × 640dp + 系统字体 2.0x 下核心页面/组件零 RenderFlex 溢出回归（含英文全核心页）。
 //
 // 全部使用合成数据，不触碰真实账单、数据库或原生库；所有可见滚动区域都会
 // 被逐段滚动到末尾，确保懒加载与屏幕外区块也参与布局。
@@ -13,11 +13,13 @@ import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
 import 'package:rstar_flutter/src/pages/books/book_form_sheet.dart';
@@ -35,9 +37,13 @@ import 'package:rstar_flutter/src/pages/create_settings_page.dart';
 import 'package:rstar_flutter/src/pages/cycles_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/pages/home_settings_page.dart';
+import 'package:rstar_flutter/src/pages/list_page.dart';
+import 'package:rstar_flutter/src/pages/receivable_page.dart';
+import 'package:rstar_flutter/src/pages/reimburse_page.dart';
 import 'package:rstar_flutter/src/pages/report_custom_page.dart';
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
+import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/pages/theme_settings_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -559,6 +565,70 @@ AccountRowDto _creditAccount() => const AccountRowDto(
   currencyId: 0,
   checked: false,
 );
+
+HomeSnapshot _homeSnapshot({bool empty = false}) {
+  final now = DateTime.now();
+  final monthStart = DateTime(now.year, now.month).millisecondsSinceEpoch;
+  final monthEnd = DateTime(now.year, now.month + 1).millisecondsSinceEpoch;
+  return HomeSnapshot(
+    summary: HomeSummary(
+      todayExpenseCents: empty ? 0 : 987654321098,
+      todayIncomeCents: empty ? 0 : 123456789012,
+      monthExpenseCents: empty ? 0 : 987654321098,
+      monthIncomeCents: empty ? 0 : 123456789012,
+      monthTransferCents: 0,
+      monthStartMs: monthStart,
+      monthEndMs: monthEnd,
+    ),
+    month: MonthDetailDto(
+      year: now.year,
+      month: now.month,
+      monthStartMs: monthStart,
+      monthEndMs: monthEnd,
+      expenseCents: empty ? 0 : 987654321098,
+      incomeCents: empty ? 0 : 123456789012,
+      transferCents: 0,
+      days: empty
+          ? const <DayGroupDto>[]
+          : <DayGroupDto>[
+              DayGroupDto(
+                year: now.year,
+                month: now.month,
+                day: now.day,
+                weekdayIndex: 0,
+                expenseCents: 987654321098,
+                incomeCents: 0,
+                rows: <DetailDto>[_detail(id: 1)],
+              ),
+            ],
+    ),
+    budgets: BudgetsPageDto(
+      month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
+      rows: empty
+          ? const <BudgetRowDto>[]
+          : <BudgetRowDto>[
+              BudgetRowDto(
+                id: 1,
+                month: '2026-11',
+                kind: 0,
+                limitCents: 500000,
+                spentCents: 987654321098,
+                remainingCents: 500000 - 987654321098,
+                overspent: true,
+                classGroupId: 0,
+                classCategoryId: 0,
+                name: '超长总预算分组名称用于验证宽度',
+              ),
+            ],
+      totalLimitCents: empty ? 0 : 500000,
+      monthSpentCents: empty ? 0 : 987654321098,
+      hasTotalBudget: !empty,
+      groups: const <CategoryGroupDto>[],
+      categories: const <CategoryDto>[],
+    ),
+    showQuickMigratedHint: empty,
+  );
+}
 
 void main() {
   group('首页', () {
@@ -1254,6 +1324,620 @@ void main() {
     expect(tester.takeException(), isNull, reason: '币种滚轮');
   });
 
+  group('英文全核心页（WP-15 B03）', () {
+    Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+    const RstarStringsEn en = RstarStringsEn();
+
+    testWidgets('320×640 @2.0x 首页（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: HomePage(
+              key: UniqueKey(),
+              bookId: 1,
+              loadSnapshot: () async => _homeSnapshot(),
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文首页');
+    });
+
+    testWidgets('320×640 @2.0x 首页空态（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: HomePage(
+              key: UniqueKey(),
+              bookId: 1,
+              loadSnapshot: () async => _homeSnapshot(empty: true),
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文首页空态');
+    });
+
+    testWidgets('320×640 @2.0x 记一笔页（英文）不溢出，键盘确认/再记可缩放', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(CreatePage(dataSource: _FakeCreateSource())),
+      );
+      await _scrollThrough(tester, reason: '英文记一笔');
+      final keyPad = find.byType(KeyPad);
+      expect(keyPad, findsOneWidget);
+      expect(
+        find.descendant(of: keyPad, matching: find.byType(FittedBox)),
+        findsAtLeastNWidgets(2),
+      );
+      expect(find.text(en.confirm), findsWidgets);
+      expect(find.text(en.keyAgain), findsWidgets);
+    });
+
+    testWidgets('320×640 @2.0x 键盘长英文标签（Save and add another）缩放不溢出', (
+      tester,
+    ) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: Column(
+              children: <Widget>[
+                const Expanded(child: SizedBox.shrink()),
+                KeyPad(
+                  againLabel: 'Save and add another',
+                  saveLabel: 'Save and add another',
+                  onDigit: (int _) {},
+                  onBackspace: () {},
+                  onSave: () {},
+                  onSaveAndAgain: () {},
+                ),
+                KeyPad(
+                  mode: KeyPadMode.compact,
+                  againLabel: 'Again',
+                  saveLabel: 'Save and add another',
+                  onDigit: (int _) {},
+                  onBackspace: () {},
+                  onCollapse: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.descendant(
+          of: find.byType(KeyPad),
+          matching: find.byType(FittedBox),
+        ),
+        findsAtLeastNWidgets(3),
+      );
+    });
+
+    testWidgets('320×640 @2.0x 设置页与语言弹层（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          SettingsPage(
+            showUnfinished: false,
+            readHolidayOnline: (String _) async => '',
+            writeHolidayOnline: (String _, String _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '英文设置页');
+      await tester.scrollUntilVisible(
+        find.byKey(settingsLanguageEntryKey),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Language'), findsOneWidget);
+      expect(find.text('Follow system'), findsOneWidget);
+      await tester.tap(find.byKey(settingsLanguageEntryKey));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '英文语言弹层');
+      expect(find.text('Chinese (Simplified)'), findsOneWidget);
+      expect(find.text('English'), findsOneWidget);
+      expect(find.textContaining('Android 13'), findsOneWidget);
+      await _scrollThrough(tester, reason: '英文语言弹层');
+    });
+
+    testWidgets('320×640 @2.0x 记账设置页/首页设置页（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          CreateSettingsPage(
+            bookId: 1,
+            loadAccounts: (_) async => <AccountRowDto>[_creditAccount()],
+            loadConfig: (String key) async =>
+                key == kCreateCommonCategoryCountKey
+                ? '12'
+                : key == kCreateCommonRemarksKey
+                ? '["Long common note used to verify narrow-screen overflow","second note"]'
+                : '',
+            saveConfig: (_, _) async {},
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文记账设置页');
+
+      await tester.pumpWidget(
+        appEn(
+          HomeSettingsPage(
+            load: () async => const HomePrefs(recentDays: 5, recentLimit: 50),
+            save: (_) async {},
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文首页设置页');
+    });
+
+    testWidgets('320×640 @2.0x 分类/账户/预算/账本表单（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          CategoriesPage(
+            load: (_) async => (
+              info: _info,
+              tree: const <CategoryGroupTreeDto>[
+                CategoryGroupTreeDto(
+                  id: 10,
+                  name: 'Food and dining out with a very long group name',
+                  detailType: 0,
+                  categories: <CategoryDto>[
+                    CategoryDto(id: 100, groupId: 10, name: 'Lunch'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lunch'));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文分类编辑表单');
+
+      await _openSheet(
+        tester,
+        (_) => AccountFormSheet(
+          bookId: 1,
+          edit: _creditAccount(),
+          save: (_) async {},
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文账户编辑表单');
+
+      await _openSheet(
+        tester,
+        (_) => buildBudgetFormSheetForTest(
+          initialKind: 1,
+          monthStartMs: DateTime(2026, 3, 1).millisecondsSinceEpoch,
+          monthText: '2026-03',
+          groups: const <CategoryGroupDto>[
+            CategoryGroupDto(
+              id: 10,
+              name: 'Long category group name used for budget form overflow',
+              detailType: 0,
+            ),
+          ],
+          categories: const <CategoryDto>[],
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文预算表单');
+
+      await _openSheet(
+        tester,
+        (_) => BookFormSheet(
+          currencies: <CurrencyDto>[
+            makeCny(),
+            makeCurrency(
+              id: 1,
+              code: 'USD',
+              name: 'US Dollar with a very long currency name for overflow',
+              symbol: r'US$',
+              rateE8: 712340000,
+            ),
+          ],
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文账本表单');
+    });
+
+    testWidgets('320×640 @2.0x 报表页（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: ChartsPage(
+              embedded: true,
+              loader: _FakeReportLoader(),
+              prefsSource: _FakePrefs(const ReportPreferences()),
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文报表');
+
+      await tester.pumpWidget(
+        appEn(
+          ChartsPage(
+            embedded: false,
+            loader: _FakeReportLoader(),
+            prefsSource: _FakePrefs(const ReportPreferences()),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文独立报表');
+      expect(find.byType(AppBar), findsOneWidget);
+    });
+
+    testWidgets('320×640 @2.0x 账户页/筛选页/搜索页（英文）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(
+          AccountsPage(
+            loadSnapshot: () async => AccountsSnapshot(
+              page: AccountsPageDto(
+                accounts: <AccountRowDto>[
+                  const AccountRowDto(
+                    id: 1,
+                    name: 'Long cash account name used to verify overflow',
+                    kind: 0,
+                    balanceCents: 987654321098,
+                    limitCents: 0,
+                    maxLimitCents: 0,
+                    cardNum: '',
+                    icon: '',
+                    expireDateMs: 0,
+                    sharedLimitGroup:
+                        'Long shared limit group name for overflow',
+                    billingDayMode: 0,
+                    includeInNet: true,
+                    billingDate: 0,
+                    repayDate: 0,
+                    repayDayType: 0,
+                    hideType: 0,
+                    sort: 0,
+                    currencyId: 0,
+                    checked: false,
+                  ),
+                  _creditAccount(),
+                ],
+                netTotalCents: 987654321098,
+              ),
+              hideAmount: false,
+              collapsed: const <int>{},
+              info: _info,
+              sharedLimits: const <SharedLimitDto>[
+                SharedLimitDto(
+                  groupName: 'Long shared limit group name for overflow',
+                  limitCents: 999999999999,
+                  usedCents: 987654321098,
+                  accountCount: 2,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文账户页');
+
+      await tester.pumpWidget(
+        appEn(
+          SearchFilterPage(
+            initial: const SearchFilterResult(
+              filter: SearchFilterDto(
+                minCents: 123456789012,
+                maxCents: 987654321098,
+                startMs: 0,
+                endMs: 0,
+                groupId: 0,
+                categoryId: 0,
+                accountId: 0,
+                currencyId: -1,
+                bxState: -1,
+                hasPhoto: false,
+                hasRefund: false,
+                hasPreferential: false,
+                notIncludeOnly: false,
+                sortByAmount: 0,
+              ),
+              bookId: 1,
+              bookName: 'Synthetic book name long enough to verify overflow',
+            ),
+            loadData: (int bookId, String bookName) async =>
+                const SearchFilterData(
+                  accounts: <AccountDto>[
+                    AccountDto(
+                      id: 1,
+                      name: 'Long account name used for overflow',
+                      kind: 0,
+                      balanceCents: 0,
+                    ),
+                  ],
+                ),
+            loadCount: (int bookId, SearchFilterDto filter) async => 123,
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文筛选页');
+
+      await tester.pumpWidget(
+        appEn(
+          SearchPage(
+            initialInfo: _info,
+            loadPage:
+                (
+                  int bookId,
+                  String keyword,
+                  SearchFilterDto filter,
+                  int limit,
+                  int offset,
+                ) async => SearchPageDto(
+                  rows: <DetailDto>[_detail(id: 1)],
+                  hasMore: false,
+                  totalCount: 37,
+                  expenseCents: 987654321098,
+                  incomeCents: 123456789012,
+                  matchedNetCents: 0,
+                ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, 'keyword');
+      await tester.pump(const Duration(milliseconds: 300));
+      await _scrollThrough(tester, reason: '英文搜索页');
+    });
+
+    testWidgets('320×640 @2.0x 预算/周期/自动记账/币种滚轮（英文）不溢出', (tester) async {
+      _set320(tester);
+      final now = DateTime.now();
+      final dto = BudgetsPageDto(
+        month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
+        rows: <BudgetRowDto>[
+          BudgetRowDto(
+            id: 1,
+            month: '2026-11',
+            kind: 0,
+            limitCents: 500000,
+            spentCents: 987654321098,
+            remainingCents: 500000 - 987654321098,
+            overspent: true,
+            classGroupId: 0,
+            classCategoryId: 0,
+            name: 'Long total budget group name used to verify overflow',
+          ),
+          BudgetRowDto(
+            id: 2,
+            month: '2026-11',
+            kind: 1,
+            limitCents: 500000,
+            spentCents: 987654321098,
+            remainingCents: 500000 - 987654321098,
+            overspent: true,
+            classGroupId: 10,
+            classCategoryId: 101,
+            name: 'Long category budget name used to verify overflow',
+          ),
+        ],
+        totalLimitCents: 500000,
+        monthSpentCents: 987654321098,
+        hasTotalBudget: true,
+        groups: const <CategoryGroupDto>[],
+        categories: const <CategoryDto>[],
+      );
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: BudgetsView(
+              page: dto,
+              monthStartMs: DateTime(
+                now.year,
+                now.month,
+              ).millisecondsSinceEpoch,
+              monthEndMs: DateTime(
+                now.year,
+                now.month + 1,
+              ).millisecondsSinceEpoch,
+              now: now,
+              onSetBudget: () {},
+              onEditTotal: (_) {},
+              onAddCategory: () {},
+              onOpenRow: (_) {},
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文预算页');
+
+      final nextMs = DateTime(2026, 3, 15, 9).millisecondsSinceEpoch;
+      final cycles = CyclesPageDto(
+        rows: <CycleRowDto>[
+          CycleRowDto(
+            id: 1,
+            name: 'Long recurring bill name used to verify overflow',
+            detailType: 0,
+            amountCents: 987654321098,
+            period: 2,
+            workday: 0,
+            cycleType: 0,
+            sort: 0,
+            isError: false,
+            errorMsg: '',
+            planId: 0,
+            planSeq: 0,
+            planKind: 0,
+            familyTargetCents: 0,
+            familyFromAccountId: 0,
+            num: 1,
+            nextCreateMs: nextMs,
+            startMs: nextMs,
+            endMs: 0,
+            isPause: false,
+            imported: false,
+            accountId: 1,
+            groupId: 1,
+            categoryId: 1,
+            remark: 'Long recurring remark used to verify overflow',
+            endMode: 0,
+            addCount: 0,
+            executeCount: 0,
+          ),
+        ],
+        accounts: const <AccountDto>[
+          AccountDto(
+            id: 1,
+            name: 'Long account name used for overflow',
+            kind: 0,
+            balanceCents: 0,
+          ),
+        ],
+      );
+      await tester.pumpWidget(appEn(CyclesPage(loadPage: () async => cycles)));
+      await _scrollThrough(tester, reason: '英文周期页');
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文周期表单');
+
+      await tester.pumpWidget(appEn(_autoView()));
+      await _scrollThrough(tester, reason: '英文自动记账页');
+
+      final currencies = <CurrencyDto>[
+        makeCny(),
+        makeCurrency(
+          id: 1,
+          code: 'USD',
+          name: 'US Dollar with a very long name used to verify overflow',
+          symbol: r'US$',
+          rateE8: 712340000,
+        ),
+        makeCurrency(
+          id: 2,
+          code: 'JPY',
+          name: 'Japanese Yen with a very long name used to verify overflow',
+          symbol: '¥',
+          decimals: 0,
+        ),
+      ];
+      await tester.pumpWidget(
+        appEn(
+          Scaffold(
+            body: CurrencyWheelPicker(
+              currencies: currencies,
+              selectedId: 1,
+              mainCurrencyId: 0,
+              recentIds: const <int>[2],
+              notice: 'Long notice text used to verify the currency wheel header does not overflow',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '英文币种滚轮');
+    });
+
+    testWidgets('320×640 @2.0x 明细/报销/应收应付页（英文）不溢出', (tester) async {
+      _set320(tester);
+      final now = DateTime.now();
+      final monthData = MonthDetailDto(
+        year: now.year,
+        month: now.month,
+        monthStartMs: DateTime(now.year, now.month).millisecondsSinceEpoch,
+        monthEndMs: DateTime(now.year, now.month + 1).millisecondsSinceEpoch,
+        expenseCents: 987654321098,
+        incomeCents: 123456789012,
+        transferCents: 0,
+        days: <DayGroupDto>[
+          DayGroupDto(
+            year: now.year,
+            month: now.month,
+            day: now.day,
+            weekdayIndex: 0,
+            expenseCents: 987654321098,
+            incomeCents: 0,
+            rows: <DetailDto>[_detail(id: 1)],
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        appEn(
+          ListPage(
+            initialInfo: _info,
+            loadStyles: (_) async => const <CategoryStyleDto>[],
+            loadMonth: ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => monthData,
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文明细页');
+
+      await tester.pumpWidget(
+        appEn(
+          ReimbursePage(
+            initialBookId: 1,
+            loadPending: (int book, int limit, int offset) async =>
+                ReimbursePageDto(
+                  rows: <DetailDto>[_detail(id: 1)],
+                  totalCents: 987654321098,
+                  hasMore: false,
+                  totalCount: 1,
+                ),
+            loadDone:
+                (
+                  int book,
+                  SearchFilterDto filter,
+                  int limit,
+                  int offset,
+                ) async => SearchPageDto(
+                  rows: <DetailDto>[_detail(id: 2)],
+                  hasMore: false,
+                  totalCount: 1,
+                  expenseCents: 987654321098,
+                  incomeCents: 0,
+                  matchedNetCents: 0,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文报销待处理');
+      await tester.tap(find.byType(Tab).at(1));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文报销已处理');
+
+      await tester.pumpWidget(
+        appEn(
+          ReceivablePage(
+            initialBookId: 1,
+            loader: (int bookId, int type) async => <DetailDto>[
+              type == 1
+                  ? _detail(id: 1, detailType: 1, sign: '+')
+                  : _detail(id: 2),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文应收');
+      await tester.tap(find.text(en.prePayTab));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文应付');
+    });
+  });
+
   group('需要 mock bridge 的页面', () {
     late FakeFxApi api;
     Future<String> Function()? previousDirectory;
@@ -1404,6 +2088,73 @@ void main() {
       await tester.pumpWidget(_app(const ThemeSettingsPage()));
       await tester.pumpAndSettle();
       await _scrollThrough(tester, reason: '主题与显示页');
+    });
+
+    testWidgets('320×640 @2.0x 英文账本页/年费 Sheet/自定义报表/主题页不溢出', (tester) async {
+      _set320(tester);
+      Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+      const RstarStringsEn en = RstarStringsEn();
+
+      final transport = FakeFxTransport((uri, headers) => fxOk('[]'));
+      final fxService = FxService(
+        transport: transport,
+        now: () => DateTime(2026, 12, 15, 12),
+        isForeground: () => true,
+      );
+      await tester.pumpWidget(
+        appEn(
+          BooksPage(fxService: fxService, ready: () async => makeAppInfo()),
+        ),
+      );
+      await _scrollThrough(tester, reason: '英文账本页');
+
+      await tester.pumpWidget(
+        appEn(
+          Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () =>
+                      showCreditFeeSheet(context, _creditAccount()),
+                  child: const Text('open-fee'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open-fee'));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文年费 Sheet');
+      await tester.tap(find.text(en.annualFeeTypeCount));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '英文年费 Sheet 切换类型');
+
+      api.config[kReportViewsKey] = jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{
+          'name': 'Long custom report view name used to verify narrow-screen overflow',
+          'prefs': <String, String>{},
+        },
+        <String, Object?>{'name': 'Monthly view', 'prefs': <String, String>{}},
+      ]);
+      await tester.pumpWidget(
+        appEn(ReportCustomPage(source: _FakePrefs(const ReportPreferences()))),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文自定义报表页');
+
+      api.config[ThemeController.keyThemeMode] = 'dark';
+      api.config[ThemeController.keyThemeSeed] = '4283215696';
+      api.config[ThemeController.keyDetailListStyle] =
+          ThemeController.detailStyleCompact;
+      api.config[ThemeController.keyFontScaleMode] =
+          ThemeController.fontScaleModeFixedSmall;
+      await tester.runAsync(() async {
+        await ThemeController.instance.reload();
+      });
+      await tester.pumpWidget(appEn(const ThemeSettingsPage()));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文主题与显示页');
     });
   });
 }

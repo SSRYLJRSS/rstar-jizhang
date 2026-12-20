@@ -19,6 +19,7 @@ import '../../format.dart';
 import '../../l10n.dart';
 import 'auto_app_names.dart';
 import 'auto_diagnostics_gateway.dart';
+import '../../design/components/responsive_body.dart';
 
 /// 结果码 → 文案（0..5；未知值带出原码，便于与 `rstar_diag.log` 对账）。
 String autoResultLabel(RstarStrings s, int code) => switch (code) {
@@ -154,30 +155,32 @@ class _AutoDiagnosticsPageState extends State<AutoDiagnosticsPage>
           ),
         ],
       ),
-      body: data == null
-          ? _loadBody(context, s)
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s8,
-                Tokens.s16,
-                Tokens.s32,
-              ),
-              children: <Widget>[
-                if (_error != null) ...<Widget>[
-                  _errorCard(context, _error!),
-                  const SizedBox(height: Tokens.s12),
+      body: ResponsiveBody(
+        child: data == null
+            ? _loadBody(context, s)
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  Tokens.s16,
+                  Tokens.s8,
+                  Tokens.s16,
+                  Tokens.s32,
+                ),
+                children: <Widget>[
+                  if (_error != null) ...<Widget>[
+                    _errorCard(context, _error!),
+                    const SizedBox(height: Tokens.s12),
+                  ],
+                  SectionHeader(s.autoDiagSystemTitle),
+                  _systemCard(context, s, data),
+                  SectionHeader(s.autoDiagRecentTitle),
+                  _recentCard(context, s, data),
+                  SectionHeader(s.autoDiagAppsTitle),
+                  _appsCard(context, s, data),
+                  const SizedBox(height: Tokens.s16),
+                  _exportCard(context, s),
                 ],
-                SectionHeader(s.autoDiagSystemTitle),
-                _systemCard(context, s, data),
-                SectionHeader(s.autoDiagRecentTitle),
-                _recentCard(context, s, data),
-                SectionHeader(s.autoDiagAppsTitle),
-                _appsCard(context, s, data),
-                const SizedBox(height: Tokens.s16),
-                _exportCard(context, s),
-              ],
-            ),
+              ),
+      ),
     );
   }
 

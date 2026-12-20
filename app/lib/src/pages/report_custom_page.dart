@@ -17,6 +17,7 @@ import '../format.dart';
 import '../l10n.dart';
 import 'charts/report_preferences.dart';
 import 'charts/report_views.dart';
+import '../design/components/responsive_body.dart';
 
 /// 自定义报表页。
 class ReportCustomPage extends StatefulWidget {
@@ -151,7 +152,7 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
     final s = stringsOf(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.settingsReportCustomTitle)),
-      body: _body(s),
+      body: ResponsiveBody(child: _body(s)),
     );
   }
 
@@ -312,6 +313,13 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, Tokens.touchTarget),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Tokens.s4,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       onPressed: () async {
                         await _apply(view.toPreferences());
                         if (!mounted) return;
@@ -321,7 +329,13 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
                             SnackBar(content: Text(s.reportViewApplied)),
                           );
                       },
-                      child: Text(s.reportViewApply),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          s.reportViewApply,
+                          style: const TextStyle(fontSize: Tokens.fontLabel),
+                        ),
+                      ),
                     ),
                     IconButton(
                       tooltip: s.delete,

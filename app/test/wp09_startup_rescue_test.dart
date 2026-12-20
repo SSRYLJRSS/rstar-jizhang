@@ -13,6 +13,8 @@ import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 import 'package:rstar_flutter/src/shell/app_shell.dart';
 
+import 'support/l10n_test_harness.dart';
+
 const zh = RstarStringsZh();
 
 AppInfo _appInfo({int bookId = 1, String name = '测试账本'}) => AppInfo(
@@ -203,6 +205,7 @@ void main() {
   });
 
   setUp(() {
+    setTestPlatformLocale(kTestLocaleZh);
     mockApi.onOpenDb = (_) async => _appInfo();
     mockApi.onInspect = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -219,6 +222,7 @@ void main() {
   });
 
   tearDown(() {
+    clearTestPlatformLocale();
     replaceDirectoryProviderForTest(origDirProvider);
     replaceOpenerForTest(origOpener);
     resetInflightForTest();

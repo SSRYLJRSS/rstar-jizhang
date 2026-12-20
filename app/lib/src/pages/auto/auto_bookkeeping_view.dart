@@ -443,6 +443,7 @@ class AutoBookkeepingView extends StatelessWidget {
         icon: Icons.play_circle_outline,
         title: s.autoStatusTitle,
         subtitle: s.autoStatusHint,
+        trailingMaxWidthFactor: 0.5,
         trailing: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.end,
@@ -453,8 +454,18 @@ class AutoBookkeepingView extends StatelessWidget {
             ),
             if (enabled)
               TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, Tokens.touchTarget),
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                ),
                 onPressed: busy ? null : () => onTogglePaused(!paused),
-                child: Text(paused ? s.autoStatusResume : s.autoStatusPause),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    paused ? s.autoStatusResume : s.autoStatusPause,
+                    style: const TextStyle(fontSize: Tokens.fontLabel),
+                  ),
+                ),
               ),
           ],
         ),

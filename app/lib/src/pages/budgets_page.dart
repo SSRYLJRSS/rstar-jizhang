@@ -38,6 +38,7 @@ import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'budget_items_view.dart';
+import '../design/components/responsive_body.dart';
 
 /// 预算页一次加载的真实快照（展示层与加载层解耦，测试可注入合成数据）。
 class BudgetsSnapshot {
@@ -589,40 +590,42 @@ class _BudgetsPageState extends State<BudgetsPage> {
             ),
           ),
           Expanded(
-            child: _tab == 0
-                ? (_error != null
-                      ? _errorBody(s)
-                      : snapshot == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : RefreshIndicator(
-                          onRefresh: _reload,
-                          child: BudgetsView(
-                            page: snapshot.page,
-                            monthStartMs: snapshot.monthStartMs,
-                            monthEndMs: snapshot.monthEndMs,
-                            onSetBudget: () => _openForm(),
-                            onEditTotal: (row) => _openForm(row),
-                            onAddCategory: () => _openForm(null, 1),
-                            onOpenRow: _openDetail,
-                          ),
-                        ))
-                : (_itemsError != null
-                      ? _errorBodyItems(s)
-                      : _items == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : RefreshIndicator(
-                          onRefresh: _reloadItems,
-                          child: BudgetItemsView(
-                            snapshot: _items!,
-                            onAdd: () => _openItemForm(),
-                            onEdit: (row) => _openItemForm(edit: row.item),
-                            onDelete: _deleteItem,
-                            onTransfer: _openTransfer,
-                            onAddGroup: _addGroup,
-                            onEditGroup: _editGroup,
-                            onDeleteGroup: _deleteGroup,
-                          ),
-                        )),
+            child: ResponsiveBody(
+              child: _tab == 0
+                  ? (_error != null
+                        ? _errorBody(s)
+                        : snapshot == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : RefreshIndicator(
+                            onRefresh: _reload,
+                            child: BudgetsView(
+                              page: snapshot.page,
+                              monthStartMs: snapshot.monthStartMs,
+                              monthEndMs: snapshot.monthEndMs,
+                              onSetBudget: () => _openForm(),
+                              onEditTotal: (row) => _openForm(row),
+                              onAddCategory: () => _openForm(null, 1),
+                              onOpenRow: _openDetail,
+                            ),
+                          ))
+                  : (_itemsError != null
+                        ? _errorBodyItems(s)
+                        : _items == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : RefreshIndicator(
+                            onRefresh: _reloadItems,
+                            child: BudgetItemsView(
+                              snapshot: _items!,
+                              onAdd: () => _openItemForm(),
+                              onEdit: (row) => _openItemForm(edit: row.item),
+                              onDelete: _deleteItem,
+                              onTransfer: _openTransfer,
+                              onAddGroup: _addGroup,
+                              onEditGroup: _editGroup,
+                              onDeleteGroup: _deleteGroup,
+                            ),
+                          )),
+            ),
           ),
         ],
       ),
@@ -1090,11 +1093,17 @@ class BudgetsView extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: Tokens.s8),
-              Text(
-                '${s.budgetRemainingPerDay} ',
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: scheme.onSurfaceVariant,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${s.budgetRemainingPerDay} ',
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
               ),
               Flexible(
@@ -1132,11 +1141,16 @@ class BudgetsView extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Tokens.s8),
-          Text(
-            s.budgetAddCategory,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: Tokens.fontLabel, color: scheme.primary),
+          Flexible(
+            child: Text(
+              s.budgetAddCategory,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: Tokens.fontLabel,
+                color: scheme.primary,
+              ),
+            ),
           ),
           const SizedBox(width: Tokens.s4),
           Icon(
@@ -1423,51 +1437,53 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
             ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+      body: ResponsiveBody(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(Tokens.s24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        '${s.loadFailed}: $_error',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: Tokens.s12),
+                      FilledButton(onPressed: _reload, child: Text(s.retry)),
+                    ],
+                  ),
+                ),
+              )
+            : row == null
+            ? EmptyState(
+                message: s.budgetLoadFailed,
+                action: FilledButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: Text(s.backToPrev),
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: _reload,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    Tokens.s16,
+                    Tokens.s12,
+                    Tokens.s16,
+                    Tokens.s32,
+                  ),
                   children: <Widget>[
-                    Text(
-                      '${s.loadFailed}: $_error',
-                      textAlign: TextAlign.center,
-                    ),
+                    _summaryCard(row, s),
                     const SizedBox(height: Tokens.s12),
-                    FilledButton(onPressed: _reload, child: Text(s.retry)),
+                    _doubleCards(row, s),
+                    const SizedBox(height: Tokens.s32),
                   ],
                 ),
               ),
-            )
-          : row == null
-          ? EmptyState(
-              message: s.budgetLoadFailed,
-              action: FilledButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                child: Text(s.backToPrev),
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: _reload,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s16,
-                  Tokens.s12,
-                  Tokens.s16,
-                  Tokens.s32,
-                ),
-                children: <Widget>[
-                  _summaryCard(row, s),
-                  const SizedBox(height: Tokens.s12),
-                  _doubleCards(row, s),
-                  const SizedBox(height: Tokens.s32),
-                ],
-              ),
-            ),
+      ),
     );
   }
 

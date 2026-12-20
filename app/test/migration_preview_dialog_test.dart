@@ -460,7 +460,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Confirm data upgrade'), findsOneWidget);
-    expect(find.text('No bill detail records will be deleted'), findsOneWidget);
+    expect(find.text('No entries will be deleted'), findsOneWidget);
     expect(find.text('Legacy feature links to be cleaned'), findsOneWidget);
     expect(find.text('Tags and merchants'), findsOneWidget);
     expect(find.textContaining('1 settings · Old tag'), findsOneWidget);
@@ -491,18 +491,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('1 bill detail records will be deleted'), findsOneWidget);
+    expect(find.text('1 entry will be deleted'), findsOneWidget);
     expect(
       find.textContaining('Take screenshots or export first'),
       findsOneWidget,
     );
     expect(find.textContaining('cannot be undone'), findsWidgets);
     expect(
-      find.text('Other link cleanup (no bill details deleted)'),
+      find.text('Other link cleanup (no entries deleted)'),
       findsOneWidget,
     );
     expect(
-      find.text('These link cleanups do not delete any bill details.'),
+      find.text('These link cleanups do not delete any entries.'),
       findsOneWidget,
     );
     expect(find.textContaining('2 links'), findsOneWidget);

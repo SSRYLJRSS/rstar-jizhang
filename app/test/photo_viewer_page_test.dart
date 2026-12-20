@@ -504,4 +504,120 @@ void main() {
     expect(find.byIcon(Icons.broken_image_outlined), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  group('照片缩放（WP-15 C03）', () {
+    testWidgets('InteractiveViewer 1.0–4.0x；双击 1.0↔2.5x 并锁住 PageView', (
+      tester,
+    ) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+      expect(find.text('1 / 2'), findsOneWidget);
+
+      final zoomFinder = find.byKey(photoViewerZoomKey(0));
+      final viewer = tester.widget<InteractiveViewer>(zoomFinder);
+      expect(viewer.minScale, 1.0);
+      expect(viewer.maxScale, 4.0);
+      expect(viewer.panEnabled, isTrue);
+      expect(viewer.scaleEnabled, isTrue);
+
+      // 双击放大到 2.5x，PageView 锁定。
+      await tester.tap(zoomFinder);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(zoomFinder);
+      await tester.pumpAndSettle();
+      final zoomedViewer = tester.widget<InteractiveViewer>(zoomFinder);
+      expect(
+        zoomedViewer.transformationController!.value.getMaxScaleOnAxis(),
+        closeTo(2.5, 0.01),
+      );
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      // 放大态横向拖动只平移图片，不翻页。
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+
+      // 再次双击恢复 1.0x，解除翻页锁定。
+      await tester.tap(zoomFinder);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(zoomFinder);
+      await tester.pumpAndSettle();
+      final resetViewer = tester.widget<InteractiveViewer>(zoomFinder);
+      expect(
+        resetViewer.transformationController!.value.getMaxScaleOnAxis(),
+        closeTo(1.0, 0.001),
+      );
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+    });
+
+    testWidgets('双指捏合放大后锁 PageView，不误翻页', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+
+      final zoomFinder = find.byKey(photoViewerZoomKey(0));
+      final center = tester.getCenter(zoomFinder);
+      final first = await tester.startGesture(
+        center - const Offset(30, 0),
+        pointer: 1,
+      );
+      final second = await tester.startGesture(
+        center + const Offset(30, 0),
+        pointer: 2,
+      );
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await first.moveBy(const Offset(-15, 0));
+        await second.moveBy(const Offset(15, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await first.up();
+      await second.up();
+      await tester.pumpAndSettle();
+
+      final viewer = tester.widget<InteractiveViewer>(zoomFinder);
+      expect(
+        viewer.transformationController!.value.getMaxScaleOnAxis(),
+        greaterThan(1.01),
+      );
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+    });
+  });
 }

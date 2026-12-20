@@ -7,6 +7,7 @@ import '../design/components/app_card.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
+import '../design/components/responsive_body.dart';
 
 /// 帮助页。
 class HelpPage extends StatelessWidget {
@@ -19,43 +20,45 @@ class HelpPage extends StatelessWidget {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(s.helpTitle)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s32,
+      body: ResponsiveBody(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s8,
+            Tokens.s16,
+            Tokens.s32,
+          ),
+          children: <Widget>[
+            Text(s.helpIntro, style: theme.textTheme.titleMedium),
+            SectionHeader(s.helpDataTitle),
+            AppCard(
+              child: Text(
+                s.helpDataBody,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            SectionHeader(s.helpBackupTitle),
+            AppCard(
+              child: Text(
+                s.helpBackupBody,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            SectionHeader(s.helpImportTitle),
+            AppCard(
+              child: Text(
+                s.helpImportBody,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
         ),
-        children: <Widget>[
-          Text(s.helpIntro, style: theme.textTheme.titleMedium),
-          SectionHeader(s.helpDataTitle),
-          AppCard(
-            child: Text(
-              s.helpDataBody,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          SectionHeader(s.helpBackupTitle),
-          AppCard(
-            child: Text(
-              s.helpBackupBody,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          SectionHeader(s.helpImportTitle),
-          AppCard(
-            child: Text(
-              s.helpImportBody,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

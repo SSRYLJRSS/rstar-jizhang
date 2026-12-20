@@ -36,6 +36,7 @@ import '../format.dart';
 import '../holiday_service.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 页签下标：全部。
 const int _tabAll = 0;
@@ -588,66 +589,70 @@ class _CyclesPageState extends State<CyclesPage> {
                     : s.cycleCreateTask,
               ),
             ),
-      body: _error != null
-          ? _errorBody(s)
-          : page == null
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: <Widget>[
-                if (_skippedHolidayYears.isNotEmpty)
-                  Container(
-                    key: const ValueKey<String>('cycle-holiday-skipped-banner'),
-                    width: double.infinity,
-                    margin: const EdgeInsets.fromLTRB(
+      body: ResponsiveBody(
+        child: _error != null
+            ? _errorBody(s)
+            : page == null
+            ? const Center(child: CircularProgressIndicator())
+            : Column(
+                children: <Widget>[
+                  if (_skippedHolidayYears.isNotEmpty)
+                    Container(
+                      key: const ValueKey<String>(
+                        'cycle-holiday-skipped-banner',
+                      ),
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(
+                        Tokens.s16,
+                        Tokens.s12,
+                        Tokens.s16,
+                        0,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s12,
+                        vertical: Tokens.s8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Tokens.warnOf(context)
+                            .withValues(alpha: Tokens.alphaSoft),
+                        borderRadius: Tokens.br8,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              s.cycleHolidaySkippedBanner(_skippedHolidayYears),
+                              style: TextStyle(
+                                fontSize: Tokens.fontCaption,
+                                color: Tokens.warnOf(context),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: Tokens.s8),
+                          TextButton(
+                            onPressed: _onSkippedBannerAction,
+                            child: Text(s.cycleHolidaySkippedAction),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
                       Tokens.s16,
                       Tokens.s12,
                       Tokens.s16,
                       0,
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: Tokens.s12,
-                      vertical: Tokens.s8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Tokens.warnOf(context)
-                          .withValues(alpha: Tokens.alphaSoft),
-                      borderRadius: Tokens.br8,
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            s.cycleHolidaySkippedBanner(_skippedHolidayYears),
-                            style: TextStyle(
-                              fontSize: Tokens.fontCaption,
-                              color: Tokens.warnOf(context),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s8),
-                        TextButton(
-                          onPressed: _onSkippedBannerAction,
-                          child: Text(s.cycleHolidaySkippedAction),
-                        ),
-                      ],
+                    child: PillTabs(
+                      items: tabs,
+                      selectedIndex: selected,
+                      onChanged: (index) => setState(() => _tab = index),
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    Tokens.s16,
-                    Tokens.s12,
-                    Tokens.s16,
-                    0,
-                  ),
-                  child: PillTabs(
-                    items: tabs,
-                    selectedIndex: selected,
-                    onChanged: (index) => setState(() => _tab = index),
-                  ),
-                ),
-                Expanded(child: _tabBody(page, s, selected)),
-              ],
-            ),
+                  Expanded(child: _tabBody(page, s, selected)),
+                ],
+              ),
+      ),
     );
   }
 

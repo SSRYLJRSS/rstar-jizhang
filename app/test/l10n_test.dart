@@ -335,7 +335,7 @@ void main() {
     expect(zh.autoRulesNotInstalledTag, '未检测');
     expect(en.autoRulesNotInstalledTag, 'Not detected');
     expect(zh.autoRulesAppDisabledHint, '自动记账页已关闭');
-    expect(en.autoRulesAppDisabledHint, 'Disabled on auto-bookkeeping page');
+    expect(en.autoRulesAppDisabledHint, 'Disabled on auto bookkeeping page');
     expect(zh.autoRulesIgnoreVersionHintNone, '当前规则无版本限制');
     expect(
       en.autoRulesIgnoreVersionHintNone,
@@ -668,7 +668,7 @@ void main() {
     expect(zh.legacyForeignTemplateApplied, '旧外币模板的金额不再沿用，请按当前账本金额重新填写');
     expect(
       en.legacyForeignTemplateApplied,
-      'Amount from a legacy foreign-currency template was not applied; enter it in the current ledger currency.',
+      'Amount from a legacy foreign-currency template was not applied; enter it in the current book currency.',
     );
     expect(zh.reportCompareMixedCurrencyNotice, '所选账本口径不同，数字不可直接比较');
     expect(zh.reportCompareMixedCurrencyNotice, isNot(contains('币种')));
@@ -749,5 +749,78 @@ void main() {
     expect(zh.helpImportBody, contains('18 列'));
     expect(zh.helpImportBody, contains('账单'));
     expect(en.helpImportBody, contains('18-column'));
+  });
+
+  test('WP-15 B03 语言选择与英文审校文案成对、占位一致', () {
+    expect(zh.settingsLanguageTitle, '语言');
+    expect(en.settingsLanguageTitle, 'Language');
+    expect(zh.languageOptionSystem, '跟随系统');
+    expect(en.languageOptionSystem, 'Follow system');
+    expect(zh.languageOptionChinese, '简体中文');
+    expect(en.languageOptionChinese, 'Chinese (Simplified)');
+    expect(zh.languageOptionEnglish, '英文');
+    expect(en.languageOptionEnglish, 'English');
+    expect(zh.appLanguageLabel('zh'), zh.languageOptionChinese);
+    expect(en.appLanguageLabel('en'), en.languageOptionEnglish);
+    expect(zh.appLanguageLabel('system'), zh.languageOptionSystem);
+    expect(en.appLanguageLabel('unknown'), en.languageOptionSystem);
+    expect(zh.settingsLanguageHint, contains('Android 13'));
+    expect(en.settingsLanguageHint, contains('Android 13'));
+    expect(en.settingsLanguageHint, contains('system language'));
+
+    // 参数化新 key：中英占位一一对应，英文单复数与千位缩写正确。
+    expect(zh.chartAxisAmount(9999), '9999');
+    expect(en.chartAxisAmount(9999), '9999');
+    expect(zh.chartAxisAmount(123456), '12.3万');
+    expect(en.chartAxisAmount(123456), '123.5k');
+    expect(zh.chartAxisAmount(-123456), '-12.3万');
+    expect(en.chartAxisAmount(-123456), '-123.5k');
+    expect(zh.budgetPeriodCustomDays('自定义', 3), '自定义 3 天');
+    expect(en.budgetPeriodCustomDays('Custom', 3), 'Custom · 3 days');
+    expect(en.budgetPeriodCustomDays('Custom', 1), 'Custom · 1 day');
+    expect(
+      zh.preConfirmAmountWithTotal('¥1.00', '合计 ¥2.00'),
+      '¥1.00（合计 ¥2.00）',
+    );
+    expect(
+      en.preConfirmAmountWithTotal(r'¥1.00', 'Total ¥2.00'),
+      r'¥1.00 (Total ¥2.00)',
+    );
+
+    // 英文审校修正：术语统一（book/entry/note/auto bookkeeping/Aliyun Drive）。
+    expect(en.cloudLogoutConfirmBody, contains('Aliyun Drive'));
+    expect(en.cloudLogoutConfirmBody, isNot(contains('Alipan')));
+    expect(en.quickReimburse, 'Reimbursement');
+    expect(en.editTitle, 'Edit entry');
+    expect(en.addRemark, 'Add note');
+    expect(en.commonRemarks, 'Common notes');
+    expect(en.recentRemarkTitle, 'Common notes');
+    expect(en.noRecentRemark, 'No common notes');
+    expect(en.themeDetailStyle, 'Entry list style');
+    expect(en.themeDetailStyleHint, 'Choose how entry rows look');
+    expect(en.settingsSectionLedger, 'Books & bookkeeping');
+    expect(en.autoRulesTitle, 'Auto bookkeeping rules');
+    expect(en.autoRulesAppDisabledHint, 'Disabled on auto bookkeeping page');
+    expect(en.migrationV12NoDeleteHeadline, 'No entries will be deleted');
+    expect(
+      en.migrationV12CleanupKeepTitle,
+      'Other link cleanup (no entries deleted)',
+    );
+    expect(en.exportXlsxHint, contains('18-column'));
+    expect(en.exportXlsxHint, contains('fixed Chinese sheet name'));
+    expect(en.helpImportBody, contains('18-column'));
+  });
+
+  test('RstarStringsEn 文案不含中文残留', () {
+    final source = _l10nSource();
+    final start = source.indexOf('class RstarStringsEn');
+    expect(start, greaterThanOrEqualTo(0));
+    final body = source
+        .substring(start)
+        .split('\n')
+        .where((String line) => !line.trimLeft().startsWith('//'))
+        .map((String line) => line.replaceFirst(RegExp(r'//.*$'), ''))
+        .join('\n');
+    expect(RegExp(r'[一-鿿]').hasMatch(body), isFalse);
   });
 }

@@ -13,6 +13,8 @@ import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
+import 'support/l10n_test_harness.dart';
+
 class _GateApi implements RustLibApi {
   _GateApi({
     required this.preview,
@@ -125,6 +127,7 @@ void main() {
   late List<String> diagLines;
 
   setUp(() {
+    setTestPlatformLocale(kTestLocaleZh);
     resetInflightForTest();
     resetPhotoPathCacheForTest();
     diagLines = <String>[];
@@ -145,6 +148,7 @@ void main() {
   });
 
   tearDown(() {
+    clearTestPlatformLocale();
     replaceDirectoryProviderForTest(previousDirectory);
     messenger().setMockMethodCallHandler(platformChannel, null);
     PlatformChannel.debugForceNative = null;

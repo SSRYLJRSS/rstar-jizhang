@@ -26,6 +26,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../design/components/responsive_body.dart';
 
 /// 回收站数据读取（null = bridge `list_recycle`；测试注入合成数据）。
 typedef RecycleLoader = Future<RecycleDto> Function();
@@ -594,70 +595,72 @@ class _RecyclePageState extends State<RecyclePage> {
                 ],
         ),
         bottomNavigationBar: _selecting ? _batchBar(s) : null,
-        body: _error != null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(Tokens.s24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+        body: ResponsiveBody(
+          child: _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(Tokens.s24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          '${s.loadFailed}: $_error',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: Tokens.s12),
+                        FilledButton(onPressed: _reload, child: Text(s.retry)),
+                      ],
+                    ),
+                  ),
+                )
+              : d == null
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _reload,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.s16,
+                      Tokens.s8,
+                      Tokens.s16,
+                      Tokens.s32,
+                    ),
                     children: <Widget>[
-                      Text(
-                        '${s.loadFailed}: $_error',
-                        textAlign: TextAlign.center,
+                      _entriesCard(d, s),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          Tokens.s8,
+                          Tokens.s16,
+                          Tokens.s8,
+                          0,
+                        ),
+                        child: Text(
+                          s.recycleHint,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: Tokens.s12),
-                      FilledButton(onPressed: _reload, child: Text(s.retry)),
+                      const SizedBox(height: Tokens.s16),
+                      PillTabs(
+                        items: <String>[
+                          s.recycleDetails,
+                          s.recycleAccounts,
+                          s.recycleCategories,
+                          s.recycleBooks,
+                          s.recycleBudgets,
+                          s.recycleCycles,
+                        ],
+                        selectedIndex: _tab,
+                        onChanged: _switchTab,
+                      ),
+                      const SizedBox(height: Tokens.s8),
+                      ..._tabChildren(d, s),
                     ],
                   ),
                 ),
-              )
-            : d == null
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
-                onRefresh: _reload,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(
-                    Tokens.s16,
-                    Tokens.s8,
-                    Tokens.s16,
-                    Tokens.s32,
-                  ),
-                  children: <Widget>[
-                    _entriesCard(d, s),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        Tokens.s8,
-                        Tokens.s16,
-                        Tokens.s8,
-                        0,
-                      ),
-                      child: Text(
-                        s.recycleHint,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: Tokens.s16),
-                    PillTabs(
-                      items: <String>[
-                        s.recycleDetails,
-                        s.recycleAccounts,
-                        s.recycleCategories,
-                        s.recycleBooks,
-                        s.recycleBudgets,
-                        s.recycleCycles,
-                      ],
-                      selectedIndex: _tab,
-                      onChanged: _switchTab,
-                    ),
-                    const SizedBox(height: Tokens.s8),
-                    ..._tabChildren(d, s),
-                  ],
-                ),
-              ),
+        ),
       ),
     );
   }

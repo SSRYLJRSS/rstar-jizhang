@@ -396,7 +396,19 @@ class _RstarAppState extends State<RstarApp> {
           // Material 3 自带文案本地化（组件文案）；业务文案经 l10n.dart 双语表
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: const [Locale('zh'), Locale('en')],
-          locale: const Locale('zh'),
+          // 应用语言（B03）：显式 `zh`/`en` 由设置页写入 `configs.app_language`；
+          // `system` 时留空交给 localeListResolutionCallback 跟随系统，不支持语言回退中文。
+          locale: switch (settings.appLanguage) {
+            ThemeController.appLanguageZh => const Locale('zh'),
+            ThemeController.appLanguageEn => const Locale('en'),
+            _ => null,
+          },
+          localeListResolutionCallback:
+              (List<Locale>? locales, Iterable<Locale> supportedLocales) =>
+                  resolveAppLocale(
+                    appLanguage: settings.appLanguage,
+                    platformLocales: locales ?? const <Locale>[],
+                  ),
           routes: {
             // '/' = 应用外壳（WP-17 / ADR-0017 D1）：抽屉 + 顶栏 + 三 Tab + FAB
             '/': (ctx) => const UpdatePromptHost(child: AppShell()),
@@ -450,6 +462,23 @@ class _RstarAppState extends State<RstarApp> {
       },
     );
   }
+}
+
+/// 解析应用实际 Locale（B03）：显式 `zh`/`en` 优先；`system` 取平台首选支持
+/// 语言（zh / en），其余不支持语言回退中文。
+@visibleForTesting
+Locale resolveAppLocale({
+  required String appLanguage,
+  required Iterable<Locale> platformLocales,
+}) {
+  if (appLanguage == ThemeController.appLanguageZh) return const Locale('zh');
+  if (appLanguage == ThemeController.appLanguageEn) return const Locale('en');
+  for (final locale in platformLocales) {
+    final code = locale.languageCode.toLowerCase();
+    if (code == 'zh') return const Locale('zh');
+    if (code == 'en') return const Locale('en');
+  }
+  return const Locale('zh');
 }
 
 /// 按 [ThemeSettings.fontScaleMode] 包裹根内容：系统档钳制、固定档独立替换。
