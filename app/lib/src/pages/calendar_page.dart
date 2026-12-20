@@ -1,20 +1,24 @@
-// 日历页（F1-07 第①步）：账单月网格 + 支出热力 + 当日明细。
+// 日历页（F1-07 / WP-12a）：账单月网格 + 支出热力 + 当日明细。
 //
 // 设计口径：
 // - 网格按**账单月窗口**展开（月起算日非 1 时不是自然月 1 号开头），
 //   与列表页/首页使用同一个 `CalendarWindows` 窗口来源；
 // - 热力只表达「当天支出相对本月最大日支出的比例」，不改变任何金额/统计；
-// - 点某天 → 下方只展示该日分组内的明细（数据仍来自 `dayGroupsWindow` 一次取全）；
-// - 农历/节气由 `tyme`（MIT、纯 Dart、离线）计算，不依赖网络接口。
+// - 点某天 → 下方只展示该日分组内的明细（点击明细进编辑、右下角补记 FAB）；
+// - 农历/节气由 `tyme`（MIT、纯 Dart、离线）计算；
+// - 节假日覆盖（A16）：首屏只读本地缓存（零阻塞），仅在 `holiday_online_enabled`
+//   开启且缓存缺失时才在后台拉取并受 `_loadGen` 竞态保护。
 library;
+
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:tyme/tyme.dart';
 
 import '../calendar.dart';
 import '../category_style.dart';
-import '../db.dart';
 import '../currency.dart';
+import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/detail_row.dart';
@@ -60,6 +64,11 @@ class CalendarPage extends StatefulWidget {
     this.initialInfo,
     this.loadMonth,
     this.loadStyles,
+    this.loadHolidayCached,
+    this.loadHolidayOnline,
+    this.readConfig,
+    this.onEditDetail,
+    this.onAddEntry,
     this.now,
   });
 
@@ -73,6 +82,21 @@ class CalendarPage extends StatefulWidget {
   ///
   /// 只注入 [loadMonth] 的宿主测试不传本参数时不触发桥接，避免加载动态库。
   final CategoryStyleLoader? loadStyles;
+
+  /// 节假日只读缓存加载器（测试可注入）。
+  final Future<HolidayYearData> Function(int year)? loadHolidayCached;
+
+  /// 节假日在线加载器（仅在开关开启且缓存缺失时调用；测试可注入）。
+  final Future<HolidayYearData> Function(int year)? loadHolidayOnline;
+
+  /// 配置读取器（测试可注入 `holiday_online_enabled`）。
+  final HolidayConfigReader? readConfig;
+
+  /// 点击明细进入编辑的回调（null = `pushNamed('/create', arguments: id)`）。
+  final Future<bool?> Function(DetailDto detail)? onEditDetail;
+
+  /// 点击补记 FAB 的回调（null = `pushNamed('/create')`）。
+  final Future<bool?> Function(DateTime? selectedDay)? onAddEntry;
 
   /// 固定「今天」（仅测试用；null = 设备当前时间）。
   final DateTime? now;
@@ -93,6 +117,9 @@ class _CalendarPageState extends State<CalendarPage> {
   String? _error;
   HolidayOverrides _holidays = const <String, bool>{};
 
+  /// 异步加载代数：快速切月时丢弃过期响应，避免旧数据覆盖新月份。
+  int _loadGen = 0;
+
   DateTime get _now => widget.now ?? DateTime.now();
 
   @override
@@ -101,7 +128,15 @@ class _CalendarPageState extends State<CalendarPage> {
     _reload();
   }
 
+  /// 当前账单月窗口涉及的自然年（跨年账单月同时取首尾年）。
+  Set<int> _yearsForWindow(TimeWindow window) {
+    final start = DateTime.fromMillisecondsSinceEpoch(window.startMs);
+    final endInclusive = DateTime.fromMillisecondsSinceEpoch(window.endMs - 1);
+    return <int>{for (var y = start.year; y <= endInclusive.year; y++) y};
+  }
+
   Future<void> _reload({TimeWindow? window}) async {
+    final gen = ++_loadGen;
     setState(() {
       _loading = true;
       _error = null;
@@ -123,29 +158,85 @@ class _CalendarPageState extends State<CalendarPage> {
         month: startLocal.month,
         utcOffsetMs: now.timeZoneOffset.inMilliseconds,
       );
-      if (!mounted) return;
-      // 节假日覆盖：测试注入数据源时不发网络请求。
-      final holidays = widget.loadMonth != null
-          ? const <String, bool>{}
-          : await HolidayService.loadYear(startLocal.year);
+      if (!mounted || gen != _loadGen) return;
+
+      // 首屏只读本地节假日缓存（零阻塞、零联网）。
+      final years = _yearsForWindow(target);
+      final cachedLoader =
+          widget.loadHolidayCached ??
+          (widget.loadMonth != null
+              ? ((int _) async => const HolidayYearData(
+                  overrides: <String, bool>{},
+                  available: false,
+                ))
+              : ((int y) => HolidayService.loadYearDataCached(
+                  y,
+                  readConfig: widget.readConfig,
+                )));
+      final cachedByYear = <int, HolidayYearData>{};
+      for (final y in years) {
+        cachedByYear[y] = await cachedLoader(y);
+      }
+      if (!mounted || gen != _loadGen) return;
+
+      final mergedCached = <String, bool>{
+        for (final d in cachedByYear.values) ...d.overrides,
+      };
       final styles = await _loadStyles(info.bookId);
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
+
       setState(() {
         _info = info;
         _window = target;
         _month = month;
         _catStyles = styles;
-        _holidays = holidays;
+        _holidays = mergedCached;
         _selected = _initialSelection(target, month);
         _loading = false;
       });
+
+      // 若用户已显式开启联网且存在缺缓存年份，则后台补齐并校验代数防竞态。
+      final missingYears = <int>[
+        for (final y in years)
+          if (cachedByYear[y]?.available != true) y,
+      ];
+      if (missingYears.isNotEmpty) {
+        unawaited(_fetchMissingHolidays(gen, missingYears, mergedCached));
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final s = stringsOf(context);
       setState(() {
-        _error = userError(e, s, fallback: s.loadFailed);
+        _error = userError(e, s, fallback: s.calendarLoadFailed);
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _fetchMissingHolidays(
+    int gen,
+    List<int> missingYears,
+    HolidayOverrides base,
+  ) async {
+    if (widget.loadMonth != null && widget.loadHolidayOnline == null) return;
+    final online = await isHolidayOnlineEnabled(readConfig: widget.readConfig);
+    if (!online || !mounted || gen != _loadGen) return;
+    final onlineLoader =
+        widget.loadHolidayOnline ??
+        ((int y) =>
+            HolidayService.loadYearData(y, readConfig: widget.readConfig));
+    final merged = <String, bool>{...base};
+    var changed = false;
+    for (final y in missingYears) {
+      final data = await onlineLoader(y);
+      if (!mounted || gen != _loadGen) return;
+      if (data.available) {
+        merged.addAll(data.overrides);
+        changed = true;
+      }
+    }
+    if (changed && mounted && gen == _loadGen) {
+      setState(() => _holidays = merged);
     }
   }
 
@@ -211,6 +302,27 @@ class _CalendarPageState extends State<CalendarPage> {
     _reload(window: CalendarWindows.billingMonth(_now, info.monthStart));
   }
 
+  Future<void> _openDetailEdit(DetailDto detail) async {
+    final edited = widget.onEditDetail;
+    final saved = edited != null
+        ? await edited(detail)
+        : await Navigator.of(context)
+              .pushNamed('/create', arguments: detail.id.toInt());
+    if (saved == true && mounted) {
+      await _reload();
+    }
+  }
+
+  Future<void> _openAddEntry() async {
+    final add = widget.onAddEntry;
+    final saved = add != null
+        ? await add(_selected)
+        : await Navigator.of(context).pushNamed('/create');
+    if (saved == true && mounted) {
+      await _reload();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -241,6 +353,13 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         ],
       ),
+      floatingActionButton: _loading || _error != null
+          ? null
+          : FloatingActionButton(
+              tooltip: s.calendarAddEntry,
+              onPressed: _openAddEntry,
+              child: const Icon(Icons.add),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -251,7 +370,7 @@ class _CalendarPageState extends State<CalendarPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Text(
-                      '${s.loadFailed}: $_error',
+                      _error!,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium,
                     ),
@@ -292,7 +411,7 @@ class _CalendarPageState extends State<CalendarPage> {
         Tokens.s16,
         Tokens.s16,
         Tokens.s16,
-        Tokens.s32,
+        Tokens.s32 * 2 + Tokens.s16,
       ),
       children: <Widget>[
         // 月合计（收入 / 支出 / 结余）
@@ -387,9 +506,7 @@ class _CalendarPageState extends State<CalendarPage> {
                           day.month == window.endLocal.month,
                       isToday: _isSameDay(day, _now),
                       selected: _isSameDay(day, selected),
-                      holidayOverride:
-                          _holidays['${day.month.toString().padLeft(2, '0')}-'
-                              '${day.day.toString().padLeft(2, '0')}'],
+                      holidayOverride: _holidays[formatHolidayDateKey(day)],
                       onTap: () => setState(() => _selected = day),
                     ),
                 ],
@@ -468,7 +585,15 @@ class _CalendarPageState extends State<CalendarPage> {
             padding: EdgeInsets.zero,
             child: Column(
               children: <Widget>[
-                for (final detail in selectedGroup.rows) _detailRow(detail, s),
+                for (var i = 0; i < selectedGroup.rows.length; i++) ...<Widget>[
+                  if (i > 0)
+                    Divider(
+                      height: Tokens.dividerThickness,
+                      thickness: Tokens.dividerThickness,
+                      color: Tokens.hairlineOf(context),
+                    ),
+                  _detailRow(selectedGroup.rows[i], s),
+                ],
               ],
             ),
           ),
@@ -503,6 +628,7 @@ class _CalendarPageState extends State<CalendarPage> {
       signed: kind != MoneyKind.neutral,
       detail: detail,
       photos: photos,
+      onTap: () => _openDetailEdit(detail),
       onPhotoTap: photos.isEmpty
           ? null
           : (index) => _openPhotoViewer(detail, photos, index),
@@ -595,13 +721,28 @@ class _DayCell extends StatelessWidget {
     final fill = expense <= 0
         ? scheme.surfaceContainerHighest.withValues(alpha: 0.35)
         : scheme.primary.withValues(alpha: 0.10 + 0.55 * ratio);
-    final textColor = ratio > 0.6 ? scheme.onPrimary : scheme.onSurface;
+    final highContrast = ratio > 0.6;
+    final textColor = highContrast ? scheme.onPrimary : scheme.onSurface;
+    // 高热力深底（ratio > 0.6）下休/班字改用 onPrimary，避免 error/primary 叠底低对比度。
+    final subLabelColor = highContrast
+        ? scheme.onPrimary
+        : holidayOverride == true
+        ? scheme.error
+        : holidayOverride == false
+        ? scheme.primary
+        : inMonth
+        ? textColor.withValues(alpha: 0.85)
+        : scheme.onSurfaceVariant;
     final dateLabel = '${day.year}-${day.month}-${day.day}';
     // 语义只播报日期与支出纯数字（decimals 取作用域），不带币种代码/符号。
     final semanticLabel = expense <= 0
         ? dateLabel
         : '$dateLabel ${s.expenseShort} '
               '${moneyTextOf(expense, currency: currency)}';
+    final subText = holidayOverride == null
+        ? lunarLabelOf(day)
+        : '${lunarLabelOf(day)}'
+              '${holidayOverride! ? s.calendarDayRestSuffix : s.calendarDayWorkSuffix}';
     return Semantics(
       selected: selected,
       button: true,
@@ -638,19 +779,14 @@ class _DayCell extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    holidayOverride == null
-                        ? lunarLabelOf(day)
-                        : '${lunarLabelOf(day)}${holidayOverride! ? ' 休' : ' 班'}',
+                    subText,
                     maxLines: 1,
                     style: TextStyle(
-                      fontSize: 8,
-                      color: holidayOverride == true
-                          ? scheme.error
-                          : holidayOverride == false
-                          ? scheme.primary
-                          : inMonth
-                          ? textColor.withValues(alpha: 0.8)
-                          : scheme.onSurfaceVariant,
+                      fontSize: 10,
+                      fontWeight: holidayOverride != null
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: subLabelColor,
                     ),
                   ),
                 ),
@@ -661,7 +797,7 @@ class _DayCell extends StatelessWidget {
                     child: Text(
                       moneyTextOf(expense, currency: currency),
                       style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: textColor, fontSize: 9),
+                          ?.copyWith(color: textColor, fontSize: 10),
                     ),
                   ),
                 ],

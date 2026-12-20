@@ -1,10 +1,12 @@
-// 周期账单本地日历展开（RP-05 / ADR-0032）。
+// 周期账单本地日历展开（RP-05 / ADR-0032 / A10 / CT-06）。
 //
 // 月/季/年推进与 DST 全部交给设备本地 `DateTime`；Rust 只校验并落库，
-// 不再用 UTC 固定天数冒充日历月。
+// 不再用 UTC 固定天数冒充日历月。节假日覆盖键统一为 `YYYY-MM-DD`，
+// 避免跨年周期 `MM-DD` 撞键。
 library;
 
 import 'calendar.dart';
+import 'holiday_service.dart';
 import 'rust/api.dart';
 
 /// 单次补跑上限（与 Rust `MAX_CATCHUP_PER_CYCLE` 一致）。
@@ -23,11 +25,37 @@ const int kCycleWorkdayNone = 0;
 const int kCycleWorkdayWeekday = 1;
 const int kCycleWorkdayLegal = 2;
 
-/// 节假日覆盖（`MM-DD` → true 放假 / false 调休补班）。
+/// 节假日覆盖（`YYYY-MM-DD` → true 放假 / false 调休补班）。
 typedef CycleHolidayOverrides = Map<String, bool>;
 
-String _mmdd(DateTime d) =>
-    '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+/// 存量脏周期对齐计划（A10 纯计算结果，不写库、不改 `addCount` 或历史明细）。
+///
+/// 实际持久化需后端提供仅更新 `next_create_ms` 且保留 `add_count` 的窄接口
+/// （`saveCycleV2` 在调度参数变更时会重置 `add_count = 0`，禁止用于存量修复）。
+class CycleAlignPlan {
+  /// 创建对齐计划。
+  const CycleAlignPlan({
+    required this.cycleId,
+    required this.oldNextCreateMs,
+    required this.alignedNextCreateMs,
+    required this.preservedAddCount,
+  });
+
+  /// 周期 id。
+  final int cycleId;
+
+  /// 原持久化 `next_create_ms`。
+  final int oldNextCreateMs;
+
+  /// 对齐后的合法 `next_create_ms`。
+  final int alignedNextCreateMs;
+
+  /// 保持不变的已执行次数（`add_count`）。
+  final int preservedAddCount;
+
+  /// 是否需要对齐。
+  bool get changed => oldNextCreateMs != alignedNextCreateMs;
+}
 
 /// 某天是否满足工作日规则。
 ///
@@ -48,7 +76,7 @@ bool isCycleWorkday(
       if (!holidaysAvailable) {
         throw StateError('法定节假日数据不可用');
       }
-      final override = holidays[_mmdd(day)];
+      final override = holidays[formatHolidayDateKey(day)];
       if (override != null) return !override;
       return day.weekday <= DateTime.friday;
     case kCycleWorkdayNone:
@@ -78,6 +106,154 @@ DateTime alignCycleWorkday(
     d = DateTime(d.year, d.month, d.day + 1, d.hour, d.minute, d.second);
   }
   throw StateError('工作日展开超过上限');
+}
+
+/// 新建/修改周期保存前预对齐 `firstRun`（A10：仅「每天 + 工作日规则」生效）。
+DateTime alignFirstRunForSave(
+  DateTime firstRun, {
+  required int period,
+  required int workday,
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  if (period != kCyclePeriodDay || workday == kCycleWorkdayNone) {
+    return firstRun;
+  }
+  return alignCycleWorkday(
+    firstRun,
+    workday,
+    holidays: holidays,
+    holidaysAvailable: holidaysAvailable,
+  );
+}
+
+/// 预对齐某日期所需的节假日年份（跨年同时取目标年与次年）。
+Set<int> holidayYearsForAlignment(DateTime target) => <int>{
+  target.year,
+  target.year + 1,
+};
+
+/// 收集一批周期在补跑至 [now] 时所需的全部节假日年份 `[startYear..=now.year]`。
+///
+/// 仅包含存活、未暂停、无错误标记（`!row.isError`）的法定工作日周期；
+/// `startYear > now.year` 的未来周期无需当前补跑缓存。
+Set<int> requiredHolidayYearsForDueCycles(
+  Iterable<CycleRowDto> rows,
+  DateTime now,
+) {
+  final years = <int>{};
+  for (final row in rows) {
+    if (row.imported ||
+        row.isPause ||
+        row.isError ||
+        row.workday.toInt() != kCycleWorkdayLegal ||
+        row.nextCreateMs <= 0) {
+      continue;
+    }
+    final startYear = DateTime.fromMillisecondsSinceEpoch(
+      row.nextCreateMs.toInt(),
+    ).year;
+    if (startYear > now.year) continue;
+    for (var y = startYear; y <= now.year; y++) {
+      years.add(y);
+    }
+  }
+  return years;
+}
+
+/// 检查单行周期在 `[startYear..=now.year]` 的节假日缓存是否全部可用。
+///
+/// 非法定工作日或未来年份周期直接返回空集（表示无缺失）。
+List<int> missingHolidayYearsForRow(
+  CycleRowDto row, {
+  required DateTime now,
+  required Map<int, HolidayYearData> holidayByYear,
+}) {
+  if (row.imported ||
+      row.isPause ||
+      row.isError ||
+      row.workday.toInt() != kCycleWorkdayLegal ||
+      row.nextCreateMs <= 0) {
+    return const <int>[];
+  }
+  final startYear = DateTime.fromMillisecondsSinceEpoch(
+    row.nextCreateMs.toInt(),
+  ).year;
+  if (startYear > now.year) return const <int>[];
+  final missing = <int>[];
+  for (var y = startYear; y <= now.year; y++) {
+    if (holidayByYear[y]?.available != true) {
+      missing.add(y);
+    }
+  }
+  return missing;
+}
+
+/// 检测单条存量脏周期并生成保历史对齐计划（纯计算，不改动 `addCount` 或明细）。
+///
+/// 返回 `null` 表示无需对齐或当前缺法定节假日缓存。
+CycleAlignPlan? planDirtyCycleAlign(
+  CycleRowDto row, {
+  CycleHolidayOverrides holidays = const <String, bool>{},
+  bool holidaysAvailable = true,
+}) {
+  final nextMs = row.nextCreateMs.toInt();
+  final period = row.period.toInt();
+  final workday = row.workday.toInt();
+  if (row.imported ||
+      row.isPause ||
+      row.isError ||
+      nextMs <= 0 ||
+      period != kCyclePeriodDay ||
+      workday == kCycleWorkdayNone) {
+    return null;
+  }
+  if (workday == kCycleWorkdayLegal && !holidaysAvailable) {
+    return null;
+  }
+  final current = DateTime.fromMillisecondsSinceEpoch(nextMs);
+  final aligned = alignCycleWorkday(
+    current,
+    workday,
+    holidays: holidays,
+    holidaysAvailable: holidaysAvailable,
+  );
+  final alignedMs = aligned.millisecondsSinceEpoch;
+  if (alignedMs == nextMs) return null;
+  return CycleAlignPlan(
+    cycleId: row.id.toInt(),
+    oldNextCreateMs: nextMs,
+    alignedNextCreateMs: alignedMs,
+    preservedAddCount: row.addCount.toInt(),
+  );
+}
+
+/// 批量生成存量脏周期的保历史对齐计划（纯计算，不触发任何写库 API）。
+List<CycleAlignPlan> planDirtyCycleAlignments(
+  Iterable<CycleRowDto> rows, {
+  required Map<int, HolidayYearData> holidayByYear,
+}) {
+  final mergedHolidays = <String, bool>{
+    for (final data in holidayByYear.values) ...data.overrides,
+  };
+  final plans = <CycleAlignPlan>[];
+  for (final row in rows) {
+    final nextMs = row.nextCreateMs.toInt();
+    if (nextMs <= 0) continue;
+    final workday = row.workday.toInt();
+    final startYear = DateTime.fromMillisecondsSinceEpoch(nextMs).year;
+    final available =
+        workday != kCycleWorkdayLegal ||
+        (holidayByYear[startYear]?.available == true &&
+            holidayByYear[startYear + 1]?.available == true);
+    final plan = planDirtyCycleAlign(
+      row,
+      holidays: mergedHolidays,
+      holidaysAvailable: available,
+    );
+    if (plan != null) plans.add(plan);
+  }
+  return plans;
 }
 
 /// 从 `current` 推进到下一个 occurrence，考虑工作日规则。
@@ -228,7 +404,7 @@ int nextAfterLastOccurrence(
 /// 单行周期的到期计划（首页补跑与周期页共用，避免两个入口各写一套规则）。
 ///
 /// 返回 null 表示本行本次不补跑：
-/// - 导入历史行 / 暂停 / 无下次时间（`nextCreateMs <= 0`）；
+/// - 导入历史行 / 暂停 / 错误标记（`isError`）/ 无下次时间（`nextCreateMs <= 0`）；
 /// - 法定工作日缺当年日历（调用方决定是否提示；绝不按周一至周五硬算）。
 ///
 /// `occurrences` 为 `now` 之前（含）的到期点，`nextAfter` 是最后一条之后的下期。
@@ -240,7 +416,9 @@ int nextAfterLastOccurrence(
 }) {
   final nextMs = row.nextCreateMs.toInt();
   final period = row.period.toInt();
-  if (row.imported || row.isPause || period < 0 || nextMs <= 0) return null;
+  if (row.imported || row.isPause || row.isError || period < 0 || nextMs <= 0) {
+    return null;
+  }
   final workday = row.workday.toInt();
   if (workday == kCycleWorkdayLegal && !holidaysAvailable) return null;
   final occurrences = planCycleOccurrences(

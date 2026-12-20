@@ -1,4 +1,4 @@
-// 设置首屏（WP-21a）：大标题「设置」+ 入口卡片（debug 另多几项未实装占位）。
+// 设置首屏（WP-21a / WP-12a）：大标题「设置」+ 入口卡片 + 节假日联网开关（A16）。
 //
 // 对照 `build-cache/orig-ui/28-settings.png` / `.txt`（bounds 以 .txt 为准）：
 // 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
@@ -18,7 +18,10 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
+import '../format.dart';
+import '../holiday_service.dart';
 import '../l10n.dart';
+import '../rust/api.dart' show setConfig;
 import '../update/update_checker.dart';
 import '../update/update_flow.dart';
 import 'about_page.dart';
@@ -26,12 +29,14 @@ import 'placeholder_page.dart';
 import 'theme_settings_page.dart';
 
 /// 设置首屏页面。
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   /// 创建设置页。
   const SettingsPage({
     super.key,
     this.showUnfinished = kShowUnfinishedEntries,
     this.updateResult,
+    this.readHolidayOnline,
+    this.writeHolidayOnline,
   });
 
   /// 是否显示尚未实装的入口（release 默认 false）。
@@ -39,6 +44,79 @@ class SettingsPage extends StatelessWidget {
 
   /// 更新检查结果通知源（null = 全局 [UpdateFlow]）。
   final ValueListenable<UpdateResult?>? updateResult;
+
+  /// 节假日联网开关读取（null = 读配置 `holiday_online_enabled`；测试可注入）。
+  final HolidayConfigReader? readHolidayOnline;
+
+  /// 节假日联网开关写入（null = 写配置 `holiday_online_enabled`；测试可注入）。
+  final HolidayConfigWriter? writeHolidayOnline;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  bool _holidayOnline = false;
+  bool _holidayBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHolidayOnline();
+  }
+
+  Future<void> _loadHolidayOnline() async {
+    final enabled = await isHolidayOnlineEnabled(
+      readConfig: widget.readHolidayOnline,
+    );
+    if (!mounted) return;
+    setState(() => _holidayOnline = enabled);
+  }
+
+  Future<void> _toggleHolidayOnline(bool next) async {
+    final s = stringsOf(context);
+    if (next) {
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.holidayOnlineConsentTitle),
+          content: Text(s.holidayOnlineConsentBody),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(s.holidayOnlineConsentAgree),
+            ),
+          ],
+        ),
+      );
+      if (agreed != true || !mounted) return;
+    }
+    setState(() => _holidayBusy = true);
+    try {
+      await (widget.writeHolidayOnline ??
+          ((String k, String v) => setConfig(key: k, value: v)))(
+        kHolidayOnlineEnabledKey,
+        next ? '1' : '0',
+      );
+      if (!mounted) return;
+      setState(() {
+        _holidayOnline = next;
+        _holidayBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _holidayBusy = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +187,7 @@ class SettingsPage extends StatelessWidget {
             subtitle: s.settingsReportCustomSubtitle,
             onTap: () => Navigator.of(context).pushNamed('/report-custom'),
           ),
-          if (showUnfinished)
+          if (widget.showUnfinished)
             _entry(
               icon: Icons.pie_chart_outline,
               iconColor: iconColor,
@@ -136,7 +214,23 @@ class SettingsPage extends StatelessWidget {
             subtitle: s.settingsNotifySubtitle,
             onTap: () => Navigator.of(context).pushNamed('/reminder'),
           ),
-          if (showUnfinished) ...<Widget>[
+          AppCard(
+            padding: EdgeInsets.zero,
+            margin: const EdgeInsets.only(bottom: Tokens.s8),
+            child: SwitchListTile(
+              key: const ValueKey<String>('holiday-online-switch'),
+              secondary: Icon(Icons.event_note_outlined, color: iconColor),
+              title: Text(s.holidayOnlineTitle),
+              subtitle: Text(
+                _holidayOnline
+                    ? s.holidayOnlineSubtitle
+                    : s.holidayOnlineOffHint,
+              ),
+              value: _holidayOnline,
+              onChanged: _holidayBusy ? null : _toggleHolidayOnline,
+            ),
+          ),
+          if (widget.showUnfinished) ...<Widget>[
             _entry(
               icon: Icons.lock_outline,
               iconColor: iconColor,
@@ -153,7 +247,7 @@ class SettingsPage extends StatelessWidget {
             ),
           ],
           ValueListenableBuilder<UpdateResult?>(
-            valueListenable: updateResult ?? UpdateFlow.instance.result,
+            valueListenable: widget.updateResult ?? UpdateFlow.instance.result,
             builder: (BuildContext context, UpdateResult? result, _) => _entry(
               icon: Icons.info_outline,
               iconColor: iconColor,
