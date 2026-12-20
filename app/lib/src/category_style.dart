@@ -40,7 +40,7 @@ class CategoryStyle {
   final String colorText;
 }
 
-/// 五处分类图标（首页、流水、记一笔含选择器、分类管理、日历）共用的解析：
+/// 六处分类图标（首页、流水、记一笔含选择器、分类管理、日历、搜索）共用的解析：
 /// 落库样式优先；未设置或无法识别时按分类名匹配。
 IconData categoryIconOf(CategoryStyle? style, String name) =>
     style?.icon ?? categoryIconFor(name);

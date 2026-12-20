@@ -405,6 +405,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 2000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     int? lastMin;
+    var countCalls = 0;
     await tester.pumpWidget(
       _host(
         SearchFilterPage(
@@ -431,6 +432,7 @@ void main() {
           loadData: (bookId, bookName) async =>
               const SearchFilterData(books: <BookDto>[]),
           loadCount: (bookId, filter) async {
+            countCalls++;
             lastMin = filter.minCents;
             return 1;
           },
@@ -438,6 +440,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    final initialCalls = countCalls;
 
     await tester.tap(find.text('Min amount'));
     await tester.pumpAndSettle();
@@ -447,6 +452,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
+    // 非法负数输入保留原文并显示行内错误，不静默清零或提交新查询。
+    expect(find.text('Enter a valid amount'), findsOneWidget);
+    expect(find.text('-5'), findsOneWidget);
     expect(lastMin, 0);
+    expect(countCalls, initialCalls);
   });
 }

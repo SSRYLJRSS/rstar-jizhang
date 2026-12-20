@@ -75,6 +75,12 @@ typedef ReimburseDoneLoader = Future<SearchPageDto> Function(
   int offset,
 );
 
+/// 报销下一状态计算（测试可注入；生产走 bridge `nextBxState`）。
+typedef ReimburseNextStateFn = Future<int> Function(int currentState);
+
+/// 报销状态写入（测试可注入；生产走 bridge `setBxState`）。
+typedef ReimburseSetStateFn = Future<void> Function(int id, int state);
+
 /// 报销页。
 class ReimbursePage extends StatefulWidget {
   /// 创建报销页。
@@ -84,6 +90,8 @@ class ReimbursePage extends StatefulWidget {
     this.loadDone,
     this.initialBookId,
     this.pageSize = _reimbursePageSize,
+    this.nextState,
+    this.setStateFn,
   });
 
   /// 待报销分页取数（null = bridge `listWaitReimbursePage`）。
@@ -97,6 +105,12 @@ class ReimbursePage extends StatefulWidget {
 
   /// 单页条数（测试可缩小）。
   final int pageSize;
+
+  /// 下一状态计算（null = bridge `nextBxState`）。
+  final ReimburseNextStateFn? nextState;
+
+  /// 状态写入（null = bridge `setBxState`）。
+  final ReimburseSetStateFn? setStateFn;
 
   @override
   State<ReimbursePage> createState() => _ReimbursePageState();
@@ -205,7 +219,7 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (!mounted) return;
       final s = stringsOf(context);
       setState(() {
-        _error = userError(e, s, fallback: s.loadFailed);
+        _error = userError(e, s, fallback: s.bxLoadFailed);
         _loading = false;
         _pendingRows = const <DetailDto>[];
         _doneRows = const <DetailDto>[];
@@ -234,7 +248,7 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (!mounted) return;
       final s = stringsOf(context);
       setState(() {
-        _loadMoreError = userError(e, s, fallback: s.loadFailed);
+        _loadMoreError = userError(e, s, fallback: s.bxLoadFailed);
         _loadingMorePending = false;
       });
     }
@@ -261,7 +275,7 @@ class _ReimbursePageState extends State<ReimbursePage>
       if (!mounted) return;
       final s = stringsOf(context);
       setState(() {
-        _loadMoreError = userError(e, s, fallback: s.loadFailed);
+        _loadMoreError = userError(e, s, fallback: s.bxLoadFailed);
         _loadingMoreDone = false;
       });
     }
@@ -280,36 +294,51 @@ class _ReimbursePageState extends State<ReimbursePage>
     ];
   }
 
-  /// 状态变更（状态机推进在 Rust 侧，Dart 不重复实现；失败弹提示）。
-  Future<void> _setState(int id, int state) async {
+  /// 状态推进与写入（nextBxState 与 setBxState 同在 try/catch 内，失败提示不崩）。
+  Future<void> _advanceState(DetailDto d) async {
     final s = stringsOf(context);
     try {
-      await setBxState(id: id, state: state);
+      final nextFn = widget.nextState;
+      final next = nextFn != null
+          ? await nextFn(d.bxState.toInt())
+          : (await nextBxState(state: d.bxState)).toInt();
+      final setter = widget.setStateFn;
+      if (setter != null) {
+        await setter(d.id.toInt(), next);
+      } else {
+        await setBxState(id: d.id.toInt(), state: next);
+      }
+      if (!mounted) return;
       await _reload();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
+          SnackBar(content: Text(userError(e, s, fallback: s.bxUpdateFailed))),
         );
     }
   }
 
   /// 待报销 → 已报销：下一状态交给 bridge `next_bx_state`（1 → 2）。
-  Future<void> _markDone(DetailDto d) async {
-    final next = await nextBxState(state: d.bxState);
-    await _setState(d.id.toInt(), next.toInt());
-  }
+  Future<void> _markDone(DetailDto d) => _advanceState(d);
 
   /// 已报销 → 未标记：状态机 2 → 0（同 `next_bx_state`）。
-  Future<void> _cancelDone(DetailDto d) async {
-    final next = await nextBxState(state: d.bxState);
-    await _setState(d.id.toInt(), next.toInt());
+  Future<void> _cancelDone(DetailDto d) => _advanceState(d);
+
+  /// 空态真实动作：进入记一笔，返回后刷新列表。
+  Future<void> _goCreate() async {
+    await Navigator.of(context).pushNamed('/create');
+    if (!mounted) return;
+    await _reload();
   }
 
-  /// 空态真实动作：进入记一笔（明细页/首页同一条新增入口）。
-  void _goCreate() => Navigator.of(context).pushNamed('/create');
+  /// 点报销行进编辑，返回后刷新列表。
+  Future<void> _openDetail(DetailDto d) async {
+    await Navigator.of(context).pushNamed('/create', arguments: d.id.toInt());
+    if (!mounted) return;
+    await _reload();
+  }
 
   /// 空态真实动作：切到待报销页签。
   void _viewPending() => _tabs.animateTo(0);
@@ -371,6 +400,7 @@ class _ReimbursePageState extends State<ReimbursePage>
           _totalCard(
             key: bxPendingTotalKey,
             label: s.bxTotal,
+            netHint: s.bxPendingNetHint,
             cents: _pendingTotal,
             count: _pendingCount,
             done: false,
@@ -415,6 +445,7 @@ class _ReimbursePageState extends State<ReimbursePage>
           _totalCard(
             key: bxDoneTotalKey,
             label: s.bxDoneTotal,
+            netHint: s.bxDoneNetHint,
             cents: _doneTotal,
             count: _doneCount,
             done: true,
@@ -466,10 +497,11 @@ class _ReimbursePageState extends State<ReimbursePage>
     return const SizedBox.shrink();
   }
 
-  /// 合计头卡：流程徽标 + 标签 + 金额大字 + 命中数。
+  /// 合计头卡：流程徽标 + 标签 + 净额口径提示 + 金额大字 + 命中数。
   Widget _totalCard({
     required Key key,
     required String label,
+    required String netHint,
     required int cents,
     required int count,
     required bool done,
@@ -496,6 +528,13 @@ class _ReimbursePageState extends State<ReimbursePage>
                     ),
                     ReimburseStatusBadge(done: done),
                   ],
+                ),
+                Text(
+                  netHint,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 if (count > 0)
                   Text(
@@ -540,6 +579,7 @@ class _ReimbursePageState extends State<ReimbursePage>
     return AppCard(
       key: bxRowKey(d.id.toInt()),
       margin: const EdgeInsets.only(bottom: Tokens.s8),
+      onTap: () => _openDetail(d),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[

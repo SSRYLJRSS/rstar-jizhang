@@ -16,6 +16,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -84,6 +85,8 @@ class SearchFilterResult {
     required this.bookId,
     required this.bookName,
     this.currency,
+    this.categoryName = '',
+    this.accountName = '',
   });
 
   /// 过滤条件（Rust 侧解析）。
@@ -97,6 +100,12 @@ class SearchFilterResult {
 
   /// 目标账本有效显示币种（只用于小数位；旧构造未传时搜索页回退当前作用域）。
   final CurrencyInfo? currency;
+
+  /// 已选分类回显名（供搜索页筛选芯片条展示；可选）。
+  final String categoryName;
+
+  /// 已选账户回显名（供搜索页筛选芯片条展示；可选）。
+  final String accountName;
 }
 
 /// 过滤器是否「全不限制」（用于判断搜索页是否进入提示态）。
@@ -126,6 +135,7 @@ class SearchFilterPage extends StatefulWidget {
     required this.initial,
     this.loadData,
     this.loadCount,
+    this.loadBooks,
     this.savedFilterStore,
   });
 
@@ -137,6 +147,9 @@ class SearchFilterPage extends StatefulWidget {
 
   /// 同条件全量笔数（null = 调用 `searchDetailsPage` 取 `totalCount`）。
   final SearchFilterCountLoader? loadCount;
+
+  /// 账本列表加载（仅 `_pickBook` 字典无账本时调用；测试可注入故障）。
+  final Future<List<BookDto>> Function()? loadBooks;
 
   /// 常用筛选存储（测试可注入；null = config 键）。
   final SavedFilterStore? savedFilterStore;
@@ -213,6 +226,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     super.initState();
     _bookId = widget.initial.bookId;
     _bookName = widget.initial.bookName;
+    _categoryName = widget.initial.categoryName;
+    _accountName = widget.initial.accountName;
     _applyFilter(widget.initial.filter);
     _load();
   }
@@ -310,10 +325,17 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   bool get _amountRangeInvalid =>
       _minCents > 0 && _maxCents > 0 && _minCents > _maxCents;
 
+  /// 日期区间是否非法（起始日期晚于截止日期；_endMs 为右开边界次日 0 点）。
+  bool get _dateRangeInvalid =>
+      _startMs > 0 && _endMs > 0 && _startMs > _endMs - 1;
+
+  /// 任一区间校验非法时均禁用应用并暂停笔数查询。
+  bool get _rangeInvalid => _amountRangeInvalid || _dateRangeInvalid;
+
   /// 条件变化后延迟刷新「查看 N 笔」（非法区间时不查）。
   void _scheduleCount() {
     _countTimer?.cancel();
-    if (_amountRangeInvalid) {
+    if (_rangeInvalid) {
       _countSeq++;
       if (_count != null) setState(() => _count = null);
       return;
@@ -495,16 +517,18 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   /// 选起始 / 截止日期（本地日边界：起始含当天 0 点，截止含当天 23:59 → 次日 0 点）。
   Future<void> _pickDate({required bool isStart}) async {
     final now = DateTime.now();
-    final initial = DateTime.fromMillisecondsSinceEpoch(
-      (isStart ? _startMs : _endMs) > 0
-          ? (isStart ? _startMs : _endMs)
-          : now.millisecondsSinceEpoch,
-    );
+    final firstDate = DateTime(2000);
+    final lastDate = DateTime(2100);
+    // 截止日内部存右开边界（次日 0 点），打开选择器前退 1ms 以回显正确日期。
+    final rawMs = isStart ? _startMs : (_endMs > 0 ? _endMs - 1 : 0);
+    var initial = rawMs > 0 ? DateTime.fromMillisecondsSinceEpoch(rawMs) : now;
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
     if (picked == null || !mounted) return;
     _changed(() {
@@ -586,9 +610,44 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     _changed(() => _bxState = picked);
   }
 
-  /// 账本选择。
+  /// 单项清除分类筛选。
+  void _clearCategory() {
+    _changed(() {
+      _groupId = 0;
+      _categoryId = 0;
+      _categoryName = '';
+    });
+  }
+
+  /// 单项清除账户筛选。
+  void _clearAccount() {
+    _changed(() {
+      _accountId = 0;
+      _accountName = '';
+    });
+  }
+
+  /// 账本选择（读取失败给可重试提示，不吞异常）。
   Future<void> _pickBook() async {
-    final books = _books.isNotEmpty ? _books : await listBooks();
+    final s = stringsOf(context);
+    var books = _books;
+    if (books.isEmpty) {
+      try {
+        final loader = widget.loadBooks;
+        books = loader != null ? await loader() : await listBooks();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(userError(e, s, fallback: s.filterBooksLoadFailed)),
+              action: SnackBarAction(label: s.retry, onPressed: _pickBook),
+            ),
+          );
+        return;
+      }
+    }
     if (!mounted) return;
     final picked = await BookPickerSheet.show(context: context, books: books);
     if (picked == null || !mounted) return;
@@ -635,7 +694,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
     sortByAmount: 0,
   );
 
-  /// 确定：回传过滤器 + 账本（含目标账本有效显示币种，供搜索页按目标小数位格式化）。
+  /// 确定：回传过滤器 + 账本（含目标账本有效显示币种与已选名称，供搜索页芯片条展示）。
   void _confirm() {
     Navigator.of(context).pop(
       SearchFilterResult(
@@ -643,6 +702,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         bookId: _bookId,
         bookName: _bookName,
         currency: _currencyOfBook(),
+        categoryName: _categoryName,
+        accountName: _accountName,
       ),
     );
   }
@@ -717,14 +778,14 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
                 const SizedBox(width: Tokens.s12),
                 Expanded(
                   child: FilledButton(
-                    onPressed: _loading || _error != null || _amountRangeInvalid
+                    onPressed: _loading || _error != null || _rangeInvalid
                         ? null
                         : _confirm,
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, Tokens.actionMin),
                     ),
                     child: Text(
-                      _amountRangeInvalid || _count == null
+                      _rangeInvalid || _count == null
                           ? s.ok
                           : s.applyFilterCount(_count!),
                     ),
@@ -876,6 +937,20 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
               ),
             ],
           ),
+          // 起始日期晚于截止日期：行内红字提示 + 禁用底部应用按钮。
+          if (_dateRangeInvalid) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.dateRangeInvalid,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: Tokens.s12),
           // 快捷日期胶囊（原版与金额/日期区间同卡，横向可滚）
           PillTabs(
@@ -899,6 +974,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   /// 首屏条件：账本 / 分类 / 账户（时间与金额在上一张卡）。
   Widget _primaryCard(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
+    final hasCategory = _categoryId > 0 || _groupId > 0;
+    final hasAccount = _accountId > 0;
     return _tileCard(<Widget>[
       GroupedListTile(
         icon: Icons.menu_book_outlined,
@@ -913,9 +990,13 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       GroupedListTile(
         icon: Icons.category_outlined,
         title: s.filterCategory,
-        trailing: _valueText(
-          _categoryName.isEmpty ? s.all : _categoryName,
-          _categoryName.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+        trailing: _clearableValue(
+          value: _categoryName.isEmpty
+              ? (hasCategory ? s.filterCategory : s.all)
+              : _categoryName,
+          color: hasCategory ? scheme.onSurface : scheme.onSurfaceVariant,
+          clearTooltip: hasCategory ? s.clearCategoryFilter : null,
+          onClear: hasCategory ? _clearCategory : null,
         ),
         showChevron: true,
         onTap: _pickCategory,
@@ -923,14 +1004,58 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       GroupedListTile(
         icon: Icons.account_balance_wallet_outlined,
         title: s.filterAccount,
-        trailing: _valueText(
-          _accountName.isEmpty ? s.all : _accountName,
-          _accountName.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+        trailing: _clearableValue(
+          value: _accountName.isEmpty
+              ? (hasAccount ? s.filterAccount : s.all)
+              : _accountName,
+          color: hasAccount ? scheme.onSurface : scheme.onSurfaceVariant,
+          clearTooltip: hasAccount ? s.clearAccountFilter : null,
+          onClear: hasAccount ? _clearAccount : null,
         ),
         showChevron: true,
         onTap: _pickAccount,
       ),
     ]);
+  }
+
+  /// 带可选单项清除 `✕` 的择项回显（限宽避免 320dp 溢出）。
+  Widget _clearableValue({
+    required String value,
+    required Color color,
+    String? clearTooltip,
+    VoidCallback? onClear,
+  }) {
+    final maxTextWidth = math.max(
+      56.0,
+      MediaQuery.sizeOf(context).width * 0.28,
+    );
+    final label = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxTextWidth),
+      child: _valueText(value, color),
+    );
+    if (onClear == null) return label;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        label,
+        const SizedBox(width: Tokens.s4),
+        IconButton(
+          tooltip: clearTooltip,
+          onPressed: onClear,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(
+            minWidth: Tokens.s32,
+            minHeight: Tokens.s32,
+          ),
+          icon: Icon(
+            Icons.close,
+            size: Tokens.iconSm,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
   }
 
   /// 「更多条件」：属性 chips + 报销（默认折叠；ADR-0083 币种筛选已移除）。
@@ -1184,6 +1309,7 @@ class _AmountSheetState extends State<_AmountSheet> {
         ? moneyInputTextOf(widget.initialCents, currency: widget.currency)
         : '',
   );
+  String? _error;
 
   @override
   void dispose() {
@@ -1193,11 +1319,20 @@ class _AmountSheetState extends State<_AmountSheet> {
 
   int get _decimals => widget.currency?.decimals ?? 2;
 
-  /// 文本 → 分（统一解析；非法/空串 = 0；非负域拒绝负数）。
-  int _parseCents(String text) =>
-      tryParseAmountText(text.trim(), decimals: _decimals) ?? 0;
-
-  void _submit() => Navigator.of(context).pop(_parseCents(_controller.text));
+  /// 空输入 = 清除该端（返回 0）；非法输入保留原文并显示行内错误，不静默清零。
+  void _submit() {
+    final raw = _controller.text.trim();
+    if (raw.isEmpty) {
+      Navigator.of(context).pop(0);
+      return;
+    }
+    final parsed = tryParseAmountText(raw, decimals: _decimals);
+    if (parsed == null) {
+      setState(() => _error = stringsOf(context).amountInputInvalid);
+      return;
+    }
+    Navigator.of(context).pop(parsed);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1215,9 +1350,13 @@ class _AmountSheetState extends State<_AmountSheet> {
               decimal: _decimals == 2,
             ),
             textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
               hintText: _decimals == 0 ? '0' : '0.00',
+              errorText: _error,
               border: const OutlineInputBorder(),
             ),
           ),
@@ -1228,7 +1367,7 @@ class _AmountSheetState extends State<_AmountSheet> {
                 child: OutlinedButton(
                   onPressed: () {
                     _controller.clear();
-                    setState(() {});
+                    setState(() => _error = null);
                   },
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, Tokens.actionMin),

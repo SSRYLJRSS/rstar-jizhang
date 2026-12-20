@@ -77,11 +77,12 @@ SearchPageDto _searchPage(
   bool hasMore = false,
   int totalCount = 0,
   int totalAmount = 0,
+  int expenseCents = 0,
 }) => SearchPageDto(
   rows: rows,
   hasMore: hasMore,
   totalCount: totalCount,
-  expenseCents: 0,
+  expenseCents: expenseCents,
   incomeCents: 0,
   matchedNetCents: totalAmount,
 );
@@ -137,13 +138,14 @@ void main() {
     await _searchFor(tester, 'x');
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    // 本页 2 行，但 totalCount/totalAmount 是 4 笔全量：界面必须展示 4 笔/4.00
+    // 本页 2 行，但 totalCount/expenseCents 是 4 笔全量：界面必须展示 4 笔/4.00
     gate.complete(
       _searchPage(
         <DetailDto>[_detail(3, name: 'third'), _detail(2, name: 'second')],
         hasMore: true,
         totalCount: 4,
         totalAmount: 400,
+        expenseCents: 400,
       ),
     );
     await tester.pump();

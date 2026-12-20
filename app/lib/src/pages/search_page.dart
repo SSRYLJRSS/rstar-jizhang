@@ -1,24 +1,29 @@
-// 全局搜索页（WP-19 / UI-05）：规格 `docs/ui-migration-v5/02-page-specs.md` §4.2。
+// 全局搜索页（WP-19 / UI-05 / WP-11b）：规格 `docs/ui-migration-v5/02-page-specs.md` §4.2。
 //
 // 结构：
-//   AppBar  ← [搜索金额、分类、备注 ______ ✕] ……  漏斗（高级筛选）
-//   提示态  只显示最近搜索 chips（为空时整组隐藏，无教学段落）
-//   结果态  「共 N 笔 · 合计 x.xx」 + 与明细列表同样的行（[DetailListRow]），点击进编辑
+//   AppBar  ← [搜索金额、分类、备注 ______ ✕] ……  批量（有结果时）/ 漏斗（高级筛选）
+//   芯片条  （有目标账本切换或过滤条件时）每项可单点 ✕ 移除并即时重查
+//   提示态  只显示最近搜索/常用筛选 chips（为空时整组隐藏，无教学段落）
+//   结果态  「共 N 笔 · 计入支出 x.xx · 计入收入 y.yy」 + 与明细列表同样的行（[DetailListRow]）
 //   空结果  「没有找到相关记录」+ 清除筛选
 //
 // 口径：
 // - 输入 300ms 防抖 → `searchDetailsPage(keyword, filter, limit, offset)`（Rust 侧 SQL，
 //   含金额表达式解析）；滚动到底继续取下一页，合计/命中数始终取全量（RP-33）；
-// - 全量笔数与金额统计只读 `SearchPageDto.totalCount`、`expenseCents`、`incomeCents`、
-//   `matchedNetCents`，不累加当前页；
+// - 全量笔数与净收支统计只读 `SearchPageDto.totalCount`、`expenseCents`、`incomeCents`
+//   （计入支出 / 计入收入，不累加当前页，也不混用 `matchedNetCents`）；
 // - 金额表达式（`>100` / `=88.5` / `<=50`）原样透传，Dart 不解析；
-// - 高级筛选结果由 [SearchFilterPage] 回传（过滤器 + 账本），本页不造 SQL。
+// - 高级筛选结果由 [SearchFilterPage] 回传（过滤器 + 账本），常用筛选读写删统一按 `query.bookId`；
+// - 支持分类自定义样式（`listCategoryStyles` / `parseCategoryStyles`）与结果批量删除。
 library;
 
 import 'dart:async';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:material_ui/material_ui.dart';
 
+import '../category_style.dart';
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/card_input.dart';
@@ -33,7 +38,7 @@ import '../photo_store.dart';
 import '../rust/api.dart';
 import '../saved_filter_store.dart';
 import '../search_history_store.dart';
-import 'list_page.dart' show DetailListRow;
+import 'list_page.dart' show DetailDeleteLoader, DetailListRow;
 import 'search_filter_page.dart';
 
 /// 单页条数（bridge `search_details_page` 的 limit；滚动到底继续取下一页）。
@@ -63,6 +68,8 @@ class SearchPage extends StatefulWidget {
     this.savedFilterStore,
     this.filterDataLoader,
     this.filterCountLoader,
+    this.loadStyles,
+    this.deleteDetails,
   });
 
   /// 分页取数（null = 调用 bridge `searchDetailsPage`）。
@@ -85,6 +92,12 @@ class SearchPage extends StatefulWidget {
 
   /// 筛选页同条件笔数（测试可注入；null = 筛选页调用 bridge）。
   final SearchFilterCountLoader? filterCountLoader;
+
+  /// 分类样式加载（null = 生产走 bridge `listCategoryStyles`；注入账本测试默认空）。
+  final CategoryStyleLoader? loadStyles;
+
+  /// 批量软删（null = 生产走 bridge `softDeleteDetails`；测试可注入）。
+  final DetailDeleteLoader? deleteDetails;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -116,12 +129,21 @@ class _SearchPageState extends State<SearchPage> {
 
   List<DetailDto> _results = const <DetailDto>[];
 
-  /// 全量命中数与合计（Rust 对全部匹配行计算，不是已加载页求和）。
+  /// 分类图标/颜色（UI-20；按当前查询账本加载）。
+  Map<int, CategoryStyle> _catStyles = <int, CategoryStyle>{};
+
+  /// 全量命中数与净收支（Rust 对全部匹配行计算，复用 regular_stat_delta，不累加当前页）。
   int _totalCount = 0;
-  int _totalCents = 0;
+  int _expenseCents = 0;
+  int _incomeCents = 0;
   bool _hasMore = false;
   bool _loadingMore = false;
   String? _loadMoreError;
+
+  /// 批量模式与已选明细 id（UX-07a）。
+  bool _batch = false;
+  final Set<int> _selected = <int>{};
+  bool _busy = false;
 
   /// 当前过滤条件 + 目标账本（null = 字典尚未加载完）。
   SearchFilterResult? _query;
@@ -160,15 +182,23 @@ class _SearchPageState extends State<SearchPage> {
       final history = injected == null || widget.historyStore != null
           ? await _historyStore.load(info.bookId)
           : const <String>[];
-      final savedFilters = injected == null || widget.savedFilterStore != null
-          ? await _savedFilterStore.load(info.bookId)
-          : const <SavedFilter>[];
+      var savedFilters = const <SavedFilter>[];
+      String? savedFilterError;
+      if (injected == null || widget.savedFilterStore != null) {
+        try {
+          savedFilters = await _savedFilterStore.load(info.bookId);
+        } catch (e) {
+          savedFilterError = e.toString();
+        }
+      }
+      final styles = await _loadCategoryStyleList(info.bookId);
       if (!mounted) return;
       setState(() {
         _info = info;
         _recent = recent;
         _history = history;
         _savedFilters = savedFilters;
+        _catStyles = parseCategoryStyles(styles);
         _query = SearchFilterResult(
           filter: _defaultFilter(),
           bookId: info.bookId,
@@ -177,6 +207,10 @@ class _SearchPageState extends State<SearchPage> {
         );
         _error = null;
       });
+      if (savedFilterError != null) {
+        final s = stringsOf(context);
+        _snack(s.savedFilterLoadFailed);
+      }
       // 用户可能在字典加载完成前已经输入（autofocus 即弹键盘），补一次搜索
       if (_controller.text.trim().isNotEmpty) await _search();
     } catch (e) {
@@ -184,6 +218,35 @@ class _SearchPageState extends State<SearchPage> {
       final s = stringsOf(context);
       setState(() => _error = userError(e, s, fallback: s.loadFailed));
     }
+  }
+
+  /// 读取目标账本分类样式（失败降级为空样式表，不阻断搜索；不原地变异返回列表）。
+  Future<List<CategoryStyleDto>> _loadCategoryStyleList(int bookId) async {
+    final loader = widget.loadStyles;
+    if (loader != null) {
+      try {
+        return List<CategoryStyleDto>.of(await loader(bookId));
+      } catch (_) {
+        return const <CategoryStyleDto>[];
+      }
+    }
+    if (widget.initialInfo != null) {
+      return const <CategoryStyleDto>[];
+    }
+    try {
+      return List<CategoryStyleDto>.of(
+        await listCategoryStyles(bookId: bookId),
+      );
+    } catch (_) {
+      return const <CategoryStyleDto>[];
+    }
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   /// 默认过滤器（与 Rust `SearchFilterDto::default()` 同口径：id/金额/时间为 0，
@@ -258,12 +321,15 @@ class _SearchPageState extends State<SearchPage> {
       setState(() {
         _results = const <DetailDto>[];
         _totalCount = 0;
-        _totalCents = 0;
+        _expenseCents = 0;
+        _incomeCents = 0;
         _hasMore = false;
         _loadingMore = false;
         _loadMoreError = null;
         _searching = false;
         _error = null;
+        _batch = false;
+        _selected.clear();
       });
       return;
     }
@@ -277,11 +343,14 @@ class _SearchPageState extends State<SearchPage> {
     try {
       final page = await _fetchPage(query, keyword, 0);
       if (!mounted || token != _seq) return;
+      final alive = <int>{for (final row in page.rows) row.id.toInt()};
       setState(() {
         _results = page.rows;
-        _totalCount = page.totalCount;
-        _totalCents = page.matchedNetCents;
+        _totalCount = page.totalCount.toInt();
+        _expenseCents = page.expenseCents.toInt();
+        _incomeCents = page.incomeCents.toInt();
         _hasMore = page.hasMore && page.rows.isNotEmpty;
+        _selected.retainWhere(alive.contains);
         _searching = false;
       });
     } catch (e) {
@@ -350,8 +419,9 @@ class _SearchPageState extends State<SearchPage> {
       ];
       setState(() {
         _results = appended;
-        _totalCount = page.totalCount;
-        _totalCents = page.matchedNetCents;
+        _totalCount = page.totalCount.toInt();
+        _expenseCents = page.expenseCents.toInt();
+        _incomeCents = page.incomeCents.toInt();
         // 空页/没有新增（后端并发变化）时停止，避免原地重复请求
         _hasMore = page.hasMore && page.rows.isNotEmpty;
         _loadingMore = false;
@@ -374,40 +444,58 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {
       _results = const <DetailDto>[];
       _totalCount = 0;
-      _totalCents = 0;
+      _expenseCents = 0;
+      _incomeCents = 0;
       _hasMore = false;
       _loadingMore = false;
       _loadMoreError = null;
       _searching = false;
+      _batch = false;
+      _selected.clear();
     });
     _search();
   }
 
   /// 无结果时的「清除筛选」：关键字与筛选条件一起清空，回到提示态。
-  void _clearAll() {
+  Future<void> _clearAll() async {
     _controller.clear();
     _timer?.cancel();
     _seq++;
-    final query = _query;
+    final info = _info;
+    final prevBookId = _query?.bookId;
     setState(() {
-      if (query != null) {
+      if (info != null) {
         _query = SearchFilterResult(
           filter: _defaultFilter(),
-          bookId: query.bookId,
-          bookName: query.bookName,
-          currency: query.currency,
+          bookId: info.bookId,
+          bookName: info.bookName,
+          currency: displayCurrencyForAppInfo(info),
         );
       }
       _results = const <DetailDto>[];
       _totalCount = 0;
-      _totalCents = 0;
+      _expenseCents = 0;
+      _incomeCents = 0;
       _hasMore = false;
       _loadingMore = false;
       _loadMoreError = null;
       _searching = false;
       _error = null;
+      _batch = false;
+      _selected.clear();
     });
-    _search();
+    if (info != null && prevBookId != null && prevBookId != info.bookId) {
+      await _syncBookContext(info.bookId);
+    }
+    await _search();
+  }
+
+  /// 账本切换后同步目标账本的分类样式与常用筛选（CT-07 / UI-20）。
+  Future<void> _syncBookContext(int bookId) async {
+    final styles = await _loadCategoryStyleList(bookId);
+    if (!mounted) return;
+    setState(() => _catStyles = parseCategoryStyles(styles));
+    await _reloadSavedFilters(bookId: bookId);
   }
 
   /// 点「最近备注」chip：填入关键字并立即搜。
@@ -418,10 +506,11 @@ class _SearchPageState extends State<SearchPage> {
     _submit();
   }
 
-  /// 打开高级筛选，回传后按新条件重搜。
+  /// 打开高级筛选，回传后按新条件重搜（并同步目标账本常用筛选与分类样式）。
   Future<void> _openFilter() async {
     final query = _query;
     if (query == null) return;
+    final prevBookId = query.bookId;
     final result = await Navigator.of(context).push<SearchFilterResult>(
       MaterialPageRoute<SearchFilterResult>(
         builder: (_) => SearchFilterPage(
@@ -433,21 +522,39 @@ class _SearchPageState extends State<SearchPage> {
       ),
     );
     if (!mounted) return;
-    await _reloadSavedFilters();
-    if (result == null || !mounted) return;
-    setState(() => _query = result);
+    if (result == null) {
+      await _reloadSavedFilters(bookId: prevBookId);
+      return;
+    }
+    setState(() {
+      _query = result;
+      if (result.bookId != prevBookId) {
+        _batch = false;
+        _selected.clear();
+      }
+    });
+    if (result.bookId != prevBookId) {
+      await _syncBookContext(result.bookId);
+    } else {
+      await _reloadSavedFilters(bookId: result.bookId);
+    }
+    if (!mounted) return;
     await _search();
   }
 
-  /// 重新读取常用筛选（筛选页可能刚保存过方案）。
-  Future<void> _reloadSavedFilters() async {
-    final info = _info;
-    if (info == null) return;
+  /// 重新读取常用筛选（统一按目标查询账本 `query.bookId`，CT-07）。
+  Future<void> _reloadSavedFilters({int? bookId}) async {
+    final targetBookId = bookId ?? _query?.bookId ?? _info?.bookId;
+    if (targetBookId == null) return;
     if (widget.initialInfo != null && widget.savedFilterStore == null) return;
     try {
-      final saved = await _savedFilterStore.load(info.bookId);
-      if (mounted) setState(() => _savedFilters = saved);
-    } catch (_) {}
+      final saved = await _savedFilterStore.load(targetBookId);
+      if (mounted) setState(() => _savedFilters = List<SavedFilter>.of(saved));
+    } catch (e) {
+      if (!mounted) return;
+      final s = stringsOf(context);
+      _snack(userError(e, s, fallback: s.savedFilterLoadFailed));
+    }
   }
 
   /// 应用常用筛选：直接以方案条件重搜（保留当前关键词）。
@@ -455,6 +562,8 @@ class _SearchPageState extends State<SearchPage> {
     final query = _query;
     if (query == null) return;
     setState(() {
+      _batch = false;
+      _selected.clear();
       _query = SearchFilterResult(
         filter: SavedFilterStore.normalizeFilter(saved.filter),
         bookId: query.bookId,
@@ -465,7 +574,7 @@ class _SearchPageState extends State<SearchPage> {
     await _search();
   }
 
-  /// 长按常用筛选：确认后删除。
+  /// 长按常用筛选：确认后按 `query.bookId` 删除，失败给用户提示。
   Future<void> _deleteSavedFilter(SavedFilter saved) async {
     final query = _query;
     final s = stringsOf(context);
@@ -490,8 +599,185 @@ class _SearchPageState extends State<SearchPage> {
     if (ok != true || !mounted) return;
     try {
       final next = await _savedFilterStore.delete(query.bookId, saved.id);
-      if (mounted) setState(() => _savedFilters = next);
-    } catch (_) {}
+      if (mounted) setState(() => _savedFilters = List<SavedFilter>.of(next));
+    } catch (e) {
+      if (!mounted) return;
+      _snack(userError(e, s, fallback: s.deleteFailed));
+    }
+  }
+
+  /// 复制过滤器并按需覆写单项字段（芯片条单项移除用）。
+  SearchFilterDto _copyFilter(
+    SearchFilterDto f, {
+    int? minCents,
+    int? maxCents,
+    int? startMs,
+    int? endMs,
+    int? groupId,
+    int? categoryId,
+    int? accountId,
+    int? bxState,
+    bool? hasPhoto,
+    bool? hasRefund,
+    bool? hasPreferential,
+    bool? notIncludeOnly,
+  }) => SearchFilterDto(
+    minCents: minCents ?? f.minCents,
+    maxCents: maxCents ?? f.maxCents,
+    startMs: startMs ?? f.startMs,
+    endMs: endMs ?? f.endMs,
+    groupId: groupId ?? f.groupId,
+    categoryId: categoryId ?? f.categoryId,
+    accountId: accountId ?? f.accountId,
+    currencyId: f.currencyId,
+    bxState: bxState ?? f.bxState,
+    hasPhoto: hasPhoto ?? f.hasPhoto,
+    hasRefund: hasRefund ?? f.hasRefund,
+    hasPreferential: hasPreferential ?? f.hasPreferential,
+    notIncludeOnly: notIncludeOnly ?? f.notIncludeOnly,
+    sortByAmount: f.sortByAmount,
+  );
+
+  /// 毫秒 UTC → 本地 `YYYY-MM-DD`。
+  String _dateText(int ms) {
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    return '${t.year}-${t.month.toString().padLeft(2, '0')}-'
+        '${t.day.toString().padLeft(2, '0')}';
+  }
+
+  /// 更新单个筛选条件并立即重查。
+  Future<void> _updateQuery(
+    SearchFilterResult next, {
+    bool reloadBook = false,
+  }) async {
+    setState(() {
+      _query = next;
+      if (reloadBook) {
+        _batch = false;
+        _selected.clear();
+      }
+    });
+    if (reloadBook) {
+      await _syncBookContext(next.bookId);
+    }
+    if (!mounted) return;
+    await _search();
+  }
+
+  // ==========================================================================
+  // 批量模式（UX-07a / 05-spec:65）
+  // ==========================================================================
+
+  void _enterBatchMode() {
+    if (_results.isEmpty || _busy) return;
+    setState(() {
+      _batch = true;
+      _selected.clear();
+    });
+  }
+
+  void _enterBatch(DetailDto detail) {
+    if (_busy) return;
+    setState(() {
+      _batch = true;
+      _selected
+        ..clear()
+        ..add(detail.id.toInt());
+    });
+  }
+
+  void _exitBatch() {
+    if (!_batch && _selected.isEmpty) return;
+    setState(() {
+      _batch = false;
+      _selected.clear();
+    });
+  }
+
+  void _toggleSelected(int id) {
+    if (_busy) return;
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  void _toggleSelectAll() {
+    final ids = <int>[for (final row in _results) row.id.toInt()];
+    if (ids.isEmpty || _busy) return;
+    setState(() {
+      if (ids.every(_selected.contains)) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(ids);
+      }
+    });
+  }
+
+  List<DetailDto> _selectedRows() => <DetailDto>[
+    for (final row in _results)
+      if (_selected.contains(row.id.toInt())) row,
+  ];
+
+  String? _deleteBlockedReason(DetailDto row, RstarStrings s) {
+    if (row.fromSrc == 5) return s.deleteRefundChildBlocked;
+    if (row.refundCents > 0) return s.deleteRefundedParentBlocked;
+    return null;
+  }
+
+  /// 批量删除：守卫校验 → 确认弹窗 → 单事务软删 → 反馈并重搜。
+  Future<void> _deleteSelected() async {
+    final s = stringsOf(context);
+    final ids = _selected.toList();
+    if (ids.isEmpty || _busy) return;
+    for (final row in _selectedRows()) {
+      final reason = _deleteBlockedReason(row, s);
+      if (reason != null) {
+        _snack(reason);
+        return;
+      }
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(s.delete),
+        content: Text(s.searchBatchDeleteConfirm(ids.length)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final delete = widget.deleteDetails;
+      if (delete != null) {
+        await delete(ids);
+      } else {
+        await softDeleteDetails(ids: Int64List.fromList(ids));
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _batch = false;
+        _selected.clear();
+      });
+      _snack(s.searchBatchDeleteDone(ids.length));
+      await _search();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack(userError(e, s, fallback: s.msgDeleteFailed));
+      await _search();
+    }
   }
 
   /// 点结果行进编辑；返回 true（改过）则重搜。
@@ -531,37 +817,113 @@ class _SearchPageState extends State<SearchPage> {
     final theme = Theme.of(context);
     final query = _query;
     final filterActive = query != null && !isSearchFilterEmpty(query.filter);
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: TextField(
-          controller: _controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onChanged: _onChanged,
-          onSubmitted: (_) => _submit(),
-          style: theme.textTheme.titleMedium,
-          decoration: cardInputDecoration(hint: s.searchHint).copyWith(
-            suffixIcon: _controller.text.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.close, size: Tokens.iconSm),
-                    tooltip: s.clear,
-                    onPressed: _clearKeyword,
+    final allSelected =
+        _results.isNotEmpty &&
+        _results.every((row) => _selected.contains(row.id.toInt()));
+    return PopScope(
+      canPop: !_batch,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _exitBatch();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: _batch ? null : 0,
+          title: _batch
+              ? Text(s.selectedCount(_selected.length))
+              : TextField(
+                  controller: _controller,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: _onChanged,
+                  onSubmitted: (_) => _submit(),
+                  style: theme.textTheme.titleMedium,
+                  decoration: cardInputDecoration(hint: s.searchHint).copyWith(
+                    suffixIcon: _controller.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: Tokens.iconSm),
+                            tooltip: s.clear,
+                            onPressed: _clearKeyword,
+                          ),
                   ),
+                ),
+          actions: _batch
+              ? <Widget>[
+                  TextButton(
+                    onPressed: _results.isEmpty || _busy
+                        ? null
+                        : _toggleSelectAll,
+                    child: Text(allSelected ? s.clear : s.selectAll),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _exitBatch,
+                    child: Text(s.cancel),
+                  ),
+                ]
+              : <Widget>[
+                  if (_results.isNotEmpty)
+                    IconButton(
+                      key: const Key('searchBatchEnter'),
+                      icon: const Icon(Icons.checklist),
+                      tooltip: s.batchManage,
+                      onPressed: _enterBatchMode,
+                    ),
+                  IconButton(
+                    icon: Icon(
+                      filterActive
+                          ? Icons.filter_alt
+                          : Icons.filter_alt_outlined,
+                    ),
+                    tooltip: s.searchFilterTitle,
+                    onPressed: _openFilter,
+                  ),
+                ],
+        ),
+        bottomNavigationBar: _batch ? _batchBar(s) : null,
+        body: _body(s),
+      ),
+    );
+  }
+
+  Widget _batchBar(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const Key('searchBatchBar'),
+      color: scheme.surfaceContainerHigh,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Tokens.s16,
+            vertical: Tokens.s8,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  s.selectedCount(_selected.length),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
+              IconButton(
+                key: const Key('searchBatchDelete'),
+                tooltip: s.delete,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(foregroundColor: scheme.error),
+                icon: const Icon(Icons.delete_outline, size: Tokens.iconMd),
+                onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
+              ),
+            ],
           ),
         ),
-        actions: <Widget>[
-          IconButton(
-            icon: Icon(
-              filterActive ? Icons.filter_alt : Icons.filter_alt_outlined,
-            ),
-            tooltip: s.searchFilterTitle,
-            onPressed: _openFilter,
-          ),
-        ],
       ),
-      body: _body(s),
     );
   }
 
@@ -570,14 +932,32 @@ class _SearchPageState extends State<SearchPage> {
     if (_info == null || _query == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final chipStrip = _filterChipStrip(s);
     final keyword = _controller.text.trim();
     final filterActive = !isSearchFilterEmpty(_query!.filter);
-    if (keyword.isEmpty && !filterActive) return _hintView(s);
+    if (keyword.isEmpty && !filterActive) {
+      if (chipStrip == null) return _hintView(s);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          chipStrip,
+          Expanded(child: _hintView(s)),
+        ],
+      );
+    }
     if (_searching && _results.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      final spinner = const Center(child: CircularProgressIndicator());
+      if (chipStrip == null) return spinner;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          chipStrip,
+          Expanded(child: spinner),
+        ],
+      );
     }
     if (_results.isEmpty) {
-      return EmptyState(
+      final empty = EmptyState(
         message: s.searchNoResult,
         action: OutlinedButton(
           onPressed: _clearAll,
@@ -587,8 +967,286 @@ class _SearchPageState extends State<SearchPage> {
           child: Text(s.clearFilters),
         ),
       );
+      if (chipStrip == null) return empty;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          chipStrip,
+          Expanded(child: empty),
+        ],
+      );
     }
-    return _resultView(s);
+    final result = _resultView(s);
+    if (chipStrip == null) return result;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        chipStrip,
+        Expanded(child: result),
+      ],
+    );
+  }
+
+  /// 顶部可移除筛选与目标账本芯片条（B11-1；无条件且未切账本时返回 null）。
+  Widget? _filterChipStrip(RstarStrings s) {
+    final info = _info;
+    final query = _query;
+    if (info == null || query == null) return null;
+    final f = query.filter;
+    final currency = _targetCurrencyOf(context);
+    final chips = <(String, String, VoidCallback)>[];
+
+    if (query.bookId != info.bookId) {
+      final bookLabel = query.bookName.isEmpty
+          ? '#${query.bookId}'
+          : query.bookName;
+      final label = s.filterBookChipPrefix(bookLabel);
+      chips.add((
+        'book',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, groupId: 0, categoryId: 0, accountId: 0),
+            bookId: info.bookId,
+            bookName: info.bookName,
+            currency: displayCurrencyForAppInfo(info),
+          ),
+          reloadBook: true,
+        ),
+      ));
+    }
+
+    if (f.minCents > 0 || f.maxCents > 0) {
+      final minStr = f.minCents > 0
+          ? moneyTextOf(f.minCents.toInt(), currency: currency)
+          : '';
+      final maxStr = f.maxCents > 0
+          ? moneyTextOf(f.maxCents.toInt(), currency: currency)
+          : '';
+      final label = minStr.isNotEmpty && maxStr.isNotEmpty
+          ? '$minStr - $maxStr'
+          : (minStr.isNotEmpty ? '>= $minStr' : '<= $maxStr');
+      chips.add((
+        'amount',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, minCents: 0, maxCents: 0),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.startMs > 0 || f.endMs > 0) {
+      final startStr = f.startMs > 0 ? _dateText(f.startMs.toInt()) : '';
+      final endStr = f.endMs > 0 ? _dateText(f.endMs.toInt() - 1) : '';
+      final label = startStr.isNotEmpty && endStr.isNotEmpty
+          ? '$startStr ~ $endStr'
+          : (startStr.isNotEmpty ? '>= $startStr' : '<= $endStr');
+      chips.add((
+        'date',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, startMs: 0, endMs: 0),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.categoryId > 0 || f.groupId > 0) {
+      final label = query.categoryName.isNotEmpty
+          ? query.categoryName
+          : s.filterCategory;
+      chips.add((
+        'category',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, groupId: 0, categoryId: 0),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.accountId > 0) {
+      final label = query.accountName.isNotEmpty
+          ? query.accountName
+          : s.filterAccount;
+      chips.add((
+        'account',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, accountId: 0),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.bxState != -1) {
+      final label = f.bxState == 1
+          ? s.bxPending
+          : (f.bxState == 2 ? s.bxDone : s.bxNot);
+      chips.add((
+        'bx',
+        label,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, bxState: -1),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.hasPhoto) {
+      chips.add((
+        'hasPhoto',
+        s.attrHasPhoto,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, hasPhoto: false),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.hasRefund) {
+      chips.add((
+        'hasRefund',
+        s.attrHasRefund,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, hasRefund: false),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.hasPreferential) {
+      chips.add((
+        'hasDiscount',
+        s.attrHasDiscount,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, hasPreferential: false),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (f.notIncludeOnly) {
+      chips.add((
+        'notInclude',
+        s.attrExcludeBudget,
+        () => _updateQuery(
+          SearchFilterResult(
+            filter: _copyFilter(f, notIncludeOnly: false),
+            bookId: query.bookId,
+            bookName: query.bookName,
+            currency: query.currency,
+            categoryName: query.categoryName,
+            accountName: query.accountName,
+          ),
+        ),
+      ));
+    }
+
+    if (chips.isEmpty) return null;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const Key('searchFilterChipStrip'),
+      padding: const EdgeInsets.fromLTRB(Tokens.s12, Tokens.s8, Tokens.s12, 0),
+      child: Wrap(
+        spacing: Tokens.s8,
+        runSpacing: Tokens.s4,
+        children: <Widget>[
+          for (final (id, label, onRemove) in chips)
+            Container(
+              key: Key('searchFilterChip-$id'),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: Tokens.brFull,
+                border: Border.all(
+                  color: scheme.outlineVariant,
+                  width: Tokens.borderWidth,
+                ),
+              ),
+              padding: const EdgeInsets.only(left: Tokens.s12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: Key('searchFilterChipRemove-$id'),
+                    tooltip: s.removeFilterChipTooltip(label),
+                    onPressed: onRemove,
+                    padding: const EdgeInsets.all(Tokens.s4),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    icon: Icon(
+                      Icons.close,
+                      size: Tokens.iconSm,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _errorView(RstarStrings s) => Center(
@@ -696,14 +1354,26 @@ class _SearchPageState extends State<SearchPage> {
         : (query.currency ?? CurrencyScope.currencyOf(context));
   }
 
-  /// 结果态：「共 N 笔 · 合计 x.xx」+ 结果行（与明细列表同样的行样式）。
+  /// 结果态：「共 N 笔 · 计入支出 x.xx · 计入收入 y.yy」+ 结果行（320dp 自适应折行）。
   ///
   /// 结果行按视口懒构建：`SliverList.builder` 只为可见区 + cacheExtent 内的行
   /// 创建 widget/状态，不随 `_results` 总量增长（图片缩略图接入后不会一次解码全部行）。
   Widget _resultView(RstarStrings s) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     final currency = _targetCurrencyOf(context);
+    final labelStyle = TextStyle(
+      fontSize: Tokens.fontLabel,
+      color: scheme.onSurfaceVariant,
+    );
+    Widget statItem(String label, int cents, MoneyKind kind, Key key) => Wrap(
+      key: key,
+      spacing: Tokens.s4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Text(label, style: labelStyle),
+        MoneyText(cents, size: MoneySize.label, kind: kind, currency: currency),
+      ],
+    );
     return CustomScrollView(
       controller: _scroll,
       slivers: <Widget>[
@@ -720,40 +1390,26 @@ class _SearchPageState extends State<SearchPage> {
                 horizontal: Tokens.s4,
                 vertical: Tokens.s8,
               ),
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  // 右侧组非弹性且封顶，摘要占剩余宽度；金额纯数字贴右。
-                  final maxRight = constraints.maxWidth * 0.6;
-                  return Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          '${s.searchResultSummary(_totalCount)} · '
-                          '${s.totalLabel} ',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: Tokens.fontLabel,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: Tokens.s8),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: maxRight),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: MoneyText(
-                            _totalCents,
-                            size: MoneySize.label,
-                            currency: currency,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
+              child: Wrap(
+                key: const Key('searchSummaryHeader'),
+                spacing: Tokens.s12,
+                runSpacing: Tokens.s4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(s.searchResultSummary(_totalCount), style: labelStyle),
+                  statItem(
+                    s.searchCountedExpense,
+                    _expenseCents,
+                    MoneyKind.expense,
+                    const Key('searchCountedExpenseStat'),
+                  ),
+                  statItem(
+                    s.searchCountedIncome,
+                    _incomeCents,
+                    MoneyKind.income,
+                    const Key('searchCountedIncomeStat'),
+                  ),
+                ],
               ),
             ),
           ),
@@ -808,13 +1464,22 @@ class _SearchPageState extends State<SearchPage> {
       catalogFailed: scope?.catalogFailed ?? false,
       child: DetailListRow(
         detail: detail,
+        styles: _catStyles,
+        selectable: _batch,
+        selected: _selected.contains(detail.id.toInt()),
+        onSelectChanged: _batch
+            ? () => _toggleSelected(detail.id.toInt())
+            : null,
         photos: photos,
-        onPhotoTap: photos.isEmpty
+        onPhotoTap: _batch || photos.isEmpty
             ? null
             : (index) => _openPhotoViewer(detail, photos, index),
-        onTap: detailEditable(detail.detailType)
-            ? () => _openDetail(detail.id)
-            : null,
+        onTap: _batch
+            ? () => _toggleSelected(detail.id.toInt())
+            : (detailEditable(detail.detailType)
+                  ? () => _openDetail(detail.id)
+                  : null),
+        onLongPress: _batch ? null : () => _enterBatch(detail),
       ),
     );
     if (!isLast) {
