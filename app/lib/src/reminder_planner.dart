@@ -1,10 +1,12 @@
-// 本地提醒计划器（F2-06）：把还款日/卡有效期换算成系统提醒。
+// 本地提醒计划器（F2-06 / UX-12）：把还款日/卡到期/自定义提醒换算成系统闹钟。
 //
 // 只做纯本地日期计算；法定节假日/网络不参与。调用方负责是否启用的配置。
 library;
 
 import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'calendar.dart';
 import 'db.dart';
@@ -63,8 +65,11 @@ class CustomReminderItem {
 }
 
 /// 读取自定义提醒（脏值逐项丢弃）。
-Future<List<CustomReminderItem>> loadCustomReminders() async {
-  final raw = await getConfig(key: kCustomRemindersKey);
+Future<List<CustomReminderItem>> loadCustomReminders({
+  Future<String> Function(String key)? readConfig,
+}) async {
+  final reader = readConfig ?? ((String key) => getConfig(key: key));
+  final raw = await reader(kCustomRemindersKey);
   if (raw.isEmpty) return const <CustomReminderItem>[];
   try {
     final decoded = jsonDecode(raw);
@@ -78,28 +83,65 @@ Future<List<CustomReminderItem>> loadCustomReminders() async {
 }
 
 /// 保存自定义提醒。
-Future<void> saveCustomReminders(List<CustomReminderItem> items) async {
-  await setConfig(
-    key: kCustomRemindersKey,
-    value: jsonEncode(<Map<String, Object?>>[
-      for (final item in items) item.toJson(),
-    ]),
+Future<void> saveCustomReminders(
+  List<CustomReminderItem> items, {
+  Future<void> Function(String key, String value)? writeConfig,
+}) async {
+  final writer =
+      writeConfig ??
+      ((String key, String value) => setConfig(key: key, value: value));
+  await writer(
+    kCustomRemindersKey,
+    jsonEncode(<Map<String, Object?>>[for (final item in items) item.toJson()]),
   );
 }
 
 /// 本地提醒计划器。
 abstract final class ReminderPlanner {
   /// 读取配置 + 账户，重算并同步系统闹钟。
-  static Future<void> sync(RstarStrings s) async {
+  ///
+  /// 默认 [rethrowErrors] 为 false（兼容 `app_shell` 启动/回前台调用），但仍会
+  /// 通过 `debugPrint` 记录异常绝不静默吞错；交互页面（`ReminderPage`）应传
+  /// `rethrowErrors: true` 并在 UI 层展示本地化错误提示。
+  static Future<void> sync(
+    RstarStrings s, {
+    bool rethrowErrors = false,
+    Future<AppInfo> Function()? loadInfo,
+    Future<AccountsPageDto> Function(int bookId)? loadAccounts,
+    Future<String> Function(String key)? readConfig,
+    Future<bool> Function(List<ScheduledReminder> items)? syncNative,
+  }) async {
     try {
-      final info = await ensureDb();
-      final page = await listAccountsFull(bookId: info.bookId);
-      final repay = await getConfig(key: kRemindRepayKey) == '1';
-      final expiry = await getConfig(key: kRemindExpiryKey) == '1';
-      final repayHour = await _intConfig(kRemindRepayHourKey, 9, 0, 23);
-      final repayMinute = await _intConfig(kRemindRepayMinuteKey, 0, 0, 59);
-      final expiryHour = await _intConfig(kRemindExpiryHourKey, 9, 0, 23);
-      final expiryMinute = await _intConfig(kRemindExpiryMinuteKey, 0, 0, 59);
+      final info = await (loadInfo ?? ensureDb)();
+      final reader = readConfig ?? ((String key) => getConfig(key: key));
+      final page =
+          await (loadAccounts ?? ((int id) => listAccountsFull(bookId: id)))(
+            info.bookId,
+          );
+      final repay = await reader(kRemindRepayKey) == '1';
+      final expiry = await reader(kRemindExpiryKey) == '1';
+      final repayHour = await _intConfig(kRemindRepayHourKey, 9, 0, 23, reader);
+      final repayMinute = await _intConfig(
+        kRemindRepayMinuteKey,
+        0,
+        0,
+        59,
+        reader,
+      );
+      final expiryHour = await _intConfig(
+        kRemindExpiryHourKey,
+        9,
+        0,
+        23,
+        reader,
+      );
+      final expiryMinute = await _intConfig(
+        kRemindExpiryMinuteKey,
+        0,
+        0,
+        59,
+        reader,
+      );
       final now = DateTime.now();
       final items = <ScheduledReminder>[];
       for (final a in page.accounts) {
@@ -147,7 +189,7 @@ abstract final class ReminderPlanner {
           }
         }
       }
-      for (final custom in await loadCustomReminders()) {
+      for (final custom in await loadCustomReminders(readConfig: reader)) {
         final at = _nextDaily(now, custom.hour, custom.minute);
         items.add(
           ScheduledReminder(
@@ -161,9 +203,10 @@ abstract final class ReminderPlanner {
         );
       }
       items.sort((a, b) => a.timeMs.compareTo(b.timeMs));
-      await PlatformChannel.syncReminders(items);
-    } catch (_) {
-      // 提醒失败不影响记账主流程。
+      await (syncNative ?? PlatformChannel.syncReminders)(items);
+    } catch (e, st) {
+      debugPrint('[reminder] sync failed: $e\n$st');
+      if (rethrowErrors) rethrow;
     }
   }
 
@@ -172,8 +215,9 @@ abstract final class ReminderPlanner {
     int fallback,
     int min,
     int max,
+    Future<String> Function(String key) reader,
   ) async {
-    final raw = int.tryParse(await getConfig(key: key));
+    final raw = int.tryParse(await reader(key));
     return (raw ?? fallback).clamp(min, max);
   }
 

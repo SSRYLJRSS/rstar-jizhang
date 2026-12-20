@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,8 +26,18 @@ object ReminderScheduler {
     private const val CHANNEL_ALARM_ID = "scheduled_alarms"
     private const val REQ_BASE = 5200
 
-    /** 同步全部提醒：先取消旧闹钟，再按新列表挂起并持久化。 */
-    fun sync(context: Context, items: List<Map<String, Any?>>) {
+    /** 统一校验通知总开关与 API 33+ POST_NOTIFICATIONS 运行时授权。 */
+    fun hasNotificationPermission(context: Context): Boolean {
+        val manager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!manager.areNotificationsEnabled()) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 同步全部提醒：先取消旧闹钟，再按新列表挂起并持久化；返回当前通知权限是否可用。 */
+    fun sync(context: Context, items: List<Map<String, Any?>>): Boolean {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val old = readItems(sp.getString(KEY_ITEMS, null))
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -75,13 +86,18 @@ object ReminderScheduler {
                         time,
                         alarmIntent(context, id)
                     )
-                } catch (_: Exception) {
+                } catch (fallbackErr: Exception) {
+                    android.util.Log.w(
+                        "RSTAR",
+                        "reminder $id fallback failed: ${fallbackErr.message}"
+                    )
                 }
             } catch (e: Exception) {
                 android.util.Log.w("RSTAR", "reminder $id schedule failed: ${e.message}")
             }
         }
         sp.edit().putString(KEY_ITEMS, kept.toString()).apply()
+        return hasNotificationPermission(context)
     }
 
     fun cancelAll(context: Context) {

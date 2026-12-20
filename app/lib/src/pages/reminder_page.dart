@@ -1,7 +1,9 @@
-// 通知与提醒（v8 合并版）：每日记账提醒 + 还款/卡到期时间 + 自定义提醒。
+// 通知与提醒（v8 / WP-12a）：每日记账提醒 + 还款/卡到期时间 + 自定义提醒。
 //
 // 系统侧由 AlarmManager 挂单次闹钟，开机/升级自动恢复；精确闹钟无权限时
 // 降级为不精确（ADR-0053）。自定义提醒默认每天重复、可选响铃。
+// WP-12a：监听回前台刷新权限状态、校验/回显通知权限拒绝、删除确认、
+// 新增弹窗改独立 StatefulWidget 防控制器早释放、sync 传 rethrowErrors: true。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -16,13 +18,40 @@ import '../rust/api.dart';
 /// 通知与提醒设置页。
 class ReminderPage extends StatefulWidget {
   /// 创建页面。
-  const ReminderPage({super.key});
+  const ReminderPage({
+    super.key,
+    this.readConfig,
+    this.writeConfig,
+    this.loadDailyEnabled,
+    this.scheduleDaily,
+    this.cancelDaily,
+    this.canScheduleExact,
+    this.openExactSettings,
+    this.loadNotificationState,
+    this.ensureNotifPermission,
+    this.openNotifSettings,
+    this.syncReminders,
+  });
+
+  /// 测试可注入依赖（null = 走真实 bridge / PlatformChannel）。
+  final Future<String> Function(String key)? readConfig;
+  final Future<void> Function(String key, String value)? writeConfig;
+  final Future<bool> Function()? loadDailyEnabled;
+  final Future<bool> Function(int hour, int minute)? scheduleDaily;
+  final Future<bool> Function()? cancelDaily;
+  final Future<bool> Function()? canScheduleExact;
+  final Future<bool> Function()? openExactSettings;
+  final Future<NotificationState?> Function()? loadNotificationState;
+  final Future<bool> Function()? ensureNotifPermission;
+  final Future<bool> Function()? openNotifSettings;
+  final Future<void> Function(RstarStrings s)? syncReminders;
 
   @override
   State<ReminderPage> createState() => _ReminderPageState();
 }
 
-class _ReminderPageState extends State<ReminderPage> {
+class _ReminderPageState extends State<ReminderPage>
+    with WidgetsBindingObserver {
   static const String _hourKey = 'daily_reminder_hour';
   static const String _minuteKey = 'daily_reminder_minute';
 
@@ -37,34 +66,90 @@ class _ReminderPageState extends State<ReminderPage> {
   int _expiryMinute = 0;
   List<CustomReminderItem> _custom = const <CustomReminderItem>[];
   bool _exactOk = true;
+  bool _notifOk = true;
   bool _loading = true;
   bool _busy = false;
+  String? _error;
+
+  Future<String> _read(String key) =>
+      (widget.readConfig ?? ((String k) => getConfig(key: k)))(key);
+
+  Future<void> _write(String key, String value) =>
+      (widget.writeConfig ??
+      ((String k, String v) => setConfig(key: k, value: v)))(key, value);
+
+  Future<void> _syncPlanner(RstarStrings s) =>
+      (widget.syncReminders ??
+      ((RstarStrings str) =>
+          ReminderPlanner.sync(str, rethrowErrors: true)))(s);
+
+  Future<bool> _openNotificationSettings() =>
+      (widget.openNotifSettings ?? PlatformChannel.openNotificationSettings)();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+    }
+  }
+
+  Future<void> _refreshPermissions() async {
     try {
-      final hour = int.tryParse(await getConfig(key: _hourKey));
-      final minute = int.tryParse(await getConfig(key: _minuteKey));
-      final enabled = await PlatformChannel.dailyReminderEnabled();
-      final repay = await getConfig(key: kRemindRepayKey) == '1';
-      final expiry = await getConfig(key: kRemindExpiryKey) == '1';
-      final repayHour = int.tryParse(await getConfig(key: kRemindRepayHourKey));
-      final repayMinute = int.tryParse(
-        await getConfig(key: kRemindRepayMinuteKey),
-      );
-      final expiryHour = int.tryParse(
-        await getConfig(key: kRemindExpiryHourKey),
-      );
-      final expiryMinute = int.tryParse(
-        await getConfig(key: kRemindExpiryMinuteKey),
-      );
-      final custom = await loadCustomReminders();
-      final exact = await PlatformChannel.canScheduleExactAlarms();
+      final exact =
+          await (widget.canScheduleExact ??
+              PlatformChannel.canScheduleExactAlarms)();
+      final notifState =
+          await (widget.loadNotificationState ??
+              PlatformChannel.notificationState)();
+      if (!mounted) return;
+      setState(() {
+        _exactOk = exact;
+        if (notifState != null) {
+          _notifOk = notifState.permissionGranted;
+        }
+      });
+    } catch (e) {
+      debugPrint('[reminder] refresh permissions failed: $e');
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final hour = int.tryParse(await _read(_hourKey));
+      final minute = int.tryParse(await _read(_minuteKey));
+      final enabled =
+          await (widget.loadDailyEnabled ??
+              PlatformChannel.dailyReminderEnabled)();
+      final repay = await _read(kRemindRepayKey) == '1';
+      final expiry = await _read(kRemindExpiryKey) == '1';
+      final repayHour = int.tryParse(await _read(kRemindRepayHourKey));
+      final repayMinute = int.tryParse(await _read(kRemindRepayMinuteKey));
+      final expiryHour = int.tryParse(await _read(kRemindExpiryHourKey));
+      final expiryMinute = int.tryParse(await _read(kRemindExpiryMinuteKey));
+      final custom = await loadCustomReminders(readConfig: _read);
+      final exact =
+          await (widget.canScheduleExact ??
+              PlatformChannel.canScheduleExactAlarms)();
+      final notifState =
+          await (widget.loadNotificationState ??
+              PlatformChannel.notificationState)();
       if (!mounted) return;
       setState(() {
         _hour = (hour ?? 20).clamp(0, 23);
@@ -78,94 +163,148 @@ class _ReminderPageState extends State<ReminderPage> {
         _expiryMinute = (expiryMinute ?? 0).clamp(0, 59);
         _custom = custom;
         _exactOk = exact;
+        if (notifState != null) {
+          _notifOk = notifState.permissionGranted;
+        }
         _loading = false;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      final s = stringsOf(context);
+      setState(() {
+        _error = userError(e, s, fallback: s.reminderLoadFailed);
+        _loading = false;
+      });
     }
+  }
+
+  void _showNotifDenied(RstarStrings s) {
+    if (!mounted) return;
+    setState(() => _notifOk = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(s.reminderNotifPermDenied),
+          action: SnackBarAction(
+            label: s.reminderGoSettings,
+            onPressed: _openNotificationSettings,
+          ),
+        ),
+      );
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<bool> _checkNotifPermission(RstarStrings s) async {
+    final granted =
+        await (widget.ensureNotifPermission ??
+            PlatformChannel.ensureNotificationPermission)();
+    if (!mounted) return granted;
+    setState(() => _notifOk = granted);
+    if (!granted) _showNotifDenied(s);
+    return granted;
   }
 
   Future<void> _toggle(bool value) async {
     final s = stringsOf(context);
     setState(() => _busy = true);
     try {
+      bool? permGranted;
       if (value) {
-        await PlatformChannel.scheduleDailyReminder(
-          hour: _hour,
-          minute: _minute,
-        );
-        await setConfig(key: _hourKey, value: '$_hour');
-        await setConfig(key: _minuteKey, value: '$_minute');
+        final schedule =
+            widget.scheduleDaily ??
+            ((int h, int m) =>
+                PlatformChannel.scheduleDailyReminder(hour: h, minute: m));
+        permGranted = await schedule(_hour, _minute);
+        await _write(_hourKey, '$_hour');
+        await _write(_minuteKey, '$_minute');
       } else {
-        await PlatformChannel.cancelDailyReminder();
+        await (widget.cancelDaily ?? PlatformChannel.cancelDailyReminder)();
       }
       if (!mounted) return;
       setState(() {
         _enabled = value;
+        if (permGranted != null) _notifOk = permGranted;
         _busy = false;
       });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(value ? s.reminderScheduled : s.reminderCancelled),
-          ),
-        );
+      if (value && permGranted == false) {
+        _showNotifDenied(s);
+      } else {
+        _toast(value ? s.reminderScheduled : s.reminderCancelled);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
-        );
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
     }
   }
 
-  /// 开关还款/有效期提醒并重算系统闹钟。
+  /// 开关还款/有效期提醒并校验通知权限、重算系统闹钟。
   Future<void> _toggleScheduled(String key, bool value) async {
+    final s = stringsOf(context);
     setState(() {
       if (key == kRemindRepayKey) _repayEnabled = value;
       if (key == kRemindExpiryKey) _expiryEnabled = value;
     });
-    final s = stringsOf(context);
     try {
-      await setConfig(key: key, value: value ? '1' : '0');
+      final permOk = value ? await _checkNotifPermission(s) : true;
+      await _write(key, value ? '1' : '0');
       if (!mounted) return;
-      await ReminderPlanner.sync(s);
+      await _syncPlanner(s);
+      if (value && !permOk && mounted) {
+        _showNotifDenied(s);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         if (key == kRemindRepayKey) _repayEnabled = !value;
         if (key == kRemindExpiryKey) _expiryEnabled = !value;
       });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
-        );
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
     }
   }
 
   Future<void> _pickTime() async {
+    final s = stringsOf(context);
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: _hour, minute: _minute),
     );
     if (picked == null || !mounted) return;
+    final prevHour = _hour;
+    final prevMinute = _minute;
     setState(() {
       _hour = picked.hour;
       _minute = picked.minute;
     });
-    if (_enabled) {
-      await PlatformChannel.scheduleDailyReminder(
-        hour: picked.hour,
-        minute: picked.minute,
-      );
+    try {
+      bool? permGranted;
+      if (_enabled) {
+        final schedule =
+            widget.scheduleDaily ??
+            ((int h, int m) =>
+                PlatformChannel.scheduleDailyReminder(hour: h, minute: m));
+        permGranted = await schedule(picked.hour, picked.minute);
+      }
+      await _write(_hourKey, '${picked.hour}');
+      await _write(_minuteKey, '${picked.minute}');
+      if (mounted && permGranted == false) {
+        _showNotifDenied(s);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _hour = prevHour;
+        _minute = prevMinute;
+      });
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
     }
-    await setConfig(key: _hourKey, value: '${picked.hour}');
-    await setConfig(key: _minuteKey, value: '${picked.minute}');
   }
 
   /// 还款 / 到期提醒的自定义时间。
@@ -182,117 +321,82 @@ class _ReminderPageState extends State<ReminderPage> {
       initialTime: TimeOfDay(hour: hour, minute: minute),
     );
     if (picked == null || !mounted) return;
-    await setConfig(key: hourKey, value: '${picked.hour}');
-    await setConfig(key: minuteKey, value: '${picked.minute}');
-    setState(() {
-      if (repay) {
-        _repayHour = picked.hour;
-        _repayMinute = picked.minute;
-      } else {
-        _expiryHour = picked.hour;
-        _expiryMinute = picked.minute;
-      }
-    });
-    await ReminderPlanner.sync(s);
+    try {
+      await _write(hourKey, '${picked.hour}');
+      await _write(minuteKey, '${picked.minute}');
+      if (!mounted) return;
+      setState(() {
+        if (repay) {
+          _repayHour = picked.hour;
+          _repayMinute = picked.minute;
+        } else {
+          _expiryHour = picked.hour;
+          _expiryMinute = picked.minute;
+        }
+      });
+      await _syncPlanner(s);
+    } catch (e) {
+      if (!mounted) return;
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
+    }
   }
 
   Future<void> _addCustom() async {
     final s = stringsOf(context);
-    final name = TextEditingController();
-    var hour = 9;
-    var minute = 0;
-    var alarm = false;
-    var error = '';
-    final saved = await showDialog<bool>(
+    final created = await showDialog<CustomReminderItem>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(s.reminderCustomAdd),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextField(
-                  controller: name,
-                  autofocus: true,
-                  maxLength: 40,
-                  decoration: InputDecoration(
-                    labelText: s.reminderCustomName,
-                    errorText: error.isEmpty ? null : error,
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.schedule_outlined),
-                  title: Text(s.reminderCustomDaily),
-                  trailing: Text(
-                    '${hour.toString().padLeft(2, '0')}:'
-                    '${minute.toString().padLeft(2, '0')}',
-                  ),
-                  onTap: () async {
-                    final picked = await showTimePicker(
-                      context: ctx,
-                      initialTime: TimeOfDay(hour: hour, minute: minute),
-                    );
-                    if (picked == null) return;
-                    setLocal(() {
-                      hour = picked.hour;
-                      minute = picked.minute;
-                    });
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: alarm,
-                  onChanged: (v) => setLocal(() => alarm = v),
-                  title: Text(s.reminderCustomAlarm),
-                ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (name.text.trim().isEmpty) {
-                  setLocal(() => error = s.reminderCustomName);
-                  return;
-                }
-                Navigator.of(ctx).pop(true);
-              },
-              child: Text(s.save),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _AddCustomReminderDialog(),
     );
-    final text = name.text.trim();
-    name.dispose();
-    if (saved != true || !mounted) return;
-    final items = <CustomReminderItem>[
-      ..._custom,
-      CustomReminderItem(
-        id: DateTime.now().millisecondsSinceEpoch % 1000000,
-        name: text,
-        hour: hour,
-        minute: minute,
-        alarm: alarm,
-      ),
-    ];
-    await saveCustomReminders(items);
-    setState(() => _custom = items);
-    await ReminderPlanner.sync(s);
+    if (created == null || !mounted) return;
+    final prev = _custom;
+    final next = <CustomReminderItem>[..._custom, created];
+    setState(() => _custom = next);
+    try {
+      final permOk = await _checkNotifPermission(s);
+      await saveCustomReminders(next, writeConfig: _write);
+      if (!mounted) return;
+      await _syncPlanner(s);
+      if (!permOk && mounted) {
+        _showNotifDenied(s);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _custom = prev);
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
+    }
   }
 
   Future<void> _removeCustom(CustomReminderItem item) async {
     final s = stringsOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.reminderCustomDeleteTitle),
+        content: Text(s.reminderCustomDeleteBody(item.name)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final prev = _custom;
     final items = _custom.where((e) => e.id != item.id).toList(growable: false);
-    await saveCustomReminders(items);
     setState(() => _custom = items);
-    if (mounted) await ReminderPlanner.sync(s);
+    try {
+      await saveCustomReminders(items, writeConfig: _write);
+      if (mounted) await _syncPlanner(s);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _custom = prev);
+      _toast(userError(e, s, fallback: s.reminderSaveFailed));
+    }
   }
 
   String _time(int hour, int minute) =>
@@ -306,8 +410,55 @@ class _ReminderPageState extends State<ReminderPage> {
       appBar: AppBar(title: Text(s.settingsNotifyTitle)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(Tokens.s24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: Tokens.s12),
+                    FilledButton(onPressed: _load, child: Text(s.retry)),
+                  ],
+                ),
+              ),
+            )
           : ListView(
               children: <Widget>[
+                if (!_notifOk)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.s16,
+                      Tokens.s16,
+                      Tokens.s16,
+                      0,
+                    ),
+                    child: Card(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.all(Tokens.s12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              s.reminderNotifPermTitle,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: Tokens.s4),
+                            Text(s.reminderNotifPermDenied),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _openNotificationSettings,
+                                child: Text(s.reminderGoSettings),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 if (!_exactOk)
                   Padding(
                     padding: const EdgeInsets.all(Tokens.s16),
@@ -328,10 +479,9 @@ class _ReminderPageState extends State<ReminderPage> {
                               alignment: Alignment.centerRight,
                               child: TextButton(
                                 onPressed: () async {
-                                  await PlatformChannel.openExactAlarmSettings();
-                                  final ok =
-                                      await PlatformChannel.canScheduleExactAlarms();
-                                  if (mounted) setState(() => _exactOk = ok);
+                                  await (widget.openExactSettings ??
+                                      PlatformChannel.openExactAlarmSettings)();
+                                  await _refreshPermissions();
                                 },
                                 child: Text(s.reminderExactAction),
                               ),
@@ -442,6 +592,108 @@ class _ReminderPageState extends State<ReminderPage> {
                 const SizedBox(height: Tokens.s24),
               ],
             ),
+    );
+  }
+}
+
+/// 独立 StatefulWidget 弹窗：自行管理并释放 [TextEditingController]，
+/// 避免退场动画期间控制器提前 dispose（UI-09）。
+class _AddCustomReminderDialog extends StatefulWidget {
+  const _AddCustomReminderDialog();
+
+  @override
+  State<_AddCustomReminderDialog> createState() =>
+      _AddCustomReminderDialogState();
+}
+
+class _AddCustomReminderDialogState extends State<_AddCustomReminderDialog> {
+  final TextEditingController _name = TextEditingController();
+  int _hour = 9;
+  int _minute = 0;
+  bool _alarm = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(s.reminderCustomAdd),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: _name,
+              autofocus: true,
+              maxLength: 40,
+              decoration: InputDecoration(
+                labelText: s.reminderCustomName,
+                errorText: _error.isEmpty ? null : _error,
+              ),
+              onChanged: (_) {
+                if (_error.isNotEmpty) setState(() => _error = '');
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.schedule_outlined),
+              title: Text(s.reminderCustomDaily),
+              trailing: Text(
+                '${_hour.toString().padLeft(2, '0')}:'
+                '${_minute.toString().padLeft(2, '0')}',
+              ),
+              onTap: () async {
+                final picked = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay(hour: _hour, minute: _minute),
+                );
+                if (picked == null || !mounted) return;
+                setState(() {
+                  _hour = picked.hour;
+                  _minute = picked.minute;
+                });
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _alarm,
+              onChanged: (v) => setState(() => _alarm = v),
+              title: Text(s.reminderCustomAlarm),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final text = _name.text.trim();
+            if (text.isEmpty) {
+              setState(() => _error = s.reminderCustomName);
+              return;
+            }
+            Navigator.of(context).pop(
+              CustomReminderItem(
+                id: DateTime.now().millisecondsSinceEpoch % 1000000,
+                name: text,
+                hour: _hour,
+                minute: _minute,
+                alarm: _alarm,
+              ),
+            );
+          },
+          child: Text(s.save),
+        ),
+      ],
     );
   }
 }

@@ -402,17 +402,26 @@ class MainActivity : FlutterActivity() {
                         ensureNotificationPermission(
                             object : MethodChannel.Result {
                                 override fun success(res: Any?) {
+                                    val granted = res == true &&
+                                        ReminderScheduler.hasNotificationPermission(
+                                            applicationContext
+                                        )
+                                    // 仍挂闹钟以免后续在系统设置开启权限后丢失提醒，
+                                    // 但必须将真实授权结果回传给 Flutter 提示用户。
                                     DailyReminder.schedule(applicationContext, hour, minute)
-                                    result.success(true)
+                                    result.success(granted)
                                 }
                                 override fun error(code: String, msg: String?, details: Any?) {
-                                    // 权限被拒也挂闹钟：通知可能被系统静默，但不影响后续授权。
                                     DailyReminder.schedule(applicationContext, hour, minute)
-                                    result.success(true)
+                                    result.success(false)
                                 }
                                 override fun notImplemented() {
                                     DailyReminder.schedule(applicationContext, hour, minute)
-                                    result.success(true)
+                                    result.success(
+                                        ReminderScheduler.hasNotificationPermission(
+                                            applicationContext
+                                        )
+                                    )
                                 }
                             }
                         )
@@ -421,12 +430,12 @@ class MainActivity : FlutterActivity() {
                         DailyReminder.cancel(applicationContext)
                         result.success(true)
                     }
-                    // v7：一次同步多条账单提醒（还款/到期/年费/预算/备份）。
+                    // v7：一次同步多条账单提醒（还款/到期/年费/预算/备份），回传通知权限状态。
                     "syncReminders" -> {
                         val items = call.argument<List<Map<String, Any?>>>("items")
                             ?: emptyList()
-                        ReminderScheduler.sync(applicationContext, items)
-                        result.success(true)
+                        val notifOk = ReminderScheduler.sync(applicationContext, items)
+                        result.success(notifOk)
                     }
                     "cancelAllReminders" -> {
                         ReminderScheduler.cancelAll(applicationContext)

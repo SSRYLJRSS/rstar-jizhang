@@ -61,10 +61,34 @@ Key cycleSwitchKey(int id) => ValueKey<String>('cycle-switch-$id');
 /// 周期账单页。
 class CyclesPage extends StatefulWidget {
   /// 创建周期账单页。
-  const CyclesPage({super.key, this.loadPage});
+  const CyclesPage({
+    super.key,
+    this.loadPage,
+    this.readConfig,
+    this.writeConfig,
+    this.loadHolidayCached,
+    this.loadHolidayOnline,
+    this.onExecuteEarly,
+  });
 
   /// 数据加载器（null = 走 bridge；测试注入合成数据时跳过到期补跑）。
   final CyclesLoader? loadPage;
+
+  /// 配置读取（null = bridge `getConfig`；测试可注入）。
+  final HolidayConfigReader? readConfig;
+
+  /// 配置写入（null = bridge `setConfig`；测试可注入）。
+  final HolidayConfigWriter? writeConfig;
+
+  /// 节假日只读缓存加载器（测试可注入）。
+  final Future<HolidayYearData> Function(int year)? loadHolidayCached;
+
+  /// 节假日在线加载器（仅在开关开启且缓存缺失时调用；测试可注入）。
+  final Future<HolidayYearData> Function(int year)? loadHolidayOnline;
+
+  /// 提前执行回调（null = bridge `executeCycleEarly`；测试可注入）。
+  final Future<void> Function(CycleRowDto cycle, int nowMs, int nextAfterMs)?
+  onExecuteEarly;
 
   @override
   State<CyclesPage> createState() => _CyclesPageState();
@@ -73,36 +97,79 @@ class CyclesPage extends StatefulWidget {
 class _CyclesPageState extends State<CyclesPage> {
   CyclesPageDto? _page;
 
-  /// 当前页签（0 全部 / 1 周期 / 2 分期）。
+  /// 当前页签（0 全部 / 1 周期 / 2 分期 / 3 亲情卡）。
   int _tab = _tabAll;
 
   String? _error;
 
-  /// 有法定工作日周期因节假日数据不可用被跳过（页面顶部提示）。
-  bool _holidayWarning = false;
+  /// 缺年度节假日缓存而暂停的年份提示（来自 `configs.cycle_holiday_skipped_hint`）。
+  String _skippedHolidayYears = '';
+
+  /// 异步加载代数：丢弃过期 `_reload` 结果防竞态（UI-11）。
+  int _loadGen = 0;
+
+  HolidayConfigReader get _reader =>
+      widget.readConfig ?? ((String k) => getConfig(key: k));
+
+  HolidayConfigWriter get _writer =>
+      widget.writeConfig ??
+      ((String k, String v) => setConfig(key: k, value: v));
+
+  Future<HolidayYearData> _loadCachedYear(int year) =>
+      (widget.loadHolidayCached ??
+      ((int y) =>
+          HolidayService.loadYearDataCached(y, readConfig: _reader)))(year);
+
+  Future<HolidayYearData> _loadOnlineYear(int year) =>
+      (widget.loadHolidayOnline ??
+      ((int y) => HolidayService.loadYearData(
+        y,
+        readConfig: _reader,
+        writeConfig: _writer,
+      )))(year);
 
   @override
   void initState() {
     super.initState();
     // 先出列表（一次读取），再在后台补跑到期序列；避免首帧被补跑/节假日请求卡住。
-    _reload();
-    unawaited(_reload(runDue: true));
+    if (widget.loadPage != null) {
+      _reload();
+    } else {
+      unawaited(_reloadThenRunDue());
+    }
+  }
+
+  Future<void> _reloadThenRunDue() async {
+    await _reload();
+    if (!mounted) return;
+    await _reload(runDue: true);
+  }
+
+  Future<String> _readSkippedHint() async {
+    try {
+      return (await _reader(kCycleHolidaySkippedHintKey)).trim();
+    } catch (_) {
+      return '';
+    }
   }
 
   /// 拉周期列表；`runDue` = 进页/保存后先补跑到期周期（幂等）。
   Future<void> _reload({bool runDue = false}) async {
+    final gen = ++_loadGen;
     try {
       final loader = widget.loadPage;
       final page = loader != null
           ? await loader()
-          : await _loadFromBridge(runDue: runDue);
-      if (!mounted) return;
+          : await _loadFromBridge(runDue: runDue, gen: gen);
+      final skippedHint = await _readSkippedHint();
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _page = page;
+        _skippedHolidayYears = skippedHint;
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final s = stringsOf(context);
       setState(() {
         _error = userError(e, s, fallback: s.loadFailed);
@@ -112,63 +179,65 @@ class _CyclesPageState extends State<CyclesPage> {
   }
 
   /// 生产环境加载：到期补跑 + 列表。
-  Future<CyclesPageDto> _loadFromBridge({required bool runDue}) async {
+  Future<CyclesPageDto> _loadFromBridge({
+    required bool runDue,
+    required int gen,
+  }) async {
     final info = await ensureDb();
     if (runDue) {
       // RP-05：先用本地日历把到期序列展开，再交 Rust 校验/落库；
       // 时区/DST 只在这一层计算，Rust 不再猜日历。
       final before = await listCycles(bookId: info.bookId);
-      await _runDueSchedule(before.rows);
+      await _runDueSchedule(before.rows, gen: gen);
     }
     return listCycles(bookId: info.bookId);
   }
 
   /// 展开并提交到期序列；生成失败不阻断列表展示（下次进页会继续追赶）。
-  Future<void> _runDueSchedule(List<CycleRowDto> rows) async {
+  Future<void> _runDueSchedule(
+    List<CycleRowDto> rows, {
+    required int gen,
+  }) async {
     final now = DateTime.now();
-    // 法定工作日必须先拿到对应年度数据；无缓存/断网时整行跳过，绝不按
-    // 周一至周五硬算（会把春节/调休补班写错）。
-    final years = <int>{
-      for (final row in rows)
-        if (row.workday.toInt() == kCycleWorkdayLegal && row.nextCreateMs > 0)
-          DateTime.fromMillisecondsSinceEpoch(row.nextCreateMs.toInt()).year,
-    };
+    final years = requiredHolidayYearsForDueCycles(rows, now);
+    final online = await isHolidayOnlineEnabled(readConfig: _reader);
     final holidayByYear = <int, HolidayYearData>{};
     for (final year in years) {
-      holidayByYear[year] = await HolidayService.loadYearData(year);
+      final cached = await _loadCachedYear(year);
+      if (cached.available || !online) {
+        holidayByYear[year] = cached;
+      } else {
+        holidayByYear[year] = await _loadOnlineYear(year);
+      }
     }
     final mergedHolidays = <String, bool>{
       for (final data in holidayByYear.values) ...data.overrides,
     };
-    bool availableThrough(int nextMs) {
-      if (nextMs <= 0) return true;
-      final startYear = DateTime.fromMillisecondsSinceEpoch(nextMs).year;
-      for (var y = startYear; y <= now.year; y++) {
-        if (holidayByYear[y]?.available != true) return false;
-      }
-      return true;
-    }
 
+    final hadHint = (await _readSkippedHint()).isNotEmpty;
+    final missingYears = <int>{};
     final plans = <CycleScheduleDto>[];
-    var skippedWorkday = 0;
     for (final row in rows) {
-      final workday = row.workday.toInt();
-      final available =
-          workday != kCycleWorkdayLegal ||
-          availableThrough(row.nextCreateMs.toInt());
-      if (workday == kCycleWorkdayLegal && !available) {
-        skippedWorkday++;
+      final missing = missingHolidayYearsForRow(
+        row,
+        now: now,
+        holidayByYear: holidayByYear,
+      );
+      if (missing.isNotEmpty) {
+        missingYears.addAll(missing);
+        continue;
       }
-      // 与首页补跑共用同一到期计划（含跳过导入/暂停/缺日历）。
+      // 与首页补跑共用同一到期计划（含跳过导入/暂停/isError/缺日历）。
       final plan = planDueCycleRow(
         row,
         now: now,
         holidays: mergedHolidays,
-        holidaysAvailable: available,
+        holidaysAvailable: true,
       );
       if (plan == null) continue;
       final occurrences = plan.occurrences;
       final next = plan.nextAfter;
+      final workday = row.workday.toInt();
       // 亲情卡：每期只补「目标余额 − 当前余额」的差额，不生成收入/支出。
       if (row.cycleType.toInt() == 3) {
         // 每期都带紧邻的下期时间：后端以持久化游标做条件推进，
@@ -180,7 +249,7 @@ class _CyclesPageState extends State<CyclesPage> {
             row.num.toInt(),
             workday: workday,
             holidays: mergedHolidays,
-            holidaysAvailable: available,
+            holidaysAvailable: true,
           );
           try {
             await runFamilyCycle(
@@ -203,20 +272,85 @@ class _CyclesPageState extends State<CyclesPage> {
         ),
       );
     }
-    if (mounted && skippedWorkday > 0) {
-      setState(() => _holidayWarning = true);
-    }
-    if (plans.isEmpty) return;
-    try {
-      final report = await runCyclesWithSchedule(
-        items: plans,
-        nowMs: now.millisecondsSinceEpoch,
-      );
-      if (mounted && report.skippedWorkday > 0) {
-        setState(() => _holidayWarning = true);
+
+    var generated = 0;
+    var scheduleFailed = false;
+    if (plans.isNotEmpty) {
+      try {
+        final report = await runCyclesWithSchedule(
+          items: plans,
+          nowMs: now.millisecondsSinceEpoch,
+        );
+        generated = report.generated.toInt();
+      } catch (e) {
+        scheduleFailed = true;
+        debugPrint('[cycles] schedule failed: $e');
       }
+    }
+
+    // 仅在缺失时写提示年份；无缺失且执行未失败时自动清除提示并提示补跑结果。
+    if (missingYears.isNotEmpty) {
+      final sorted = missingYears.toList()..sort();
+      final hint = sorted.join(',');
+      try {
+        await _writer(kCycleHolidaySkippedHintKey, hint);
+      } catch (e) {
+        debugPrint('[cycles] write skipped hint failed: $e');
+      }
+      if (mounted && gen == _loadGen) {
+        setState(() => _skippedHolidayYears = hint);
+      }
+    } else if (!scheduleFailed) {
+      if (hadHint) {
+        try {
+          await _writer(kCycleHolidaySkippedHintKey, '');
+        } catch (e) {
+          debugPrint('[cycles] clear skipped hint failed: $e');
+        }
+        if (mounted && gen == _loadGen) {
+          setState(() => _skippedHolidayYears = '');
+          if (generated > 0) {
+            final s = stringsOf(context);
+            _toast(s.cycleHolidayBackfillDone(generated));
+          }
+        }
+      }
+    }
+  }
+
+  /// 横幅点击「开启或查看」：弹 A16 同意框，开启后立即重跑补齐缓存。
+  Future<void> _onSkippedBannerAction() async {
+    final s = stringsOf(context);
+    final online = await isHolidayOnlineEnabled(readConfig: _reader);
+    if (!mounted) return;
+    if (online) {
+      await _reload(runDue: true);
+      return;
+    }
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.holidayOnlineConsentTitle),
+        content: Text(s.holidayOnlineConsentBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.holidayOnlineConsentAgree),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+    try {
+      await _writer(kHolidayOnlineEnabledKey, '1');
+      await _reload(runDue: true);
     } catch (e) {
-      debugPrint('[cycles] schedule failed: $e');
+      if (!mounted) return;
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -253,7 +387,11 @@ class _CyclesPageState extends State<CyclesPage> {
         duration: Tokens.sheetDuration,
         curve: Tokens.pageCurve,
       ),
-      builder: (_) => _CycleFormSheet(edit: edit, accounts: page.accounts),
+      builder: (_) => _CycleFormSheet(
+        edit: edit,
+        accounts: page.accounts,
+        loadHolidayOnline: _loadOnlineYear,
+      ),
     );
     if (saved == true && mounted) await _reload(runDue: true);
   }
@@ -333,19 +471,41 @@ class _CyclesPageState extends State<CyclesPage> {
     });
   }
 
-  /// 提前执行一期（下一期从当前时刻按本地日历推进）。
+  /// 提前执行一期（B10：先二次确认；下一期从当前时刻按本地日历推进）。
   Future<void> _executeEarly(CycleRowDto c) async {
     final s = stringsOf(context);
+    final label = c.name.isEmpty ? s.emptyList : c.name;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.cycleRunNowConfirmTitle),
+        content: Text(s.cycleRunNowConfirmBody(label)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.cycleRunNowConfirmAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     final workday = c.workday.toInt();
     final now = DateTime.now();
-    var holidays = const <String, bool>{};
+    final holidays = <String, bool>{};
     if (workday == kCycleWorkdayLegal) {
-      final data = await HolidayService.loadYearData(now.year);
-      if (!data.available) {
-        _toast(s.workdayUnavailable);
-        return;
+      final years = holidayYearsForAlignment(now);
+      for (final y in years) {
+        final data = await _loadOnlineYear(y);
+        if (!data.available) {
+          _toast(s.workdayUnavailable);
+          return;
+        }
+        holidays.addAll(data.overrides);
       }
-      holidays = data.overrides;
     }
     final next = nextAfterLastOccurrence(
       now.millisecondsSinceEpoch,
@@ -355,12 +515,15 @@ class _CyclesPageState extends State<CyclesPage> {
       holidays: holidays,
       holidaysAvailable: true,
     );
+    final override = widget.onExecuteEarly;
     await _run(
-      () => executeCycleEarly(
-        id: c.id,
-        nowMs: now.millisecondsSinceEpoch,
-        nextAfterMs: next,
-      ),
+      () => override != null
+          ? override(c, now.millisecondsSinceEpoch, next)
+          : executeCycleEarly(
+              id: c.id,
+              nowMs: now.millisecondsSinceEpoch,
+              nextAfterMs: next,
+            ),
     );
   }
 
@@ -400,8 +563,9 @@ class _CyclesPageState extends State<CyclesPage> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: <Widget>[
-                if (_holidayWarning)
+                if (_skippedHolidayYears.isNotEmpty)
                   Container(
+                    key: const ValueKey<String>('cycle-holiday-skipped-banner'),
                     width: double.infinity,
                     margin: const EdgeInsets.fromLTRB(
                       Tokens.s16,
@@ -409,18 +573,32 @@ class _CyclesPageState extends State<CyclesPage> {
                       Tokens.s16,
                       0,
                     ),
-                    padding: const EdgeInsets.all(Tokens.s12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.s12,
+                      vertical: Tokens.s8,
+                    ),
                     decoration: BoxDecoration(
                       color: Tokens.warnOf(context)
                           .withValues(alpha: Tokens.alphaSoft),
                       borderRadius: Tokens.br8,
                     ),
-                    child: Text(
-                      s.cycleWorkdaySkipped,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: Tokens.warnOf(context),
-                      ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            s.cycleHolidaySkippedBanner(_skippedHolidayYears),
+                            style: TextStyle(
+                              fontSize: Tokens.fontCaption,
+                              color: Tokens.warnOf(context),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s8),
+                        TextButton(
+                          onPressed: _onSkippedBannerAction,
+                          child: Text(s.cycleHolidaySkippedAction),
+                        ),
+                      ],
                     ),
                   ),
                 Padding(
@@ -912,15 +1090,22 @@ class _CycleInfoRow extends StatelessWidget {
   }
 }
 
-/// 新建/编辑周期表单（PickerSheet 内容；IME 避让由 PickerSheet 提供）。
+/// 新建/编辑周期表单（PickerSheet 内容；紧凑键盘 + 固定保存栏 + 弹层内联报错）。
 class _CycleFormSheet extends StatefulWidget {
-  const _CycleFormSheet({this.edit, required this.accounts});
+  const _CycleFormSheet({
+    this.edit,
+    required this.accounts,
+    this.loadHolidayOnline,
+  });
 
   /// 编辑目标（null = 新建；导入历史行不会进入本表单）。
   final CycleRowDto? edit;
 
   /// 账户选择缓存。
   final List<AccountDto> accounts;
+
+  /// 节假日年度数据加载器（默认走 `HolidayService.loadYearData`，遵守隐私开关）。
+  final Future<HolidayYearData> Function(int year)? loadHolidayOnline;
 
   @override
   State<_CycleFormSheet> createState() => _CycleFormSheetState();
@@ -931,6 +1116,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
   final TextEditingController _remark = TextEditingController();
   late final AmountInput _amount;
   bool _amountReady = false;
+  bool _keypadOpen = false;
 
   int get _decimals => CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
 
@@ -968,14 +1154,20 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
   /// 执行次数（endMode=2）。
   int _executeCount = 1;
 
-  /// 法定节假日数据（workday=2 时可用性决定能否保存）。
-  HolidayYearData? _holidayData;
+  /// 首次执行所在年与次年（跨年预对齐）的法定节假日数据。
+  final Map<int, HolidayYearData> _holidayByYear = <int, HolidayYearData>{};
   int _holidayYear = 0;
   bool _holidayLoading = false;
 
   /// 自定义天数 / 执行次数的文本缓存。
   final TextEditingController _numText = TextEditingController(text: '1');
   final TextEditingController _countText = TextEditingController(text: '1');
+
+  /// 内联校验错误（禁止在模态 Sheet 内调底层 SnackBar，UI-08）。
+  String? _formError;
+  String? _nameError;
+  String? _daysError;
+  String? _countError;
 
   /// 账户 id。
   int _accountId = 0;
@@ -998,6 +1190,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
   @override
   void initState() {
     super.initState();
+    _keypadOpen = widget.edit == null;
     if (widget.accounts.isNotEmpty) {
       _accountId = widget.accounts.first.id.toInt();
     }
@@ -1039,23 +1232,43 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     super.dispose();
   }
 
-  /// 拉取首次执行日期所在年度的法定节假日数据（缓存优先）。
+  /// 跨年拉取首次执行日期所在年及次年的法定节假日数据（遵守隐私开关）。
   Future<void> _loadHolidayData() async {
     if (_holidayLoading) return;
+    final targetYear = _firstRun.year;
     setState(() => _holidayLoading = true);
-    final data = await HolidayService.loadYearData(_firstRun.year);
+    final loader = widget.loadHolidayOnline ?? HolidayService.loadYearData;
+    final loaded = <int, HolidayYearData>{};
+    for (final y in holidayYearsForAlignment(_firstRun)) {
+      loaded[y] = await loader(y);
+    }
     if (!mounted) return;
     setState(() {
-      _holidayData = data;
-      _holidayYear = _firstRun.year;
+      _holidayByYear
+        ..clear()
+        ..addAll(loaded);
+      _holidayYear = targetYear;
       _holidayLoading = false;
     });
   }
 
-  bool get _legalWorkdayReady =>
-      _workday != kCycleWorkdayLegal || _holidayData?.available == true;
+  HolidayOverrides get _mergedHolidays => <String, bool>{
+    for (final data in _holidayByYear.values) ...data.overrides,
+  };
 
-  void _onFieldChanged() => setState(() {});
+  bool get _legalWorkdayReady {
+    if (_workday != kCycleWorkdayLegal || _period != kCyclePeriodDay) {
+      return true;
+    }
+    return _holidayByYear[_firstRun.year]?.available == true;
+  }
+
+  void _onFieldChanged() {
+    if (_nameError != null && _name.text.trim().isNotEmpty) {
+      _nameError = null;
+    }
+    setState(() {});
+  }
 
   /// 按当前收支类型拉分类（支出口径 / 收入口径）。
   Future<void> _loadCategories() async {
@@ -1079,11 +1292,9 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     }
   }
 
-  void _toast(String message) {
+  void _setInlineError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    setState(() => _formError = message);
   }
 
   /// 二级分类候选（未选组时列全部）。
@@ -1095,41 +1306,76 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     final s = stringsOf(context);
     final name = _name.text.trim();
     final amount = _amount.cents;
+    final parsedDays = int.tryParse(_numText.text.trim());
+    final parsedCount = int.tryParse(_countText.text.trim());
+    String? nameErr;
+    String? daysErr;
+    String? countErr;
+    String? bannerErr;
+
     if (name.isEmpty) {
-      _toast(s.enterName);
-      return;
+      nameErr = s.cycleNameRequired;
+      bannerErr ??= s.cycleNameRequired;
     }
     if (amount <= 0) {
-      _toast(s.msgEnterAmount);
-      return;
+      bannerErr ??= s.cycleAmountMustPositive;
     }
     if (_accountId <= 0) {
-      _toast(s.msgSelectAccount);
-      return;
+      bannerErr ??= s.msgSelectAccount;
     }
     if (_period == kCyclePeriodCustom &&
-        (int.tryParse(_numText.text.trim()) ?? 0) < 1) {
-      _toast(s.cycleCustomDays);
+        (parsedDays == null || parsedDays < 1 || parsedDays > 3650)) {
+      daysErr = s.cycleCustomDaysInvalid;
+      bannerErr ??= s.cycleCustomDaysInvalid;
+    }
+    if (_period == kCyclePeriodDay &&
+        _workday == kCycleWorkdayLegal &&
+        !_legalWorkdayReady) {
+      bannerErr ??= s.workdayUnavailable;
+    }
+    if (_endMode == 1) {
+      if (_endDate == null) {
+        bannerErr ??= s.cycleEndDate;
+      } else if (_endDate!.isBefore(
+        DateTime(_firstRun.year, _firstRun.month, _firstRun.day),
+      )) {
+        bannerErr ??= s.cycleEndDateBeforeStart;
+      }
+    }
+    if (_endMode == 2 && (parsedCount == null || parsedCount < 1)) {
+      countErr = s.cycleExecuteCount;
+      bannerErr ??= s.cycleExecuteCount;
+    }
+    if (bannerErr != null) {
+      setState(() {
+        _nameError = nameErr;
+        _daysError = daysErr;
+        _countError = countErr;
+        _formError = bannerErr;
+      });
       return;
     }
-    if (_workday == kCycleWorkdayLegal && !_legalWorkdayReady) {
-      _toast(s.workdayUnavailable);
-      return;
-    }
-    if (_endMode == 1 && _endDate == null) {
-      _toast(s.cycleEndDate);
-      return;
-    }
-    if (_endMode == 2 && (int.tryParse(_countText.text.trim()) ?? 0) < 1) {
-      _toast(s.cycleExecuteCount);
-      return;
-    }
-    // 首次执行：本地日 00:00 → UTC 毫秒（时间口径 ADR-8）
-    final firstMs = _firstRun.millisecondsSinceEpoch;
-    setState(() => _saving = true);
+
+    // A10：保存前复用 cycles.dart 对齐 helper 预对齐 first_run_ms（跨年用已加载的双年缓存）。
+    final effectiveWorkday = _period == kCyclePeriodDay ? _workday : 0;
+    final alignedFirst = alignFirstRunForSave(
+      DateTime(_firstRun.year, _firstRun.month, _firstRun.day),
+      period: _period,
+      workday: effectiveWorkday,
+      holidays: _mergedHolidays,
+      holidaysAvailable: _legalWorkdayReady,
+    );
+    final firstMs = alignedFirst.millisecondsSinceEpoch;
+    setState(() {
+      _saving = true;
+      _formError = null;
+      _nameError = null;
+      _daysError = null;
+      _countError = null;
+    });
     try {
       final e = widget.edit;
-      final bookId = e != null ? 0 : (await ensureDb()).bookId;
+      final bookId = (await ensureDb()).bookId;
       await saveCycleV2(
         input: CycleSaveInput(
           id: e?.id ?? 0,
@@ -1138,21 +1384,17 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
           detailType: _detailType,
           amountCents: amount,
           period: _period,
-          num: _period == kCyclePeriodCustom
-              ? int.tryParse(_numText.text.trim()) ?? 1
-              : 1,
+          num: _period == kCyclePeriodCustom ? parsedDays! : 1,
           firstRunMs: firstMs,
           accountId: _accountId,
           groupId: _groupId,
           categoryId: _categoryId,
           remark: _remark.text.trim(),
-          workday: _period == kCyclePeriodDay ? _workday : 0,
+          workday: effectiveWorkday,
           cycleType: e?.cycleType ?? 0,
           endMode: _endMode,
           endMs: _endMode == 1 ? (_endDate?.millisecondsSinceEpoch ?? 0) : 0,
-          executeCount: _endMode == 2
-              ? int.tryParse(_countText.text.trim()) ?? 1
-              : 1,
+          executeCount: _endMode == 2 ? parsedCount! : 1,
           planId: e?.planId ?? 0,
           planSeq: e?.planSeq ?? 0,
           planKind: e?.planKind ?? 0,
@@ -1163,7 +1405,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     } catch (err) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      _setInlineError(userError(err, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -1177,9 +1419,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     );
     if (picked == null || !mounted) return;
     setState(() => _firstRun = DateTime(picked.year, picked.month, picked.day));
-    if (_workday == kCycleWorkdayLegal &&
-        _holidayData != null &&
-        _firstRun.year != _holidayYear) {
+    if (_workday == kCycleWorkdayLegal && _firstRun.year != _holidayYear) {
       _loadHolidayData();
     }
   }
@@ -1194,318 +1434,363 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       lastDate: DateTime(2100),
     );
     if (picked == null || !mounted) return;
-    setState(() => _endDate = DateTime(picked.year, picked.month, picked.day));
+    setState(() {
+      _endDate = DateTime(picked.year, picked.month, picked.day);
+      _formError = null;
+    });
   }
 
   /// 首次执行日期文案 `YYYY-MM-DD`。
   String get _firstRunText =>
       '${_firstRun.year}-${two(_firstRun.month)}-${two(_firstRun.day)}';
 
+  Widget _errorBanner(ColorScheme scheme, String message) => Padding(
+    padding: const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s8, Tokens.s16, 0),
+    child: Text(
+      message,
+      key: const ValueKey<String>('cycle-form-inline-error'),
+      style: TextStyle(fontSize: Tokens.fontCaption, color: scheme.error),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    // 禁用态必须看得见：名称空 / 金额 0（或账户缺失）时保存键置灰
-    final accountOk = widget.accounts.isEmpty || _accountId > 0;
-    final canSave =
-        _name.text.trim().isNotEmpty &&
-        _amount.cents > 0 &&
-        accountOk &&
-        _legalWorkdayReady &&
-        (_period != kCyclePeriodCustom ||
-            (int.tryParse(_numText.text.trim()) ?? 0) > 0) &&
-        (_endMode != 1 || _endDate != null) &&
-        (_endMode != 2 || (int.tryParse(_countText.text.trim()) ?? 0) > 0) &&
-        !_saving;
     return PickerSheet(
       title: _isEdit ? s.editCycle : s.newCycle,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          0,
-          Tokens.s16,
-          Tokens.s24,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            SectionHeader(
-              s.cycleName,
+      scrollable: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
-                Tokens.s12,
-                Tokens.s4,
-                Tokens.s8,
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s16,
               ),
-            ),
-            AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              child: TextField(
-                controller: _name,
-                textInputAction: TextInputAction.done,
-                decoration: cardInputDecoration(hint: s.nameHint),
-              ),
-            ),
-            SectionHeader(s.detailTypeLabel),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[s.kindExpense, s.kindIncome],
-                selectedIndex: _detailType,
-                onChanged: (index) {
-                  setState(() {
-                    _detailType = index;
-                    _groupId = 0;
-                    _categoryId = 0;
-                  });
-                  _loadCategories();
-                },
-              ),
-            ),
-            SectionHeader(s.cycleAmount),
-            // 金额行（点击行的任意处都无副作用；键盘常驻下方）
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Tokens.s16,
-                    vertical: Tokens.s8,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SectionHeader(
+                    s.cycleName,
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.s4,
+                      Tokens.s12,
+                      Tokens.s4,
+                      Tokens.s8,
+                    ),
                   ),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          s.cycleAmount,
-                          style: theme.textTheme.bodyMedium,
-                        ),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                    child: TextField(
+                      controller: _name,
+                      textInputAction: TextInputAction.done,
+                      decoration: cardInputDecoration(hint: s.nameHint)
+                          .copyWith(errorText: _nameError),
+                    ),
+                  ),
+                  SectionHeader(s.detailTypeLabel),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[s.kindExpense, s.kindIncome],
+                      selectedIndex: _detailType,
+                      onChanged: (index) {
+                        setState(() {
+                          _detailType = index;
+                          _groupId = 0;
+                          _categoryId = 0;
+                        });
+                        _loadCategories();
+                      },
+                    ),
+                  ),
+                  SectionHeader(s.cycleAmount),
+                  // 点击金额行展开/收起紧凑数字键盘（UI-23）。
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    onTap: () {
+                      FocusScope.of(context).unfocus();
+                      setState(() => _keypadOpen = !_keypadOpen);
+                    },
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: Tokens.rowHeight,
                       ),
-                      Text(
-                        _amount.isEmpty
-                            ? _amount.emptyDisplay
-                            : _amount.display,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: Tokens.fontTitle,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.primary,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Tokens.s16,
+                          vertical: Tokens.s8,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                s.cycleAmount,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            ),
+                            Text(
+                              _amount.isEmpty
+                                  ? _amount.emptyDisplay
+                                  : _amount.display,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: Tokens.fontTitle,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
-            const SizedBox(height: Tokens.s12),
-            KeyPad(
-              allowDecimal: _decimals == 2,
-              onDigit: (d) {
-                if (_amount.pushDigit(d)) setState(() {});
-              },
-              onDot: () {
-                if (_amount.pushDot()) setState(() {});
-              },
-              onBackspace: () {
-                if (_amount.pushBackspace()) setState(() {});
-              },
-              againLabel: s.keyAgain,
-              saveLabel: s.save,
-              enabled: !_saving,
-              onSave: canSave ? _save : null,
-            ),
-            SectionHeader(s.cyclePeriod),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[for (var p = 0; p <= 5; p++) s.periodName(p)],
-                selectedIndex: _period,
-                onChanged: (index) => setState(() {
-                  _period = index;
-                  if (index != kCyclePeriodDay) _workday = 0;
-                }),
-              ),
-            ),
-            if (_period == kCyclePeriodCustom) ...<Widget>[
-              SectionHeader(s.cycleCustomDays),
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-                child: TextField(
-                  controller: _numText,
-                  keyboardType: TextInputType.number,
-                  decoration: cardInputDecoration(
-                    hint: 'N',
-                    suffix: s.periodDay,
+                  SectionHeader(s.cyclePeriod),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[
+                        for (var p = 0; p <= 5; p++) s.periodName(p),
+                      ],
+                      selectedIndex: _period,
+                      onChanged: (index) => setState(() {
+                        _period = index;
+                        if (index != kCyclePeriodDay) _workday = 0;
+                        _daysError = null;
+                      }),
+                    ),
                   ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-            ],
-            if (_period == kCyclePeriodDay) ...<Widget>[
-              SectionHeader(s.cycleWorkday),
-              AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                child: PillTabs(
-                  items: <String>[
-                    s.workdayNone,
-                    s.workdayWeekday,
-                    s.workdayLegal,
+                  if (_period == kCyclePeriodCustom) ...<Widget>[
+                    SectionHeader(s.cycleCustomDays),
+                    AppCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s16,
+                      ),
+                      child: TextField(
+                        controller: _numText,
+                        keyboardType: TextInputType.number,
+                        decoration: cardInputDecoration(
+                          hint: 'N',
+                          suffix: s.periodDay,
+                        ).copyWith(errorText: _daysError),
+                        onChanged: (_) => setState(() => _daysError = null),
+                      ),
+                    ),
                   ],
-                  selectedIndex: _workday,
-                  onChanged: (index) {
-                    setState(() => _workday = index);
-                    if (index == kCycleWorkdayLegal) _loadHolidayData();
-                  },
-                ),
-              ),
-              if (_workday == kCycleWorkdayLegal) ...<Widget>[
-                const SizedBox(height: Tokens.s8),
-                if (_holidayLoading)
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(Tokens.s8),
-                      child: CircularProgressIndicator(),
+                  if (_period == kCyclePeriodDay) ...<Widget>[
+                    SectionHeader(s.cycleWorkday),
+                    AppCard(
+                      padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                      child: PillTabs(
+                        items: <String>[
+                          s.workdayNone,
+                          s.workdayWeekday,
+                          s.workdayLegal,
+                        ],
+                        selectedIndex: _workday,
+                        onChanged: (index) {
+                          setState(() => _workday = index);
+                          if (index == kCycleWorkdayLegal) _loadHolidayData();
+                        },
+                      ),
                     ),
+                    if (_workday == kCycleWorkdayLegal) ...<Widget>[
+                      const SizedBox(height: Tokens.s8),
+                      if (_holidayLoading)
+                        const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(Tokens.s8),
+                            child: CircularProgressIndicator(),
+                          ),
+                        )
+                      else if (!_legalWorkdayReady)
+                        Text(
+                          s.workdayUnavailable,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: Tokens.warnOf(context),
+                          ),
+                        ),
+                    ],
+                  ],
+                  SectionHeader(s.cycleEndMode),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[s.endNever, s.cycleEndsOn, s.endCount],
+                      selectedIndex: _endMode,
+                      onChanged: (index) => setState(() {
+                        _endMode = index;
+                        _countError = null;
+                        if (index == 1 && _endDate == null) {
+                          _endDate = _firstRun.add(const Duration(days: 365));
+                        }
+                      }),
+                    ),
+                  ),
+                  if (_endMode == 1) ...<Widget>[
+                    SectionHeader(s.cycleEndDate),
+                    AppCard(
+                      padding: EdgeInsets.zero,
+                      child: GroupedListTile(
+                        icon: Icons.event_busy_outlined,
+                        title: s.cycleEndDate,
+                        subtitle: _endDate == null
+                            ? s.notSet
+                            : '${_endDate!.year}-${two(_endDate!.month)}-${two(_endDate!.day)}',
+                        showChevron: true,
+                        onTap: _pickEndDate,
+                      ),
+                    ),
+                  ],
+                  if (_endMode == 2) ...<Widget>[
+                    SectionHeader(s.cycleExecuteCount),
+                    AppCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s16,
+                      ),
+                      child: TextField(
+                        controller: _countText,
+                        keyboardType: TextInputType.number,
+                        decoration: cardInputDecoration(
+                          hint: '1',
+                          suffix: s.cycleExecuteCount,
+                        ).copyWith(errorText: _countError),
+                        onChanged: (_) => setState(() => _countError = null),
+                      ),
+                    ),
+                  ],
+                  if (_isEdit)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Tokens.s8),
+                      child: Text(
+                        s.cycleScheduleResetHint,
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  SectionHeader(s.firstRun),
+                  AppCard(
+                    padding: EdgeInsets.zero,
+                    child: GroupedListTile(
+                      icon: Icons.calendar_today_outlined,
+                      title: s.firstRun,
+                      subtitle: _firstRunText,
+                      showChevron: true,
+                      onTap: _pickFirstRun,
+                    ),
+                  ),
+                  SectionHeader(s.accountLabel),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[for (final a in widget.accounts) a.name],
+                      selectedIndex: widget.accounts.indexWhere(
+                        (a) => a.id.toInt() == _accountId,
+                      ),
+                      onChanged: (index) => setState(
+                        () => _accountId = widget.accounts[index].id.toInt(),
+                      ),
+                    ),
+                  ),
+                  SectionHeader(s.groupLabel),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[for (final g in _groups) g.name],
+                      selectedIndex: _groups.indexWhere(
+                        (g) => g.id.toInt() == _groupId,
+                      ),
+                      onChanged: (index) => setState(() {
+                        _groupId = _groups[index].id.toInt();
+                        _categoryId = 0;
+                      }),
+                    ),
+                  ),
+                  if (_cats.isNotEmpty) ...<Widget>[
+                    SectionHeader(s.categoryLabel),
+                    AppCard(
+                      padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                      child: PillTabs(
+                        items: <String>[for (final c in _cats) c.name],
+                        selectedIndex: _cats.indexWhere(
+                          (c) => c.id.toInt() == _categoryId,
+                        ),
+                        onChanged: (index) => setState(() {
+                          // 选二级分类即隐含选其所属一级组（模板必须组/分类自洽）
+                          _categoryId = _cats[index].id.toInt();
+                          _groupId = _cats[index].groupId.toInt();
+                        }),
+                      ),
+                    ),
+                  ],
+                  SectionHeader(s.remarkHint),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                    child: TextField(
+                      controller: _remark,
+                      decoration: cardInputDecoration(hint: s.remarkHint),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: Tokens.chipDuration,
+            curve: Tokens.chipCurve,
+            alignment: Alignment.bottomCenter,
+            child: _keypadOpen
+                ? KeyPad(
+                    mode: KeyPadMode.compact,
+                    allowDecimal: _decimals == 2,
+                    onDigit: (d) {
+                      if (_amount.pushDigit(d)) {
+                        setState(() => _formError = null);
+                      }
+                    },
+                    onDot: () {
+                      if (_amount.pushDot()) setState(() => _formError = null);
+                    },
+                    onBackspace: () {
+                      if (_amount.pushBackspace()) {
+                        setState(() => _formError = null);
+                      }
+                    },
+                    onCollapse: () => setState(() => _keypadOpen = false),
+                    againLabel: s.keyAgain,
+                    saveLabel: s.save,
+                    enabled: !_saving,
                   )
-                else if (_holidayData?.available != true)
-                  Text(
-                    s.workdayUnavailable,
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: Tokens.warnOf(context),
-                    ),
-                  ),
-              ],
-            ],
-            SectionHeader(s.cycleEndMode),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[s.endNever, s.cycleEndsOn, s.endCount],
-                selectedIndex: _endMode,
-                onChanged: (index) => setState(() {
-                  _endMode = index;
-                  if (index == 1 && _endDate == null) {
-                    _endDate = _firstRun.add(const Duration(days: 365));
-                  }
-                }),
+                : const SizedBox.shrink(),
+          ),
+          if (_formError != null) _errorBanner(scheme, _formError!),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s16,
+              ),
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(s.save),
               ),
             ),
-            if (_endMode == 1) ...<Widget>[
-              SectionHeader(s.cycleEndDate),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: GroupedListTile(
-                  icon: Icons.event_busy_outlined,
-                  title: s.cycleEndDate,
-                  subtitle: _endDate == null
-                      ? s.notSet
-                      : '${_endDate!.year}-${two(_endDate!.month)}-${two(_endDate!.day)}',
-                  showChevron: true,
-                  onTap: _pickEndDate,
-                ),
-              ),
-            ],
-            if (_endMode == 2) ...<Widget>[
-              SectionHeader(s.cycleExecuteCount),
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-                child: TextField(
-                  controller: _countText,
-                  keyboardType: TextInputType.number,
-                  decoration: cardInputDecoration(
-                    hint: '1',
-                    suffix: s.cycleExecuteCount,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-            ],
-            if (_isEdit)
-              Padding(
-                padding: const EdgeInsets.only(top: Tokens.s8),
-                child: Text(
-                  s.cycleScheduleResetHint,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            SectionHeader(s.firstRun),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: GroupedListTile(
-                icon: Icons.calendar_today_outlined,
-                title: s.firstRun,
-                subtitle: _firstRunText,
-                showChevron: true,
-                onTap: _pickFirstRun,
-              ),
-            ),
-            SectionHeader(s.accountLabel),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[for (final a in widget.accounts) a.name],
-                selectedIndex: widget.accounts.indexWhere(
-                  (a) => a.id.toInt() == _accountId,
-                ),
-                onChanged: (index) => setState(
-                  () => _accountId = widget.accounts[index].id.toInt(),
-                ),
-              ),
-            ),
-            SectionHeader(s.groupLabel),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[for (final g in _groups) g.name],
-                selectedIndex: _groups.indexWhere(
-                  (g) => g.id.toInt() == _groupId,
-                ),
-                onChanged: (index) => setState(() {
-                  _groupId = _groups[index].id.toInt();
-                  _categoryId = 0;
-                }),
-              ),
-            ),
-            if (_cats.isNotEmpty) ...<Widget>[
-              SectionHeader(s.categoryLabel),
-              AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                child: PillTabs(
-                  items: <String>[for (final c in _cats) c.name],
-                  selectedIndex: _cats.indexWhere(
-                    (c) => c.id.toInt() == _categoryId,
-                  ),
-                  onChanged: (index) => setState(() {
-                    // 选二级分类即隐含选其所属一级组（模板必须组/分类自洽）
-                    _categoryId = _cats[index].id.toInt();
-                    _groupId = _cats[index].groupId.toInt();
-                  }),
-                ),
-              ),
-            ],
-            SectionHeader(s.remarkHint),
-            AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              child: TextField(
-                controller: _remark,
-                decoration: cardInputDecoration(hint: s.remarkHint),
-              ),
-            ),
-            const SizedBox(height: Tokens.s16),
-            FilledButton(
-              onPressed: canSave ? _save : null,
-              child: Text(s.save),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1530,6 +1815,10 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
   int _accountId = 0;
   DateTime _firstRun = DateTime.now();
   bool _saving = false;
+  String? _formError;
+  String? _nameError;
+  String? _totalError;
+  String? _periodsError;
 
   @override
   void initState() {
@@ -1565,29 +1854,48 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
       _total.text,
       decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
     );
-    final periods = int.tryParse(_periods.text.trim()) ?? 0;
+    final periods = int.tryParse(_periods.text.trim());
+    String? nameErr;
+    String? totalErr;
+    String? periodsErr;
+    String? bannerErr;
+
     if (name.isEmpty) {
-      _toast(s.enterName);
-      return;
+      nameErr = s.cycleNameRequired;
+      bannerErr ??= s.cycleNameRequired;
     }
     if (total == null || total <= 0) {
-      _toast(s.msgEnterAmount);
-      return;
+      totalErr = s.cycleAmountMustPositive;
+      bannerErr ??= s.cycleAmountMustPositive;
     }
-    if (periods < 2 || periods > 120) {
-      _toast(s.installmentPeriods);
-      return;
+    if (periods == null || periods < 2 || periods > 120) {
+      periodsErr = s.cycleInstallmentPeriodsInvalid;
+      bannerErr ??= s.cycleInstallmentPeriodsInvalid;
     }
     if (_accountId <= 0) {
-      _toast(s.msgSelectAccount);
+      bannerErr ??= s.msgSelectAccount;
+    }
+    if (bannerErr != null) {
+      setState(() {
+        _nameError = nameErr;
+        _totalError = totalErr;
+        _periodsError = periodsErr;
+        _formError = bannerErr;
+      });
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _formError = null;
+      _nameError = null;
+      _totalError = null;
+      _periodsError = null;
+    });
     try {
       final info = await ensureDb();
       final due = <int>[];
       var cursor = _firstRun;
-      for (var i = 0; i < periods; i++) {
+      for (var i = 0; i < periods!; i++) {
         due.add(cursor.millisecondsSinceEpoch);
         cursor = advanceCycleLocal(cursor, _period, 1);
       }
@@ -1596,7 +1904,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
           bookId: info.bookId,
           name: name,
           detailType: _detailType,
-          totalCents: total,
+          totalCents: total!,
           periods: periods,
           dueMs: Int64List.fromList(due),
           period: _period,
@@ -1611,21 +1919,17 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _formError = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
-  }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final scheme = Theme.of(context).colorScheme;
     final total = tryParseAmountText(
       _total.text,
       decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
@@ -1634,14 +1938,6 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
     final per = total != null && total > 0 && periods > 0
         ? total ~/ periods
         : 0;
-    final canSave =
-        _name.text.trim().isNotEmpty &&
-        total != null &&
-        total > 0 &&
-        periods >= 2 &&
-        periods <= 120 &&
-        _accountId > 0 &&
-        !_saving;
     return PickerSheet(
       title: s.newInstallment,
       child: Padding(
@@ -1659,8 +1955,9 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _name,
-                decoration: cardInputDecoration(hint: s.nameHint),
-                onChanged: (_) => setState(() {}),
+                decoration: cardInputDecoration(hint: s.nameHint)
+                    .copyWith(errorText: _nameError),
+                onChanged: (_) => setState(() => _nameError = null),
               ),
             ),
             SectionHeader(s.detailTypeLabel),
@@ -1688,8 +1985,8 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                           0
                       ? '0'
                       : '0.00',
-                ),
-                onChanged: (_) => setState(() {}),
+                ).copyWith(errorText: _totalError),
+                onChanged: (_) => setState(() => _totalError = null),
               ),
             ),
             SectionHeader(s.installmentPeriods),
@@ -1701,8 +1998,8 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                 decoration: cardInputDecoration(
                   hint: '6',
                   suffix: s.installmentPeriods,
-                ),
-                onChanged: (_) => setState(() {}),
+                ).copyWith(errorText: _periodsError),
+                onChanged: (_) => setState(() => _periodsError = null),
               ),
             ),
             if (per > 0)
@@ -1712,7 +2009,7 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                   '${s.cycleAmount}: ${moneyTextOf(per, currency: CurrencyScope.maybeCurrencyOf(context))}',
                   style: TextStyle(
                     fontSize: Tokens.fontCaption,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -1750,9 +2047,20 @@ class _InstallmentFormSheetState extends State<_InstallmentFormSheet> {
                 ),
               ),
             ),
+            if (_formError != null) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              Text(
+                _formError!,
+                key: const ValueKey<String>('installment-form-inline-error'),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.error,
+                ),
+              ),
+            ],
             const SizedBox(height: Tokens.s16),
             FilledButton(
-              onPressed: canSave ? _save : null,
+              onPressed: _saving ? null : _save,
               child: Text(s.save),
             ),
           ],
@@ -1781,6 +2089,9 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
   int _period = kCyclePeriodMonth;
   DateTime _firstRun = DateTime.now();
   bool _saving = false;
+  String? _formError;
+  String? _nameError;
+  String? _targetError;
 
   @override
   void initState() {
@@ -1843,23 +2154,37 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
       _target.text,
       decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
     );
+    String? nameErr;
+    String? targetErr;
+    String? bannerErr;
+
     if (name.isEmpty) {
-      _toast(s.enterName);
-      return;
+      nameErr = s.cycleNameRequired;
+      bannerErr ??= s.cycleNameRequired;
     }
     if (target == null || target <= 0) {
-      _toast(s.msgEnterAmount);
-      return;
+      targetErr = s.cycleAmountMustPositive;
+      bannerErr ??= s.cycleAmountMustPositive;
     }
     if (_accountId <= 0 || _fromId <= 0) {
-      _toast(s.msgSelectAccount);
+      bannerErr ??= s.msgSelectAccount;
+    } else if (_accountId == _fromId) {
+      bannerErr ??= s.familySameAccount;
+    }
+    if (bannerErr != null) {
+      setState(() {
+        _nameError = nameErr;
+        _targetError = targetErr;
+        _formError = bannerErr;
+      });
       return;
     }
-    if (_accountId == _fromId) {
-      _toast(s.familySameAccount);
-      return;
-    }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _formError = null;
+      _nameError = null;
+      _targetError = null;
+    });
     try {
       final info = await ensureDb();
       await saveFamilyCycle(
@@ -1869,7 +2194,7 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
           name: name,
           accountId: _accountId,
           fromAccountId: _fromId,
-          targetCents: target,
+          targetCents: target!,
           period: _period,
           num: 1,
           firstRunMs: _firstRun.millisecondsSinceEpoch,
@@ -1882,33 +2207,17 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _formError = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
-  }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final target = tryParseAmountText(
-      _target.text,
-      decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
-    );
-    final canSave =
-        _name.text.trim().isNotEmpty &&
-        target != null &&
-        target > 0 &&
-        _accountId > 0 &&
-        _fromId > 0 &&
-        _accountId != _fromId &&
-        !_saving;
+    final scheme = Theme.of(context).colorScheme;
     return PickerSheet(
       title: s.newFamilyCycle,
       child: Padding(
@@ -1927,7 +2236,7 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
                 s.familyHint,
                 style: TextStyle(
                   fontSize: Tokens.fontCaption,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -1936,8 +2245,9 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
               padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
               child: TextField(
                 controller: _name,
-                decoration: cardInputDecoration(hint: s.nameHint),
-                onChanged: (_) => setState(() {}),
+                decoration: cardInputDecoration(hint: s.nameHint)
+                    .copyWith(errorText: _nameError),
+                onChanged: (_) => setState(() => _nameError = null),
               ),
             ),
             SectionHeader(s.familyTarget),
@@ -1956,8 +2266,8 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
                           0
                       ? '0'
                       : '0.00',
-                ),
-                onChanged: (_) => setState(() {}),
+                ).copyWith(errorText: _targetError),
+                onChanged: (_) => setState(() => _targetError = null),
               ),
             ),
             SectionHeader(s.cyclePeriod),
@@ -2006,9 +2316,20 @@ class _FamilyFormSheetState extends State<_FamilyFormSheet> {
                 onTap: _pickFirstRun,
               ),
             ),
+            if (_formError != null) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              Text(
+                _formError!,
+                key: const ValueKey<String>('family-form-inline-error'),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.error,
+                ),
+              ),
+            ],
             const SizedBox(height: Tokens.s16),
             FilledButton(
-              onPressed: canSave ? _save : null,
+              onPressed: _saving ? null : _save,
               child: Text(s.save),
             ),
           ],

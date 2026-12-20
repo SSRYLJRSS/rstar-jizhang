@@ -157,7 +157,7 @@ void main() {
       num: 1,
       now: DateTime(2026, 1, 5, 7),
       workday: kCycleWorkdayLegal,
-      holidays: const <String, bool>{'01-01': true, '01-04': false},
+      holidays: const <String, bool>{'2026-01-01': true, '2026-01-04': false},
     );
     final days = occ
         .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms))
@@ -207,7 +207,7 @@ void main() {
     // 调休补班：11-08（周日）标记为工作日 → 周五 + 周日本身各一笔。
     final withMakeup = plan(
       friday.millisecondsSinceEpoch,
-      holidays: const <String, bool>{'11-08': false},
+      holidays: const <String, bool>{'2026-11-08': false},
     );
     expect(withMakeup, <int>[
       friday.millisecondsSinceEpoch,
@@ -268,7 +268,7 @@ void main() {
 
     final friday = DateTime(2026, 11, 6, 8);
     final sunday = DateTime(2026, 11, 8, 20);
-    const holidays = <String, bool>{'11-08': false};
+    const holidays = <String, bool>{'2026-11-08': false};
 
     // 首页入口：周日补跑，只出周五与补班周日两笔。
     final home = planDueCycleRow(
