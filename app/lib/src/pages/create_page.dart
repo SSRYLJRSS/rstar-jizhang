@@ -2520,18 +2520,25 @@ class _CreatePageState extends State<CreatePage> {
                   ),
                 ),
               ),
-              TextButton(
-                key: const ValueKey<String>('create.allCategories'),
-                onPressed: _pickCategory,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(
-                    Tokens.touchTarget,
-                    Tokens.touchTarget,
+              // 窄屏大字号下按钮文案会撑出标题行；与左侧标题共享弹性宽度并
+              // 缩放，避免越界裁切。
+              Flexible(
+                child: TextButton(
+                  key: const ValueKey<String>('create.allCategories'),
+                  onPressed: _pickCategory,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(
+                      Tokens.touchTarget,
+                      Tokens.touchTarget,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                    textStyle: const TextStyle(fontSize: Tokens.fontLabel),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                  textStyle: const TextStyle(fontSize: Tokens.fontLabel),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(s.allCategories),
+                  ),
                 ),
-                child: Text(s.allCategories),
               ),
             ],
           ),
@@ -2593,33 +2600,45 @@ class _CreatePageState extends State<CreatePage> {
             heightFactor: 1,
             child: SizedBox(
               width: double.infinity,
-              child: AnimatedContainer(
-                duration: Tokens.chipDuration,
-                curve: Tokens.chipCurve,
-                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Tokens.s8,
-                  vertical: Tokens.s4,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? scheme.primary
-                      : scheme.surfaceContainerHighest,
-                  borderRadius: Tokens.brFull,
-                ),
-                child: Text(
-                  c.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected
-                        ? scheme.onPrimary
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  // 窄单元叠加大字号时，固定水平内边距会把标签压到连一个字
+                  // 和省略号都放不下而只剩空白；按可用宽度收窄、让胶囊仍填满
+                  // 单元，文字至少能显示首字与省略号。
+                  final dense = constraints.maxWidth < 72;
+                  return AnimatedContainer(
+                    duration: Tokens.chipDuration,
+                    curve: Tokens.chipCurve,
+                    constraints: const BoxConstraints(
+                      minHeight: Tokens.chipHeight,
+                    ),
+                    alignment: Alignment.center,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: dense ? Tokens.s4 : Tokens.s8,
+                      vertical: Tokens.s4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? scheme.primary
+                          : scheme.surfaceContainerHighest,
+                      borderRadius: Tokens.brFull,
+                    ),
+                    child: Text(
+                      c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),

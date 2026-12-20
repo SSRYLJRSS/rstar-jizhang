@@ -619,6 +619,11 @@ class HomePageState extends State<HomePage> {
     final scheme = theme.colorScheme;
     final dateLabel =
         '${dayHeaderText(now.month, now.day)} ${s.weekday(now.weekday - 1)}';
+    // 大字号下整行右侧收支即使缩放也仍贴近卡片右缘，滚到 FAB 下方会被压住；
+    // 改为预留 FAB 列、日期与收支分行，保证摘要完整可读。
+    final compact =
+        MediaQuery.textScalerOf(context).scale(Tokens.fontLabel) >=
+        Tokens.fontLabel * 1.75;
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
       onTap: () => _open('/list'),
@@ -626,6 +631,76 @@ class HomePageState extends State<HomePage> {
         constraints: const BoxConstraints(minHeight: _todayCardHeight),
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
+            if (compact) {
+              final safeWidth = (constraints.maxWidth - Tokens.fabSize).clamp(
+                0.0,
+                constraints.maxWidth,
+              );
+              Widget total(Widget child) => ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: safeWidth),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: child,
+                ),
+              );
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: safeWidth,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.calendar_month_outlined,
+                            size: Tokens.iconMd,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: Tokens.s8),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                dateLabel,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Tokens.s8),
+                      Wrap(
+                        spacing: Tokens.s12,
+                        runSpacing: Tokens.s4,
+                        children: <Widget>[
+                          total(
+                            _TodayTotal(
+                              label: s.incomeShort,
+                              cents: summary.todayIncomeCents,
+                              kind: MoneyKind.income,
+                            ),
+                          ),
+                          total(
+                            _TodayTotal(
+                              label: s.expenseShort,
+                              cents: summary.todayExpenseCents,
+                              kind: MoneyKind.expense,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             // 右侧组非弹性且封顶，日期是唯一 Expanded；短金额时右组收缩贴右，
             // 长金额时只缩放收支数字。
             final maxRight = constraints.maxWidth * 0.6;

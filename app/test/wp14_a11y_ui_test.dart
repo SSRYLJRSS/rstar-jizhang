@@ -32,6 +32,7 @@ import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create/create_tabs.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/pages/create_settings_page.dart';
+import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/pages/home_settings_page.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/pages/members_page.dart';
@@ -42,11 +43,15 @@ import 'package:rstar_flutter/src/rust/api.dart';
 
 const RstarStringsZh zh = RstarStringsZh();
 
-Widget _app(Widget home, {TextScaler? scaler}) => CurrencyScope(
+Widget _app(
+  Widget home, {
+  TextScaler? scaler,
+  Locale locale = const Locale('zh'),
+}) => CurrencyScope(
   currency: CurrencyInfo.cny,
   legacyAuditReadOnly: false,
   child: MaterialApp(
-    locale: const Locale('zh'),
+    locale: locale,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     theme: buildLightTheme(),
@@ -138,9 +143,13 @@ DetailDto _detail({
 );
 
 class _FakeCreateSource implements CreateDataSource {
-  _FakeCreateSource({this.detail});
+  _FakeCreateSource({this.detail, List<CategoryDto>? categories})
+    : categories =
+          categories ??
+          const <CategoryDto>[CategoryDto(id: 100, groupId: 10, name: '午餐')];
 
   final DetailDto? detail;
+  final List<CategoryDto> categories;
   final Map<String, String> configs = <String, String>{};
 
   T _arg<T>(Invocation invocation, int index) {
@@ -199,15 +208,11 @@ class _FakeCreateSource implements CreateDataSource {
             id: 10,
             name: '餐饮',
             detailType: type,
-            categories: const <CategoryDto>[
-              CategoryDto(id: 100, groupId: 10, name: '午餐'),
-            ],
+            categories: categories,
           ),
         ]);
       case #loadCategoriesByGroup:
-        return Future<List<CategoryDto>>.value(const <CategoryDto>[
-          CategoryDto(id: 100, groupId: 10, name: '午餐'),
-        ]);
+        return Future<List<CategoryDto>>.value(categories);
       case #loadCategoryStyles:
         return Future<List<CategoryStyleDto>>.value(const <CategoryStyleDto>[]);
       case #loadConfig:
@@ -227,6 +232,50 @@ class _FakeCreateSource implements CreateDataSource {
 }
 
 DetailDto _detailForId(int id) => _detail(id: id);
+
+HomeSnapshot _homeSnapshotFix2() => HomeSnapshot(
+  summary: const HomeSummary(
+    todayExpenseCents: 0,
+    todayIncomeCents: 0,
+    monthExpenseCents: 0,
+    monthIncomeCents: 0,
+    monthTransferCents: 0,
+    monthStartMs: 1793491200000,
+    monthEndMs: 1796083200000,
+  ),
+  month: const MonthDetailDto(
+    year: 2026,
+    month: 11,
+    monthStartMs: 1793491200000,
+    monthEndMs: 1796083200000,
+    expenseCents: 0,
+    incomeCents: 0,
+    transferCents: 0,
+    days: <DayGroupDto>[
+      DayGroupDto(
+        year: 2001,
+        month: 1,
+        day: 1,
+        weekdayIndex: 0,
+        expenseCents: 0,
+        incomeCents: 0,
+        rows: <DetailDto>[],
+      ),
+    ],
+  ),
+  budgets: const BudgetsPageDto(
+    month: '2026-11',
+    rows: <BudgetRowDto>[],
+    totalLimitCents: 0,
+    monthSpentCents: 0,
+    hasTotalBudget: false,
+    groups: <CategoryGroupDto>[],
+    categories: <CategoryDto>[],
+  ),
+  autoBackup: false,
+  recycleCount: 2,
+  showQuickMigratedHint: true,
+);
 
 const AccountRowDto _editAccount = AccountRowDto(
   id: 1,
@@ -1434,6 +1483,250 @@ void main() {
       expect(textRect.right, lessThanOrEqualTo(visualRect.right));
       expect(textRect.top, greaterThanOrEqualTo(visualRect.top));
       expect(textRect.bottom, lessThanOrEqualTo(visualRect.bottom));
+    });
+  });
+
+  group('WP-15 fix2：320dp + 系统 2.0x 真实文本可见性', () {
+    testWidgets('320dp + 2.0x 常用分类 gridChip 中英文文字可见且不裁切', (tester) async {
+      _setView(tester, const Size(320, 640));
+      final cases = <({Locale locale, List<String> names})>[
+        (
+          locale: const Locale('zh'),
+          names: <String>['早餐', '午餐', '晚餐', '夜宵', '买菜', '饮料', '水果', '下馆子'],
+        ),
+        (
+          locale: const Locale('en'),
+          names: <String>[
+            'Food',
+            'Rent',
+            'Bus',
+            'Fun',
+            'Bills',
+            'Tea',
+            'Fruit',
+            'Misc',
+          ],
+        ),
+      ];
+      for (final testCase in cases) {
+        await tester.pumpWidget(
+          _app(
+            CreatePage(
+              key: ValueKey<String>('create-${testCase.locale}'),
+              dataSource: _FakeCreateSource(
+                categories: <CategoryDto>[
+                  for (var i = 0; i < testCase.names.length; i++)
+                    CategoryDto(
+                      id: 100 + i,
+                      groupId: 10,
+                      name: testCase.names[i],
+                    ),
+                ],
+              ),
+            ),
+            scaler: const TextScaler.linear(2.0),
+            locale: testCase.locale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '${testCase.locale}');
+        for (final name in testCase.names) {
+          final label = find.descendant(
+            of: find.byType(AnimatedContainer),
+            matching: find.text(name),
+          );
+          expect(label, findsOneWidget, reason: name);
+          final visual = find
+              .ancestor(of: label, matching: find.byType(AnimatedContainer))
+              .first;
+          final hit = find
+              .ancestor(of: visual, matching: find.byType(InkWell))
+              .first;
+          final row = find
+              .ancestor(of: visual, matching: find.byType(Row))
+              .first;
+          final cellWidth = (tester.getSize(row).width - 3 * Tokens.s8) / 4;
+          final hitRect = tester.getRect(hit);
+          final visualRect = tester.getRect(visual);
+          expect(
+            hitRect.width,
+            greaterThanOrEqualTo(Tokens.touchTarget),
+            reason: '$name 命中区宽',
+          );
+          expect(
+            hitRect.height,
+            greaterThanOrEqualTo(Tokens.touchTarget),
+            reason: '$name 命中区高',
+          );
+          expect(hitRect.width, closeTo(cellWidth, 0.5), reason: name);
+          expect(visualRect.width, closeTo(cellWidth, 0.5), reason: name);
+          expect(
+            visualRect.height,
+            greaterThan(Tokens.chipHeight),
+            reason: '$name 胶囊高度应随 2.0x 字号增长',
+          );
+          final paragraphFinder = find.descendant(
+            of: visual,
+            matching: find.byType(RichText),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(
+            paragraphFinder,
+          );
+          expect(paragraph.text.toPlainText(), name);
+          expect(paragraph.size.width, greaterThan(0), reason: '$name 宽度');
+          expect(paragraph.size.height, greaterThan(0), reason: '$name 高度');
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: paragraph.text.toPlainText().length,
+            ),
+          );
+          expect(boxes, isNotEmpty, reason: '$name 应有可见字形');
+          expect(
+            boxes.any((b) => b.right > b.left && b.bottom > b.top),
+            isTrue,
+            reason: '$name 字形尺寸应大于 0',
+          );
+          final textRect = tester.getRect(paragraphFinder);
+          expect(textRect.width, greaterThan(0), reason: '$name 文本矩形宽');
+          expect(textRect.height, greaterThan(0), reason: '$name 文本矩形高');
+          expect(
+            textRect.left,
+            greaterThanOrEqualTo(visualRect.left),
+            reason: name,
+          );
+          expect(
+            textRect.right,
+            lessThanOrEqualTo(visualRect.right),
+            reason: name,
+          );
+          expect(
+            textRect.top,
+            greaterThanOrEqualTo(visualRect.top),
+            reason: name,
+          );
+          expect(
+            textRect.bottom,
+            lessThanOrEqualTo(visualRect.bottom),
+            reason: name,
+          );
+          for (final box in boxes) {
+            expect(box.left, greaterThanOrEqualTo(0), reason: name);
+            expect(
+              box.right,
+              lessThanOrEqualTo(paragraph.size.width + 0.01),
+              reason: name,
+            );
+            expect(box.top, greaterThanOrEqualTo(0), reason: name);
+            expect(
+              box.bottom,
+              lessThanOrEqualTo(paragraph.size.height + 0.01),
+              reason: name,
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('英文 320dp + 2.0x 首页日期摘要完整可见且不被 FAB 遮挡', (tester) async {
+      _setView(tester, const Size(320, 640));
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: HomePage(
+              key: UniqueKey(),
+              bookId: 1,
+              loadSnapshot: () async => _homeSnapshotFix2(),
+            ),
+            floatingActionButton: FloatingActionButton(
+              onPressed: () {},
+              child: const Icon(Icons.add),
+            ),
+          ),
+          scaler: const TextScaler.linear(2.0),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final today = find
+          .ancestor(
+            of: find.byIcon(Icons.calendar_month_outlined),
+            matching: find.byType(AppCard),
+          )
+          .first;
+      expect(today, findsOneWidget);
+      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      final scrollable = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final cardBefore = tester.getRect(today);
+      // 滚动今日卡，使其底边与 FAB 底边对齐，复现真机卡片滚到 FAB 下方的场景。
+      final target =
+          (scrollable.position.pixels + cardBefore.bottom - fabRect.bottom)
+              .clamp(0.0, scrollable.position.maxScrollExtent);
+      scrollable.position.jumpTo(target);
+      await tester.pumpAndSettle();
+      final cardRect = tester.getRect(today);
+      final viewHeight = tester.view.physicalSize.height;
+      expect(cardRect.top, greaterThanOrEqualTo(0));
+      expect(cardRect.bottom, lessThanOrEqualTo(viewHeight));
+      expect(cardRect.bottom, greaterThan(fabRect.top));
+      expect(cardRect.top, lessThan(fabRect.bottom));
+      final inc = find.descendant(of: today, matching: find.text('Inc'));
+      final exp = find.descendant(of: today, matching: find.text('Exp'));
+      final amounts = find.descendant(of: today, matching: find.text('0.00'));
+      expect(inc, findsOneWidget);
+      expect(exp, findsOneWidget);
+      expect(amounts, findsNWidgets(2));
+      final summaryTexts = <Finder>[inc, exp, amounts.at(0), amounts.at(1)];
+      for (final finder in summaryTexts) {
+        final rect = tester.getRect(finder);
+        expect(rect.width, greaterThan(0), reason: '$finder 宽');
+        expect(rect.height, greaterThan(0), reason: '$finder 高');
+        expect(
+          rect.left,
+          greaterThanOrEqualTo(cardRect.left),
+          reason: '$finder',
+        );
+        expect(rect.top, greaterThanOrEqualTo(cardRect.top), reason: '$finder');
+        expect(
+          rect.right,
+          lessThanOrEqualTo(cardRect.right),
+          reason: '$finder',
+        );
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(cardRect.bottom),
+          reason: '$finder',
+        );
+        expect(
+          rect.overlaps(fabRect),
+          isFalse,
+          reason: '$finder 被 FAB 遮挡: $rect vs $fabRect',
+        );
+      }
+      final paragraphs = find.descendant(
+        of: today,
+        matching: find.byType(RichText),
+      );
+      expect(paragraphs, findsWidgets);
+      for (final element in paragraphs.evaluate()) {
+        final finder = find.byElementPredicate(
+          (Element e) => identical(e, element),
+        );
+        final rect = tester.getRect(finder);
+        final text = (element.widget as RichText).text.toPlainText();
+        expect(rect.left, greaterThanOrEqualTo(cardRect.left), reason: text);
+        expect(rect.top, greaterThanOrEqualTo(cardRect.top), reason: text);
+        expect(rect.right, lessThanOrEqualTo(cardRect.right), reason: text);
+        expect(rect.bottom, lessThanOrEqualTo(cardRect.bottom), reason: text);
+        expect(
+          rect.overlaps(fabRect),
+          isFalse,
+          reason: '$text 被 FAB 遮挡: $rect vs $fabRect',
+        );
+      }
     });
   });
 
