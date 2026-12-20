@@ -2585,31 +2585,37 @@ class _CreatePageState extends State<CreatePage> {
             minHeight: Tokens.touchTarget,
           ),
           child: Align(
-            widthFactor: 1,
+            // 高度按胶囊收缩、在命中区内居中；Align 会放宽宽度约束，
+            // 视觉胶囊须用满网格单元宽，不能按文字收缩。
             heightFactor: 1,
-            child: AnimatedContainer(
-              duration: Tokens.chipDuration,
-              curve: Tokens.chipCurve,
-              constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s8,
-                vertical: Tokens.s4,
-              ),
-              decoration: BoxDecoration(
-                color: selected
-                    ? scheme.primary
-                    : scheme.surfaceContainerHighest,
-                borderRadius: Tokens.brFull,
-              ),
-              child: Text(
-                c.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Tokens.fontLabel,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+            child: SizedBox(
+              width: double.infinity,
+              child: AnimatedContainer(
+                duration: Tokens.chipDuration,
+                curve: Tokens.chipCurve,
+                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s8,
+                  vertical: Tokens.s4,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primary
+                      : scheme.surfaceContainerHighest,
+                  borderRadius: Tokens.brFull,
+                ),
+                child: Text(
+                  c.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? scheme.onPrimary
+                        : scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),

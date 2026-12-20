@@ -1370,7 +1370,7 @@ void main() {
       expect(tester.getSize(visual).height, Tokens.chipHeight);
     });
 
-    testWidgets('记一笔常用分类 gridChip 命中区 ≥48dp 且视觉胶囊仍为 32dp', (tester) async {
+    testWidgets('记一笔常用分类 gridChip 填满四列单元宽且命中区 ≥48dp', (tester) async {
       _setView(tester, const Size(393, 900));
       await tester.pumpWidget(
         _app(CreatePage(dataSource: _FakeCreateSource())),
@@ -1385,10 +1385,55 @@ void main() {
       final hit = find
           .ancestor(of: visual, matching: find.byType(InkWell))
           .first;
+      final row = find.ancestor(of: visual, matching: find.byType(Row)).first;
+      final cellWidth = (tester.getSize(row).width - 3 * Tokens.s8) / 4;
       final hitRect = tester.getRect(hit);
+      final visualRect = tester.getRect(visual);
       expect(hitRect.width, greaterThanOrEqualTo(48));
       expect(hitRect.height, greaterThanOrEqualTo(48));
-      expect(tester.getSize(visual).height, Tokens.chipHeight);
+      expect(hitRect.width, closeTo(cellWidth, 0.5));
+      expect(visualRect.width, greaterThan(70));
+      expect(visualRect.width, closeTo(cellWidth, 0.5));
+      expect(visualRect.width, greaterThan(visualRect.height * 2));
+      expect(visualRect.height, Tokens.chipHeight);
+    });
+
+    testWidgets('记一笔常用分类 gridChip 2.0x 填满单元宽且不溢出/不裁字', (tester) async {
+      _setView(tester, const Size(393, 900));
+      await tester.pumpWidget(
+        _app(
+          CreatePage(dataSource: _FakeCreateSource()),
+          scaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final label = find.text('午餐');
+      final visual = find
+          .ancestor(of: label, matching: find.byType(AnimatedContainer))
+          .first;
+      final hit = find
+          .ancestor(of: visual, matching: find.byType(InkWell))
+          .first;
+      final row = find.ancestor(of: visual, matching: find.byType(Row)).first;
+      final cellWidth = (tester.getSize(row).width - 3 * Tokens.s8) / 4;
+      final hitRect = tester.getRect(hit);
+      final visualRect = tester.getRect(visual);
+      expect(hitRect.width, greaterThanOrEqualTo(48));
+      expect(hitRect.height, greaterThanOrEqualTo(48));
+      expect(visualRect.width, closeTo(cellWidth, 0.5));
+      expect(visualRect.height, greaterThanOrEqualTo(Tokens.chipHeight));
+      final paragraphFinder = find.descendant(
+        of: visual,
+        matching: find.byType(RichText),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(paragraphFinder);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      final textRect = tester.getRect(paragraphFinder);
+      expect(textRect.left, greaterThanOrEqualTo(visualRect.left));
+      expect(textRect.right, lessThanOrEqualTo(visualRect.right));
+      expect(textRect.top, greaterThanOrEqualTo(visualRect.top));
+      expect(textRect.bottom, lessThanOrEqualTo(visualRect.bottom));
     });
   });
 
