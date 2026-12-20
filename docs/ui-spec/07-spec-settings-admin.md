@@ -19,7 +19,7 @@
 | 报表 | 自定义报表 | 选择报表卡片与默认视图 | `/report-custom` |
 | 通用 | 主题与显示 | 界面外观、功能显示等选项 | `ThemeSettingsPage` |
 | 通用 | 通知与提醒 | 记账提醒、还款提醒 | `/reminder` |
-| 通用 | 节假日数据联网（开关卡片） | 关闭态：「已关闭联网：仅使用已缓存的年度节假日数据，零外联」；开启态：「关闭时仅使用本机缓存，不发起任何网络请求」 | 开关，详见 §1.8 |
+| 通用 | 节假日数据联网（开关卡片） | 关闭态：「已关闭联网：仅使用已缓存的年度节假日数据，零外联」；开启态：「关闭时仅使用本机缓存，不发起任何网络请求」 | 开关，详见 §1.10 |
 | 通用 | 关于 | 应用信息与隐私说明（有新版本/上次检查结果时显示更新摘要） | `AboutPage` |
 
 - 原版「标签/商家」已按 ADR-0081 退场，不提供入口；成员管理只服务借贷对方（§3）。
@@ -85,7 +85,7 @@
 
 - **展示偏好**（`home_prefs.dart`，写 configs）：预算卡开关 `home_show_budget`；最近记录天数 1..5（默认 3）；最近记录条数 1..50（默认 6，与天数同时生效）；卡片顺序（最近/预算/快捷入口可拖动）；快捷入口可拖动并可隐藏/添加。
 - **快捷入口 v2（B07）**：默认 5 项为 `/list`、`/calendar`、`/budgets`、`/categories`、`/auto-bookkeeping`（原设置入口改由左上角抽屉进入）；候选池共 20 个路由；**最多 5 个**（`kHomeQuickMax=5`），标题显示「最多显示 5 个快捷入口」，已满 5/5 时未选 chip 置灰/半透明，点击提示「已达 5 个上限，请先移除一个快捷入口」并拒绝添加。
-- **老库一次性迁移提示**：`home_quick_migrated_v2` 不为 `1` 且为 `pending` 时继续显示提示；键缺失且老库（存在 `home_quick_entries` 键、或 `home_quick_customized=1`、或当月/历史有流水——通过遍历全部真实账本 id 探测 `hasAnyHistoryDetail`，禁止传 `bookId=0`）时切到新默认 5 项并写 `home_quick_migrated_v2=pending`，首页显示可关闭提示卡「首页快捷入口已升级，原设置入口可从左上角抽屉进入，也可在自定义首页加回」；关闭提示写 `home_quick_migrated_v2=1`。全新安装（无历史流水且缺键）静默写 `1` 不弹提示；自定义配置（非旧默认）或用户显式清空（`''` / `[]`）不迁移；探测失败不写 `1` 留待下次重判。
+- **老库一次性迁移提示**：`home_quick_migrated_v2` 为 `pending` 时继续显示提示；缺失/未置位时，`home_quick_entries` 为旧默认则切到新默认 5 项并写 `home_quick_migrated_v2=pending`，首页显示可关闭提示卡「首页快捷入口已升级，原设置入口可从左上角抽屉进入，也可在自定义首页加回」（关闭提示写 `home_quick_migrated_v2=1`）。键缺失/为空且未自定义（不含 `home_quick_customized=1`）时，若当月有流水或遍历全部真实账本 id 探测到历史流水（`hasAnyHistoryDetail`，禁止传 `bookId=0`）则视为老库并迁移；否则按全新安装静默写 `1` 不弹提示。自定义配置（非旧默认）或用户显式清空（`''` / `[]`）不迁移；探测失败不写 `1` 留待下次重判。
 - **首页回收站计数口径（与 03 一致）**：提示卡只在 > 0 时出现，计数为 6 个 UI 页签（对应 8 个内部 tab）明细 + 账户 + 分类（一级 + 二级）+ 账本 + 预算（预算组 + 预算）+ 周期的总和。
 - 首页空月仍保留「全部明细」入口；今日卡/日分组头点击统一进 `/list`。
 
@@ -94,7 +94,7 @@
 - **入口与文案**：设置首屏通用分组内的开关卡片，标题「节假日数据联网」；关闭态副标题「已关闭联网：仅使用已缓存的年度节假日数据，零外联」，开启态副标题「关闭时仅使用本机缓存，不发起任何网络请求」。
 - **默认关闭**：配置键 `holiday_online_enabled`（`'1'` 才开启；缺失/其它按关闭），默认 `'0'`。
 - **开启同意流程**：打开开关先弹同意框：标题「开启节假日数据联网？」，正文「开启后将向 timor.tech 请求公开年度节假日安排（仅发送年份，不含任何账单或个人数据），用于法定工作日周期与日历休班标记。可随时关闭。」；按钮「取消」/「同意并开启」。同意后才写 `'1'`，写入失败提示 `msgSaveFailed` 并保持原状态；关闭不弹框直接写 `'0'`。
-- **缓存优先与零联网**：`HolidayService.loadYearDataCached` 只读本地 `holiday_<year>` 缓存；`loadYearData` 先读缓存，缓存有效时无论开关开关均零联网；缓存缺失且开关关闭时直接返回 `available=false`，绝不发起网络；无静态内置表，绝不把周一至周五冒充法定工作日。打开开关且缓存缺失时才请求 `https://timor.tech/api/holiday/year/<year>`（8s 全流程超时、诚实 UA `Rstar/<version> (Android)`，绝不伪造浏览器 UA），成功解析后写回缓存。
+- **缓存优先与零联网**：`HolidayService.loadYearDataCached` 只读本地 `holiday_<year>` 缓存；`loadYearData` 先读缓存，缓存有效时无论开关开启与否均零联网；缓存缺失且开关关闭时直接返回 `available=false`，绝不发起网络；无静态内置表，绝不把周一至周五冒充法定工作日。打开开关且缓存缺失时才请求 `https://timor.tech/api/holiday/year/<year>`（8s 全流程超时、诚实 UA `Rstar/<version> (Android)`，绝不伪造浏览器 UA），成功解析后写回缓存。
 - **仅 403 触发换源评审**：`HolidayService` 收到 HTTP 403 时只记录日志并降级不可用，**不自行换源**；按 ADR-0047 D8，仅运行期复验出现 403 才上报 owner 申请切换已批准的公开静态 JSON 源。其他失败/断网/超时同样降级为不可用，不伪造数据。
 - **覆盖键**：节假日覆盖统一归一为本地日期 `YYYY-MM-DD`（`true` 放假 / `false` 调休补班），解析兼容 `date` 字段与 `MM-DD` 补全年份，避免跨年周期撞键。消费方见 §5.1（周期补跑）与 §5.3（日历）。
 
@@ -111,14 +111,14 @@
 ### 2.2 分类管理（`/categories`）
 
 - 入口也可带 `initialDetailType`（0 支出 / 1 收入 / 2 转账 / 3 借贷 / 4 系统）从记账页定位分档；默认支出。顶部 **5 档胶囊页签**：支出 / 收入 / 转账 / 借贷 / 系统。
-- **顶部搜索框**：跨当前分档全部一级组与二级分类按名称模糊搜索（不区分大小写），结果行显示「大类 / 小类」，点击打开分类编辑表单；无结果给「没有找到相关分类」+「清除搜索」。
+- **顶部搜索框**：跨当前分档全部一级组与二级分类按名称模糊搜索（不区分大小写），结果行显示「大类 / 小类」，点击打开分类编辑表单；无结果给「没有匹配分类」+「清除搜索」。
 - **双列结构**：
   - 左列一级组（120dp，选中直角浅底 + 主色竖条 + 加粗）：短按选中、双击改名、长按约 300ms 拖动排序；拖动先本地乐观更新再整批 `reorderGroups`（一次调用/一个事务，失败恢复原树并提示）。
   - 右列当前组：组头只显示「N 个分类」；二级分类行 48dp（40dp 圆标 + 名称 + 行尾 `⋮`）；**单击行直接打开分类编辑表单**（名称 + 图标 + 颜色），长按约 300ms 组内拖动排序并整批 `reorderCategories`（失败回滚）；行尾 `⋮` 留「属性 / 删除」。
   - 顶栏 `⋮`：对当前选中一级组提供「重命名大类」「删除」（`categoryGroupRename`），无可选组时禁用；空组居中提示「还没有分类」+「新建二级分类」按钮。
   - 顶部搜索框右侧 `+` 菜单：新建一级组 / 新建二级分类。
 - **表单校验**：一级组名称必填（内联 `categoryGroupNameRequired`）且同档查重（`duplicateCategoryName`），空/重名不提交；二级分类名称必填（`enterName`）与同档查重，图标支持自动（按分类名匹配）/候选表，颜色为令牌调色板；未改图标时原样回写原始 icon 文本，避免把种子名固化为下标。
-- **样式与删除**：分类图标/颜色真实落分类表（`listCategoryStyles` / `set_category_style`），首次进入把旧 configs `category_styles` 迁移并清空旧键；删除均走软删（一级组级联软删组下二级，回收站可恢复），删除前确认并提示历史明细保留、分类不再可选。切换分档有加载代次保护（旧档慢响应不覆盖新档）；加载失败显示 `categoryLoadFailed` + 重试。
+- **样式与删除**：分类图标/颜色真实落分类表（`listCategoryStyles` / Dart `setCategoryStyle`（bridge fn `set_category_style`）），首次进入把旧 configs `category_styles` 迁移并清空旧键；删除均走软删（一级组级联软删组下二级，回收站可恢复），删除前确认并提示历史明细保留、分类不再可选。切换分档有加载代次保护（旧档慢响应不覆盖新档）；加载失败显示 `categoryLoadFailed` + 重试。
 
 ## 3. 关联与成员（原标签 / 角色 / 商家收口）
 
@@ -150,16 +150,16 @@
 ### 5.1 周期任务页（`/cycles`）
 
 - 页签胶囊：**全部 / 周期 / 分期 / 亲情卡**（按 `cycleType` 0/1/3 过滤；父级「全部」含所有）；FAB 文案随页签为「创建任务 / 新建分期 / 新建亲情卡」；空态只给说明，不重复创建按钮。
-- **加载与补跑**：进入页先出列表再后台补跑到期周期（首帧不被补跑/节假日请求卡住）；新建/编辑/删除后以及下拉刷新均带 `runDue:true`。到期序列由 Dart `cycles.dart` 按本地日历展开（月/季/年日越界夹到月末，DST 用本地日历推进），再交 Rust `runCyclesWithSchedule` 校验落库，Rust 推进 `next_create_ms` 保持幂等；亲情卡每期按差额调 `runFamilyCycle`；导入历史行/暂停/错误标记行不参与补跑。
+- **加载与补跑**：进入页先出列表再后台补跑到期周期（首帧不被补跑/节假日请求卡住）；新建/编辑（含分期、亲情卡）保存后与下拉刷新、横幅动作带 `runDue:true`；删除（`_confirmDelete`）及启停/移动/重试/提前执行等普通动作仅调用 `_reload()` 重载列表，不触发补跑。到期序列由 Dart `cycles.dart` 按本地日历展开（月/季/年日越界夹到月末，DST 用本地日历推进），再交 Rust `runCyclesWithSchedule` 校验落库，Rust 推进 `next_create_ms` 保持幂等；亲情卡每期按差额调 `runFamilyCycle`；导入历史行/暂停/错误标记行不参与补跑。
 - **任务卡**：名称（导入历史行显示「需重建」）、状态徽标（已启用 / 已暂停 / 需重建 / 错误）、金额（收入绿/支出红）、下次执行（`MM-dd HH:mm` 或「已暂停」/「未设置」）、周期摘要（周期 + 自定义天数 + 工作日规则 + 分期序号 + 结束进度/结束日）、账户、启停开关。操作：闪电「提前执行一期」（确认框「提前执行周期？」→「立即执行」，法定工作日需当前年及次年的节假日数据可用，否则提示 `workdayUnavailable`）、更多菜单（上移/下移/错误重试）、编辑、删除。导入历史行只读（禁开关/编辑/执行/移动）。
 - **删除**：确认框正文「删除后可在回收站找回」，提供「删除」（仅周期，历史明细保留）与「连同已生成账单删除」两种动作，走 `deleteCycleV2(deleteDetails: ...)`；删除账单时显示生成数提示。
 - **缺节假日缓存横幅（A16 / CT-06）**：仅 `CyclesPage` 渲染；`configs.cycle_holiday_skipped_hint` 非空（逗号分隔年份）时显示警告横幅「法定工作日周期因缺少 YYYY 年度节假日缓存已暂停，点击开启或查看」+「开启或查看」按钮。点击：在线开关已开则直接重跑；未开则先弹 §1.10 同意框，同意写 `holiday_online_enabled=1` 后重跑/补齐缓存。补跑成功且无缺缓存时自动清空提示键；若原为缺缓存且本次补跑生成 > 0 条则提示「节假日缓存已恢复，已补跑 N 笔到期周期」；无待补跑周期的缓存恢复也会清旧横幅。
-- **周期补跑离线规则**：进页/后台 `cycle_runner` 始终只读本地节假日缓存（零联网，无论开关开关）；仅对活跃、非导入、非暂停、非 `isError` 且 `workday=2`（法定工作日）的周期收集 `[startYear..now.year]` 所需缓存；缓存缺失的年份跳过执行、不推进 `next_create_ms`、不清历史并写入跳过提示；缓存可用时即使开关关闭也本地推进（`cycle_runner` 与首页启动/回前台复用）。
+- **周期补跑离线规则**：进页/后台 `cycle_runner` 始终只读本地节假日缓存（零联网，无论开关开启与否）；仅对活跃、非导入、非暂停、非 `isError` 且 `workday=2`（法定工作日）的周期收集 `[startYear..now.year]` 所需缓存；缓存缺失的年份跳过执行、不推进 `next_create_ms`、不清历史并写入跳过提示；缓存可用时即使开关关闭也本地推进（`cycle_runner` 与首页启动/回前台复用）。
 
 ### 5.2 周期表单（新建 / 编辑 / 分期 / 亲情卡）
 
 - 字段：名称、备注、收支类型（支出/收入，周期不支持转账）、每期金额（紧凑键盘）、账户、周期单位（每天/周/月/季/年/自定义）、自定义间隔天数、工作日规则（不限制/周一至周五/法定工作日，仅每天可选）、结束模式（永不/结束日期/执行次数）、首次执行日期、结束日期、执行次数、分类、家庭目标（亲情卡）。
-- **内联校验**（弹层内不使用底层 SnackBar，错误同时显示在字段下方与表单 banner，保留输入）：名称为空 `cycleNameRequired`；金额 ≤ 0 `cycleAmountMustPositive`；未选账户 `msgSelectAccount`；自定义间隔非 1..3650 整数 `cycleCustomDaysInvalid`；结束日期早于开始日 `cycleEndDateBeforeStart`（未选结束日 `cycleEndDate`）；执行次数非正整数 `cycleExecuteCount`；法定工作日缺失缓存 `workdayUnavailable`；分期期数非法 `cycleInstallmentPeriodsInvalid`。
+- **内联校验**（弹层内不使用底层 SnackBar；错误统一写入表单 banner，名称/自定义间隔/执行次数同时显示在对应字段下方，金额/未选账户/结束日期类/`workdayUnavailable` 仅显示在表单 banner；保留输入）：名称为空 `cycleNameRequired`；金额 ≤ 0 `cycleAmountMustPositive`；未选账户 `msgSelectAccount`；自定义间隔非 1..3650 整数 `cycleCustomDaysInvalid`；结束日期早于开始日 `cycleEndDateBeforeStart`（未选结束日 `cycleEndDate`）；执行次数非正整数 `cycleExecuteCount`；法定工作日缺失缓存 `workdayUnavailable`；分期期数非法 `cycleInstallmentPeriodsInvalid`（分期表单名称/总金额/期数同时字段内联与 banner，未选账户仅 banner）。
 - **跨年节假日与保存预对齐（A10）**：工作日=法定时按首次执行日期所在年与次年加载节假日（遵守 §1.10 开关）；仅当新建或调度字段（工作日/间隔/结束日期/结束次数/类型）确有变更时才调用 `alignFirstRunForSave` 预对齐首次执行日并重写 `startMs`；**编辑存量脏周期且仅改名称/备注/金额时原样回传原 `startMs`**，避免后端因调度参数变更重置 `add_count`。新建/修改法定工作日为每天且非“不限制”时，缺少次年缓存会阻断保存；非每天或非法定工作日不要求次年缓存。
 - **分期**：新建生成 N 个一次性周期行（尾差归最后一期）；**亲情卡**：设定目标余额，每期只补目标与当前余额差额。
 
@@ -178,7 +178,7 @@
 
 - 双页签「待报销 / 已报销」；顶栏标题「报销管理」。待报销走 `listWaitReimbursePage` 分页取数（`totalCents`），已报销走 `searchDetailsPage`（`SearchFilterDto.bxState=2`）取数（`matchedNetCents`）；每页 200，滚动到底追加并去重，下拉刷新，加载下一页失败保留已加载行并显示重试；整页失败显示 `bxLoadFailed` + 重试。
 - **合计卡**：待报销卡取 `totalCents`，**不显示/不宣称「已扣退款」**；已报销卡严格取 `matchedNetCents` 并标注「已报销净额（已扣退款）」。卡内命中数 > 0 时显示「共 N 笔」；金额用中性色，流程徽标（待报销/已报销）自带文字不只用颜色。
-- **行交互**：行展示分类圆标/名称（未分类兜底）、`MM-dd HH:mm · 账户 · 备注`、状态徽标与金额；点击行进入编辑 `/create`，返回后刷新列表；操作按钮待报销「标记已报销」、已报销「取消」（状态由 `nextBxState` 计算，再 `setBxState` 写入，只改状态不动余额；`nextBxState` 与 `setBxState` 同 try/catch，失败提示 `bxUpdateFailed` 且页面不崩）。
+- **行交互**：行展示分类圆标/名称（未分类兜底）、`MM-dd HH:mm · 账户 · 备注`、状态徽标与金额；点击行进入编辑 `/create`，返回后刷新列表；操作按钮待报销「标记已报销」、已报销「取消报销」（状态由 `nextBxState` 计算，再 `setBxState` 写入，只改状态不动余额；`nextBxState` 与 `setBxState` 同 try/catch，失败提示 `bxUpdateFailed` 且页面不崩）。
 - **空态**：待报销「暂无待报销」+「去记一笔」（进入 `/create` 返回刷新）；已报销「暂无已报销」+ 有待报销时「查看待报销」（切到待报销页签），否则「去记一笔」。
 - 与 05 §3.2 口径一致。
 
@@ -186,8 +186,8 @@
 
 - **入口**：抽屉「回收站」；首页提示卡在回收站总数 > 0 时显示「回收站有 N 项」（计数 = 明细 + 账户 + 分类一级 + 分类二级 + 账本 + 预算组 + 预算 + 周期的总和，即 6 个 UI 页签 / 8 个内部 tab 总和）。顶部大标题「回收站」+ 六档计数入口（账本 / 账户 / 明细 / 分类 / 预算 / 周期）+ 6 档胶囊页签：**明细 / 账户 / 分类 / 账本 / 预算 / 周期**（分类页签合并一级+二级，预算页签合并预算组+预算）。
 - **数据**：`listRecycle(bookId)` 一次取全，Dart 按 6 档渲染；分类档与预算档在页内分两段（含说明「含一级大类与二级小类」「含预算组与预算项」）；加载失败错误 + 重试；下拉刷新。
-- **单项操作**：恢复（统一走 `restoreRecycleBatch(scope=0)` 单目标以取得连带组合分片数与回滚原因）与彻底删除（确认「确认彻底删除？」明确不可恢复后 `purgeRecycle(tab, id)`）；退款父单仍在回收站时恢复提示 `recycleRefundParentDeletedHint`；组合账单恢复提示整组恢复 `recycleComboRestoreHint`。
-- **批量（多选态）**：行前勾选/长按进入多选；`PopScope` 返回先退出多选；底栏「已选 N 项 + 批量恢复 + 批量彻底删除」（均为 `scope=0`）；分类/预算页签批量交 `restoreRecycleBatch` / `purgeRecycleBatch`；批量恢复含明细时弹确认（含「组合账单将整组恢复」）；成功提示含受影响数与连带组合分片数；**严格 All-or-Nothing**：任一项失败整批回滚，弹窗 `recycleBatchFailedAllRolledBack(reason)` 说明未改动任何数据。
+- **单项操作**：恢复走 `_execRestoreBatch(scope=0)` 单目标（无额外确认弹窗，也不出现 `recycleComboRestoreHint`）；成功时若 `extraComboMembers>0` toast `recycleBatchRestored(affected, extra)`，否则 `recycleBatchRestoredSimple(affected)`；失败走 `_showBatchFailureDialog`（整批回滚文案，原因可映射 `recycleRefundParentDeletedHint` 等）。彻底删除确认「确认彻底删除？」明确不可恢复后 `purgeRecycle(tab, id)`；失败同样走 `_showBatchFailureDialog`。
+- **批量（多选态）**：行前勾选/长按进入多选；`PopScope` 返回先退出多选；底栏「已选 N 项 + 批量恢复 + 批量彻底删除」（均为 `scope=0`）；分类/预算页签批量交 `restoreRecycleBatch` / `purgeRecycleBatch`；批量恢复含明细时弹确认，正文带 `recycleComboRestoreHint`「该明细属于组合账单，将整组一并恢复」；成功提示 `recycleBatchRestored(affected, extra)`（含受影响数与连带组合分片数，无额外分片则 `recycleBatchRestoredSimple`）；**严格 All-or-Nothing**：任一项失败整批回滚，弹窗 `recycleBatchFailedAllRolledBack(reason)` 说明未改动任何数据。
 - **清空**：顶栏 `⋮` 菜单「清空当前页签」（`scope=1`，分类传内部 tab `[2,3]`、预算传 `[5,6]`，确认标题/正文带页签名与数量）与「清空全回收站」（`scope=2`，二次确认明确当前账本全部回收项数与全局已删账本数，不可恢复）；操作后刷新列表。
 - 单项/批量恢复与彻底删除后均重载 `listRecycle`，选择集按存活行收敛。
 
@@ -199,7 +199,7 @@
 - **立即备份**：有备份密码时可选「加密备份」或「不加密」；无密码时走「不加密」二次确认；自动备份需要先设密码（否则跳过，不生成明文包）。成功/失败均刷新并提示；备份记录支持恢复、另存为、删除（本地/云端各自确认）。
 - **恢复**：`.rstar` 先预检（加密包输入口令、`inspectRstarBackup` 返回 ticket/迁移预览/规则与订阅摘要），确认后 `confirmRstarRestore` 提交换库，取消时 `cancelRstarRestore`；旧 `.db` 快照走单事务恢复并保持本机规则；恢复前创建安全副本；恢复成功按恢复前云端登录态提示「云端登录态已保留」或「请重新连接」。
 - **A14 SAF 另存三态**：另存备份/记录区分「成功 / 用户取消 / 平台失败」：`saveBackupFileAs` 收到 `true` → 成功（toast `exportSavedFile(name)`）；`false` → 取消（toast `exportCancelled`「已取消保存」）；`PlatformException` / `MissingPluginException` → 失败（toast `backupSaveFailed`「另存备份失败，请重试」）。取消不误报失败。
-- **临时副本清理（`rstar-import-*.db`）**：从文件恢复 `.db` 时先复制为私有备份目录下的 `rstar-import-<ms>.db`；恢复成功后先清理该临时副本再刷新列表（避免列表短暂出现已删文件），`finally` 在取消/失败/完成路径都清理；SAF 选文件产生的缓存副本（`cacheCopy`）在 `finally` 删除，真实路径文件不删；清理失败不影响恢复结果。云端 `.rstar` 恢复下载的临时目录与下载副本在 finally 删除。
+- **临时副本清理（`rstar-import-*.db`）**：从文件恢复 `.db` 时先复制为私有备份目录下的 `rstar-import-<ms>.db`；恢复成功后先清理该临时副本再刷新列表（避免列表短暂出现已删文件），`finally` 在取消/失败/完成路径都清理；SAF 选文件产生的缓存副本（`cacheCopy`）在 `finally` 删除，真实路径文件不删；清理失败不影响恢复结果。云端恢复的下载副本 `dest` 在 `_restoreCloud` 的 `finally` 删除；恢复临时目录 `<support>/rstar-restore-temp` 不随单次恢复删除，其超过 1 小时的残留由启动时 `CloudRestoreTemp.cleanStale()` 清理（`backup_service.dart` 启动检查时触发）。
 - 以上清理与三态为代码与单测口径（`cleanupTempBackupFile` / `saveBackupFileAs` 单测覆盖）；真机 SAF 返回语义取决于系统，不由文档臆测。
 
 ### 8.2 导入与导出（`/import-export`）
@@ -208,12 +208,12 @@
 - **导出**：提供标准 18 列 CSV、单表 XLSX（工作表 `账单`）与照片 ZIP 导出（照片走 `.rstar`/照片导出，不随标准表往返；退款子单/差额行、系统对账行、组合分组、拆分合并血缘、关联组、核对标记、周期绑定等不往返）。导出范围选择弹层：**本月 / 今年 / 全部 / 自定义**：
   - **本月（A14）**：按当前账本 `monthStart` 计算账单月窗口 `exportBillingMonthWindow(now, monthStart)`（不是固定自然月），副标题显示本地起止日「当前账单月：YYYY-MM-DD 至 YYYY-MM-DD」（截止取右开边界 −1ms 的本地日期）。
   - 今年为本地自然年 `[year-01-01, next-year-01-01)`；全部为 0/0；自定为本地日期闭区间转 `[start 0点, end+1天 0点)`。
-- **CSV/XLSX 导出流程**：导出到临时文件 → `runExportWithTempCleanup` 确保成功/取消/异常所有路径都删除临时文件 → 通过 SAF `saveFileAs` 另存；结果三态：`true` → `exportCsvDone(rows)`；`false` → `exportCancelled`「已取消保存」；`null`/平台异常 → `backupSaveFailed`「另存备份失败，请重试」。导出异常在页面显示错误卡（含重试）并 toast「导入导出失败：…」。照片 ZIP 同样在 `finally` 清理临时 zip，取消提示 `exportCancelled`。
+- **CSV/XLSX 导出流程**：导出到临时文件 → `runExportWithTempCleanup` 确保成功/取消/异常所有路径都删除临时文件 → 通过 SAF `saveFileAs` 另存；结果三态：`true` → `exportCsvDone(rows)`；`false` → `exportCancelled`「已取消保存」；`null`/平台异常 → `backupSaveFailed`「另存备份失败，请重试」。导出异常在页面显示错误卡（含重试）并 toast「操作失败：…」（`importExportFailed`）。照片 ZIP 同样在 `finally` 清理临时 zip，取消提示 `exportCancelled`。
 
 ## 9. 自动记账（`/auto-bookkeeping`，A07 / B10 / WP-12b）
 
 - **入口与结构**：抽屉「自动记账」进入；大标题「自动记账」；加载失败卡 + 重试。顺序（`AutoBookkeepingView`）：目标账本软删横幅（条件）、非人民币只读警告（条件）、开关卡（应用内总开关 / 通知栏总开关 / 自动记账状态与暂停恢复）、通知警告卡（无通知权限或运行渠道关闭）、系统授权与诊断（无障碍服务、通知监听兜底、诊断入口、预览悬浮窗）、自动记账规则管理入口、自动入账统计、记账设置（默认账本 / 默认账户 / 先存草稿 / 记账后通知）、草稿箱、支持的应用、已保存的明细、隐私说明。从系统设置返回自动刷新授权/连接状态。
-- **草稿箱（B10）**：`autoDrafts` 加载；空态「暂无待确认草稿」；非空显示 `N 条待确认`；行显示分类/时间/账户（转账显示 `→ 目标账户`）/备注/金额与三按钮：
+- **草稿箱（B10）**：`autoDrafts` 加载；空态「暂无待确认草稿」；非空显示 `N 条待确认`；行显示分类/时间/账户（存在目标账户即 `targetName` 非空时显示 `→ 目标账户`）/备注/金额与三按钮：
   - 「编辑并确认」：打开独立底部表单，可选类型（支出/收入/转账）、金额（校验 >0 内联 `amountMustBePositive`）、账户、转账目标账户（同账户提示 `msgSameAccounts`）、备注；提交走 `autoConfirmDraft`（生产）或注入回调，成功 toast「已入账」；失败提示 `autoActionFailed` 并保留草稿。
   - 「保存」：直接 `confirmDraft` 确认入账，成功 toast「已入账」；失败提示 `autoActionFailed`。
   - 「删除」：先确认「丢弃此草稿？」/「丢弃后该条自动记账草稿将被删除且无法恢复」/ 按钮「丢弃」，确认后 `discardDraft`，失败提示且保留草稿。
@@ -228,7 +228,7 @@
 | 设置项 / 主题 / 偏好读写 | ✅ `getConfig` / `setConfig` 覆盖主题、提醒、节假日开关、首页偏好、常用筛选、搜索历史、自动备份配置等 | 无 |
 | 账本 | ✅ `listBooks` / `insertBook` / `updateBook` / `switchBook` / `softDeleteBook` / `updateBookIcon` | 封面为令牌色块 + `books.icon` emoji；无独立封面图片上传 |
 | 币种 / 汇率 | ✅ `listCurrencies` / `saveCurrency` / `deleteCurrency`、手动汇率清/设、联网汇率设置 API | 无 |
-| 分类 | ✅ `listCategoryTree` / 组与分类 CRUD / `reorderGroups` / `reorderCategories` / `softDeleteGroup` / `softDeleteCategory` / `listCategoryStyles` / `set_category_style` | 无 |
+| 分类 | ✅ `listCategoryTree` / 组与分类 CRUD / `reorderGroups` / `reorderCategories` / `softDeleteGroup` / `softDeleteCategory` / `listCategoryStyles` / `setCategoryStyle`（bridge fn `set_category_style`） | 无 |
 | 标签 / 商家 | —（ADR-0081 已退场） | 无入口；历史数据保留策略以 ADR 为准 |
 | 成员 | ✅ `listMembers` / `insertMember` / `updateMember` / `softDeleteMember` / `setMemberAvatar` | 无默认勾选 UI；仅借贷对方 |
 | 关联 | ✅ `listDetailLinks` / `createDetailLink` / `renameDetailLink` / `deleteDetailLink` / `listLinkDetails` / `removeDetailsFromLink` / `addDetailsToLink` | 无 |
@@ -244,7 +244,7 @@
 
 1. **设置首屏**：release 下显示 §1.1 实际入口分组，不出现「报表与统计 / 应用锁 / 扩展功能」占位行；关于行能显示版本信息与更新摘要；主题与显示各项改动即时生效并持久化。
 2. **A16 节假日隐私**：默认关；关闭时 `HolidayService.loadYearData` / `loadYearDataCached` 零网络（有缓存读缓存，无缓存不可用）；打开先出现披露 `timor.tech` 的同意框，同意后写 `holiday_online_enabled=1`；403 只降级不自动换源；缓存命中时即使开关开启零联网。
-3. **通知与提醒**：每日提醒开关/时间选择立即排程并持久化；通知权限中被拒时显示拒绝提示与「去设置开启」；从系统设置回前台刷新权限警示（通知/精确闹钟）；还款/卡到期开关与时间写配置并同步；自定义提醒新增校验/日期重复/响铃标记、删除前确认框、失败回退；加载失败有重试。
+3. **通知与提醒**：每日提醒开关/时间选择立即排程并持久化；通知权限中被拒时显示拒绝提示与「去设置开启」；从系统设置回前台刷新权限警示（通知/精确闹钟）；还款/卡到期开关与时间写配置并同步；自定义提醒名称必填校验、固定「每天重复」时间行与响铃开关、删除前确认框、失败回退；加载失败有重试。
 4. **周期与日历**：缺节假日缓存时周期页显示横幅并跳过执行（不推进、不删历史、写提示键）；开启联网/缓存恢复并补跑后提示自动清除（含无待补跑时清旧横幅）；跨年 `YYYY-MM-DD` 键不冲突；编辑存量脏周期仅改名/备注保留原 `startMs`，改调度字段才预对齐；新建/改法定工作日缺次年缓存阻断保存；表单非法输入保留并在正确字段内联报错（名称/金额/间隔/结束日/分期期数）；日历首屏离线零外联、开启联网后补缓存、休/班后缀正确、编辑/补记返回刷新。
 5. **预算**：月度预算可翻上/下月且按 `month_start` 窗口；预算详情编辑/删除/报表/重试可用；新建预算金额 0 内联报错并保留弹层；周期预算分组头编辑/删除可达、删除组预算项归未分组；自定义周期非法天数内联报错不回退；预算组空名内联。
 6. **分类与账本**：分类顶栏 `⋮` 重命名一级组可打开（空名内联），二级行单击打开编辑；拖动排序失败回滚；切档竞态旧响应不覆盖；加载失败可重试；账本空名内联 `bookNameRequired`；月起算日设置与账本切换生效。

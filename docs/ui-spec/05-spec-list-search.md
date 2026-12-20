@@ -117,7 +117,7 @@ AppBar：← 高级筛选 …………… 保存筛选（书签图标）
 
 - 双页签「待报销 / 已报销」；待报销走 `listWaitReimbursePage` 分页（每页 200），已报销走 `searchDetailsPage`（固定 `bxState=2`）分页；两者均滚动到底继续加载、按 id 去重、下拉刷新、失败错误态重试。
 - **合计口径**：待报销合计卡取 `ReimbursePageDto.totalCents`，**不宣称已扣退款**（不显示净额提示）；已报销合计卡严格取 `SearchPageDto.matchedNetCents`，并显示口径提示「已报销净额（已扣退款）」。不要写成待报销合计已扣退款。
-- 行展示分类名（未分类兜底）、`MM-dd HH:mm · 账户 · 备注`、流程状态徽标（待报销/已报销）与中性色金额；操作按钮为「标记已报销」（待报销）或「取消」（已报销）。
+- 行展示分类名（未分类兜底）、`MM-dd HH:mm · 账户 · 备注`、流程状态徽标（待报销/已报销）与中性色金额；操作按钮为「标记已报销」（待报销）或「取消报销」（已报销）。
 - 状态推进统一走 `nextBxState` 计算下一状态 + `setBxState` 写入（只改状态不动余额），两步同时在 try/catch 内；失败提示 `bxUpdateFailed` 且不崩溃，成功后重载。
 - 点报销行进编辑 `/create`，返回后重载；空态给出真实动作（待报销「去记一笔」；已报销有待报销项时「查看待报销」切页签，否则「去记一笔」）。
 
@@ -126,7 +126,7 @@ AppBar：← 高级筛选 …………… 保存筛选（书签图标）
 | 能力 | 现状 | 需补 / 备注 |
 |---|---|---|
 | 月/窗口分组（日分组 + 合计） | ✅ `dayGroupsWindow`（显式区间，DTO 已含账户名/状态/图片/组合/退款/不计入等展示字段） | 无（Batch 3 未改 FRB） |
-| 单笔编辑/详情回填 | ✅ `getDetail` / `updateDetail` | 无 |
+| 单笔编辑/详情回填 | ✅ `getDetail` / `saveDetailFull`（ADR-0089） | 无 |
 | 全局搜索与分页 | ✅ `searchDetailsPage(keyword, filter, limit, offset)` → `SearchPageDto(totalCount, expenseCents, incomeCents, hasMore, rows)` | 无 |
 | 单笔/批量删除 | ✅ `softDeleteDetails`（单事务）/ `softDeleteCombo`（组合整组） | 退款守卫由 Dart 预检 + Rust 权威校验 |
 | 批量操作 | ✅ `updateDetailsBatch`（含 `timesMs` 批量改日期保留时分）、`setDetailsRemarkBatch`、`setDetailsChecked`、`mergeDetails`、`copyDetails`、`splitDetail`、`copyDetailsToBook`、`moveDetailsToBook`、`expandTransferCombos` | 无 |
@@ -144,4 +144,4 @@ AppBar：← 高级筛选 …………… 保存筛选（书签图标）
 5. 搜索筛选联动：目标账本/任意筛选 chip 可单项 `✕` 移除并即时重查（移除账本 chip 清依赖旧账本的分类/账户）；常用筛选读写删按 `query.bookId`，换账本后重载样式/常用筛选并防误用；跨账本误应用提示；保存筛选名/空条件校验。
 6. 搜索批量：长按或顶栏进入批量、`PopScope` 退出；退款守卫拦截；确认后批量软删并重搜；失败保留批量态与存活选择并提示，成功后结果与计数刷新。
 7. 高级筛选：截止日回显 `_endMs - 1` 且日期选择器初始日不偏移；日期倒挂红字并禁用应用、暂停笔数查询；金额输入非法保留原文并内联 `errorText`；分类/账户单项 `✕` 清除互不影响；`_pickBook` 加载账本失败有可重试提示；重置保留账本。
-8. 报销：待报销合计为 `totalCents` 且不标已扣退款；已报销合计严格等于 `matchedNetCents` 并显示「已报销净额（已扣退款）」；状态推进 / 取消走 `nextBxState + setBxState`，失败提示且不崩；行点击进编辑返回刷新，空态动作可用。
+8. 报销：待报销合计为 `totalCents` 且不标已扣退款；已报销合计严格等于 `matchedNetCents` 并显示「已报销净额（已扣退款）」；状态推进 / 取消报销走 `nextBxState + setBxState`，失败提示且不崩；行点击进编辑返回刷新，空态动作可用。
