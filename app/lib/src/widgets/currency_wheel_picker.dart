@@ -240,8 +240,10 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        SizedBox(
-                          height: 36,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: Tokens.touchTarget,
+                          ),
                           child: Row(
                             children: <Widget>[
                               Expanded(
@@ -263,8 +265,8 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                                 tooltip: s.cancel,
                                 padding: EdgeInsets.zero,
                                 constraints: const BoxConstraints(
-                                  minWidth: 36,
-                                  minHeight: 36,
+                                  minWidth: Tokens.touchTarget,
+                                  minHeight: Tokens.touchTarget,
                                 ),
                                 icon: const Icon(
                                   Icons.close,
@@ -295,8 +297,10 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                         ),
                         if (_group == _WheelGroup.all) ...<Widget>[
                           const SizedBox(height: Tokens.s4),
-                          SizedBox(
-                            height: 36,
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: Tokens.touchTarget,
+                            ),
                             child: TextField(
                               key: const ValueKey<String>(
                                 'currencyWheel.search',
@@ -416,7 +420,9 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                                   'currencyWheel.cancel',
                                 ),
                                 style: TextButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(40),
+                                  minimumSize: const Size.fromHeight(
+                                    Tokens.actionMin,
+                                  ),
                                   padding: EdgeInsets.zero,
                                 ),
                                 onPressed: () => Navigator.of(context).pop(),
@@ -430,7 +436,9 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
                                   'currencyWheel.confirm',
                                 ),
                                 style: FilledButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(40),
+                                  minimumSize: const Size.fromHeight(
+                                    Tokens.actionMin,
+                                  ),
                                   padding: EdgeInsets.zero,
                                 ),
                                 onPressed: visible.isEmpty
@@ -466,7 +474,7 @@ class _CurrencyWheelPickerState extends State<CurrencyWheelPicker> {
           borderRadius: Tokens.br12,
           onTap: () => _setGroup(group),
           child: Container(
-            height: 32,
+            constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected ? scheme.primary : scheme.surfaceContainerHighest,

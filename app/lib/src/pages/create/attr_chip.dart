@@ -1,7 +1,8 @@
 // 属性 chip 与横向滚动 chip 行（WP-18）。
 //
 // 形态（§A2「chip 高 32dp 全圆」/ §A3「chip：浅灰底」）：
-// - 高 [Tokens.chipHeight]、全圆角、`surfaceContainerHighest` 底、13sp 次要色文字；
+// - 最小高 [Tokens.chipHeight]（随字号增高不裁字）、全圆角、`surfaceContainerHighest`
+//   底、13sp 次要色文字；
 // - 行内横向滚动（不换行，口径同原版记一笔属性行）。
 library;
 
@@ -37,8 +38,11 @@ class AttrChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final foreground = highlighted ? scheme.primary : scheme.onSurfaceVariant;
     final content = Container(
-      height: Tokens.chipHeight,
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
+      constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s12,
+        vertical: Tokens.s4,
+      ),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
@@ -91,14 +95,17 @@ class AttrChipRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (children.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: Tokens.chipHeight,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-        itemCount: children.length,
-        separatorBuilder: (_, _) => const SizedBox(width: Tokens.s8),
-        itemBuilder: (_, int i) => children[i],
+    // 横向滚动行不再固定高度：大字号下 chip 可自然增高而不被裁切。
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+      child: Row(
+        children: <Widget>[
+          for (var i = 0; i < children.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: Tokens.s8),
+            children[i],
+          ],
+        ],
       ),
     );
   }

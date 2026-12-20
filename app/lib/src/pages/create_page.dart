@@ -1910,20 +1910,25 @@ class _CreatePageState extends State<CreatePage> {
             )
           : InkWell(
               onTap: _pickBook,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      bookName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: Tokens.touchTarget,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        bookName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleLarge,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: Tokens.s4),
-                  Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-                ],
+                    const SizedBox(width: Tokens.s4),
+                    Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+                  ],
+                ),
               ),
             ),
       actions: <Widget>[
@@ -2536,7 +2541,12 @@ class _CreatePageState extends State<CreatePage> {
                   Expanded(
                     child: row * perRow + col < cats.length
                         ? _gridChip(cats[row * perRow + col])
-                        : const SizedBox(height: Tokens.chipHeight),
+                        : ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: Tokens.chipHeight,
+                            ),
+                            child: const SizedBox.shrink(),
+                          ),
                   ),
                 ],
               ],
@@ -2571,9 +2581,12 @@ class _CreatePageState extends State<CreatePage> {
         child: AnimatedContainer(
           duration: Tokens.chipDuration,
           curve: Tokens.chipCurve,
-          height: Tokens.chipHeight,
+          constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          padding: const EdgeInsets.symmetric(
+            horizontal: Tokens.s8,
+            vertical: Tokens.s4,
+          ),
           decoration: BoxDecoration(
             color: selected ? scheme.primary : scheme.surfaceContainerHighest,
             borderRadius: Tokens.brFull,
@@ -3204,15 +3217,30 @@ class _CreatePageState extends State<CreatePage> {
         Positioned(
           top: 0,
           right: 0,
-          child: InkWell(
-            onTap: () => setState(() => _photos.removeAt(index)),
-            child: Container(
-              decoration: BoxDecoration(
-                color: scheme.scrim.withValues(alpha: 0.6),
-                shape: BoxShape.circle,
+          child: SizedBox(
+            width: Tokens.touchTarget,
+            height: Tokens.touchTarget,
+            child: Tooltip(
+              message: s.delete,
+              child: InkWell(
+                borderRadius: Tokens.brFull,
+                onTap: () => setState(() => _photos.removeAt(index)),
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: scheme.scrim.withValues(alpha: 0.6),
+                      shape: BoxShape.circle,
+                    ),
+                    padding: const EdgeInsets.all(2),
+                    child: const Icon(
+                      Icons.close,
+                      size: 14,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
               ),
-              padding: const EdgeInsets.all(2),
-              child: const Icon(Icons.close, size: 14, color: Colors.white),
             ),
           ),
         ),

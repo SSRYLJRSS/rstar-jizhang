@@ -377,6 +377,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         IconButton(
+                          tooltip: s.stepDown,
                           icon: const Icon(Icons.remove_circle_outline),
                           onPressed: _commonCount > 4
                               ? () => _saveCommonCount(_commonCount - 1)
@@ -384,6 +385,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                         ),
                         Text(s.commonCategoryCountValue(_commonCount)),
                         IconButton(
+                          tooltip: s.stepUp,
                           icon: const Icon(Icons.add_circle_outline),
                           onPressed: _commonCount < 12
                               ? () => _saveCommonCount(_commonCount + 1)

@@ -520,6 +520,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
     return Semantics(
       selected: selected,
       button: true,
+      label: '${stringsOf(context).bookCover} ${index + 1}',
       child: InkWell(
         borderRadius: Tokens.brFull,
         onTap: () => setState(() => _cover = index),
@@ -549,28 +550,34 @@ class _BookFormSheetState extends State<BookFormSheet> {
   /// 图标候选块（空串显示默认书本图标）。
   Widget _iconChoice(String icon) {
     final scheme = Theme.of(context).colorScheme;
+    final s = stringsOf(context);
     final selected = icon == _icon;
-    return InkWell(
-      borderRadius: Tokens.br12,
-      onTap: () => setState(() => _icon = icon),
-      child: Container(
-        width: Tokens.touchMin,
-        height: Tokens.touchMin,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: Tokens.br12,
-          border: Border.all(
-            color: selected ? scheme.primary : scheme.outlineVariant,
-            width: selected ? Tokens.borderWidth * 2 : Tokens.borderWidth,
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: icon.isEmpty ? s.bookIcon : '${s.bookIcon} $icon',
+      child: InkWell(
+        borderRadius: Tokens.br12,
+        onTap: () => setState(() => _icon = icon),
+        child: Container(
+          width: Tokens.touchMin,
+          height: Tokens.touchMin,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: Tokens.br12,
+            border: Border.all(
+              color: selected ? scheme.primary : scheme.outlineVariant,
+              width: selected ? Tokens.borderWidth * 2 : Tokens.borderWidth,
+            ),
           ),
+          child: icon.isEmpty
+              ? Icon(
+                  Icons.menu_book,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                )
+              : Text(icon, style: const TextStyle(fontSize: Tokens.s20)),
         ),
-        child: icon.isEmpty
-            ? Icon(
-                Icons.menu_book,
-                size: Tokens.iconMd,
-                color: scheme.onSurfaceVariant,
-              )
-            : Text(icon, style: const TextStyle(fontSize: Tokens.s20)),
       ),
     );
   }

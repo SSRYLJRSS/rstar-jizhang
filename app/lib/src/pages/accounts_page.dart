@@ -160,15 +160,19 @@ Future<int?> showAccountReconcileDialog(
 }
 
 /// 打开信用卡年费规则 Sheet（保存/删除后返回 true）。
+///
+/// 接入 [PickerSheet]（UI-22）：由统一弹层外壳负责 `viewInsets.bottom` IME
+/// 避让、`ConstrainedBox(maxHeight: 0.9h)` 限高与 `SingleChildScrollView`，
+/// 小屏 320dp / 2.0x 字号 / 弹起键盘时不再纵向溢出。
 Future<bool> showCreditFeeSheet(
   BuildContext context,
   AccountRowDto account,
 ) async {
-  final saved = await showModalBottomSheet<bool>(
+  final s = stringsOf(context);
+  final saved = await PickerSheet.show<bool>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => _CreditFeeSheet(account: account),
+    title: s.annualFee,
+    child: _CreditFeeSheet(account: account),
   );
   return saved == true;
 }
@@ -810,15 +814,18 @@ class AccountsView extends StatelessWidget {
               ),
               const SizedBox(height: Tokens.s8),
               for (final item in sharedLimits) ...<Widget>[
-                Row(
+                // 窄屏 / 2.0x：标题与额度改为可换行的 Wrap，避免固定单行挤压溢出。
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: Tokens.s8,
+                  runSpacing: Tokens.s4,
                   children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        '${item.groupName} · ${s.sharedLimitCount(item.accountCount.toInt())}',
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+                    Text(
+                      '${item.groupName} · ${s.sharedLimitCount(item.accountCount.toInt())}',
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                     Text(
@@ -1088,21 +1095,26 @@ class _GroupCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                if (hideAmount)
-                  _maskText(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
-                    align: TextAlign.right,
-                  )
-                else
-                  MoneyText(
-                    group.totalCents,
-                    kind: group.totalCents < 0
-                        ? MoneyKind.expense
-                        : MoneyKind.neutral,
-                    size: MoneySize.body,
-                    textAlign: TextAlign.right,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: hideAmount
+                        ? _maskText(
+                            fontSize: Tokens.fontBody,
+                            color: scheme.onSurface,
+                            align: TextAlign.right,
+                          )
+                        : MoneyText(
+                            group.totalCents,
+                            kind: group.totalCents < 0
+                                ? MoneyKind.expense
+                                : MoneyKind.neutral,
+                            size: MoneySize.body,
+                            textAlign: TextAlign.right,
+                          ),
                   ),
+                ),
                 const SizedBox(width: Tokens.s4),
                 AnimatedRotation(
                   turns: collapsed ? -0.25 : 0,
@@ -1179,21 +1191,26 @@ class _GroupCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                if (hideAmount)
-                  _maskText(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
-                    align: TextAlign.right,
-                  )
-                else
-                  MoneyText(
-                    a.balanceCents,
-                    kind: a.balanceCents < 0
-                        ? MoneyKind.expense
-                        : MoneyKind.neutral,
-                    size: MoneySize.body,
-                    textAlign: TextAlign.right,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: hideAmount
+                        ? _maskText(
+                            fontSize: Tokens.fontBody,
+                            color: scheme.onSurface,
+                            align: TextAlign.right,
+                          )
+                        : MoneyText(
+                            a.balanceCents,
+                            kind: a.balanceCents < 0
+                                ? MoneyKind.expense
+                                : MoneyKind.neutral,
+                            size: MoneySize.body,
+                            textAlign: TextAlign.right,
+                          ),
                   ),
+                ),
               ],
             ),
           ),
@@ -2114,7 +2131,11 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       : s.sharedLimitHint,
                 ),
                 trailing: SizedBox(
-                  width: 180,
+                  // 窄屏 320dp 下给标题与副标题留出可读宽度（上限仍为 180dp）。
+                  width: (MediaQuery.sizeOf(context).width * 0.42).clamp(
+                    112.0,
+                    180.0,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
@@ -2132,11 +2153,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                             'accountForm.clearSharedLimit',
                           ),
                           tooltip: s.sharedLimitClear,
-                          visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
-                            minWidth: Tokens.s32,
-                            minHeight: Tokens.s32,
+                            minWidth: Tokens.touchTarget,
+                            minHeight: Tokens.touchTarget,
                           ),
                           icon: const Icon(Icons.clear, size: Tokens.iconSm),
                           onPressed: () {
@@ -2169,7 +2189,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                         ),
                       ),
                 trailing: SizedBox(
-                  width: 140,
+                  width: (MediaQuery.sizeOf(context).width * 0.36).clamp(
+                    96.0,
+                    140.0,
+                  ),
                   child: TextField(
                     controller: _maxLimitText,
                     textAlign: TextAlign.end,
@@ -2499,112 +2522,110 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final scheme = Theme.of(context).colorScheme;
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.all(Tokens.s24),
+        child: SizedBox(
+          height: Tokens.s32 * 3,
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+    // 内容由 PickerSheet 提供 90% 限高、IME 底边距与单子滚动；这里只负责内容。
     return Padding(
-      padding: EdgeInsets.fromLTRB(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s8,
         Tokens.s16,
         Tokens.s16,
-        Tokens.s16,
-        Tokens.s16 + MediaQuery.of(context).viewInsets.bottom,
       ),
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text(
-                  '${s.annualFee} · ${widget.account.name}',
-                  style: Theme.of(context).textTheme.titleMedium,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '${s.annualFee} · ${widget.account.name}',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: Tokens.s12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: <ButtonSegment<int>>[
+                ButtonSegment<int>(value: 0, label: Text(s.annualFeeTypeFixed)),
+                ButtonSegment<int>(value: 1, label: Text(s.annualFeeTypeCount)),
+                ButtonSegment<int>(
+                  value: 2,
+                  label: Text(s.annualFeeTypeAmount),
                 ),
-                const SizedBox(height: Tokens.s12),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: <ButtonSegment<int>>[
-                      ButtonSegment<int>(
-                        value: 0,
-                        label: Text(s.annualFeeTypeFixed),
-                      ),
-                      ButtonSegment<int>(
-                        value: 1,
-                        label: Text(s.annualFeeTypeCount),
-                      ),
-                      ButtonSegment<int>(
-                        value: 2,
-                        label: Text(s.annualFeeTypeAmount),
-                      ),
-                      ButtonSegment<int>(
-                        value: 3,
-                        label: Text(s.annualFeeTypeMonths),
-                      ),
-                    ],
-                    selected: <int>{_type},
-                    onSelectionChanged: _saving
-                        ? null
-                        : (values) => setState(() => _type = values.first),
-                  ),
+                ButtonSegment<int>(
+                  value: 3,
+                  label: Text(s.annualFeeTypeMonths),
                 ),
-                const SizedBox(height: Tokens.s12),
-                if (_type == 0 || _type == 2)
-                  TextField(
-                    controller: _amount,
-                    keyboardType: TextInputType.numberWithOptions(
-                      decimal:
-                          (CurrencyScope.maybeCurrencyOf(context)?.decimals ??
-                              2) ==
-                          2,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: _type == 0
-                          ? s.annualFeeAmount
-                          : s.annualFeeTypeAmount,
-                    ),
-                  )
-                else
-                  TextField(
-                    controller: _count,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: _type == 1
-                          ? s.annualFeeCount
-                          : s.annualFeeTypeMonths,
-                    ),
-                  ),
-                if (_progress != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: Tokens.s8),
-                    child: Text(
-                      '${s.annualFeeProgress}: $_progress',
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: Tokens.s8),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: scheme.error,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: Tokens.s16),
-                FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: Text(s.save),
-                ),
-                if (_hasExisting)
-                  TextButton(
-                    onPressed: _saving ? null : _delete,
-                    child: Text(s.annualFeeDelete),
-                  ),
               ],
+              selected: <int>{_type},
+              onSelectionChanged: _saving
+                  ? null
+                  : (values) => setState(() => _type = values.first),
             ),
+          ),
+          const SizedBox(height: Tokens.s12),
+          if (_type == 0 || _type == 2)
+            TextField(
+              controller: _amount,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal:
+                    (CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2) ==
+                    2,
+              ),
+              decoration: InputDecoration(
+                labelText: _type == 0
+                    ? s.annualFeeAmount
+                    : s.annualFeeTypeAmount,
+              ),
+            )
+          else
+            TextField(
+              controller: _count,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: _type == 1
+                    ? s.annualFeeCount
+                    : s.annualFeeTypeMonths,
+              ),
+            ),
+          if (_progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Text(
+                '${s.annualFeeProgress}: $_progress',
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Text(
+                _error!,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.error,
+                ),
+              ),
+            ),
+          const SizedBox(height: Tokens.s16),
+          FilledButton(onPressed: _saving ? null : _save, child: Text(s.save)),
+          if (_hasExisting)
+            TextButton(
+              onPressed: _saving ? null : _delete,
+              child: Text(s.annualFeeDelete),
+            ),
+        ],
+      ),
     );
   }
 }

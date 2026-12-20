@@ -4,6 +4,7 @@
 // 这一条链路的取值来锁定，页面渲染走真机验收。
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show TextScaler;
 import 'package:rstar_flutter/src/design/amount_palette.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
@@ -37,21 +38,36 @@ void main() {
     });
   });
 
-  group('ThemeSettings.fontScale（字体大小档位）', () {
-    test('小 / 标准 / 大 → 0.9 / 1.0 / 1.15', () {
-      expect(
-        const ThemeSettings(fontSize: ThemeController.fontSizeSmall).fontScale,
-        0.9,
-      );
-      expect(const ThemeSettings().fontScale, 1.0);
-      expect(
-        const ThemeSettings(fontSize: ThemeController.fontSizeLarge).fontScale,
-        1.15,
-      );
+  group('ThemeSettings.resolveTextScaler（B02 字体缩放模式）', () {
+    test('fixed_small / fixed_large 独立替换 0.9 / 1.15，不与系统 2.0x 叠加', () {
+      const system = TextScaler.linear(2.0);
+      final small = const ThemeSettings(
+        fontScaleMode: ThemeController.fontScaleModeFixedSmall,
+      ).resolveTextScaler(system);
+      final large = const ThemeSettings(
+        fontScaleMode: ThemeController.fontScaleModeFixedLarge,
+      ).resolveTextScaler(system);
+      expect(small.scale(10), closeTo(9.0, 1e-9));
+      expect(large.scale(10), closeTo(11.5, 1e-9));
+      expect(small.scale(10), isNot(closeTo(18.0, 1e-9)));
+      expect(large.scale(10), isNot(closeTo(23.0, 1e-9)));
     });
 
-    test('未知档位回落标准档', () {
-      expect(const ThemeSettings(fontSize: 'huge').fontScale, 1.0);
+    test('system 精确钳制到 0.85–2.0', () {
+      const settings = ThemeSettings();
+      double effective(double system) =>
+          settings.resolveTextScaler(TextScaler.linear(system)).scale(10) / 10;
+      expect(effective(0.5), closeTo(0.85, 1e-9));
+      expect(effective(0.85), closeTo(0.85, 1e-9));
+      expect(effective(1.5), closeTo(1.5, 1e-9));
+      expect(effective(2.0), closeTo(2.0, 1e-9));
+      expect(effective(3.0), closeTo(2.0, 1e-9));
+    });
+
+    test('未知模式回落跟随系统', () {
+      final resolved = const ThemeSettings(fontScaleMode: 'huge')
+          .resolveTextScaler(TextScaler.noScaling);
+      expect(resolved.scale(10), closeTo(10.0, 1e-9));
     });
   });
 

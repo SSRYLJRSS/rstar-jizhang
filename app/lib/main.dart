@@ -334,7 +334,9 @@ class _RstarAppState extends State<RstarApp> {
           ),
           // 深浅色：来自设置页（跟随系统 / 浅色 / 深色），默认跟随系统
           themeMode: settings.themeMode,
-          // 字体大小（WP-21c）：在 builder 里包一层 MediaQuery.textScaler。
+          // 字体缩放（B02）：跟随系统时用 `MediaQuery.withClampedTextScaling`
+          // 把系统无障碍倍率钳制在 0.85–2.0；旧 `font_scale` 迁移出的固定档
+          // 用独立 `TextScaler.linear` 直接替换，绝不与系统倍率相乘叠加。
           //
           // 为什么放 builder 而不是包住 MaterialApp：builder 是 MaterialApp 内部、Navigator
           // 之上的钩子（WidgetsApp 用 `builder(context, routing)` 包住路由表），因此所有
@@ -381,10 +383,8 @@ class _RstarAppState extends State<RstarApp> {
                     currencies: session.currencies,
                     catalogReady: session.catalogReady,
                     catalogFailed: session.catalogFailed,
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        textScaler: TextScaler.linear(settings.fontScale),
-                      ),
+                    child: _ScaledAppContent(
+                      settings: settings,
                       child: child ?? const SizedBox.shrink(),
                     ),
                   ),
@@ -450,6 +450,40 @@ class _RstarAppState extends State<RstarApp> {
       },
     );
   }
+}
+
+/// 按 [ThemeSettings.fontScaleMode] 包裹根内容：系统档钳制、固定档独立替换。
+@visibleForTesting
+Widget buildScaledAppContent({
+  required ThemeSettings settings,
+  required Widget child,
+}) {
+  final fixedScale = settings.fixedFontScale;
+  if (fixedScale != null) {
+    return Builder(
+      builder: (BuildContext context) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(fixedScale)),
+        child: child,
+      ),
+    );
+  }
+  return MediaQuery.withClampedTextScaling(
+    minScaleFactor: ThemeController.fontScaleSystemMin,
+    maxScaleFactor: ThemeController.fontScaleSystemMax,
+    child: child,
+  );
+}
+
+class _ScaledAppContent extends StatelessWidget {
+  const _ScaledAppContent({required this.settings, required this.child});
+
+  final ThemeSettings settings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      buildScaledAppContent(settings: settings, child: child);
 }
 
 class _StartupErrorPage extends StatelessWidget {

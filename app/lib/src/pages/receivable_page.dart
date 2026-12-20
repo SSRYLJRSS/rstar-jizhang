@@ -291,6 +291,7 @@ class _ReceivablePageState extends State<ReceivablePage> {
       appBar: AppBar(title: Text(s.drawerReceivable)),
       floatingActionButton: FloatingActionButton(
         onPressed: _create,
+        tooltip: s.fabAdd,
         child: const Icon(Icons.add),
       ),
       body: RefreshIndicator(

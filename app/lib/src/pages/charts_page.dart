@@ -899,16 +899,23 @@ class ChartsPageState extends State<ChartsPage> {
               vertical: Tokens.s4,
             ),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  s.tabReport,
-                  style: Theme.of(context).textTheme.titleLarge,
+                Flexible(
+                  child: Text(
+                    s.tabReport,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                 ),
-                Text(
-                  ' · ${presetLabel(s)}',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                Flexible(
+                  child: Text(
+                    ' · ${presetLabel(s)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
@@ -1360,18 +1367,33 @@ class ChartsPageState extends State<ChartsPage> {
                   ),
                 )
               else ...<Widget>[
-                Text(
-                  s.budgetRemaining,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          s.budgetRemaining,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s4),
+                        MoneyText(
+                          remaining,
+                          kind: remaining < 0
+                              ? MoneyKind.expense
+                              : MoneyKind.neutral,
+                          size: MoneySize.title,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: Tokens.s4),
-                MoneyText(
-                  remaining,
-                  kind: remaining < 0 ? MoneyKind.expense : MoneyKind.neutral,
-                  size: MoneySize.title,
                 ),
               ],
               const SizedBox(width: Tokens.s4),
@@ -1388,29 +1410,53 @@ class ChartsPageState extends State<ChartsPage> {
             const SizedBox(height: Tokens.s8),
             Row(
               children: <Widget>[
-                MoneyText(spent, size: MoneySize.label),
-                Text(
-                  ' / ',
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                MoneyText(total, size: MoneySize.label),
-                const Spacer(),
-                if (remaining < 0) ...<Widget>[
-                  Text(
-                    s.budgetOverspentBy,
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: Tokens.expenseOf(context),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        MoneyText(spent, size: MoneySize.label),
+                        Text(
+                          ' / ',
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                        MoneyText(total, size: MoneySize.label),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: Tokens.s4),
-                  MoneyText(
-                    remaining.abs(),
-                    kind: MoneyKind.expense,
-                    size: MoneySize.label,
+                ),
+                if (remaining < 0) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            s.budgetOverspentBy,
+                            style: TextStyle(
+                              fontSize: Tokens.fontCaption,
+                              color: Tokens.expenseOf(context),
+                            ),
+                          ),
+                          const SizedBox(width: Tokens.s4),
+                          MoneyText(
+                            remaining.abs(),
+                            kind: MoneyKind.expense,
+                            size: MoneySize.label,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -1542,8 +1588,8 @@ class ChartsPageState extends State<ChartsPage> {
       key: reportBucketKey(bucket.dimension, bucket.id),
       onTap: () => _openBucket(bucket, label),
       borderRadius: Tokens.br8,
-      child: SizedBox(
-        height: Tokens.touchTarget,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
         child: Row(
           children: <Widget>[
             Container(
@@ -1566,7 +1612,13 @@ class ChartsPageState extends State<ChartsPage> {
               ),
             ),
             const SizedBox(width: Tokens.s8),
-            MoneyText(bucket.amountCents, size: MoneySize.label),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: MoneyText(bucket.amountCents, size: MoneySize.label),
+              ),
+            ),
             const SizedBox(width: Tokens.s8),
             SizedBox(
               width: Tokens.s32 * 2,
@@ -1640,13 +1692,18 @@ class ChartsPageState extends State<ChartsPage> {
                 ),
               ),
               if (monthMode)
-                PillTabs(
-                  padding: EdgeInsets.zero,
-                  items: <String>[s.reportMonths6Short, s.reportMonths12Short],
-                  selectedIndex: _prefs.trendMonths == 12 ? 1 : 0,
-                  onChanged: (index) => _applyPreference(
-                    _prefs.copyWith(trendMonths: index == 1 ? 12 : 6),
-                    reload: true,
+                Flexible(
+                  child: PillTabs(
+                    padding: EdgeInsets.zero,
+                    items: <String>[
+                      s.reportMonths6Short,
+                      s.reportMonths12Short,
+                    ],
+                    selectedIndex: _prefs.trendMonths == 12 ? 1 : 0,
+                    onChanged: (index) => _applyPreference(
+                      _prefs.copyWith(trendMonths: index == 1 ? 12 : 6),
+                      reload: true,
+                    ),
                   ),
                 ),
             ],
@@ -1760,33 +1817,73 @@ class ChartsPageState extends State<ChartsPage> {
             labelOf: (index) => _compactMonthLabel(index, s),
           ),
           const SizedBox(height: Tokens.s8),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Tokens.s12,
+            runSpacing: Tokens.s4,
             children: <Widget>[
-              _legendDot(s.kindExpense, Tokens.expenseOf(context)),
-              const SizedBox(width: Tokens.s4),
-              MoneyText(
-                expense,
-                kind: MoneyKind.expense,
-                size: MoneySize.label,
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: Tokens.s12,
+                runSpacing: Tokens.s4,
+                children: <Widget>[
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _legendDot(s.kindExpense, Tokens.expenseOf(context)),
+                        const SizedBox(width: Tokens.s4),
+                        MoneyText(
+                          expense,
+                          kind: MoneyKind.expense,
+                          size: MoneySize.label,
+                        ),
+                      ],
+                    ),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _legendDot(s.kindIncome, Tokens.incomeOf(context)),
+                        const SizedBox(width: Tokens.s4),
+                        MoneyText(
+                          income,
+                          kind: MoneyKind.income,
+                          size: MoneySize.label,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: Tokens.s12),
-              _legendDot(s.kindIncome, Tokens.incomeOf(context)),
-              const SizedBox(width: Tokens.s4),
-              MoneyText(income, kind: MoneyKind.income, size: MoneySize.label),
-              const Spacer(),
-              Text(
-                s.reportBalanceDiff,
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      s.reportBalanceDiff,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: Tokens.s4),
+                    MoneyText(
+                      diff,
+                      kind: diff < 0 ? MoneyKind.expense : MoneyKind.income,
+                      size: MoneySize.label,
+                      signed: true,
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: Tokens.s4),
-              MoneyText(
-                diff,
-                kind: diff < 0 ? MoneyKind.expense : MoneyKind.income,
-                size: MoneySize.label,
-                signed: true,
               ),
             ],
           ),
@@ -1821,32 +1918,65 @@ class ChartsPageState extends State<ChartsPage> {
       rows.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  book == null ? '$id' : book.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
-                  ),
+              Text(
+                book == null ? '$id' : book.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Tokens.fontBody,
+                  color: scheme.onSurface,
                 ),
               ),
               if (chart != null) ...<Widget>[
-                MoneyText(
-                  chart.expenseCents,
-                  kind: MoneyKind.expense,
-                  size: MoneySize.label,
-                  currency: effective,
-                ),
-                const SizedBox(width: Tokens.s8),
-                MoneyText(
-                  chart.incomeCents,
-                  kind: MoneyKind.income,
-                  size: MoneySize.label,
-                  currency: effective,
+                const SizedBox(height: Tokens.s4),
+                // UI-16：不能只靠颜色区分收支，显式标注「支 / 收」。
+                Wrap(
+                  spacing: Tokens.s12,
+                  runSpacing: Tokens.s4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          s.kindExpense,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: Tokens.expenseOf(context),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s4),
+                        MoneyText(
+                          chart.expenseCents,
+                          kind: MoneyKind.expense,
+                          size: MoneySize.label,
+                          currency: effective,
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          s.kindIncome,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: Tokens.incomeOf(context),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s4),
+                        MoneyText(
+                          chart.incomeCents,
+                          kind: MoneyKind.income,
+                          size: MoneySize.label,
+                          currency: effective,
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -2064,7 +2194,18 @@ class ChartsPageState extends State<ChartsPage> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              MoneyText(total, kind: MoneyKind.income, size: MoneySize.title),
+              const SizedBox(width: Tokens.s8),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: MoneyText(
+                    total,
+                    kind: MoneyKind.income,
+                    size: MoneySize.title,
+                  ),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: Tokens.s8),
@@ -2088,8 +2229,10 @@ class ChartsPageState extends State<ChartsPage> {
                   if (bucket.isEmpty) 'emptyDimension': 'group',
                 }),
                 borderRadius: Tokens.br8,
-                child: SizedBox(
-                  height: Tokens.touchTarget,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: Tokens.touchTarget,
+                  ),
                   child: Row(
                     children: <Widget>[
                       Container(
@@ -2110,10 +2253,17 @@ class ChartsPageState extends State<ChartsPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      MoneyText(
-                        bucket.amountCents,
-                        kind: MoneyKind.income,
-                        size: MoneySize.label,
+                      const SizedBox(width: Tokens.s8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: MoneyText(
+                            bucket.amountCents,
+                            kind: MoneyKind.income,
+                            size: MoneySize.label,
+                          ),
+                        ),
                       ),
                     ],
                   ),

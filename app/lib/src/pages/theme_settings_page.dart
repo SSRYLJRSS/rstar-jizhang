@@ -126,9 +126,10 @@ class ThemeSettingsPage extends StatelessWidget {
                   icon: Icons.format_size,
                   iconColor: iconColor,
                   title: s.themeFontSize,
-                  value: _fontSizeLabel(s, settings.fontSize),
+                  value: _fontScaleModeLabel(s, settings.fontScaleMode),
                   valueStyle: valueStyle,
-                  onTap: () => _pickFontSize(context, s, settings.fontSize),
+                  onTap: () =>
+                      _pickFontScaleMode(context, s, settings.fontScaleMode),
                 ),
               ]),
 
@@ -356,31 +357,45 @@ class ThemeSettingsPage extends StatelessWidget {
   }) {
     final selected = value == current;
     final dotColor = seedDotColor(context, value, color);
-    return InkWell(
-      onTap: () => Navigator.of(context).pop(value),
-      borderRadius: Tokens.brFull,
+    final colorHex =
+        '#${value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+    final semanticsLabel = label ?? colorHex;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semanticsLabel,
       child: Tooltip(
-        message: label ?? '',
-        child: Container(
-          width: Tokens.s32,
-          height: Tokens.s32,
-          decoration: BoxDecoration(
-            color: dotColor,
-            shape: BoxShape.circle,
-            border: Border.all(
-              width: selected ? 3 : 1,
-              color: selected
-                  ? Theme.of(context).colorScheme.onSurface
-                  : Theme.of(context).colorScheme.outlineVariant,
+        message: semanticsLabel,
+        child: InkWell(
+          onTap: () => Navigator.of(context).pop(value),
+          borderRadius: Tokens.brFull,
+          child: SizedBox(
+            width: Tokens.touchTarget,
+            height: Tokens.touchTarget,
+            child: Center(
+              child: Container(
+                width: Tokens.s32,
+                height: Tokens.s32,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    width: selected ? 3 : 1,
+                    color: selected
+                        ? Theme.of(context).colorScheme.onSurface
+                        : Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+                child: selected
+                    ? Icon(
+                        Icons.check,
+                        color: seedDotCheckColor(dotColor),
+                        size: Tokens.iconSm,
+                      )
+                    : null,
+              ),
             ),
           ),
-          child: selected
-              ? Icon(
-                  Icons.check,
-                  color: seedDotCheckColor(dotColor),
-                  size: Tokens.iconSm,
-                )
-              : null,
         ),
       ),
     );
@@ -405,8 +420,11 @@ class ThemeSettingsPage extends StatelessWidget {
     await _save(context, () => _ctrl.setAmountColorSwap(picked));
   }
 
-  /// 字体大小：小 / 标准 / 大。
-  Future<void> _pickFontSize(
+  /// 字体缩放模式：跟随系统（推荐）/ 固定小 / 固定大。
+  ///
+  /// 固定档独立替换系统缩放，绝不与系统无障碍倍率相乘叠加；随时可一键
+  /// 切回「跟随系统」（l10n 冻结，复用 `themeModeSystem` 文案）。
+  Future<void> _pickFontScaleMode(
     BuildContext context,
     RstarStrings s,
     String current,
@@ -416,13 +434,13 @@ class ThemeSettingsPage extends StatelessWidget {
       title: s.themeFontSize,
       current: current,
       options: <(String, String)>[
-        (ThemeController.fontSizeSmall, s.themeFontSizeSmall),
-        (ThemeController.fontSizeStandard, s.themeFontSizeStandard),
-        (ThemeController.fontSizeLarge, s.themeFontSizeLarge),
+        (ThemeController.fontScaleModeSystem, s.themeModeSystem),
+        (ThemeController.fontScaleModeFixedSmall, s.themeFontSizeSmall),
+        (ThemeController.fontScaleModeFixedLarge, s.themeFontSizeLarge),
       ],
     );
     if (picked == null || !context.mounted) return;
-    await _save(context, () => _ctrl.setFontSize(picked));
+    await _save(context, () => _ctrl.setFontScaleMode(picked));
   }
 
   /// 明细列表样式：卡片 / 紧凑。
@@ -453,11 +471,11 @@ class ThemeSettingsPage extends StatelessWidget {
     ThemeMode.system => s.themeModeSystem,
   };
 
-  /// 字体大小当前值的标签。
-  String _fontSizeLabel(RstarStrings s, String value) => switch (value) {
-    ThemeController.fontSizeSmall => s.themeFontSizeSmall,
-    ThemeController.fontSizeLarge => s.themeFontSizeLarge,
-    _ => s.themeFontSizeStandard,
+  /// 字体缩放模式当前值的标签。
+  String _fontScaleModeLabel(RstarStrings s, String value) => switch (value) {
+    ThemeController.fontScaleModeFixedSmall => s.themeFontSizeSmall,
+    ThemeController.fontScaleModeFixedLarge => s.themeFontSizeLarge,
+    _ => s.themeModeSystem,
   };
 
   /// 明细列表样式当前值的标签。

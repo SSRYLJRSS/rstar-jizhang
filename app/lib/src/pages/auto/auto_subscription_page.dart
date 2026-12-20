@@ -274,8 +274,8 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
                 }
               });
             },
-            child: Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
@@ -356,7 +356,15 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             child: clickable
                 ? InkWell(
                     onTap: () => unawaited(openHttpsSupportUri(supportUri)),
-                    child: supportText,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: Tokens.touchTarget,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: supportText,
+                      ),
+                    ),
                   )
                 : supportText,
           ),

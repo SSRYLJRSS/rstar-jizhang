@@ -74,13 +74,15 @@ class ReportPeriodBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SizedBox(
-      height: Tokens.touchTarget,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
       child: Row(
         children: <Widget>[
-          SizedBox(
-            width: Tokens.touchTarget,
-            height: Tokens.touchTarget,
+          ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
             child: IconButton(
               key: reportPeriodPrevKey,
               padding: EdgeInsets.zero,
@@ -113,9 +115,11 @@ class ReportPeriodBar extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(
-            width: Tokens.touchTarget,
-            height: Tokens.touchTarget,
+          ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
             child: IconButton(
               key: reportPeriodNextKey,
               padding: EdgeInsets.zero,
@@ -243,8 +247,8 @@ class _ReportPeriodSheetState extends State<ReportPeriodSheet> {
               ],
             )
           else
-            SizedBox(
-              height: Tokens.actionMin,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Tokens.actionMin),
               child: FilledButton(
                 onPressed: () => _pop(mode: ReportPeriodMode.year, year: _year),
                 child: Text(s.reportPeriodYearTitle(_year)),
@@ -261,6 +265,7 @@ class _ReportPeriodSheetState extends State<ReportPeriodSheet> {
       children: <Widget>[
         IconButton(
           icon: const Icon(Icons.chevron_left),
+          tooltip: widget.strings.prevPeriod,
           onPressed: () => setState(() => _year -= 1),
         ),
         SizedBox(
@@ -273,6 +278,7 @@ class _ReportPeriodSheetState extends State<ReportPeriodSheet> {
         ),
         IconButton(
           icon: const Icon(Icons.chevron_right),
+          tooltip: widget.strings.nextPeriod,
           onPressed: () => setState(() => _year += 1),
         ),
       ],
@@ -296,16 +302,19 @@ class _MonthChoice extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       width: Tokens.s32 * 2 + Tokens.s16,
-      height: Tokens.actionMin,
-      child: selected
-          ? FilledButton(onPressed: onTap, child: Text(label, maxLines: 1))
-          : OutlinedButton(
-              onPressed: onTap,
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: scheme.outlineVariant),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.actionMin),
+        child: selected
+            ? FilledButton(onPressed: onTap, child: Text(label, maxLines: 1))
+            : OutlinedButton(
+                onPressed: onTap,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(Tokens.actionMin),
+                  side: BorderSide(color: scheme.outlineVariant),
+                ),
+                child: Text(label, maxLines: 1),
               ),
-              child: Text(label, maxLines: 1),
-            ),
+      ),
     );
   }
 }

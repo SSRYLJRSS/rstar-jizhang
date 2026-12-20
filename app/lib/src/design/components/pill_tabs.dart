@@ -2,7 +2,7 @@
 //
 // 形态（§A3「胶囊页签」/ §B2）：
 // - 选中：主色填充 + 白字；未选：透明底 + 1dp outlineVariant 描边；
-// - 高 32dp、全圆（[Tokens.rFull]），选中切换 160ms；
+// - 最小高 32dp（随字号增高，不裁剪文字）、全圆（[Tokens.rFull]），选中切换 160ms；
 // - 横向可滚动（项目数多时不挤压）。
 library;
 
@@ -89,8 +89,11 @@ class _Pill extends StatelessWidget {
           child: AnimatedContainer(
             duration: Tokens.chipDuration,
             curve: Tokens.chipCurve,
-            height: Tokens.chipHeight,
-            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s4,
+            ),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected ? scheme.primary : Tokens.transparent,
@@ -103,6 +106,7 @@ class _Pill extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: Tokens.fontLabel,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

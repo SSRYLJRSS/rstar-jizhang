@@ -1282,6 +1282,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
     icon: categoryIconChoices[index],
     selected: index == _icon,
     color: color,
+    semanticsLabel: '${stringsOf(context).categoryIcon} ${index + 1}',
     onTap: () => setState(() {
       _icon = index;
       _iconTouched = true;
@@ -1349,6 +1350,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
     return Semantics(
       selected: selected,
       button: true,
+      label: '${stringsOf(context).categoryColor} ${index + 1}',
       child: InkWell(
         borderRadius: Tokens.brFull,
         onTap: () => setState(() => _color = index),

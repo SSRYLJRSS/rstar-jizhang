@@ -2010,22 +2010,25 @@ class _ListPageState extends State<ListPage> {
           child: InkWell(
             onTap: _pickMonth,
             borderRadius: Tokens.br8,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s8,
-                vertical: Tokens.s4,
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      monthTitle(month.year, month.month),
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
-                  ],
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s8,
+                  vertical: Tokens.s4,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        monthTitle(month.year, month.month),
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      const Icon(Icons.arrow_drop_down, size: Tokens.iconLg),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2130,7 +2133,7 @@ class _ListPageState extends State<ListPage> {
         _sort = _sort == DetailSort.time ? DetailSort.amount : DetailSort.time;
       }),
       style: TextButton.styleFrom(
-        minimumSize: const Size(Tokens.touchMin, Tokens.touchMin),
+        minimumSize: const Size(Tokens.touchTarget, Tokens.touchTarget),
         padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
@@ -3191,15 +3194,18 @@ class DetailListRow extends StatelessWidget {
       if (onComboTap != null)
         Tooltip(
           message: s.comboAccountTitle,
-          child: InkWell(
-            onTap: onComboTap,
-            borderRadius: Tokens.brFull,
-            child: Padding(
-              padding: const EdgeInsets.all(Tokens.s4),
-              child: Icon(
-                Icons.account_tree_outlined,
-                size: Tokens.iconSm,
-                color: scheme.primary,
+          child: SizedBox(
+            width: Tokens.touchTarget,
+            height: Tokens.touchTarget,
+            child: InkWell(
+              onTap: onComboTap,
+              borderRadius: Tokens.brFull,
+              child: Center(
+                child: Icon(
+                  Icons.account_tree_outlined,
+                  size: Tokens.iconSm,
+                  color: scheme.primary,
+                ),
               ),
             ),
           ),
@@ -3274,6 +3280,7 @@ class _MonthPickerBodyState extends State<_MonthPickerBody> {
             children: <Widget>[
               IconButton(
                 icon: const Icon(Icons.chevron_left),
+                tooltip: stringsOf(context).prevPeriod,
                 onPressed: () => setState(() => _year -= 1),
               ),
               Expanded(
@@ -3285,6 +3292,7 @@ class _MonthPickerBodyState extends State<_MonthPickerBody> {
               ),
               IconButton(
                 icon: const Icon(Icons.chevron_right),
+                tooltip: stringsOf(context).nextPeriod,
                 onPressed: () => setState(() => _year += 1),
               ),
             ],
@@ -3302,14 +3310,18 @@ class _MonthPickerBodyState extends State<_MonthPickerBody> {
                   for (var m = 1; m <= 12; m++)
                     SizedBox(
                       width: width,
-                      height: Tokens.touchMin,
-                      child: _MonthCell(
-                        label: two(m),
-                        selected:
-                            _year == widget.initialYear &&
-                            m == widget.initialMonth,
-                        onTap: () =>
-                            Navigator.of(context).pop(_anchorOf(_year, m)),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: Tokens.touchTarget,
+                        ),
+                        child: _MonthCell(
+                          label: two(m),
+                          selected:
+                              _year == widget.initialYear &&
+                              m == widget.initialMonth,
+                          onTap: () =>
+                              Navigator.of(context).pop(_anchorOf(_year, m)),
+                        ),
                       ),
                     ),
                 ],
@@ -3337,27 +3349,31 @@ class _MonthCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: Tokens.brFull,
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? scheme.primary : Tokens.transparent,
-            borderRadius: Tokens.brFull,
-            border: Border.all(
-              color: selected ? Tokens.transparent : scheme.outlineVariant,
-              width: Tokens.borderWidth,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: Tokens.brFull,
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? scheme.primary : Tokens.transparent,
+              borderRadius: Tokens.brFull,
+              border: Border.all(
+                color: selected ? Tokens.transparent : scheme.outlineVariant,
+                width: Tokens.borderWidth,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: Tokens.fontLabel,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: Tokens.fontLabel,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ),

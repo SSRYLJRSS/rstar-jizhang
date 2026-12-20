@@ -618,8 +618,8 @@ class HomePageState extends State<HomePage> {
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
       onTap: () => _open('/list'),
-      child: SizedBox(
-        height: _todayCardHeight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: _todayCardHeight),
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             // 右侧组非弹性且封顶，日期是唯一 Expanded；短金额时右组收缩贴右，
@@ -741,8 +741,8 @@ class HomePageState extends State<HomePage> {
         AppCard(
           key: homeEmptyStateKey,
           padding: EdgeInsets.zero,
-          child: SizedBox(
-            height: _emptyFlowHeight,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _emptyFlowHeight),
             child: EmptyState(
               message: s.emptyMonthDetails,
               action: FilledButton(
@@ -1163,9 +1163,12 @@ class HomePageState extends State<HomePage> {
               child: InkWell(
                 onTap: () => _open(route),
                 borderRadius: Tokens.br12,
-                child: SizedBox(
-                  height: _quickEntryHeight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: _quickEntryHeight,
+                  ),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       // 功能图标中性色（v5.2）
@@ -1274,6 +1277,7 @@ class _HintCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final s = stringsOf(context);
     return AppCard(
       variant: AppCardVariant.outlined,
       padding: const EdgeInsets.only(left: Tokens.s16, top: Tokens.s4),
@@ -1294,9 +1298,13 @@ class _HintCard extends StatelessWidget {
           ),
           IconButton(
             onPressed: onClose,
+            tooltip: s.close,
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
             icon: const Icon(Icons.close),
             iconSize: Tokens.iconSm,
-            visualDensity: VisualDensity.compact,
           ),
         ],
       ),

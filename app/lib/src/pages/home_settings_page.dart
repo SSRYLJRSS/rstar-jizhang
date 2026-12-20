@@ -315,7 +315,9 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
                                     IconButton(
-                                      tooltip: s.delete,
+                                      // 这里是从首页快捷入口隐藏（非删除），
+                                      // 工具提示用「关闭」避免误导。
+                                      tooltip: s.close,
                                       onPressed: () => _toggleQuick(
                                         _prefs.quickEntries[i],
                                         false,

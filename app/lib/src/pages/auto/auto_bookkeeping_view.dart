@@ -443,8 +443,9 @@ class AutoBookkeepingView extends StatelessWidget {
         icon: Icons.play_circle_outline,
         title: s.autoStatusTitle,
         subtitle: s.autoStatusHint,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
+        trailing: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.end,
           children: <Widget>[
             Text(
               statusText,
@@ -732,7 +733,15 @@ class AutoBookkeepingView extends StatelessWidget {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(bookName, style: valueStyle),
+                // 窄屏 / 长账本名：取值可收缩省略，不挤压左侧标题。
+                Flexible(
+                  child: Text(
+                    bookName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: valueStyle,
+                  ),
+                ),
                 const Icon(Icons.chevron_right, size: Tokens.iconSm),
               ],
             ),
@@ -744,7 +753,14 @@ class AutoBookkeepingView extends StatelessWidget {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(accountName, style: valueStyle),
+                Flexible(
+                  child: Text(
+                    accountName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: valueStyle,
+                  ),
+                ),
                 const Icon(Icons.chevron_right, size: Tokens.iconSm),
               ],
             ),
@@ -855,18 +871,28 @@ class AutoBookkeepingView extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: Tokens.s8),
-              Text(
-                moneyTextOf(
-                  draft.amountCents.toInt(),
-                  currency: CurrencyScope.maybeCurrencyOf(context),
-                  kind: kind == 0
-                      ? MoneyKind.expense
-                      : kind == 1
-                      ? MoneyKind.income
-                      : MoneyKind.neutral,
-                  signed: kind != 2,
+              // 金额封顶并按需缩放，避免 2.0x 大字号把左侧分类/备注挤出。
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: kTrailingAmountMaxWidth(context),
                 ),
-                style: theme.textTheme.titleSmall?.copyWith(color: color),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    moneyTextOf(
+                      draft.amountCents.toInt(),
+                      currency: CurrencyScope.maybeCurrencyOf(context),
+                      kind: kind == 0
+                          ? MoneyKind.expense
+                          : kind == 1
+                          ? MoneyKind.income
+                          : MoneyKind.neutral,
+                      signed: kind != 2,
+                    ),
+                    style: theme.textTheme.titleSmall?.copyWith(color: color),
+                  ),
+                ),
               ),
             ],
           ),
@@ -935,12 +961,17 @@ class AutoBookkeepingView extends StatelessWidget {
               title: d.categoryName.isEmpty ? s.uncategorized : d.categoryName,
               subtitle:
                   '${localMmddHhmm(d.timeMs.toInt())} · ${accountText(d)}${d.remark.isEmpty ? '' : ' · ${d.remark}'}',
-              trailing: MoneyText(
-                d.amountCents.toInt(),
-                kind: d.sign == '+'
-                    ? MoneyKind.income
-                    : (d.sign == '-' ? MoneyKind.expense : MoneyKind.neutral),
-                signed: true,
+              trailing: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: kTrailingAmountMaxWidth(context),
+                ),
+                child: MoneyText(
+                  d.amountCents.toInt(),
+                  kind: d.sign == '+'
+                      ? MoneyKind.income
+                      : (d.sign == '-' ? MoneyKind.expense : MoneyKind.neutral),
+                  signed: true,
+                ),
               ),
               onTap: () => onOpenSaved(d),
             ),

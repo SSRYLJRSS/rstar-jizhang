@@ -463,27 +463,30 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
       key: key,
       borderRadius: Tokens.br8,
       onTap: enabled ? onTap : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              selected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-              size: Tokens.iconMd,
-              color: enabled
-                  ? (selected ? scheme.primary : scheme.onSurfaceVariant)
-                  : scheme.onSurfaceVariant.withValues(alpha: 0.5),
-            ),
-            const SizedBox(width: Tokens.s8),
-            Expanded(
-              child: Text(
-                label,
-                style: theme.textTheme.bodyMedium?.copyWith(color: color),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                selected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                size: Tokens.iconMd,
+                color: enabled
+                    ? (selected ? scheme.primary : scheme.onSurfaceVariant)
+                    : scheme.onSurfaceVariant.withValues(alpha: 0.5),
               ),
-            ),
-          ],
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: color),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

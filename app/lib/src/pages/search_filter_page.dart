@@ -848,27 +848,27 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         style: theme.textTheme.titleMedium,
       ),
     );
-    Widget field(String placeholder, String value, VoidCallback onTap) =>
-        Expanded(
-          child: OutlinedButton(
-            onPressed: onTap,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, Tokens.actionMin),
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-            ),
-            child: Text(
-              value.isEmpty ? placeholder : value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontLabel,
-                color: value.isEmpty
-                    ? Theme.of(context).colorScheme.onSurfaceVariant
-                    : Theme.of(context).colorScheme.onSurface,
-              ),
+    Widget fieldButton(String placeholder, String value, VoidCallback onTap) =>
+        OutlinedButton(
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, Tokens.actionMin),
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          ),
+          child: Text(
+            value.isEmpty ? placeholder : value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: Tokens.fontLabel,
+              color: value.isEmpty
+                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  : Theme.of(context).colorScheme.onSurface,
             ),
           ),
         );
+    Widget field(String placeholder, String value, VoidCallback onTap) =>
+        Expanded(child: fieldButton(placeholder, value, onTap));
     return AppCard(
       child: Column(
         children: <Widget>[
@@ -918,25 +918,61 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
             ),
           ],
           const SizedBox(height: Tokens.s8),
-          Row(
-            children: <Widget>[
-              label(s.dateRange),
-              field(
-                s.startDate,
-                _startMs > 0 ? _dateText(_startMs) : '',
-                () => _pickDate(isStart: true),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: Tokens.s4),
-                child: Text('-'),
-              ),
-              field(
-                s.endDate,
-                // 截止日存的是「次日 0 点」（右开区间），回显退一天
-                _endMs > 0 ? _dateText(_endMs - 1) : '',
-                () => _pickDate(isStart: false),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final largeText =
+                  MediaQuery.textScalerOf(context).scale(Tokens.fontLabel) >
+                  Tokens.fontLabel * 1.25;
+              final stacked = constraints.maxWidth < 320 || largeText;
+              final startValue = _startMs > 0 ? _dateText(_startMs) : '';
+              // 截止日存的是「次日 0 点」（右开区间），回显退一天
+              final endValue = _endMs > 0 ? _dateText(_endMs - 1) : '';
+              if (stacked) {
+                // 窄屏 / 大字号：标签独占一行、两个日期上下叠放，避免日期被截断。
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        s.dateRange,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(height: Tokens.s8),
+                    fieldButton(
+                      s.startDate,
+                      startValue,
+                      () => _pickDate(isStart: true),
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    fieldButton(
+                      s.endDate,
+                      endValue,
+                      () => _pickDate(isStart: false),
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  label(s.dateRange),
+                  field(
+                    s.startDate,
+                    startValue,
+                    () => _pickDate(isStart: true),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: Tokens.s4),
+                    child: Text('-'),
+                  ),
+                  field(s.endDate, endValue, () => _pickDate(isStart: false)),
+                ],
+              );
+            },
           ),
           // 起始日期晚于截止日期：行内红字提示 + 禁用底部应用按钮。
           if (_dateRangeInvalid) ...<Widget>[
@@ -1044,10 +1080,9 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
           tooltip: clearTooltip,
           onPressed: onClear,
           padding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
           constraints: const BoxConstraints(
-            minWidth: Tokens.s32,
-            minHeight: Tokens.s32,
+            minWidth: Tokens.touchTarget,
+            minHeight: Tokens.touchTarget,
           ),
           icon: Icon(
             Icons.close,
@@ -1264,8 +1299,11 @@ class PillChip extends StatelessWidget {
           child: AnimatedContainer(
             duration: Tokens.chipDuration,
             curve: Tokens.chipCurve,
-            height: Tokens.chipHeight,
-            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s4,
+            ),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected ? scheme.primary : Tokens.transparent,
@@ -1278,6 +1316,7 @@ class PillChip extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: Tokens.fontLabel,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

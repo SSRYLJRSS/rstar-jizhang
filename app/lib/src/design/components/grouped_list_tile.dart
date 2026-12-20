@@ -74,52 +74,61 @@ class GroupedListTile extends StatelessWidget {
       padding: padding,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: Tokens.touchMin),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              icon,
-              size: Tokens.iconLg,
-              color: iconColor ?? scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: Tokens.s12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  if (subtitle != null) ...<Widget>[
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      subtitle!,
-                      maxLines: subtitleMaxLines,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: Tokens.s12),
-              trailing!,
-            ],
-            if (showChevron) ...<Widget>[
-              const SizedBox(width: Tokens.s4),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) => Row(
+            children: <Widget>[
               Icon(
-                Icons.chevron_right,
-                size: Tokens.iconMd,
-                color: scheme.onSurfaceVariant,
+                icon,
+                size: Tokens.iconLg,
+                color: iconColor ?? scheme.onSurfaceVariant,
               ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (subtitle != null) ...<Widget>[
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        subtitle!,
+                        maxLines: subtitleMaxLines,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing != null) ...<Widget>[
+                const SizedBox(width: Tokens.s12),
+                // 尾部控件在 Row 中默认拿到无界宽度约束，长文本/大字号会撑破行；
+                // 限到可用宽度的一半内，让内部 Flexible/ellipsis 真正生效。
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 0.48,
+                  ),
+                  child: trailing!,
+                ),
+              ],
+              if (showChevron) ...<Widget>[
+                const SizedBox(width: Tokens.s4),
+                Icon(
+                  Icons.chevron_right,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

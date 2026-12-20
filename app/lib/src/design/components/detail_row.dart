@@ -294,8 +294,9 @@ class _Mark extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      height: Tokens.markHeight,
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+      // 固定高度在大字号下会裁字：改为最小高度，随文字自然增高。
+      constraints: const BoxConstraints(minHeight: Tokens.markHeight),
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 1),
       // 注意：这里**不能**用 alignment —— Container 带 alignment 时会撑满父级约束，
       // 在 Wrap 里就变成整行灰条（WP-16 陈列页实测）。宽度交给 Text 自身决定。
       decoration: BoxDecoration(

@@ -8,6 +8,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n.dart';
 import '../tokens.dart';
 
 /// 预算进度条：`BudgetProgressBar(usedCents: 120000, totalCents: 200000,
@@ -62,73 +63,78 @@ class BudgetProgressBar extends StatelessWidget {
         : (markerRatio ?? 0.5).clamp(0.0, 1.0);
     final trackHeight = Tokens.progressMarkerHeight;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SizedBox(
-          height: trackHeight,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              return Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      height: height,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: Tokens.brFull,
-                      ),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
-                      widthFactor: ratio,
+    final percent = (ratio * 100).round();
+    return Semantics(
+      label: '${stringsOf(context).budgetsTitle} $percent%',
+      value: '$percent%',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: trackHeight,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    Align(
+                      alignment: Alignment.centerLeft,
                       child: Container(
                         height: height,
                         decoration: BoxDecoration(
-                          color: overspent ? scheme.error : scheme.primary,
+                          color: scheme.surfaceContainerHighest,
                           borderRadius: Tokens.brFull,
                         ),
                       ),
                     ),
-                  ),
-                  if (marker != null)
-                    Positioned(
-                      left: (width - Tokens.progressMarkerWidth) * marker,
-                      top: 0,
-                      child: Container(
-                        width: Tokens.progressMarkerWidth,
-                        height: trackHeight,
-                        decoration: BoxDecoration(
-                          color: scheme.onSurfaceVariant,
-                          borderRadius: Tokens.brFull,
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: ratio,
+                        child: Container(
+                          height: height,
+                          decoration: BoxDecoration(
+                            color: overspent ? scheme.error : scheme.primary,
+                            borderRadius: Tokens.brFull,
+                          ),
                         ),
                       ),
                     ),
-                ],
-              );
-            },
-          ),
-        ),
-        if (marker != null && markerLabel != null) ...<Widget>[
-          const SizedBox(height: Tokens.s4),
-          Align(
-            alignment: Alignment(marker * 2 - 1, 0),
-            child: Text(
-              markerLabel!,
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: scheme.onSurfaceVariant,
-              ),
+                    if (marker != null)
+                      Positioned(
+                        left: (width - Tokens.progressMarkerWidth) * marker,
+                        top: 0,
+                        child: Container(
+                          width: Tokens.progressMarkerWidth,
+                          height: trackHeight,
+                          decoration: BoxDecoration(
+                            color: scheme.onSurfaceVariant,
+                            borderRadius: Tokens.brFull,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
+          if (marker != null && markerLabel != null) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Align(
+              alignment: Alignment(marker * 2 - 1, 0),
+              child: Text(
+                markerLabel!,
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }

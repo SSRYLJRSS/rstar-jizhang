@@ -360,20 +360,22 @@ class _MembersPageState extends State<MembersPage> {
   }
 
   Widget _avatar(MemberDto member) {
+    final s = stringsOf(context);
     final fallback = CircleAvatar(
       child: Icon(member.isDefault ? Icons.person : Icons.person_outline),
     );
+    Widget tappable(Widget child) => Semantics(
+      button: true,
+      label: s.changeAvatar,
+      child: GestureDetector(onTap: () => _avatarActions(member), child: child),
+    );
     if (member.avatarPath.isEmpty) {
-      return GestureDetector(
-        onTap: () => _avatarActions(member),
-        child: fallback,
-      );
+      return tappable(fallback);
     }
     final cachedPath = photoAbsolutePathSync(member.avatarPath);
     if (cachedPath != null) {
-      return GestureDetector(
-        onTap: () => _avatarActions(member),
-        child: CircleAvatar(
+      return tappable(
+        CircleAvatar(
           backgroundImage: FileImage(File(cachedPath)),
           onBackgroundImageError: (_, _) {},
         ),
@@ -383,9 +385,8 @@ class _MembersPageState extends State<MembersPage> {
       member.avatarPath,
       () => absolutePhotoPath(member.avatarPath),
     );
-    return GestureDetector(
-      onTap: () => _avatarActions(member),
-      child: FutureBuilder<String>(
+    return tappable(
+      FutureBuilder<String>(
         future: future,
         builder: (context, snapshot) {
           final path = snapshot.data;

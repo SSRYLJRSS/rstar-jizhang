@@ -879,35 +879,55 @@ class _BooksPageState extends State<BooksPage> {
             if (onlineRateStale) s.fxRateExpired,
           ]
         : <String>[s.fxCurrencyNoRate];
-    return GroupedListTile(
+    return Column(
       key: ValueKey<String>('currency.tile-${c.id.toInt()}'),
-      icon: base ? Icons.payments_outlined : Icons.currency_exchange,
-      title: '${c.code}  ${c.name}',
-      subtitle: '${metaParts.join(' · ')}\n${rateParts.join(' · ')}',
-      onTap: base ? null : () => _openCurrencyForm(c),
-      trailing: base
-          ? Text(
-              s.fxCurrencyReadOnly,
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        GroupedListTile(
+          icon: base ? Icons.payments_outlined : Icons.currency_exchange,
+          title: '${c.code}  ${c.name}',
+          // 多币种行在窄屏 / 2.0x 下允许副标题完整换行，不再被固定两行裁掉。
+          subtitle: '${metaParts.join(' · ')}\n${rateParts.join(' · ')}',
+          subtitleMaxLines: 6,
+          onTap: base ? null : () => _openCurrencyForm(c),
+          trailing: base
+              ? Text(
+                  s.fxCurrencyReadOnly,
+                  style: TextStyle(
+                    fontSize: Tokens.fontCaption,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                )
+              : null,
+        ),
+        if (!base)
+          // 编辑 / 删除移出 trailing，换到行下独立一行（≥48dp 热区、可换行）。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              0,
+              Tokens.s8,
+              Tokens.s4,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: Tokens.s4,
+              runSpacing: Tokens.s4,
               children: <Widget>[
-                IconButton(
-                  tooltip: s.edit,
-                  icon: const Icon(Icons.edit_outlined),
+                TextButton.icon(
                   onPressed: () => _openCurrencyForm(c),
+                  icon: const Icon(Icons.edit_outlined, size: Tokens.iconSm),
+                  label: Text(s.edit),
                 ),
-                IconButton(
-                  tooltip: s.delete,
-                  icon: const Icon(Icons.delete_outline),
+                TextButton.icon(
                   onPressed: () => _deleteCurrency(c),
+                  icon: const Icon(Icons.delete_outline, size: Tokens.iconSm),
+                  label: Text(s.delete),
                 ),
               ],
             ),
+          ),
+      ],
     );
   }
 
