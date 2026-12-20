@@ -14,8 +14,15 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../amount.dart' show tryParseAmountText;
+import '../currency.dart';
+import '../design/components/app_card.dart';
+import '../design/components/card_input.dart';
 import '../design/components/grouped_list_tile.dart';
+import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
+import '../design/components/pill_tabs.dart';
+import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
@@ -25,6 +32,16 @@ import 'auto/auto_diagnostics_page.dart';
 import 'auto/auto_rules_gateway.dart';
 import 'auto/auto_rules_page.dart';
 import 'auto/auto_subscription_gateway.dart';
+
+/// 编辑并确认草稿后的结果。
+typedef AutoDraftEditedValues = ({
+  int kind,
+  int amountCents,
+  int categoryId,
+  int accountId,
+  int targetAccountId,
+  String remark,
+});
 
 /// 自动记账设置页。
 class AutoBookkeepingPage extends StatefulWidget {
@@ -36,6 +53,7 @@ class AutoBookkeepingPage extends StatefulWidget {
     this.gateway,
     this.rulesGateway,
     this.subscriptionGateway,
+    this.onConfirmEditedDraft,
   });
 
   /// 数据与写入边界（null = 真实实现）。
@@ -46,6 +64,10 @@ class AutoBookkeepingPage extends StatefulWidget {
 
   /// 订阅页签网关（null = 真实实现；测试可注入）。
   final AutoSubscriptionGateway? subscriptionGateway;
+
+  /// 编辑并确认草稿的提交回调（测试注入用；null = 生产走 bridge `autoConfirmDraft`）。
+  final Future<void> Function(AutoDraftDto draft, AutoDraftEditedValues edited)?
+  onConfirmEditedDraft;
 
   @override
   State<AutoBookkeepingPage> createState() => _AutoBookkeepingPageState();
@@ -424,10 +446,106 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
 
   Future<void> _discardDraft(AutoDraftDto draft) async {
     if (_busy) return;
+    final s = stringsOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.autoDraftDiscardTitle),
+        content: Text(s.autoDraftDiscardBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(s.autoDraftDiscardAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     await _write(
       action: () => _gateway.discardDraft(draft),
-      failureText: stringsOf(context).autoActionFailed,
+      failureText: s.autoActionFailed,
     );
+  }
+
+  Future<void> _editAndConfirmDraft(AutoDraftDto draft) async {
+    final data = _data;
+    if (data == null || _busy) return;
+    final s = stringsOf(context);
+    final edited = await showModalBottomSheet<AutoDraftEditedValues>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
+      builder: (_) => _AutoDraftEditSheet(
+        draft: draft,
+        bookId: data.settings.bookId.toInt(),
+        accounts: data.accounts,
+      ),
+    );
+    if (edited == null || !mounted) return;
+    final ok = await _write(
+      action: () async {
+        final hook = widget.onConfirmEditedDraft;
+        if (hook != null) {
+          await hook(draft, edited);
+          return;
+        }
+        if (widget.gateway == null) {
+          await autoConfirmDraft(
+            draftId: draft.id,
+            kind: edited.kind,
+            amountCents: edited.amountCents,
+            categoryId: edited.categoryId,
+            accountId: edited.accountId,
+            targetAccountId: edited.targetAccountId,
+            remark: edited.remark,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+            langTag: s is RstarStringsEn ? 'en' : 'zh',
+          );
+          return;
+        }
+        String nameOf(int id) {
+          for (final a in data.accounts) {
+            if (a.id.toInt() == id) return a.name;
+          }
+          return '';
+        }
+
+        await _gateway.confirmDraft(
+          AutoDraftDto(
+            id: draft.id,
+            pkg: draft.pkg,
+            kind: edited.kind,
+            amountCents: edited.amountCents,
+            timeMs: draft.timeMs,
+            accountName: edited.accountId > 0
+                ? nameOf(edited.accountId)
+                : draft.accountName,
+            targetName: edited.kind == 2 && edited.targetAccountId > 0
+                ? nameOf(edited.targetAccountId)
+                : draft.targetName,
+            categoryName: draft.categoryName,
+            note: edited.remark,
+            createdMs: draft.createdMs,
+          ),
+        );
+      },
+      failureText: s.autoActionFailed,
+    );
+    if (ok && mounted) _toast(s.autoDraftConfirmed);
   }
 
   /// 预览悬浮窗：服务未开启时明确提示，不谎称面板已弹出。
@@ -591,6 +709,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         onPickAccount: _pickAccount,
         onConfirmDraft: _confirmDraft,
         onDiscardDraft: _discardDraft,
+        onEditAndConfirmDraft: _editAndConfirmDraft,
         onOpenSaved: _openSaved,
         onOpenRules: _openRules,
       ),
@@ -618,6 +737,220 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
             FilledButton.tonal(onPressed: _refresh, child: Text(s.retry)),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 自动记账草稿「编辑并确认」底部表单（controller 生命周期随 State）。
+class _AutoDraftEditSheet extends StatefulWidget {
+  const _AutoDraftEditSheet({
+    required this.draft,
+    required this.bookId,
+    required this.accounts,
+  });
+
+  final AutoDraftDto draft;
+  final int bookId;
+  final List<AccountDto> accounts;
+
+  @override
+  State<_AutoDraftEditSheet> createState() => _AutoDraftEditSheetState();
+}
+
+class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
+  late int _kind = widget.draft.kind.toInt().clamp(0, 2);
+  late int _accountId = _matchAccountId(widget.draft.accountName);
+  late int _targetAccountId = _matchAccountId(widget.draft.targetName);
+  final int _categoryId = 0;
+  final TextEditingController _amount = TextEditingController();
+  late final TextEditingController _remark = TextEditingController(
+    text: widget.draft.note,
+  );
+  bool _prefilled = false;
+  String? _error;
+
+  int _matchAccountId(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 0;
+    for (final a in widget.accounts) {
+      if (a.name.trim() == trimmed) return a.id.toInt();
+    }
+    return 0;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    _prefilled = true;
+    _amount.text = moneyInputTextOf(
+      widget.draft.amountCents.toInt(),
+      currency: CurrencyScope.maybeCurrencyOf(context),
+    );
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _remark.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final s = stringsOf(context);
+    final decimals = CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+    final cents = tryParseAmountText(_amount.text, decimals: decimals);
+    if (cents == null || cents <= 0) {
+      setState(() => _error = s.amountMustBePositive);
+      return;
+    }
+    if (_kind == 2 &&
+        _accountId > 0 &&
+        _targetAccountId > 0 &&
+        _accountId == _targetAccountId) {
+      setState(() => _error = s.msgSameAccounts);
+      return;
+    }
+    Navigator.of(context).pop((
+      kind: _kind,
+      amountCents: cents,
+      categoryId: _categoryId,
+      accountId: _accountId,
+      targetAccountId: _kind == 2 ? _targetAccountId : 0,
+      remark: _remark.text.trim(),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final decimals = CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
+    final scheme = Theme.of(context).colorScheme;
+    return PickerSheet(
+      scrollable: false,
+      title: s.autoDraftEditAndConfirm,
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey<String>('auto_draft_edit_submit'),
+          onPressed: _submit,
+          child: Text(s.autoDraftConfirm),
+        ),
+      ],
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          0,
+          Tokens.s16,
+          Tokens.s24,
+        ),
+        children: <Widget>[
+          SectionHeader(s.budgetTarget),
+          AppCard(
+            child: PillTabs(
+              items: <String>[s.kindExpense, s.kindIncome, s.kindTransfer],
+              selectedIndex: _kind,
+              onChanged: (i) => setState(() {
+                _kind = i;
+                _error = null;
+              }),
+            ),
+          ),
+          const SizedBox(height: Tokens.s12),
+          SectionHeader(s.sortByAmount),
+          AppCard(
+            child: TextField(
+              key: const ValueKey<String>('auto_draft_edit_amount'),
+              controller: _amount,
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: decimals == 2,
+              ),
+              decoration: cardInputDecoration(
+                label: s.sortByAmount,
+                hint: decimals == 0 ? '0' : '0.00',
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+            ),
+          ),
+          if (widget.accounts.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s12),
+            SectionHeader(s.accountLabel),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  GroupedListTile(
+                    icon: Icons.block_outlined,
+                    title: s.autoAccountNone,
+                    trailing: _accountId == 0 ? const Icon(Icons.check) : null,
+                    onTap: () => setState(() {
+                      _accountId = 0;
+                      _error = null;
+                    }),
+                  ),
+                  for (final a in widget.accounts)
+                    GroupedListTile(
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: a.name,
+                      trailing: _accountId == a.id.toInt()
+                          ? const Icon(Icons.check)
+                          : null,
+                      onTap: () => setState(() {
+                        _accountId = a.id.toInt();
+                        _error = null;
+                      }),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (_kind == 2 && widget.accounts.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s12),
+            SectionHeader(s.toAccount),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  for (final a in widget.accounts)
+                    GroupedListTile(
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: a.name,
+                      trailing: _targetAccountId == a.id.toInt()
+                          ? const Icon(Icons.check)
+                          : null,
+                      onTap: () => setState(() {
+                        _targetAccountId = a.id.toInt();
+                        _error = null;
+                      }),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: Tokens.s12),
+          SectionHeader(s.remarkTitle),
+          AppCard(
+            child: TextField(
+              key: const ValueKey<String>('auto_draft_edit_remark'),
+              controller: _remark,
+              decoration: cardInputDecoration(label: s.remarkTitle),
+            ),
+          ),
+          if (_error != null) ...<Widget>[
+            const SizedBox(height: Tokens.s12),
+            Text(
+              _error!,
+              key: const ValueKey<String>('auto_draft_edit_error'),
+              style: TextStyle(color: scheme.error),
+            ),
+          ],
+        ],
       ),
     );
   }

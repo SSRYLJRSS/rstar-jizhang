@@ -832,13 +832,12 @@ class AppDrawer extends StatelessWidget {
                   label: s.drawerReimburse,
                   route: '/reimburse',
                 ),
-                if (showUnfinished)
-                  _item(
-                    context,
-                    icon: Icons.swap_vert_outlined,
-                    label: s.drawerReceivable,
-                    route: '/receivable',
-                  ),
+                _item(
+                  context,
+                  icon: Icons.swap_vert_outlined,
+                  label: s.drawerReceivable,
+                  route: '/receivable',
+                ),
                 _item(
                   context,
                   icon: Icons.settings_outlined,

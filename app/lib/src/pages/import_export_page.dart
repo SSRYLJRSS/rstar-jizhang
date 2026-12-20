@@ -8,10 +8,13 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/services.dart'
+    show MethodChannel, PlatformException, MissingPluginException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
+import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -23,6 +26,19 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+
+/// A14 导出「本月」账单月窗口（显式按账本 `monthStart` 计算）。
+TimeWindow exportBillingMonthWindow(DateTime now, int monthStart) =>
+    CalendarWindows.billingMonth(now, monthStart);
+
+/// 本地日历日期 `YYYY-MM-DD`（用于导出副标题）。
+String formatExportLocalDate(int ms) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  final y = d.year.toString().padLeft(4, '0');
+  final m = d.month.toString().padLeft(2, '0');
+  final day = d.day.toString().padLeft(2, '0');
+  return '$y-$m-$day';
+}
 
 /// 账单导入与导出页。
 class ImportExportPage extends StatefulWidget {
@@ -100,14 +116,28 @@ class _ImportExportPageState extends State<ImportExportPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  static const MethodChannel _platformChannel = MethodChannel(
+    'com.cxincx.rstar_flutter/platform',
+  );
+
+  Future<bool?> _saveFileAsDetailed(String srcPath, String name) async {
+    try {
+      return await _platformChannel.invokeMethod<bool>(
+            'saveFileAs',
+            <String, Object?>{'srcPath': srcPath, 'name': name},
+          ) ??
+          false;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   int get _offsetMs => DateTime.now().timeZoneOffset.inMilliseconds;
 
-  (int, int) _monthWindow() {
-    final now = DateTime.now();
-    final start = DateTime(now.year, now.month);
-    final end = DateTime(now.year, now.month + 1);
-    return (start.millisecondsSinceEpoch, end.millisecondsSinceEpoch);
-  }
+  TimeWindow _monthWindow(int monthStart) =>
+      exportBillingMonthWindow(DateTime.now(), monthStart);
 
   (int, int) _yearWindow() {
     final now = DateTime.now();
@@ -133,6 +163,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _retry = null;
     });
+    String? tmpPath;
     try {
       final info = await ensureDb();
       final dir = await BackupService.backupDir();
@@ -143,6 +174,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
         endMs: end,
         utcOffsetMs: _offsetMs,
       );
+      tmpPath = result.path;
       final rangeLabel = switch (rangeKind) {
         0 => s.exportRangeMonth,
         1 => s.exportRangeYear,
@@ -151,9 +183,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
       };
       final suggested =
           '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
-      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
+      final saved = await _saveFileAsDetailed(result.path, suggested);
       if (!mounted) return;
-      _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
+      _toast(
+        saved == true
+            ? s.exportCsvDone(result.rows)
+            : saved == false
+            ? s.exportCancelled
+            : s.backupSaveFailed,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -162,6 +200,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
+      final tmp = tmpPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() {
           _busy = false;
@@ -182,6 +227,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _retry = null;
     });
+    String? tmpPath;
     try {
       final info = await ensureDb();
       final dir = await BackupService.backupDir();
@@ -192,11 +238,18 @@ class _ImportExportPageState extends State<ImportExportPage> {
         endMs: end,
         utcOffsetMs: _offsetMs,
       );
+      tmpPath = result.path;
       final suggested =
           '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
-      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
+      final saved = await _saveFileAsDetailed(result.path, suggested);
       if (!mounted) return;
-      _toast(saved ? s.exportCsvDone(result.rows) : s.exportCancelled);
+      _toast(
+        saved == true
+            ? s.exportCsvDone(result.rows)
+            : saved == false
+            ? s.exportCancelled
+            : s.backupSaveFailed,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -205,6 +258,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
+      final tmp = tmpPath;
+      if (tmp != null) {
+        try {
+          final f = File(tmp);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() {
           _busy = false;
@@ -216,6 +276,19 @@ class _ImportExportPageState extends State<ImportExportPage> {
 
   Future<(int, int, int)?> _pickExportRange(String title) async {
     final s = stringsOf(context);
+    var monthStart = 1;
+    try {
+      final info = await ensureDb();
+      monthStart = info.monthStart;
+    } catch (_) {
+      // 未打开 DB 时回退自然月 1 日，避免弹层阻塞。
+    }
+    if (!mounted) return null;
+    final monthWin = _monthWindow(monthStart);
+    final monthSubtitle = s.exportRangeMonthSubtitle(
+      formatExportLocalDate(monthWin.startMs),
+      formatExportLocalDate(monthWin.endMs - 1),
+    );
     final picked = await PickerSheet.show<int>(
       context: context,
       title: title,
@@ -225,6 +298,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
           GroupedListTile(
             icon: Icons.calendar_month_outlined,
             title: s.exportRangeMonth,
+            subtitle: monthSubtitle,
             onTap: () => Navigator.of(context).pop<int>(0),
           ),
           GroupedListTile(
@@ -247,8 +321,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
     if (picked == null || !mounted) return null;
     if (picked == 0) {
-      final (start, end) = _monthWindow();
-      return (picked, start, end);
+      return (picked, monthWin.startMs, monthWin.endMs);
     }
     if (picked == 1) {
       final (start, end) = _yearWindow();

@@ -117,13 +117,13 @@ void main() {
     expect(find.text('Edit group'), findsOneWidget);
   });
 
-  testWidgets('二级分类单击不打开编辑表单', (tester) async {
+  testWidgets('二级分类单击打开编辑表单（B11-1）', (tester) async {
     await pumpPage(tester, _FakeApi(tree: _tree()));
 
     await tester.tap(find.text('Lunch'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Edit category'), findsNothing);
+    expect(find.text('Edit category'), findsOneWidget);
   });
 
   testWidgets('二级分类 ⋮ 菜单只有属性与删除', (tester) async {

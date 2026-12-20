@@ -135,7 +135,28 @@ class BudgetItemsView extends StatelessWidget {
     for (final group in snapshot.groups) {
       final rows = byGroup.remove(group.id.toInt());
       if (rows == null || rows.isEmpty) continue;
-      children.add(SectionHeader(group.name));
+      children.add(
+        SectionHeader(
+          group.name,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (onEditGroup != null)
+                IconButton(
+                  tooltip: s.budgetGroupEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => onEditGroup!(group),
+                ),
+              if (onDeleteGroup != null)
+                IconButton(
+                  tooltip: s.budgetGroupDelete,
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => onDeleteGroup!(group),
+                ),
+            ],
+          ),
+        ),
+      );
       for (final row in rows) {
         children.add(
           Padding(
@@ -169,34 +190,7 @@ class BudgetItemsView extends StatelessWidget {
     }
     // 分组被删但预算项仍引用旧 id：按未分组兜底，不能丢行。
     for (final entry in byGroup.entries) {
-      BudgetGroupDto? group;
-      for (final g in snapshot.groups) {
-        if (g.id == entry.key) group = g;
-      }
-      children.add(
-        SectionHeader(
-          group?.name ?? s.budgetUngrouped,
-          trailing: group == null
-              ? null
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (onEditGroup != null)
-                      IconButton(
-                        tooltip: s.editGroup,
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () => onEditGroup!(group!),
-                      ),
-                    if (onDeleteGroup != null)
-                      IconButton(
-                        tooltip: s.delete,
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => onDeleteGroup!(group!),
-                      ),
-                  ],
-                ),
-        ),
-      );
+      children.add(SectionHeader(s.budgetUngrouped));
       for (final row in entry.value) {
         children.add(
           _BudgetItemCard(
@@ -495,7 +489,9 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       _name.text = item.name;
       _target = item.detailType.toInt().clamp(0, 2);
       _period = item.periodType.toInt().clamp(0, 4);
-      _periodNum = item.periodNum.toInt().clamp(1, 3650);
+      final rawPeriodNum = item.periodNum.toInt();
+      _periodNum = rawPeriodNum > 0 ? rawPeriodNum.clamp(1, 3650) : 30;
+      _periodNumText.text = '$_periodNum';
       _groupId = item.groupId.toInt();
       _carry = item.isCarryOver;
       _showHome = item.showHome;
@@ -555,9 +551,19 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
       _amount.text,
       decimals: CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2,
     );
-    if (cents == null || cents < 0) {
-      setState(() => _error = s.budgetAmountRequired);
+    if (cents == null || cents <= 0) {
+      setState(() => _error = s.budgetAmountMustPositive);
       return;
+    }
+    var periodNum = 0;
+    if (_period == kBudgetPeriodCustom) {
+      final parsed = int.tryParse(_periodNumText.text.trim());
+      if (parsed == null || parsed <= 0 || parsed > 3650) {
+        setState(() => _error = s.budgetCustomDaysInvalid);
+        return;
+      }
+      periodNum = parsed;
+      _periodNum = parsed;
     }
     setState(() {
       _saving = true;
@@ -574,7 +580,7 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
           amountCents: cents,
           detailType: _target,
           periodType: _period,
-          periodNum: _period == kBudgetPeriodCustom ? _periodNum : 0,
+          periodNum: periodNum,
           startMs: _source?.startMs ?? 0,
           endMs: _source?.endMs ?? 0,
           isRepeat: true,
@@ -663,8 +669,15 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
                         label: s.budgetCustomDays,
                       ),
                       controller: _periodNumText,
-                      onChanged: (v) =>
-                          _periodNum = int.tryParse(v)?.clamp(1, 3650) ?? 30,
+                      onChanged: (v) {
+                        final parsed = int.tryParse(v.trim());
+                        setState(() {
+                          if (parsed != null && parsed >= 1 && parsed <= 3650) {
+                            _periodNum = parsed;
+                          }
+                          if (_error != null) _error = null;
+                        });
+                      },
                     ),
                   ),
               ],

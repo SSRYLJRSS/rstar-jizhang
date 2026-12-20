@@ -11,6 +11,8 @@
 // （[HomePageState.reload] 带 generation 丢弃过期响应），普通 Tab 切换不会因此重建页面。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
@@ -58,6 +60,22 @@ const Key homeEmptyStateKey = ValueKey<String>('home-empty-state');
 /// 「全部明细」链接行 Key（测试定位）。
 const Key homeAllDetailsKey = ValueKey<String>('home-all-details');
 
+/// B07 快捷入口迁移提示卡 Key（测试定位）。
+const Key homeQuickMigratedHintKey = ValueKey<String>(
+  'home-quick-migrated-hint',
+);
+
+/// 回收站全部 6 个 UI 页签（对应后端 8 个内部 tab）总条目数。
+int recycleTotalCount(RecycleDto d) =>
+    d.details.length +
+    d.accounts.length +
+    d.groups.length +
+    d.categories.length +
+    d.books.length +
+    d.budgetGroups.length +
+    d.budgets.length +
+    d.cycles.length;
+
 /// 删除首页单条记录（生产走 bridge `softDeleteDetails` 单事务；测试注入记录调用）。
 typedef HomeDetailDelete = Future<void> Function(int id);
 
@@ -70,6 +88,7 @@ class HomeSnapshot {
     required this.budgets,
     this.autoBackup = false,
     this.recycleCount = 0,
+    this.showQuickMigratedHint = false,
   });
 
   /// 今日 / 本月汇总（bridge 口径，原样展示）。
@@ -84,8 +103,11 @@ class HomeSnapshot {
   /// 自动备份是否已开启。
   final bool autoBackup;
 
-  /// 回收站条目数（> 0 显示条件提示卡）。
+  /// 回收站条目数（> 0 显示条件提示卡；全 6 UI 页签总和）。
   final int recycleCount;
+
+  /// 是否展示 B07 首页快捷入口升级一次性提示。
+  final bool showQuickMigratedHint;
 }
 
 /// 首页。
@@ -102,6 +124,7 @@ class HomePage extends StatefulWidget {
     this.loadPrefs,
     this.deleteDetail,
     this.onSwitchTab,
+    this.dismissQuickMigratedHint,
   });
 
   /// 当前账本 id（外壳传入；0 = 尚未加载）。
@@ -124,6 +147,9 @@ class HomePage extends StatefulWidget {
   /// 账户 / 报表已有常驻底部 Tab，快捷入口切 Tab 才不会再叠一层独立页面。
   final ValueChanged<String>? onSwitchTab;
 
+  /// 关闭 B07 快捷入口迁移提示后的持久化回调（null = 写 `home_quick_migrated_v2 = 1`）。
+  final Future<void> Function()? dismissQuickMigratedHint;
+
   @override
   State<HomePage> createState() => HomePageState();
 }
@@ -141,9 +167,10 @@ class HomePageState extends State<HomePage> {
   /// 最近一次 bridge 加载到的账本 id（widget.bookId 可能尚未由外壳回填）。
   int _bookId = 0;
 
-  /// 条件提示卡本次会话内是否被手动关闭（不持久化：提示消失后仍应提醒）。
+  /// 条件提示卡本次会话内是否被手动关闭（备份/回收站不持久化；B07 迁移提示持久化）。
   bool _backupHintDismissed = false;
   bool _recycleHintDismissed = false;
+  bool _quickMigratedHintDismissed = false;
 
   String? _error;
   bool _loading = true;
@@ -240,13 +267,109 @@ class HomePageState extends State<HomePage> {
     );
     final recycle = await listRecycle(bookId: info.bookId);
     final backup = await getConfig(key: _autoBackupKey);
+    final showQuickMigratedHint = await _checkQuickMigrationV2(
+      summary: summary,
+      month: month,
+    );
     return HomeSnapshot(
       summary: summary,
       month: month,
       budgets: budgets,
       autoBackup: backup == '1',
-      recycleCount: recycle.details.length,
+      recycleCount: recycleTotalCount(recycle),
+      showQuickMigratedHint: showQuickMigratedHint,
     );
+  }
+
+  /// B07 首次加载检测：老库缺键或恰等于旧默认时切新默认并展示一次性提示；
+  /// 全新安装静默标记完成且不弹提示；已自定义（含空串/空数组）绝不动。
+  Future<bool> _checkQuickMigrationV2({
+    required HomeSummary summary,
+    required MonthDetailDto month,
+  }) async {
+    try {
+      final migratedState = await getConfig(key: kHomeQuickMigratedV2Key);
+      if (migratedState == '1') return false;
+      if (migratedState == 'pending') return true;
+      final rawQuick = await getConfig(key: kHomeQuickEntriesKey);
+      final customized = await getConfig(key: kHomeQuickCustomizedKey);
+      final String? rawOrNull = rawQuick.isNotEmpty
+          ? rawQuick
+          : (customized == '1' ? '' : null);
+      var isLegacyDb =
+          rawQuick.isNotEmpty ||
+          customized == '1' ||
+          month.days.isNotEmpty ||
+          summary.monthExpenseCents != 0 ||
+          summary.monthIncomeCents != 0 ||
+          summary.monthTransferCents != 0;
+      if (!isLegacyDb && rawOrNull == null) {
+        try {
+          final page = await searchDetailsPage(
+            bookId: 0,
+            keyword: '',
+            filter: const SearchFilterDto(
+              minCents: 0,
+              maxCents: 0,
+              startMs: 0,
+              endMs: 0,
+              groupId: 0,
+              categoryId: 0,
+              accountId: 0,
+              currencyId: -1,
+              bxState: -1,
+              hasPhoto: false,
+              hasRefund: false,
+              hasPreferential: false,
+              notIncludeOnly: false,
+              sortByAmount: 0,
+            ),
+            limit: 1,
+            offset: 0,
+          );
+          isLegacyDb = page.totalCount.toInt() > 0;
+        } catch (_) {
+          // 检测失败不阻塞首页加载；下一次进入再判定。
+        }
+      }
+      final action = evaluateHomeQuickMigrationV2(
+        rawQuickEntries: rawOrNull,
+        isLegacyDb: isLegacyDb,
+        migratedState: migratedState,
+      );
+      switch (action) {
+        case HomeQuickMigrationAction.freshInstallSilent:
+          await setConfig(key: kHomeQuickMigratedV2Key, value: '1');
+          return false;
+        case HomeQuickMigrationAction.migrateAndHint:
+          await setConfig(
+            key: kHomeQuickEntriesKey,
+            value: jsonEncode(kHomeDefaultQuickEntries),
+          );
+          await setConfig(key: kHomeQuickMigratedV2Key, value: 'pending');
+          return true;
+        case HomeQuickMigrationAction.keepHintPending:
+          return true;
+        case HomeQuickMigrationAction.none:
+          return false;
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _dismissQuickMigratedHint() async {
+    setState(() => _quickMigratedHintDismissed = true);
+    try {
+      final dismiss = widget.dismissQuickMigratedHint;
+      if (dismiss != null) {
+        await dismiss();
+      } else {
+        await setConfig(key: kHomeQuickMigratedV2Key, value: '1');
+      }
+    } catch (_) {
+      // 持久化失败不回弹遮挡当前会话。
+    }
   }
 
   /// 分类样式：注入优先；纯快照测试不触碰 bridge。
@@ -406,6 +529,19 @@ class HomePageState extends State<HomePage> {
   List<Widget> _hintBlocks(RstarStrings s, HomeSnapshot snapshot) {
     final hasBills = snapshot.month.days.isNotEmpty;
     final blocks = <Widget>[];
+    if (snapshot.showQuickMigratedHint && !_quickMigratedHintDismissed) {
+      blocks
+        ..add(
+          _HintCard(
+            key: homeQuickMigratedHintKey,
+            icon: Icons.auto_awesome_outlined,
+            message: s.homeQuickMigratedHint,
+            onTap: () => _open('/home-settings'),
+            onClose: _dismissQuickMigratedHint,
+          ),
+        )
+        ..add(const SizedBox(height: Tokens.s12));
+    }
     if (snapshot.recycleCount > 0 && !_recycleHintDismissed) {
       blocks
         ..add(
@@ -445,7 +581,7 @@ class HomePageState extends State<HomePage> {
         '${dayHeaderText(now.month, now.day)} ${s.weekday(now.weekday - 1)}';
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-      onTap: () => _open('/calendar'),
+      onTap: () => _open('/list'),
       child: SizedBox(
         height: _todayCardHeight,
         child: LayoutBuilder(
@@ -579,6 +715,12 @@ class HomePageState extends State<HomePage> {
               ),
             ),
           ),
+        ),
+        const SizedBox(height: Tokens.s12),
+        _footerLink(
+          s.homeAllDetails,
+          () => _open('/list'),
+          key: homeAllDetailsKey,
         ),
         const SizedBox(height: Tokens.s12),
       ];
@@ -1080,6 +1222,7 @@ class _HeroStat extends StatelessWidget {
 /// 条件提示卡（图标 + 文案 + 关闭 ✕；整行可点进入对应页）。
 class _HintCard extends StatelessWidget {
   const _HintCard({
+    super.key,
     required this.icon,
     required this.message,
     required this.onTap,
