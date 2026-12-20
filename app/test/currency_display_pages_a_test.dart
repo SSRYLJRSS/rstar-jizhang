@@ -441,10 +441,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final today = find.ancestor(
-        of: find.byIcon(Icons.calendar_month_outlined),
-        matching: find.byType(AppCard),
-      );
+      final today = find
+          .ancestor(
+            of: find.byIcon(Icons.calendar_month_outlined),
+            matching: find.byType(AppCard),
+          )
+          .first;
       expect(today, findsOneWidget);
       expect(_descendantPills(tester, today), isEmpty);
       final dateFinder = todayDateFinder(today);
@@ -488,10 +490,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'scale=$scale');
-        final today = find.ancestor(
-          of: find.byIcon(Icons.calendar_month_outlined),
-          matching: find.byType(AppCard),
-        );
+        final today = find
+            .ancestor(
+              of: find.byIcon(Icons.calendar_month_outlined),
+              matching: find.byType(AppCard),
+            )
+            .first;
         expect(today, findsOneWidget, reason: 'scale=$scale');
         expect(
           _descendantPills(tester, today),

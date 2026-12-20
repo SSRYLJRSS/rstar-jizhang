@@ -79,9 +79,17 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
   void _toggleQuick(String route, bool visible) {
     final entries = <String>[..._prefs.quickEntries];
     if (visible) {
-      if (!entries.contains(route) && entries.length < kHomeQuickMax) {
-        entries.add(route);
+      if (entries.contains(route)) return;
+      if (entries.length >= kHomeQuickMax) {
+        final s = stringsOf(context);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(s.homeQuickLimitReached(kHomeQuickMax))),
+          );
+        return;
       }
+      entries.add(route);
     } else {
       entries.remove(route);
     }
@@ -265,7 +273,16 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                     ),
                   ),
                 ),
-                SectionHeader(s.homeQuickEntries),
+                SectionHeader(
+                  s.homeQuickEntries,
+                  trailing: Text(
+                    s.homeQuickMaxHint(kHomeQuickMax),
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
                 AppCard(
                   padding: EdgeInsets.zero,
                   child: Column(
@@ -354,6 +371,8 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
         .where((route) => !_prefs.quickEntries.contains(route))
         .toList(growable: false);
     if (hidden.isEmpty) return const <Widget>[];
+    final atLimit = _prefs.quickEntries.length >= kHomeQuickMax;
+    final scheme = Theme.of(context).colorScheme;
     return <Widget>[
       _divider(context),
       Padding(
@@ -364,8 +383,29 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
           children: <Widget>[
             for (final route in hidden)
               ActionChip(
-                label: Text(homeQuickLabel(s, route)),
-                avatar: Icon(homeQuickIcon(route), size: Tokens.iconSm),
+                key: ValueKey<String>('home-quick-chip-$route'),
+                backgroundColor: atLimit
+                    ? scheme.surfaceContainerHighest.withValues(alpha: 0.6)
+                    : null,
+                label: Text(
+                  homeQuickLabel(s, route),
+                  style: atLimit
+                      ? TextStyle(
+                          color: scheme.onSurfaceVariant.withValues(
+                            alpha: Tokens.alphaDisabled,
+                          ),
+                        )
+                      : null,
+                ),
+                avatar: Icon(
+                  homeQuickIcon(route),
+                  size: Tokens.iconSm,
+                  color: atLimit
+                      ? scheme.onSurfaceVariant.withValues(
+                          alpha: Tokens.alphaDisabled,
+                        )
+                      : null,
+                ),
                 onPressed: () => _toggleQuick(route, true),
               ),
           ],

@@ -27,6 +27,7 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/budget_progress.dart';
 import '../design/components/category_avatar.dart';
+import '../design/components/empty_state.dart';
 import '../design/components/key_pad.dart';
 import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
@@ -150,10 +151,18 @@ String budgetPeriodText(int startMs, int endMs) {
 /// 预算页。
 class BudgetsPage extends StatefulWidget {
   /// 创建预算页。
-  const BudgetsPage({super.key, this.loadSnapshot, this.loadItems});
+  const BudgetsPage({
+    super.key,
+    this.loadSnapshot,
+    this.loadSnapshotAt,
+    this.loadItems,
+  });
 
   /// 月度快照加载器（null = 走 bridge；测试注入合成数据）。
   final BudgetsLoader? loadSnapshot;
+
+  /// 按指定账单月起点加载月度快照（翻月测试注入；null 时回退 [loadSnapshot]）。
+  final Future<BudgetsSnapshot> Function(int monthStartMs)? loadSnapshotAt;
 
   /// 周期预算加载器（null = 走 bridge；测试注入合成数据）。
   final BudgetItemsLoader? loadItems;
@@ -184,10 +193,18 @@ class _BudgetsPageState extends State<BudgetsPage> {
 
   Future<void> _reload() async {
     try {
+      final at = widget.loadSnapshotAt;
       final loader = widget.loadSnapshot;
-      final snapshot = loader != null
-          ? await loader()
-          : await _loadFromBridge();
+      final BudgetsSnapshot snapshot;
+      if (at != null && _monthStartMs != null) {
+        snapshot = await at(_monthStartMs!);
+      } else if (loader != null) {
+        snapshot = await loader();
+      } else if (at != null) {
+        snapshot = await at(DateTime.now().millisecondsSinceEpoch);
+      } else {
+        snapshot = await _loadFromBridge();
+      }
       if (!mounted) return;
       setState(() {
         _monthStartMs = snapshot.monthStartMs;
@@ -202,6 +219,18 @@ class _BudgetsPageState extends State<BudgetsPage> {
         _snapshot = null;
       });
     }
+  }
+
+  void _shiftMonth(int dir) {
+    final snapshot = _snapshot;
+    if (snapshot == null) return;
+    final next = CalendarWindows.shiftBillingMonth(
+      TimeWindow(snapshot.monthStartMs, snapshot.monthEndMs),
+      dir,
+      snapshot.info.monthStart,
+    );
+    setState(() => _monthStartMs = next.startMs);
+    _reload();
   }
 
   /// 生产环境加载器：窗口由本地日历显式计算后交给 Rust（同一天/月/年口径）。
@@ -351,31 +380,12 @@ class _BudgetsPageState extends State<BudgetsPage> {
   Future<void> _addGroup() async {
     final snapshot = _snapshot;
     if (snapshot == null) return;
-    final controller = TextEditingController();
-    final saved = await showDialog<bool>(
+    final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(stringsOf(ctx).newBudgetGroup),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(labelText: stringsOf(ctx).budgetName),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(stringsOf(ctx).cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(stringsOf(ctx).save),
-          ),
-        ],
-      ),
+      builder: (ctx) =>
+          _BudgetGroupNameDialog(title: stringsOf(ctx).newBudgetGroup),
     );
-    if (saved != true) return;
-    final name = controller.text.trim();
-    if (name.isEmpty) return;
+    if (name == null || !mounted) return;
     try {
       await saveBudgetGroup(
         input: BudgetGroupSaveInput(
@@ -392,31 +402,14 @@ class _BudgetsPageState extends State<BudgetsPage> {
   }
 
   Future<void> _editGroup(BudgetGroupDto group) async {
-    final controller = TextEditingController(text: group.name);
-    final saved = await showDialog<bool>(
+    final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(stringsOf(ctx).editGroup),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(labelText: stringsOf(ctx).budgetName),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(stringsOf(ctx).cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(stringsOf(ctx).save),
-          ),
-        ],
+      builder: (ctx) => _BudgetGroupNameDialog(
+        title: stringsOf(ctx).budgetGroupEdit,
+        initialName: group.name,
       ),
     );
-    final name = controller.text.trim();
-    controller.dispose();
-    if (saved != true || !mounted || name.isEmpty) return;
+    if (name == null || !mounted) return;
     try {
       await saveBudgetGroup(
         input: BudgetGroupSaveInput(
@@ -436,8 +429,8 @@ class _BudgetsPageState extends State<BudgetsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(stringsOf(ctx).confirmDelete),
-        content: Text(group.name),
+        title: Text(stringsOf(ctx).budgetGroupDelete),
+        content: Text(stringsOf(ctx).budgetGroupDeleteConfirm(group.name)),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -546,14 +539,29 @@ class _BudgetsPageState extends State<BudgetsPage> {
         actions: <Widget>[
           if (snapshot != null && _tab == 0)
             Padding(
-              padding: const EdgeInsets.only(right: Tokens.s16),
-              child: Center(
-                child: Text(
-                  snapshot.page.month,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+              padding: const EdgeInsets.only(right: Tokens.s8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  IconButton(
+                    key: const ValueKey<String>('budgets-prev-month'),
+                    tooltip: s.budgetPrevMonth,
+                    icon: const Icon(Icons.chevron_left),
+                    onPressed: () => _shiftMonth(-1),
                   ),
-                ),
+                  Text(
+                    snapshot.page.month,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey<String>('budgets-next-month'),
+                    tooltip: s.budgetNextMonth,
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: () => _shiftMonth(1),
+                  ),
+                ],
               ),
             ),
         ],
@@ -1151,15 +1159,110 @@ class BudgetsView extends StatelessWidget {
   }
 }
 
+/// 预算组新建/编辑弹窗（controller 生命周期随 State，退场后安全释放）。
+class _BudgetGroupNameDialog extends StatefulWidget {
+  const _BudgetGroupNameDialog({required this.title, this.initialName = ''});
+
+  final String title;
+  final String initialName;
+
+  @override
+  State<_BudgetGroupNameDialog> createState() => _BudgetGroupNameDialogState();
+}
+
+class _BudgetGroupNameDialogState extends State<_BudgetGroupNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = stringsOf(context).budgetGroupNameRequired);
+      return;
+    }
+    Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        decoration: InputDecoration(labelText: s.budgetName, errorText: _error),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(onPressed: _submit, child: Text(s.save)),
+      ],
+    );
+  }
+}
+
+/// 供测试验证月度预算详情缺失态与表单行为（避免复制生产组件）。
+@visibleForTesting
+Widget buildBudgetDetailPageForTest({
+  required int budgetId,
+  required int monthStartMs,
+  required Future<BudgetsSnapshot> Function() loadSnapshot,
+}) => _BudgetDetailPage(
+  budgetId: budgetId,
+  monthStartMs: monthStartMs,
+  loadSnapshot: loadSnapshot,
+);
+
+/// 供测试验证月度预算表单（紧凑键盘 / 内联报错 / 非法输入保留）。
+@visibleForTesting
+Widget buildBudgetFormSheetForTest({
+  BudgetRowDto? edit,
+  int initialKind = 0,
+  required int monthStartMs,
+  required String monthText,
+  required List<CategoryGroupDto> groups,
+  required List<CategoryDto> categories,
+}) => _BudgetFormSheet(
+  edit: edit,
+  initialKind: initialKind,
+  monthStartMs: monthStartMs,
+  monthText: monthText,
+  groups: groups,
+  categories: categories,
+);
+
 /// 预算详情页：剩余大数 / 今日额度 / 进度条含今天刻度 / 编辑·报表 / 总预算·已支出。
 class _BudgetDetailPage extends StatefulWidget {
-  const _BudgetDetailPage({required this.budgetId, required this.monthStartMs});
+  const _BudgetDetailPage({
+    required this.budgetId,
+    required this.monthStartMs,
+    this.loadSnapshot,
+  });
 
   /// 预算 id（软删后行消失）。
   final int budgetId;
 
   /// 所属账单月窗口起点。
   final int monthStartMs;
+
+  /// 测试注入加载器（null = 走 bridge）。
+  final BudgetsLoader? loadSnapshot;
 
   @override
   State<_BudgetDetailPage> createState() => _BudgetDetailPageState();
@@ -1170,6 +1273,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
   BudgetsPageDto? _page;
   int? _startMs;
   int? _endMs;
+  bool _loading = true;
   String? _error;
 
   @override
@@ -1180,33 +1284,54 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
 
   /// 重新取当月预算并按 id 定位本行（编辑后立即刷新大数/进度）。
   Future<void> _reload() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final info = await ensureDb();
-      final window = CalendarWindows.billingMonthAt(
-        widget.monthStartMs,
-        info.monthStart,
-      );
-      final page = await listBudgetsWindow(
-        bookId: info.bookId,
-        monthStartMs: window.startMs,
-        monthEndMs: window.endMs,
-        monthText: CalendarWindows.monthLabel(window),
-      );
+      final loader = widget.loadSnapshot;
+      final BudgetsPageDto page;
+      final int startMs;
+      final int endMs;
+      if (loader != null) {
+        final snap = await loader();
+        page = snap.page;
+        startMs = snap.monthStartMs;
+        endMs = snap.monthEndMs;
+      } else {
+        final info = await ensureDb();
+        final window = CalendarWindows.billingMonthAt(
+          widget.monthStartMs,
+          info.monthStart,
+        );
+        page = await listBudgetsWindow(
+          bookId: info.bookId,
+          monthStartMs: window.startMs,
+          monthEndMs: window.endMs,
+          monthText: CalendarWindows.monthLabel(window),
+        );
+        startMs = window.startMs;
+        endMs = window.endMs;
+      }
       final row = page.rows.where((r) => r.id.toInt() == widget.budgetId);
       if (!mounted) return;
       setState(() {
         _page = page;
-        _startMs = window.startMs;
-        _endMs = window.endMs;
+        _startMs = startMs;
+        _endMs = endMs;
         _row = row.isEmpty ? null : row.first;
         _error = null;
+        _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       final s = stringsOf(context);
       setState(() {
-        _error = userError(e, s, fallback: s.loadFailed);
+        _error = userError(e, s, fallback: s.budgetLoadFailed);
         _row = null;
+        _loading = false;
       });
     }
   }
@@ -1297,7 +1422,9 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
             ),
         ],
       ),
-      body: _error != null
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(Tokens.s24),
@@ -1315,7 +1442,13 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
               ),
             )
           : row == null
-          ? const Center(child: CircularProgressIndicator())
+          ? EmptyState(
+              message: s.budgetLoadFailed,
+              action: FilledButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                child: Text(s.backToPrev),
+              ),
+            )
           : RefreshIndicator(
               onRefresh: _reload,
               child: ListView(
@@ -1611,6 +1744,8 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
   int _categoryId = 0;
 
   bool _saving = false;
+  bool _showPad = true;
+  String? _error;
 
   bool get _isEdit => widget.edit != null;
 
@@ -1627,13 +1762,6 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
     }
   }
 
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   /// 二级分类候选（选了一级组时按组过滤，未选组时列全部）。
   List<CategoryDto> get _cats => _groupId == 0
       ? widget.categories
@@ -1643,18 +1771,21 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
     final s = stringsOf(context);
     final limit = _amount.cents;
     if (limit <= 0) {
-      _toast(s.msgEnterAmount);
+      setState(() => _error = s.budgetAmountMustPositive);
       return;
     }
     if (_kind == 1 && _groupId <= 0) {
-      _toast(s.msgSelectCategory);
+      setState(() => _error = s.msgSelectCategory);
       return;
     }
     if (_kind == 2 && _categoryId <= 0) {
-      _toast(s.msgSelectCategory);
+      setState(() => _error = s.msgSelectCategory);
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final e = widget.edit;
       if (e != null) {
@@ -1679,8 +1810,10 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _error = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
   }
 
@@ -1690,122 +1823,174 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return PickerSheet(
+      scrollable: false,
       title: _isEdit ? s.editBudget : s.newBudget,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          0,
-          Tokens.s16,
-          Tokens.s24,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            SectionHeader(
-              s.budgetBind,
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: ListView(
               padding: const EdgeInsets.fromLTRB(
-                Tokens.s4,
-                Tokens.s12,
-                Tokens.s4,
-                Tokens.s8,
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s16,
               ),
-            ),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-              child: PillTabs(
-                items: <String>[s.budgetTotal, s.groupLabel, s.categoryLabel],
-                selectedIndex: _kind,
-                onChanged: (index) => setState(() {
-                  _kind = index;
-                  _categoryId = 0;
-                }),
-              ),
-            ),
-            SectionHeader(s.budgetLimit),
-            // 限额行（点击行的任意处都在编辑同一个金额，键盘常驻下方）
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Tokens.s16,
-                    vertical: Tokens.s8,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          s.budgetLimit,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                      Text(
-                        _amount.isEmpty
-                            ? _amount.emptyDisplay
-                            : _amount.display,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: Tokens.fontTitle,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.primary,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                    ],
+              children: <Widget>[
+                SectionHeader(
+                  s.budgetBind,
+                  padding: const EdgeInsets.fromLTRB(
+                    Tokens.s4,
+                    Tokens.s12,
+                    Tokens.s4,
+                    Tokens.s8,
                   ),
                 ),
-              ),
+                AppCard(
+                  padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                  child: PillTabs(
+                    items: <String>[
+                      s.budgetTotal,
+                      s.groupLabel,
+                      s.categoryLabel,
+                    ],
+                    selectedIndex: _kind,
+                    onChanged: (index) => setState(() {
+                      _kind = index;
+                      _categoryId = 0;
+                      _error = null;
+                    }),
+                  ),
+                ),
+                SectionHeader(s.budgetLimit),
+                // 限额行（点击重新展开键盘，紧凑键盘常驻下方可收起）
+                AppCard(
+                  padding: EdgeInsets.zero,
+                  onTap: () => setState(() => _showPad = true),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: Tokens.rowHeight,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s16,
+                        vertical: Tokens.s8,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              s.budgetLimit,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                          Text(
+                            _amount.isEmpty
+                                ? _amount.emptyDisplay
+                                : _amount.display,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: Tokens.fontTitle,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (_kind == 1 || _kind == 2) ...<Widget>[
+                  SectionHeader(s.groupLabel),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[for (final g in widget.groups) g.name],
+                      selectedIndex: _groupPillIndex,
+                      onChanged: (index) => setState(() {
+                        _groupId = widget.groups[index].id.toInt();
+                        _categoryId = 0;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                ],
+                if (_kind == 2) ...<Widget>[
+                  SectionHeader(s.categoryLabel),
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
+                    child: PillTabs(
+                      items: <String>[for (final c in _cats) c.name],
+                      selectedIndex: _categoryPillIndex,
+                      onChanged: (index) => setState(() {
+                        _categoryId = _cats[index].id.toInt();
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                ],
+                if (_error != null) ...<Widget>[
+                  const SizedBox(height: Tokens.s12),
+                  Text(
+                    _error!,
+                    key: const ValueKey<String>('budget-form-error'),
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: scheme.error,
+                    ),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: Tokens.s12),
+          ),
+          if (_showPad)
             KeyPad(
+              mode: KeyPadMode.compact,
               allowDecimal: _decimals == 2,
               onDigit: (d) {
-                if (_amount.pushDigit(d)) setState(() {});
+                if (_amount.pushDigit(d)) {
+                  setState(() => _error = null);
+                }
               },
               onDot: () {
-                if (_amount.pushDot()) setState(() {});
+                if (_amount.pushDot()) {
+                  setState(() => _error = null);
+                }
               },
               onBackspace: () {
-                if (_amount.pushBackspace()) setState(() {});
+                if (_amount.pushBackspace()) {
+                  setState(() => _error = null);
+                }
               },
+              onCollapse: () => setState(() => _showPad = false),
               againLabel: s.keyAgain,
               saveLabel: s.save,
               enabled: !_saving,
-              // 禁用态必须看得见：金额 0 时保存键置灰
-              onSave: (_saving || _amount.cents <= 0) ? null : _save,
+              onSave: _saving ? null : _save,
             ),
-            if (_kind == 1 || _kind == 2) ...<Widget>[
-              SectionHeader(s.groupLabel),
-              AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                child: PillTabs(
-                  items: <String>[for (final g in widget.groups) g.name],
-                  selectedIndex: _groupPillIndex,
-                  onChanged: (index) => setState(() {
-                    _groupId = widget.groups[index].id.toInt();
-                    _categoryId = 0;
-                  }),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s8,
+                Tokens.s16,
+                Tokens.s12,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                height: Tokens.actionMin,
+                child: FilledButton(
+                  key: const ValueKey<String>('budget-form-save'),
+                  onPressed: _saving ? null : _save,
+                  child: Text(s.save),
                 ),
               ),
-            ],
-            if (_kind == 2) ...<Widget>[
-              SectionHeader(s.categoryLabel),
-              AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                child: PillTabs(
-                  items: <String>[for (final c in _cats) c.name],
-                  selectedIndex: _categoryPillIndex,
-                  onChanged: (index) => setState(() {
-                    _categoryId = _cats[index].id.toInt();
-                  }),
-                ),
-              ),
-            ],
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }

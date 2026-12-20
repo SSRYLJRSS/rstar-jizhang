@@ -14,9 +14,9 @@
 // 新视觉（C）：
 // - 顶部搜索框（左放大镜、有字清除）+ 右侧「+」菜单（新建一级 / 二级）；
 // - 主体双列：左列一级组（120dp，选中直角浅底 + 直角主色竖条 + 主色加粗；
-//   普通滑动滚动，长按约 300ms 拖动排序，双击改名），右列 44dp 数量组头 +
-//   当前组二级分类（48dp 行 + 行尾 ⋮；单击无动作，长按约 300ms 拖动排序，
-//   ⋮ 只留「属性 / 删除」），空组居中提示并可直接新建；
+//   普通滑动滚动，长按约 300ms 拖动排序，双击或顶栏 ⋮ 改名），右列 44dp 数量组头 +
+//   当前组二级分类（48dp 行 + 行尾 ⋮；单击打开编辑，长按约 300ms 拖动排序，
+//   ⋮ 留「属性 / 删除」），空组居中提示并可直接新建；
 // - 拖动排序按新顺序整批落库（一次调用、一个事务），失败回滚并提示；
 // - 搜索跨全部一级组，结果行显示「大类 / 小类」，点击打开分类编辑表单。
 //
@@ -100,6 +100,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   String? _error;
 
+  /// 异步加载代次：切档或快速刷新时丢弃过期响应，避免旧数据覆盖新档位。
+  int _loadGen = 0;
+
   int _initialTypeIndex() {
     final type = widget.initialDetailType;
     if (type == null) return 0;
@@ -124,26 +127,28 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 拉当前分档的分类树 + 样式（进入页面 / 切档 / 增删改排序后）。
   Future<void> _reload() async {
+    final gen = ++_loadGen;
+    final detailType = _detailType;
     try {
       final AppInfo info;
       final List<CategoryGroupTreeDto> tree;
       var mapped = _styles;
       final injected = widget.load;
       if (injected != null) {
-        final data = await injected(_detailType);
+        final data = await injected(detailType);
         info = data.info;
         tree = data.tree;
       } else {
         info = await ensureDb();
         tree = await listCategoryTree(
           bookId: info.bookId,
-          storageType: _detailType,
+          storageType: detailType,
         );
         final styles = await listCategoryStyles(bookId: info.bookId);
         mapped = parseCategoryStyles(styles);
         mapped = await _migrateLegacyStyles(info.bookId, mapped);
       }
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _info = info;
         _tree = tree;
@@ -157,9 +162,10 @@ class _CategoriesPageState extends State<CategoriesPage> {
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
+      final s = stringsOf(context);
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, s, fallback: s.categoryLoadFailed);
         _tree = <CategoryGroupTreeDto>[];
         _loading = false;
       });
@@ -229,7 +235,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
       await _reload();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.msgSaveFailed}: ${errorText(e)}');
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -385,22 +391,30 @@ class _CategoriesPageState extends State<CategoriesPage> {
         title: Text(s.categoryManage),
         actions: <Widget>[
           // 右列组头只显示数量（一级组名在左列，避免重复）。
-          // 组的新建走搜索行「+」，改名走左列双击，排序走长按拖动；这里只保留删除。
+          // 顶栏 ⋮ 提供当前一级组的重命名与删除，补齐双眼可见的入口。
           PopupMenuButton<String>(
             key: const ValueKey<String>('categories.groupMenu'),
             icon: const Icon(Icons.more_vert),
-            tooltip: s.delete,
+            tooltip: s.properties,
             enabled: _selectedGroup != null,
-            onSelected: (_) {
+            onSelected: (value) {
               final group = _selectedGroup;
               if (group == null) return;
-              _confirmThen(
-                title: s.delete,
-                message: s.msgDeleteGroupWarn,
-                action: () => softDeleteGroup(id: group.id),
-              );
+              if (value == 'rename') {
+                _openGroupForm(edit: group);
+              } else if (value == 'delete') {
+                _confirmThen(
+                  title: s.delete,
+                  message: s.msgDeleteGroupWarn,
+                  action: () => softDeleteGroup(id: group.id),
+                );
+              }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'rename',
+                child: Text(s.categoryGroupRename),
+              ),
               PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
             ],
           ),
@@ -712,7 +726,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _tree = before);
-      _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
+      final s = stringsOf(context);
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -749,7 +764,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _tree = before);
-      _toast('${stringsOf(context).msgSaveFailed}: ${errorText(e)}');
+      final s = stringsOf(context);
+      _toast(userError(e, s, fallback: s.msgSaveFailed));
     }
   }
 
@@ -783,51 +799,57 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 二级分类行：40dp 圆标 + 名称 + 行尾 ⋮（48dp 热区）。
   ///
-  /// 行本身不绑定点击 / 长按：单击无动作，长按交给外层拖动监听。
+  /// 单击直接打开编辑表单；长按交给外层拖动监听排序。
   Widget _categoryRow(CategoryGroupTreeDto g, CategoryDto c, RstarStrings s) {
     final theme = Theme.of(context);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s4, 0),
-          child: Row(
-            children: <Widget>[
-              CategoryAvatar(icon: _iconOf(c), color: _colorOf(c)),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Text(
-                  c.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: Tokens.fontLabel,
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: () => _openCategoryForm(g, edit: c),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Tokens.s16, 0, Tokens.s4, 0),
+            child: Row(
+              children: <Widget>[
+                CategoryAvatar(icon: _iconOf(c), color: _colorOf(c)),
+                const SizedBox(width: Tokens.s12),
+                Expanded(
+                  child: Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: Tokens.fontLabel,
+                    ),
                   ),
                 ),
-              ),
-              PopupMenuButton<String>(
-                key: ValueKey<String>('categories.itemMenu-${c.id}'),
-                icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
-                tooltip: s.properties,
-                onSelected: (value) => switch (value) {
-                  'properties' => _openCategoryForm(g, edit: c),
-                  'delete' => _confirmThen(
-                    title: s.delete,
-                    message: s.msgDeleteCategoryWarn,
-                    action: () => softDeleteCategory(id: c.id),
-                  ),
-                  _ => null,
-                },
-                itemBuilder: (_) => <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
-                    value: 'properties',
-                    child: Text(s.properties),
-                  ),
-                  PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
-                ],
-              ),
-            ],
+                PopupMenuButton<String>(
+                  key: ValueKey<String>('categories.itemMenu-${c.id}'),
+                  icon: const Icon(Icons.more_vert, size: Tokens.iconMd),
+                  tooltip: s.properties,
+                  onSelected: (value) => switch (value) {
+                    'properties' => _openCategoryForm(g, edit: c),
+                    'delete' => _confirmThen(
+                      title: s.delete,
+                      message: s.msgDeleteCategoryWarn,
+                      action: () => softDeleteCategory(id: c.id),
+                    ),
+                    _ => null,
+                  },
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'properties',
+                      child: Text(s.properties),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'delete',
+                      child: Text(s.delete),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1000,7 +1022,7 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
     final s = stringsOf(context);
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = s.enterName);
+      setState(() => _error = s.categoryGroupNameRequired);
       return;
     }
     final sameAsSelf = widget.edit?.name == name;

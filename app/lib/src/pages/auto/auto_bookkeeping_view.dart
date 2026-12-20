@@ -61,9 +61,15 @@ class AutoBookkeepingView extends StatelessWidget {
     required this.onPickAccount,
     required this.onConfirmDraft,
     required this.onDiscardDraft,
+    this.onEditAndConfirmDraft,
     required this.onOpenSaved,
     this.onOpenRules,
   });
+
+  /// 目标账本已软删横幅定位 key（A07）。
+  static const Key targetBookDeletedBannerKey = Key(
+    'auto_target_book_deleted_banner',
+  );
 
   /// 通知栏总开关（入口）的测试/无障碍定位 key。
   static const Key entrySwitchKey = Key('auto_entry_switch');
@@ -176,6 +182,9 @@ class AutoBookkeepingView extends StatelessWidget {
   /// 删除草稿。
   final ValueChanged<AutoDraftDto> onDiscardDraft;
 
+  /// 编辑并确认草稿（B10；null = 不显示入口）。
+  final ValueChanged<AutoDraftDto>? onEditAndConfirmDraft;
+
   /// 打开已保存明细。
   final ValueChanged<DetailDto> onOpenSaved;
 
@@ -200,6 +209,10 @@ class AutoBookkeepingView extends StatelessWidget {
         ),
         if (error != null) ...<Widget>[
           _errorCard(context, error!),
+          const SizedBox(height: Tokens.s12),
+        ],
+        if (settings.targetBookDeleted) ...<Widget>[
+          _targetBookDeletedCard(context, s),
           const SizedBox(height: Tokens.s12),
         ],
         if (nonRmbBook) ...<Widget>[
@@ -265,6 +278,53 @@ class AutoBookkeepingView extends StatelessWidget {
               message,
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: scheme.error),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _targetBookDeletedCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final deletedName = settings.targetBookName.trim();
+    final message = deletedName.isEmpty
+        ? s.autoTargetBookDeletedBanner
+        : '${s.autoTargetBookDeletedBanner}（$deletedName）';
+    return AppCard(
+      key: targetBookDeletedBannerKey,
+      padding: const EdgeInsets.all(Tokens.s12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.warning_amber_rounded,
+                size: Tokens.iconMd,
+                color: scheme.error,
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Text(
+                  message,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonal(
+              key: const ValueKey<String>('auto_reselect_book_button'),
+              onPressed: busy ? null : onPickBook,
+              child: Text(s.autoTargetBookReselect),
             ),
           ),
         ],
@@ -752,53 +812,53 @@ class AutoBookkeepingView extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
         Tokens.s12,
-        Tokens.s8,
+        Tokens.s12,
         Tokens.s8,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(icon, size: Tokens.iconLg, color: color),
-          const SizedBox(width: Tokens.s12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: Tokens.s4),
-                Text(
-                  '${localMmddHhmm(draft.timeMs.toInt())} · $account',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                if (draft.note.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: Tokens.s4),
-                  Text(
-                    draft.note,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: Tokens.s8),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              Icon(icon, size: Tokens.iconLg, color: color),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      '${localMmddHhmm(draft.timeMs.toInt())} · $account',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (draft.note.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        draft.note,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
               Text(
                 moneyTextOf(
                   draft.amountCents.toInt(),
@@ -812,18 +872,29 @@ class AutoBookkeepingView extends StatelessWidget {
                 ),
                 style: theme.textTheme.titleSmall?.copyWith(color: color),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  TextButton(
-                    onPressed: busy ? null : () => onConfirmDraft(draft),
-                    child: Text(s.autoDraftConfirm),
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : () => onDiscardDraft(draft),
-                    child: Text(s.autoDraftDiscard),
-                  ),
-                ],
+            ],
+          ),
+          const SizedBox(height: Tokens.s4),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: Tokens.s4,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              if (onEditAndConfirmDraft != null)
+                TextButton(
+                  key: ValueKey<String>('auto_draft_edit_${draft.id}'),
+                  onPressed: busy ? null : () => onEditAndConfirmDraft!(draft),
+                  child: Text(s.autoDraftEditAndConfirm),
+                ),
+              TextButton(
+                key: ValueKey<String>('auto_draft_confirm_${draft.id}'),
+                onPressed: busy ? null : () => onConfirmDraft(draft),
+                child: Text(s.autoDraftConfirm),
+              ),
+              TextButton(
+                key: ValueKey<String>('auto_draft_discard_${draft.id}'),
+                onPressed: busy ? null : () => onDiscardDraft(draft),
+                child: Text(s.autoDraftDiscard),
               ),
             ],
           ),

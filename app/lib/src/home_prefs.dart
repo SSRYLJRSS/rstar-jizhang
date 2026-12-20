@@ -23,6 +23,25 @@ const String kHomeCardOrderKey = 'home_card_order';
 /// 首页快捷入口顺序（路由列表）。
 const String kHomeQuickEntriesKey = 'home_quick_entries';
 
+/// 首页快捷入口 v2 迁移状态键（`pending` = 已切换待关闭提示；`1` = 已完成/新装静默）。
+const String kHomeQuickMigratedV2Key = 'home_quick_migrated_v2';
+
+/// 首页快捷入口已显式保存标记（区分「从未配置」与「显式保存空值」）。
+const String kHomeQuickCustomizedKey = 'home_quick_customized';
+
+/// B07 迁移前的旧默认快捷入口字符串（逗号分隔）。
+const String kHomeQuickLegacyDefaultRaw =
+    '/list,/charts,/accounts,/categories,/settings';
+
+/// B07 迁移前的旧默认快捷入口列表。
+const List<String> kHomeLegacyDefaultQuickEntries = <String>[
+  '/list',
+  '/charts',
+  '/accounts',
+  '/categories',
+  '/settings',
+];
+
 /// 首页可选区块 key。
 const String kHomeBlockRecent = 'recent';
 const String kHomeBlockBudget = 'budget';
@@ -55,13 +74,13 @@ const List<String> kHomeQuickRoutes = <String>[
   '/create-settings',
 ];
 
-/// 首页默认快捷入口：`设置` 固定在最后一个。
+/// 首页默认快捷入口（B07：移除与底部 Tab 重复的图表/账户，设置留抽屉）。
 const List<String> kHomeDefaultQuickEntries = <String>[
   '/list',
-  '/charts',
-  '/accounts',
+  '/calendar',
+  '/budgets',
   '/categories',
-  '/settings',
+  '/auto-bookkeeping',
 ];
 
 /// 首页最多展示的快捷入口数。
@@ -143,6 +162,63 @@ Future<void> saveHomePrefs(HomePrefs prefs) async {
     key: kHomeQuickEntriesKey,
     value: jsonEncode(prefs.quickEntries),
   );
+  await setConfig(key: kHomeQuickCustomizedKey, value: '1');
+}
+
+/// 首页快捷入口 v2 迁移结果。
+enum HomeQuickMigrationAction {
+  /// 不迁移、不提示。
+  none,
+
+  /// 全新安装：直接用新默认，静默标记完成且不弹提示。
+  freshInstallSilent,
+
+  /// 老库缺键或恰等于旧默认：切新默认并展示一次性可关闭提示。
+  migrateAndHint,
+
+  /// 已切换但用户尚未关闭提示：保持当前配置不变，继续展示提示。
+  keepHintPending,
+}
+
+/// 纯函数判定 B07 首页快捷入口 v2 迁移策略。
+///
+/// - [rawQuickEntries]：`null` 表示键缺失；`''` 或 `'[]'` 表示用户显式清空，绝不迁移；
+/// - [isLegacyDb]：存在历史账单或已有 `configs.home_quick_entries`；
+/// - [migratedState]：`configs.home_quick_migrated_v2` 的原始值（`''` / `'pending'` / `'1'`）。
+HomeQuickMigrationAction evaluateHomeQuickMigrationV2({
+  required String? rawQuickEntries,
+  required bool isLegacyDb,
+  required String migratedState,
+}) {
+  if (migratedState == '1') return HomeQuickMigrationAction.none;
+  if (migratedState == 'pending') {
+    return HomeQuickMigrationAction.keepHintPending;
+  }
+  if (rawQuickEntries == null) {
+    return isLegacyDb
+        ? HomeQuickMigrationAction.migrateAndHint
+        : HomeQuickMigrationAction.freshInstallSilent;
+  }
+  if (rawQuickEntries.isEmpty || rawQuickEntries == '[]') {
+    return HomeQuickMigrationAction.none;
+  }
+  if (rawQuickEntries == kHomeQuickLegacyDefaultRaw) {
+    return HomeQuickMigrationAction.migrateAndHint;
+  }
+  final parsed = _parseList(rawQuickEntries);
+  if (parsed != null &&
+      _sameRouteList(parsed, kHomeLegacyDefaultQuickEntries)) {
+    return HomeQuickMigrationAction.migrateAndHint;
+  }
+  return HomeQuickMigrationAction.none;
+}
+
+bool _sameRouteList(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// 清理脏值：未知区块丢弃、缺失区块补到末尾；天数 1..5、条数 1..50、

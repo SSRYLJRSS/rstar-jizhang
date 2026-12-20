@@ -44,8 +44,14 @@ void main() {
     expect(prefs.quickEntries, <String>['/list', '/charts']);
   });
 
-  test('默认快捷入口以设置收尾；候选池每个路由都有短标签和专属图标', () {
-    expect(kHomeDefaultQuickEntries.last, '/settings');
+  test('默认快捷入口精确 5 项（B07 去重图表/账户，设置留抽屉）；候选池每个路由都有短标签和专属图标', () {
+    expect(kHomeDefaultQuickEntries, <String>[
+      '/list',
+      '/calendar',
+      '/budgets',
+      '/categories',
+      '/auto-bookkeeping',
+    ]);
     const s = RstarStringsZh();
     for (final route in kHomeQuickRoutes) {
       expect(homeQuickLabel(s, route), isNot(route), reason: route);

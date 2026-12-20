@@ -9,7 +9,13 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show
+        Clipboard,
+        ClipboardData,
+        MethodChannel,
+        MissingPluginException,
+        PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -205,6 +211,46 @@ PickedBackupKind pickedBackupKind(String path) {
   return PickedBackupKind.unknown;
 }
 
+/// SAF 另存结果（区分成功 / 用户取消 / 平台失败，避免取消误报失败）。
+enum BackupSaveResult {
+  /// 已成功写入用户所选位置。
+  saved,
+
+  /// 用户取消选择。
+  cancelled,
+
+  /// 平台写入异常或通道不可用。
+  failed,
+}
+
+/// 删除备份/恢复过程中产生的临时副本（取消、失败、完成后均调用）。
+@visibleForTesting
+Future<void> cleanupTempBackupFile(String? path) async {
+  if (path == null || path.isEmpty) return;
+  try {
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+  } catch (_) {
+    // 清理失败不影响主流程。
+  }
+}
+
+/// 区分取消/失败/成功调用 SAF `saveFileAs`。
+Future<BackupSaveResult> saveBackupFileAs(String srcPath, String name) async {
+  const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+  try {
+    final ok = await channel.invokeMethod<bool>('saveFileAs', <String, Object?>{
+      'srcPath': srcPath,
+      'name': name,
+    });
+    return ok == true ? BackupSaveResult.saved : BackupSaveResult.cancelled;
+  } on PlatformException {
+    return BackupSaveResult.failed;
+  } on MissingPluginException {
+    return BackupSaveResult.failed;
+  }
+}
+
 /// 数据备份与恢复页。
 class BackupPage extends StatefulWidget {
   /// 创建备份页。
@@ -216,6 +262,7 @@ class BackupPage extends StatefulWidget {
     this.passwordStore,
     this.pickFile,
     this.downloadCloud,
+    this.saveFileAs,
   });
 
   /// 本地快照读取（null = 生产实现）。
@@ -240,6 +287,10 @@ class BackupPage extends StatefulWidget {
     int? expectedSize,
   })?
   downloadCloud;
+
+  /// 另存备份文件（null = 平台 SAF 通道；测试注入验证取消/失败/成功反馈）。
+  final Future<BackupSaveResult> Function(String srcPath, String name)?
+  saveFileAs;
 
   @override
   State<BackupPage> createState() => _BackupPageState();
@@ -892,6 +943,7 @@ class _BackupPageState extends State<BackupPage> {
     final kind = pickedBackupKind(path);
     setState(() => _busy = true);
     final wasCloudConnected = await _cloudConnectedBeforeRestore();
+    String? importTempPath;
     try {
       if (kind == PickedBackupKind.rstar) {
         final done = await _commitRstarFromPath(path: path, name: name);
@@ -901,6 +953,7 @@ class _BackupPageState extends State<BackupPage> {
         final importName =
             'rstar-import-${DateTime.now().millisecondsSinceEpoch}.db';
         final dest = '${snap.dir}${Platform.pathSeparator}$importName';
+        importTempPath = dest;
         await File(path).copy(dest);
         final done = await _commitDbFromPath(
           path: dest,
@@ -915,6 +968,8 @@ class _BackupPageState extends State<BackupPage> {
       await _refreshAll();
       _toast(_restoreDoneMessage(s, wasCloudConnected));
     } finally {
+      // 取消、失败或完成后均清理私有备份目录里的 rstar-import-*.db 临时副本。
+      await cleanupTempBackupFile(importTempPath);
       // SAF 副本只服务本次恢复（成功/失败都删）；真实路径不删。
       if (picked.cacheCopy) {
         try {
@@ -1039,8 +1094,17 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _saveRecord(BackupRecord record) async {
     final s = stringsOf(context);
-    final ok = await PlatformChannel.saveFileAs(record.path, record.name);
-    if (!ok && mounted) _toast(s.backupFailed);
+    final saver = widget.saveFileAs ?? saveBackupFileAs;
+    final result = await saver(record.path, record.name);
+    if (!mounted) return;
+    switch (result) {
+      case BackupSaveResult.saved:
+        _toast(s.exportSavedFile(record.name));
+      case BackupSaveResult.cancelled:
+        _toast(s.exportCancelled);
+      case BackupSaveResult.failed:
+        _toast(s.backupSaveFailed);
+    }
   }
 
   Future<void> _deleteRecord(BackupRecord record) async {

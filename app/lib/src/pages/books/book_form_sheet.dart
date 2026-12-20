@@ -109,6 +109,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
   int _monthStart = 1;
 
   bool _saving = false;
+  String? _error;
 
   bool get _isEdit => widget.edit != null;
 
@@ -148,7 +149,9 @@ class _BookFormSheetState extends State<BookFormSheet> {
     super.dispose();
   }
 
-  void _onNameChanged() => setState(() {});
+  void _onNameChanged() => setState(() {
+    if (_error != null) _error = null;
+  });
 
   Future<void> _loadRecents() async {
     try {
@@ -213,22 +216,18 @@ class _BookFormSheetState extends State<BookFormSheet> {
   String _currencyUnit(CurrencyDto c) =>
       c.symbol.isEmpty ? c.code : '${c.symbol} ${c.code}';
 
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   /// 保存：新建走 insert_book（自动切换），编辑走 update_book（币种保持原值）。
   Future<void> _save() async {
     final s = stringsOf(context);
     final name = _name.text.trim();
     if (name.isEmpty) {
-      _toast(s.enterName);
+      setState(() => _error = s.bookNameRequired);
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final e = widget.edit;
       final int bookId;
@@ -256,8 +255,10 @@ class _BookFormSheetState extends State<BookFormSheet> {
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      _toast(userError(err, s, fallback: s.msgSaveFailed));
+      setState(() {
+        _saving = false;
+        _error = userError(err, s, fallback: s.msgSaveFailed);
+      });
     }
   }
 
@@ -284,13 +285,20 @@ class _BookFormSheetState extends State<BookFormSheet> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       await softDeleteBook(bookId: e.id);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (err) {
       if (!mounted) return;
-      _toast(userError(err, s, fallback: s.msgDeleteFailed));
+      setState(() {
+        _saving = false;
+        _error = userError(err, s, fallback: s.msgDeleteFailed);
+      });
     }
   }
 
@@ -299,7 +307,7 @@ class _BookFormSheetState extends State<BookFormSheet> {
     final s = stringsOf(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final canSave = _name.text.trim().isNotEmpty && !_saving;
+    final canSave = !_saving;
     return PickerSheet(
       title: _isEdit ? s.editBook : s.newBook,
       child: Padding(
@@ -474,8 +482,20 @@ class _BookFormSheetState extends State<BookFormSheet> {
                 ],
               ),
             ),
+            if (_error != null) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              Text(
+                _error!,
+                key: const ValueKey<String>('book-form-error'),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.error,
+                ),
+              ),
+            ],
             const SizedBox(height: Tokens.s16),
             FilledButton(
+              key: const ValueKey<String>('book-form-save'),
               onPressed: canSave ? _save : null,
               child: Text(s.save),
             ),

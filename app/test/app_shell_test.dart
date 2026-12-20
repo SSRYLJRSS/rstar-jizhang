@@ -216,7 +216,7 @@ void main() {
       expect(routes, contains('/recycle'));
     });
 
-    testWidgets('release 门控隐藏应收应付与帮助', (tester) async {
+    testWidgets('release 门控放开应收应付（B04）并继续隐藏帮助', (tester) async {
       await tester.pumpWidget(
         _host(
           SizedBox(
@@ -225,7 +225,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('应收应付'), findsNothing);
+      expect(find.text('应收应付'), findsOneWidget);
       expect(find.text('帮助与反馈'), findsNothing);
       expect(find.text('设置'), findsOneWidget);
     });
