@@ -1305,7 +1305,8 @@ abstract class RstarStrings {
   String get themeFontSizeLarge; // 字体大小选项：大
   String get themeFontSizeExtraLarge; // 字体大小选项：超大
   String get themeFontSizeFollowSystem; // 字体大小：跟随系统
-  String get themeFontSizeFollowSystemHint; // 字体大小：跟随系统说明
+  String get themeFontSizeFollowSystemHint; // 字体大小：跟随系统说明（开启时）
+  String get themeFontSizeFixedHint; // 字体大小：固定档说明（关闭跟随系统时）
   String get themeSectionHomeNav; // 主题与显示 → 分组标题：首页导航
   String get themeCustomHome; // 自定义首页
   String get themeNavOrder; // 主页导航顺序
@@ -5903,7 +5904,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get themeFontSizeFollowSystem => '跟随系统';
   @override
-  String get themeFontSizeFollowSystemHint => '跟随系统字体大小，固定档滑块不生效';
+  String get themeFontSizeFollowSystemHint => '字体会跟随系统设置，固定档滑块不生效';
+  @override
+  String get themeFontSizeFixedHint => '使用上方固定档位字号';
   @override
   String get themeSectionHomeNav => '首页导航';
   @override
@@ -9874,8 +9877,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get themeFontSizeFollowSystem => 'Follow system';
   @override
-  String get themeFontSizeFollowSystemHint =>
-      'Follow the system font size; the fixed preset slider is disabled';
+  String get themeFontSizeFollowSystemHint => 'System size; slider off';
+  @override
+  String get themeFontSizeFixedHint => 'Use preset above';
   @override
   String get themeSectionHomeNav => 'Home navigation';
   @override

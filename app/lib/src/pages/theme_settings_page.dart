@@ -430,7 +430,10 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
           icon: Icons.phone_android_outlined,
           iconColor: iconColor,
           title: s.themeFontSizeFollowSystem,
-          subtitle: s.themeFontSizeFollowSystemHint,
+          subtitle: isSystem
+              ? s.themeFontSizeFollowSystemHint
+              : s.themeFontSizeFixedHint,
+          subtitleMaxLines: 4,
           trailing: Semantics(
             label: s.themeFontSizeFollowSystem,
             child: Tooltip(
