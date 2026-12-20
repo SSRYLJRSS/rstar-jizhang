@@ -126,7 +126,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _toast(s.batchUndone);
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.deleteFailed}: ${errorText(e)}');
+      _toast(userError(e, s, fallback: s.deleteFailed));
     }
   }
 
@@ -221,10 +221,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, s);
         _retry = _exportCsv;
       });
-      _toast('${s.importExportFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.importExportFailed));
     } finally {
       if (mounted) {
         setState(() {
@@ -277,10 +277,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, s);
         _retry = _exportXlsx;
       });
-      _toast('${s.importExportFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.importExportFailed));
     } finally {
       if (mounted) {
         setState(() {
@@ -395,15 +395,19 @@ class _ImportExportPageState extends State<ImportExportPage> {
     try {
       return await run();
     } catch (e) {
-      final msg = errorText(e);
-      final isDup = msg.contains('duplicate:') || msg.contains('重复导入');
+      final rawMsg = errorText(e);
+      final isDup =
+          rawMsg.contains('duplicate:') ||
+          rawMsg.contains('重复导入') ||
+          rawMsg.contains('CSV_ERR:duplicate') ||
+          rawMsg.contains('XLSX_ERR:duplicate');
       if (!isDup || !mounted) rethrow;
       final s = stringsOf(context);
       final again = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(s.importDuplicateTitle),
-          content: Text(msg.replaceFirst('非法数据: ', '')),
+          content: Text(userError(e, s, fallback: s.importDuplicateTitle)),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
@@ -457,10 +461,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, s);
         _retry = _importStandard;
       });
-      _toast('${s.importExportFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.importExportFailed));
     } finally {
       final tmp = pickedPath;
       if (tmp != null && pickedCacheCopy) {
@@ -511,10 +515,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, s);
         _retry = _exportPhotos;
       });
-      _toast('${s.importExportFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.importExportFailed));
     } finally {
       final tmp = tmpPath;
       if (tmp != null) {

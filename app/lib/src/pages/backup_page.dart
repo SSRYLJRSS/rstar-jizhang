@@ -41,14 +41,7 @@ import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
 
-String _restoreErrorText(Object e, RstarStrings s) {
-  final raw = errorText(e);
-  if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
-  if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
-  if (raw.contains('CSV_ERR:')) return csvErrorText(e, s);
-  if (raw.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
-  return backupRulesErrorText(raw, s);
-}
+String _restoreErrorText(Object e, RstarStrings s) => userError(e, s);
 
 /// 拼接 v3/v4 规则预检摘要行：l10n 静态标签 + 参数，不在文案值里放占位符。
 String rstarPreviewRulesLine(
@@ -370,6 +363,7 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   Future<CloudSummary> _loadCloudFromBridge() async {
+    final s = stringsOf(context);
     final configured = await AlipanClient.configured();
     final connected = await AlipanClient.connected();
     final needsReauth = await AlipanClient.needsReauth();
@@ -380,7 +374,7 @@ class _BackupPageState extends State<BackupPage> {
       try {
         files = await AlipanClient.listFiles();
       } catch (e) {
-        error = errorText(e);
+        error = userError(e, s, fallback: s.backupCloudFailed);
       }
     }
     var latestMs = 0;
@@ -417,7 +411,7 @@ class _BackupPageState extends State<BackupPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, stringsOf(context));
         _loading = false;
       });
     }
@@ -444,8 +438,9 @@ class _BackupPageState extends State<BackupPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
-        _cloudError = errorText(e);
+        _cloudError = userError(e, s, fallback: s.backupCloudFailed);
         _cloudLoading = false;
       });
     }
@@ -499,7 +494,7 @@ class _BackupPageState extends State<BackupPage> {
       await _reload();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
       await _reload();
     }
   }
@@ -511,7 +506,7 @@ class _BackupPageState extends State<BackupPage> {
       password = await _passwords.getPassword();
     } catch (e) {
       if (!mounted) return;
-      _toast('${s.backupPasswordInvalidHint}（${errorText(e)}）');
+      _toast(userError(e, s, fallback: s.backupPasswordInvalidHint));
       await _reload();
       return;
     }
@@ -588,7 +583,7 @@ class _BackupPageState extends State<BackupPage> {
       _toast(s.backupPasswordCleared);
       await _reload();
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -652,7 +647,7 @@ class _BackupPageState extends State<BackupPage> {
       await _refreshAll();
       _toast(s.backupDone);
     } catch (e) {
-      _toast('${s.backupFailed}：${backupRulesErrorText(errorText(e), s)}');
+      _toast(userError(e, s, fallback: s.backupFailed));
       await _refreshAll();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -709,7 +704,7 @@ class _BackupPageState extends State<BackupPage> {
     try {
       encrypted = encryptedHint ?? await rstarPackageEncrypted(path: path);
     } catch (e) {
-      _toast('${s.backupFromFileInvalid}：${errorText(e)}');
+      _toast('${s.rstarRestoreFailed}：${userError(e, s)}');
       return false;
     }
     String? password;
@@ -1080,9 +1075,7 @@ class _BackupPageState extends State<BackupPage> {
       );
     } catch (e) {
       if (mounted) {
-        _toast(
-          '${s.backupRestoreFailed}：${backupRulesErrorText(errorText(e), s)}',
-        );
+        _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
       }
       return false;
     } finally {
@@ -1150,7 +1143,7 @@ class _BackupPageState extends State<BackupPage> {
       }
       await _refreshAll();
     } catch (e) {
-      _toast('${s.deleteFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.deleteFailed));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1168,7 +1161,7 @@ class _BackupPageState extends State<BackupPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _snap = snap);
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -1199,7 +1192,7 @@ class _BackupPageState extends State<BackupPage> {
       await setConfig(key: kAutoBackupIntervalKey, value: '$picked');
       await _reload();
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -1230,7 +1223,7 @@ class _BackupPageState extends State<BackupPage> {
       await setConfig(key: kAutoBackupKeepKey, value: '$picked');
       await _reload();
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 

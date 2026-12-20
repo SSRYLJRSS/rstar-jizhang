@@ -109,9 +109,10 @@ class _ReceivablePageState extends State<ReceivablePage> {
       });
     } catch (e) {
       if (!mounted) return;
+      final s = stringsOf(context);
       setState(() {
         _loading = false;
-        _error = errorText(e);
+        _error = userError(e, s, fallback: s.loadFailed);
       });
     }
   }
@@ -162,7 +163,7 @@ class _ReceivablePageState extends State<ReceivablePage> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text('${s.msgPreConfirmFailed}: ${errorText(e)}'),
+              content: Text(userError(e, s, fallback: s.msgPreConfirmFailed)),
             ),
           );
       }
@@ -271,7 +272,7 @@ class _ReceivablePageState extends State<ReceivablePage> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text('${s.msgPreConfirmFailed}: ${errorText(e)}'),
+              content: Text(userError(e, s, fallback: s.msgPreConfirmFailed)),
             ),
           );
       }
@@ -287,7 +288,7 @@ class _ReceivablePageState extends State<ReceivablePage> {
       total += r.amountCents;
     }
     return Scaffold(
-      appBar: AppBar(toolbarHeight: Tokens.appBarHeight),
+      appBar: AppBar(title: Text(s.drawerReceivable)),
       floatingActionButton: FloatingActionButton(
         onPressed: _create,
         child: const Icon(Icons.add),
@@ -303,18 +304,6 @@ class _ReceivablePageState extends State<ReceivablePage> {
             Tokens.s32,
           ),
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s12),
-              child: Text(
-                s.drawerReceivable,
-                style: TextStyle(
-                  fontSize: Tokens.fontHeadline,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: Tokens.letterSnug,
-                  color: theme.colorScheme.onSurface,
-                ),
-              ),
-            ),
             PillTabs(
               items: <String>[s.preReceiveTab, s.prePayTab],
               selectedIndex: _tab,
@@ -322,26 +311,23 @@ class _ReceivablePageState extends State<ReceivablePage> {
             ),
             const SizedBox(height: Tokens.s12),
             AppCard(
-              child: Padding(
-                padding: const EdgeInsets.all(Tokens.s16),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        s.prePendingTotal,
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      s.prePendingTotal,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    MoneyText(
-                      total,
-                      kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
-                      size: MoneySize.title,
-                    ),
-                  ],
-                ),
+                  ),
+                  MoneyText(
+                    total,
+                    kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
+                    size: MoneySize.title,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: Tokens.s8),
@@ -467,11 +453,11 @@ class _ReceivablePageState extends State<ReceivablePage> {
 
   Widget _row(DetailDto row, RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
-    final t = DateTime.fromMillisecondsSinceEpoch(row.timeMs);
     final selected = _selected.contains(row.id.toInt());
     return Padding(
       padding: const EdgeInsets.only(bottom: Tokens.s4),
       child: AppCard(
+        padding: EdgeInsets.zero,
         child: InkWell(
           onTap: () => _selected.isEmpty ? _confirm(row) : _toggleSelect(row),
           onLongPress: () => _toggleSelect(row),
@@ -520,13 +506,6 @@ class _ReceivablePageState extends State<ReceivablePage> {
                         '${row.remark.isEmpty ? '' : ' · ${row.remark}'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      Text(
-                        '${t.month}-${t.day}',
                         style: TextStyle(
                           fontSize: Tokens.fontLabel,
                           color: scheme.onSurfaceVariant,

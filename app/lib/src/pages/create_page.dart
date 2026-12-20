@@ -1642,14 +1642,9 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
-  /// 保存错误文案：稳定错误码走对应解析器，其余保留既有通用映射。
-  String _saveErrorText(Object e, RstarStrings s) {
-    final raw = e is BridgeError ? e.message : '$e';
-    if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
-    if (raw.contains('FX_ERR:')) return fxErrorText(e, s);
-    if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
-    return userError(e, s, fallback: s.msgSaveFailed);
-  }
+  /// 保存错误文案：稳定错误码统一由 [userError] 映射，未知异常回退保存失败。
+  String _saveErrorText(Object e, RstarStrings s) =>
+      userError(e, s, fallback: s.msgSaveFailed);
 
   /// 统一错误出口：复位加载/保存态并提示。
   void _fail(String message) {
@@ -1740,7 +1735,7 @@ class _CreatePageState extends State<CreatePage> {
                   if (_legacyReadOnly) _legacyReadOnlyBanner(s),
                   Expanded(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(Tokens.s8),
+                      padding: const EdgeInsets.all(Tokens.s16),
                       child: AppCard(
                         padding: EdgeInsets.zero,
                         child: _buildBody(s),

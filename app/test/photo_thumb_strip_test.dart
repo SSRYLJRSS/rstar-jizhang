@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
@@ -272,5 +273,23 @@ void main() {
 
       expect(find.byType(PhotoThumbStrip), findsNothing);
     });
+  });
+
+  testWidgets('超过 2 张的 +N 叠层文字恒用 onScrim，与主题 primary 解耦', (tester) async {
+    _prewarm('C:/tmp/gen-1');
+    await tester.pumpWidget(
+      _host(
+        const PhotoThumbStrip(
+          photos: <String>[
+            'book_1/a.jpg',
+            'book_1/b.jpg',
+            'book_1/c.jpg',
+            'book_1/d.jpg',
+          ],
+        ),
+      ),
+    );
+    final plus = tester.widget<Text>(find.text('+2'));
+    expect(plus.style?.color, Tokens.onScrim);
   });
 }

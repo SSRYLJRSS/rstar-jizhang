@@ -734,9 +734,7 @@ class _ListPageState extends State<ListPage> {
           : await listComboParts(id: detail.id);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(errorText(e))));
+      _snack(userError(e, s));
       return;
     }
     if (!mounted) return;
@@ -851,9 +849,7 @@ class _ListPageState extends State<ListPage> {
         await _reload();
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(errorText(e))));
+        _snack(userError(e, s));
       }
       return;
     }
@@ -1337,7 +1333,7 @@ class _ListPageState extends State<ListPage> {
       } catch (e) {
         debugPrint('[list] expand transfer combos failed: ${errorText(e)}');
         if (!mounted) return;
-        _snack(transferErrorText(e, s));
+        _snack(userError(e, s, fallback: s.transferFailed));
         return;
       }
       if (!mounted) return;
@@ -1393,7 +1389,7 @@ class _ListPageState extends State<ListPage> {
       debugPrint('[list] transfer to book failed: ${errorText(e)}');
       if (!mounted) return;
       setState(() => _busy = false);
-      _snack(transferErrorText(e, s));
+      _snack(userError(e, s, fallback: s.transferFailed));
     }
   }
 

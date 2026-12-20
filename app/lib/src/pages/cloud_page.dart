@@ -40,15 +40,6 @@ import 'widgets/photo_sync_card.dart';
 import 'widgets/upload_settings_card.dart';
 import '../rust/api.dart';
 
-String _cloudRestoreErrorText(Object e, RstarStrings s) {
-  final raw = errorText(e);
-  if (raw.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
-  if (raw.contains('MEMBER_ERR:')) return memberErrorText(e, s);
-  if (raw.contains('CSV_ERR:')) return csvErrorText(e, s);
-  if (raw.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
-  return raw;
-}
-
 /// 云盘页数据快照（生产由 token/网络 + 本地目录组装；测试注入合成数据）。
 class CloudSnapshot {
   /// 创建快照。
@@ -241,6 +232,7 @@ class _CloudPageState extends State<CloudPage> {
   }
 
   Future<CloudSnapshot> _loadFromBridge() async {
+    final s = stringsOf(context);
     // 历史遗留的待交换码一律丢弃：每次连接都走一次全新的授权会话，
     // 避免旧 code 配新 verifier 导致 InvalidCode（授权只有一次机会）。
     await PlatformChannel.takePendingAuthCode();
@@ -270,7 +262,7 @@ class _CloudPageState extends State<CloudPage> {
       try {
         files = await AlipanClient.listFiles();
       } catch (e) {
-        cloudListError = errorText(e);
+        cloudListError = userError(e, s, fallback: s.backupCloudFailed);
       }
     }
     var bundles = <RstarFileInfo>[];
@@ -324,7 +316,7 @@ class _CloudPageState extends State<CloudPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, stringsOf(context));
         _loading = false;
       });
     }
@@ -350,7 +342,7 @@ class _CloudPageState extends State<CloudPage> {
       setState(() => _restoreCandidates = list);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _restoreError = errorText(e));
+      setState(() => _restoreError = userError(e, stringsOf(context)));
     } finally {
       if (mounted) setState(() => _restoreLoading = false);
     }
@@ -383,7 +375,7 @@ class _CloudPageState extends State<CloudPage> {
       _toast(s.backupCloudAuthTimeout);
     } catch (e) {
       debugPrint('[alipan] connect failed: ${errorText(e)}');
-      _toast('${s.backupCloudFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.backupCloudFailed));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -400,7 +392,7 @@ class _CloudPageState extends State<CloudPage> {
       _toast(s.backupDone);
     } catch (e) {
       debugPrint('[alipan] upload failed: ${errorText(e)}');
-      _toast('${s.backupCloudFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.backupCloudFailed));
       await _reload();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -417,7 +409,7 @@ class _CloudPageState extends State<CloudPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _snap = snap);
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -431,7 +423,7 @@ class _CloudPageState extends State<CloudPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _snap = snap);
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -466,7 +458,7 @@ class _CloudPageState extends State<CloudPage> {
       await _reload();
       _toast(s.cloudLogout);
     } catch (e) {
-      _toast('${s.backupCloudFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.backupCloudFailed));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -499,7 +491,7 @@ class _CloudPageState extends State<CloudPage> {
       await setConfig(key: kAlipanKeep, value: '$picked');
       await _reload();
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -537,7 +529,7 @@ class _CloudPageState extends State<CloudPage> {
       await setConfig(key: kAlipanUploadModeKey, value: picked);
       await _reload();
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -582,7 +574,7 @@ class _CloudPageState extends State<CloudPage> {
         unawaited(_photoSync.syncNow(confirmDeletes: _confirmPhotoDelete));
       }
     } catch (e) {
-      _toast('${s.settingsSaveFailed}：${errorText(e)}');
+      _toast(userError(e, s, fallback: s.settingsSaveFailed));
     }
   }
 
@@ -600,7 +592,7 @@ class _CloudPageState extends State<CloudPage> {
     if (status.offlineQueued) {
       _toast(s.photoSyncOfflineQueued);
     } else if (status.lastError.isNotEmpty) {
-      _toast(status.lastError);
+      _toast(userError(status.lastError, s, fallback: s.photoSyncFailed));
     } else {
       _toast(s.photoSyncFailed);
     }
@@ -770,7 +762,7 @@ class _CloudPageState extends State<CloudPage> {
           await _photoRestore.cancel(preview);
         } catch (_) {}
       }
-      _toast('${s.photoRestoreFailed}：${_cloudRestoreErrorText(e, s)}');
+      _toast('${s.photoRestoreFailed}：${userError(e, s)}');
     } finally {
       if (mounted) {
         setState(() {

@@ -628,7 +628,7 @@ class _BooksPageState extends State<BooksPage> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: Tokens.s8,
+                  horizontal: Tokens.s16,
                   vertical: Tokens.s8,
                 ),
                 children: <Widget>[

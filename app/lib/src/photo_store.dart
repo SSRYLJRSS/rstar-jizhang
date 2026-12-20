@@ -134,7 +134,7 @@ Future<Directory> currentPhotoGeneration() async {
 }
 
 bool _validGenerationName(String gen) =>
-    RegExp(r'^(gen-[A-Za-z0-9._-]+|book_[0-9]+)$').hasMatch(gen);
+    RegExp(r'^gen-[A-Za-z0-9_-]{1,124}$').hasMatch(gen);
 
 /// 旧版本照片在 `<documents>/rstar-photos/book_*`；复制进当前代（不改原图）。
 Future<void> _migrateLegacyPhotos(Directory root, Directory generation) async {
@@ -257,14 +257,47 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
 }
 
 /// 解析 `img_json`（`{"s":["path", ...]}`）为路径列表；非法/空 → 空列表。
+///
+/// 从 `s` 数组起点做转义扫描：字符串里的 `]` 不截断（与 Rust `parse_photo_refs`
+/// 同语义），只反转义 `\"` 与 `\\`，其余反斜杠序列原样保留；跳过空串。
 List<String> parsePhotoPaths(String imgJson) {
   if (imgJson.trim().isEmpty) return <String>[];
-  final match = RegExp(r'"s"\s*:\s*\[([^\]]*)\]').firstMatch(imgJson);
-  if (match == null) return <String>[];
-  return <String>[
-    for (final m in RegExp(r'"((?:[^"\\]|\\.)*)"').allMatches(match.group(1)!))
-      m.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\\', '\\'),
-  ];
+  final start = RegExp(r'"s"\s*:\s*\[').firstMatch(imgJson);
+  if (start == null) return <String>[];
+  final out = <String>[];
+  final current = StringBuffer();
+  var inString = false;
+  var escaped = false;
+  for (var i = start.end; i < imgJson.length; i++) {
+    final ch = imgJson[i];
+    if (inString) {
+      if (escaped) {
+        if (ch == '"' || ch == r'\') {
+          current.write(ch);
+        } else {
+          current.write(r'\');
+          current.write(ch);
+        }
+        escaped = false;
+      } else if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        inString = false;
+        if (current.isNotEmpty) out.add(current.toString());
+        current.clear();
+      } else {
+        current.write(ch);
+      }
+      continue;
+    }
+    if (ch == '"') {
+      inString = true;
+      current.clear();
+    } else if (ch == ']') {
+      break;
+    }
+  }
+  return out;
 }
 
 /// 序列化为数据库 `img_json`；空列表返回空串（保存时清空图片）。

@@ -8,6 +8,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/app_card.dart';
+import 'package:rstar_flutter/src/design/components/cover_card.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
@@ -165,6 +167,51 @@ void main() {
     test('深色主题无阴影，浅色有阴影', () {
       expect(Tokens.shadowsFor(Brightness.dark), isEmpty);
       expect(Tokens.shadowsFor(Brightness.light), isNotEmpty);
+    });
+  });
+
+  group('CoverCard / GroupedListTile · WP-13 回归', () {
+    testWidgets('封面卡最小高度 133dp，内容变高时撑开而不裁剪', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: CoverCard(
+                  balanceCents: 123456,
+                  incomeCents: 500000,
+                  expenseCents: 376544,
+                  balanceLabel: '结余',
+                  incomeLabel: '收入',
+                  expenseLabel: '支出',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(CoverCard)).height,
+        greaterThanOrEqualTo(Tokens.coverHeight),
+      );
+    });
+
+    testWidgets('GroupedListTile 默认图标色取 onSurfaceVariant', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const GroupedListTile(
+            icon: Icons.label_outline,
+            title: '分类',
+            subtitle: '中性说明',
+          ),
+          dark: false,
+        ),
+      );
+      final icon = tester.widget<Icon>(find.byIcon(Icons.label_outline));
+      expect(icon.color, buildLightTheme().colorScheme.onSurfaceVariant);
     });
   });
 }

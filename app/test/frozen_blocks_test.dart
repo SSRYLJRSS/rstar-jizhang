@@ -7,6 +7,7 @@ import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/pages/widgets/cloud_account_section.dart';
 import 'package:rstar_flutter/src/pages/widgets/paired_restore_section.dart';
 import 'package:rstar_flutter/src/pages/widgets/photo_sync_card.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/pages/widgets/upload_settings_card.dart';
 
 Widget _app(Widget home) => MaterialApp(
@@ -48,6 +49,11 @@ void main() {
 
     expect(find.byKey(const Key('photo-sync-switch')), findsOneWidget);
     expect(find.byKey(const Key('photo-sync-now')), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const Key('photo-sync-now'))).width,
+      greaterThan(500),
+      reason: '立即同步按钮应整宽，不随文字收缩',
+    );
     expect(find.text('已同步 2 张'), findsOneWidget);
     expect(find.text('待传 8 张'), findsOneWidget);
     expect(find.text('待删 1 张'), findsOneWidget);
@@ -158,5 +164,45 @@ void main() {
     await tester.tap(find.text('退出账号'));
     await tester.pump();
     expect(logoutTap, 1);
+  });
+
+  testWidgets('配对恢复警告独立成行，不被副标题两行截断', (tester) async {
+    const candidate = CloudRestoreCandidate(
+      ledger: CloudFile(fileId: 'db-2', name: 'rstar-2026.db', size: 1024),
+      meta: null,
+      metaMissing: true,
+      detailCount: 3,
+      photoCount: 2,
+      totalBytes: 2048,
+      warning: 'meta 非法：仅按无 meta 处理',
+    );
+    await tester.pumpWidget(
+      _app(
+        PairedRestoreSection(
+          restoring: false,
+          restoringName: '',
+          progress: null,
+          loading: false,
+          error: '',
+          candidates: const <CloudRestoreCandidate>[candidate],
+          actionsEnabled: true,
+          onRestore: (_) {},
+          onRetry: () {},
+        ),
+      ),
+    );
+    expect(find.textContaining('\nmeta 非法：仅按无 meta 处理'), findsOneWidget);
+    final tiles = tester
+        .widgetList<GroupedListTile>(find.byType(GroupedListTile))
+        .toList();
+    expect(
+      tiles.any(
+        (t) =>
+            t.subtitle != null &&
+            t.subtitle!.contains('\nmeta 非法：仅按无 meta 处理') &&
+            t.subtitleMaxLines >= 4,
+      ),
+      isTrue,
+    );
   });
 }

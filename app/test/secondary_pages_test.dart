@@ -272,7 +272,8 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.textContaining('storage offline'), findsOneWidget);
+      expect(find.textContaining(RstarStringsEn().errStorage), findsOneWidget);
+      expect(find.textContaining('storage offline'), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
     });
 
@@ -525,7 +526,8 @@ void main() {
 
       // 本地记录与云端错误互不影响：记录仍在，错误单独成条并可重试。
       expect(find.textContaining('Aliyun Drive'), findsWidgets);
-      expect(find.textContaining('cloud offline'), findsWidgets);
+      expect(find.textContaining(RstarStringsEn().errNetwork), findsWidgets);
+      expect(find.textContaining('cloud offline'), findsNothing);
       expect(
         find.byKey(const Key('backup-record-restore-latest')),
         findsOneWidget,

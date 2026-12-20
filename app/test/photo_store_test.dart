@@ -230,4 +230,55 @@ void main() {
 
     await tester.runAsync(() => support.delete(recursive: true));
   });
+
+  test('img_json 解析对齐 Rust：方括号/引号/反斜杠按转义语义保留', () {
+    expect(
+      parsePhotoPaths(
+        r'{"s":["book_1/a]b.jpg","rstar-photos/book_2/c\"d.jpg","book_1/e\\f.png"]}',
+      ),
+      <String>[
+        'book_1/a]b.jpg',
+        'rstar-photos/book_2/c"d.jpg',
+        r'book_1/e\f.png',
+      ],
+    );
+    // 其余反斜杠序列原样保留，不当成 JSON 控制转义吞掉。
+    expect(
+      parsePhotoPaths(r'{"s":["book_1/a\nb.jpg","book_1/c\"d.jpg"]}'),
+      <String>[r'book_1/a\nb.jpg', 'book_1/c"d.jpg'],
+    );
+    // 空字符串条目不产出空路径。
+    expect(parsePhotoPaths('{"s":["","book_1/a.jpg",""]}'), <String>[
+      'book_1/a.jpg',
+    ]);
+  });
+
+  test('照片代名严格校验 gen- + 1..124 个 ASCII 字母数字/下划线/连字符', () async {
+    final support = await Directory.systemTemp.createTemp('rstar-photo-gen-');
+    addTearDown(() => support.delete(recursive: true));
+    final current = File('${support.path}/$photoRootName/CURRENT');
+    await current.parent.create(recursive: true);
+
+    Future<String?> resolveFor(String gen) async {
+      resetPhotoPathCacheForTest();
+      await current.writeAsString(gen);
+      await refreshPhotoPathCache(supportDir: support);
+      return photoAbsolutePathSync('book_1/a.jpg');
+    }
+
+    final maxName = 'gen-${'a' * 124}';
+    expect(await resolveFor('gen-a'), isNotNull);
+    expect(await resolveFor(maxName), isNotNull);
+
+    for (final invalid in <String>[
+      'book_1',
+      'gen-',
+      'gen-1.2',
+      'gen-1/2',
+      'gen-1 2',
+      'gen-${'a' * 125}',
+    ]) {
+      expect(await resolveFor(invalid), isNull, reason: '应拒绝代名：$invalid');
+    }
+  });
 }

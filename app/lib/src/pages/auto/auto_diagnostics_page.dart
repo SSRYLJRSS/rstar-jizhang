@@ -88,7 +88,8 @@ class _AutoDiagnosticsPageState extends State<AutoDiagnosticsPage>
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = stringsOf(context).loadFailed);
+      final s = stringsOf(context);
+      setState(() => _error = userError(e, s, fallback: s.loadFailed));
     }
   }
 
@@ -157,9 +158,9 @@ class _AutoDiagnosticsPageState extends State<AutoDiagnosticsPage>
           ? _loadBody(context, s)
           : ListView(
               padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
                 Tokens.s8,
-                Tokens.s8,
-                Tokens.s8,
+                Tokens.s16,
                 Tokens.s32,
               ),
               children: <Widget>[

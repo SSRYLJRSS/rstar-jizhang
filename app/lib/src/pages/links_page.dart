@@ -12,6 +12,7 @@ import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
+import '../design/components/picker_sheet.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -174,13 +175,11 @@ class _LinksPageState extends State<LinksPage> {
 
   Future<void> _openDetails(DetailLinkDto link) async {
     final s = stringsOf(context);
-    await showModalBottomSheet<void>(
+    await PickerSheet.show<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Tokens.transparent,
-      barrierColor: Tokens.scrim,
-      builder: (_) => _LinkDetailsSheet(
+      title: link.name,
+      scrollable: false,
+      child: _LinkDetailsSheet(
         link: link,
         loadDetails: widget.loadDetails,
         onChanged: _reload,
@@ -463,113 +462,86 @@ class _LinkDetailsSheetState extends State<_LinkDetailsSheet> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final theme = Theme.of(context);
     final rows = _rows;
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s24,
       ),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(Tokens.r20),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Tokens.s16,
-          Tokens.s8,
-          Tokens.s16,
-          Tokens.s24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                  borderRadius: Tokens.brFull,
-                ),
-              ),
-            ),
-            const SizedBox(height: Tokens.s12),
-            Text(
-              widget.link.name,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: Tokens.s12),
-            if (rows == null)
-              const Center(child: CircularProgressIndicator())
-            else if (rows.isEmpty)
-              Column(
-                key: const Key('linkDetailsEmptyGuide'),
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  EmptyState(message: widget.empty, compact: true),
-                  Text(
-                    s.linkDetailsEmptyHint,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: rows == null
+                ? const Center(child: CircularProgressIndicator())
+                : rows.isEmpty
+                ? SingleChildScrollView(
+                    key: const Key('linkDetailsEmptyGuide'),
+                    child: Column(
+                      children: <Widget>[
+                        EmptyState(message: widget.empty, compact: true),
+                        Text(
+                          s.linkDetailsEmptyHint,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: Tokens.s12),
+                        FilledButton.icon(
+                          key: const Key('linkDetailsGoDetails'),
+                          onPressed: _goToDetails,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          label: Text(s.goToDetails),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: Tokens.s12),
-                  FilledButton.icon(
-                    key: const Key('linkDetailsGoDetails'),
-                    onPressed: _goToDetails,
-                    icon: const Icon(Icons.receipt_long_outlined),
-                    label: Text(s.goToDetails),
-                  ),
-                ],
-              )
-            else
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: rows.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: Tokens.s8),
-                  itemBuilder: (_, index) {
-                    final d = rows[index];
-                    return AppCard(
-                      child: ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          d.remark.isEmpty ? s.emptyList : d.remark,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                  )
+                : ListView.separated(
+                    itemCount: rows.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: Tokens.s8),
+                    itemBuilder: (_, index) {
+                      final d = rows[index];
+                      return AppCard(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            d.remark.isEmpty ? s.emptyList : d.remark,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              MoneyText(
+                                d.amountCents,
+                                size: MoneySize.label,
+                                kind: d.detailType == 1
+                                    ? MoneyKind.income
+                                    : MoneyKind.expense,
+                              ),
+                              IconButton(
+                                tooltip: s.removeFromLink,
+                                icon: const Icon(Icons.link_off),
+                                onPressed: () => _remove(d),
+                              ),
+                            ],
+                          ),
                         ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            MoneyText(
-                              d.amountCents,
-                              size: MoneySize.label,
-                              kind: d.detailType == 1
-                                  ? MoneyKind.income
-                                  : MoneyKind.expense,
-                            ),
-                            IconButton(
-                              tooltip: s.removeFromLink,
-                              icon: const Icon(Icons.link_off),
-                              onPressed: () => _remove(d),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            const SizedBox(height: Tokens.s12),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(s.close),
-            ),
-          ],
-        ),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(height: Tokens.s12),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(s.close),
+          ),
+        ],
       ),
     );
   }

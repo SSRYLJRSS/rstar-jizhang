@@ -180,6 +180,7 @@ class PairedRestoreSection extends StatelessWidget {
                   iconColor: neutral,
                   title: candidates[i].ledger.name,
                   subtitle: _subtitle(s, candidates[i]),
+                  subtitleMaxLines: 4,
                   trailing: TextButton(
                     key: Key('photo-restore-${candidates[i].ledger.fileId}'),
                     onPressed: actionsEnabled
@@ -204,8 +205,8 @@ class PairedRestoreSection extends StatelessWidget {
       s.photoRestoreSize(_sizeText(candidate.totalBytes)),
     ];
     if (candidate.metaMissing) parts.add(s.photoRestoreMetaMissing);
-    if (candidate.warning.isNotEmpty) parts.add(candidate.warning);
-    return parts.join(' · ');
+    final base = parts.join(' · ');
+    return candidate.warning.isEmpty ? base : '$base\n${candidate.warning}';
   }
 
   String _phaseLabel(RstarStrings s, String phase) => switch (phase) {

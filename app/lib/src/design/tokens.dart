@@ -58,6 +58,15 @@ abstract final class Tokens {
   /// 模态遮罩：32% 黑（§A4「遮罩 32% 黑」）。
   static const Color scrim = Color(0x52000000);
 
+  /// 遮罩上的文字/图标：恒为白色（叠在深色遮罩上与主题主色解耦）。
+  static const Color onScrim = Color(0xFFFFFFFF);
+
+  /// 亮底上的高对比前景（纯黑，用于按底色亮度自适应选黑/白的标记）。
+  static const Color inkBlack = Color(0xFF000000);
+
+  /// 暗底上的高对比前景（纯白）。
+  static const Color inkWhite = Color(0xFFFFFFFF);
+
   /// 全透明（底层背景、去阴影等占位用，避免各组件写 `Colors.transparent`）。
   static const Color transparent = Color(0x00000000);
 
@@ -543,9 +552,9 @@ abstract final class Tokens {
   static Color dividerStrongOf(BuildContext context) =>
       isDark(context) ? dividerStrongDark : dividerStrongLight;
 
-  /// 单蓝强调（浅 `#2C7AD9` / 深 `#7FB5EC`）。
+  /// 主题强调色：跟随当前 `colorScheme.primary`（用户自选种子色后同步更新）。
   static Color accentOf(BuildContext context) =>
-      isDark(context) ? accentDark : accentLight;
+      Theme.of(context).colorScheme.primary;
 
   /// 支出（负）色：优先取主题扩展 [AmountPalette]（WP-21c 收支配色/红涨绿跌），
   /// 主题未注册扩展时回退到按亮暗取档的常量。

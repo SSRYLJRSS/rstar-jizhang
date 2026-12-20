@@ -1,7 +1,8 @@
 // 主题（WP-16 / ADR-0017 D2）：Material 3 深浅两套 ThemeData。
 //
 // 约定：
-// - 种子色固定 `Tokens.seed`，primary/secondary/container 全交给 `ColorScheme.fromSeed`；
+// - 默认种子色 `Tokens.seed`；primary/secondary/container 与配对 on* 全交给
+//   `ColorScheme.fromSeed`（对比度按 M3 色调解算，不手写 primary/onPrimary）；
 // - 卡片、sheet、按键统一**连续圆角**（`RoundedSuperellipseBorder`）；
 // - 浅色用极淡 elevation1 阴影，深色**禁用阴影**，靠 `surfaceContainer*` 层级分层；
 // - 文字字号全部收敛到 `Tokens` 的 6 档字号，避免页面各写各的。
@@ -32,36 +33,30 @@ ThemeData _build(
   Color? seedColor,
 ) {
   final dark = brightness == Brightness.dark;
-  // v5.2：单蓝强调 + 中性表面（ui-migration-v5/01-target-design.md §2.1）。
-  // fromSeed 只负责补充未显式覆盖的容器角色；关键色一律按目标令牌收口，
-  // 避免 seed 派生出偏紫的 primary/surface。用户显式选色时才用种子色作主色。
+  // v5.2：中性表面按目标令牌收口；primary/onPrimary 交给 fromSeed 生成，
+  // 避免手写主色/前景在用户自选种子色后失配或对比度不足。
   final seed = seedColor ?? Tokens.seed;
-  final baseSeed = ColorScheme.fromSeed(
-    seedColor: seed,
-    brightness: brightness,
-  );
-  final scheme = baseSeed.copyWith(
-    primary: seedColor ?? (dark ? Tokens.accentDark : Tokens.accentLight),
-    onPrimary: seedColor != null
-        ? baseSeed.onPrimary
-        : (dark ? const Color(0xFF0B1D2E) : Tokens.surfaceLight),
-    surface: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
-    onSurface: dark ? Tokens.textPrimaryDark : Tokens.textPrimaryLight,
-    onSurfaceVariant: dark
-        ? Tokens.textSecondaryDark
-        : Tokens.textSecondaryLight,
-    outline: dark ? Tokens.dividerStrongDark : Tokens.dividerStrongLight,
-    outlineVariant: dark ? Tokens.hairlineDark : Tokens.hairlineLight,
-    surfaceDim: dark ? Tokens.pageBackgroundDark : const Color(0xFFF2F2F5),
-    surfaceBright: dark ? const Color(0xFF2A2F35) : Tokens.surfaceLight,
-    surfaceContainerLowest: dark
-        ? const Color(0xFF14171B)
-        : Tokens.surfaceLight,
-    surfaceContainerLow: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
-    surfaceContainer: dark ? const Color(0xFF1E2226) : const Color(0xFFFAFAFC),
-    surfaceContainerHigh: dark ? Tokens.fillDark : Tokens.fillLight,
-    surfaceContainerHighest: dark ? Tokens.fillDark : Tokens.fillLight,
-  );
+  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness)
+      .copyWith(
+        surface: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
+        onSurface: dark ? Tokens.textPrimaryDark : Tokens.textPrimaryLight,
+        onSurfaceVariant: dark
+            ? Tokens.textSecondaryDark
+            : Tokens.textSecondaryLight,
+        outline: dark ? Tokens.dividerStrongDark : Tokens.dividerStrongLight,
+        outlineVariant: dark ? Tokens.hairlineDark : Tokens.hairlineLight,
+        surfaceDim: dark ? Tokens.pageBackgroundDark : const Color(0xFFF2F2F5),
+        surfaceBright: dark ? const Color(0xFF2A2F35) : Tokens.surfaceLight,
+        surfaceContainerLowest: dark
+            ? const Color(0xFF14171B)
+            : Tokens.surfaceLight,
+        surfaceContainerLow: dark ? Tokens.surfaceDark : Tokens.surfaceLight,
+        surfaceContainer: dark
+            ? const Color(0xFF1E2226)
+            : const Color(0xFFFAFAFC),
+        surfaceContainerHigh: dark ? Tokens.fillDark : Tokens.fillLight,
+        surfaceContainerHighest: dark ? Tokens.fillDark : Tokens.fillLight,
+      );
   final expense = dark ? Tokens.expenseDark : Tokens.expenseLight;
   final income = dark ? Tokens.incomeDark : Tokens.incomeLight;
   // 收支配色（WP-21c）：挂到主题扩展上，Tokens.expenseOf/incomeOf 优先读取。
@@ -270,12 +265,7 @@ ThemeData _build(
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: _buttonStyle(
-        scheme: scheme,
-        textStyle: buttonTextStyle,
-        background: scheme.primary,
-        foreground: scheme.onPrimary,
-      ),
+      style: _buttonStyle(scheme: scheme, textStyle: buttonTextStyle),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: _buttonStyle(

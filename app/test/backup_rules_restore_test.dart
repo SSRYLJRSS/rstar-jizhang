@@ -436,7 +436,8 @@ void main() {
     expect(api.commitCalls, 1);
     expect(api.reloadCalls, 0);
     expect(find.textContaining(zh.rstarRestoreFailed), findsOneWidget);
-    expect(find.textContaining('rollback_incomplete'), findsOneWidget);
+    expect(find.textContaining(zh.rescueErrRollbackIncomplete), findsOneWidget);
+    expect(find.textContaining('rollback_incomplete'), findsNothing);
     expect(find.text(zh.backupRestoreCloudRelogin), findsNothing);
     expect(find.text(zh.backupRestoreCloudKept), findsNothing);
   });

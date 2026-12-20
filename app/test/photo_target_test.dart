@@ -69,12 +69,22 @@ void main() {
       ),
       isTrue,
     );
-    // 文件名含 `]`：正则截到第一个 `]`，解析条数少于 Rust 精确计数。
+    // 文件名含 `]`：扫描口径与 Rust 一致，条数不再被截断。
     expect(
       isPhotoRoundTripConsistent(
         _detail(
           photoCount: 2,
           imgJson: '{"s":["book_1/a]b.jpg","book_1/b.jpg"]}',
+        ),
+      ),
+      isTrue,
+    );
+    // 条数确实不一致（历史坏数据/重复计数）时仍拒绝写回。
+    expect(
+      isPhotoRoundTripConsistent(
+        _detail(
+          photoCount: 3,
+          imgJson: '{"s":["book_1/a.jpg","book_1/b.jpg"]}',
         ),
       ),
       isFalse,

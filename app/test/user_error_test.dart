@@ -1,6 +1,7 @@
 // 用户可见错误文案（批次 5）：异常不得以类名 / 原始 toString 形式出现在提示里。
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -50,5 +51,131 @@ void main() {
       userError(Exception('SocketException'), zh, fallback: zh.msgSaveFailed),
       zh.errNetwork,
     );
+  });
+
+  test('8 个注册机器前缀逐个映射，未知码回退各自通用文案且不泄漏原文', () {
+    final cases = <(String, String, String)>[
+      (
+        'TRANSFER_ERR:unsupported_combo_refund: raw-detail',
+        zh.transferComboRefund,
+        zh.transferFailed,
+      ),
+      (
+        'MEMBER_ERR:counterparty_required: raw-detail',
+        zh.counterpartyRequired,
+        zh.memberErrGeneric,
+      ),
+      (
+        'MIGRATION_ERR:pending: raw-detail',
+        zh.migrationErrPending,
+        zh.migrationErrGeneric,
+      ),
+      (
+        'CSV_ERR:legacy_removed_columns: raw-detail',
+        zh.csvLegacyRemovedColumns,
+        zh.csvErrGeneric,
+      ),
+      ('XLSX_ERR:io: raw-detail', zh.pickFileFailed, zh.importExportFailed),
+      (
+        'FX_ERR:rate_missing: raw-detail',
+        zh.fxErrorRateMissing,
+        zh.fxErrorGeneric,
+      ),
+      (
+        'RULE_ERR:file_too_large: raw-detail',
+        zh.autoSubErrorFileTooLarge,
+        zh.autoSubErrorGeneric,
+      ),
+      (
+        'RESCUE_ERR:corrupt_candidate: raw-detail',
+        zh.rescueErrCorruptCandidate,
+        zh.rescueErrGenericIo,
+      ),
+    ];
+    for (final (raw, expected, unknownGeneric) in cases) {
+      final marker = raw.split(':').first;
+      final known = userError(BridgeError(message: '非法数据: $raw'), zh);
+      expect(known, expected, reason: marker);
+      expect(known, isNot(contains('raw-detail')), reason: marker);
+
+      final unknownRaw = '$marker:__unknown_code__: raw-detail';
+      final unknown = userError(
+        BridgeError(message: '非法数据: $unknownRaw'),
+        zh,
+        fallback: zh.msgSaveFailed,
+      );
+      expect(unknown, unknownGeneric, reason: marker);
+      expect(unknown, isNot(contains('raw-detail')), reason: marker);
+      expect(unknown, isNot(contains(marker)), reason: marker);
+    }
+  });
+
+  test('.rstar 规则稳定码与阿里云盘异常可稳定分类为本地化文案', () {
+    expect(
+      userError(const BridgeError(message: 'rules_backup_too_large: 99MB'), zh),
+      zh.backupRulesErrorTooLarge,
+    );
+    expect(
+      userError(
+        const BridgeError(message: 'rules_backup_corrupt: bad json'),
+        zh,
+      ),
+      zh.backupRulesErrorCorrupt,
+    );
+
+    final reauth = <AlipanException>[
+      AlipanException('需要重新登录阿里云盘', code: 'needs_reauth'),
+      AlipanException('未连接阿里云盘', code: 'invalid_grant'),
+      AlipanException('未识别到授权码'),
+      AlipanException('授权会话无效或已使用，请重新授权'),
+      AlipanException('授权会话已失效，请重新打开授权页'),
+      AlipanException('授权失败：未返回 access_token'),
+      AlipanException('刷新登录失败：未返回 access_token'),
+    ];
+    for (final e in reauth) {
+      expect(userError(e, zh), zh.alipanNeedsReauth, reason: e.message);
+    }
+
+    final network = <AlipanException>[
+      AlipanException('网络不可用：SocketException'),
+      AlipanException('云盘请求超时'),
+      AlipanException('限流', statusCode: 429, code: 'TooManyRequests'),
+      AlipanException('云盘请求失败（HTTP 500）'),
+    ];
+    for (final e in network) {
+      expect(userError(e, zh), zh.errNetwork, reason: e.message);
+    }
+
+    // 状态码/错误码与消息无关时也能稳定分类，不依赖服务端文案。
+    for (final e in <AlipanException>[
+      AlipanException('opaque', statusCode: 401),
+      AlipanException('opaque', code: 'InvalidGrant'),
+      AlipanException('opaque', code: 'AccessTokenExpired'),
+    ]) {
+      expect(userError(e, zh), zh.alipanNeedsReauth, reason: e.message);
+    }
+    for (final e in <AlipanException>[
+      AlipanException('opaque', statusCode: 429),
+      AlipanException('opaque', statusCode: 403),
+      AlipanException('opaque', code: 'TooManyRequests'),
+    ]) {
+      expect(userError(e, zh), zh.errNetwork, reason: e.message);
+    }
+
+    for (final e in <AlipanException>[
+      AlipanException('不存在', statusCode: 404, code: 'NotFound'),
+      AlipanException('同名', statusCode: 409, code: 'FileAlreadyExists'),
+      AlipanException('本地备份文件不存在'),
+    ]) {
+      expect(
+        userError(e, zh, fallback: zh.backupCloudFailed),
+        zh.backupCloudFailed,
+        reason: e.message,
+      );
+      expect(
+        userError(e, zh, fallback: zh.backupCloudFailed),
+        isNot(contains(e.message)),
+      );
+    }
   });
 }

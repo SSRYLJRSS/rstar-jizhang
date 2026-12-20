@@ -19,8 +19,31 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import '../theme_controller.dart';
+
+/// 色盘圆点底色：默认项固定品牌蓝常量，不读取当前主题 `primary`，
+/// 避免已选种子色反过来改写「默认」色点的视觉身份。
+@visibleForTesting
+Color seedDotColor(BuildContext context, int value, Color? color) {
+  if (value == 0) {
+    return Tokens.isDark(context) ? Tokens.accentDark : Tokens.accentLight;
+  }
+  return color ?? Tokens.transparent;
+}
+
+/// 勾选标记颜色：按圆点底色相对亮度选黑/白中对比度更高的一侧，
+/// 保证自选浅色/深色背景下勾都清晰可辨。
+@visibleForTesting
+Color seedDotCheckColor(Color background) {
+  final luminance = background.computeLuminance();
+  final contrastWithWhite = 1.05 / (luminance + 0.05);
+  final contrastWithBlack = (luminance + 0.05) / 0.05;
+  return contrastWithWhite >= contrastWithBlack
+      ? Tokens.inkWhite
+      : Tokens.inkBlack;
+}
 
 /// 主题与显示页。
 class ThemeSettingsPage extends StatelessWidget {
@@ -34,8 +57,8 @@ class ThemeSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     return Scaffold(
-      // 大标题页（规格 07 开篇）：返回箭头 + 正文大标题。
-      appBar: AppBar(),
+      // 二级页统一紧凑标题栏；一级设置总页才保留正文大标题。
+      appBar: AppBar(title: Text(s.settingsThemeTitle)),
       body: ValueListenableBuilder<ThemeSettings>(
         valueListenable: _ctrl.settings,
         builder: (BuildContext context, ThemeSettings settings, Widget? _) {
@@ -52,14 +75,6 @@ class ThemeSettingsPage extends StatelessWidget {
               Tokens.s32,
             ),
             children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
-                child: Text(
-                  s.settingsThemeTitle,
-                  style: Theme.of(context).textTheme.headlineLarge,
-                ),
-              ),
-
               // ---- 主题外观 ----
               SectionHeader(s.themeSectionAppearance),
               _card(<Widget>[
@@ -340,6 +355,7 @@ class ThemeSettingsPage extends StatelessWidget {
     Color? color,
   }) {
     final selected = value == current;
+    final dotColor = seedDotColor(context, value, color);
     return InkWell(
       onTap: () => Navigator.of(context).pop(value),
       borderRadius: Tokens.brFull,
@@ -349,7 +365,7 @@ class ThemeSettingsPage extends StatelessWidget {
           width: Tokens.s32,
           height: Tokens.s32,
           decoration: BoxDecoration(
-            color: value == 0 ? Theme.of(context).colorScheme.primary : color,
+            color: dotColor,
             shape: BoxShape.circle,
             border: Border.all(
               width: selected ? 3 : 1,
@@ -359,7 +375,11 @@ class ThemeSettingsPage extends StatelessWidget {
             ),
           ),
           child: selected
-              ? const Icon(Icons.check, color: Colors.white, size: 16)
+              ? Icon(
+                  Icons.check,
+                  color: seedDotCheckColor(dotColor),
+                  size: Tokens.iconSm,
+                )
               : null,
         ),
       ),
@@ -456,10 +476,13 @@ class ThemeSettingsPage extends StatelessWidget {
     try {
       await action();
     } catch (error) {
-      debugPrint('ThemeSettingsPage save failed: $error');
+      debugPrint('ThemeSettingsPage save failed: ${errorText(error)}');
       if (!context.mounted) return;
+      final s = stringsOf(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(stringsOf(context).settingsSaveFailed)),
+        SnackBar(
+          content: Text(userError(error, s, fallback: s.settingsSaveFailed)),
+        ),
       );
     }
   }

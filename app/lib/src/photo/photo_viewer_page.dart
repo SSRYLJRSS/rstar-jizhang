@@ -401,7 +401,13 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
         _replacePageController();
       }
     } catch (e) {
-      _toast(errorText(e));
+      _toast(
+        userError(
+          e,
+          stringsOf(context),
+          fallback: stringsOf(context).msgSaveFailed,
+        ),
+      );
     }
   }
 
@@ -485,7 +491,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     } catch (e) {
       if (mounted) {
         _restore(previous, previousIndex);
-        _toast(errorText(e));
+        _toast(userError(e, s, fallback: s.msgSaveFailed));
       }
       return false;
     } finally {

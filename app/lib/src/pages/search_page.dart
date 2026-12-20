@@ -185,12 +185,13 @@ class _SearchPageState extends State<SearchPage> {
           ? await _historyStore.load(info.bookId)
           : const <String>[];
       var savedFilters = const <SavedFilter>[];
-      String? savedFilterError;
+      var savedFilterFailed = false;
       if (injected == null || widget.savedFilterStore != null) {
         try {
           savedFilters = await _savedFilterStore.load(info.bookId);
         } catch (e) {
-          savedFilterError = e.toString();
+          savedFilterFailed = true;
+          debugPrint('[search] saved filters load failed: ${errorText(e)}');
         }
       }
       final styles = await _loadCategoryStyleList(info.bookId);
@@ -200,7 +201,7 @@ class _SearchPageState extends State<SearchPage> {
         _recent = recent;
         _history = history;
         _savedFilters = savedFilters;
-        _savedFiltersBookId = savedFilterError == null ? info.bookId : null;
+        _savedFiltersBookId = savedFilterFailed ? null : info.bookId;
         _catStyles = parseCategoryStyles(styles);
         _query = SearchFilterResult(
           filter: _defaultFilter(),
@@ -210,7 +211,7 @@ class _SearchPageState extends State<SearchPage> {
         );
         _error = null;
       });
-      if (savedFilterError != null) {
+      if (savedFilterFailed) {
         final s = stringsOf(context);
         _snack(s.savedFilterLoadFailed);
       }
@@ -1397,17 +1398,14 @@ class _SearchPageState extends State<SearchPage> {
       slivers: <Widget>[
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
             Tokens.s8,
-            Tokens.s8,
-            Tokens.s8,
+            Tokens.s16,
             0,
           ),
           sliver: SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s4,
-                vertical: Tokens.s8,
-              ),
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
               child: Wrap(
                 key: const Key('searchSummaryHeader'),
                 spacing: Tokens.s12,
@@ -1433,7 +1431,7 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
           sliver: SliverList.builder(
             itemCount: _results.length,
             itemBuilder: (context, index) => _resultRow(index),

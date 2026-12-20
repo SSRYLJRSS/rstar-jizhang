@@ -380,7 +380,10 @@ class PhotoSyncService implements PhotoSyncController {
       _emit(_status.value.copyWith(running: false, clearProgress: true));
       return result;
     } catch (e) {
-      final message = errorText(e);
+      final s = RstarStrings.fromTag(
+        PlatformDispatcher.instance.locale.languageCode,
+      );
+      final message = userError(e, s, fallback: s.photoSyncFailed);
       try {
         await setConfig(key: kPhotoSyncLastErrorKey, value: message);
       } catch (_) {

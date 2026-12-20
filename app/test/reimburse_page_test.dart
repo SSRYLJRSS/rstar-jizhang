@@ -293,4 +293,31 @@ void main() {
     expect(find.text('23.50'), findsWidgets);
     expect(find.textContaining('¥'), findsNothing);
   });
+
+  testWidgets('已报销徽标固定收入绿：不随红涨绿跌互换，深色取 incomeDark', (tester) async {
+    final cases = <(ThemeData, Color)>[
+      (buildLightTheme(swapAmountColors: true), Tokens.incomeLight),
+      (buildDarkTheme(swapAmountColors: true), Tokens.incomeDark),
+    ];
+    for (final (theme, expected) in cases) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey<Brightness>(theme.brightness),
+          theme: theme,
+          themeAnimationDuration: Duration.zero,
+          home: const Scaffold(
+            body: Center(child: ReimburseStatusBadge(done: true)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final text = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(ReimburseStatusBadge),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(text.style?.color, expected);
+    }
+  });
 }

@@ -302,7 +302,7 @@ class HomePageState extends State<HomePage> {
     } catch (e) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _error = errorText(e);
+        _error = userError(e, stringsOf(context));
         _snapshot = null;
         _loading = false;
       });

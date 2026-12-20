@@ -417,7 +417,9 @@ class ChartsPageState extends State<ChartsPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${s.settingsSaveFailed}：${errorText(e)}')),
+          SnackBar(
+            content: Text(userError(e, s, fallback: s.settingsSaveFailed)),
+          ),
         );
       }
       return;
@@ -588,7 +590,7 @@ class ChartsPageState extends State<ChartsPage> {
       if (!mounted || !_generation.isCurrent(generation)) return;
       setState(() {
         _loading = false;
-        _error = errorText(e);
+        _error = userError(e, stringsOf(context));
       });
     }
   }
@@ -632,7 +634,7 @@ class ChartsPageState extends State<ChartsPage> {
       }
       if (mounted) _toast(s.reportMonthNoteSaved);
     } catch (e) {
-      if (mounted) _toast('${s.msgSaveFailed}: ${errorText(e)}');
+      if (mounted) _toast(userError(e, s, fallback: s.msgSaveFailed));
     } finally {
       if (mounted) setState(() => _noteSaving = false);
     }
@@ -650,7 +652,7 @@ class ChartsPageState extends State<ChartsPage> {
           if (b.id.toInt() != _bookId) b,
       ];
     } catch (e) {
-      if (mounted) _toast(errorText(e));
+      if (mounted) _toast(userError(e, s, fallback: s.loadFailed));
       return;
     }
     if (!mounted) return;
@@ -743,7 +745,7 @@ class ChartsPageState extends State<ChartsPage> {
         );
       }
     } catch (e) {
-      if (mounted) _toast(errorText(e));
+      if (mounted) _toast(userError(e, s, fallback: s.loadFailed));
     }
     if (!mounted) return;
     setState(() {

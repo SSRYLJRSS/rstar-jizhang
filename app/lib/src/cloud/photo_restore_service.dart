@@ -5,9 +5,12 @@
 library;
 
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:path_provider/path_provider.dart';
 
+import '../format.dart';
+import '../l10n.dart';
 import 'alipan_cloud.dart';
 import 'cloud_restore.dart';
 import 'photo_sync.dart';
@@ -92,6 +95,9 @@ class PhotoRestoreService implements PhotoRestoreController {
 
   @override
   Future<List<CloudRestoreCandidate>> listCandidates() async {
+    final s = RstarStrings.fromTag(
+      PlatformDispatcher.instance.locale.languageCode,
+    );
     final files = await _cloud.listBackupFiles();
     final manifests = await _cloud.listManifestFiles();
     final manifestByVersion = <int, CloudFile>{
@@ -112,7 +118,7 @@ class PhotoRestoreService implements PhotoRestoreController {
             meta = LedgerMeta.parse(text);
             metaMissing = false;
           } catch (e) {
-            warning = '$e';
+            warning = userError(e, s);
           }
         }
       }
@@ -131,7 +137,7 @@ class PhotoRestoreService implements PhotoRestoreController {
                 photoBytes += photo.size;
               }
             } catch (e) {
-              warning = warning.isEmpty ? '$e' : warning;
+              warning = warning.isEmpty ? userError(e, s) : warning;
             }
           }
         }

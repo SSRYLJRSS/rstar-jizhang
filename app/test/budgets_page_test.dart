@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/design/components/budget_progress.dart';
+import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/budget_items_view.dart';
@@ -425,5 +426,33 @@ void main() {
       expect(field.decoration?.suffixText, isNull);
       expect(field.decoration?.suffix, isNull);
     }
+  });
+
+  testWidgets('分类预算超支的剩余金额使用主题错误色', (tester) async {
+    final page = _page(
+      rows: <BudgetRowDto>[
+        _row(id: 1, kind: 0, limit: 100000, spent: 0),
+        _row(id: 2, kind: 1, limit: 100000, spent: 120000, name: 'Food'),
+      ],
+      monthSpent: 120000,
+    );
+    await _pumpView(
+      tester,
+      page,
+      startMs: marchStartMs,
+      endMs: aprilStartMs,
+      now: DateTime(2026, 3, 20),
+    );
+    final risk = buildLightTheme().colorScheme.error;
+    final money = tester
+        .widgetList<MoneyText>(
+          find.descendant(
+            of: find.byKey(budgetRowKey(2)),
+            matching: find.byType(MoneyText),
+          ),
+        )
+        .toList();
+    expect(money, isNotEmpty);
+    expect(money.any((m) => m.color == risk), isTrue);
   });
 }

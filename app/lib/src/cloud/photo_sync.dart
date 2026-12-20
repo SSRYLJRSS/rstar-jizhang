@@ -12,7 +12,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show PlatformDispatcher;
 
+import '../format.dart';
+import '../l10n.dart';
 import '../rust/api.dart' show PhotoScanDto;
 import 'photo_sync_index.dart';
 
@@ -631,15 +634,21 @@ class _PhotoSyncRun {
           aborted = true;
           result.warnings.add(e.message);
         } catch (e) {
+          final s = RstarStrings.fromTag(
+            PlatformDispatcher.instance.locale.languageCode,
+          );
           final entry = index.photos[upload.key];
           if (entry != null) {
             entry
               ..state = photoStateError
-              ..lastError = '$e';
+              ..lastError = userError(e, s, fallback: s.photoSyncFailed);
           }
           result.failed++;
           consecutiveFailures++;
-          result.warnings.add('上传失败 ${upload.key}: $e');
+          result.warnings.add(
+            '上传失败 ${upload.key}: '
+            '${userError(e, s, fallback: s.photoSyncFailed)}',
+          );
           if (consecutiveFailures >= config.consecutiveFailureLimit) {
             aborted = true;
             result.warnings.add(
@@ -765,7 +774,10 @@ class _PhotoSyncRun {
         result.warnings.add(e.message);
         return;
       } catch (e) {
-        result.warnings.add('写 manifest 失败：$e');
+        final s = RstarStrings.fromTag(
+          PlatformDispatcher.instance.locale.languageCode,
+        );
+        result.warnings.add('写 manifest 失败：${userError(e, s)}');
         return;
       }
     }
@@ -823,7 +835,10 @@ class _PhotoSyncRun {
           ),
         );
       } catch (e) {
-        result.warnings.add('删除确认回调失败：$e');
+        final s = RstarStrings.fromTag(
+          PlatformDispatcher.instance.locale.languageCode,
+        );
+        result.warnings.add('删除确认回调失败：${userError(e, s)}');
         return;
       }
       if (!confirmed) {
@@ -880,12 +895,16 @@ class _PhotoSyncRun {
         result.deleted++;
       } catch (e) {
         // 删除失败不阻塞下一次同步：保留墓碑、记次数与原因。
+        final s = RstarStrings.fromTag(
+          PlatformDispatcher.instance.locale.languageCode,
+        );
+        final message = userError(e, s, fallback: s.photoSyncFailed);
         tombstone
           ..synced = false
           ..attempts = tombstone.attempts + 1
-          ..lastError = '$e';
+          ..lastError = message;
         result.deleteFailed++;
-        result.warnings.add('删除失败 ${tombstone.key}: $e');
+        result.warnings.add('删除失败 ${tombstone.key}: $message');
       }
       await _maybeFlush();
     }

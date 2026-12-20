@@ -13,8 +13,8 @@ int photoTargetOf(DetailDto d) =>
 
 /// 写回前的 round-trip 守卫。
 ///
-/// `parsePhotoPaths` 是正则截到第一个 `]`：历史文件名含 `]` 或反斜杠时
-/// 可能少解析条目。条数不等则只读，避免把丢条目的结果写回、永久丢图。
+/// `parsePhotoPaths` 与 Rust 的 `s` 数组扫描口径一致；若历史数据解析条数与
+/// Rust `photoCount` 不一致则只读，避免把丢条目的结果写回、永久丢图。
 bool isPhotoRoundTripConsistent(DetailDto d) =>
     parsePhotoPaths(d.imgJson).length == d.photoCount.toInt();
 

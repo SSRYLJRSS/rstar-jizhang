@@ -1,7 +1,7 @@
 // 分组列表行（WP-16）：设置 / 管理页卡片内的一行（图标 + 主标题 + 副标题 + 右侧）。
 //
 // 形态（§A3「分组列表」）：
-// - 左侧线性图标（主题 primary）、主标题 15sp、副标题 13sp 次要色；
+// - 左侧线性图标（默认中性 onSurfaceVariant）、主标题 15sp、副标题 13sp 次要色；
 // - 右侧可放值文本 / Switch / 任意控件，或显示 chevron；
 // - 行高 ≥ 56dp，触控目标 ≥ 44dp（§B4）。
 library;
@@ -18,8 +18,9 @@ import '../tokens.dart';
 /// - [trailing]：右侧控件（值文本 / Switch / 自定义；可选）；
 /// - [showChevron]：右侧追加 chevron（与 [trailing] 可共存）；
 /// - [onTap]：点击回调；
-/// - [iconColor]：覆盖图标颜色（默认 primary）；
-/// - [padding]：内容内边距（默认左右 16dp、上下 12dp）。
+/// - [iconColor]：覆盖图标颜色（默认中性 onSurfaceVariant）；
+/// - [padding]：内容内边距（默认左右 16dp、上下 12dp）；
+/// - [subtitleMaxLines]：副标题最大行数（默认 2；含显式换行时可调大）。
 class GroupedListTile extends StatelessWidget {
   /// 创建分组列表行。
   const GroupedListTile({
@@ -31,6 +32,7 @@ class GroupedListTile extends StatelessWidget {
     this.showChevron = false,
     this.onTap,
     this.iconColor,
+    this.subtitleMaxLines = 2,
     this.padding = const EdgeInsets.symmetric(
       horizontal: Tokens.s16,
       vertical: Tokens.s12,
@@ -55,8 +57,11 @@ class GroupedListTile extends StatelessWidget {
   /// 点击回调。
   final VoidCallback? onTap;
 
-  /// 图标颜色（默认 primary）。
+  /// 图标颜色（默认中性 onSurfaceVariant）。
   final Color? iconColor;
+
+  /// 副标题最大行数。
+  final int subtitleMaxLines;
 
   /// 内容内边距。
   final EdgeInsetsGeometry padding;
@@ -71,7 +76,11 @@ class GroupedListTile extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: Tokens.touchMin),
         child: Row(
           children: <Widget>[
-            Icon(icon, size: Tokens.iconLg, color: iconColor ?? scheme.primary),
+            Icon(
+              icon,
+              size: Tokens.iconLg,
+              color: iconColor ?? scheme.onSurfaceVariant,
+            ),
             const SizedBox(width: Tokens.s12),
             Expanded(
               child: Column(
@@ -88,7 +97,7 @@ class GroupedListTile extends StatelessWidget {
                     const SizedBox(height: Tokens.s4),
                     Text(
                       subtitle!,
-                      maxLines: 2,
+                      maxLines: subtitleMaxLines,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,

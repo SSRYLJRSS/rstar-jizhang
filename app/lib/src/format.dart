@@ -4,13 +4,16 @@
 // 渲染换算，不影响存储；聚合/日分组在 Rust 侧完成（Dart 只渲染）。
 library;
 
+import 'cloud/alipan.dart' show AlipanException;
 import 'l10n.dart';
 import 'rust/api.dart' show BridgeError, DetailDto;
 
 // 分 → 元文案随本文件一并导出（页面只需 import format.dart）
 export 'amount.dart' show formatCents;
 
-/// 异常 → 人读文本（bridge 错误取 message，避免 `Instance of 'BridgeError'`）。
+/// 异常 → 原始诊断文本（bridge 错误取 message，避免 `Instance of 'BridgeError'`）。
+///
+/// 仅供前缀识别、日志与调试摘要使用；展示给用户前必须经过 [userError]。
 String errorText(Object e) => e is BridgeError ? e.message : '$e';
 
 /// 诊断日志摘要：原始错误压成单行并截断，避免长数据进入 `rstar_diag.log`。
@@ -30,13 +33,62 @@ String diagErrorSummary(Object e, {int maxChars = 500}) {
 ///
 /// [fallback] 用于调用点已有更具体语境（如「保存失败」「加载失败」）时替代通用文案。
 String userError(Object e, RstarStrings s, {String? fallback}) {
-  final raw = (e is BridgeError ? e.message : '$e').toLowerCase();
+  final message = e is BridgeError ? e.message : '$e';
+  // 公开边界注册的稳定机器前缀：按错误码映射，未知码回退各自通用文案，
+  // 任何前缀都不进入下面的关键词猜测或 fallback（避免泄露存储层细节）。
+  if (message.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
+  if (message.contains('MEMBER_ERR:')) return memberErrorText(e, s);
+  if (message.contains('MIGRATION_ERR:')) return migrationErrorText(e, s);
+  if (message.contains('CSV_ERR:')) return csvErrorText(e, s);
+  if (message.contains('XLSX_ERR:')) return xlsxErrorText(e, s);
+  if (message.contains('FX_ERR:')) return fxErrorText(e, s);
+  if (message.contains('RULE_ERR:')) return ruleErrorText(e, s);
+  if (message.contains('RESCUE_ERR:')) return rescueErrorText(e, s);
+  // `.rstar` 规则备份/恢复的稳定码没有机器前缀，直接按码映射。
+  final backupRules = backupRulesErrorText(message, s);
+  if (backupRules != message) return backupRules;
+  // 旧版恢复提交流程会抛不带机器前缀的救援稳定码（如 rollback_incomplete）。
+  if (message.contains('rollback_incomplete') ||
+      message.contains('rules_rescue_blocked') ||
+      message.contains('rescue_blocked') ||
+      message.contains('corrupt_candidate')) {
+    return rescueErrorText(e, s);
+  }
+  final raw = message.toLowerCase();
   // 删除守卫的退款拒绝：Rust 侧保留领域诊断，这里映射成具体可操作文案。
   if (raw.contains('退款记录请在退款管理中撤销')) return s.deleteRefundChildBlocked;
   if (raw.contains('这笔支出有退款')) return s.deleteRefundedParentBlocked;
+  // 阿里云盘异常按服务端状态码/错误码与本地消息一起收敛：
+  // 授权失效 → 重新登录；限流/网络失败 → 网络异常；未知状态留给调用点语境回退。
+  if (e is AlipanException) {
+    final code = (e.code ?? '').toLowerCase();
+    if (e.statusCode == 401 ||
+        code.contains('needs_reauth') ||
+        code.contains('invalid_grant') ||
+        code.contains('invalidgrant') ||
+        code.contains('invalid_refresh_token') ||
+        code.contains('invalid_token') ||
+        code.contains('accesstokenexpired') ||
+        code.contains('invalidaccesstoken') ||
+        code.contains('access_token_expired') ||
+        code.contains('tokenexpired')) {
+      return s.alipanNeedsReauth;
+    }
+    if (e.statusCode == 429 ||
+        e.statusCode == 403 ||
+        code.contains('toomanyrequests') ||
+        code.contains('throttl') ||
+        code.contains('ratelimit') ||
+        code.contains('rate_limit')) {
+      return s.errNetwork;
+    }
+  }
+  // 阿里云盘授权/重新登录：映射到既有重新登录文案，避免把服务端短消息透出。
+  if (_containsAny(raw, _reauthHints)) return s.alipanNeedsReauth;
+  // 存储关键词优先于泛化的 network「offline」：存储/数据库离线应提示存储问题。
+  if (_containsAny(raw, _storageHints)) return s.errStorage;
   if (_containsAny(raw, _networkHints)) return s.errNetwork;
   if (_containsAny(raw, _permissionHints)) return s.errPermission;
-  if (_containsAny(raw, _storageHints)) return s.errStorage;
   return fallback ?? s.errGeneric;
 }
 
@@ -127,13 +179,88 @@ String migrationErrorText(Object e, RstarStrings s) {
   };
 }
 
-/// CSV 旧格式错误 → 本地化文案（`CSV_ERR:<code>:`）。
+/// CSV 导入错误 → 本地化文案（`CSV_ERR:<code>:`）。
 String csvErrorText(Object e, RstarStrings s) {
   final code = _stableCode(e, 'CSV_ERR:');
   return switch (code) {
     'legacy_removed_columns' => s.csvLegacyRemovedColumns,
     'v3_unsupported' => s.csvV3Unsupported,
+    'invalid_header' => s.importCsvUnsupported,
+    'duplicate' => s.importDuplicateTitle,
     _ => s.csvErrGeneric,
+  };
+}
+
+/// XLSX 导入错误 → 本地化文案（`XLSX_ERR:<code>:`）。
+///
+/// 复用现有导入/存储/UTF-8 文案；没有独立的 XLSX 通用键，未知码回退操作失败。
+String xlsxErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'XLSX_ERR:');
+  return switch (code) {
+    'io' => s.pickFileFailed,
+    'size_limit' || 'zip_limit' || 'too_many_rows' => s.importExportFailed,
+    'invalid_header' => s.importCsvUnsupported,
+    'invalid_utf8' => s.autoSubErrorInvalidUtf8,
+    'duplicate' => s.importDuplicateTitle,
+    _ => s.importExportFailed,
+  };
+}
+
+/// 规则/订阅错误 → 本地化文案（`RULE_ERR:<code>:`）。
+String ruleErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'RULE_ERR:');
+  return switch (code) {
+    'file_too_large' => s.autoSubErrorFileTooLarge,
+    'too_many_subscriptions' => s.autoSubErrorTooMany,
+    'rules_storage_limit' => s.autoSubErrorStorageLimit,
+    'network_error' => s.autoSubErrorNetwork,
+    'timeout' => s.autoSubErrorTimeout,
+    'invalid_utf8' => s.autoSubErrorInvalidUtf8,
+    'invalid_json' => s.autoSubErrorInvalidJson,
+    'json5_unsupported' => s.autoSubErrorJson5,
+    'zip_unsupported' => s.autoSubErrorZip,
+    'unsupported_schema' => s.autoSubErrorUnsupportedSchema,
+    'min_engine_too_new' => s.autoSubErrorMinEngine,
+    'duplicate_subscription_id' => s.autoSubErrorDuplicateId,
+    'version_not_advanced' => s.autoSubErrorVersionNotAdvanced,
+    'storage_error' => s.autoSubErrorStorage,
+    'storage_conflict' => s.autoSubErrorConflict,
+    'unsupported_rule_feature' ||
+    'unsupported_feature' => s.autoSubErrorUnsupportedFeature,
+    'invalid_scene' => s.autoSubErrorInvalidScene,
+    'too_many_rules' => s.autoSubErrorTooManyRules,
+    'id_mismatch' => s.autoSubErrorIdMismatch,
+    'invalid_display_name' => s.autoSubErrorInvalidName,
+    'not_found' => s.autoSubErrorNotFound,
+    'invalid_url' => s.autoSubInvalidUrl,
+    'invalid_update_url' => s.autoSubUpdateInvalidUrl,
+    _ => s.autoSubErrorGeneric,
+  };
+}
+
+/// 救援流程错误 → 本地化文案（`RESCUE_ERR:<code>:`）。
+String rescueErrorText(Object e, RstarStrings s) {
+  final message = e is BridgeError ? e.message : '$e';
+  if (!message.contains('RESCUE_ERR:')) {
+    if (message.contains('.rollback-incomplete') ||
+        message.contains('rollback_incomplete')) {
+      return s.rescueErrRollbackIncomplete;
+    }
+    if (message.contains('corrupt_candidate')) {
+      return s.rescueErrCorruptCandidate;
+    }
+    if (message.contains('rules_rescue_blocked') ||
+        message.contains('rescue_blocked')) {
+      return s.rescueErrRulesBlocked;
+    }
+    return s.rescueErrGenericIo;
+  }
+  final code = _stableCode(e, 'RESCUE_ERR:');
+  return switch (code) {
+    'corrupt_candidate' => s.rescueErrCorruptCandidate,
+    'rollback_incomplete' => s.rescueErrRollbackIncomplete,
+    'rules_rescue_blocked' => s.rescueErrRulesBlocked,
+    _ => s.rescueErrGenericIo,
   };
 }
 
@@ -198,10 +325,17 @@ const _networkHints = <String>[
   'offline',
   'dns',
   'http',
+  'too many requests',
+  'toomanyrequests',
+  'throttl',
+  'rate limit',
+  'ratelimit',
   '网络',
   '连接',
   '超时',
   '离线',
+  '限流',
+  '请求过多',
 ];
 
 const _permissionHints = <String>[
@@ -211,6 +345,29 @@ const _permissionHints = <String>[
   'unauthorized',
   '权限',
   '拒绝',
+];
+
+// 阿里云盘授权/重新登录：服务端与本地会话失败都收敛到重新登录提示。
+const _reauthHints = <String>[
+  '需要重新登录',
+  '未连接阿里云盘',
+  '请重新授权',
+  '请重新打开授权页',
+  '授权会话',
+  '未识别到授权码',
+  '授权失败',
+  '刷新登录失败',
+  'invalid_grant',
+  'invalidgrant',
+  'invalid_refresh_token',
+  'invalid access token',
+  'access_token_expired',
+  'accesstokenexpired',
+  'invalidaccesstoken',
+  'tokenexpired',
+  'token expired',
+  'needs_reauth',
+  'http 401',
 ];
 
 const _storageHints = <String>[

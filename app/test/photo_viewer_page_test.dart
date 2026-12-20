@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/photo/photo_source_sheet.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_data_source.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
@@ -347,7 +348,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 / 2'), findsOneWidget);
-    expect(find.textContaining('boom'), findsOneWidget);
+    expect(find.text(RstarStringsEn().msgSaveFailed), findsOneWidget);
+    expect(find.textContaining('boom'), findsNothing);
   });
 
   testWidgets('重复相对路径：缩略条 key 不冲突，排序不崩', (tester) async {

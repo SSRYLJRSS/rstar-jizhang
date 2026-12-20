@@ -1049,6 +1049,7 @@ class BudgetsView extends StatelessWidget {
                         kind: row.overspent
                             ? MoneyKind.expense
                             : MoneyKind.neutral,
+                        color: row.overspent ? scheme.error : null,
                       ),
                     ),
                   ],
@@ -1509,6 +1510,7 @@ class _BudgetDetailPageState extends State<_BudgetDetailPage> {
                 row.remainingCents,
                 size: MoneySize.display,
                 kind: row.overspent ? MoneyKind.expense : MoneyKind.neutral,
+                color: row.overspent ? scheme.error : null,
               ),
             ),
           ),

@@ -111,9 +111,10 @@ void main() {
     await _tapRestoreFromFile(tester);
 
     // 走的是 .rstar 恢复分支（宿主测试未初始化 RustLib，因此停在这里）；
-    // 若仍按扩展名判无效，只会出现 _invalidText 本身。
+    // 若仍按扩展名判无效，只会出现 _invalidText 本身。错误原文不直接展示。
     expect(find.text(_invalidText), findsNothing);
-    expect(find.textContaining('not been initialized'), findsOneWidget);
+    expect(find.textContaining('not been initialized'), findsNothing);
+    expect(find.textContaining('Failed to restore backup'), findsOneWidget);
   });
 
   testWidgets('无法识别的扩展名仍提示不是备份', (tester) async {

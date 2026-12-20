@@ -8,6 +8,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../design/components/app_card.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -425,15 +426,16 @@ class _ReminderPageState extends State<ReminderPage>
               ),
             )
           : ListView(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s32,
+              ),
               children: <Widget>[
                 if (!_notifOk)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Tokens.s16,
-                      Tokens.s16,
-                      Tokens.s16,
-                      0,
-                    ),
+                    padding: const EdgeInsets.only(bottom: Tokens.s12),
                     child: Card(
                       color: Theme.of(context).colorScheme.errorContainer,
                       child: Padding(
@@ -461,7 +463,7 @@ class _ReminderPageState extends State<ReminderPage>
                   ),
                 if (!_exactOk)
                   Padding(
-                    padding: const EdgeInsets.all(Tokens.s16),
+                    padding: const EdgeInsets.only(bottom: Tokens.s12),
                     child: Card(
                       color: Theme.of(context).colorScheme.errorContainer,
                       child: Padding(
@@ -491,104 +493,115 @@ class _ReminderPageState extends State<ReminderPage>
                       ),
                     ),
                   ),
-                SwitchListTile(
-                  value: _enabled,
-                  onChanged: _busy ? null : _toggle,
-                  title: Text(s.reminderEnabled),
-                  subtitle: Text(s.dailyReminderSubtitle),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.schedule_outlined),
-                  title: Text(s.reminderTime),
-                  trailing: Text(_time(_hour, _minute)),
-                  onTap: _busy ? null : _pickTime,
-                ),
-                const Divider(),
-                SwitchListTile(
-                  value: _repayEnabled,
-                  onChanged: _busy
-                      ? null
-                      : (v) => _toggleScheduled(kRemindRepayKey, v),
-                  title: Text(s.remindRepay),
-                  subtitle: Text(s.reminderRepayTime),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.event_repeat_outlined),
-                  title: Text(s.reminderRepayTime),
-                  trailing: Text(_time(_repayHour, _repayMinute)),
-                  onTap: () => _pickScheduledTime(
-                    hourKey: kRemindRepayHourKey,
-                    minuteKey: kRemindRepayMinuteKey,
-                    hour: _repayHour,
-                    minute: _repayMinute,
-                    repay: true,
+                AppCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SwitchListTile(
+                        value: _enabled,
+                        onChanged: _busy ? null : _toggle,
+                        title: Text(s.reminderEnabled),
+                        subtitle: Text(s.dailyReminderSubtitle),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.schedule_outlined),
+                        title: Text(s.reminderTime),
+                        trailing: Text(_time(_hour, _minute)),
+                        onTap: _busy ? null : _pickTime,
+                      ),
+                      const Divider(),
+                      SwitchListTile(
+                        value: _repayEnabled,
+                        onChanged: _busy
+                            ? null
+                            : (v) => _toggleScheduled(kRemindRepayKey, v),
+                        title: Text(s.remindRepay),
+                        subtitle: Text(s.reminderRepayTime),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.event_repeat_outlined),
+                        title: Text(s.reminderRepayTime),
+                        trailing: Text(_time(_repayHour, _repayMinute)),
+                        onTap: () => _pickScheduledTime(
+                          hourKey: kRemindRepayHourKey,
+                          minuteKey: kRemindRepayMinuteKey,
+                          hour: _repayHour,
+                          minute: _repayMinute,
+                          repay: true,
+                        ),
+                      ),
+                      SwitchListTile(
+                        value: _expiryEnabled,
+                        onChanged: _busy
+                            ? null
+                            : (v) => _toggleScheduled(kRemindExpiryKey, v),
+                        title: Text(s.remindExpiry),
+                        subtitle: Text(s.reminderExpiryTime),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.credit_card_outlined),
+                        title: Text(s.reminderExpiryTime),
+                        trailing: Text(_time(_expiryHour, _expiryMinute)),
+                        onTap: () => _pickScheduledTime(
+                          hourKey: kRemindExpiryHourKey,
+                          minuteKey: kRemindExpiryMinuteKey,
+                          hour: _expiryHour,
+                          minute: _expiryMinute,
+                          repay: false,
+                        ),
+                      ),
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.alarm_add_outlined),
+                        title: Text(s.reminderCustomTitle),
+                        trailing: IconButton(
+                          tooltip: s.reminderCustomAdd,
+                          onPressed: _addCustom,
+                          icon: const Icon(Icons.add),
+                        ),
+                      ),
+                      if (_custom.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            Tokens.s16,
+                            0,
+                            Tokens.s16,
+                            Tokens.s16,
+                          ),
+                          child: Text(
+                            s.reminderCustomEmpty,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                        )
+                      else
+                        for (final item in _custom)
+                          ListTile(
+                            leading: Icon(
+                              item.alarm
+                                  ? Icons.notifications_active_outlined
+                                  : Icons.notifications_none,
+                            ),
+                            title: Text(item.name),
+                            subtitle: Text(
+                              '${s.reminderCustomDaily} · '
+                              '${_time(item.hour, item.minute)}'
+                              '${item.alarm ? ' · ${s.reminderCustomAlarm}' : ''}',
+                            ),
+                            trailing: IconButton(
+                              tooltip: s.delete,
+                              onPressed: () => _removeCustom(item),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ),
+                    ],
                   ),
                 ),
-                SwitchListTile(
-                  value: _expiryEnabled,
-                  onChanged: _busy
-                      ? null
-                      : (v) => _toggleScheduled(kRemindExpiryKey, v),
-                  title: Text(s.remindExpiry),
-                  subtitle: Text(s.reminderExpiryTime),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.credit_card_outlined),
-                  title: Text(s.reminderExpiryTime),
-                  trailing: Text(_time(_expiryHour, _expiryMinute)),
-                  onTap: () => _pickScheduledTime(
-                    hourKey: kRemindExpiryHourKey,
-                    minuteKey: kRemindExpiryMinuteKey,
-                    hour: _expiryHour,
-                    minute: _expiryMinute,
-                    repay: false,
-                  ),
-                ),
-                const Divider(),
-                ListTile(
-                  leading: const Icon(Icons.alarm_add_outlined),
-                  title: Text(s.reminderCustomTitle),
-                  trailing: IconButton(
-                    tooltip: s.reminderCustomAdd,
-                    onPressed: _addCustom,
-                    icon: const Icon(Icons.add),
-                  ),
-                ),
-                if (_custom.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Tokens.s16,
-                      0,
-                      Tokens.s16,
-                      Tokens.s16,
-                    ),
-                    child: Text(
-                      s.reminderCustomEmpty,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                else
-                  for (final item in _custom)
-                    ListTile(
-                      leading: Icon(
-                        item.alarm
-                            ? Icons.notifications_active_outlined
-                            : Icons.notifications_none,
-                      ),
-                      title: Text(item.name),
-                      subtitle: Text(
-                        '${s.reminderCustomDaily} · '
-                        '${_time(item.hour, item.minute)}'
-                        '${item.alarm ? ' · ${s.reminderCustomAlarm}' : ''}',
-                      ),
-                      trailing: IconButton(
-                        tooltip: s.delete,
-                        onPressed: () => _removeCustom(item),
-                        icon: const Icon(Icons.delete_outline),
-                      ),
-                    ),
                 const SizedBox(height: Tokens.s24),
               ],
             ),

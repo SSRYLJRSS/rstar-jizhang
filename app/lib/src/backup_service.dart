@@ -259,7 +259,7 @@ class BackupService {
     } catch (e) {
       try {
         final s = _strings();
-        await _setCloudError(_looksOffline(e) ? s.cloudOffline : errorText(e));
+        await _setCloudError(userError(e, s));
       } catch (_) {
         // 错误落盘失败不掩盖上传失败。
       }
@@ -390,18 +390,6 @@ class BackupService {
     await setConfig(key: kAlipanLastErrorKey, value: message);
   }
 
-  static bool _looksOffline(Object error) {
-    if (error is AlipanException) {
-      final m = error.message;
-      return m.contains('网络') ||
-          m.contains('超时') ||
-          m.contains('Socket') ||
-          m.contains('未连接');
-    }
-    if (error is SocketException) return true;
-    return false;
-  }
-
   static RstarStrings _strings() =>
       RstarStrings.fromTag(PlatformDispatcher.instance.locale.languageCode);
 
@@ -488,7 +476,7 @@ class BackupService {
       try {
         await setConfig(
           key: kBackupLastErrorKey,
-          value: backupRulesErrorText(errorText(e), _strings()),
+          value: userError(e, _strings()),
         );
       } catch (_) {
         // 忽略

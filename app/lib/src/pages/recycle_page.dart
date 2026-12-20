@@ -191,10 +191,7 @@ class _RecyclePageState extends State<RecyclePage> {
     if (raw.contains('退款父单仍在回收站')) {
       return s.recycleRefundParentDeletedHint;
     }
-    if (raw.contains('FX_ERR:')) {
-      return fxErrorText(e, s);
-    }
-    return userError(e, s, fallback: raw);
+    return userError(e, s);
   }
 
   Future<void> _showBatchFailureDialog(Object e) async {

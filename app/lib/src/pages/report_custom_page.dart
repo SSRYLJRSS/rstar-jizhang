@@ -13,6 +13,7 @@ import '../design/components/empty_state.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart';
 import '../l10n.dart';
 import 'charts/report_preferences.dart';
 import 'charts/report_views.dart';
@@ -51,56 +52,55 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
     try {
       final views = await loadReportViews();
       if (mounted) setState(() => _views = views);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[report_custom] load views failed: ${errorText(e)}');
+    }
   }
 
   Future<void> _saveCurrentView() async {
     final s = stringsOf(context);
     final prefs = _prefs;
     if (prefs == null) return;
-    final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(s.reportViewSave),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          maxLength: 24,
-          decoration: InputDecoration(labelText: s.reportViewName),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            onPressed: () {
-              final text = ctrl.text.trim();
-              if (text.isEmpty) return;
-              Navigator.of(ctx).pop(text);
-            },
-            child: Text(s.save),
-          ),
-        ],
+      builder: (_) => _ReportViewNameDialog(
+        title: s.reportViewSave,
+        label: s.reportViewName,
       ),
     );
-    ctrl.dispose();
     if (name == null || !mounted) return;
     final next = <ReportView>[
       ..._views.where((v) => v.name != name),
       ReportView(name: name, values: prefs.toValues()),
     ];
-    await saveReportViews(next);
+    try {
+      await saveReportViews(next);
+    } catch (e) {
+      if (mounted) _snack(userError(e, s, fallback: s.settingsSaveFailed));
+      return;
+    }
     if (mounted) setState(() => _views = next);
   }
 
   Future<void> _deleteView(ReportView view) async {
+    final s = stringsOf(context);
     final next = _views
         .where((v) => v.name != view.name)
         .toList(growable: false);
-    await saveReportViews(next);
+    try {
+      await saveReportViews(next);
+    } catch (e) {
+      if (mounted) _snack(userError(e, s, fallback: s.msgDeleteFailed));
+      return;
+    }
     if (mounted) setState(() => _views = next);
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _load() async {
@@ -180,7 +180,7 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
             child: Text(
               s.reportPrefSaveFailed,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: Tokens.expenseOf(context)),
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
             ),
           ),
         SectionHeader(s.reportPeriodMode),
@@ -382,6 +382,62 @@ class _ReportCustomPageState extends State<ReportCustomPage> {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// 保存视图名称弹窗：自持 controller，空名在字段下方提示且不关闭。
+class _ReportViewNameDialog extends StatefulWidget {
+  const _ReportViewNameDialog({required this.title, required this.label});
+
+  final String title;
+  final String label;
+
+  @override
+  State<_ReportViewNameDialog> createState() => _ReportViewNameDialogState();
+}
+
+class _ReportViewNameDialogState extends State<_ReportViewNameDialog> {
+  final TextEditingController _name = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _name.text.trim();
+    if (text.isEmpty) {
+      setState(() => _error = stringsOf(context).enterName);
+      return;
+    }
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _name,
+        autofocus: true,
+        maxLength: 24,
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(labelText: widget.label, errorText: _error),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(onPressed: _submit, child: Text(s.save)),
+      ],
     );
   }
 }

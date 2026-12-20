@@ -1,7 +1,7 @@
 // 封面卡（WP-16）：首页顶部「本月结余」渐变卡。
 //
 // 形态（§03 §2 ① / §B2）：
-// - 整宽 133dp 高、16dp 连续圆角、左右边距由外层控制；
+// - 整宽至少 133dp 高（内容随大字撑高）、16dp 连续圆角、左右边距由外层控制；
 // - 背景 = 蓝调渐变（可选图片叠加一层暗色渐变保证白字可读）；
 // - 左上下标签 + 44sp 结余大字，左下「本月收入 / 本月支出」；
 // - 封面金额纯数字，无币种胶囊与单位（不参与首页 Hero 例外，ADR-0083）；
@@ -73,93 +73,95 @@ class CoverCard extends StatelessWidget {
     final incomeLabel = this.incomeLabel;
     final expenseLabel = this.expenseLabel;
 
-    return SizedBox(
-      height: Tokens.coverHeight,
-      child: Material(
-        clipBehavior: Clip.antiAlias,
-        shape: const RoundedSuperellipseBorder(borderRadius: Tokens.br16),
-        child: Ink(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                Tokens.coverGradientStart,
-                Tokens.coverGradientEnd,
-              ],
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Tokens.coverHeight),
+      child: IntrinsicHeight(
+        child: Material(
+          clipBehavior: Clip.antiAlias,
+          shape: const RoundedSuperellipseBorder(borderRadius: Tokens.br16),
+          child: Ink(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Tokens.coverGradientStart,
+                  Tokens.coverGradientEnd,
+                ],
+              ),
             ),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              ?image,
-              if (image != null)
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        Tokens.coverGradientEnd.withValues(
-                          alpha: Tokens.alphaMedium,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                ?image,
+                if (image != null)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Tokens.coverGradientEnd.withValues(
+                            alpha: Tokens.alphaMedium,
+                          ),
+                          Tokens.coverGradientEnd.withValues(
+                            alpha: Tokens.alphaSoft,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                InkWell(
+                  onTap: onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.all(Tokens.s16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        if (balanceLabel != null) ...<Widget>[
+                          Text(
+                            balanceLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: labelStyle,
+                          ),
+                          const SizedBox(height: Tokens.s4),
+                        ],
+                        MoneyText(
+                          balanceCents,
+                          size: MoneySize.display,
+                          color: Tokens.onCover,
                         ),
-                        Tokens.coverGradientEnd.withValues(
-                          alpha: Tokens.alphaSoft,
+                        const Spacer(),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (incomeLabel != null)
+                                _SmallTotal(
+                                  label: incomeLabel,
+                                  cents: incomeCents,
+                                  labelStyle: labelStyle,
+                                ),
+                              if (incomeLabel != null && expenseLabel != null)
+                                const SizedBox(width: Tokens.s20),
+                              if (expenseLabel != null)
+                                _SmallTotal(
+                                  label: expenseLabel,
+                                  cents: expenseCents,
+                                  labelStyle: labelStyle,
+                                ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
-              InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.all(Tokens.s16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      if (balanceLabel != null) ...<Widget>[
-                        Text(
-                          balanceLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: labelStyle,
-                        ),
-                        const SizedBox(height: Tokens.s4),
-                      ],
-                      MoneyText(
-                        balanceCents,
-                        size: MoneySize.display,
-                        color: Tokens.onCover,
-                      ),
-                      const Spacer(),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (incomeLabel != null)
-                              _SmallTotal(
-                                label: incomeLabel,
-                                cents: incomeCents,
-                                labelStyle: labelStyle,
-                              ),
-                            if (incomeLabel != null && expenseLabel != null)
-                              const SizedBox(width: Tokens.s20),
-                            if (expenseLabel != null)
-                              _SmallTotal(
-                                label: expenseLabel,
-                                cents: expenseCents,
-                                labelStyle: labelStyle,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -174,7 +174,7 @@ class _Thumb extends StatelessWidget {
                 style: TextStyle(
                   fontSize: Tokens.fontLabel,
                   fontWeight: FontWeight.w600,
-                  color: scheme.onPrimary,
+                  color: Tokens.onScrim,
                 ),
               ),
             ),

@@ -142,12 +142,15 @@ class PhotoSyncCard extends StatelessWidget {
               Tokens.s16,
               Tokens.s8,
             ),
-            child: FilledButton.tonal(
-              key: const Key('photo-sync-now'),
-              onPressed: status.running || !status.enabled || !actionsEnabled
-                  ? null
-                  : onSyncNow,
-              child: Text(s.photoSyncNow),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonal(
+                key: const Key('photo-sync-now'),
+                onPressed: status.running || !status.enabled || !actionsEnabled
+                    ? null
+                    : onSyncNow,
+                child: Text(s.photoSyncNow),
+              ),
             ),
           ),
         ],

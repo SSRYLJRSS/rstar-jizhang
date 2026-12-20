@@ -674,7 +674,10 @@ class ReimburseStatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final color = done ? Tokens.incomeOf(context) : Tokens.warnOf(context);
+    // 流程完成态固定绿色常量（不随「红涨绿跌」金额配色互换）。
+    final color = done
+        ? (Tokens.isDark(context) ? Tokens.incomeDark : Tokens.incomeLight)
+        : Tokens.warnOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: Tokens.s8,

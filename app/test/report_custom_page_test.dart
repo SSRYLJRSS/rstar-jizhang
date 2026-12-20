@@ -112,4 +112,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Switch), findsNWidgets(7));
   });
+
+  testWidgets('保存视图弹窗空名不关窗并就地提示，改名后清除提示', (tester) async {
+    final source = _FakeSource(const ReportPreferences());
+    await tester.pumpWidget(_app(ReportCustomPage(source: source)));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('保存当前视图'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('保存当前视图'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget, reason: '空名不关闭弹窗');
+    expect(find.text('请输入名称'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'My view');
+    await tester.pump();
+    expect(find.text('请输入名称'), findsNothing, reason: '开始输入后清错误');
+    expect(find.byType(AlertDialog), findsOneWidget);
+  });
+
+  testWidgets('保存失败提示使用主题错误色而非收支配色', (tester) async {
+    final source = _FakeSource(const ReportPreferences())..failSave = true;
+    await tester.pumpWidget(_app(ReportCustomPage(source: source)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    final text = tester.widget<Text>(find.text('保存失败，已恢复原设置'));
+    expect(
+      text.style?.color,
+      Theme.of(tester.element(find.text('保存失败，已恢复原设置'))).colorScheme.error,
+    );
+  });
 }

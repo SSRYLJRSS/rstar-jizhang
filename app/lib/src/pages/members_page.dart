@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../db.dart';
+import '../design/components/app_card.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -307,32 +308,43 @@ class _MembersPageState extends State<MembersPage> {
                 : _members.isEmpty
                 ? Center(child: Text(s.membersEmpty))
                 : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 88),
+                    padding: const EdgeInsets.fromLTRB(
+                      Tokens.s16,
+                      Tokens.s4,
+                      Tokens.s16,
+                      88,
+                    ),
                     itemCount: _members.length,
                     itemBuilder: (context, index) {
                       final member = _members[index];
-                      return ListTile(
-                        leading: _avatar(member),
-                        title: Text(member.name),
-                        subtitle: member.isDefault
-                            ? Text(s.defaultMember)
-                            : null,
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IconButton(
-                              icon: const Icon(Icons.edit_outlined),
-                              tooltip: s.edit,
-                              onPressed: () => _edit(member),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: Tokens.s8),
+                        child: AppCard(
+                          padding: EdgeInsets.zero,
+                          child: ListTile(
+                            leading: _avatar(member),
+                            title: Text(member.name),
+                            subtitle: member.isDefault
+                                ? Text(s.defaultMember)
+                                : null,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined),
+                                  tooltip: s.edit,
+                                  onPressed: () => _edit(member),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  tooltip: s.delete,
+                                  onPressed: () => _delete(member),
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              tooltip: s.delete,
-                              onPressed: () => _delete(member),
-                            ),
-                          ],
+                            onTap: () => _edit(member),
+                          ),
                         ),
-                        onTap: () => _edit(member),
                       );
                     },
                   ),
